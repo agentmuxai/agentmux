@@ -94,6 +94,14 @@ pub fn install_shutdown_handlers(watch_stdin: bool) -> tokio_util::sync::Cancell
     stdin_token
 }
 
+/// Who may end the server by its token, besides a signal. `agentmux stop` has no signal to send on Windows: it asks over the
+/// signed channel. A Headless install that upgrades itself ends the server the same way once the helper that carries on is
+/// running (`web_port` goes into its plan).
+pub fn register_shutdown(token: &tokio_util::sync::CancellationToken, web_port: u16) {
+    crate::server::local_session_routes::set_shutdown(token.clone());
+    crate::backend::update::handover::set_context(web_port, token.clone());
+}
+
 /// Periodic WAL checkpoint — prevents unbounded WAL file growth during
 /// long-running sessions. Runs every 30 minutes while the srv is up.
 /// busy_timeout=5000 (set at DB open) handles transient reader contention;

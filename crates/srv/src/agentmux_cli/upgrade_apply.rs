@@ -14,81 +14,13 @@
 //! change the program itself. The boundaries are the signed-manifest check when the release is staged and who may start an
 //! upgrade (spec §7.1, §7.2, §7.4, §7.5).
 
-// The handover that starts the helper (`launch_helper`, `write_plan`) is the next build step (spec §10, U2); until then only
-// the command and the tests use these.
-#![allow(dead_code)]
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use agentmux_common::headless_upgrade::{current_uid, helper_label, program_name, read_plan, write_previous, write_report};
+pub use agentmux_common::headless_upgrade::{Outcome, Plan, Report, Starter, PLAN_FILE, PREVIOUS_FILE, UPGRADE_DIR};
 use agentmux_common::update_manifest::version_core;
 use agentmux_common::win32::NoWindow;
-use serde::{Deserialize, Serialize};
-
-/// The folder in `<base>` that holds a plan, its result and the helper's log.
-pub const UPGRADE_DIR: &str = "upgrade";
-pub const PLAN_FILE: &str = "plan.json";
-pub const RESULT_FILE: &str = "result.json";
-/// The name of the version folder that was current before the last switch: what `--rollback` goes back to.
-pub const PREVIOUS_FILE: &str = "previous";
-pub const HELPER_LOG: &str = "helper.log";
-
-/// How the install starts its server, which is how the helper starts the new one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Starter {
-    Systemd,
-    Launchd,
-    /// The Windows logon task.
-    Task,
-    /// Started by hand: the helper runs the new program's `start`.
-    Direct,
-}
-
-/// What srv writes before it hands over, and the only input of the helper.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Plan {
-    /// The version running now: the folder name under `base`.
-    pub from: String,
-    /// The version to switch to: the folder name under `base`, already staged.
-    pub to: String,
-    /// The install's folder: `<base>/<version>/bin/agentmux` with a `current` link in it.
-    pub base: PathBuf,
-    pub starter: Starter,
-    pub channel: String,
-    /// The data root of the instance (`--home`), when it is not the default.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub home: Option<PathBuf>,
-    pub web_port: u16,
-    /// The server that is about to stop.
-    pub server_pid: u32,
-    pub at_unix: u64,
-    /// `to` is the recorded previous version (a rollback), so it may be older than `from`.
-    #[serde(default)]
-    pub rollback: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Outcome {
-    /// The new version answered.
-    Ok,
-    /// It did not, and the old version runs again.
-    RolledBack,
-    /// Nothing was switched (a refused plan, a server that did not stop), or the old version could not be started again.
-    Failed,
-}
-
-/// What `result.json` says.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Report {
-    pub outcome: Outcome,
-    pub from: String,
-    pub to: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    pub finished_unix: u64,
-}
 
 /// How long each wait lasts. The new version's start includes preparing its data, as the desktop's does.
 #[derive(Debug, Clone, Copy)]
@@ -132,15 +64,6 @@ pub fn is_newer(to: &str, from: &str) -> bool {
     match (version_core(to), version_core(from)) {
         (Some(t), Some(f)) => t > f,
         _ => false,
-    }
-}
-
-/// The program's file name inside a version's `bin` folder.
-pub fn program_name() -> &'static str {
-    if cfg!(windows) {
-        "agentmux.exe"
-    } else {
-        "agentmux"
     }
 }
 
@@ -237,35 +160,6 @@ pub fn switch_current(base: &Path, name: &str) -> std::io::Result<()> {
     }
 }
 
-fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
-}
-
-pub fn write_plan(plan: &Plan) -> std::io::Result<PathBuf> {
-    let dir = plan.base.join(UPGRADE_DIR);
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join(PLAN_FILE);
-    write_text(&path, &serde_json::to_string_pretty(plan).map_err(std::io::Error::other)?)?;
-    Ok(path)
-}
-
-pub fn read_plan(path: &Path) -> Result<Plan, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    serde_json::from_str(&text).map_err(|e| format!("{} is not a plan: {e}", path.display()))
-}
-
-pub fn write_report(base: &Path, report: &Report) -> std::io::Result<()> {
-    let dir = base.join(UPGRADE_DIR);
-    std::fs::create_dir_all(&dir)?;
-    write_text(&dir.join(RESULT_FILE), &serde_json::to_string_pretty(report).map_err(std::io::Error::other)?)
-}
-
-pub fn read_report(base: &Path) -> Option<Report> {
-    serde_json::from_str(&std::fs::read_to_string(base.join(UPGRADE_DIR).join(RESULT_FILE)).ok()?).ok()
-}
-
 /// Wait until `ready` holds, polling, for at most `limit`.
 fn wait_until(host: &dyn Host, limit: Duration, poll: Duration, mut ready: impl FnMut() -> bool) -> bool {
     let mut waited = Duration::ZERO;
@@ -298,13 +192,13 @@ pub fn apply(plan: &Plan, host: &dyn Host, waits: &Waits, log: &mut dyn FnMut(&s
     }
     let previous_path = plan.base.join(UPGRADE_DIR).join(PREVIOUS_FILE);
     let before = std::fs::read_to_string(&previous_path).ok();
-    if let Err(e) = write_text(&previous_path, &plan.from) {
+    if let Err(e) = write_previous(&plan.base, &plan.from) {
         log(&format!("could not record the previous version: {e}"));
     }
     // An upgrade that is undone leaves the record as it was, so an explicit rollback can still go back past it.
     let restore_previous = || {
         let _ = match &before {
-            Some(text) => write_text(&previous_path, text),
+            Some(text) => write_previous(&plan.base, text),
             None => std::fs::remove_file(&previous_path),
         };
     };
@@ -521,120 +415,6 @@ fn remove_launchd_job(plan: &Plan) {
     let _ = std::fs::remove_file(plan.base.join(UPGRADE_DIR).join(format!("{}.plist", helper_label(plan))));
     let _ = std::process::Command::new("launchctl").args(["bootout", &format!("gui/{}/{}", current_uid(), helper_label(plan))]).status();
 }
-
-// --- Starting the helper so that it outlives the server ----------------------------------------------------------
-
-/// The command that runs the helper for `plan`, as `systemd-run` argument list (under `systemd --user` the helper is its
-/// own transient unit, because systemd stops every process of the server's unit when the server leaves).
-pub fn systemd_run_args(plan: &Plan, exe: &Path, plan_path: &Path, log: &Path) -> Vec<String> {
-    let mut args: Vec<String> = ["--user", "--collect", "--quiet"].iter().map(|s| s.to_string()).collect();
-    args.push(format!("--unit=agentmux-upgrade-{}", plan.at_unix));
-    args.push(format!("--property=StandardOutput=append:{}", log.display()));
-    args.push(format!("--property=StandardError=append:{}", log.display()));
-    args.push("--".to_string());
-    args.extend(helper_args(plan, exe, plan_path));
-    args
-}
-
-/// The program and its arguments: `agentmux --channel C [--home H] upgrade-apply <plan>`.
-pub fn helper_args(plan: &Plan, exe: &Path, plan_path: &Path) -> Vec<String> {
-    let mut args = vec![exe.to_string_lossy().into_owned(), "--channel".to_string(), plan.channel.clone()];
-    if let Some(home) = &plan.home {
-        args.push("--home".to_string());
-        args.push(home.to_string_lossy().into_owned());
-    }
-    args.push("upgrade-apply".to_string());
-    args.push(plan_path.to_string_lossy().into_owned());
-    args
-}
-
-/// The launchd job that runs the helper once, away from the server's own job: a separate job survives the server's, and
-/// it works for a plist written before this feature existed. Loaded with `launchctl bootstrap` from `<base>/upgrade/`
-/// (never `~/Library/LaunchAgents`, so it is not started again at the next login) and removed by the helper when it ends.
-pub fn helper_label(plan: &Plan) -> String {
-    format!("ai.agentmux.upgrade.{}", plan.at_unix)
-}
-
-pub fn render_helper_plist(plan: &Plan, exe: &Path, plan_path: &Path, log: &Path) -> String {
-    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
-    let args: String = helper_args(plan, exe, plan_path).iter().map(|a| format!("<string>{}</string>", esc(a))).collect();
-    format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-         <plist version=\"1.0\"><dict>\
-         <key>Label</key><string>{}</string>\
-         <key>ProgramArguments</key><array>{args}</array>\
-         <key>RunAtLoad</key><true/>\
-         <key>StandardOutPath</key><string>{log}</string>\
-         <key>StandardErrorPath</key><string>{log}</string>\
-         </dict></plist>\n",
-        esc(&helper_label(plan)),
-        log = esc(&log.to_string_lossy()),
-    )
-}
-
-/// Start the helper so that it keeps running after the server's stop, the way the platform needs (proved on each:
-/// spec §6.2 step 10). The helper's own output goes to `<base>/upgrade/helper.log`.
-pub fn launch_helper(plan: &Plan, plan_path: &Path) -> Result<(), String> {
-    let exe = plan.base.join(&plan.from).join("bin").join(program_name());
-    let log = plan.base.join(UPGRADE_DIR).join(HELPER_LOG);
-    let run = |program: &str, args: &[String]| -> Result<(), String> {
-        let status = std::process::Command::new(program)
-            .args(args)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map_err(|e| format!("cannot run {program}: {e}"))?;
-        if status.success() { Ok(()) } else { Err(format!("{program} ended with {status}")) }
-    };
-    match plan.starter {
-        Starter::Systemd => run("systemd-run", &systemd_run_args(plan, &exe, plan_path, &log)),
-        Starter::Launchd => {
-            let plist = plan.base.join(UPGRADE_DIR).join(format!("{}.plist", helper_label(plan)));
-            std::fs::write(&plist, render_helper_plist(plan, &exe, plan_path, &log)).map_err(|e| format!("cannot write {}: {e}", plist.display()))?;
-            run("launchctl", &["bootstrap".to_string(), format!("gui/{}", current_uid()), plist.to_string_lossy().into_owned()])
-        }
-        Starter::Task | Starter::Direct => {
-            let out = std::fs::OpenOptions::new().create(true).append(true).open(&log).map_err(|e| format!("cannot open {}: {e}", log.display()))?;
-            let err = out.try_clone().map_err(|e| e.to_string())?;
-            let args = helper_args(plan, &exe, plan_path);
-            let mut cmd = std::process::Command::new(&args[0]);
-            cmd.args(&args[1..]).stdin(std::process::Stdio::null()).stdout(out).stderr(err);
-            detach_for_upgrade(&mut cmd);
-            cmd.spawn().map(|_| ()).map_err(|e| format!("cannot start the helper: {e}"))
-        }
-    }
-}
-
-#[cfg(unix)]
-fn current_uid() -> u32 {
-    // SAFETY: getuid has no preconditions.
-    unsafe { libc::getuid() }
-}
-
-#[cfg(not(unix))]
-fn current_uid() -> u32 {
-    0
-}
-
-/// The helper leaves the server's session (unix) or becomes a process of its own with no console (Windows: detached, its
-/// own process group, and no breakaway from the task's job, which the task refuses).
-#[cfg(unix)]
-fn detach_for_upgrade(cmd: &mut std::process::Command) {
-    super::process::detach(cmd);
-}
-
-#[cfg(windows)]
-fn detach_for_upgrade(cmd: &mut std::process::Command) {
-    use std::os::windows::process::CommandExt;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
-    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-    cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-}
-
-#[cfg(not(any(unix, windows)))]
-fn detach_for_upgrade(_cmd: &mut std::process::Command) {}
 
 #[cfg(test)]
 mod tests {
@@ -877,49 +657,8 @@ mod tests {
     }
 
     #[test]
-    fn the_plan_and_the_result_round_trip_and_unknown_fields_do_not_break_an_older_helper() {
-        let (_dir, base) = install(&["0.60.54", "0.60.55"], "0.60.54");
-        let p = plan(&base, "0.60.54", "0.60.55");
-        let path = write_plan(&p).unwrap();
-        assert_eq!(path, base.join(UPGRADE_DIR).join(PLAN_FILE));
-        assert_eq!(read_plan(&path).unwrap(), p);
-        let report = Report { outcome: Outcome::RolledBack, from: "0.60.54".into(), to: "0.60.55".into(), reason: Some("x".into()), finished_unix: 5 };
-        write_report(&base, &report).unwrap();
-        assert_eq!(read_report(&base), Some(report));
-        assert!(std::fs::read_to_string(base.join(UPGRADE_DIR).join(RESULT_FILE)).unwrap().contains("\"rolled_back\""));
-        assert!(read_plan(&base.join("nothing.json")).is_err());
-    }
-
-    #[test]
     fn newer_means_a_greater_number_and_nothing_else() {
         assert!(is_newer("0.60.55", "0.60.54") && is_newer("0.61.0", "0.60.99") && is_newer("1.0.0", "0.99.99"));
         assert!(!is_newer("0.60.54", "0.60.54") && !is_newer("0.60.53", "0.60.54") && !is_newer("weird", "0.60.54"));
-    }
-
-    #[test]
-    fn the_helper_is_started_as_its_own_unit_job_or_detached_process() {
-        let (_dir, base) = install(&["0.60.54"], "0.60.54");
-        let mut p = plan(&base, "0.60.54", "0.60.55");
-        p.home = Some(PathBuf::from("/data/am"));
-        let exe = Path::new("/h/.agentmux/headless/0.60.54/bin/agentmux");
-        let plan_path = Path::new("/h/.agentmux/headless/upgrade/plan.json");
-        let log = Path::new("/h/.agentmux/headless/upgrade/helper.log");
-        let args = systemd_run_args(&p, exe, plan_path, log);
-        assert_eq!(&args[..3], ["--user", "--collect", "--quiet"]);
-        assert!(args.contains(&"--unit=agentmux-upgrade-1000".to_string()));
-        assert!(args.iter().any(|a| a == "--property=StandardError=append:/h/.agentmux/headless/upgrade/helper.log"));
-        let after: Vec<&str> = args.iter().skip_while(|a| *a != "--").skip(1).map(String::as_str).collect();
-        assert_eq!(
-            after,
-            ["/h/.agentmux/headless/0.60.54/bin/agentmux", "--channel", "headless", "--home", "/data/am", "upgrade-apply", "/h/.agentmux/headless/upgrade/plan.json"]
-        );
-        let plist = render_helper_plist(&p, exe, plan_path, log);
-        for needed in ["<key>Label</key><string>ai.agentmux.upgrade.1000</string>", "<key>RunAtLoad</key><true/>", "<string>upgrade-apply</string>", "<key>StandardErrorPath</key>"] {
-            assert!(plist.contains(needed), "{needed}\n{plist}");
-        }
-        assert!(!plist.contains("KeepAlive"), "a one-shot job is not restarted");
-        // A name with markup in it cannot break the file.
-        let tricky = render_helper_plist(&p, Path::new("/a&b/<x>/agentmux"), plan_path, log);
-        assert!(tricky.contains("/a&amp;b/&lt;x&gt;/agentmux"));
     }
 }
