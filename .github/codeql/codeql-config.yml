@@ -11,6 +11,7 @@ paths-ignore:
   - "**/*_tests.rs"
   - "**/*_test.rs"
   - "**/tests.rs"
+  - "crates/**/tests_*.rs"
   - "crates/**/fixtures/**"
   - "crates/**/testdata/**"
   # Frontend tests and their fixtures and snapshots.
@@ -27,3 +28,9 @@ paths-ignore:
   - "scripts/net-fault/**"
   - "scripts/benchmarks/**"
   - "scripts/dev/**"
+  # Measurement, screenshot, shortcut and upgrade-check harnesses: they run against our own builds on our machines or in
+  # CI, take no input from outside, and are never shipped.
+  - "scripts/perf/**"
+  - "scripts/ui-screenshots/**"
+  - "scripts/verify-shortcuts*.mjs"
+  - "scripts/linux-upgrade-harness/**"

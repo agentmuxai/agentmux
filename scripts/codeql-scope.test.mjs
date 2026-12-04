@@ -1,0 +1,71 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The code scanning scope (.github/codeql/codeql-config.yml) leaves out tests and developer-only tooling and nothing
+// that ships. This reads the ignore list and checks both sides with example paths.
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const config = readFileSync(join(ROOT, ".github/codeql/codeql-config.yml"), "utf8").replace(/\r\n/g, "\n");
+
+const patterns = config
+    .split("\n")
+    .map((l) => l.match(/^\s+- "(.+)"\s*$/)?.[1])
+    .filter(Boolean);
+
+/** A path glob as code scanning reads it: `**` crosses folders, `*` does not. */
+function globToRegExp(glob) {
+    const body = glob
+        .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+        .replace(/\*\*\//g, "\u0001")
+        .replace(/\*\*/g, "\u0002")
+        .replace(/\*/g, "[^/]*")
+        .replace(/\u0001/g, "(?:.*/)?")
+        .replace(/\u0002/g, ".*");
+    return new RegExp(`^${body}$`);
+}
+const ignored = (path) => patterns.some((p) => globToRegExp(p).test(path));
+
+describe("code scanning scope", () => {
+    it("reads the ignore list", () => {
+        expect(patterns.length).toBeGreaterThan(10);
+    });
+
+    it("leaves out tests, fixtures and developer-only harnesses", () => {
+        for (const path of [
+            "crates/srv/src/server/remote_ops/tests.rs",
+            "crates/srv-core/src/backend/vault/changes_tests.rs",
+            "crates/srv-core/src/backend/storage/filestore/tests_deltas.rs",
+            "crates/mcp/src/tests/terminal_tests.rs",
+            "frontend/app/view/agent/memory-reinjection.test.ts",
+            "scripts/perf/type-into-pane.mjs",
+            "scripts/ui-screenshots/lib/session.mjs",
+            "scripts/verify-shortcuts-l3-linux.mjs",
+            "scripts/linux-upgrade-harness/mirror/mirror.py",
+            "scripts/net-fault/proxy.mjs",
+            "docs/specs/SPEC_X.md",
+        ]) {
+            expect(ignored(path), path).toBe(true);
+        }
+    });
+
+    it("keeps what ships and what builds it in scope", () => {
+        for (const path of [
+            "crates/srv/src/server/local_session_update.rs",
+            "crates/srv-core/src/backend/vault/import/keeper.rs",
+            "crates/srv-core/src/backend/shellintegration/muxlog.mjs",
+            "crates/launcher/src/ui_liveness.rs",
+            "frontend/app/view/agent/components/layout-browser-input.ts",
+            ".github/workflows/build-server-package.yml",
+            ".github/actions/actions-broker/broker.py",
+            "scripts/package-server.sh",
+            "scripts/gen-ipc-catalog.mjs",
+            "scripts/release-gate.mjs",
+        ]) {
+            expect(ignored(path), path).toBe(false);
+        }
+    });
+});
