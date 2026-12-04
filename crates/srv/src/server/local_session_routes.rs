@@ -38,6 +38,10 @@ const WAIT_HOLD: Duration = Duration::from_secs(20);
 /// The UI fetches every file with its headers, so none needs it; each entry added here is a
 /// reviewed decision, and the test in `tests/local_session_route_tests.rs` holds it to a GET route.
 pub(crate) const COOKIE_ONLY_GET: &[&str] = &[];
+/// Routes that are the person's alone: a POST that takes the session pair and `Sec-Fetch-Site: same-origin`, and that the
+/// instance key does not open. Each entry is a reviewed decision; the test in `tests/local_session_route_tests.rs` holds each
+/// to a declared POST route and shows every other way of asking refused.
+pub(crate) const PERSON_SESSION_POST: &[&str] = &["/api/v1/person/app_update", "/api/v1/person/upgrade_request"];
 
 /// What the running server accepts: set once the web listener is bound.
 struct Shape {
@@ -120,6 +124,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/auth/logout", post(handle_logout))
         .route("/auth/sessions", post(handle_sessions))
         .route("/auth/shutdown", post(handle_shutdown))
+        .route("/auth/update", post(super::local_session_update::handle_update))
         .route("/auth/enter", get(handle_page).post(handle_enter))
         .route("/auth/enter.js", get(handle_script))
         .route("/auth/enter.css", get(handle_style))
@@ -133,7 +138,7 @@ pub(crate) fn routes() -> Router<AppState> {
 
 /// Why a request was refused. For the log; the answer never says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Reason {
+pub(super) enum Reason {
     Code,
     Host,
     Origin,
@@ -190,7 +195,7 @@ fn check_shape(shape: &Shape, headers: &HeaderMap, kind: Kind) -> Result<(), Rea
 }
 
 /// The same 403 for every refusal, in the same time: the wait is the same for every reason.
-async fn refuse(route: &'static str, reason: Reason) -> Response {
+pub(super) async fn refuse(route: &'static str, reason: Reason) -> Response {
     static DELAYED: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_DELAYED);
     let recent = store().note_failure(Instant::now());
     match recent {
@@ -219,7 +224,7 @@ fn no_store(mut r: Response) -> Response {
 /// `open` and the other commands: the shape of a non-browser caller, and a request that proves the
 /// caller holds the key on a channel it began with [`handle_hello`]. The key itself is never sent,
 /// and is not accepted on these routes.
-async fn channel_gate(headers: &HeaderMap, route: &'static str, body: &[u8]) -> Result<Admitted, Response> {
+pub(super) async fn channel_gate(headers: &HeaderMap, route: &'static str, body: &[u8]) -> Result<Admitted, Response> {
     let Some(shape) = SHAPE.get() else { return Err(refusal()) };
     if let Err(reason) = check_shape(shape, headers, Kind::Client) {
         return Err(refuse(route, reason).await);
@@ -236,7 +241,7 @@ async fn channel_gate(headers: &HeaderMap, route: &'static str, body: &[u8]) -> 
 }
 
 /// A 200 answer that carries the proof of the channel for the request it answers.
-fn proved(admitted: &Admitted, value: serde_json::Value) -> Response {
+pub(super) fn proved(admitted: &Admitted, value: serde_json::Value) -> Response {
     let body = serde_json::to_vec(&value).unwrap_or_default();
     let proof = local_proof::response_proof(&admitted.key, admitted.seq, 200, &body);
     let mut r = (StatusCode::OK, body).into_response();
@@ -487,11 +492,25 @@ async fn handle_signout_all(req: Request<Body>) -> Response {
 // ---- A browser's session on any other route ----
 
 /// How a route takes a session. Every route needs the cookie and the token, except the GETs named
-/// in [`COOKIE_ONLY_GET`].
+/// in [`COOKIE_ONLY_GET`], and the POSTs named in [`PERSON_SESSION_POST`], which are the person's alone.
 pub(crate) fn route_class(method: &Method, path: &str) -> RouteClass {
     use crate::backend::route_audience::Match;
-    let listed = *method == Method::GET && COOKIE_ONLY_GET.iter().any(|pattern| Match::Route(*pattern).matches(path));
-    if listed { RouteClass::CookieOnly } else { RouteClass::Both }
+    if *method == Method::GET && COOKIE_ONLY_GET.iter().any(|pattern| Match::Route(*pattern).matches(path)) {
+        RouteClass::CookieOnly
+    } else if *method == Method::POST && PERSON_SESSION_POST.contains(&path) {
+        RouteClass::PersonSession
+    } else {
+        RouteClass::Both
+    }
+}
+
+/// The answer of a person-only route to a request that did not come in as a confirmed browser session: the instance key (which
+/// every agent holds) is not the person.
+pub(crate) fn require_person(session: Option<&SessionId>) -> Result<(), Response> {
+    match session {
+        Some(_) => Ok(()),
+        None => Err((StatusCode::FORBIDDEN, Json(json!({ "ok": false, "error": "only the person, in their own browser, can do that" }))).into_response()),
+    }
 }
 
 fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -521,7 +540,7 @@ pub(crate) fn admit_session(req: &Request<Body>) -> Option<SessionId> {
     let headers = req.headers();
     check_shape(shape, headers, Kind::Any).ok()?;
     let class = route_class(req.method(), req.uri().path());
-    if class == RouteClass::CookieOnly && hval(headers, "sec-fetch-site") != Some("same-origin") {
+    if class != RouteClass::Both && hval(headers, "sec-fetch-site") != Some("same-origin") {
         return None;
     }
     let cookie = cookie_value(headers, &shape.cookie_name)?;

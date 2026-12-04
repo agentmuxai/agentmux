@@ -15,6 +15,7 @@ mod system_drive;
 mod drone;
 mod messaging;
 mod open_cli;
+mod update_cli;
 #[cfg(windows)]
 mod crash_monitor;
 

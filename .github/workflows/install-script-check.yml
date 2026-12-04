@@ -11,6 +11,7 @@ on:
   pull_request:
     paths:
       - 'scripts/install/**'
+      - 'scripts/linux-tarball-launcher.sh'
       - 'crates/common/update-keys.json'
       - '.github/workflows/install-script-check.yml'
   workflow_dispatch:

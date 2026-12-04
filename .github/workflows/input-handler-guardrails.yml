@@ -1,3 +1,4 @@
+# owner: product (AgentX's seat)
 name: Input-handler guardrails
 
 # Two grep-gate lints for the keystroke path, folded into one workflow (same

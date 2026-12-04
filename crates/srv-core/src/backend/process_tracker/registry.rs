@@ -318,6 +318,8 @@ struct RegistryEntry {
     /// against the current set so we only emit events for
     /// additions/removals — not on every poll tick.
     last_pids: HashSet<u32>,
+    /// Who started whom, noted at each poll, so a stopped harness's tree is found past an exited intermediate process.
+    ancestry: super::ancestry::Ancestry,
     /// Every PID handed to `assign` — the agent CLI itself, one per
     /// (re)spawn. `agent_started` excludes them and their non-shell
     /// children (MCP servers) from what we report.
@@ -386,6 +388,7 @@ impl AgentProcessRegistry {
                 tracker: tracker.clone(),
                 agent,
                 last_pids: HashSet::new(),
+                ancestry: super::ancestry::Ancestry::default(),
                 roots: HashSet::new(),
             },
         );
@@ -454,6 +457,18 @@ impl AgentProcessRegistry {
             None => return Vec::new(),
         };
         agent_started(tracker.list_members(), &roots)
+    }
+
+    /// Everything in `block_id`'s tree that descends from `root_pid`, MCP servers and shells included: what a stopped agent
+    /// CLI left behind. A Windows parent's death does not end its children, and the tree is told by each member's parent
+    /// pid, which stays what it was after the parent has gone, together with what the tracker's polls noted while the
+    /// intermediate processes were alive (`Ancestry`). Empty without a tracker.
+    pub fn descendants_of_pid(&self, block_id: &str, root_pid: u32) -> Vec<u32> {
+        let mut map = self.inner.lock();
+        let Some(entry) = map.get_mut(block_id) else { return Vec::new() };
+        let members = entry.tracker.list_members();
+        entry.ancestry.note(&members, agentmux_common::time::now_ms_u64());
+        entry.ancestry.descendants(root_pid, &members)
     }
 
     /// The block of the agent whose process tree holds any of `pids` (a process and its ancestors), if one does. Terminals
@@ -559,7 +574,9 @@ impl AgentProcessRegistry {
         super::roots_file::prune();
         let mut map = self.inner.lock();
         for (block_id, entry) in map.iter_mut() {
-            let current_members = agent_started(entry.tracker.list_members(), &entry.roots);
+            let members = entry.tracker.list_members();
+            entry.ancestry.note(&members, agentmux_common::time::now_ms_u64());
+            let current_members = agent_started(members, &entry.roots);
             let current_pids: HashSet<u32> = current_members.iter().map(|p| p.pid).collect();
 
             for added_pid in current_pids.difference(&entry.last_pids) {

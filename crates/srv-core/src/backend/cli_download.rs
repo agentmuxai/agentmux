@@ -492,7 +492,7 @@ fn copy_from_zip(file: std::fs::File, want: &str, dest: &Path) -> Result<bool, D
     let mut zip = zip::ZipArchive::new(file).map_err(|e| DownloadError::Unpack(e.to_string()))?;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| DownloadError::Unpack(e.to_string()))?;
-        if entry.is_file() && normalize(entry.name()) == want {
+        if entry.is_file() && normalize(&entry.name().map_err(|e| DownloadError::Unpack(e.to_string()))?) == want {
             copy_capped(&mut entry, dest)?;
             return Ok(true);
         }

@@ -90,7 +90,12 @@ pub(crate) fn plan_here(kind: &InstallKind, from: &str, to: &str) -> Result<Plan
     let web_port = CONTEXT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|c| c.web_port).ok_or("this server isn't serving yet")?;
     let channel = std::env::var("AGENTMUX_CHANNEL").unwrap_or_default();
     let home = HOME.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    plan_for(kind, from, to, web_port, &channel, home, std::process::id(), agentmux_common::time::now_secs_u64())
+    let plan = plan_for(kind, from, to, web_port, &channel, home, std::process::id(), agentmux_common::time::now_secs_u64())?;
+    // Right before the stop: an AgentMux of another version may have started while the agents' turns were waited for.
+    match crate::registry::shared_guard::beside_refusal(to) {
+        Some(why) => Err(why),
+        None => Ok(plan),
+    }
 }
 
 /// Write the plan, start the helper, and end this server. Blocking, and only called once the restart is decided. After an
@@ -281,6 +286,11 @@ static NOTE: Mutex<Option<(String, String)>> = Mutex::new(None);
 /// What to say with a staged `version`: why an upgrade to it did not finish earlier, if one did not.
 pub(crate) fn note_for(version: &str) -> Option<String> {
     NOTE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(to, _)| to == version).map(|(_, line)| line.clone())
+}
+
+/// What to say of the last upgrade or rollback that did not finish, whichever release it was for.
+pub(crate) fn last_failure() -> Option<String> {
+    NOTE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, line)| line.clone())
 }
 
 fn set_note(to: String, line: String) {

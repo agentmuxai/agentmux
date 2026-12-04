@@ -1,0 +1,86 @@
+# owner: platform (AgentY's seat)
+# Release rehearsal: the release's collection of files and its manifest step, over the artifacts of a build run you name.
+#
+# A `sign_test` dispatch proves one platform's build and signing; it does not run what the release does with the files afterwards:
+# the collection of each package from its own artifact, the check of the macOS DMG, the install scripts, and the manifest over the
+# lot. That is where a release can stop on a change to what a build uploads. This runs exactly those steps (scripts/release-flatten.sh
+# is the very script the release's sign-release and publish jobs run) over a finished run's artifacts, then builds the manifest and
+# checks it with a key made in the job and thrown away. Nothing is signed with a real key, no credential is used, nothing is
+# published or uploaded.
+#
+# Run it from main with the id of a finished run that uploaded the artifacts (a nightly's artifacts run, a release run's builds):
+#   gh workflow run release-rehearsal.yml --ref main -f run_id=<the run's id>
+# docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 8.
+name: Release rehearsal
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'The id of a finished run whose artifacts to collect (the number in its URL)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release-rehearsal-${{ inputs.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  rehearse:
+    name: Collect the files and make the manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    if: ${{ github.ref == 'refs/heads/main' }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ inputs.run_id }}
+    steps:
+      - name: The run id is a number
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]{1,20}$ ]] || { echo "::error::'$RUN_ID' is not a run id (the number in the run's URL)"; exit 1; }
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: Download the run's artifacts
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --dir release-artifacts
+          find release-artifacts -mindepth 1 -maxdepth 1 -type d | sort | sed 's|^release-artifacts/|artifact: |'
+
+      # The release is told the DMG's digest by the macOS publish job of its own run; here the digest is the artifact's own, so the
+      # check that a .dmg anywhere but the macos-dmg artifact stops the release still runs, and the digest comparison is trivial.
+      - name: The release's flatten step
+        run: |
+          set -euo pipefail
+          MACOS_DMG_SHA256=""
+          if [ -d release-artifacts/macos-dmg ]; then
+            MACOS_DMG_SHA256="$(find release-artifacts/macos-dmg -type f -name '*.dmg' -print0 | xargs -0 -r sha256sum | cut -d ' ' -f 1 | sort | tr '\n' ' ' | sed 's/ $//')"
+          fi
+          export MACOS_DMG_SHA256
+          bash scripts/release-flatten.sh release-artifacts dist-flat
+
+      - name: The release's manifest step, with a key made here
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          bash scripts/release-rehearse-manifest.sh dist-flat "v${VERSION}" rehearsal-work
+          {
+            echo "### Release rehearsal of run ${RUN_ID}"
+            echo
+            echo "The files of the run were collected as the release collects them and the manifest over them verifies:"
+            echo
+            echo '```'
+            ls -l dist-flat
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

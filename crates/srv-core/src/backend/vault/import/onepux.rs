@@ -27,7 +27,7 @@ const MOST_URLS: usize = 50;
 const MAX_ZIP_ENTRIES: usize = 100_000;
 
 pub fn looks_like(bytes: &[u8]) -> bool {
-    zip::ZipArchive::new(std::io::Cursor::new(bytes)).is_ok_and(|z| z.file_names().any(|n| n == "export.data"))
+    zip::ZipArchive::new(std::io::Cursor::new(bytes)).is_ok_and(|z| z.file_names().filter_map(Result::ok).any(|n| n.as_ref() == "export.data"))
 }
 
 pub fn read(bytes: &[u8]) -> Result<Imported, ReadError> {

@@ -564,26 +564,7 @@ jobs:
         env:
           MACOS_DMG_SHA256: ${{ needs.build-macos.outputs.dmg-sha256 }}
         run: |
-          mkdir -p dist-flat
-          # Each package file from the artifact that makes it and no other (a build job runs the built commit's code and can
-          # upload an artifact of its own): see the script for the list. A package file anywhere else stops the release.
-          bash scripts/release-collect-files.sh release-artifacts dist-flat
-          # The macOS DMG is the one in the artifact named macos-dmg, which only build-macos.yml's publish job uploads, after it
-          # has checked the DMG's signature, its stapled ticket and its team. A .dmg in any other artifact (the build job runs the
-          # built commit's code and can upload an artifact of its own) is not taken: it stops the release instead.
-          if [ -n "$(find release-artifacts -type f -name '*.dmg' ! -path 'release-artifacts/macos-dmg/*' -print -quit)" ]; then
-            echo "::error::a .dmg came in an artifact other than macos-dmg"; exit 1
-          fi
-          # ...and it is the file the publish job reported the digest of (none reported when the macOS build did not run).
-          have="$(find release-artifacts/macos-dmg -type f -name '*.dmg' -print0 2> /dev/null | xargs -0 -r node -e 'for (const f of process.argv.slice(1)) console.log(require("crypto").createHash("sha256").update(require("fs").readFileSync(f)).digest("hex"))' | sort | tr '\n' ' ')"
-          if [ "$have" != "${MACOS_DMG_SHA256:+$MACOS_DMG_SHA256 }" ]; then
-            echo "::error::the macOS DMG is not the one build-macos.yml published (digest reported: '${MACOS_DMG_SHA256:-none}')"; exit 1
-          fi
-          if [ -d release-artifacts/macos-dmg ]; then find release-artifacts/macos-dmg -type f -name "*.dmg" -exec cp {} dist-flat/ \; ; fi
-          # The install scripts are release assets too, so the signed manifest covers them: as agentmux-install.sh and agentmux-install.ps1 only (the old names install.sh and install.ps1 are no longer release assets; agentmux.ai/install.sh and agentmux.ai/install.ps1 are unchanged, the site copies these files when it ships)
-          # (docs/specs/SPEC_ONE_COMMAND_INSTALL_ALL_PLATFORMS_2026_11_01.md).
-          for f in install.sh install.ps1; do if [ -f "scripts/install/$f" ]; then cp "scripts/install/$f" "dist-flat/agentmux-$f"; fi; done
-          ls -l dist-flat/
+          bash scripts/release-flatten.sh release-artifacts dist-flat
 
       # The agent image this release pushed, by the digest of what was pushed: the app pulls
       # it by that digest, so a tag someone pushes later changes nothing for it. No digest
@@ -722,27 +703,7 @@ jobs:
         env:
           MACOS_DMG_SHA256: ${{ needs.build-macos.outputs.dmg-sha256 }}
         run: |
-          mkdir -p dist-flat
-          # Each package file from the artifact that makes it and no other (a build job runs the built commit's code and can
-          # upload an artifact of its own): see the script for the list. A package file anywhere else stops the release.
-          bash scripts/release-collect-files.sh release-artifacts dist-flat
-          # The macOS DMG is the one in the artifact named macos-dmg, which only build-macos.yml's publish job uploads, after it
-          # has checked the DMG's signature, its stapled ticket and its team. A .dmg in any other artifact (the build job runs the
-          # built commit's code and can upload an artifact of its own) is not taken: it stops the release instead.
-          if [ -n "$(find release-artifacts -type f -name '*.dmg' ! -path 'release-artifacts/macos-dmg/*' -print -quit)" ]; then
-            echo "::error::a .dmg came in an artifact other than macos-dmg"; exit 1
-          fi
-          # ...and it is the file the publish job reported the digest of (none reported when the macOS build did not run).
-          have="$(find release-artifacts/macos-dmg -type f -name '*.dmg' -print0 2> /dev/null | xargs -0 -r node -e 'for (const f of process.argv.slice(1)) console.log(require("crypto").createHash("sha256").update(require("fs").readFileSync(f)).digest("hex"))' | sort | tr '\n' ' ')"
-          if [ "$have" != "${MACOS_DMG_SHA256:+$MACOS_DMG_SHA256 }" ]; then
-            echo "::error::the macOS DMG is not the one build-macos.yml published (digest reported: '${MACOS_DMG_SHA256:-none}')"; exit 1
-          fi
-          if [ -d release-artifacts/macos-dmg ]; then find release-artifacts/macos-dmg -type f -name "*.dmg" -exec cp {} dist-flat/ \; ; fi
-          # The install scripts are release assets too, so the signed manifest covers them: as agentmux-install.sh and agentmux-install.ps1 only (the old names install.sh and install.ps1 are no longer release assets; agentmux.ai/install.sh and agentmux.ai/install.ps1 are unchanged, the site copies these files when it ships)
-          # (docs/specs/SPEC_ONE_COMMAND_INSTALL_ALL_PLATFORMS_2026_11_01.md).
-          for f in install.sh install.ps1; do if [ -f "scripts/install/$f" ]; then cp "scripts/install/$f" "dist-flat/agentmux-$f"; fi; done
-          echo "--- Release artifacts ---"
-          ls -lh dist-flat/
+          bash scripts/release-flatten.sh release-artifacts dist-flat
 
       # Signing is on (the sign-release job ran, and `publish` only runs if it
       # succeeded): the manifest goes up with the files, after a check that the
@@ -1247,3 +1208,52 @@ jobs:
             echo "$line"
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$warn" = 1 ]; then echo "::warning title=Microsoft Store::$line"; else echo "$line"; fi
+
+  # The last job: every channel a release must reach is read at its public address, and the run is red when one that is on is
+  # still behind after 30 minutes (scripts/release-channels.mjs; docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 1).
+  # It only reads: no secret, no environment, a read-only token for the GitHub API's rate limit. The release is already out when
+  # it runs, so a red result means "a channel is behind, say which", never "the release failed".
+  # Homebrew is advisory: the tap follows its own schedule until the release asks it to run (spec item 2 of the cut order), so it
+  # is printed but does not stop the run. Remove the flag when that dispatch ships. WinGet and the Store have their own lines above.
+  channels:
+    name: Every channel serves this release
+    needs: [gate, publish, publish-linux-repo]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.gate.outputs.version }}
+      LINUX_REPO_ROLE: ${{ vars.LINUX_REPO_ROLE }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            scripts/release-channels.mjs
+            scripts/release-manifest.mjs
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: Read each channel, waiting up to 30 minutes for one that is behind
+        run: |
+          set -euo pipefail
+          status=0
+          # A channel switched off on purpose is reported as off (the Linux repositories publish only when LINUX_REPO_ROLE is set).
+          off=()
+          if [ -z "$LINUX_REPO_ROLE" ]; then off+=(--off linux-repositories=LINUX_REPO_ROLE); fi
+          node scripts/release-channels.mjs --tag "v${VERSION}" --repo "$GITHUB_REPOSITORY" --wait-minutes 30 --advisory homebrew "${off[@]}" | tee channels.txt || status=$?
+          {
+            echo "### Channels for v${VERSION}"
+            echo
+            echo '```'
+            cat channels.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

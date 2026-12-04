@@ -286,6 +286,11 @@ pub fn resolve_started(broker: &Arc<Broker>, mstore: &Arc<Store>, version: &str)
 /// latest, so a newer one appearing meanwhile stops the flow. The agents in
 /// `askers` (their panes) are told if it stops short, and why.
 pub fn start_upgrade(version: String, askers: Vec<String>) {
+    start_upgrade_with(version, askers, false);
+}
+
+/// [`start_upgrade`], with `now`: the restart does not wait for agents to finish their turns (Restart now).
+pub fn start_upgrade_with(version: String, askers: Vec<String>, now: bool) {
     tokio::spawn(async move {
         let stop = |why: &str| {
             tracing::info!(version = %version, why, "upgrade request: stopped");
@@ -338,7 +343,7 @@ pub fn start_upgrade(version: String, askers: Vec<String>) {
         if !still_latest(&s) {
             return stop(&newer(&s));
         }
-        if let Err(e) = crate::backend::update::restart::start(false, askers.clone()) {
+        if let Err(e) = crate::backend::update::restart::start(now, askers.clone()) {
             stop(&format!("the restart couldn't start ({e})"));
         }
     });

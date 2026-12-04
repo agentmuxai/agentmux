@@ -840,6 +840,15 @@ impl Controller for AcpController {
         Some(Arc::clone(&self.health_monitor))
     }
 
+    fn cancel_turn(&self) -> Result<(), String> {
+        let inner = self.inner.lock().unwrap();
+        let (Some(tx), Some(session_id)) = (inner.stdin_tx.as_ref(), inner.session_id.as_ref()) else {
+            return Err("the harness has no open session to cancel".to_string());
+        };
+        let cancel = serde_json::json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session_id } });
+        tx.try_send(cancel.to_string()).map_err(|e| format!("session/cancel was not sent: {e}"))
+    }
+
     fn controller_type(&self) -> &str {
         BLOCK_CONTROLLER_ACP
     }

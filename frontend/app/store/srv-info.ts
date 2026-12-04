@@ -28,6 +28,28 @@ let connAnswered = false;
 export function noteSrvConnectionOpened(): void {
     connSentInfo = false;
     connAnswered = false;
+    setSrvInfoFresh(false);
+    setSrvLinkDown(false);
+}
+
+const [srvInfoFresh, setSrvInfoFresh] = createSignal(false);
+const [srvLinkDown, setSrvLinkDown] = createSignal(false);
+
+/** The connection to srv is closed and not yet opened again. */
+export { srvLinkDown };
+
+/**
+ * srv's version as the *current* connection reported it: undefined from the moment a connection opens until its `srvinfo`
+ * arrives. `srvInfo()` alone still holds the last connection's answer in between, which is the old server's when the
+ * restart has only just reached this page.
+ */
+export function freshSrvVersion(): string | undefined {
+    return srvInfoFresh() ? srvInfo()?.version : undefined;
+}
+
+/** Called when the WebSocket connection closes. */
+export function noteSrvConnectionLost(): void {
+    setSrvLinkDown(true);
 }
 
 /**
@@ -69,6 +91,7 @@ export function noteSrvInfoMessage(
 export function onSrvInfo(data: Partial<SrvInfo> | null | undefined): boolean {
     if (typeof data?.version !== "string" || data.version === "") return false;
     setSrvSilent(false);
+    setSrvInfoFresh(true);
     setSrvInfo({
         version: data.version,
         platform: data.platform ?? "",

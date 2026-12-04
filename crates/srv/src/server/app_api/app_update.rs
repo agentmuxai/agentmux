@@ -57,6 +57,14 @@ pub(crate) async fn handle_host_app_update(
         return (StatusCode::FORBIDDEN, Json(json!({ "ok": false, "error": "only the AgentMux host can do that" })))
             .into_response();
     }
+    app_update_action(&body)
+}
+
+/// The click itself, whoever relays it: the host (desktop) or the person's own browser session (Headless).
+fn app_update_action(body: &HostAppUpdateAction) -> axum::response::Response {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    use axum::Json;
     let result = match body.action.as_str() {
         "download" => crate::backend::update::download::start(),
         "restart" => crate::backend::update::restart::start(body.now, Vec::new()),
@@ -67,6 +75,19 @@ pub(crate) async fn handle_host_app_update(
         Ok(status) => Json(json!({ "ok": true, "data": status })).into_response(),
         Err(e) => (StatusCode::CONFLICT, Json(json!({ "ok": false, "error": e }))).into_response(),
     }
+}
+
+/// `POST /api/v1/person/app_update`: the same clicks, from the person's own confirmed browser on a Headless instance, which has
+/// no host. The route class (`PersonSession`) takes the session pair and the browser's same-origin word; this refuses what did
+/// not come in as a session, such as the instance key.
+pub(crate) async fn handle_person_app_update(
+    session: Option<axum::Extension<crate::server::local_session::SessionId>>,
+    axum::Json(body): axum::Json<HostAppUpdateAction>,
+) -> axum::response::Response {
+    if let Err(refused) = crate::server::local_session_routes::require_person(session.as_ref().map(|s| &s.0)) {
+        return refused;
+    }
+    app_update_action(&body)
 }
 
 /// `POST /api/v1/host/upgrade_request`: the user's Upgrade now / Later on an
@@ -84,10 +105,30 @@ pub(crate) async fn handle_host_upgrade_request(
         return (StatusCode::FORBIDDEN, Json(json!({ "ok": false, "error": "only the AgentMux host can answer an upgrade request" })))
             .into_response();
     }
+    answer_upgrade_request(&state, &body)
+}
+
+fn answer_upgrade_request(state: &AppState, body: &crate::backend::upgrade_request::UpgradeRequestAnswer) -> axum::response::Response {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    use axum::Json;
     match crate::backend::upgrade_request::answer(&state.broker, &state.mstore, &body.id, &body.version, body.accept) {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(e) => (StatusCode::CONFLICT, Json(json!({ "ok": false, "error": e }))).into_response(),
     }
+}
+
+/// `POST /api/v1/person/upgrade_request`: the person's Upgrade now / Later on an agent's upgrade request, from their own
+/// confirmed browser on a Headless instance (see [`handle_person_app_update`]).
+pub(crate) async fn handle_person_upgrade_request(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    session: Option<axum::Extension<crate::server::local_session::SessionId>>,
+    axum::Json(body): axum::Json<crate::backend::upgrade_request::UpgradeRequestAnswer>,
+) -> axum::response::Response {
+    if let Err(refused) = crate::server::local_session_routes::require_person(session.as_ref().map(|s| &s.0)) {
+        return refused;
+    }
+    answer_upgrade_request(&state, &body)
 }
 
 /// Query of `GET /api/v1/app/update-status`.
@@ -110,6 +151,17 @@ pub(crate) async fn handle_update_status(
         }
     }
     axum::Json(crate::backend::update::check::current_status())
+}
+
+/// Start the upgrade to `version` on the person's word (their own turn, or their own run of `agentmux update`): prompts other
+/// agents raised for this release are answered by it, and `askers` (panes) hear if it stops short. `now` skips the wait for
+/// agents to finish their turns.
+pub(crate) async fn begin_upgrade(state: &AppState, version: String, mut askers: Vec<String>, now: bool) -> crate::backend::upgrade_request::Outcome {
+    use crate::backend::upgrade_request;
+    askers.extend(upgrade_request::resolve_started(&state.broker, &state.mstore, &version));
+    crate::sagas::sensitive_window::answered_by_another(state, "upgrade", "version", &version, "The person's own request started this upgrade");
+    upgrade_request::start_upgrade_with(version.clone(), askers, now);
+    upgrade_request::Outcome::Started { version, stopping: crate::backend::update::restart::stopping_now().await }
 }
 
 /// `POST /api/v1/agent/self/upgrade`: the `App` tool's `upgrade`. Starts the
@@ -147,13 +199,7 @@ pub(crate) async fn handle_request_upgrade(
     let outcome = match crate::sagas::self_quit::gate_upgrade(provenance.as_ref(), &req.user_instruction) {
         Ok(()) => {
             tracing::info!(agent, version = %version, reason, "upgrade: the user's own turn asked; starting");
-            // Prompts other agents raised for this release are answered by it;
-            // they and this agent hear if the upgrade stops short.
-            let mut askers = upgrade_request::resolve_started(&state.broker, &state.mstore, &version);
-            crate::sagas::sensitive_window::answered_by_another(&state, "upgrade", "version", &version, "The person's own request started this upgrade");
-            askers.push(block_id.clone());
-            upgrade_request::start_upgrade(version.clone(), askers);
-            Outcome::Started { version, stopping: crate::backend::update::restart::stopping_now().await }
+            begin_upgrade(&state, version, vec![block_id.clone()], false).await
         }
         Err(refusal) => {
             tracing::info!(agent, version = %version, reason, why = refusal.as_str(), "upgrade: asking as a sensitive request");

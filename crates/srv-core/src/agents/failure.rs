@@ -221,14 +221,54 @@ fn names_route_credits(hay: &str) -> bool {
 }
 
 /// The sentence of a route refusal in `text` (the gateway's own words, from where one begins to the end of its line or JSON
-/// string), or `None` when the failure is not one. `lower` is `text` lower-cased.
-fn route_refusal_sentence<'a>(text: &'a str, lower: &str) -> Option<&'a str> {
+/// string), or `None` when the failure is not one. `lower` is `text` lower-cased. In a JSON string the sentence may hold
+/// quotes of its own, written `\"`; they belong to it, and only an unescaped quote closes it.
+fn route_refusal_sentence<'a>(text: &'a str, lower: &str) -> Option<std::borrow::Cow<'a, str>> {
     let at = ROUTE_REFUSAL_MARKS.iter().filter_map(|m| lower.find(m)).min()?;
     let rest = text.get(at..)?;
-    let end = rest.find(['"', '\n', '}']).unwrap_or(rest.len());
-    let sentence = rest[..end].trim().trim_end_matches('\\').trim();
+    let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let in_string = unescaped_quotes(&text[line_start..at]) % 2 == 1;
+    let sentence = rest[..sentence_end(rest, in_string)].trim().trim_end_matches('\\').trim();
+    let sentence = sentence.replace("\\\"", "\"");
     let cut = sentence.char_indices().nth(400).map_or(sentence.len(), |(i, _)| i);
-    (!sentence.is_empty()).then_some(&sentence[..cut])
+    (!sentence.is_empty()).then(|| std::borrow::Cow::Owned(sentence[..cut].to_string()))
+}
+
+/// How many quotes of `s` are not escaped by a backslash.
+fn unescaped_quotes(s: &str) -> usize {
+    let mut count = 0;
+    let mut escaped = false;
+    for c in s.chars() {
+        match c {
+            '\\' if !escaped => escaped = true,
+            '"' if !escaped => {
+                count += 1;
+                escaped = false;
+            }
+            _ => escaped = false,
+        }
+    }
+    count
+}
+
+/// Where the sentence at the start of `rest` ends: at the end of its line, at the quote that closes the JSON string it is in
+/// (`in_string`; an escaped quote does not), or, outside a string, at a closing brace.
+fn sentence_end(rest: &str, in_string: bool) -> usize {
+    let mut escaped = false;
+    for (i, c) in rest.char_indices() {
+        match c {
+            '\n' => return i,
+            '\\' if !escaped => {
+                escaped = true;
+                continue;
+            }
+            '"' if in_string && !escaped => return i,
+            '}' if !in_string => return i,
+            _ => {}
+        }
+        escaped = false;
+    }
+    rest.len()
 }
 
 #[allow(clippy::too_many_arguments)]

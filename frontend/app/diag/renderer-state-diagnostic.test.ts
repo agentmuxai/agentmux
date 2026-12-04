@@ -32,7 +32,7 @@ describe("pane stats", () => {
         const offA = registerPaneStats("aaaaaaaa-1111", () => ({ rows: 40, search: 0 }));
         const offB = registerPaneStats("bbbbbbbb-2222", () => ({ rows: 900, search: 2 }));
         expect(collectPaneStats().map((s) => s.blockId)).toEqual(["bbbbbbbb-2222", "aaaaaaaa-1111"]);
-        expect(paneTotals()).toEqual({ panes: 2, rows: 940, searches: 1, maxRows: 900 });
+        expect(paneTotals()).toEqual({ panes: 2, rows: 940, searches: 1, maxRows: 900, bytes: 0 });
         offB();
         expect(collectPaneStats().map((s) => s.blockId)).toEqual(["aaaaaaaa-1111"]);
         offA();
@@ -77,6 +77,36 @@ describe("the renderer state line", () => {
         });
         expect(state.dom).toBeGreaterThan(0);
         off.forEach((f) => f());
+    });
+
+    it("says how much text each pane holds, in KB, and the total", () => {
+        const off = [
+            registerPaneStats("eeeeeeee-1111", () => ({ rows: 50, search: 0, bytes: 3 * 1024 * 1024 })),
+            registerPaneStats("ffffffff-2222", () => ({ rows: 40, search: 0, bytes: 512 })),
+            registerPaneStats("gggggggg-3333", () => ({ rows: 30, search: 0 })),
+        ];
+        const state = collectRendererState();
+        expect(state.panes.kb).toBe(3073);
+        expect(state.top.map((t) => [t.b, t.kb])).toEqual([["eeeeeeee", 3072], ["ffffffff", 1], ["gggggggg", 0]]);
+        off.forEach((f) => f());
+    });
+
+    it("estimates the memory of the page's decoded pictures and canvases, which the heap figure leaves out", () => {
+        const loaded = (w: number, h: number, complete = true): HTMLImageElement => {
+            const img = document.createElement("img");
+            Object.defineProperty(img, "complete", { value: complete });
+            Object.defineProperty(img, "naturalWidth", { value: w });
+            Object.defineProperty(img, "naturalHeight", { value: h });
+            return img;
+        };
+        const canvas = document.createElement("canvas");
+        canvas.width = 1024;
+        canvas.height = 1024;
+        // Two screenshots of 1750 x 1263 (about 8.4 MB each) and one still loading, which holds nothing yet.
+        document.body.append(loaded(1750, 1263), loaded(1750, 1263), loaded(4000, 4000, false), canvas);
+        expect(collectRendererState().media).toEqual({ img: { n: 2, mb: 17 }, cv: { n: 1, mb: 4 } });
+        document.body.innerHTML = "";
+        expect(collectRendererState().media).toEqual({ img: { n: 0, mb: 0 }, cv: { n: 0, mb: 0 } });
     });
 
     it("counts the transcript rows in the document: every pane's tail, the largest tail, and the virtualized rows", () => {

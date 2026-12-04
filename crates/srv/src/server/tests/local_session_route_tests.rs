@@ -623,13 +623,92 @@ fn every_route_takes_both_the_cookie_and_the_token_unless_it_is_named_cookie_onl
     for route in declared().filter(|route| route.method != "ANY") {
         let method = Method::from_bytes(route.method.as_bytes()).expect("a method");
         let class = route_class(&method, &sample(route.path));
-        let named = method == Method::GET && COOKIE_ONLY_GET.contains(&route.path);
-        let want = if named { RouteClass::CookieOnly } else { RouteClass::Both };
+        let cookie_only = method == Method::GET && COOKIE_ONLY_GET.contains(&route.path);
+        let person_only = method == Method::POST && PERSON_SESSION_POST.contains(&route.path);
+        let want = if cookie_only {
+            RouteClass::CookieOnly
+        } else if person_only {
+            RouteClass::PersonSession
+        } else {
+            RouteClass::Both
+        };
         assert_eq!(class, want, "{method} {}", route.path);
     }
     for listed in COOKIE_ONLY_GET {
         let methods: Vec<&str> = declared().filter(|r| r.path == *listed).map(|r| r.method).collect();
         assert_eq!(methods, ["GET"], "{listed} is a route that takes GET and nothing else");
+    }
+    for listed in PERSON_SESSION_POST {
+        let methods: Vec<&str> = declared().filter(|r| r.path == *listed).map(|r| r.method).collect();
+        assert_eq!(methods, ["POST"], "{listed} is a route that takes POST and nothing else");
+    }
+}
+
+/// The person-only routes, the way a page sends each: a body the handler accepts, and one it answers a refusal to.
+const PERSON_ONLY_BODIES: &[(&str, &str)] = &[
+    ("/api/v1/person/app_update", r#"{"action":"cancel"}"#),
+    ("/api/v1/person/upgrade_request", r#"{"id":"none","version":"0.0.0","accept":false}"#),
+];
+
+#[test]
+fn every_person_only_route_has_a_case_in_the_test_below() {
+    let mut named: Vec<&str> = PERSON_ONLY_BODIES.iter().map(|(path, _)| *path).collect();
+    let mut listed: Vec<&str> = PERSON_SESSION_POST.to_vec();
+    named.sort_unstable();
+    listed.sort_unstable();
+    assert_eq!(named, listed);
+}
+
+/// A route of the class `PersonSession` is the person's alone: it takes the session pair and the page's same-origin word, and the
+/// instance key, which every agent on the machine holds, never opens it, alone or beside a good session.
+#[tokio::test]
+async fn a_person_only_route_answers_the_confirmed_browser_and_nothing_else() {
+    let _only = ONE_AT_A_TIME.lock().await;
+    ensure_shape();
+    let router = build_router(test_state());
+    let (cookie, token) = signed_in_browser(&router).await;
+    let ask = |path: &str, body: &str, hs: &[(&str, &str)]| request(Method::POST, path, hs, body);
+    for (path, body) in PERSON_ONLY_BODIES {
+        let page = [("host", HOST), ("cookie", cookie.as_str()), (TOKEN_HEADER, token.as_str()), ("sec-fetch-site", "same-origin")];
+        let without = |drop: &str| -> Vec<(&str, &str)> { page.iter().copied().filter(|(k, _)| *k != drop).collect() };
+        let status = |hs: Vec<(&str, &str)>| {
+            let req = ask(path, body, &hs);
+            let router = router.clone();
+            async move { call(&router, req).await }
+        };
+
+        // Each way that is not the person's own page is refused before the handler: the key alone is refused by the handler.
+        let (key_only, _, key_body) = status(vec![("host", HOST), (AUTH_KEY_HEADER, KEY), ("sec-fetch-site", "same-origin")]).await;
+        assert_eq!(key_only, 403, "{path}: the instance key alone");
+        assert!(key_body.contains("only the person"), "{path}: {key_body}");
+        let mut key_and_session = page.to_vec();
+        key_and_session.push((AUTH_KEY_HEADER, KEY));
+        assert_eq!(status(key_and_session).await.0, 403, "{path}: the key beside a good session is still the key");
+        assert_eq!(status(vec![("host", HOST), ("cookie", cookie.as_str()), ("sec-fetch-site", "same-origin")]).await.0, 401, "{path}: a cookie alone");
+        assert_eq!(status(vec![("host", HOST), (TOKEN_HEADER, token.as_str()), ("sec-fetch-site", "same-origin")]).await.0, 401, "{path}: a token alone");
+        assert_eq!(status(without("sec-fetch-site")).await.0, 401, "{path}: no word from the browser that it is the page");
+        let mut cross = without("sec-fetch-site");
+        cross.push(("sec-fetch-site", "cross-site"));
+        assert_eq!(status(cross).await.0, 401, "{path}: a request from another site");
+        let mut other_origin = page.to_vec();
+        other_origin.push(("origin", "http://evil.test"));
+        assert_eq!(status(other_origin).await.0, 401, "{path}: another origin");
+        let mut other_host = without("host");
+        other_host.push(("host", "localhost:7777"));
+        assert_eq!(status(other_host).await.0, 401, "{path}: another host name");
+        assert_eq!(status(vec![("host", HOST), ("sec-fetch-site", "same-origin")]).await.0, 401, "{path}: nothing");
+
+        // The confirmed browser's own page reaches the handler: whatever it answers, it is not a refusal of who is asking.
+        let (answered, _, said) = status(page.to_vec()).await;
+        assert!(!matches!(answered, 401 | 403), "{path}: {answered} {said}");
+    }
+
+    // Signing the browser out ends it for these routes too.
+    let (status, _, _) = call(&router, from_browser(Method::POST, "/auth/signout", &cookie, &token, &[("sec-fetch-site", "same-origin")])).await;
+    assert_eq!(status, 200);
+    for (path, body) in PERSON_ONLY_BODIES {
+        let req = request(Method::POST, path, &[("host", HOST), ("cookie", cookie.as_str()), (TOKEN_HEADER, token.as_str()), ("sec-fetch-site", "same-origin")], body);
+        assert_eq!(call(&router, req).await.0, 401, "{path}: after sign-out");
     }
 }
 
@@ -742,4 +821,90 @@ async fn a_ui_file_asked_for_by_another_name_is_refused_and_by_the_servers_own_i
     let (status, hs, body) = call(&router, request(Method::GET, "/", &[("host", HOST)], "")).await;
     assert_eq!(status, 200);
     assert!(body.contains("agentmux-ui") && hs.get(header::CONTENT_SECURITY_POLICY).is_some());
+}
+
+fn release_status(current: &str, latest: &str) -> crate::backend::update::check::AppUpdateStatus {
+    crate::backend::update::check::AppUpdateStatus {
+        state: if current == latest { "up-to-date" } else { "available" }.into(),
+        current: current.into(),
+        latest: Some(latest.into()),
+        url: None,
+        notes: None,
+        published_at: None,
+        checked_ms: 0,
+        install: "headless-user".into(),
+        asset: None,
+        can_download: true,
+        download_blocked: None,
+        download: None,
+        install_first: None,
+        rev: 0,
+    }
+}
+
+#[tokio::test]
+async fn the_update_route_answers_the_plan_to_a_proved_caller_and_to_nobody_else() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    ensure_shape();
+    let router = build_router(test_state());
+    let mut open = Open::connect(&router).await;
+    let answer = open.ask(&router, "/auth/update", r#"{"action":"status"}"#).await;
+    let plan = serde_json::from_str::<serde_json::Value>(&answer).unwrap()["plan"].clone();
+    assert!(plan["current"].is_string() && plan["install"].is_string(), "{answer}");
+    // No proof, a request from a page, a word it does not know, and a body it cannot read are all the same refusal.
+    let unsigned = request(Method::POST, "/auth/update", &[("host", HOST)], r#"{"action":"status"}"#);
+    assert_eq!(call(&router, unsigned).await.0, 403);
+    assert_eq!(call(&router, from_page("/auth/update", r#"{"action":"status"}"#)).await.0, 403);
+    let (req, _) = open.command("/auth/update", r#"{"action":"format-the-disk"}"#);
+    assert_eq!(call(&router, req).await.0, 403);
+    let (req, _) = open.command("/auth/update", "not json");
+    assert_eq!(call(&router, req).await.0, 403);
+}
+
+#[tokio::test]
+async fn a_cancel_from_anything_but_the_persons_own_run_is_not_taken() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    ensure_shape();
+    let router = build_router(test_state());
+    let mut open = Open::connect(&router).await;
+    for how in [ConfirmHow::Refused("agent:opaz".into()), ConfirmHow::Unknown, ConfirmHow::Forwarded] {
+        let answer = open.ask_from(&router, "/auth/update", r#"{"action":"cancel"}"#, how.clone()).await;
+        assert!(answer.contains("not_person"), "{how:?}: {answer}");
+    }
+    // A bare connection with no process to find is not the person's either.
+    let answer = open.ask_raw(&router, "/auth/update", r#"{"action":"cancel"}"#).await;
+    assert!(answer.contains("not_person"), "{answer}");
+}
+
+#[tokio::test]
+async fn an_upgrade_is_never_started_for_a_run_that_is_not_the_persons_own() {
+    use crate::server::local_session_update::{decide, UpdateAnswer};
+    let state = test_state();
+    let available = release_status("0.60.54", "0.60.55");
+    // An agent's run files a request in its name; an agent this server does not know has none to file, so nothing happens.
+    for how in [ConfirmHow::Refused("agent:ghost".into()), ConfirmHow::Refused("not-an-agent".into()), ConfirmHow::Unknown, ConfirmHow::Forwarded] {
+        let answer = decide(&state, &how, &available, None, false).await;
+        assert!(matches!(answer, UpdateAnswer::NotPerson { .. }), "{how:?}: {answer:?}");
+    }
+    // Whoever asks, the same rule says what may be installed.
+    let current = release_status("0.60.55", "0.60.55");
+    assert_eq!(decide(&state, &ConfirmHow::Outside, &current, None, false).await, UpdateAnswer::UpToDate { current: "0.60.55".into() });
+    assert!(matches!(decide(&state, &ConfirmHow::Outside, &available, Some("0.60.99"), false).await, UpdateAnswer::Unavailable { .. }));
+    let mut blocked = available.clone();
+    blocked.can_download = false;
+    assert!(matches!(decide(&state, &ConfirmHow::Outside, &blocked, None, false).await, UpdateAnswer::Unavailable { .. }));
+}
+
+#[tokio::test]
+async fn a_rollback_starts_nothing_here_whoever_asks_and_says_why() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    ensure_shape();
+    let router = build_router(test_state());
+    let mut open = Open::connect(&router).await;
+    // This server is not a Headless install that upgrades itself, so there is nothing to go back to, for the person's own run
+    // and for an agent's alike; nothing is started and no request is filed.
+    for how in [ConfirmHow::Outside, ConfirmHow::Refused("agent:opaz".into()), ConfirmHow::Unknown] {
+        let answer = open.ask_from(&router, "/auth/update", r#"{"action":"rollback"}"#, how.clone()).await;
+        assert!(answer.contains("unavailable") && !answer.contains("rollback_started") && !answer.contains("rollback_requested"), "{how:?}: {answer}");
+    }
 }

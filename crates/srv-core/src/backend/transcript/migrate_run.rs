@@ -96,6 +96,9 @@ pub fn summarize(reports: &[Report], dry_run: bool, hold_budget_ms: u64) -> Summ
             Outcome::DryRun => s.dry_ran += 1,
             Outcome::Empty => s.empty += 1,
             Outcome::Stale => s.stale += 1,
+            // A plan the whole-file build replaced; `run_zone` does not return it, but it is stale
+            // work all the same if it ever reaches here.
+            Outcome::PlanMismatch => s.stale += 1,
             Outcome::Busy => s.busy += 1,
             Outcome::Failed(_) => s.failed += 1,
             Outcome::Stopped => s.stopped += 1,

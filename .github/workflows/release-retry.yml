@@ -1,0 +1,51 @@
+# owner: platform (AgentY's seat)
+# Release retry: a release run that failed for a known infrastructure reason is tried again once.
+#
+# Every 15 minutes this looks at the newest Release run. When it failed, is its first attempt, is less than 12 hours old and EVERY
+# failed job's log matches a rule of scripts/release-retry-rules.json (the disk image tool busy, a registry's rate limit, a runner
+# that lost its connection, the compiler out of memory, a package download that failed on the network), it runs the failed jobs
+# again, once. A failure the list does not know stays red. The summary names jobs and rules, never log text.
+# docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 4. The re-run is the one a person does with "Re-run failed jobs": the
+# gated jobs (the signing environments) ask for their approval again as they do then.
+name: Release retry
+
+on:
+  schedule:
+    - cron: '3,18,33,48 * * * *' # every 15 minutes
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: release-retry
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          sparse-checkout: |
+            scripts/release-retry.mjs
+            scripts/release-retry-rules.json
+            scripts/release-channels.mjs
+            scripts/release-manifest.mjs
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: Try the newest release run again when its failure is a known one
+        run: |
+          set -euo pipefail
+          node scripts/release-retry.mjs --repo "$GITHUB_REPOSITORY" | tee retry.md
+          cat retry.md >> "$GITHUB_STEP_SUMMARY"

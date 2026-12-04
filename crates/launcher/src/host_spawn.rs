@@ -179,6 +179,25 @@ pub(crate) fn spawn_host_supervised(
     Some(host_child)
 }
 
+/// The X server can die after the launcher started (an Xwayland that a splash window or a driver
+/// took down): the compositor keeps the socket and nothing answers, and Chromium's X start in the
+/// host then waits on it forever, with no window. Ask again at every spawn, and leave `DISPLAY`
+/// out of the host's environment when the server does not answer.
+#[cfg(not(target_os = "windows"))]
+fn drop_hung_display(host_cmd: &mut tokio::process::Command) {
+    #[cfg(target_os = "linux")]
+    if let Ok(display) = std::env::var("DISPLAY") {
+        if agentmux_common::x11_liveness::probe_display(&display, agentmux_common::x11_liveness::X11_ANSWER_DEADLINE)
+            == agentmux_common::x11_liveness::X11Liveness::Unresponsive
+        {
+            log(&format!("x11: DISPLAY={display} does not answer; starting the host without it (Wayland only)"));
+            host_cmd.env_remove("DISPLAY");
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = host_cmd;
+}
+
 /// Spawn the CEF host on Unix with the srv endpoints + canonical
 /// data-dir env handed off, mirroring `spawn_host_supervised` minus the
 /// Windows-only machinery (Job Object assignment, CREATE_SUSPENDED /
@@ -249,6 +268,7 @@ pub(crate) fn spawn_host_unix(
         .process_group(0);
     drop_background_if_no_tray(&mut host_cmd, crate::tray::unavailable());
     set_launch_env(&mut host_cmd);
+    drop_hung_display(&mut host_cmd);
     if disable_gpu {
         host_cmd.arg("--disable-gpu");
     }

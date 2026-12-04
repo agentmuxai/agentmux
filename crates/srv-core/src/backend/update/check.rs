@@ -157,8 +157,13 @@ pub struct WaitingOn {
     pub agent: String,
     /// Why it is waited for. `turn`: it is in the middle of a turn. A turn that is held up says by what:
     /// `network_retry` (its request to the model got no answer and is being tried again) or `api_retry` (the
-    /// model's API answered with an error and the request is being tried again).
+    /// model's API answered with an error and the request is being tried again). `acp_turn`: the harness is an ACP one, which
+    /// cannot be asked to pause between steps, so its turn is cancelled when `cancel_in_s` runs out.
     pub why: String,
+    /// For `acp_turn`: seconds until the restart cancels the turn (0 once it has been asked to).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub cancel_in_s: Option<u32>,
 }
 
 /// Where a download of a release stands.

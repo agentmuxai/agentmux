@@ -1,3 +1,4 @@
+# owner: platform (AgentY's seat)
 # Store listing check: is the Microsoft Store behind the latest release?
 #
 # Daily. Reads the package version the Store's public display catalog names for the app (the listing's last-updated time

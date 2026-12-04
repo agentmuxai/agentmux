@@ -38,6 +38,10 @@ pub(crate) async fn exit_if_requested() {
         println!("{line}");
         std::process::exit(if line == "works" { 0 } else { 1 });
     }
+    if let Some(SrvCommand::Update { port, key_file, check, yes, version, now, rollback }) = cli.command {
+        let remote = crate::update_cli::Remote { wavedata: cli.wavedata.clone(), port, key_file };
+        std::process::exit(crate::update_cli::command(remote, crate::update_cli::Options { check, yes, version, now, rollback }).await);
+    }
     let (name, port, key_file, print, origin) = match cli.command {
         Some(SrvCommand::Open { port, key_file, print, origin }) => ("open", port, key_file, print, origin),
         Some(SrvCommand::Logout { port, key_file }) => ("logout", port, key_file, false, None),
@@ -336,7 +340,7 @@ impl HttpServer {
         Ok((status, proof, answer.to_vec(), signed.seq))
     }
 
-    async fn post(&self, path: &str, body: serde_json::Value) -> Result<serde_json::Value, String> {
+    pub(crate) async fn post(&self, path: &str, body: serde_json::Value) -> Result<serde_json::Value, String> {
         let bytes = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
         let mut begun_again = false;
         loop {
@@ -385,7 +389,7 @@ impl Server for HttpServer {
     }
 }
 
-struct Stdio;
+pub(crate) struct Stdio;
 
 impl Terminal for Stdio {
     fn is_terminal(&self) -> bool {

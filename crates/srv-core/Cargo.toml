@@ -112,7 +112,7 @@ aes = "0.8"
 cbc = "0.1"
 hkdf = "0.12"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
-calamine = { version = "0.36", default-features = false }
+calamine = { version = "0.39", default-features = false }
 lopdf = { version = "0.45", default-features = false }
 hex = "0.4"
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
@@ -124,7 +124,7 @@ curve25519-dalek = { version = "5", default-features = false }
 # (backed by `subtle`, already present transitively). See
 # messaging/whatsapp/webhook.rs.
 hmac = "0.12"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
 # The Windows portable release is an LZMA2 + BCJ2 .7z, which Windows' own
 # tar.exe can't read (no liblzma): the updater decodes it itself. Decompression
 # only (docs/specs/SPEC_UPDATE_UNPACK_7Z_IN_RUST_2026_10_19.md).

@@ -41,19 +41,23 @@ const WATCH_MS = 3000;
 const SHIFT = 8; // CDP's modifier bit for Shift
 
 /**
- * The in-page probe. `__minLab.arm(blockId, chip)` records, until `read()`: the Event Timing entries of the click, the long
+ * The in-page probe. `__minLab.arm(blockId, watchLeave)` records, until `read()`: the Event Timing entries of the click, the long
  * tasks, every animation frame's time, and the first frame in which the pane has changed (see `changed`).
  */
 export const PROBE = `(() => {
   const lab = (window.__minLab = {});
-  lab.arm = (blockId) => {
+  lab.arm = (blockId, watchLeave) => {
     lab.stop && lab.stop();
     const sel = '[data-role="pane"][data-blockid="' + blockId + '"]';
     const events = [];
     const longTasks = [];
     const frames = [];
-    const heightOf = () => { const el = document.querySelector(sel); return el ? el.getBoundingClientRect().height : null; };
-    const before = heightOf();
+    // The probe adds no work of its own to the click it measures: the pane is found once, nothing is read from the page
+    // before the press, and a size change is seen by a ResizeObserver (its callback runs after layout, so its read is
+    // free). A first run read the pane's rectangle in every frame, which forced a layout each time and made up most of the
+    // long tasks it reported.
+    const paneEl = document.querySelector(sel);
+    const before = paneEl ? paneEl.getBoundingClientRect().height : null;
     const obs = new PerformanceObserver((list) => {
       for (const e of list.getEntries()) {
         if (e.entryType === "event") events.push({ name: e.name, start: e.startTime, procStart: e.processingStart, procEnd: e.processingEnd, dur: e.duration });
@@ -67,7 +71,8 @@ export const PROBE = `(() => {
     // dimmed, is not this click's animation (a first run read those and called the animation "started" before the click).
     let ghostsAtDown = 0;
     let opacityAtDown = 1;
-    const tileOf = () => { const el = document.querySelector(sel); return el ? el.closest(".tile-node") || el : null; };
+    const tileEl = paneEl ? paneEl.closest(".tile-node") || paneEl : null;
+    const tileOf = () => (paneEl && paneEl.isConnected ? tileEl : null);
     const onDown = (e) => {
       if (downAt !== null) return;
       downAt = e.timeStamp;
@@ -77,6 +82,10 @@ export const PROBE = `(() => {
     };
     window.addEventListener("pointerdown", onDown, true);
     let changedAt = null;
+    const ro = paneEl && typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => {
+      if (downAt !== null && changedAt === null && before !== null && Math.abs(paneEl.getBoundingClientRect().height - before) > 40) changedAt = performance.now();
+    }) : null;
+    if (ro && paneEl) ro.observe(paneEl);
     // The first frame in which the pane is visibly leaving: its own fade has begun (computed opacity below what it was
     // at the press), or a new frame ghost is up, or it is gone. For a close this is where the animation starts;
     // changedAt is the layout's.
@@ -90,18 +99,18 @@ export const PROBE = `(() => {
     const tick = (t) => {
       if (!live) return;
       frames.push(t);
+      if (downAt === null) { requestAnimationFrame(tick); return; }
       // The time the page really looks: t is the frame start, which a long click handler leaves in the past, so a
       // frame that runs after an 80 ms handler would be dated before the handler began (a first run read an animation
       // "starting" ahead of its own click that way).
       const now = performance.now();
-      const h = heightOf();
-      if (changedAt === null && downAt !== null && (h === null || (before !== null && Math.abs(h - before) > 40))) changedAt = now;
-      if (animAt === null && downAt !== null && animStarted()) animAt = now;
+      if (changedAt === null && paneEl && !paneEl.isConnected) changedAt = now; // gone from the page
+      if (watchLeave && animAt === null && animStarted()) animAt = now; // only a close leaves: a style read per frame is not free
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
-    lab.stop = () => { live = false; obs.disconnect(); window.removeEventListener("pointerdown", onDown, true); };
-    lab.read = () => { lab.stop(); return { events, longTasks, frames, downAt, changedAt, animAt, before, after: heightOf() }; };
+    lab.stop = () => { live = false; obs.disconnect(); if (ro) ro.disconnect(); window.removeEventListener("pointerdown", onDown, true); };
+    lab.read = () => { lab.stop(); return { events, longTasks, frames, downAt, changedAt, animAt, before, after: paneEl && paneEl.isConnected ? paneEl.getBoundingClientRect().height : null }; };
     return before !== null;
   };
   return true;
@@ -302,7 +311,7 @@ async function clickOnce(d, blockId, chip, restMs = 0, control = ".block-frame-m
   const button = `[data-role="pane"][data-blockid="${blockId}"] ${control}`;
   const where = await d.eval(`(() => { const el = document.querySelector(${JSON.stringify(button)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
   if (!where) return { skipped: `the pane has no ${control} button` };
-  if (!(await d.eval(`window.__minLab.arm(${JSON.stringify(blockId)})`))) return { skipped: "the pane is not on screen" };
+  if (!(await d.eval(`window.__minLab.arm(${JSON.stringify(blockId)}, ${control.includes("close")})`))) return { skipped: "the pane is not on screen" };
   await d.session.send("Profiler.enable");
   await d.session.send("Profiler.setSamplingInterval", { interval: 250 });
   await d.session.send("Profiler.start");

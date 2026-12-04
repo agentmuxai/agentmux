@@ -3,7 +3,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { census, createCensus, formatCensus, labelOf, MUTATION_SAMPLE_MS, startCensus, TOP } from "./census";
+import { census, createCensus, formatCensus, IDLE_MUTATIONS_MIN, labelOf, MUTATION_SAMPLE_MS, startCensus, TOP } from "./census";
 
 afterEach(() => {
     vi.useRealTimers();
@@ -62,6 +62,20 @@ describe("createCensus", () => {
         expect(c.flush(1)).toContain("ws message 3 (3.00/key)");
         c.key();
         expect(c.flush(1)).toContain("nothing counted");
+    });
+
+    it("makes a line for a busy minute with no keys, and none for a quiet one", () => {
+        const c = createCensus();
+        c.count("mut", "childList div.a", IDLE_MUTATIONS_MIN - 1);
+        expect(c.flush(3)).toBeNull();
+        c.count("mut", "childList div.a", IDLE_MUTATIONS_MIN);
+        const line = c.flush(3)!;
+        expect(line).toContain("keys=0 panes=3");
+        expect(line).toContain(`mut childList div.a ${IDLE_MUTATIONS_MIN} (-/key)`);
+        expect(line).not.toContain("SUSPECT");
+        // The count starts over each window: the busy minute does not carry into the next.
+        c.count("mut", "childList div.a", 10);
+        expect(c.flush(3)).toBeNull();
     });
 
     it("bounds the names it holds, and counts the rest together", () => {

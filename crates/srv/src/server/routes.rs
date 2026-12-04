@@ -804,6 +804,9 @@ declared_routes! {
     // Cancel), and their answer to an agent's upgrade request, relayed by the host.
     POST "/api/v1/host/app_update", Plumbing => app_api::app_update::handle_host_app_update;
     POST "/api/v1/host/upgrade_request", Plumbing => app_api::app_update::handle_host_upgrade_request;
+    // The same, from the person's own confirmed browser on a Headless instance, which has no host.
+    POST "/api/v1/person/app_update", Plumbing => app_api::app_update::handle_person_app_update;
+    POST "/api/v1/person/upgrade_request", Plumbing => app_api::app_update::handle_person_upgrade_request;
     // The user's answer to an agent's request to drive a native app, and
     // their Stop (SPEC_DESKTOP_DRIVING_2026_10_20.md §5.4, §5.6).
     POST "/api/v1/host/desktop_request", Plumbing => app_api::desktop::handle_host_request;

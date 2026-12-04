@@ -218,11 +218,13 @@ impl AcpController {
         let broker_wait = self.broker.clone();
         let health_wait = self.health_monitor.clone();
         let outstanding_prompt_ids_wait = self.outstanding_prompt_ids.clone();
+        let root_pid = child.id();
         tokio::spawn(async move {
             tokio::select! {
                 _ = kill_rx => {
                     let _ = agentmux_common::process::kill_child_and_group(&mut child).await;
                     tracing::info!(block_id = %block_id_wait, "ACP process killed");
+                    reap_children_of(&block_id_wait, root_pid);
 
                     let mut inner = inner_wait.lock().unwrap();
                     if inner.generation != generation {
@@ -264,6 +266,7 @@ impl AcpController {
                         exit_code = exit_code,
                         "ACP process exited"
                     );
+                    reap_children_of(&block_id_wait, root_pid);
                     let mut inner = inner_wait.lock().unwrap();
                     if inner.generation != generation {
                         // A newer process owns the controller now.
@@ -309,6 +312,19 @@ impl AcpController {
                 tracing::error!(block_id = %self.block_id, "[acp] initialize dropped — channel full or closed; agent will not start");
             }
         }
+    }
+}
+
+/// Ends what the harness `root_pid` left running in the pane's process tree (its runner workers, shells and MCP servers). On
+/// Windows killing a process does not end its children, so a stopped harness's tree would otherwise stay until the pane's
+/// job closed, held in memory and counted under the agent. Only descendants of that harness's pid are touched, so a harness
+/// started since is not.
+fn reap_children_of(block_id: &str, root_pid: Option<u32>) {
+    let (Some(root), Some(registry)) = (root_pid, crate::backend::process_tracker::registry::global()) else { return };
+    let leftovers = registry.descendants_of_pid(block_id, root);
+    let ended = leftovers.iter().filter(|pid| registry.kill_pid(block_id, **pid)).count();
+    if !leftovers.is_empty() {
+        tracing::info!(block_id, root, left = leftovers.len(), ended, "ACP: ended what the stopped harness left running");
     }
 }
 

@@ -1,0 +1,73 @@
+# owner: platform (AgentY's seat)
+# Red watch: a scheduled workflow that failed its last two scheduled runs, as one standing issue.
+#
+# Every hour this reads the newest scheduled runs on main of every scheduled workflow (scripts/red-watch.mjs) and keeps ONE issue up
+# to date with the workflows whose last two runs both failed: the workflow, its owner (the `# owner:` line of its header), how many
+# runs in a row, since when, a link to the latest run. When every scheduled workflow's latest run has passed it closes the issue by
+# itself. A workflow whose runs cannot be read is not counted green: with none red among the rest the step fails and the issue is
+# left as it is. It only reads runs, holds no secret and runs only scripts from main. Not a gate.
+# docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 6.
+name: Red watch
+
+on:
+  schedule:
+    - cron: '23 * * * *' # every hour
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: red-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ISSUE_TITLE: 'A scheduled workflow is red (auto-updated)'
+      ISSUE_LABEL: red-watch
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          sparse-checkout: |
+            .github/workflows
+            scripts/red-watch.mjs
+            scripts/release-watch.mjs
+            scripts/release-channels.mjs
+            scripts/release-manifest.mjs
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: Read the scheduled workflows' newest scheduled runs
+        run: |
+          set -euo pipefail
+          node scripts/red-watch.mjs --repo "$GH_REPO" --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" > body.md
+          if [ -s body.md ]; then cat body.md >> "$GITHUB_STEP_SUMMARY"; else echo "No scheduled workflow has failed its last two runs." >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Keep the standing issue up to date, or close it
+        run: |
+          set -euo pipefail
+          gh label create "$ISSUE_LABEL" --force --description 'Kept by red-watch.yml' --color 'e99695'
+          existing="$(gh issue list --label "$ISSUE_LABEL" --state open --json number --jq '.[0].number // empty')"
+          if [ -s body.md ]; then
+            if [ -n "$existing" ]; then
+              gh issue edit "$existing" --body-file body.md
+              echo "updated issue #$existing"
+            else
+              gh issue create --title "$ISSUE_TITLE" --label "$ISSUE_LABEL" --body-file body.md
+            fi
+          elif [ -n "$existing" ]; then
+            gh issue close "$existing" --comment "Every scheduled workflow's latest run has passed."
+            echo "closed issue #$existing"
+          fi

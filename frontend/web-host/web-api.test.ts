@@ -33,7 +33,6 @@ describe("the browser host's AppApi", () => {
         expect(typeof approvals.decideDesktop).toBe("undefined");
         expect(approvals.vault).toBeUndefined();
         expect(approvals.attestOperator).toBeUndefined();
-        expect(approvals.appUpdate).toBeUndefined();
         expect(browserPanes.autocomplete).toBeUndefined();
     });
 
@@ -153,5 +152,44 @@ describe("signing out of every browser", () => {
             vi.unstubAllGlobals();
             window.sessionStorage.clear();
         }
+    });
+});
+
+describe("the person's own requests from a signed-in tab", () => {
+    const answers = (status: number, body: unknown) =>
+        vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(body), { status }));
+
+    it("sends the version panel's click to the person route with the tab's token and the cookie", async () => {
+        window.sessionStorage.setItem("amx-session", "tab-token");
+        const fetched = answers(200, { ok: true, data: { state: "available", current: "0.60.54" } });
+        const data = await buildWebApi().approvals.appUpdate!("restart", true);
+        expect(data).toEqual({ state: "available", current: "0.60.54" });
+        const [path, init] = fetched.mock.calls[0];
+        expect(path).toBe("/api/v1/person/app_update");
+        expect(init?.method).toBe("POST");
+        expect(init?.credentials).toBe("same-origin");
+        expect((init?.headers as Record<string, string>)["X-AM-Session"]).toBe("tab-token");
+        expect(JSON.parse(String(init?.body))).toEqual({ action: "restart", now: true });
+        window.sessionStorage.clear();
+    });
+
+    it("sends the answer to an agent's upgrade request the same way", async () => {
+        window.sessionStorage.setItem("amx-session", "tab-token");
+        const fetched = answers(200, { ok: true });
+        await buildWebApi().approvals.decideUpgrade!("r1", "0.60.55", true);
+        const [path, init] = fetched.mock.calls[0];
+        expect(path).toBe("/api/v1/person/upgrade_request");
+        expect(JSON.parse(String(init?.body))).toEqual({ id: "r1", version: "0.60.55", accept: true });
+        window.sessionStorage.clear();
+    });
+
+    it("throws srv's own words when it refuses, and a plain line when it says none", async () => {
+        const api = buildWebApi();
+        answers(409, { ok: false, error: "download the new version first" });
+        await expect(api.approvals.appUpdate!("restart")).rejects.toThrow("download the new version first");
+        answers(401, { error: 401 });
+        await expect(api.approvals.appUpdate!("cancel")).rejects.toThrow("srv did not accept the request");
+        vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("not json", { status: 502 }));
+        await expect(api.approvals.decideUpgrade!("r1", "0.60.55", false)).rejects.toThrow("srv did not accept the request");
     });
 });

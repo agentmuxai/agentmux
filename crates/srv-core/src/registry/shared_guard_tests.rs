@@ -131,3 +131,26 @@ fn migrate_beside_another_version_stops_only_when_the_data_needs_preparing() {
     assert_eq!(migrate_exit_code(&owner, None), 0);
     assert_eq!(migrate_exit_code(&owner, Some("pending migrations".into())), agentmux_common::srv_stderr::SHARED_FOLDER_HELD_EXIT);
 }
+
+#[test]
+fn only_a_live_srv_of_another_version_is_beside_a_new_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    register_at(tmp.path(), 1, &writer(10, 100, "0.60.54"));
+    register_at(tmp.path(), 2, &writer(11, 100, "0.60.56"));
+    register_at(tmp.path(), 3, &writer(12, 100, "0.60.50"));
+    register_at(tmp.path(), 4, &writer(13, 100, "0.60.54"));
+    let alive = |w: &Writer| w.pid != 12;
+    // This process (pid 13) is not beside itself, a srv of the version asked about is not another one, and a dead one is gone.
+    assert_eq!(others_in(tmp.path(), 13, "0.60.56", &alive), ["AgentMux 0.60.54"]);
+    assert_eq!(others_in(tmp.path(), 13, "0.60.54", &alive), ["AgentMux 0.60.56"]);
+    assert!(!tmp.path().join("3.json").exists(), "the file of a srv that is gone is removed, as the claim does");
+    assert!(others_in(tmp.path(), 99, "0.60.56", &|_| false).is_empty());
+}
+
+#[test]
+fn the_refusal_names_who_holds_the_folder_and_what_to_do() {
+    assert_eq!(refusal_text(&[], "0.60.56"), None);
+    let text = refusal_text(&["AgentMux 0.60.54".to_string(), "AgentMux 0.60.48 (beta)".to_string()], "0.60.56").unwrap();
+    assert!(text.starts_with("AgentMux 0.60.54 and AgentMux 0.60.48 (beta) is using the shared folder"), "{text}");
+    assert!(text.contains("update it to 0.60.56 too, or close it, then try again"), "{text}");
+}

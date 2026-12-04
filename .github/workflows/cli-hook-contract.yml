@@ -1,3 +1,4 @@
+# owner: product (AgentX's seat)
 # The contract between AgentMux's Bash hook (`agentmux-bashwrap hook`) and the
 # real Claude Code CLI: scripts/cli-contract/bashwrap-hook-contract.mjs runs
 # the CLI with only the hook configured, against a fake Messages API (no model,

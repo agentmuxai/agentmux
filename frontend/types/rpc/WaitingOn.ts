@@ -11,6 +11,11 @@ agent: string,
 /**
  * Why it is waited for. `turn`: it is in the middle of a turn. A turn that is held up says by what:
  * `network_retry` (its request to the model got no answer and is being tried again) or `api_retry` (the
- * model's API answered with an error and the request is being tried again).
+ * model's API answered with an error and the request is being tried again). `acp_turn`: the harness is an ACP one, which
+ * cannot be asked to pause between steps, so its turn is cancelled when `cancel_in_s` runs out.
  */
-why: string, };
+why: string, 
+/**
+ * For `acp_turn`: seconds until the restart cancels the turn (0 once it has been asked to).
+ */
+cancel_in_s?: number, };

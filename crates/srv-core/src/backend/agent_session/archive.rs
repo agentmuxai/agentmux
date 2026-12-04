@@ -126,30 +126,30 @@ fn archive_session_with(
     let target = global.unwrap_or(filestore);
     let staging = format!("agent:{definition_id}:archiving:{}", uuid::Uuid::new_v4());
 
-    // Copy snapshot first (the canonical "history" file).
+    // Copy snapshot first (the canonical "history" file), then the output and the receive-time
+    // sidecar that travels with it. All three come from ONE snapshot: the compact pass rewrites the
+    // end of a transcript in place (SPEC_TRANSCRIPT_STORE_COMPACT_PASS_HOLD_2026_12_03.md §4), so a
+    // sidecar read on its own could describe bytes this archive does not hold.
+    let mut files = filestore
+        .read_files_consistent(&current_zone, &[SNAPSHOT_FILE, OUTPUT_FILE, TSIDX_FILE])
+        .map_err(|e| format!("read current transcript: {e}"))?;
+    let sidecar = files.pop().flatten().unwrap_or_default();
+    let output_bytes = files.pop().flatten().unwrap_or_default();
+    let snapshot_bytes = files.pop().flatten().unwrap_or_default();
     if has_state {
-        let snapshot_bytes = filestore
-            .read_file(&current_zone, SNAPSHOT_FILE)
-            .map_err(|e| format!("read current snapshot: {e}"))?
-            .unwrap_or_default();
         write_zone_file(target, &staging, SNAPSHOT_FILE, &snapshot_bytes)?;
     }
-    // Copy NDJSON output if present.
+    // Copy NDJSON output if present, with its sidecar (best-effort: the sidecar is auxiliary timing
+    // data and must never abort an archive).
     if has_output {
-        let output_bytes = filestore
-            .read_file(&current_zone, OUTPUT_FILE)
-            .map_err(|e| format!("read current output: {e}"))?
-            .unwrap_or_default();
         if !output_bytes.is_empty() {
             write_zone_file(target, &staging, OUTPUT_FILE, &output_bytes)?;
         }
-        // The tsidx sidecar travels with output (codex P2 on PR #2508):
-        // without it, archived history loses its receive-time stamps and —
-        // worse — a stale sidecar left in :current would mis-time the NEXT
-        // session (fresh output restarts at offset 0 under old entries).
-        // Best-effort: the sidecar is auxiliary and must never abort an
-        // archive.
-        copy_tsidx_best_effort(filestore, &current_zone, target, &staging);
+        if !sidecar.is_empty() {
+            if let Err(e) = write_zone_file(target, &staging, TSIDX_FILE, &sidecar) {
+                tracing::warn!(src = %current_zone, dst = %staging, error = %e, "agent_session: tsidx sidecar copy failed (archive content unaffected)");
+            }
+        }
     }
     let (archive_zone, ts) = claim_archive_zone(target, &staging, definition_id)?;
 
@@ -311,23 +311,6 @@ fn free_archive_zone(store: &FileStore, definition_id: &str) -> Result<(String, 
         ts += 1;
     }
     Err(format!("no free archive zone for {definition_id}"))
-}
-
-/// Copy the `output.tsidx` sidecar from `src` zone to `dst` zone,
-/// best-effort: absence is normal (pre-sidecar history), and no failure
-/// here may abort the surrounding archive — the sidecar is auxiliary
-/// timing data, not conversation content.
-fn copy_tsidx_best_effort(src_store: &FileStore, src_zone: &str, dst_store: &FileStore, dst_zone: &str) {
-    let bytes = match src_store.stat(src_zone, TSIDX_FILE) {
-        Ok(Some(f)) if f.size > 0 => match src_store.read_file(src_zone, TSIDX_FILE) {
-            Ok(Some(b)) if !b.is_empty() => b,
-            _ => return,
-        },
-        _ => return,
-    };
-    if let Err(e) = write_zone_file(dst_store, dst_zone, TSIDX_FILE, &bytes) {
-        tracing::warn!(src = %src_zone, dst = %dst_zone, error = %e, "agent_session: tsidx sidecar copy failed (archive content unaffected)");
-    }
 }
 
 /// Delete `output.state.json` + `output` from a per-channel `:current` zone,

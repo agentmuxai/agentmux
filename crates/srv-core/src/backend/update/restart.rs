@@ -42,8 +42,9 @@ use agentmux_common::srv_stderr::{UpgradeTarget, INSTALL_RESULT_FILE, UPGRADE_DE
 
 use crate::backend::blockcontroller::{BlockControllerRuntimeStatus, STATUS_DONE};
 use crate::backend::update::check::{self, AppUpdateStatus, DownloadStatus, WaitingOn};
+use crate::backend::update::restart_acp;
 
-const POLL: Duration = Duration::from_secs(2);
+pub(super) const POLL: Duration = Duration::from_secs(2);
 /// How long the launcher has to quit and restart (or, for a prompt it still has to show, to ask the user). Longer
 /// than the launcher counts a Yes (`ANSWER_WITHIN`, 150 s in `crates/launcher/src/upgrade_restart.rs`), so once
 /// this says the restart didn't happen, no open prompt can still start one.
@@ -53,12 +54,12 @@ const RESTART_GRACE: Duration = Duration::from_secs(3 * 60);
 /// change of state, so a run that was cancelled changes nothing.
 static RUN: Mutex<u64> = Mutex::new(0);
 
-fn run_lock() -> std::sync::MutexGuard<'static, u64> {
+pub(super) fn run_lock() -> std::sync::MutexGuard<'static, u64> {
     RUN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Do `f` only if `run` is still the current run.
-fn if_current(run: u64, f: impl FnOnce()) -> bool {
+pub(super) fn if_current(run: u64, f: impl FnOnce()) -> bool {
     let current = run_lock();
     if *current != run {
         return false;
@@ -174,6 +175,8 @@ struct Seen {
     status: BlockControllerRuntimeStatus,
     /// The agent's name; empty for a pane that has none.
     agent: String,
+    /// When its turn started, for a controller that says (`TurnActivityTracker::pass_started_ms`).
+    pass: Option<i64>,
     /// Its CLI is trying a request to the model again now: `Some(None)` when the request got no answer (the
     /// network), `Some(Some(status))` when the API answered with that HTTP status.
     retry: Option<Option<u16>>,
@@ -184,6 +187,10 @@ struct Seen {
 struct Busy {
     on: WaitingOn,
     log: String,
+    /// The controller's block, and whether it speaks ACP (a turn that cannot be asked to pause: `update::restart_acp`).
+    block: String,
+    acp: bool,
+    pass: Option<i64>,
 }
 
 /// The controllers in the middle of a turn.
@@ -197,14 +204,19 @@ fn busy_controllers(controllers: &[Seen]) -> Vec<Busy> {
         .iter()
         .filter(|c| c.status.turn_active && c.status.shellprocstatus != STATUS_DONE)
         .map(|c| {
+            let acp = c.kind == crate::backend::blockcontroller::BLOCK_CONTROLLER_ACP;
             let (why, held_up) = match c.retry {
+                None if acp => ("acp_turn", ", cannot be asked to pause"),
                 None => ("turn", ""),
                 Some(None) => ("network_retry", ", retrying after no answer from the API"),
                 Some(Some(_)) => ("api_retry", ", retrying after an API error"),
             };
             Busy {
-                on: WaitingOn { agent: c.agent.clone(), why: why.to_string() },
+                on: WaitingOn { agent: c.agent.clone(), why: why.to_string(), cancel_in_s: None },
                 log: format!("{} ({}, {}{held_up})", c.block, c.kind, c.status.shellprocstatus),
+                block: c.block.clone(),
+                acp,
+                pass: c.pass,
             }
         })
         .collect()
@@ -222,6 +234,7 @@ fn busy_now() -> Vec<Busy> {
             status: c.get_runtime_status(),
             agent: names.get(block).cloned().unwrap_or_default(),
             retry: crate::backend::agent_api_retry::current_api_retry(block).retry.map(|r| r.error_status),
+            pass: c.turn_tracker().and_then(|t| t.pass_started_ms()),
         })
         .collect();
     busy_controllers(&seen)
@@ -320,7 +333,17 @@ fn staged(status: &AppUpdateStatus) -> Result<(DownloadStatus, UpgradeTarget), S
 /// is not confirmed (the user's own click has none).
 pub fn start(now: bool, askers: Vec<String>) -> Result<AppUpdateStatus, String> {
     let mut current = run_lock();
+    // A rollback that waits for agents or has handed over is the one restart under way: an upgrade does not supersede it.
+    if let Some(why) = super::rollback::busy() {
+        return Err(why);
+    }
     let (d, target) = choose(&check::current_status())?;
+    // Before anything waits or stops: another AgentMux of another version would keep the new one from starting.
+    if matches!(target, Handover::Headless) {
+        if let Some(why) = crate::registry::shared_guard::beside_refusal(&d.version) {
+            return Err(why);
+        }
+    }
     *current += 1;
     let run_id = *current;
     // With nobody to wait for (or "Now") this says `restarting` at once: the launcher is asked a moment later.
@@ -335,6 +358,11 @@ pub fn start(now: bool, askers: Vec<String>) -> Result<AppUpdateStatus, String> 
 /// can't be cancelled here.
 pub fn cancel() -> Result<AppUpdateStatus, String> {
     let mut current = run_lock();
+    // A rollback that is still waiting for agents is stopped the same way.
+    if super::rollback::cancel_waiting() {
+        *current += 1;
+        return Ok(check::current_status());
+    }
     let status = check::current_status();
     match status.download.as_ref() {
         Some(d) if d.state == "restarting" => {
@@ -390,26 +418,81 @@ fn take_declined(file: &Path, version: &str) -> Option<&'static str> {
     Some(why.map_or("declined", |w| w.as_str()))
 }
 
-async fn run(run_id: u64, d: DownloadStatus, target: Handover, now: bool, askers: Vec<String>) {
-    // Waits for every agent to finish its turn for as long as that takes. It ends when nobody is in one, with
-    // "Now", or when the user cancels (which supersedes this run). Who is waited for is read again each pass,
-    // and logged whenever that changes, so a wait that doesn't end can be explained.
+/// An ACP harness cannot be asked to pause, so a turn of one that outlasts the grace is cancelled (`update::restart_acp`).
+/// Each such agent's line says how long it has left. What is done to a controller is done only while `run` is still the
+/// current run, so a restart the person cancelled leaves the harness alone; `false` says it is not.
+fn pause_acp_turns(run: u64, turns: &mut restart_acp::AcpTurns, busy: &mut [Busy]) -> bool {
+    pause_acp_turns_with(run, turns, busy, &mut |action| perform(action))
+}
+
+/// [`pause_acp_turns`], with what is done to a controller given: it answers whether a cancel was sent.
+fn pause_acp_turns_with(run: u64, turns: &mut restart_acp::AcpTurns, busy: &mut [Busy], act: &mut dyn FnMut(&restart_acp::Action) -> bool) -> bool {
+    let now = std::time::Instant::now();
+    let in_turn: Vec<(String, Option<i64>)> = busy.iter().filter(|b| b.acp).map(|b| (b.block.clone(), b.pass)).collect();
+    let mut actions = turns.step(now, &in_turn);
+    let current = if_current(run, || {
+        while let Some(action) = actions.pop() {
+            if !act(&action) {
+                if let restart_acp::Action::Cancel(block) = &action {
+                    actions.push(turns.cancel_failed(block));
+                }
+            }
+        }
+    });
+    for b in busy.iter_mut().filter(|b| b.acp) {
+        b.on.cancel_in_s = Some(turns.cancel_in_s(&b.block, now));
+    }
+    current
+}
+
+/// Does `action` to the controller. A cancel answers whether it was sent; a stop is always counted as done.
+fn perform(action: &restart_acp::Action) -> bool {
+    match action {
+        restart_acp::Action::Cancel(block) => {
+            let sent = crate::backend::blockcontroller::get_controller(block).map(|c| c.cancel_turn());
+            tracing::info!(%block, ?sent, "upgrade: asked an ACP harness to cancel its turn so the restart can go ahead");
+            matches!(sent, Some(Ok(())))
+        }
+        restart_acp::Action::Stop(block) => {
+            tracing::info!(%block, "upgrade: an ACP harness did not end its cancelled turn; stopping it");
+            if let Some(c) = crate::backend::blockcontroller::get_controller(block) {
+                let _ = c.interrupt_turn();
+            }
+            true
+        }
+    }
+}
+
+/// Wait for every agent to finish its turn, for as long as that takes. It ends when nobody is in one, with `now`, or when the
+/// user cancels (which supersedes this run: `false`). Who is waited for is read again each pass and logged whenever that
+/// changes, so a wait that doesn't end can be explained; `waiting` is told who, and what the restart stops, on each pass.
+pub(super) async fn wait_for_agents(run_id: u64, now: bool, version: &str, mut waiting: impl FnMut(Vec<WaitingOn>, Vec<String>)) -> bool {
     let mut last_busy: Option<Vec<String>> = None;
+    let mut acp_turns = restart_acp::AcpTurns::default();
     loop {
-        let busy = if now { Vec::new() } else { busy_now() };
+        let mut busy = if now { Vec::new() } else { busy_now() };
         if busy.is_empty() {
-            break;
+            return true;
+        }
+        if !pause_acp_turns(run_id, &mut acp_turns, &mut busy) {
+            return false;
         }
         let lines: Vec<String> = busy.iter().map(|b| b.log.clone()).collect();
         if last_busy.as_ref() != Some(&lines) {
-            tracing::info!(version = %d.version, busy = ?lines, "upgrade: waiting for agents to finish their turn");
+            tracing::info!(version, busy = ?lines, "upgrade: waiting for agents to finish their turn");
             last_busy = Some(lines);
         }
         let listed = stopping_now().await;
-        if !if_current(run_id, || set(&d, "waiting", waited_for(&busy), None, listed)) {
-            return;
+        if !if_current(run_id, || waiting(waited_for(&busy), listed)) {
+            return false;
         }
         tokio::time::sleep(POLL).await;
+    }
+}
+
+async fn run(run_id: u64, d: DownloadStatus, target: Handover, now: bool, askers: Vec<String>) {
+    if !wait_for_agents(run_id, now, &d.version, |on, listed| set(&d, "waiting", on, None, listed)).await {
+        return;
     }
     let listed = stopping_now().await;
     let target = match target {
@@ -461,7 +544,7 @@ async fn run(run_id: u64, d: DownloadStatus, target: Handover, now: bool, askers
 
 /// How long after the helper is started this server waits to be stopped before it looks at what the helper said. The server
 /// goes within seconds when the hand-over works; the helper's own wait for it to leave is 120 s.
-const HEADLESS_GRACE: Duration = Duration::from_secs(5 * 60);
+pub(super) const HEADLESS_GRACE: Duration = Duration::from_secs(5 * 60);
 
 /// The wording for an upgrade that was decided and could not be started, for an agent that asked for it.
 fn headless_not_started_note(version: &str, why: &str) -> String {
@@ -538,11 +621,11 @@ mod tests {
     }
 
     fn agent(name: &str, turn_active: bool, retry: Option<Option<u16>>) -> Seen {
-        Seen { block: format!("b-{name}"), kind: "persistent".into(), status: controller(turn_active, "running"), agent: name.into(), retry }
+        Seen { block: format!("b-{name}"), kind: "persistent".into(), status: controller(turn_active, "running"), agent: name.into(), retry, pass: None }
     }
 
     fn on(agent: &str, why: &str) -> WaitingOn {
-        WaitingOn { agent: agent.into(), why: why.into() }
+        WaitingOn { agent: agent.into(), why: why.into(), cancel_in_s: None }
     }
 
     #[test]
@@ -563,6 +646,62 @@ mod tests {
         let mut gone = agent("Vmer", true, Some(None));
         gone.status.shellprocstatus = "done".into();
         assert!(busy_controllers(&[gone]).is_empty());
+    }
+
+    #[test]
+    fn an_acp_harness_in_a_turn_is_waited_for_as_one_that_cannot_be_asked_to_pause() {
+        let mut harness = agent("Deephar", true, None);
+        harness.kind = "acp".into();
+        let busy = busy_controllers(&[harness, agent("Posa", true, None)]);
+        assert_eq!(busy.iter().map(|b| (b.on.why.as_str(), b.acp)).collect::<Vec<_>>(), [("acp_turn", true), ("turn", false)]);
+        assert_eq!(busy[0].block, "b-Deephar");
+        assert!(busy[0].log.contains("cannot be asked to pause"));
+    }
+
+    #[test]
+    fn the_seconds_left_before_an_acp_turn_is_cancelled_are_on_its_line_and_only_its_line() {
+        let mut harness = agent("Deephar", true, None);
+        harness.kind = "acp".into();
+        let mut busy = busy_controllers(&[harness, agent("Posa", true, None)]);
+        let mut turns = restart_acp::AcpTurns::default();
+        let run = *run_lock();
+        assert!(pause_acp_turns(run, &mut turns, &mut busy));
+        assert!(busy[0].on.cancel_in_s.is_some_and(|s| s > 100 && s <= 120), "{:?}", busy[0].on);
+        assert_eq!(busy[1].on.cancel_in_s, None);
+    }
+
+    #[test]
+    fn a_run_that_was_cancelled_does_nothing_to_a_harness_even_when_its_grace_is_up() {
+        let mut harness = agent("Deephar", true, None);
+        harness.kind = "acp".into();
+        let mut busy = busy_controllers(&[harness]);
+        let mut turns = restart_acp::AcpTurns::default();
+        // The turn was first seen two minutes ago.
+        let long_ago = std::time::Instant::now().checked_sub(restart_acp::GRACE + Duration::from_secs(1)).expect("a clock that far in");
+        turns.step(long_ago, &[("b-Deephar".to_string(), None)]);
+        let mut done = Vec::new();
+        let stale = *run_lock() + 1;
+        assert!(!pause_acp_turns_with(stale, &mut turns, &mut busy, &mut |a| { done.push(a.clone()); true }), "a superseded run is told so");
+        assert!(done.is_empty(), "and touched nothing: {done:?}");
+        let mut turns = restart_acp::AcpTurns::default();
+        turns.step(long_ago, &[("b-Deephar".to_string(), None)]);
+        let current = *run_lock();
+        assert!(pause_acp_turns_with(current, &mut turns, &mut busy, &mut |a| { done.push(a.clone()); true }));
+        assert_eq!(done, [restart_acp::Action::Cancel("b-Deephar".into())], "the current run cancels it");
+    }
+
+    #[test]
+    fn a_cancel_that_was_not_sent_stops_the_harness_in_the_same_pass() {
+        let mut harness = agent("Deephar", true, None);
+        harness.kind = "acp".into();
+        let mut busy = busy_controllers(&[harness]);
+        let mut turns = restart_acp::AcpTurns::default();
+        let long_ago = std::time::Instant::now().checked_sub(restart_acp::GRACE + Duration::from_secs(1)).expect("a clock that far in");
+        turns.step(long_ago, &[("b-Deephar".to_string(), None)]);
+        let mut done = Vec::new();
+        let run = *run_lock();
+        pause_acp_turns_with(run, &mut turns, &mut busy, &mut |a| { done.push(a.clone()); !matches!(a, restart_acp::Action::Cancel(_)) });
+        assert_eq!(done, [restart_acp::Action::Cancel("b-Deephar".into()), restart_acp::Action::Stop("b-Deephar".into())]);
     }
 
     #[test]
@@ -591,7 +730,7 @@ mod tests {
             // A turn flag left behind by an agent that stopped or errored mid-turn.
             ("b-stuck", "persistent", controller(true, "done")),
         ];
-        assert_eq!(busy(&list), ["b-working (persistent, running)", "b-starting (acp, init)"]);
+        assert_eq!(busy(&list), ["b-working (persistent, running)", "b-starting (acp, init, cannot be asked to pause)"]);
     }
 
     #[test]

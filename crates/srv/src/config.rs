@@ -135,6 +135,32 @@ pub enum SrvCommand {
         #[arg(long, value_name = "FILE")]
         key_file: Option<PathBuf>,
     },
+    /// Upgrade a running headless srv to the latest release: print what would happen, ask, start it and follow the restart to the
+    /// new version (or to the reason it did not start). Proves the key to the server the way `open` does; the server decides
+    /// whether this run is the person's own. Run by the same user, in a terminal.
+    Update {
+        /// The server's web port (`--web-port`). By default read from the file the server writes beside its key file.
+        #[arg(long)]
+        port: Option<u16>,
+        /// The server's key file (default: `srv-auth-key` in its data folder).
+        #[arg(long, value_name = "FILE")]
+        key_file: Option<PathBuf>,
+        /// Only print what would happen; change nothing.
+        #[arg(long)]
+        check: bool,
+        /// Do not ask first.
+        #[arg(long)]
+        yes: bool,
+        /// The release to install: only the latest release, and only when it is newer than the running one.
+        #[arg(long, value_name = "X.Y.Z")]
+        version: Option<String>,
+        /// Do not wait for agents to finish their turns.
+        #[arg(long)]
+        now: bool,
+        /// Go back to the version that was current before the last upgrade, instead of upgrading.
+        #[arg(long, conflicts_with = "version")]
+        rollback: bool,
+    },
     /// Print how many browsers are open on a headless srv that serves its own UI: one number. Proves the
     /// key to the server the way `open` does. Run by the same user; `agentmux status` shows it.
     Sessions {

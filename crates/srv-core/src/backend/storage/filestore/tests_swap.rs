@@ -3,7 +3,7 @@
 
 //! The migration's swap: `output.next` becomes `output` in one transaction (`swap.rs`).
 
-use super::swap::{SwapBase, SwapOutcome, SwapPlan, SwapRename};
+use super::swap::{InPlacePlan, Shorten, SwapBase, SwapOutcome, SwapPlan, SwapRename};
 use super::{FileMeta, FileOpts, FileStore};
 
 const ZONE: &str = "agent:def-1:current";
@@ -269,6 +269,177 @@ fn a_build_made_a_moment_ago_is_not_discarded_and_an_old_one_is() {
 }
 
 #[test]
+fn an_in_place_rewrite_keeps_the_compact_prefix_and_replaces_only_the_end() {
+    let fs = mem();
+    put(&fs, "output", b"a\nb\nc\nfrag\n");
+    put(&fs, "output.consol", b"{\"k\":\"old\"}\n");
+    let base = SwapBase { gen: gen(&fs, "output"), size: 4 };
+    let old = gen(&fs, "output");
+    let plan = InPlacePlan {
+        base,
+        old_size: 11,
+        kept_lines: 2,
+        old_lines: 4,
+        compacted: b"c\n",
+        tail: b"d\n",
+        new_gen: "0123456789abcdef",
+        shorten: vec![],
+        drop: vec![],
+        rewrite: vec![("output.state.json", &|b: &[u8]| Some(b.to_vec()))],
+        records: vec![("output.consol", b"{\"k\":\"done\"}\n".to_vec())],
+    };
+    let out = fs.compact_in_place(ZONE, "output", &plan).unwrap();
+    assert!(matches!(out, SwapOutcome::Swapped { old_size: 11, tail: 2, .. }), "{out:?}");
+    assert_eq!(text(&fs, "output"), "a\nb\nc\nd\n", "the prefix is kept and the end replaced");
+    assert_ne!(gen(&fs, "output"), old, "a reader holding the old generation must reopen");
+    assert_eq!(gen(&fs, "output"), "0123456789abcdef");
+    let state = fs.line_state(ZONE, "output").unwrap().unwrap().counted.unwrap();
+    assert_eq!(state.lines, 4, "the prefix lines plus the appended ones");
+    assert_eq!(text(&fs, "output.consol"), "{\"k\":\"old\"}\n{\"k\":\"done\"}\n");
+}
+
+#[test]
+fn an_in_place_rewrite_is_behind_when_the_file_grew_and_stale_when_it_was_rewritten() {
+    let fs = mem();
+    put(&fs, "output", b"a\nb\n");
+    let plan = InPlacePlan {
+        base: SwapBase { gen: gen(&fs, "output"), size: 2 },
+        old_size: 4,
+        kept_lines: 1,
+        old_lines: 2,
+        compacted: b"b\n",
+        tail: b"",
+        new_gen: "0123456789abcdef",
+        shorten: vec![],
+        drop: vec![],
+        rewrite: vec![],
+        records: vec![],
+    };
+    fs.append_lines(ZONE, "output", b"c\n").unwrap();
+    assert_eq!(fs.compact_in_place(ZONE, "output", &plan).unwrap(), SwapOutcome::Behind { old_size: 6 });
+    assert_eq!(text(&fs, "output"), "a\nb\nc\n", "nothing changed");
+    fs.write_file(ZONE, "output", b"a\nB\n").unwrap();
+    assert_eq!(fs.compact_in_place(ZONE, "output", &plan).unwrap(), SwapOutcome::Stale);
+    assert_eq!(text(&fs, "output"), "a\nB\n", "nothing changed");
+}
+
+#[test]
+fn an_in_place_rewrite_shortens_the_derived_files_for_the_kept_prefix() {
+    let fs = mem();
+    put(&fs, "output", b"a\nb\nc\nd\n");
+    // The index's shape is not the primitive's business: a header and two 8-byte entries.
+    let mut idx = Vec::new();
+    idx.extend_from_slice(&4u64.to_le_bytes());
+    idx.extend_from_slice(&0u64.to_le_bytes());
+    idx.extend_from_slice(&2u64.to_le_bytes());
+    fs.make_file(ZONE, "output.idx", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_data(ZONE, "output.idx", &idx).unwrap();
+    put(&fs, "output.tsidx", b"{\"off\":0,\"ms\":1}\n{\"off\":2,\"ms\":2}\n{\"off\":4,\"ms\":3}\n");
+    put(&fs, "output.next", b"x\n");
+    let idx_size = idx.len() as i64;
+    let ts_size = text(&fs, "output.tsidx").len() as i64;
+    let header = 4u64.to_le_bytes();
+    let new_records = b"{\"off\":4,\"ms\":30}\n";
+    let plan = InPlacePlan {
+        base: SwapBase { gen: gen(&fs, "output"), size: 4 },
+        old_size: 8,
+        kept_lines: 2,
+        old_lines: 4,
+        compacted: b"c\n",
+        tail: b"d\n",
+        new_gen: "0123456789abcdef",
+        shorten: vec![
+            Shorten::To {
+                name: "output.idx",
+                keep: 8 + 2 * 8,
+                header: &header,
+                meta: vec![("for_gen", serde_json::json!("0123456789abcdef"))],
+                append: &[],
+                expected_size: idx_size,
+            },
+            Shorten::To {
+                name: "output.tsidx",
+                keep: 34,
+                header: &[],
+                meta: vec![],
+                append: new_records,
+                expected_size: ts_size,
+            },
+            Shorten::Drop { name: "output.next" },
+        ],
+        drop: vec![],
+        rewrite: vec![],
+        records: vec![],
+    };
+    assert!(matches!(fs.compact_in_place(ZONE, "output", &plan).unwrap(), SwapOutcome::Swapped { .. }));
+    let index = fs.read_file(ZONE, "output.idx").unwrap().unwrap();
+    assert_eq!((index.len(), u64::from_le_bytes(index[..8].try_into().unwrap())), (24, 4), "two entries under a new header");
+    let meta = fs.meta_db(ZONE, "output.idx").unwrap().unwrap();
+    assert_eq!(meta.get("for_gen").and_then(|v| v.as_str()), Some("0123456789abcdef"), "relabelled");
+    let stamps = text(&fs, "output.tsidx");
+    assert_eq!(stamps, "{\"off\":0,\"ms\":1}\n{\"off\":2,\"ms\":2}\n{\"off\":4,\"ms\":30}\n", "the prefix kept, the tail appended");
+    assert!(!exists(&fs, "output.next"), "a dropped derived file is gone");
+}
+
+#[test]
+fn an_in_place_rewrite_drops_a_derived_file_whose_shortening_is_refused_and_the_reader_rebuilds() {
+    use crate::backend::blockcontroller::shell::indexing::{output_index, rebuild_output_idx};
+    let fs = mem();
+    put(&fs, "output", b"a\nb\nc\nd\n");
+    // The index describes the old file; the sidecar holds a record for each line.
+    let mut idx = Vec::new();
+    idx.extend_from_slice(&4u64.to_le_bytes());
+    idx.extend_from_slice(&0u64.to_le_bytes());
+    idx.extend_from_slice(&2u64.to_le_bytes());
+    fs.make_file(ZONE, "output.idx", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_data(ZONE, "output.idx", &idx).unwrap();
+    put(&fs, "output.tsidx", b"{\"off\":0,\"ms\":1}\n{\"off\":2,\"ms\":2}\n{\"off\":4,\"ms\":3}\n");
+    let header = 4u64.to_le_bytes();
+    // Both derived files grew after the pass computed the shortening: each `expected_size` is one
+    // byte short of what is there now, so `shorten_derived_in_tx` refuses and writes nothing.
+    let plan = InPlacePlan {
+        base: SwapBase { gen: gen(&fs, "output"), size: 4 },
+        old_size: 8,
+        kept_lines: 2,
+        old_lines: 4,
+        compacted: b"c\n",
+        tail: b"d\n",
+        new_gen: "0123456789abcdef",
+        shorten: vec![
+            Shorten::To {
+                name: "output.idx",
+                keep: 8 + 2 * 8,
+                header: &header,
+                meta: vec![("for_gen", serde_json::json!("0123456789abcdef"))],
+                append: &[],
+                expected_size: idx.len() as i64 - 1,
+            },
+            Shorten::To {
+                name: "output.tsidx",
+                keep: 34,
+                header: &[],
+                meta: vec![],
+                append: b"{\"off\":4,\"ms\":30}\n",
+                expected_size: text(&fs, "output.tsidx").len() as i64 - 1,
+            },
+        ],
+        drop: vec![],
+        rewrite: vec![],
+        records: vec![],
+    };
+    assert!(matches!(fs.compact_in_place(ZONE, "output", &plan).unwrap(), SwapOutcome::Swapped { .. }));
+    assert_eq!(text(&fs, "output"), "a\nb\nc\nd\n", "the file itself is rewritten regardless");
+    assert!(!exists(&fs, "output.idx"), "the stale index is dropped, not left behind");
+    assert!(!exists(&fs, "output.tsidx"), "the stale sidecar is dropped too");
+    // A reader finds no index and rebuilds it from the file, which is correct again.
+    assert!(output_index(&fs, ZONE).unwrap().fresh_lines.is_none());
+    let state = fs.line_state(ZONE, "output").unwrap().unwrap();
+    let built = rebuild_output_idx(&fs, ZONE, state.size as u64, state.counted.map(|c| c.gen)).expect("a rebuild");
+    assert_eq!(built, 4, "one entry per line");
+    assert_eq!(output_index(&fs, ZONE).unwrap().fresh_lines, Some(4), "fresh after the rebuild");
+}
+
+#[test]
 fn a_tail_with_no_record_of_its_own_keeps_the_time_of_the_record_before_it() {
     let fs = mem();
     let base = setup(&fs, b"a\nb\n", b"a\nb\n");
@@ -349,4 +520,69 @@ fn a_snapshot_is_rewritten_in_the_same_transaction_and_a_failure_leaves_it() {
     fs.conn().lock().unwrap().execute_batch("DROP TRIGGER no_consol").unwrap();
     assert!(matches!(fs.swap_in_next(ZONE, &base, &p).unwrap(), SwapOutcome::Swapped { .. }));
     assert_eq!(text(&fs, "output.state.json"), "{\"highWaterMark\":7}\n");
+}
+
+/// The production shape: a multi-part transcript whose early parts are framed, rewritten in place at
+/// a boundary that falls inside a frame, at a part edge, and at a frame edge.
+#[test]
+fn an_in_place_rewrite_of_a_framed_multi_part_file_keeps_every_byte_and_the_count() {
+    use super::frames::{CODEC_ZSTD, FRAME_PARTS};
+    for boundary_line in [1000usize, 768, 4096, 4097, 4500] {
+        let fs = mem();
+        let lines: Vec<String> = (0..5000).map(|i| format!("{:0>255}\n", i)).collect();
+        let body = lines.concat();
+        put(&fs, "output", body.as_bytes());
+        let framed = fs.frame_parts(ZONE, "output", 0, FRAME_PARTS, CODEC_ZSTD).unwrap();
+        assert!(matches!(framed, super::frames::FrameOutcome::Framed { .. }), "setup: {framed:?}");
+        let covered = (boundary_line * 256) as i64;
+        let base = SwapBase { gen: gen(&fs, "output"), size: covered };
+        let compacted = "C".repeat(63) + "\n";
+        let compacted = compacted.repeat(7);
+        let tail = "T".repeat(127) + "\n";
+        let plan = InPlacePlan {
+            base,
+            old_size: body.len() as i64,
+            kept_lines: boundary_line as u64,
+            old_lines: 5000,
+            compacted: compacted.as_bytes(),
+            tail: tail.as_bytes(),
+            new_gen: "0123456789abcdef",
+            shorten: vec![],
+            drop: vec![],
+            rewrite: vec![],
+            records: vec![],
+        };
+        let out = fs.compact_in_place(ZONE, "output", &plan).unwrap();
+        assert!(matches!(out, SwapOutcome::Swapped { .. }), "line {boundary_line}: {out:?}");
+        let want = format!("{}{compacted}{tail}", &body[..covered as usize]);
+        assert!(text(&fs, "output") == want, "line {boundary_line}: bytes differ");
+        let st = fs.line_state(ZONE, "output").unwrap().unwrap();
+        assert_eq!(st.size as usize, want.len(), "line {boundary_line}");
+        assert_eq!(st.counted.unwrap().lines as usize, boundary_line + 8, "line {boundary_line}: counted lines");
+        // A later ordinary append and a second in-place rewrite at the new boundary.
+        fs.append_lines(ZONE, "output", b"later\n").unwrap();
+        let want2 = format!("{want}later\n");
+        assert!(text(&fs, "output") == want2, "line {boundary_line}: after append");
+        let st = fs.line_state(ZONE, "output").unwrap().unwrap();
+        let new_boundary = covered + compacted.len() as i64;
+        let plan2 = InPlacePlan {
+            base: SwapBase { gen: st.counted.as_ref().unwrap().gen.clone(), size: new_boundary },
+            old_size: st.size,
+            kept_lines: boundary_line as u64 + 7,
+            old_lines: boundary_line as u64 + 9,
+            compacted: b"",
+            tail: b"T2\nlater\n",
+            new_gen: "fedcba9876543210",
+            shorten: vec![],
+            drop: vec![],
+            rewrite: vec![],
+            records: vec![],
+        };
+        let out = fs.compact_in_place(ZONE, "output", &plan2).unwrap();
+        assert!(matches!(out, SwapOutcome::Swapped { .. }), "line {boundary_line} second: {out:?}");
+        let want3 = format!("{}{compacted}T2\nlater\n", &body[..covered as usize]);
+        assert!(text(&fs, "output") == want3, "line {boundary_line}: second rewrite bytes");
+        let n = fs.line_state(ZONE, "output").unwrap().unwrap().counted.unwrap().lines as usize;
+        assert_eq!(n, want3.matches('\n').count(), "line {boundary_line}: final count");
+    }
 }
