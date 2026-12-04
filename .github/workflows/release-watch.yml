@@ -1,0 +1,72 @@
+# owner: platform (AgentY's seat)
+# Release watch: is the latest release on every channel it must reach, as one standing issue.
+#
+# Every 30 minutes this reads the latest release through the channel ledger (scripts/release-channels.mjs) and keeps ONE issue up
+# to date with the channels that are still behind after their 30 minutes (scripts/release-watch.mjs: the channel, what it serves,
+# how long the release has been out, a link to this run). When every channel is at the release it closes the issue by itself.
+# It only reads, holds no secret and runs only scripts from main. Not a gate: nothing fails here.
+# docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 1.
+name: Release watch
+
+on:
+  schedule:
+    - cron: '7,37 * * * *' # every 30 minutes
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: release-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ISSUE_TITLE: 'A release has not reached every channel (auto-updated)'
+      ISSUE_LABEL: release-watch
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      LINUX_REPO_ROLE: ${{ vars.LINUX_REPO_ROLE }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          sparse-checkout: |
+            scripts/release-channels.mjs
+            scripts/release-watch.mjs
+            scripts/release-manifest.mjs
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: Read the latest release's channels
+        run: |
+          set -euo pipefail
+          off=()
+          if [ -z "$LINUX_REPO_ROLE" ]; then off+=(--off linux-repositories=LINUX_REPO_ROLE); fi
+          node scripts/release-watch.mjs --repo "$GH_REPO" "${off[@]}" --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" > body.md
+          if [ -s body.md ]; then cat body.md >> "$GITHUB_STEP_SUMMARY"; else echo "Every channel that is on serves the latest release." >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Keep the standing issue up to date, or close it
+        run: |
+          set -euo pipefail
+          gh label create "$ISSUE_LABEL" --force --description 'Kept by release-watch.yml' --color 'c5def5'
+          existing="$(gh issue list --label "$ISSUE_LABEL" --state open --json number --jq '.[0].number // empty')"
+          if [ -s body.md ]; then
+            if [ -n "$existing" ]; then
+              gh issue edit "$existing" --body-file body.md
+              echo "updated issue #$existing"
+            else
+              gh issue create --title "$ISSUE_TITLE" --label "$ISSUE_LABEL" --body-file body.md
+            fi
+          elif [ -n "$existing" ]; then
+            gh issue close "$existing" --comment "Every channel that is on serves the latest release again."
+            echo "closed issue #$existing"
+          fi

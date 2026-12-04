@@ -11,7 +11,7 @@
 //   off (switched off by VARIABLE)      switched off on purpose: not counted
 //   unreachable (why)                   it could not be read: not counted as ok
 //
-//   node scripts/release-channels.mjs --tag v0.60.55 [--repo agentmuxai/agentmux] [--off winget=WINGET_SUBMIT_ENABLED]...
+//   node scripts/release-channels.mjs --tag v0.60.55 [--repo agentmuxai/agentmux] [--off channel=VARIABLE]... [--advisory channel]...
 //                                     [--wait-minutes 30] [--interval-seconds 60] [--json]
 //
 // Exit 0 when every channel that is on is ok; 1 after the wait (default: no wait) when one is not. GITHUB_TOKEN, when set, is sent to
@@ -199,7 +199,7 @@ const PROBES = {
 export const CHANNELS = Object.keys(PROBES);
 
 /** One pass: every channel once. `off` maps a channel to the variable that switched it off. */
-export async function checkChannels({ tag, repo = "agentmuxai/agentmux", get, off = {} }) {
+export async function checkChannels({ tag, repo = "agentmuxai/agentmux", get, off = {}, advisory = [] }) {
     const ctx = { tag, repo, version: versionOfTag(tag), get, cache: {} };
     const results = {};
     await Promise.all(
@@ -210,13 +210,15 @@ export async function checkChannels({ tag, repo = "agentmuxai/agentmux", get, of
             } catch (e) {
                 results[id] = { status: "unreachable", detail: String(e.message ?? e) };
             }
+            if (advisory.includes(id) && results[id].status !== "ok") results[id].advisory = true;
         }),
     );
     return results;
 }
 
-export const line = (id, r) => `${id}: ${r.status}${r.detail ? ` (${r.detail})` : ""}`;
-export const failing = (results) => Object.entries(results).filter(([, r]) => r.status !== "ok" && r.status !== "off");
+export const line = (id, r) => `${id}: ${r.status}${r.detail ? ` (${r.detail})` : ""}${r.advisory ? " [advisory: does not stop the release]" : ""}`;
+/** What stops a release: a channel that is on and not ok, unless it is advisory (named by `--advisory`, still printed). */
+export const failing = (results) => Object.entries(results).filter(([, r]) => r.status !== "ok" && r.status !== "off" && !r.advisory);
 
 /** Passes until nothing is failing or `boundMs` has gone by (a channel gets that long to catch up). */
 export async function waitForChannels({ pass, boundMs = 0, intervalMs = 60_000, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
@@ -245,7 +247,7 @@ async function main(argv) {
     const off = Object.fromEntries(args("--off").map((s) => s.split("=")));
     const get = realGet();
     const results = await waitForChannels({
-        pass: () => checkChannels({ tag, repo: args("--repo")[0], get, off }),
+        pass: () => checkChannels({ tag, repo: args("--repo")[0], get, off, advisory: args("--advisory") }),
         boundMs: Number(args("--wait-minutes")[0] ?? 0) * 60_000,
         intervalMs: Number(args("--interval-seconds")[0] ?? 60) * 1000,
     });
