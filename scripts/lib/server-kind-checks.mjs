@@ -23,6 +23,19 @@ export const ALLOWED = new Set([
     "crates/common/src/build_kind.rs",
 ]);
 
+/**
+ * Sites that compare the channel with a name on purpose, each with its reason: the channel's name says where the data lives
+ * and whether this is a `task dev` or local build (the build axis, `build_kind.rs`), not which kind of server this is. They
+ * are not counted. Key: `<path>::<rule>`.
+ */
+export const ALLOWED_SITES = new Map([
+    ["crates/launcher/src/second_instance.rs::channel-name", "a `dev-` channel is a `task dev` build: its own instance, never joined to a release's"],
+    ["crates/srv-core/src/adoption.rs::channel-name", "a `local-` channel is a local package build: which build's data folder a copy is adopted from"],
+    ["crates/srv-core/src/backend/update/check.rs::channel-name", "a `dev-` channel runs from source and never upgrades itself: a fact of the build"],
+    ["crates/srv-core/src/muxbus/wan_presence/policy.rs::channel-name", "a `dev-` channel does not publish presence by default: a fact of the build"],
+    ["crates/srv/src/agentmux_cli/reach.rs::channel-name", "a `dev-` channel does not reach out by default: a fact of the build"],
+]);
+
 /** Rules matched on Rust code with comments, strings and test items blanked. */
 const RUST_CODE_RULES = [
     { rule: "headless-flag", re: /\bheadless::active\s*\(/g },
@@ -94,7 +107,7 @@ export function serverKindHits(rustSources, tsSources) {
     const out = new Map();
     const add = (path, hits) => {
         if (ALLOWED.has(path)) return;
-        for (const [rule, n] of Object.entries(hits)) out.set(`${path}::${rule}`, n);
+        for (const [rule, n] of Object.entries(hits)) if (!ALLOWED_SITES.has(`${path}::${rule}`)) out.set(`${path}::${rule}`, n);
     };
     for (const [path, src] of rustSources) add(path, rustHits(src));
     for (const [path, src] of tsSources) add(path, tsHits(src));
