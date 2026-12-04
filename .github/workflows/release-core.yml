@@ -463,6 +463,119 @@ jobs:
       # Developer ID signing and notarization of the macOS programs, in a job of their own. Off until the repository variable
       # says so (the same kind of switch as RELEASE_SIGNING_ENABLED).
       sign: ${{ vars.SERVER_PACKAGE_MACOS_SIGNING == 'true' }}
+      # The Windows programs are signed with the company's certificate by the same signing the installer and the portable have,
+      # in the release-signing environment (a tag run only), always: there is no switch, as there is none for them.
+      sign-windows: true
+
+  # ── Phase 2a: Every program the release ships is signed ────────────────────────────────────────────────────────────
+  # The release's own check, made on the files the builds uploaded and before the manifest is signed or anything is
+  # published: it fails when any program in a Windows or macOS package, the Headless ones included, carries no signature of
+  # ours (scripts/windows-signing.ps1 `-Action audit`, scripts/release-check-signed-macos.sh). Holds no secret and no
+  # identity token, and takes its scripts from the commit being released. `sign-release` and `publish` wait for both.
+  check-signed-windows:
+    name: Check — every Windows program is signed
+    needs: [gate, build-windows, build-server-package]
+    if: ${{ !cancelled() && needs.build-server-package.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.build-windows.result) }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      HAS_DESKTOP: ${{ needs.build-windows.result == 'success' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-package-windows-x64
+          path: check/headless
+
+      - uses: actions/download-artifact@v4
+        if: ${{ env.HAS_DESKTOP == 'true' }}
+        with:
+          name: windows-installer
+          path: check/installer
+
+      - uses: actions/download-artifact@v4
+        if: ${{ env.HAS_DESKTOP == 'true' }}
+        with:
+          name: windows-portable
+          path: check/portable
+
+      # Each package is unpacked into a folder of its own and every program in it is read; nothing in them is run.
+      - name: Every program is signed by AgentMux Corp, valid and timestamped
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $script = Join-Path $env:GITHUB_WORKSPACE "scripts\windows-signing.ps1"
+          $failed = 0
+          function Check($what, $dir) {
+            Write-Host "::group::$what"
+            try { & $script -Action audit -Dir $dir -Layout portable } catch { Write-Host "::error::$what has a program that is not signed by us: $($_.Exception.Message)"; $script:failed++ }
+            Write-Host "::endgroup::"
+          }
+          $zips = @(Get-ChildItem check\headless -Filter "agentmux-headless-*-windows-x64.zip" -File)
+          if ($zips.Count -ne 1) { throw "expected one Headless .zip, found $($zips.Count)" }
+          7z x -tzip -y "-ocheck\unpacked-headless" $zips[0].FullName | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "7z could not open $($zips[0].Name)" }
+          Check "the Headless .zip ($($zips[0].Name))" "check\unpacked-headless"
+          if ($env:HAS_DESKTOP -eq "true") {
+            $setups = @(Get-ChildItem check\installer -Filter "*.exe" -File)
+            if ($setups.Count -ne 1) { throw "expected one installer, found $($setups.Count)" }
+            Check "the installer ($($setups[0].Name))" "check\installer"
+            $portables = @(Get-ChildItem check\portable -Filter "*.7z" -File)
+            if ($portables.Count -ne 1) { throw "expected one portable, found $($portables.Count)" }
+            7z x -t7z -y "-ocheck\unpacked-portable" $portables[0].FullName | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "7z could not open $($portables[0].Name)" }
+            Check "the portable ($($portables[0].Name))" "check\unpacked-portable"
+          }
+          if ($failed -gt 0) { throw "$failed Windows package(s) hold a program that is not signed by us" }
+
+  check-signed-macos:
+    name: Check — every macOS program is signed and notarized
+    needs: [gate, build-macos, build-server-package]
+    if: ${{ !cancelled() && needs.build-server-package.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.build-macos.result) }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      HAS_DMG: ${{ needs.build-macos.result == 'success' }}
+      WANT_DMG_SHA256: ${{ needs.build-macos.outputs.dmg-sha256 }}
+      EXPECTED_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-package-macos-arm64
+          path: check/headless
+
+      - uses: actions/download-artifact@v4
+        if: ${{ env.HAS_DMG == 'true' }}
+        with:
+          name: macos-dmg
+          path: check/dmg
+
+      - name: Every macOS program is signed by our team and notarized
+        run: |
+          set -euo pipefail
+          packages=(check/headless/agentmux-headless-*-macos-arm64.tar.gz)
+          [ "${#packages[@]}" = 1 ] && [ -f "${packages[0]}" ] || { echo "::error::expected one macOS Headless package, found ${#packages[@]}"; exit 1; }
+          args=(--headless "${packages[0]}")
+          if [ "$HAS_DMG" = true ]; then
+            dmgs=(check/dmg/*.dmg)
+            [ "${#dmgs[@]}" = 1 ] && [ -f "${dmgs[0]}" ] || { echo "::error::expected one DMG"; exit 1; }
+            # the file the build job checked and named by its digest, not another one under the artifact's name
+            [[ "$WANT_DMG_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::the macOS build reported no digest for the DMG"; exit 1; }
+            [ "$(shasum -a 256 < "${dmgs[0]}" | cut -d' ' -f1)" = "$WANT_DMG_SHA256" ] || { echo "::error::the DMG in the artifact is not the one the build job checked"; exit 1; }
+            args+=(--dmg "${dmgs[0]}")
+          fi
+          bash scripts/release-check-signed-macos.sh "${args[@]}"
 
   # ── Phase 2b: Sign the release's manifest ───────────────────────────────
   # docs/specs/SPEC_SIGNED_UPDATE_CHECKSUMS_2026_10_25.md. The app downloads
@@ -494,7 +607,7 @@ jobs:
     # container-image is needed for its digest, not for the release: a failed image job
     # leaves the manifest without an image (the app then uses its versioned tag, as before),
     # so the other jobs are checked one by one instead of by `!failure()`.
-    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, container-image]
+    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, check-signed-windows, check-signed-macos, container-image]
     if: >-
       ${{ vars.RELEASE_SIGNING_ENABLED == 'true' && !cancelled()
       && needs.suite.result == 'success'
@@ -504,6 +617,8 @@ jobs:
       && contains(fromJSON('["success","skipped"]'), needs.build-windows.result)
       && contains(fromJSON('["success","skipped"]'), needs.build-linux.result)
       && needs.build-server-package.result == 'success'
+      && needs.check-signed-windows.result == 'success'
+      && needs.check-signed-macos.result == 'success'
       && (needs.build-macos.result == 'success' || (needs.build-macos.result == 'skipped' && needs.check-macos.outputs.available != 'true')) }}
     runs-on: ubuntu-latest
     environment: release-signing
@@ -651,7 +766,7 @@ jobs:
   # scripts/release-publish-needs.test.mjs fails when a package job stops being required here.
   publish:
     name: Publish release
-    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, sign-release]
+    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, check-signed-windows, check-signed-macos, sign-release]
     if: >-
       ${{ !cancelled()
       && needs.suite.result == 'success'
@@ -661,6 +776,8 @@ jobs:
       && contains(fromJSON('["success","skipped"]'), needs.build-windows.result)
       && contains(fromJSON('["success","skipped"]'), needs.build-linux.result)
       && needs.build-server-package.result == 'success'
+      && needs.check-signed-windows.result == 'success'
+      && needs.check-signed-macos.result == 'success'
       && contains(fromJSON('["success","skipped"]'), needs.sign-release.result)
       && (needs.build-macos.result == 'success' || (needs.build-macos.result == 'skipped' && needs.check-macos.outputs.available != 'true')) }}
     runs-on: ubuntu-latest
@@ -1209,15 +1326,119 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$warn" = 1 ]; then echo "::warning title=Microsoft Store::$line"; else echo "$line"; fi
 
+  # The Homebrew tap and the documentation follow the release at once: once it is public, each is asked to run its own workflow
+  # (the tap's bump of the cask, the docs' deploy) with a repository_dispatch, instead of waiting for the tap's schedule or for
+  # someone to deploy the docs (docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md items 2 and 5).
+  # Each token comes from the actions broker, one per repository, for this file at its main on a version tag, and can only send that
+  # dispatch (the broker's entries ci-tap-dispatch and ci-docs-dispatch). This job holds nothing else, runs nothing the release built,
+  # and a refused or failed dispatch is a warning, never a failed release: the channel check below is what says a channel is behind.
+  follow:
+    name: Ask the Homebrew tap and the docs to follow
+    needs: [gate, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write   # the OIDC token the actions broker checks
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+    steps:
+      - name: Ask the actions broker for a token for the Homebrew tap
+        id: tap_grant
+        continue-on-error: true
+        uses: agentmuxai/agentmux/.github/actions/actions-broker@main
+        with:
+          broker-url: ${{ secrets.ACTIONS_BROKER_URL }}
+          entry: ci-tap-dispatch
+          mode: grant
+
+      - name: Ask the Homebrew tap to bump its cask
+        id: tap_send
+        if: ${{ steps.tap_grant.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          GRANT_FILE: ${{ steps.tap_grant.outputs.grant-file }}
+          TARGET: agentmuxai/homebrew-tap
+        run: |
+          set -euo pipefail
+          token="$(jq -r '.github.token // empty' "$GRANT_FILE")"
+          [ -n "$token" ]
+          echo "::add-mask::$token"
+          date -u +%Y-%m-%dT%H:%M:%SZ > sent-tap.txt
+          GH_TOKEN="$token" gh api --method POST -H "Accept: application/vnd.github+json" "/repos/${TARGET}/dispatches" \
+            -f event_type=release -F client_payload[version]="${VERSION}"
+
+      - name: Ask the actions broker for a token for the documentation
+        id: docs_grant
+        continue-on-error: true
+        uses: agentmuxai/agentmux/.github/actions/actions-broker@main
+        with:
+          broker-url: ${{ secrets.ACTIONS_BROKER_URL }}
+          entry: ci-docs-dispatch
+          mode: grant
+
+      - name: Ask the documentation to deploy
+        id: docs_send
+        if: ${{ steps.docs_grant.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          GRANT_FILE: ${{ steps.docs_grant.outputs.grant-file }}
+          TARGET: agentmuxai/agentmux-docs
+        run: |
+          set -euo pipefail
+          token="$(jq -r '.github.token // empty' "$GRANT_FILE")"
+          [ -n "$token" ]
+          echo "::add-mask::$token"
+          date -u +%Y-%m-%dT%H:%M:%SZ > sent-docs.txt
+          GH_TOKEN="$token" gh api --method POST -H "Accept: application/vnd.github+json" "/repos/${TARGET}/dispatches" \
+            -f event_type=release -F client_payload[version]="${VERSION}"
+
+      # A dispatch answers 204 with no run id: look for the run it started in the target's own public run list (no credential).
+      # Nothing within two minutes is a warning that names what to look at; the channel check at the end is the judge.
+      - name: See that each started its run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAP_SENT: ${{ steps.tap_send.outcome }}
+          DOCS_SENT: ${{ steps.docs_send.outcome }}
+        run: |
+          set -uo pipefail
+          check() {
+            local target="$1" workflow="$2" sent_file="$3" sent="$4" label="$5"
+            if [ "$sent" != success ]; then
+              echo "::warning::${label}: the dispatch was not sent (the broker refused a token, or the request failed); ${label} follows on its own"
+              echo "- ${label}: not asked" >> "$GITHUB_STEP_SUMMARY"
+              return 0
+            fi
+            local since url=""
+            since="$(cat "$sent_file")"
+            for _ in $(seq 1 24); do
+              url="$(gh api "repos/${target}/actions/workflows/${workflow}/runs?event=repository_dispatch&per_page=5" \
+                --jq "[.workflow_runs[] | select(.created_at >= \"${since}\")] | first | .html_url // empty" 2> /dev/null || true)"
+              [ -n "$url" ] && break
+              sleep 5
+            done
+            if [ -n "$url" ]; then
+              echo "- ${label}: asked, and its run started: ${url}" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::${label}: asked, but no run of ${workflow} started within two minutes: look at ${target}'s Actions page"
+              echo "- ${label}: asked, no run seen in two minutes" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
+          echo "### The tap and the documentation, for v${VERSION}" >> "$GITHUB_STEP_SUMMARY"
+          check agentmuxai/homebrew-tap bump.yml sent-tap.txt "$TAP_SENT" "Homebrew"
+          check agentmuxai/agentmux-docs deploy.yml sent-docs.txt "$DOCS_SENT" "Documentation"
+
   # The last job: every channel a release must reach is read at its public address, and the run is red when one that is on is
   # still behind after 30 minutes (scripts/release-channels.mjs; docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 1).
   # It only reads: no secret, no environment, a read-only token for the GitHub API's rate limit. The release is already out when
   # it runs, so a red result means "a channel is behind, say which", never "the release failed".
-  # Homebrew is advisory: the tap follows its own schedule until the release asks it to run (spec item 2 of the cut order), so it
-  # is printed but does not stop the run. Remove the flag when that dispatch ships. WinGet and the Store have their own lines above.
+  # Homebrew is advisory until the dispatch of the `follow` job above has been seen to start the tap's bump on a real release (a
+  # merge of the bump's pull request needs its review, which can take a while): then remove the flag. WinGet and the Store have their
+  # own lines above.
   channels:
     name: Every channel serves this release
-    needs: [gate, publish, publish-linux-repo]
+    needs: [gate, publish, publish-linux-repo, follow]
     if: ${{ !cancelled() && needs.publish.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45

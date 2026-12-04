@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Tests for gen-app-icons.mjs: the SVG reader, the pixel grid of the icon, the PNG and ICO encoders, and that
-// every committed icon is what the SVGs draw.
+// every committed icon is what the SVG draws.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
@@ -28,97 +28,103 @@ function decode(png) {
 }
 const out = (path) => outputs().find((o) => o.path === path)?.bytes;
 
-describe("the icon sources", () => {
-    it("read as rectangles: each of the four blocks is a dark outline and its colour, flat; the tile source is a tile and four blocks", () => {
-        for (const f of ["assets/icon/agentmux-dark.svg", "assets/icon/agentmux-light.svg"]) {
-            const rects = readRects(read(f));
-            expect(rects).toHaveLength(8);
-            for (const r of rects) expect(r.fill).toHaveLength(3);
-            for (let i = 0; i < 8; i += 2) expect(rects[i].fill).toEqual([17, 16, 22]); // the outline, then the block's colour
-        }
-        // The dark-taskbar icon is the dark icon with a white outline: same rectangles, same block colour.
-        const bar = readRects(read("assets/icon/agentmux-dark-taskbar.svg"));
-        const dark = readRects(read("assets/icon/agentmux-dark.svg"));
-        expect(bar.map((r, i) => (i % 2 === 0 ? { ...r, fill: [255, 255, 255] } : r))).toEqual(bar);
-        expect(bar.map((r) => ({ ...r, fill: 0 }))).toEqual(dark.map((r) => ({ ...r, fill: 0 })));
-        for (let i = 1; i < 8; i += 2) expect(bar[i].fill).toEqual(dark[i].fill);
-        expect(readRects(read("assets/icon/agentmux-tile.svg"))).toHaveLength(5);
+describe("the icon source", () => {
+    it("is one tile and four flat blocks of one colour, and the bare, outlined and light sources are gone", () => {
+        const rects = readRects(read("assets/icon/agentmux-tile.svg"));
+        expect(rects).toHaveLength(5);
+        expect(rects[0]).toMatchObject({ x: 0, y: 0, w: 512, h: 512, fill: [17, 16, 22] });
+        for (const r of rects.slice(1)) expect(r.fill).toEqual([107, 130, 222]);
+        for (const f of ["agentmux-dark.svg", "agentmux-light.svg", "agentmux-dark-taskbar.svg"]) expect(existsSync(join(ROOT, "assets/icon", f))).toBe(false);
         expect(() => readRects('<svg><rect width="4" height="4" fill="url(#g)"/></svg>')).toThrow(/fill/);
     });
 
-    it("sit on the 16 px grid: the outer edge of every block is a whole pixel at 16 px, and the colour is the outline's ring inside it", () => {
-        for (const f of ["assets/icon/agentmux-dark.svg", "assets/icon/agentmux-light.svg", "assets/icon/agentmux-dark-taskbar.svg"]) {
-            const rects = readRects(read(f));
-            for (let i = 0; i < rects.length; i += 2) {
-                const [outer, inner] = [rects[i], rects[i + 1]];
-                for (const v of [outer.x, outer.y, outer.w, outer.h]) expect(v % 32).toBe(0);
-                expect([inner.x - outer.x, inner.y - outer.y, outer.w - inner.w, outer.h - inner.h]).toEqual([12, 12, 24, 24]);
-            }
-        }
+    it("sits on the 16 px grid: every edge is a multiple of 32 units, so a whole pixel at 16, 32 and 48 px", () => {
         for (const r of readRects(read("assets/icon/agentmux-tile.svg"))) for (const v of [r.x, r.y, r.w, r.h]) expect(v % 32).toBe(0);
     });
 
-    it("reach the canvas edges: the blocks span the whole 512 grid, with the gaps between them", () => {
-        const outer = readRects(read("assets/icon/agentmux-dark.svg")).filter((_, i) => i % 2 === 0);
-        expect(Math.min(...outer.map((r) => r.x))).toBe(0);
-        expect(Math.min(...outer.map((r) => r.y))).toBe(0);
-        expect(Math.max(...outer.map((r) => r.x + r.w))).toBe(512);
-        expect(Math.max(...outer.map((r) => r.y + r.h))).toBe(512);
+    it("gives the bar and the two right-hand blocks one thickness, and every gap one width", () => {
+        const [, bar, tall, rightTop, rightBottom] = readRects(read("assets/icon/agentmux-tile.svg"));
+        expect([bar.h, rightTop.h, rightBottom.h]).toEqual([128, 128, 128]);
+        const gap = 32;
+        expect(tall.y - (bar.y + bar.h)).toBe(gap); // under the bar
+        expect(rightTop.y - (bar.y + bar.h)).toBe(gap);
+        expect(rightBottom.y - (rightTop.y + rightTop.h)).toBe(gap); // between the right blocks
+        expect(rightTop.x - (tall.x + tall.w)).toBe(gap); // between the columns
+        // The margin is one width all round: the blocks span 32 to 480 both ways.
+        expect([bar.x, bar.y, bar.x + bar.w, tall.y + tall.h, rightBottom.y + rightBottom.h, rightBottom.x + rightBottom.w]).toEqual([32, 32, 480, 480, 480, 480]);
     });
 });
 
 describe("drawing", () => {
-    it("at 16 px the dark icon is bare blocks to the edges, the gaps are transparent and the outline is a thin dark ring", () => {
+    const TILE = [17, 16, 22, 255];
+    const MARK = [107, 130, 222, 255];
+
+    it("at 16 px the icon is the dark tile with four blocks, and every edge is a whole pixel", () => {
         const img = decode(out("assets/linux/icons/hicolor/16x16/apps/agentmux.png"));
-        expect(img.at(0, 0)[3]).toBe(255); // the bar reaches the corner
-        expect(img.at(15, 0)[3]).toBe(255);
-        expect(img.at(3, 10)).toEqual([107, 130, 222, 255]); // inside the tall block
-        expect(img.at(7, 10)[3]).toBe(0); // the gap between the columns (2 px)
-        expect(img.at(8, 10)[3]).toBe(0);
-        expect(img.at(3, 3)[3]).toBe(0); // the gap under the bar
-        expect(img.at(12, 10)[3]).toBe(0); // the gap between the two right blocks (rows 9 to 12)
+        expect(img.at(0, 0)).toEqual(TILE); // the margin
+        expect(img.at(8, 2)).toEqual(MARK); // the bar (rows 1 to 4)
+        expect(img.at(1, 1)).toEqual(MARK);
+        expect(img.at(14, 4)).toEqual(MARK);
+        expect(img.at(3, 5)).toEqual(TILE); // the gap under the bar (1 px)
+        expect(img.at(3, 10)).toEqual(MARK); // the tall block (columns 1 to 7)
+        expect(img.at(8, 10)).toEqual(TILE); // the gap between the columns (1 px)
+        expect(img.at(12, 7)).toEqual(MARK); // the right top block (rows 6 to 9)
+        expect(img.at(12, 10)).toEqual(TILE); // the gap between the two right blocks (1 px)
+        expect(img.at(12, 13)).toEqual(MARK); // the right bottom block (rows 11 to 14)
+        expect(img.at(15, 15)).toEqual(TILE);
     });
 
-    it("keeps the same layout at 48 px (3 px per 32 units)", () => {
-        const img = decode(out("packaging/msix/assets/Square44x44Logo.targetsize-48_altform-unplated.png"));
-        expect(img.at(24, 4)).toEqual([107, 130, 222, 255]); // the bar
-        expect(img.at(0, 0)).toEqual([255, 255, 255, 255]); // the white outline of the dark-taskbar icon, a little more than a pixel
-        expect(img.at(24, 12)[3]).toBe(0); // the gap under the bar (rows 9 to 14)
-        expect(img.at(23, 30)[3]).toBe(0); // the gap between the columns
-    });
-
-    it("the light icon is the same shape in the deeper colour, still bare", () => {
-        const img = decode(out("packaging/msix/assets/Square44x44Logo.targetsize-32_altform-lightunplated.png"));
-        expect(img.at(6, 20)).toEqual([75, 95, 207, 255]);
-        expect(img.at(15, 20)[3]).toBe(0);
-        expect(img.at(16, 2)).toEqual([75, 95, 207, 255]);
-    });
-
-    it("the macOS icon keeps Apple's rounded template tile with the blocks inside it (macOS 26 plates a bare icon)", () => {
-        const img = decode(out("assets/macos/agentmux-1024.png"));
-        expect(img.at(0, 0)[3]).toBe(0); // the template leaves the canvas corner clear
-        expect(img.at(512, 512)).toEqual([17, 16, 22, 255]); // the dark tile
-        expect(img.at(512, 250)).toEqual([107, 130, 222, 255]); // the bar, inside the tile
-    });
-
-    it("the tile and the Store logos keep the opaque tile, and so does the apple-touch icon (iOS puts transparent pixels on black)", () => {
-        for (const p of ["packaging/msix/assets/Square150x150Logo.png", "assets/icon/web/apple-touch-icon-180.png"]) {
-            const img = decode(out(p));
-            expect(img.at(0, 0)).toEqual([17, 16, 22, 255]);
+    it("keeps the same layout at 48 px (3 px per 32 units), for the dark taskbar and the light one alike", () => {
+        for (const alt of ["unplated", "lightunplated"]) {
+            const img = decode(out(`packaging/msix/assets/Square44x44Logo.targetsize-48_altform-${alt}.png`));
+            expect(img.at(24, 10)).toEqual(MARK); // the bar (rows 3 to 14)
+            expect(img.at(24, 16)).toEqual(TILE); // the gap under the bar (rows 15 to 17)
+            expect(img.at(24, 30)).toEqual(TILE); // the gap between the columns (columns 24 to 26)
+            expect(img.at(30, 24)).toEqual(MARK); // the right column
         }
     });
 
-    it("the web favicon is one icon, with no colour-scheme switch", () => {
-        const svg = out("assets/icon/web/favicon.svg").toString();
-        expect(svg).not.toMatch(/<style|prefers-color-scheme/);
-        expect(readRects(svg)).toEqual(readRects(read("assets/icon/agentmux-dark.svg")));
+    it("the Windows icons, the light one included, are one picture, and the hicolor, tray and web icons draw the same tile", () => {
+        expect(out("crates/cef/resources/win/agentmux-light.ico").equals(out("crates/cef/resources/win/agentmux.ico"))).toBe(true);
+        for (const p of ["assets/favicon-150x150.png", "assets/icon/web/favicon-32.png", "frontend/app/asset/agentmux-icon.png"]) {
+            const img = decode(out(p));
+            expect(img.at(0, 0)).toEqual(TILE);
+        }
     });
 
-    it("the menu-bar glyph is black ink on transparent, 36 x 36", () => {
+    it("the macOS icon is Apple's rounded template tile with the blocks inside it, clear of the curve", () => {
+        const img = decode(out("assets/macos/agentmux-1024.png"));
+        expect(img.at(0, 0)[3]).toBe(0); // the template leaves the canvas corner clear
+        expect(img.at(512, 600)).toEqual(TILE); // the dark tile (the gap between the columns)
+        expect(img.at(512, 250)).toEqual(MARK); // the bar, inside the tile
+        // The bar's top-left corner is inside the template's rounded corner: the tile there is the dark colour, not transparent.
+        const bar = decode(out("assets/macos/agentmux-1024.png"));
+        expect(bar.at(190, 190)[3]).toBe(255);
+    });
+
+    it("the tile and the Store logos, and the apple-touch icon, are the opaque tile (iOS puts transparent pixels on black)", () => {
+        for (const p of ["packaging/msix/assets/Square150x150Logo.png", "assets/icon/web/apple-touch-icon-180.png"]) {
+            const img = decode(out(p));
+            expect(img.at(0, 0)).toEqual(TILE);
+        }
+    });
+
+    it("the web favicon is the tile, one icon with no colour-scheme switch", () => {
+        const svg = out("assets/icon/web/favicon.svg").toString();
+        expect(svg).not.toMatch(/<style|prefers-color-scheme/);
+        expect(readRects(svg)).toEqual(readRects(read("assets/icon/agentmux-tile.svg")));
+    });
+
+    it("the menu-bar glyph is black ink on transparent, 36 x 36, with one thickness and one gap", () => {
         const img = decode(out("crates/launcher/resources/menubar-template.png"));
         expect([img.w, img.h]).toEqual([36, 36]);
         expect(img.at(0, 0)[3]).toBe(0);
         expect(img.at(4, 4)).toEqual([0, 0, 0, 255]);
+        expect(img.at(20, 12)[3]).toBe(0); // the gap under the bar (rows 12 and 13)
+        expect(img.at(20, 14)[3]).toBe(255); // the right top block (rows 14 to 21)
+        expect(img.at(20, 22)[3]).toBe(0); // the gap between the right blocks (rows 22 and 23)
+        expect(img.at(20, 24)[3]).toBe(255);
+        expect(img.at(17, 20)[3]).toBe(0); // the gap between the columns (columns 17 and 18)
     });
 
     it("the Wide logo is the square icon centred on a transparent canvas", () => {
@@ -173,7 +179,7 @@ describe("encoding", () => {
 });
 
 describe("committed files", () => {
-    it("every icon in the repo is what the SVGs draw (run node scripts/gen-app-icons.mjs)", () => {
+    it("every icon in the repo is what the SVG draws (run node scripts/gen-app-icons.mjs)", () => {
         const stale = outputs()
             .filter((o) => !readFileSync(join(ROOT, o.path)).equals(o.bytes))
             .map((o) => o.path);

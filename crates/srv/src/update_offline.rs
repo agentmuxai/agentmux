@@ -1,0 +1,160 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! `agentmux update` when no server runs (docs/specs/SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md section 5): the same plan and
+//! question as against a server, then the release is downloaded, verified and unpacked here, and the plan for the switch is
+//! written. The switch itself is the helper's (`agentmux upgrade-apply`), which the `agentmux` program that ran this carries out
+//! when this ends with [`OFFLINE_STAGED_EXIT`]: no agent is running, so nothing waits and nothing is handed over.
+//!
+//! Exit codes are those of [`crate::update_cli`], with [`OFFLINE_STAGED_EXIT`] for "staged; switch now".
+
+use std::path::PathBuf;
+
+use agentmux_common::headless_upgrade::OFFLINE_STAGED_EXIT;
+
+use crate::backend::update::plan::UpdatePlan;
+use crate::open_cli::Terminal;
+use crate::update_cli::{install_line, settled_by_plan, Options, ASK_LIMIT};
+
+/// What the command does to the machine, so the flow is tested without a network or an install.
+pub(crate) trait Machine {
+    /// The plan, after asking GitHub for the latest release when `ask`.
+    async fn plan(&self, ask: bool) -> UpdatePlan;
+    /// Download, verify and unpack the latest release; `progress` hears the state and the bytes. The version staged.
+    async fn stage(&self, progress: &mut dyn FnMut(&str, u64, u64)) -> Result<String, String>;
+    /// Leave the plan for switching to `to` (`rollback`: back to it) for the helper.
+    fn leave_plan(&self, to: &str, rollback: bool) -> Result<(), String>;
+}
+
+const NO_SERVER_LINE: &str = "  No server is running, so nothing waits: it switches at once and starts AgentMux Headless again.";
+
+pub(crate) async fn run<M: Machine, T: Terminal>(machine: &M, terminal: &mut T, options: &Options) -> i32 {
+    if options.rollback {
+        return run_rollback(machine, terminal, options).await;
+    }
+    let plan = machine.plan(true).await;
+    if let Some((code, line)) = settled_by_plan(&plan) {
+        terminal.say(&line);
+        return code;
+    }
+    let latest = plan.latest.clone().unwrap_or_default();
+    if options.version.as_deref().is_some_and(|wanted| wanted != latest) {
+        terminal.say(&format!("agentmux update: only the latest release, {latest}, can be installed this way, and {} was asked for.", options.version.as_deref().unwrap_or_default()));
+        return 1;
+    }
+    terminal.say(&format!("AgentMux Headless {} -> {latest}", plan.current));
+    terminal.say(&install_line(&plan));
+    terminal.say(NO_SERVER_LINE);
+    if options.check {
+        return 0;
+    }
+    if let Some(code) = ask(terminal, options, &format!("Upgrade to {latest} now? [y/N] "), "upgrade").await {
+        return code;
+    }
+    let staged = machine.stage(&mut progress_to(terminal, &latest)).await;
+    match staged {
+        Ok(version) => leave(machine, terminal, &version, false),
+        Err(e) => {
+            terminal.say(&format!("agentmux update: {e}"));
+            3
+        }
+    }
+}
+
+async fn run_rollback<M: Machine, T: Terminal>(machine: &M, terminal: &mut T, options: &Options) -> i32 {
+    let plan = machine.plan(false).await;
+    let Some(target) = plan.rollback_to.clone() else {
+        let why = plan.rollback_blocked.clone().unwrap_or_else(|| "there is no earlier version to go back to".to_string());
+        terminal.say(&format!("Cannot roll back: {why}."));
+        return 1;
+    };
+    terminal.say(&format!("Roll back AgentMux Headless {} -> {target}", plan.current));
+    terminal.say(&install_line(&plan));
+    terminal.say(NO_SERVER_LINE);
+    if options.check {
+        return 0;
+    }
+    if let Some(code) = ask(terminal, options, &format!("Go back to {target} now? [y/N] "), "roll back").await {
+        return code;
+    }
+    leave(machine, terminal, &target, true)
+}
+
+/// The question, unless `--yes`: the exit code when it ends the run (no terminal to ask on, or an answer that is not a yes).
+async fn ask<T: Terminal>(terminal: &mut T, options: &Options, question: &str, what: &str) -> Option<i32> {
+    if options.yes {
+        return None;
+    }
+    if !terminal.is_terminal() {
+        terminal.say(&format!("agentmux update: there is no terminal to ask on. Add --yes to {what} without asking."));
+        return Some(3);
+    }
+    if terminal.ask(question, ASK_LIMIT).await.as_deref().is_some_and(crate::open_cli::is_yes) {
+        return None;
+    }
+    terminal.say("Nothing was changed.");
+    Some(1)
+}
+
+fn leave<M: Machine, T: Terminal>(machine: &M, terminal: &mut T, to: &str, rollback: bool) -> i32 {
+    match machine.leave_plan(to, rollback) {
+        Ok(()) => OFFLINE_STAGED_EXIT,
+        Err(e) => {
+            terminal.say(&format!("agentmux update: {e}"));
+            1
+        }
+    }
+}
+
+/// What staging says as it goes: once when each step begins, and the download at every fifth of its size.
+fn progress_to<'a, T: Terminal>(terminal: &'a mut T, version: &'a str) -> impl FnMut(&str, u64, u64) + 'a {
+    let (mut state, mut fifth) = (String::new(), 0u64);
+    move |now, received, total| {
+        if state != now {
+            state = now.to_string();
+            match now {
+                "downloading" => terminal.say(&format!("Downloading AgentMux Headless {version}...")),
+                "unpacking" => terminal.say("Checking and unpacking it..."),
+                _ => {}
+            }
+        }
+        if now == "downloading" && total > 0 && received * 5 / total > fifth {
+            fifth = received * 5 / total;
+            terminal.say(&format!("  {}% of {} MB", fifth * 20, total / 1_000_000));
+        }
+    }
+}
+
+// ---- The real machine ----
+
+/// This install, in this process: the updater's own check and download, started here.
+struct Local {
+    web_port: u16,
+    home: Option<PathBuf>,
+}
+
+impl Machine for Local {
+    async fn plan(&self, ask: bool) -> UpdatePlan {
+        crate::backend::update::plan::plan(ask).await
+    }
+
+    async fn stage(&self, progress: &mut dyn FnMut(&str, u64, u64)) -> Result<String, String> {
+        crate::backend::update::offline::stage(progress).await
+    }
+
+    fn leave_plan(&self, to: &str, rollback: bool) -> Result<(), String> {
+        crate::backend::update::offline::write_plan_for(to, self.web_port, self.home.clone(), rollback)
+    }
+}
+
+/// `agentmux-srv update --offline`: `port` is the port the server will start on.
+pub(crate) async fn command(options: Options, port: Option<u16>) -> i32 {
+    crate::backend::update::offline::prepare();
+    let home = std::env::var_os("AGENTMUX_HOME_OVERRIDE").filter(|v| !v.is_empty()).map(PathBuf::from);
+    let local = Local { web_port: port.unwrap_or(7380), home };
+    run(&local, &mut crate::open_cli::Stdio, &options).await
+}
+
+#[cfg(test)]
+#[path = "update_offline_tests.rs"]
+mod tests;

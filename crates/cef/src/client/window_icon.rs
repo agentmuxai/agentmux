@@ -1,11 +1,12 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The window and taskbar icon follows the Windows theme: the dark icon while Windows is dark, the light
-//! one (a light tile with a darker edge, so it shows on a white taskbar) while it is light. It switches
+//! The window and taskbar icon follows the Windows theme: resource 1 while Windows is dark, resource 2 while it is
+//! light. The two icons are the same picture now (the one dark tile with its four blocks reads on a dark and on a
+//! light taskbar), and the swap is kept so the host needed no change if the two ever differ again. It switches
 //! live: a thread watches the theme key in the registry and sets the icon again on every window we have
-//! given one. Both icons are embedded in the host as resources 1 (dark, also the exe's own icon) and 2
-//! (light); `build.rs` embeds them from `resources/win/`.
+//! given one. Both icons are embedded in the host as resources 1 (also the exe's own icon) and 2; `build.rs`
+//! embeds them from `resources/win/`.
 
 use std::sync::{Mutex, Once};
 
@@ -151,7 +152,7 @@ mod tests {
         assert_eq!(resource_id(true), 2);
     }
 
-    /// The `.ico` files the resources are built from: both exist, hold the six sizes, and differ.
+    /// The `.ico` files the resources are built from: both exist, hold the six sizes, and are the same picture.
     #[test]
     fn both_icons_are_in_the_resources() {
         let dark = include_bytes!("../../resources/win/agentmux.ico");
@@ -160,7 +161,7 @@ mod tests {
             assert_eq!(&ico[..4], &[0, 0, 1, 0], "an .ico header");
             assert_eq!(u16::from_le_bytes([ico[4], ico[5]]), 6, "16, 24, 32, 48, 64 and 256 px");
         }
-        assert_ne!(&dark[..], &light[..]);
+        assert_eq!(&dark[..], &light[..], "gen-app-icons writes one picture to both");
     }
 
     #[test]

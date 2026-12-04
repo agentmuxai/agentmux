@@ -268,7 +268,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
-| [`REPORT_APP_ICON_FINAL_2026_12_03`](REPORT_APP_ICON_FINAL_2026_12_03.md) | REPORT: the AgentMux app icon, final decisions (#49133, #49136) | implemented | 2026-12-03 |  |
+| [`REPORT_APP_ICON_FINAL_2026_12_03`](REPORT_APP_ICON_FINAL_2026_12_03.md) | REPORT: the AgentMux app icon, final form (#49133, #49136, #49191) | implemented | 2026-12-03 |  |
 | [`REPORT_TYPING_AT_THE_DISPLAY_FLOOR_2026_12_03`](REPORT_TYPING_AT_THE_DISPLAY_FLOOR_2026_12_03.md) | Report: typing at the display floor | analysis | 2026-12-03 |  |
 | [`SPEC_ACP_INTELLIGENT_COMPACTION_2026_12_03`](SPEC_ACP_INTELLIGENT_COMPACTION_2026_12_03.md) | Spec: Intelligent compaction for ACP harnesses: the agent is told when and what to do, and `Agents compact` / `Agents fresh` work for every ACP agent | active | 2026-12-03 |  |
 | [`SPEC_FIRST_RUN_GUIDED_SETUP_2026_12_03`](SPEC_FIRST_RUN_GUIDED_SETUP_2026_12_03.md) | SPEC: First run on a fresh machine: AgentMux is installed first and guides the person through everything else it needs | active | 2026-12-03 |  |

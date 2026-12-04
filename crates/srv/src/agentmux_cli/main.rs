@@ -90,6 +90,7 @@ macro_rules! tell {
     ($($arg:tt)*) => { println!("{}", say_as(&format!($($arg)*))) };
 }
 mod setup_run;
+mod update_cmd;
 const DEFAULT_CHANNEL: &str = "headless";
 /// The environment variable that moves the whole data root (`channels/` and `shared/`) off `~/.agentmux`.
 const HOME_VAR: &str = "AGENTMUX_HOME_OVERRIDE";
@@ -251,6 +252,8 @@ fn dispatch(cli: Cli) -> i32 {
         let Cmd::Service { command } = cli.command else { unreachable!("matched above") };
         return winsvc_cli::manage(command, &cli.channel);
     }
+    // Read before `context` takes the terminal's AgentMux variables out of the environment: an agent's terminal carries its id.
+    let in_an_agents_terminal = std::env::var_os("AGENTMUX_AGENT_ID").is_some_and(|v| !v.is_empty());
     let paths = match context(&cli.channel, cli.home.as_deref()) {
         Ok(p) => p,
         Err(e) => return fail(&e),
@@ -283,7 +286,7 @@ fn dispatch(cli: Cli) -> i32 {
             }
         },
         Cmd::UpgradeApply { plan } => upgrade_apply::command(&paths, &plan),
-        Cmd::Update { check, yes, version, now, rollback } => cmd_update(&paths, &update_args(check, yes, version, now, rollback)),
+        Cmd::Update { check, yes, version, now, rollback } => update_cmd::cmd_update(&paths, &update_args(check, yes, version, now, rollback), check, in_an_agents_terminal),
         Cmd::Uninstall { remove_data, yes } => cmd_uninstall(&paths, remove_data, yes),
         Cmd::Version { .. } => unreachable!("answered above"),
         Cmd::Service { command } => winsvc_cli::dispatch(command, &paths),
@@ -363,16 +366,6 @@ fn update_args(check: bool, yes: bool, version: Option<String>, now: bool, rollb
         args.extend(["--version".to_string(), version]);
     }
     args
-}
-
-/// `update`: with a server running, it does the upgrade (it asks the server, which does it and which decides whether this run is
-/// the person's own); without one it says how to update.
-fn cmd_update(paths: &DataPaths, args: &[String]) -> i32 {
-    if running(paths).is_none() && winsvc_cli::service_target(&paths.channel).is_none() {
-        tell!("{}", uninstall::update_text(&paths.channel, DEFAULT_CHANNEL));
-        return 0;
-    }
-    cmd_client(paths, "update", args)
 }
 
 fn client_args(print: bool, origin: Option<String>) -> Vec<String> {
@@ -992,6 +985,17 @@ fn run_client(paths: &DataPaths, name: &str, extra: &[String], capture: bool) ->
         Ok(s) => (s.code().unwrap_or(3), String::new()),
         Err(e) => (fail(&format!("cannot run {}: {e}", srv.display())), String::new()),
     }
+}
+
+/// `agentmux-srv update --offline` (no server runs): the person's own console is its terminal. `port` is the port the server will
+/// start on, and the home the data root is kept in when it is not `~/.agentmux`. Its exit code is the answer.
+fn run_update_offline(paths: &DataPaths, srv: &Path, port: u16, args: &[String]) -> std::io::Result<std::process::ExitStatus> {
+    let mut command = Command::new(&srv);
+    command.arg("update").arg("--offline").args(["--port", &port.to_string()]).args(args).envs(paths.to_env_vars());
+    if let Some(home) = data_home_override() {
+        command.env(HOME_VAR, home);
+    }
+    command.status()
 }
 
 /// Remove what the install command put in place: stop it, take away its login service, its links and its program

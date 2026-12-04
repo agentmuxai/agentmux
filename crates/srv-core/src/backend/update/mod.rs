@@ -8,6 +8,7 @@ pub mod check;
 pub mod download;
 pub mod handover;
 pub mod install;
+pub mod offline;
 pub mod plan;
 pub mod restart;
 pub mod restart_acp;
