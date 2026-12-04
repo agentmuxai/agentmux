@@ -175,6 +175,8 @@ struct Seen {
     status: BlockControllerRuntimeStatus,
     /// The agent's name; empty for a pane that has none.
     agent: String,
+    /// When its turn started, for a controller that says (`TurnActivityTracker::pass_started_ms`).
+    pass: Option<i64>,
     /// Its CLI is trying a request to the model again now: `Some(None)` when the request got no answer (the
     /// network), `Some(Some(status))` when the API answered with that HTTP status.
     retry: Option<Option<u16>>,
@@ -188,6 +190,7 @@ struct Busy {
     /// The controller's block, and whether it speaks ACP (a turn that cannot be asked to pause: `update::restart_acp`).
     block: String,
     acp: bool,
+    pass: Option<i64>,
 }
 
 /// The controllers in the middle of a turn.
@@ -213,6 +216,7 @@ fn busy_controllers(controllers: &[Seen]) -> Vec<Busy> {
                 log: format!("{} ({}, {}{held_up})", c.block, c.kind, c.status.shellprocstatus),
                 block: c.block.clone(),
                 acp,
+                pass: c.pass,
             }
         })
         .collect()
@@ -230,6 +234,7 @@ fn busy_now() -> Vec<Busy> {
             status: c.get_runtime_status(),
             agent: names.get(block).cloned().unwrap_or_default(),
             retry: crate::backend::agent_api_retry::current_api_retry(block).retry.map(|r| r.error_status),
+            pass: c.turn_tracker().and_then(|t| t.pass_started_ms()),
         })
         .collect();
     busy_controllers(&seen)
@@ -399,30 +404,47 @@ fn take_declined(file: &Path, version: &str) -> Option<&'static str> {
 }
 
 /// An ACP harness cannot be asked to pause, so a turn of one that outlasts the grace is cancelled (`update::restart_acp`).
-/// Each such agent's line says how long it has left.
-fn pause_acp_turns(turns: &mut restart_acp::AcpTurns, busy: &mut [Busy]) {
+/// Each such agent's line says how long it has left. What is done to a controller is done only while `run` is still the
+/// current run, so a restart the person cancelled leaves the harness alone; `false` says it is not.
+fn pause_acp_turns(run: u64, turns: &mut restart_acp::AcpTurns, busy: &mut [Busy]) -> bool {
+    pause_acp_turns_with(run, turns, busy, &mut |action| perform(action))
+}
+
+/// [`pause_acp_turns`], with what is done to a controller given: it answers whether a cancel was sent.
+fn pause_acp_turns_with(run: u64, turns: &mut restart_acp::AcpTurns, busy: &mut [Busy], act: &mut dyn FnMut(&restart_acp::Action) -> bool) -> bool {
     let now = std::time::Instant::now();
-    let in_turn: Vec<String> = busy.iter().filter(|b| b.acp).map(|b| b.block.clone()).collect();
+    let in_turn: Vec<(String, Option<i64>)> = busy.iter().filter(|b| b.acp).map(|b| (b.block.clone(), b.pass)).collect();
     let mut actions = turns.step(now, &in_turn);
-    while let Some(action) = actions.pop() {
-        match action {
-            restart_acp::Action::Cancel(block) => {
-                let sent = crate::backend::blockcontroller::get_controller(&block).map(|c| c.cancel_turn());
-                tracing::info!(%block, ?sent, "upgrade: asked an ACP harness to cancel its turn so the restart can go ahead");
-                if !matches!(sent, Some(Ok(()))) {
-                    actions.push(turns.cancel_failed(&block));
-                }
-            }
-            restart_acp::Action::Stop(block) => {
-                tracing::info!(%block, "upgrade: an ACP harness did not end its cancelled turn; stopping it");
-                if let Some(c) = crate::backend::blockcontroller::get_controller(&block) {
-                    let _ = c.interrupt_turn();
+    let current = if_current(run, || {
+        while let Some(action) = actions.pop() {
+            if !act(&action) {
+                if let restart_acp::Action::Cancel(block) = &action {
+                    actions.push(turns.cancel_failed(block));
                 }
             }
         }
-    }
+    });
     for b in busy.iter_mut().filter(|b| b.acp) {
         b.on.cancel_in_s = Some(turns.cancel_in_s(&b.block, now));
+    }
+    current
+}
+
+/// Does `action` to the controller. A cancel answers whether it was sent; a stop is always counted as done.
+fn perform(action: &restart_acp::Action) -> bool {
+    match action {
+        restart_acp::Action::Cancel(block) => {
+            let sent = crate::backend::blockcontroller::get_controller(block).map(|c| c.cancel_turn());
+            tracing::info!(%block, ?sent, "upgrade: asked an ACP harness to cancel its turn so the restart can go ahead");
+            matches!(sent, Some(Ok(())))
+        }
+        restart_acp::Action::Stop(block) => {
+            tracing::info!(%block, "upgrade: an ACP harness did not end its cancelled turn; stopping it");
+            if let Some(c) = crate::backend::blockcontroller::get_controller(block) {
+                let _ = c.interrupt_turn();
+            }
+            true
+        }
     }
 }
 
@@ -437,7 +459,9 @@ async fn run(run_id: u64, d: DownloadStatus, target: Handover, now: bool, askers
         if busy.is_empty() {
             break;
         }
-        pause_acp_turns(&mut acp_turns, &mut busy);
+        if !pause_acp_turns(run_id, &mut acp_turns, &mut busy) {
+            return;
+        }
         let lines: Vec<String> = busy.iter().map(|b| b.log.clone()).collect();
         if last_busy.as_ref() != Some(&lines) {
             tracing::info!(version = %d.version, busy = ?lines, "upgrade: waiting for agents to finish their turn");
@@ -576,7 +600,7 @@ mod tests {
     }
 
     fn agent(name: &str, turn_active: bool, retry: Option<Option<u16>>) -> Seen {
-        Seen { block: format!("b-{name}"), kind: "persistent".into(), status: controller(turn_active, "running"), agent: name.into(), retry }
+        Seen { block: format!("b-{name}"), kind: "persistent".into(), status: controller(turn_active, "running"), agent: name.into(), retry, pass: None }
     }
 
     fn on(agent: &str, why: &str) -> WaitingOn {
@@ -619,9 +643,44 @@ mod tests {
         harness.kind = "acp".into();
         let mut busy = busy_controllers(&[harness, agent("Posa", true, None)]);
         let mut turns = restart_acp::AcpTurns::default();
-        pause_acp_turns(&mut turns, &mut busy);
+        let run = *run_lock();
+        assert!(pause_acp_turns(run, &mut turns, &mut busy));
         assert!(busy[0].on.cancel_in_s.is_some_and(|s| s > 100 && s <= 120), "{:?}", busy[0].on);
         assert_eq!(busy[1].on.cancel_in_s, None);
+    }
+
+    #[test]
+    fn a_run_that_was_cancelled_does_nothing_to_a_harness_even_when_its_grace_is_up() {
+        let mut harness = agent("Deephar", true, None);
+        harness.kind = "acp".into();
+        let mut busy = busy_controllers(&[harness]);
+        let mut turns = restart_acp::AcpTurns::default();
+        // The turn was first seen two minutes ago.
+        let long_ago = std::time::Instant::now().checked_sub(restart_acp::GRACE + Duration::from_secs(1)).expect("a clock that far in");
+        turns.step(long_ago, &[("b-Deephar".to_string(), None)]);
+        let mut done = Vec::new();
+        let stale = *run_lock() + 1;
+        assert!(!pause_acp_turns_with(stale, &mut turns, &mut busy, &mut |a| { done.push(a.clone()); true }), "a superseded run is told so");
+        assert!(done.is_empty(), "and touched nothing: {done:?}");
+        let mut turns = restart_acp::AcpTurns::default();
+        turns.step(long_ago, &[("b-Deephar".to_string(), None)]);
+        let current = *run_lock();
+        assert!(pause_acp_turns_with(current, &mut turns, &mut busy, &mut |a| { done.push(a.clone()); true }));
+        assert_eq!(done, [restart_acp::Action::Cancel("b-Deephar".into())], "the current run cancels it");
+    }
+
+    #[test]
+    fn a_cancel_that_was_not_sent_stops_the_harness_in_the_same_pass() {
+        let mut harness = agent("Deephar", true, None);
+        harness.kind = "acp".into();
+        let mut busy = busy_controllers(&[harness]);
+        let mut turns = restart_acp::AcpTurns::default();
+        let long_ago = std::time::Instant::now().checked_sub(restart_acp::GRACE + Duration::from_secs(1)).expect("a clock that far in");
+        turns.step(long_ago, &[("b-Deephar".to_string(), None)]);
+        let mut done = Vec::new();
+        let run = *run_lock();
+        pause_acp_turns_with(run, &mut turns, &mut busy, &mut |a| { done.push(a.clone()); !matches!(a, restart_acp::Action::Cancel(_)) });
+        assert_eq!(done, [restart_acp::Action::Cancel("b-Deephar".into()), restart_acp::Action::Stop("b-Deephar".into())]);
     }
 
     #[test]
