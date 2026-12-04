@@ -1,0 +1,84 @@
+# Dependabot watch: what the Dependabot updates need from a person, as one standing issue.
+#
+# Dependabot's security updates are not configured in this repository (there is no dependabot.yml): they run from the repository's
+# own settings, as a workflow nobody opens ("Dependabot Updates"), and the pull requests they open wait for a review nobody is told
+# about. This looks once a day: the open Dependabot pull requests older than three days and the Dependabot runs that failed in the
+# last seven, and keeps ONE issue up to date with them (scripts/dependabot-watch.mjs: pull requests by number and state, runs only
+# counted, with a link to the runs page). When there is nothing to do it closes the issue. Not a gate: nothing fails here.
+name: Dependabot watch
+
+on:
+  schedule:
+    - cron: '15 7 * * *' # every day 07:15 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+  actions: read
+  checks: read
+  statuses: read
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ISSUE_TITLE: 'Dependabot needs a person (auto-updated daily)'
+      ISSUE_LABEL: dependabot-watch
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/dependabot-watch.mjs
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: The open Dependabot pull requests and the recent Dependabot runs
+        run: |
+          set -euo pipefail
+          gh pr list --author 'app/dependabot' --state open --limit 100 \
+            --json number,title,url,createdAt,reviewDecision,statusCheckRollup > prs.json
+          wid="$(gh api "repos/$GH_REPO/actions/workflows" --paginate --jq '.workflows[] | select(.path | startswith("dynamic/dependabot/")) | .id' | head -n 1)"
+          if [ -n "$wid" ]; then
+            gh api "repos/$GH_REPO/actions/workflows/$wid/runs?per_page=50" --jq '.workflow_runs' > runs.json
+          else
+            echo '[]' > runs.json
+          fi
+
+      - name: Write the issue's body
+        run: |
+          set -euo pipefail
+          node scripts/dependabot-watch.mjs --prs prs.json --runs runs.json --runs-url "${{ github.server_url }}/${{ github.repository }}/actions/workflows/dependabot/dependabot-updates" > body.md
+          if [ -s body.md ]; then
+            {
+              echo
+              echo "---"
+              echo "_Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} · workflow \`dependabot-watch.yml\` (daily, or by hand from the Actions tab). The issue closes by itself when nothing is left._"
+            } >> body.md
+            cat body.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Nothing waits on a person." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Keep the standing issue up to date, or close it
+        run: |
+          set -euo pipefail
+          gh label create "$ISSUE_LABEL" --force --description 'Kept by dependabot-watch.yml' --color 'c5def5'
+          existing="$(gh issue list --label "$ISSUE_LABEL" --state open --json number --jq '.[0].number // empty')"
+          if [ -s body.md ]; then
+            if [ -n "$existing" ]; then
+              gh issue edit "$existing" --body-file body.md
+              echo "updated issue #$existing"
+            else
+              gh issue create --title "$ISSUE_TITLE" --label "$ISSUE_LABEL" --body-file body.md
+            fi
+          elif [ -n "$existing" ]; then
+            gh issue close "$existing" --comment "Nothing is left for a person: no Dependabot pull request has waited three days and no Dependabot run failed in the last seven."
+            echo "closed issue #$existing"
+          fi
