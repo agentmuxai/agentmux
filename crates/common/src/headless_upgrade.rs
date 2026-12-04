@@ -20,6 +20,8 @@ pub const RESULT_FILE: &str = "result.json";
 /// The name of the version folder that was current before the last switch: what `--rollback` goes back to.
 pub const PREVIOUS_FILE: &str = "previous";
 pub const HELPER_LOG: &str = "helper.log";
+/// The exit code of `agentmux-srv update --offline` when the release is staged and the plan is written: the command that ran it carries the plan out.
+pub const OFFLINE_STAGED_EXIT: i32 = 10;
 
 /// How the install starts its server, which is how the helper starts the new one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
