@@ -1209,15 +1209,119 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$warn" = 1 ]; then echo "::warning title=Microsoft Store::$line"; else echo "$line"; fi
 
+  # The Homebrew tap and the documentation follow the release at once: once it is public, each is asked to run its own workflow
+  # (the tap's bump of the cask, the docs' deploy) with a repository_dispatch, instead of waiting for the tap's schedule or for
+  # someone to deploy the docs (docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md items 2 and 5).
+  # Each token comes from the actions broker, one per repository, for this file at its main on a version tag, and can only send that
+  # dispatch (the broker's entries ci-tap-dispatch and ci-docs-dispatch). This job holds nothing else, runs nothing the release built,
+  # and a refused or failed dispatch is a warning, never a failed release: the channel check below is what says a channel is behind.
+  follow:
+    name: Ask the Homebrew tap and the docs to follow
+    needs: [gate, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write   # the OIDC token the actions broker checks
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+    steps:
+      - name: Ask the actions broker for a token for the Homebrew tap
+        id: tap_grant
+        continue-on-error: true
+        uses: agentmuxai/agentmux/.github/actions/actions-broker@main
+        with:
+          broker-url: ${{ secrets.ACTIONS_BROKER_URL }}
+          entry: ci-tap-dispatch
+          mode: grant
+
+      - name: Ask the Homebrew tap to bump its cask
+        id: tap_send
+        if: ${{ steps.tap_grant.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          GRANT_FILE: ${{ steps.tap_grant.outputs.grant-file }}
+          TARGET: agentmuxai/homebrew-tap
+        run: |
+          set -euo pipefail
+          token="$(jq -r '.github.token // empty' "$GRANT_FILE")"
+          [ -n "$token" ]
+          echo "::add-mask::$token"
+          date -u +%Y-%m-%dT%H:%M:%SZ > sent-tap.txt
+          GH_TOKEN="$token" gh api --method POST -H "Accept: application/vnd.github+json" "/repos/${TARGET}/dispatches" \
+            -f event_type=release -F client_payload[version]="${VERSION}"
+
+      - name: Ask the actions broker for a token for the documentation
+        id: docs_grant
+        continue-on-error: true
+        uses: agentmuxai/agentmux/.github/actions/actions-broker@main
+        with:
+          broker-url: ${{ secrets.ACTIONS_BROKER_URL }}
+          entry: ci-docs-dispatch
+          mode: grant
+
+      - name: Ask the documentation to deploy
+        id: docs_send
+        if: ${{ steps.docs_grant.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          GRANT_FILE: ${{ steps.docs_grant.outputs.grant-file }}
+          TARGET: agentmuxai/agentmux-docs
+        run: |
+          set -euo pipefail
+          token="$(jq -r '.github.token // empty' "$GRANT_FILE")"
+          [ -n "$token" ]
+          echo "::add-mask::$token"
+          date -u +%Y-%m-%dT%H:%M:%SZ > sent-docs.txt
+          GH_TOKEN="$token" gh api --method POST -H "Accept: application/vnd.github+json" "/repos/${TARGET}/dispatches" \
+            -f event_type=release -F client_payload[version]="${VERSION}"
+
+      # A dispatch answers 204 with no run id: look for the run it started in the target's own public run list (no credential).
+      # Nothing within two minutes is a warning that names what to look at; the channel check at the end is the judge.
+      - name: See that each started its run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAP_SENT: ${{ steps.tap_send.outcome }}
+          DOCS_SENT: ${{ steps.docs_send.outcome }}
+        run: |
+          set -uo pipefail
+          check() {
+            local target="$1" workflow="$2" sent_file="$3" sent="$4" label="$5"
+            if [ "$sent" != success ]; then
+              echo "::warning::${label}: the dispatch was not sent (the broker refused a token, or the request failed); ${label} follows on its own"
+              echo "- ${label}: not asked" >> "$GITHUB_STEP_SUMMARY"
+              return 0
+            fi
+            local since url=""
+            since="$(cat "$sent_file")"
+            for _ in $(seq 1 24); do
+              url="$(gh api "repos/${target}/actions/workflows/${workflow}/runs?event=repository_dispatch&per_page=5" \
+                --jq "[.workflow_runs[] | select(.created_at >= \"${since}\")] | first | .html_url // empty" 2> /dev/null || true)"
+              [ -n "$url" ] && break
+              sleep 5
+            done
+            if [ -n "$url" ]; then
+              echo "- ${label}: asked, and its run started: ${url}" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::${label}: asked, but no run of ${workflow} started within two minutes: look at ${target}'s Actions page"
+              echo "- ${label}: asked, no run seen in two minutes" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
+          echo "### The tap and the documentation, for v${VERSION}" >> "$GITHUB_STEP_SUMMARY"
+          check agentmuxai/homebrew-tap bump.yml sent-tap.txt "$TAP_SENT" "Homebrew"
+          check agentmuxai/agentmux-docs deploy.yml sent-docs.txt "$DOCS_SENT" "Documentation"
+
   # The last job: every channel a release must reach is read at its public address, and the run is red when one that is on is
   # still behind after 30 minutes (scripts/release-channels.mjs; docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 1).
   # It only reads: no secret, no environment, a read-only token for the GitHub API's rate limit. The release is already out when
   # it runs, so a red result means "a channel is behind, say which", never "the release failed".
-  # Homebrew is advisory: the tap follows its own schedule until the release asks it to run (spec item 2 of the cut order), so it
-  # is printed but does not stop the run. Remove the flag when that dispatch ships. WinGet and the Store have their own lines above.
+  # Homebrew is advisory until the dispatch of the `follow` job above has been seen to start the tap's bump on a real release (a
+  # merge of the bump's pull request needs its review, which can take a while): then remove the flag. WinGet and the Store have their
+  # own lines above.
   channels:
     name: Every channel serves this release
-    needs: [gate, publish, publish-linux-repo]
+    needs: [gate, publish, publish-linux-repo, follow]
     if: ${{ !cancelled() && needs.publish.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
