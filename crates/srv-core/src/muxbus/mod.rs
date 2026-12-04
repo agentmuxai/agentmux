@@ -11,6 +11,12 @@ pub mod github_broker;
 pub mod install_presence;
 pub mod wan_lease;
 pub mod pkce;
+
+/// Whether this server offers signing in to an AgentMux account. Every kind of server does today; it is the one place that is asked,
+/// so a server that does not offer it changes this and nothing else.
+pub fn account_sign_in_offered() -> bool {
+    true
+}
 pub mod relay;
 pub mod relay_watch;
 pub mod server_hooks;

@@ -26,6 +26,8 @@
     "signin.connectWithAgentMux": "Connect with AgentMux",
     "signin.cancel": "Cancel sign-in",
     "signin.connectingCancel": "Connecting… (Cancel)",
+    "signin.openPage": "Open the sign-in page (in this browser, or on another computer)",
+    "signin.timedOut": "The sign-in did not finish in time. Try again.",
     "signin.scopes.title": "What each sign-in shares with AgentMux",
     "signin.scopes.google": "<strong>Google:</strong> your name, email address and profile picture (the <code>openid</code>, <code>email</code> and <code>profile</code> permissions).",
     "signin.scopes.apple": "<strong>Apple:</strong> your name, if you choose to share it, and your email address, or a private relay address if you choose Hide My Email (the <code>name</code> and <code>email</code> permissions). While AgentMux Cloud is invitation-only, choose Share My Email.",

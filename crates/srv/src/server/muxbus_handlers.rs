@@ -20,6 +20,7 @@ use super::AppState;
 
 pub const COMMAND_MUXBUS_LOGIN: &str = "muxbus.login";
 pub const COMMAND_MUXBUS_LOGIN_CANCEL: &str = "muxbus.login.cancel";
+pub const COMMAND_MUXBUS_LOGIN_BEGIN: &str = "muxbus.login.begin";
 pub const COMMAND_MUXBUS_STATUS: &str = "muxbus.status";
 pub const COMMAND_MUXBUS_DISCONNECT: &str = "muxbus.disconnect";
 pub const COMMAND_MUXBUS_CLOUDCONFIG: &str = "muxbus.cloudconfig";
@@ -46,6 +47,19 @@ pub struct MuxBusLoginResp {
     /// skip_serializing_if, so the key is OMITTED on success rather than
     /// carrying null -- `error?: string`, which is what the hand-written
     /// inline type already said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+}
+
+/// Result of `muxbus.login.begin`: the sign-in page's address, for the page to open where the person is. The sign-in goes on in
+/// srv; `muxbus.status` says how it stands.
+#[derive(Debug, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+#[serde(rename_all = "camelCase")]
+pub struct MuxBusLoginBeginResp {
+    /// Empty when the sign-in could not start; `error` says why.
+    pub url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub error: Option<String>,
@@ -81,6 +95,13 @@ pub struct MuxBusStatusResp {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub delivery: Option<crate::backend::rpc_types::MuxBusDeliveryStatus>,
+    /// How a sign-in a page started stands: `idle`, `waiting` (for the person to finish in their browser) or `failed`.
+    #[serde(default)]
+    pub login_state: String,
+    /// Why the sign-in a page started did not complete, with `login_state: "failed"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub login_error: Option<String>,
 }
 
 /// Empty request shapes for `muxbus.login.cancel`, `muxbus.status` and
@@ -258,51 +279,90 @@ async fn finish_login(
     Ok(resp)
 }
 
+/// The cloud's sign-in settings for a login request: the domain and client, and the provider to go straight to (the cloud's
+/// published settings win over the build's compiled ones in the request, so a new user pool reaches installed builds,
+/// SPEC_CLOUD_SETTINGS_DISCOVERY_2026_09_27.md section 3.2).
+async fn resolve_login_request(state: &AppState, req: &MuxBusLoginReq) -> Result<(String, String, Option<String>), String> {
+    let discovered = crate::muxbus::discovery::cloud_settings(&state.http_client).await;
+    let (cognito_domain, client_id) = crate::muxbus::discovery::resolve_login(discovered.as_ref(), &req.cognito_domain, &req.client_id)?;
+    let identity_provider = crate::muxbus::discovery::check_identity_provider(discovered.as_ref(), req.identity_provider.as_deref())?;
+    Ok((cognito_domain, client_id, identity_provider))
+}
+
+fn login_failed(error: String) -> MuxBusLoginResp {
+    MuxBusLoginResp { success: false, email: String::new(), error: Some(error) }
+}
+
 /// `muxbus.login` — PKCE browser flow, returns when browser login completes.
 pub(crate) async fn muxbus_login(state: &AppState, req: MuxBusLoginReq) -> Result<MuxBusLoginResp, String> {
-    let http = &state.http_client;
-    // The cloud's published sign-in settings win over the build's
-    // compiled ones in the request, so a new user pool reaches
-    // installed builds (SPEC_CLOUD_SETTINGS_DISCOVERY_2026_09_27.md §3.2).
-    let discovered = crate::muxbus::discovery::cloud_settings(http).await;
-    let (cognito_domain, client_id) = match crate::muxbus::discovery::resolve_login(
-        discovered.as_ref(),
-        &req.cognito_domain,
-        &req.client_id,
-    ) {
-        Ok(pair) => pair,
-        // Same shape as a failed PKCE flow, so the UI shows it the same way.
-        Err(e) => {
-            return Ok(MuxBusLoginResp { success: false, email: String::new(), error: Some(e) });
-        }
+    // A failure to resolve has the shape of a failed PKCE flow, so the UI shows it the same way.
+    let (cognito_domain, client_id, identity_provider) = match resolve_login_request(state, &req).await {
+        Ok(resolved) => resolved,
+        Err(e) => return Ok(login_failed(e)),
     };
-    let identity_provider = match crate::muxbus::discovery::check_identity_provider(
-        discovered.as_ref(),
-        req.identity_provider.as_deref(),
-    ) {
-        Ok(provider) => provider,
-        Err(e) => {
-            return Ok(MuxBusLoginResp { success: false, email: String::new(), error: Some(e) });
-        }
-    };
-
-    match crate::muxbus::pkce::run_pkce_login(
-        &cognito_domain,
-        &client_id,
-        identity_provider,
-        http,
-    )
-    .await
-    {
+    match crate::muxbus::pkce::run_pkce_login(&cognito_domain, &client_id, identity_provider, &state.http_client).await {
         Ok(result) => finish_login(state, result).await,
         Err(e) => {
             tracing::warn!(error = %e, "muxbus.login: PKCE flow failed");
-            let resp = MuxBusLoginResp {
-                success: false,
-                email: String::new(),
-                error: Some(e),
-            };
-            Ok(resp)
+            Ok(login_failed(e))
+        }
+    }
+}
+
+/// What the sign-in `muxbus.login.begin` started comes to once it ends.
+async fn end_begun_login(state: &AppState, outcome: Result<crate::muxbus::pkce::PkceResult, String>) {
+    use crate::muxbus::pkce::{set_login_progress, LoginProgress};
+    let progress = match outcome {
+        Ok(result) => match finish_login(state, result).await {
+            Ok(done) if done.success => LoginProgress::Idle,
+            Ok(done) => LoginProgress::Failed(done.error.unwrap_or_default()),
+            Err(e) => LoginProgress::Failed(e),
+        },
+        Err(e) if e == "sign-in cancelled" => LoginProgress::Idle,
+        // A newer sign-in took its place and says how it stands itself.
+        Err(e) if e.starts_with("this login attempt was superseded") => return,
+        Err(e) => {
+            tracing::warn!(error = %e, "muxbus.login.begin: PKCE flow failed");
+            LoginProgress::Failed(e)
+        }
+    };
+    set_login_progress(progress);
+}
+
+/// `muxbus.login.begin` — start the PKCE flow and answer with the sign-in page's address, which the page opens where the person is
+/// (a Headless server has no browser of its own to open it in). The flow goes on in srv: `muxbus.status` says how it stands and
+/// `muxbus.login.cancel` ends it.
+pub(crate) async fn muxbus_login_begin(state: &AppState, req: MuxBusLoginReq) -> Result<MuxBusLoginBeginResp, String> {
+    use crate::muxbus::pkce::{login_progress, run_pkce_login_with, set_login_progress, LoginProgress, UrlSink};
+    let refused = |error: String| Ok(MuxBusLoginBeginResp { url: String::new(), error: Some(error) });
+    if !crate::muxbus::account_sign_in_offered() {
+        return refused("signing in to an AgentMux account is not offered here".to_string());
+    }
+    let (cognito_domain, client_id, identity_provider) = match resolve_login_request(state, &req).await {
+        Ok(resolved) => resolved,
+        Err(e) => return refused(e),
+    };
+    let (hand, address) = tokio::sync::oneshot::channel();
+    set_login_progress(LoginProgress::Waiting);
+    let (state, http) = (state.clone(), state.http_client.clone());
+    tokio::spawn(async move {
+        let outcome = run_pkce_login_with(&cognito_domain, &client_id, identity_provider, &http, UrlSink::Hand(hand)).await;
+        end_begun_login(&state, outcome).await;
+    });
+    match tokio::time::timeout(std::time::Duration::from_secs(30), address).await {
+        Ok(Ok(url)) => Ok(MuxBusLoginBeginResp { url, error: None }),
+        _ => {
+            // The flow ended before it had an address: its own words say why, once it has recorded them.
+            for _ in 0..20 {
+                if login_progress() != LoginProgress::Waiting {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            match login_progress() {
+                LoginProgress::Failed(why) => refused(why),
+                _ => refused("the sign-in page did not come back in time; try again".to_string()),
+            }
         }
     }
 }
@@ -318,8 +378,25 @@ pub(crate) fn muxbus_login_cancel() -> Result<MuxBusLoginCancelResp, String> {
     Ok(resp)
 }
 
-/// `muxbus.status` — return current credential state.
+/// `muxbus.status` — return current credential state, and how a sign-in a page started stands.
 pub(crate) async fn muxbus_status(state: &AppState) -> Result<MuxBusStatusResp, String> {
+    let mut status = credential_status(state).await?;
+    let (login_state, login_error) = login_progress_fields();
+    status.login_state = login_state;
+    status.login_error = login_error;
+    Ok(status)
+}
+
+fn login_progress_fields() -> (String, Option<String>) {
+    use crate::muxbus::pkce::LoginProgress;
+    match crate::muxbus::pkce::login_progress() {
+        LoginProgress::Idle => ("idle".to_string(), None),
+        LoginProgress::Waiting => ("waiting".to_string(), None),
+        LoginProgress::Failed(why) => ("failed".to_string(), Some(why)),
+    }
+}
+
+async fn credential_status(state: &AppState) -> Result<MuxBusStatusResp, String> {
     let mstore = &state.id_store;
     let http = &state.http_client;
     // reagentx P0 on PR #3248, round 2: `frontend/app/statusbar/
@@ -344,6 +421,8 @@ pub(crate) async fn muxbus_status(state: &AppState) -> Result<MuxBusStatusResp, 
             valid: false,
             needs_reauth: false,
             delivery: Some(crate::muxbus::delivery_status::status()),
+            login_state: String::new(),
+            login_error: None,
         };
         return Ok(resp);
     }
@@ -365,6 +444,8 @@ pub(crate) async fn muxbus_status(state: &AppState) -> Result<MuxBusStatusResp, 
                 valid,
                 needs_reauth,
                 delivery: Some(crate::muxbus::delivery_status::status()),
+                login_state: String::new(),
+                login_error: None,
             };
             Ok(resp)
         }
@@ -377,6 +458,8 @@ pub(crate) async fn muxbus_status(state: &AppState) -> Result<MuxBusStatusResp, 
                 valid: false,
                 needs_reauth: false,
                 delivery: Some(crate::muxbus::delivery_status::status()),
+                login_state: String::new(),
+                login_error: None,
             };
             Ok(resp)
         }
@@ -393,6 +476,8 @@ pub(crate) async fn muxbus_status(state: &AppState) -> Result<MuxBusStatusResp, 
                 valid: false,
                 needs_reauth: false,
                 delivery: Some(crate::muxbus::delivery_status::status()),
+                login_state: String::new(),
+                login_error: None,
             })
         }
     }
@@ -447,6 +532,12 @@ pub fn register_muxbus_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
 
     engine.register_typed(COMMAND_MUXBUS_LOGIN_CANCEL, move |_req: MuxBusLoginCancelReq, _ctx| async move {
         muxbus_login_cancel()
+    });
+
+    let s = state.clone();
+    engine.register_typed(COMMAND_MUXBUS_LOGIN_BEGIN, move |req: MuxBusLoginReq, _ctx| {
+        let s = s.clone();
+        async move { muxbus_login_begin(&s, req).await }
     });
 
     let s = state.clone();
@@ -616,5 +707,17 @@ mod req_shape_tests {
     #[test]
     fn cancel_with_no_login_in_flight_reports_nothing_cancelled() {
         assert!(!muxbus_login_cancel().unwrap().cancelled);
+    }
+
+    // What a page that started a sign-in is told of it: waiting, or why it did not complete, and nothing once it is over.
+    #[test]
+    fn the_status_says_how_a_page_started_sign_in_stands() {
+        use crate::muxbus::pkce::{set_login_progress, LoginProgress};
+        set_login_progress(LoginProgress::Waiting);
+        assert_eq!(login_progress_fields(), ("waiting".to_string(), None));
+        set_login_progress(LoginProgress::Failed("Cognito returned error: access_denied".into()));
+        assert_eq!(login_progress_fields(), ("failed".to_string(), Some("Cognito returned error: access_denied".to_string())));
+        set_login_progress(LoginProgress::Idle);
+        assert_eq!(login_progress_fields(), ("idle".to_string(), None));
     }
 }

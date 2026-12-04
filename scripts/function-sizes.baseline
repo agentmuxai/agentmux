@@ -215,7 +215,7 @@
 277 crates/srv-core/src/muxbus/cloud_subscriber.rs::run_loop
 113 crates/srv-core/src/muxbus/cloud_subscriber.rs::sync_agent_reactive
 103 crates/srv-core/src/muxbus/cloud_subscriber.rs::sync_agents_batched
-177 crates/srv-core/src/muxbus/pkce.rs::run_pkce_login_inner
+175 crates/srv-core/src/muxbus/pkce.rs::run_pkce_login_inner
 202 crates/srv-core/src/persist.rs::bootstrap_state_from_mstore
 160 crates/srv-core/src/persist_subscriber.rs::apply_event_to_mstore
 177 crates/srv-core/src/reducer.rs::run

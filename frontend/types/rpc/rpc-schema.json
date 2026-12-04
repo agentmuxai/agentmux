@@ -6563,6 +6563,25 @@
     }
   },
   {
+    "command": "muxbus.login.begin",
+    "request": "agentmux_srv::server::muxbus_handlers::MuxBusLoginReq",
+    "requestName": "MuxBusLoginReq",
+    "requestTs": {
+      "imports": [
+        "MuxBusLoginReq"
+      ],
+      "name": "MuxBusLoginReq"
+    },
+    "response": "agentmux_srv::server::muxbus_handlers::MuxBusLoginBeginResp",
+    "responseName": "MuxBusLoginBeginResp",
+    "responseTs": {
+      "imports": [
+        "MuxBusLoginBeginResp"
+      ],
+      "name": "MuxBusLoginBeginResp"
+    }
+  },
+  {
     "command": "muxbus.login.cancel",
     "request": "agentmux_srv::server::muxbus_handlers::MuxBusLoginCancelReq",
     "requestName": "MuxBusLoginCancelReq",
