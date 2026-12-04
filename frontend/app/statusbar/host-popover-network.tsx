@@ -10,6 +10,7 @@
 
 import { Show, type JSX } from "solid-js";
 import { Button, Switch } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { openSettingsAt } from "@/app/view/settings/open-settings";
 import { resolveLanIndicator, type LanIndicatorState } from "./lan-indicator";
 import type { HostPopoverPanelProps } from "./host-popover-state";
@@ -47,11 +48,11 @@ export function ThisComputerRows(props: Props): JSX.Element {
     return (
         <>
             <div class="status-bar-popover-row" data-testid="lan-this-computer">
-                <span class="status-bar-popover-label">This computer</span>
+                <span class="status-bar-popover-label">{t("statusBar.hostPanel.thisComputer")}</span>
                 <span class="status-bar-popover-mono">{p.hostInfo()?.hostname ?? p.hostname}</span>
             </div>
             <div class="status-bar-popover-row" data-testid="lan-state">
-                <span class="status-bar-popover-label">LAN</span>
+                <span class="status-bar-popover-label">{t("statusBar.hostPanel.lan")}</span>
                 <span style={{ "text-align": "right" }}>{lanStateLine(p)}</span>
             </div>
         </>
@@ -65,15 +66,15 @@ export function PublishPresenceRow(props: Props): JSX.Element {
         <Show when={p.onPublishToggle}>
         {(toggle) => (
         <div class="status-bar-popover-row" data-testid="publish-presence">
-            <span class="status-bar-popover-label">Publish to my devices</span>
+            <span class="status-bar-popover-label">{t("statusBar.hostPanel.publish")}</span>
             <span
                 class="status-bar-toggle"
-                data-tip="Lets your signed-in devices list this computer when they are not on this network"
+                data-tip={t("statusBar.hostPanel.publishTip")}
                 style={{ "margin-left": "auto" }}
             >
                 <Switch
                     density="compact"
-                    ariaLabel="Publish to my devices"
+                    ariaLabel={t("statusBar.hostPanel.publish")}
                     checked={p.publishPresence?.() ?? true}
                     onChange={(on) => toggle()(on)}
                 />
@@ -96,7 +97,7 @@ export function NetworkSettingsLink(props: Props): JSX.Element {
                     void openSettingsAt("devices");
                 }}
             >
-                All network settings
+                {t("statusBar.hostPanel.networkSettings")}
             </Button>
         </div>
     );
