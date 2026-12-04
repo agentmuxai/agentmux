@@ -192,6 +192,7 @@ pub(super) async fn claim_and_deliver(
             continue;
         }
 
+        steps::log_claim(inj, agent_id, steps::ClaimStep::Claimed);
         let checked = steps::verify(inj, agent_id, token, http, mstore).await;
         if steps::is_repeat(inj, agent_id, &checked) {
             continue;
@@ -208,6 +209,7 @@ pub(super) async fn claim_and_deliver(
         // a failed turn, or given back to the relay to come again. Or a routine message to a session gone
         // cold, which waits for its next activity as a local or LAN one does (#2263).
         if hooks.hold_wan_for_unavailable(mstore, handler, &req) || hooks.hold_relayed(&req).await {
+            steps::log_claim(inj, agent_id, steps::ClaimStep::HeldHere);
             note_flow(&req, MessageFlowOutcome::Held);
             delivered_count += 1;
             steps::record_delivered(&checked, &pr_flow);
@@ -217,6 +219,7 @@ pub(super) async fn claim_and_deliver(
         // The claim goes back to the relay, which offers the message again on a later pull; nothing is kept here.
         if hooks.give_back_for_unavailable(mstore, handler, &req) {
             delivery_status::left_at_relay(agent_id);
+            steps::log_claim(inj, agent_id, steps::ClaimStep::GivenBack);
             note_flow(&req, MessageFlowOutcome::Queued);
             hooks.settle_files(&req, false);
             release(base, http, &agent_token, agent_id, &inj.id, &delivered_at).await;

@@ -23,6 +23,45 @@ pub(super) struct Checked {
 /// The files could not be fetched and the claim was given back to the relay.
 pub(super) struct GivenBack;
 
+/// A relay message that waited longer than this (seconds) before this host claimed it is logged as a warning.
+pub(super) const SLOW_CLAIM_SECS: i64 = 120;
+
+/// What is done with a claimed message that is not delivered at once (see [`log_claim`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum ClaimStep {
+    /// Claimed from the relay; delivery follows.
+    Claimed,
+    /// Kept on this host until its agent can work.
+    HeldHere,
+    /// The claim went back to the relay.
+    GivenBack,
+}
+
+impl ClaimStep {
+    fn word(self) -> &'static str {
+        match self {
+            ClaimStep::Claimed => "claimed",
+            ClaimStep::HeldHere => "held here",
+            ClaimStep::GivenBack => "given back",
+        }
+    }
+}
+
+/// One log line per claimed relay message and per hold or give-back: its id, sender, agent and how long it had
+/// waited at the relay when this host got to it (the relay's `created_at` to now), a warning past
+/// [`SLOW_CLAIM_SECS`]. It never carries the message text. It exists to tell where the time of a late notice goes
+/// (the relay, or the pull, or a hold on this host), which no other record on this host shows.
+pub(super) fn log_claim(inj: &PendingInj, agent_id: &str, step: ClaimStep) {
+    let created_ms = inj.created_at.as_deref().and_then(delivery_status::notes::parse_created_at);
+    let Some(waited) = delivery_status::notes::relay_wait_secs(created_ms, now_ms()) else { return };
+    let source = inj.source_agent.as_deref().unwrap_or("?");
+    if waited > SLOW_CLAIM_SECS {
+        tracing::warn!(injection_id = %inj.id, agent_id = %agent_id, source = %source, waited_secs = waited, "cloud_subscriber: relay message {} late", step.word());
+    } else {
+        tracing::info!(injection_id = %inj.id, agent_id = %agent_id, source = %source, waited_secs = waited, "cloud_subscriber: relay message {}", step.word());
+    }
+}
+
 /// Claim `all_ids`. `Err` is the outcome that ends the call: nothing was claimed. The token is the
 /// one the claim was made with, which a rejected agent credential changes to the shared one.
 #[allow(clippy::too_many_arguments)]
