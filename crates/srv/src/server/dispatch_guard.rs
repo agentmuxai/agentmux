@@ -35,7 +35,7 @@ pub(crate) const DEV_SWITCH: &str = "AGENTMUX_DEV_OPEN_RPC";
 pub(crate) struct Mode {
     /// The dev switch was given and this is a dev build.
     pub dev_open: bool,
-    /// A headless srv (no CEF host).
+    /// This kind's `page.access` in the capability table is not `HostProves`.
     pub headless: bool,
     /// A registered external host that attests connections.
     pub external_host: bool,
@@ -92,7 +92,7 @@ fn live_mode() -> Mode {
     });
     Mode {
         dev_open,
-        headless: crate::headless::active(),
+        headless: agentmux_common::server_kind::caps().page_access != agentmux_common::server_kind::PageAccess::HostProves,
         external_host: super::external_host::host().is_some(),
         local_sign_in: super::local_session_routes::sign_in_exists(),
     }

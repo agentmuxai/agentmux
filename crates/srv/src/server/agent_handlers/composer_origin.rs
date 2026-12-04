@@ -26,7 +26,7 @@ const WHY: &str = "only the AgentMux window types into an agent's composer; an a
 /// The origin of an `agentinput` turn from the caller, or why it is refused. `lowered` (a hidden
 /// reinjection, a message the pane sends on AgentMux's behalf) can only turn the window's `User` into `System`.
 pub(super) fn composer_origin(ctx: &RpcContext, lowered: bool) -> Result<TurnOrigin, String> {
-    composer_origin_in(ctx, lowered, crate::headless::active())
+    composer_origin_in(ctx, lowered, agentmux_common::server_kind::caps().page_access != agentmux_common::server_kind::PageAccess::HostProves)
 }
 
 /// Whether the caller may put text into an agent's input as the person does (`agent.send`): the same decision as the

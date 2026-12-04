@@ -416,6 +416,8 @@ mod tests {
             let caps = caps_for(kind);
             assert_eq!(caps.listen_shape != ListenShape::LanPortRange, kind.is_hostless(), "{kind:?} listen.shape");
             assert_eq!(caps.browser_panes != BrowserPanes::RealPanes, kind.is_hostless(), "{kind:?} browser.panes");
+            // The two checks that moved (`dispatch_guard`, `composer_origin`) answer as the headless flag did, for each kind.
+            assert_eq!(caps.page_access != PageAccess::HostProves, kind.is_hostless(), "{kind:?} page.access");
             // The build-cache cleaner, the install labels and who they are shown to.
             assert_eq!(caps.host_build_cache, !kind.is_hostless(), "{kind:?} host.build_cache");
             assert_eq!(caps.version_install_kind != InstallLabels::Desktop, kind.is_hostless(), "{kind:?} version.install_kind");
