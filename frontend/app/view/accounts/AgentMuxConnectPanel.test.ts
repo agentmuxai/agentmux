@@ -8,6 +8,7 @@ const rpc = vi.hoisted(() => ({
     MuxBusCloudConfigCommand: vi.fn(),
     MuxBusLoginCommand: vi.fn(),
     MuxBusLoginBeginCommand: vi.fn(),
+    MuxBusLoginCancelCommand: vi.fn(),
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
@@ -188,5 +189,18 @@ describe("useMuxBusStatus on a Headless server's page", () => {
         await muxbus.connect();
         expect(opened).not.toHaveBeenCalled();
         expect(muxbus.error()).toBe("could not reach the login relay");
+    });
+
+    it("ends what a start the page lost may have begun in the server, and shows the error", async () => {
+        (window as unknown as { api?: unknown }).api = { signOutThisBrowser: async () => {} };
+        vi.spyOn(window, "open").mockReturnValue({} as Window);
+        rpc.MuxBusLoginBeginCommand.mockRejectedValue(new Error("EC-TIME: timed out"));
+        rpc.MuxBusLoginCancelCommand.mockResolvedValue({ cancelled: true });
+        rpc.MuxBusStatusCommand.mockResolvedValue(SIGNED_OUT);
+        const muxbus = await controller("compiled-id");
+        await muxbus.connect();
+        expect(rpc.MuxBusLoginCancelCommand).toHaveBeenCalledTimes(1);
+        expect(muxbus.error()).toContain("timed out");
+        expect(muxbus.signInUrl()).toBeNull();
     });
 });

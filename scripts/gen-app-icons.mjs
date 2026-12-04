@@ -247,7 +247,7 @@ export const markRects = (tile) => tile.slice(1);
 /** The mark as an SVG (also inlined by hand in index.html's pre-splash; a test keeps the two equal). */
 export function markSvg(tile) {
     const rects = markRects(tile).map((r) => `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="${hex(r.fill)}"/>`);
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" shape-rendering="crispEdges">${rects.join("")}</svg>
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">${rects.join("")}</svg>
 `;
 }
 

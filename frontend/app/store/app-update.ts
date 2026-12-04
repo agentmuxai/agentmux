@@ -18,6 +18,7 @@
 
 import { pushNotification } from "@/app/store/flash-notifications";
 import { clearUpgradeStarted, noteUpgradeStarted } from "@/app/store/headless-upgrade";
+import { serverCapIs } from "@/app/store/server-caps";
 import { createEffect, createSignal, onCleanup } from "solid-js";
 
 import { WpsEvent } from "@/app/store/mps-events";
@@ -499,8 +500,8 @@ async function hostAction(action: "download" | "restart" | "cancel", now?: boole
     // A Headless server restarts as the new version: this tab keeps a note of the upgrade it started so it can reload itself
     // when the new version answers (store/headless-upgrade.ts).
     const status = appUpdate();
-    if (status?.install === "headless-user") {
-        if (action === "restart" && status.latest) noteUpgradeStarted(status.latest);
+    if (serverCapIs("update.who", "person")) {
+        if (action === "restart" && status?.latest) noteUpgradeStarted(status.latest);
         if (action === "cancel") clearUpgradeStarted();
     }
 }

@@ -38,6 +38,12 @@ describe("the icon source", () => {
         expect(() => readRects('<svg><rect width="4" height="4" fill="url(#g)"/></svg>')).toThrow(/fill/);
     });
 
+    it("is drawn with the browser's default edges wherever it is shown at a CSS size: crispEdges would snap each edge on its own at a fractional zoom and make the gaps 2 or 3 px", () => {
+        for (const path of ["assets/icon/agentmux-tile.svg", "frontend/app/asset/logo-mark.svg", "assets/icon/web/favicon.svg", "frontend/app/window/logo-menu.tsx", "index.html"]) {
+            expect(read(path), path).not.toMatch(/crispEdges/);
+        }
+    });
+
     it("sits on the 16 px grid: every edge is a multiple of 32 units, so a whole pixel at 16, 32 and 48 px", () => {
         for (const r of readRects(read("assets/icon/agentmux-tile.svg"))) for (const v of [r.x, r.y, r.w, r.h]) expect(v % 32).toBe(0);
     });

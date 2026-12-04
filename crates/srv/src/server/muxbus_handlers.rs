@@ -310,8 +310,8 @@ pub(crate) async fn muxbus_login(state: &AppState, req: MuxBusLoginReq) -> Resul
 }
 
 /// What the sign-in `muxbus.login.begin` started comes to once it ends.
-async fn end_begun_login(state: &AppState, outcome: Result<crate::muxbus::pkce::PkceResult, String>) {
-    use crate::muxbus::pkce::{set_login_progress, LoginProgress};
+async fn end_begun_login(state: &AppState, generation: u64, outcome: Result<crate::muxbus::pkce::PkceResult, String>) {
+    use crate::muxbus::pkce::{end_login_progress, LoginProgress};
     let progress = match outcome {
         Ok(result) => match finish_login(state, result).await {
             Ok(done) if done.success => LoginProgress::Idle,
@@ -326,14 +326,14 @@ async fn end_begun_login(state: &AppState, outcome: Result<crate::muxbus::pkce::
             LoginProgress::Failed(e)
         }
     };
-    set_login_progress(progress);
+    end_login_progress(generation, progress);
 }
 
 /// `muxbus.login.begin` — start the PKCE flow and answer with the sign-in page's address, which the page opens where the person is
 /// (a Headless server has no browser of its own to open it in). The flow goes on in srv: `muxbus.status` says how it stands and
 /// `muxbus.login.cancel` ends it.
 pub(crate) async fn muxbus_login_begin(state: &AppState, req: MuxBusLoginReq) -> Result<MuxBusLoginBeginResp, String> {
-    use crate::muxbus::pkce::{login_progress, run_pkce_login_with, set_login_progress, LoginProgress, UrlSink};
+    use crate::muxbus::pkce::{begin_login_progress, login_progress, run_pkce_login_with, LoginProgress, UrlSink};
     let refused = |error: String| Ok(MuxBusLoginBeginResp { url: String::new(), error: Some(error) });
     if !crate::muxbus::account_sign_in_offered() {
         return refused("signing in to an AgentMux account is not offered here".to_string());
@@ -343,11 +343,11 @@ pub(crate) async fn muxbus_login_begin(state: &AppState, req: MuxBusLoginReq) ->
         Err(e) => return refused(e),
     };
     let (hand, address) = tokio::sync::oneshot::channel();
-    set_login_progress(LoginProgress::Waiting);
+    let generation = begin_login_progress();
     let (state, http) = (state.clone(), state.http_client.clone());
     tokio::spawn(async move {
         let outcome = run_pkce_login_with(&cognito_domain, &client_id, identity_provider, &http, UrlSink::Hand(hand)).await;
-        end_begun_login(&state, outcome).await;
+        end_begun_login(&state, generation, outcome).await;
     });
     match tokio::time::timeout(std::time::Duration::from_secs(30), address).await {
         Ok(Ok(url)) => Ok(MuxBusLoginBeginResp { url, error: None }),

@@ -1150,7 +1150,8 @@
         },
         {
             "command": "muxbus.login.begin",
-            "method": "MuxBusLoginBeginCommand"
+            "method": "MuxBusLoginBeginCommand",
+            "opts": "{ timeout: 60000, ...opts }"
         },
         {
             "command": "muxbus.login",

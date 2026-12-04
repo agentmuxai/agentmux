@@ -375,8 +375,13 @@ impl Remote {
     }
 
     pub(crate) async fn ask_at(&self, route: &str, body: serde_json::Value) -> Result<serde_json::Value, String> {
+        self.ask_at_patiently(route, body, crate::open_cli::ANSWER_LIMIT).await
+    }
+
+    /// [`Self::ask_at`] for an ask the server takes longer than an ordinary one to answer.
+    pub(crate) async fn ask_at_patiently(&self, route: &str, body: serde_json::Value, patience: std::time::Duration) -> Result<serde_json::Value, String> {
         let target = crate::open_cli::prepare(self.wavedata.as_deref(), self.port, self.key_file.clone(), None)?;
-        let server = crate::open_cli::HttpServer::connect(&target).await?;
+        let server = crate::open_cli::HttpServer::connect(&target).await?.waiting_up_to(patience);
         server.post(route, body).await
     }
 

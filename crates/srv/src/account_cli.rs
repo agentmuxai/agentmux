@@ -12,6 +12,8 @@
 //! Exit codes: 0 done (or nothing to do), 1 not done (declined, failed, cancelled, not the person's run), 2 bad use,
 //! 3 could not do it (no terminal to ask on, server not reachable, the wait ran out).
 
+use std::time::Duration;
+
 use crate::open_cli::Terminal;
 use crate::server::local_session_account::AccountAnswer;
 use crate::update_cli::{Pace, Tick, ASK_LIMIT};
@@ -108,7 +110,12 @@ async fn sign_in<S: AccountServer, T: Terminal, P: Pace>(server: &S, terminal: &
         terminal.say(&format!("Already connected: {}. `agentmux account sign-out` first to use another account.", who(&before.email)));
         return Ok(0);
     }
-    let url = match server.ask("begin", provider).await? {
+    let begun = server.ask("begin", provider).await;
+    if begun.is_err() {
+        // The request may have started a sign-in the server keeps waiting on, with no one holding its address.
+        let _ = server.ask("cancel", None).await;
+    }
+    let url = match begun? {
         AccountAnswer::Begun { url } => url,
         AccountAnswer::Unavailable { message } | AccountAnswer::NotPerson { message } => {
             terminal.say(&format!("agentmux account: {message}"));
@@ -138,9 +145,14 @@ async fn follow<S: AccountServer, T: Terminal, P: Pace>(server: &S, terminal: &m
                 terminal.say(&format!("The sign-in did not complete: {}", now.login_error.unwrap_or_else(|| "no reason was given".to_string())));
                 return Ok(1);
             }
-            "idle" if now.connected => {
+            "idle" if now.connected && !now.needs_reauth => {
                 terminal.say(&format!("Connected: {}.", who(&now.email)));
                 return Ok(0);
+            }
+            // A cancel from the page or another terminal leaves the credentials that needed signing in again as they were.
+            "idle" if now.connected => {
+                terminal.say("The sign-in was cancelled. The account still needs signing in again.");
+                return Ok(1);
             }
             "idle" => {
                 terminal.say("The sign-in was cancelled. No account was connected.");
@@ -157,6 +169,12 @@ async fn follow<S: AccountServer, T: Terminal, P: Pace>(server: &S, terminal: &m
 async fn sign_out<S: AccountServer, T: Terminal>(server: &S, terminal: &mut T, yes: bool) -> Result<i32, String> {
     let before = standing(server).await?;
     if !before.connected {
+        // A sign-in that holds only a refresh token reads as not connected and can still reconnect the server: the server's
+        // sign-out is idempotent, so it is asked anyway.
+        if let Ok(AccountAnswer::Unavailable { message }) = server.ask("disconnect", None).await {
+            terminal.say(&format!("agentmux account: {message}"));
+            return Ok(1);
+        }
         terminal.say("No AgentMux account is connected.");
         return Ok(0);
     }
@@ -188,7 +206,10 @@ async fn sign_out<S: AccountServer, T: Terminal>(server: &S, terminal: &mut T, y
 
 impl AccountServer for crate::update_cli::Remote {
     async fn ask(&self, action: &str, provider: Option<&str>) -> Result<AccountAnswer, String> {
-        let v = self.ask_at("/auth/account", serde_json::json!({ "action": action, "provider": provider })).await?;
+        // Starting a sign-in can take the server up to 30 s to get the address (the cloud's settings, the relay), then a little more.
+        let patience = Duration::from_secs(if action == "begin" { 45 } else { 10 });
+        let body = serde_json::json!({ "action": action, "provider": provider });
+        let v = self.ask_at_patiently("/auth/account", body, patience).await?;
         serde_json::from_value(v["answer"].clone()).map_err(|_| "the server's answer was not one this command knows (is it an older version?)".to_string())
     }
 }

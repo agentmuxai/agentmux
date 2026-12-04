@@ -129,7 +129,12 @@ async function connectThroughThePage(request: Parameters<typeof RpcApi.MuxBusLog
     try {
         const end = await signInThroughThePage(
             {
-                begin: () => RpcApi.MuxBusLoginBeginCommand(TabRpcClient, request),
+                // A start that failed in the page (the call itself) may have begun a flow in the server: end it.
+                begin: () =>
+                    RpcApi.MuxBusLoginBeginCommand(TabRpcClient, request).catch(async (e) => {
+                        await RpcApi.MuxBusLoginCancelCommand(TabRpcClient).catch(() => {});
+                        throw e;
+                    }),
                 status: () => RpcApi.MuxBusStatusCommand(TabRpcClient),
                 open: (url) => {
                     const opened = window.open(url, "_blank");
