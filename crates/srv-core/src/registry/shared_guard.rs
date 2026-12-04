@@ -25,6 +25,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -257,6 +258,55 @@ pub fn note_open_failure(e: &StoreError) {
         let sys = crate::backend::transcript::framer::scan_processes();
         record(&too_new_incident(db, *found, *expected, &Writer::this(&sys, env!("CARGO_PKG_VERSION"))));
     }
+}
+
+/// The live srvs using the shared folder, apart from this process, that run a version other than `version`, as the labels they
+/// are told by. A new srv of `version` would find one of them in an earlier place and have to give the folder up, and its data
+/// could not be prepared beside it: this is what an upgrade looks at before it stops anything.
+pub fn others_beside(version: &str) -> Vec<String> {
+    let Some(root) = crate::registry::resolve_global_shared_root() else { return Vec::new() };
+    let sys = crate::backend::transcript::framer::scan_processes();
+    let alive = |w: &Writer| {
+        sys.process(sysinfo::Pid::from_u32(w.pid))
+            .is_some_and(|p| crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && p.start_time().abs_diff(w.started_s) <= 1)
+    };
+    others_in(&writers_dir(&root), std::process::id(), version, &alive)
+}
+
+fn others_in(dir: &Path, me: u32, version: &str, alive: &dyn Fn(&Writer) -> bool) -> Vec<String> {
+    let mut labels: Vec<String> = live_others(dir, me, alive).into_iter().filter(|e| e.writer.version != version).map(|e| e.writer.label()).collect();
+    labels.sort();
+    labels.dedup();
+    labels
+}
+
+/// Why an upgrade (or a rollback) to `version` is refused now: another AgentMux, of another version, is using the shared folder.
+pub fn beside_refusal(version: &str) -> Option<String> {
+    refusal_text(&others_beside(version), version)
+}
+
+/// [`beside_refusal`], as it was a few seconds ago when it was asked just then: the status is read every second while an upgrade is
+/// followed, and each look reads the process table.
+pub fn beside_refusal_recent(version: &str) -> Option<String> {
+    static RECENT: Mutex<Option<std::collections::HashMap<String, (Instant, Option<String>)>>> = Mutex::new(None);
+    let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    let map = recent.get_or_insert_with(Default::default);
+    if let Some((_, answer)) = map.get(version).filter(|(at, _)| at.elapsed() < Duration::from_secs(5)) {
+        return answer.clone();
+    }
+    let answer = beside_refusal(version);
+    map.insert(version.to_string(), (Instant::now(), answer.clone()));
+    answer
+}
+
+fn refusal_text(others: &[String], version: &str) -> Option<String> {
+    if others.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{} is using the shared folder (your agents, accounts and history), so AgentMux Headless {version} would not start beside it: update it to {version} too, or close it, then try again",
+        others.join(" and ")
+    ))
 }
 
 /// Claim the shared folder for this srv, or give it up to an earlier srv of another version.
