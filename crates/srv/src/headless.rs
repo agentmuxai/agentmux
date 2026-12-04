@@ -34,11 +34,10 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use agentmux_common::server_kind::{self, ServerKind};
+
 use crate::config::{CliArgs, SecretStoreKind};
 
-
-/// Set once `prepare_env` succeeded: this process is the headless server.
-static ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// `--web-port` / `--ws-port`, held in-process (never in the env, so a
 /// launcher-spawned srv or an agent can't inherit them — ReAgent P1 on #3893).
@@ -77,25 +76,25 @@ pub fn data_dir() -> Option<&'static Path> {
     DATA_DIR.get().map(PathBuf::as_path)
 }
 
-/// Is this process running headless (after `prepare_env`)?
+/// Is this process a server started without a launcher or window host (Headless or Web)? The kind `main` set from the command line
+/// (`agentmux_common::server_kind`); a feature that needs more asks the capability table, not this.
 pub fn active() -> bool {
-    ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
+    agentmux_common::server_kind::server_kind().is_hostless()
 }
 
 /// File name of the generated auth key, beside the databases.
 pub const AUTH_KEY_FILE_NAME: &str = "srv-auth-key";
 
-/// Is this the headless server starting (`--headless` or `AGENTMUX_HEADLESS=1`)?
-/// Never for a subcommand such as `migrate`: it needs none of the headless
-/// setup, and its lock would refuse a `migrate --verify` run beside a running
-/// headless server (ReAgent P1 on #3893).
-pub fn requested() -> bool {
+/// The server kind this process was launched as, from its arguments and its environment: `Headless` for `--headless` or
+/// `AGENTMUX_HEADLESS=1`, `Web` for the `web` server kind, otherwise `Desktop`. Never a server for a subcommand such as `migrate`:
+/// it needs none of the headless setup, and its lock would refuse a `migrate --verify` run beside a running headless server (#3893).
+/// `Err` is a request that contradicts itself (`agentmux_common::server_kind::from_launch`), which `main` reports.
+pub fn launch_kind() -> Result<ServerKind, String> {
     let args: Vec<OsString> = std::env::args_os().collect();
-    requested_from(&args, std::env::var("AGENTMUX_HEADLESS").ok().as_deref())
+    launch_kind_from(&args, std::env::var("AGENTMUX_HEADLESS").ok().as_deref(), std::env::var(server_kind::ENV).ok().as_deref())
 }
 
-fn requested_from(args: &[OsString], env: Option<&str>) -> bool {
-    let asked = args.iter().any(|a| a == "--headless") || matches!(env, Some("1") | Some("true"));
+fn launch_kind_from(args: &[OsString], env_headless: Option<&str>, env_kind: Option<&str>) -> Result<ServerKind, String> {
     // Parse with the same CliArgs `load_config` uses. A subcommand, or
     // --help/--version (which clap reports as an Err), is not the server, so
     // no setup and no lock (Codex P2 on #3893). Any other argv clap rejects is
@@ -108,7 +107,16 @@ fn requested_from(args: &[OsString], env: Option<&str>) -> bool {
             ErrorKind::DisplayHelp | ErrorKind::DisplayVersion | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
         ),
     };
-    asked && !not_the_server
+    if not_the_server {
+        return Ok(ServerKind::Desktop);
+    }
+    let words: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    server_kind::from_launch(&words, env_headless, env_kind)
+}
+
+#[cfg(test)]
+fn requested_from(args: &[OsString], env: Option<&str>) -> bool {
+    launch_kind_from(args, env, None).is_ok_and(|kind| kind.is_hostless())
 }
 
 /// Prepare the environment the launcher would normally provide. Runs before
@@ -208,7 +216,6 @@ pub fn prepare_env() -> Result<Option<PathBuf>, String> {
     let _ = PORTS.set((cli.web_port, cli.ws_port));
     let _ = WEB.set(web);
 
-    ACTIVE.store(true, std::sync::atomic::Ordering::SeqCst);
     Ok(generated)
 }
 
@@ -594,6 +601,19 @@ mod tests {
         assert!(!requested_from(&args(&["srv", "--headless", "migrate", "--list"]), None));
         assert!(!requested_from(&args(&["srv", "--headless", "--help"]), None));
         assert!(!requested_from(&args(&["srv", "--help"]), Some("1")));
+    }
+
+    /// The server kind follows the command line and the variable (`agentmux_common::server_kind`); a subcommand is no server.
+    #[test]
+    fn the_server_kind_is_the_one_asked_for_and_a_subcommand_is_never_a_server() {
+        let kind = |v: &[&str], headless: Option<&str>, kind: Option<&str>| launch_kind_from(&args(v), headless, kind);
+        assert_eq!(kind(&["srv"], None, None), Ok(ServerKind::Desktop));
+        assert_eq!(kind(&["srv", "--headless"], None, None), Ok(ServerKind::Headless));
+        assert_eq!(kind(&["srv", "--headless"], None, Some("web")), Ok(ServerKind::Web));
+        assert_eq!(kind(&["srv", "--server-kind", "web"], None, None), Ok(ServerKind::Web));
+        assert!(kind(&["srv", "--headless", "--server-kind", "desktop"], None, None).is_err());
+        assert_eq!(kind(&["srv", "migrate", "--verify"], Some("1"), Some("web")), Ok(ServerKind::Desktop));
+        assert!(requested_from(&args(&["srv", "--server-kind", "web"]), None));
     }
 
     /// The lock goes where the databases go: --wavedata wins, as in Config.

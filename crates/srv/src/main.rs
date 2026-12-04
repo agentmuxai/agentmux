@@ -100,8 +100,16 @@ fn exit_if_helper_child() {
 
 /// Prepares the process for headless or launcher-owned running; true when headless.
 fn prepare_process_mode() -> bool {
-    let headless = headless::requested();
-    backend::startup_mode::set_headless(headless);
+    // The kind is decided here, once, from how srv was launched; a request that contradicts itself is refused.
+    let kind = match headless::launch_kind() {
+        Ok(kind) => kind,
+        Err(e) => {
+            eprintln!("agentmux-srv: {e}");
+            std::process::exit(1);
+        }
+    };
+    agentmux_common::server_kind::set(kind);
+    let headless = kind.is_hostless();
     agentmux_common::process_hardening::deny_memory_access(headless);
     if headless {
         match headless::prepare_env() {

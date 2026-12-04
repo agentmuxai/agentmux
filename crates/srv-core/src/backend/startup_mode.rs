@@ -1,34 +1,14 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Whether this srv was started headless, for the core code that decides what the process may do (the build cache
-//! cleaner). `main` sets it once, right after it has read the command line (`headless::requested()`); the
-//! headless module (`headless.rs`, startup glue) stays where it is. Unset means not headless, as in the tests.
+//! Whether this srv was started without a launcher or window host, for the core code that decides what the process may do
+//! (the build cache cleaner, the install detector). The answer is the server kind `main` set once from the command line
+//! (`agentmux_common::server_kind`); this is the one-line wrapper those callers use until each asks the capability table. Not
+//! hostless in the tests, where the kind is unset.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use agentmux_common::server_kind::server_kind;
 
-static HEADLESS: AtomicBool = AtomicBool::new(false);
-
-/// Record that this process was started headless (`--headless` or `AGENTMUX_HEADLESS=1`).
-pub fn set_headless(headless: bool) {
-    HEADLESS.store(headless, Ordering::SeqCst);
-}
-
-/// Was this process started headless? False until `set_headless` says so.
+/// Was this process started headless (`--headless`, `AGENTMUX_HEADLESS=1`, or the `web` server kind)?
 pub fn headless() -> bool {
-    HEADLESS.load(Ordering::SeqCst)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unset_is_not_headless_and_the_flag_follows_the_last_call() {
-        assert!(!headless());
-        set_headless(true);
-        assert!(headless());
-        set_headless(false);
-        assert!(!headless());
-    }
+    server_kind().is_hostless()
 }
