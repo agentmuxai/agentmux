@@ -41,12 +41,12 @@ const WATCH_MS = 3000;
 const SHIFT = 8; // CDP's modifier bit for Shift
 
 /**
- * The in-page probe. `__minLab.arm(blockId, chip)` records, until `read()`: the Event Timing entries of the click, the long
+ * The in-page probe. `__minLab.arm(blockId, watchLeave)` records, until `read()`: the Event Timing entries of the click, the long
  * tasks, every animation frame's time, and the first frame in which the pane has changed (see `changed`).
  */
 export const PROBE = `(() => {
   const lab = (window.__minLab = {});
-  lab.arm = (blockId) => {
+  lab.arm = (blockId, watchLeave) => {
     lab.stop && lab.stop();
     const sel = '[data-role="pane"][data-blockid="' + blockId + '"]';
     const events = [];
@@ -105,7 +105,7 @@ export const PROBE = `(() => {
       // "starting" ahead of its own click that way).
       const now = performance.now();
       if (changedAt === null && paneEl && !paneEl.isConnected) changedAt = now; // gone from the page
-      if (animAt === null && animStarted()) animAt = now;
+      if (watchLeave && animAt === null && animStarted()) animAt = now; // only a close leaves: a style read per frame is not free
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
@@ -311,7 +311,7 @@ async function clickOnce(d, blockId, chip, restMs = 0, control = ".block-frame-m
   const button = `[data-role="pane"][data-blockid="${blockId}"] ${control}`;
   const where = await d.eval(`(() => { const el = document.querySelector(${JSON.stringify(button)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
   if (!where) return { skipped: `the pane has no ${control} button` };
-  if (!(await d.eval(`window.__minLab.arm(${JSON.stringify(blockId)})`))) return { skipped: "the pane is not on screen" };
+  if (!(await d.eval(`window.__minLab.arm(${JSON.stringify(blockId)}, ${control.includes("close")})`))) return { skipped: "the pane is not on screen" };
   await d.session.send("Profiler.enable");
   await d.session.send("Profiler.setSamplingInterval", { interval: 250 });
   await d.session.send("Profiler.start");
