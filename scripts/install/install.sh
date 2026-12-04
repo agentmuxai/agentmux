@@ -38,6 +38,7 @@ DRY_RUN=0
 FORCE=0
 NO_LAUNCH=0
 REQUIRE_SIGNATURE=0
+MODIFY_PATH=1
 SERVER=0
 SETUP=0
 METHOD=auto
@@ -68,6 +69,8 @@ Usage: install.sh [options]
   --no-launch               do not start AgentMux when done
   --force                   install even if AgentMux is already installed
   --require-signature       fail when the release's signature cannot be checked here
+  --no-modify-path          do not add ~/.local/bin to the PATH in your shell's startup file (it is added by default,
+                            when it is not on the PATH already)
   --headless                install AgentMux Headless (no desktop app) into ~/.agentmux/headless, from the signed release
                             (Linux x64 and arm64, macOS arm64)
   --setup                   with --headless: then run  agentmux setup --yes --no-open  (a user service that starts at login)
@@ -87,6 +90,7 @@ while [ $# -gt 0 ]; do
         --no-launch) NO_LAUNCH=1; shift ;;
         --force) FORCE=1; shift ;;
         --require-signature) REQUIRE_SIGNATURE=1; shift ;;
+        --no-modify-path) MODIFY_PATH=0; shift ;;
         --headless | --server) SERVER=1; shift ;; # --server: the name before the rename, kept for two releases
         --setup) SETUP=1; shift ;;
         --interactive) shift ;; # accepted and ignored: this script never prompts
@@ -376,17 +380,94 @@ download_verified() {
     if [ "$dv_sig" = 0 ]; then say "$dv_name matches the signed manifest"; else say "$dv_name matches the manifest's size and SHA-256 (the manifest's signature was not checked)"; fi
 }
 
-# After an install into ~/.local/bin: where the program is, how to run it now, and how to put it on the PATH. A fresh
-# ~/.local/bin is not on the PATH of the shell this ran from, and a login shell only adds it when the folder exists.
+# ---- the PATH ----
+# A fresh ~/.local/bin is not on the PATH of the shell this ran from, and a login shell only adds it when the folder
+# exists. The startup file that fixes it is the one the person's own shell reads: macOS's zsh never reads ~/.profile.
+PATH_BEGIN="# >>> agentmux PATH >>>"
+PATH_END="# <<< agentmux PATH <<<"
+
+# The startup files to put the PATH line in, one per line, for the shell in $SHELL (the login shell: what a new terminal runs).
+path_files() {
+    shell_name="$(basename "${SHELL:-}")"
+    if [ -z "$shell_name" ] && [ "$OS" = macos ]; then shell_name=zsh; fi
+    case "$shell_name" in
+        zsh) printf '%s
+' "$HOME/.zprofile" "$HOME/.zshrc" ;; # a login shell, and the interactive one a terminal tab or an editor opens
+        bash)
+            # A bash login shell reads the first of these that exists; a new file ahead of an existing one would stop that one
+            # from loading, so the first that exists is the one used. With none, macOS's Terminal (login shells) gets ~/.bash_profile.
+            if [ -f "$HOME/.bash_profile" ]; then printf '%s
+' "$HOME/.bash_profile"
+            elif [ -f "$HOME/.bash_login" ]; then printf '%s
+' "$HOME/.bash_login"
+            elif [ -f "$HOME/.profile" ]; then printf '%s
+' "$HOME/.profile"
+            elif [ "$OS" = macos ]; then printf '%s
+' "$HOME/.bash_profile"
+            else printf '%s
+' "$HOME/.profile"; fi
+            if [ -f "$HOME/.bashrc" ]; then printf '%s
+' "$HOME/.bashrc"; fi
+            ;;
+        fish) printf '%s
+' "$HOME/.config/fish/conf.d/agentmux.fish" ;;
+        *) printf '%s
+' "$HOME/.profile" ;;
+    esac
+}
+
+# Append the marked PATH block to <file>. 0: added. 1: it is there already (nothing changed). 2: could not write.
+add_path_block() { # <file>
+    pb_file="$1"
+    if [ -f "$pb_file" ] && grep -qF "$PATH_BEGIN" "$pb_file"; then return 1; fi
+    mkdir -p "$(dirname "$pb_file")" 2> /dev/null || return 2
+    {
+        if [ -s "$pb_file" ]; then printf '
+'; fi
+        printf '%s
+' "$PATH_BEGIN"
+        case "$pb_file" in
+            *.fish) printf '%s
+' 'if not contains -- "$HOME/.local/bin" $PATH' '    set -gx PATH "$HOME/.local/bin" $PATH' 'end' ;;
+            *) printf '%s
+' 'case ":$PATH:" in' '    *":$HOME/.local/bin:"*) ;;' '    *) export PATH="$HOME/.local/bin:$PATH" ;;' 'esac' ;;
+        esac
+        printf '%s
+' "$PATH_END"
+    } >> "$pb_file" 2> /dev/null || return 2
+}
+
+# After an install into ~/.local/bin: where the program is, and (unless --no-modify-path) the PATH line put in the
+# startup file of the person's shell, with exactly which file changed and how to use the program now.
 path_hint() { # <command name>
     case ":$PATH:" in
-        *":$HOME/.local/bin:"*) ;;
-        *)
-            say "$1 is at $HOME/.local/bin/$1, which is not on your PATH yet"
-            say "run it now with the full path:  $HOME/.local/bin/$1"
-            say "or add it to the PATH of this shell:  export PATH=\"\$HOME/.local/bin:\$PATH\"  (put that line in ~/.profile or your shell's rc file to keep it)"
-            ;;
+        *":$HOME/.local/bin:"*) return ;;
     esac
+    say "$1 is at $HOME/.local/bin/$1, which is not on your PATH yet"
+    say "run it now with the full path:  $HOME/.local/bin/$1"
+    changed=""
+    failed=""
+    if [ "$MODIFY_PATH" = 1 ]; then
+        NL="$(printf '
+.')"; NL="${NL%.}"
+        old_ifs="$IFS"; IFS="$NL"
+        for f in $(path_files); do
+            IFS="$old_ifs"
+            rc=0; add_path_block "$f" || rc=$?
+            case "$rc" in 0) changed="${changed:+$changed and }$f" ;; 2) failed="${failed:+$failed, }$f" ;; esac
+            IFS="$NL"
+        done
+        IFS="$old_ifs"
+    fi
+    if [ -n "$changed" ]; then
+        say "added ~/.local/bin to your PATH in $changed (the lines between \"$PATH_BEGIN\" and \"$PATH_END\"; delete them to undo)"
+        say "a new terminal has it. In this one, use it now with:  export PATH=\"\$HOME/.local/bin:\$PATH\""
+    elif [ "$MODIFY_PATH" = 1 ] && [ -z "$failed" ]; then
+        say "your shell's startup file already has the lines that add it: open a new terminal, or in this one run:  export PATH=\"\$HOME/.local/bin:\$PATH\""
+    else
+        if [ -n "$failed" ]; then say "could not write to $failed"; fi
+        say "to add it to the PATH of this shell:  export PATH=\"\$HOME/.local/bin:\$PATH\"  (put that line in your shell's startup file to keep it)"
+    fi
 }
 
 # ---- Linux ----
