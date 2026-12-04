@@ -1370,10 +1370,13 @@ fn unzip_from(file: std::fs::File, to: &Path) -> Result<(), String> {
     let mut budget = Budget::default();
     for i in 0..archive.len() {
         let mut f = archive.by_index(i).map_err(|e| e.to_string())?;
-        // enclosed_name refuses `..` and absolute names.
-        let rel = f.enclosed_name().ok_or_else(|| format!("unsafe path in the zip: {}", f.name()))?;
+        let raw_name = f.name().map_err(|e| format!("unreadable name in the zip: {e}"))?.into_owned();
+        // Our own guard, not the zip library's normalization: a `..` component, an absolute name or a
+        // drive letter is refused outright.
+        let rel = crate::backend::bundle_export::sanitize_context_relative_path(&raw_name)
+            .ok_or_else(|| format!("unsafe path in the zip: {raw_name}"))?;
         if f.is_symlink() {
-            return Err(format!("{} is a link; a package can't contain links", f.name()));
+            return Err(format!("{raw_name} is a link; a package can't contain links"));
         }
         let out = to.join(rel);
         if f.is_dir() {

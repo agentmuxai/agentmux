@@ -431,3 +431,26 @@ fn uninstalling_or_forgetting_a_record_this_build_cannot_read_revokes_it() {
     assert!(pins.get("acme").is_none() && pins.get("other").is_some());
     assert!(svc.forget_publisher("nobody").is_err());
 }
+
+#[test]
+fn a_zip_with_a_symlink_entry_is_refused_and_nothing_is_written_through_it() {
+    // A link whose target leaves the extraction directory: this is the one place a package zip
+    // writes files, so the link is refused there.
+    let tmp = tempfile::tempdir().unwrap();
+    let widgets = tmp.path().join("widgets");
+    let outside = tmp.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    let zip_path = tmp.path().join("link.zip");
+    {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        z.start_file("acme.link/widget.json", opts).unwrap();
+        std::io::Write::write_all(&mut z, manifest("acme.link").to_string().as_bytes()).unwrap();
+        z.add_symlink("acme.link/escape", "../outside", opts).unwrap();
+        z.finish().unwrap();
+    }
+    let err = install(&widgets, &zip_path, false).unwrap_err();
+    assert!(err.contains("link"), "a package can't contain links: {err}");
+    assert!(!widgets.join("acme.link").exists(), "a refused package publishes nothing");
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "nothing is written through the link");
+}

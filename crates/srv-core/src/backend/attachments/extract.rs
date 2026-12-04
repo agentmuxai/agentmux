@@ -456,7 +456,7 @@ pub fn office_text(
                 return Ok(None);
             };
             let mut budget = MAX_DECOMPRESSED_BYTES;
-            let names: Vec<String> = zip.file_names().map(str::to_string).collect();
+            let names: Vec<String> = zip.file_names().filter_map(Result::ok).map(|n| n.to_string()).collect();
             let text = if names.iter().any(|n| n == "word/document.xml") {
                 docx_text(&mut zip, &names, &mut budget, deadline)?
             } else if names.iter().any(|n| n == "ppt/presentation.xml") {
@@ -489,6 +489,7 @@ pub fn has_macros(path: &Path) -> bool {
     };
     if zip
         .file_names()
+        .filter_map(Result::ok)
         .any(|n| n.to_ascii_lowercase().contains("vbaproject"))
     {
         return true;

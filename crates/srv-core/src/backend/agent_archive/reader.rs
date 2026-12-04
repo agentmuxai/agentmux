@@ -171,7 +171,7 @@ fn check_entries<R: Read + Seek>(zip: &mut ZipArchive<R>, m: &Manifest) -> Resul
     let mut found = HashSet::new();
     for i in 0..zip.len() {
         let entry = zip.by_index_raw(i).map_err(|e| ArchiveError::Io(e.to_string()))?;
-        let name = entry.name().to_string();
+        let name = entry.name().map_err(|e| ArchiveError::Io(e.to_string()))?.into_owned();
         if entry.is_dir() || entry.is_symlink() || entry.unix_mode().is_some_and(|mode| mode & 0o170000 != 0 && mode & 0o170000 != 0o100000) {
             return Err(ArchiveError::NotPlainFile(name));
         }

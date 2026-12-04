@@ -12,8 +12,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
-use std::path::{Component, Path};
+use std::path::Path;
 
+use crate::backend::bundle_export::sanitize_context_relative_path;
 use crate::backend::computer_use_skill::{content_hash, MANIFEST, SIG_FILE, VERIFIED_FILE};
 use crate::backend::skill_import::parse_skill_md;
 use crate::backend::storage::skill_app::SkillApp;
@@ -133,17 +134,15 @@ pub fn extract(zip_path: &Path, dest: &Path) -> Result<(), String> {
     let mut total = 0u64;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
-        if entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
-            return Err(format!("{} is a symbolic link", entry.name()));
+        let raw_name = entry.name().map_err(|e| format!("entry {i}: {e}"))?.into_owned();
+        if entry.is_symlink() {
+            return Err(format!("{raw_name} is a symbolic link"));
         }
-        let rel = entry.enclosed_name().ok_or_else(|| format!("{} is not a path inside the folder", entry.name()))?;
-        let mut parts = Vec::new();
-        for c in rel.components() {
-            match c {
-                Component::Normal(p) => parts.push(p.to_string_lossy().to_string()),
-                _ => return Err(format!("{} is not a path inside the folder", entry.name())),
-            }
-        }
+        // Our own guard, not the zip library's normalization: a `..` component, an absolute name or a
+        // drive letter is refused outright, so a crate change cannot loosen what a `.skill` may hold.
+        let rel = sanitize_context_relative_path(&raw_name)
+            .ok_or_else(|| format!("{raw_name} is not a path inside the folder"))?;
+        let parts: Vec<String> = rel.split('/').map(str::to_string).collect();
         let Some(first) = parts.first().cloned() else { continue };
         match &top {
             None => top = Some(first.clone()),
@@ -154,16 +153,16 @@ pub fn extract(zip_path: &Path, dest: &Path) -> Result<(), String> {
             continue;
         }
         if parts.len() < 2 {
-            return Err(format!("{} sits outside the skill's folder", entry.name()));
+            return Err(format!("{raw_name} sits outside the skill's folder"));
         }
         if !seen.insert(parts.join("/").to_lowercase()) {
-            return Err(format!("{} appears twice (or differs from another entry only by letter case)", entry.name()));
+            return Err(format!("{raw_name} appears twice (or differs from another entry only by letter case)"));
         }
         // Counted as read: a header's size is the sender's word.
         let mut bytes = Vec::new();
-        entry.by_ref().take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes).map_err(|e| format!("{}: {e}", entry.name()))?;
+        entry.by_ref().take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes).map_err(|e| format!("{raw_name}: {e}"))?;
         if bytes.len() as u64 > MAX_FILE_BYTES {
-            return Err(format!("{} is over {} MB", entry.name(), MAX_FILE_BYTES / 1024 / 1024));
+            return Err(format!("{raw_name} is over {} MB", MAX_FILE_BYTES / 1024 / 1024));
         }
         total += bytes.len() as u64;
         if total > MAX_TOTAL_BYTES {

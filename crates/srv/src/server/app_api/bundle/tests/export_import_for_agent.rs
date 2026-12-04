@@ -1407,7 +1407,7 @@ mod with_history_tests {
         use base64::Engine as _;
         let bytes = base64::engine::general_purpose::STANDARD.decode(zip_base64).unwrap();
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
-        (0..archive.len()).map(|i| archive.by_index(i).unwrap().name().to_string()).collect()
+        (0..archive.len()).map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned()).collect()
     }
 
     /// The text of the file in an exported zip whose path ends with `suffix`.
@@ -1417,7 +1417,7 @@ mod with_history_tests {
         let bytes = base64::engine::general_purpose::STANDARD.decode(zip_base64).unwrap();
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         let name = (0..archive.len())
-            .map(|i| archive.by_index(i).unwrap().name().to_string())
+            .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
             .find(|n| n.ends_with(suffix))
             .unwrap_or_else(|| panic!("no file ending {suffix} in the archive"));
         let mut content = String::new();

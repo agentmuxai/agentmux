@@ -748,7 +748,7 @@ mod tests {
         let mut found = false;
         for i in 0..archive.len() {
             let file = archive.by_index(i).unwrap();
-            if file.name() == "backend-dev-bundle/bundle.json" {
+            if file.name().map(|n| n == "backend-dev-bundle/bundle.json").unwrap_or(false) {
                 found = true;
             }
         }
