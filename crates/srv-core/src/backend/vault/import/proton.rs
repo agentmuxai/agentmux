@@ -33,7 +33,7 @@ pub(super) const ENCRYPTED: &str = "this Proton Pass export is protected with a 
 static NULL: Value = Value::Null;
 
 pub(super) fn zip_looks_like(bytes: &[u8]) -> bool {
-    zip::ZipArchive::new(std::io::Cursor::new(bytes)).is_ok_and(|z| z.file_names().any(|n| n == DATA_JSON || n == DATA_PGP))
+    zip::ZipArchive::new(std::io::Cursor::new(bytes)).is_ok_and(|z| z.file_names().filter_map(Result::ok).any(|n| n.as_ref() == DATA_JSON || n.as_ref() == DATA_PGP))
 }
 
 pub(super) fn read_zip(bytes: &[u8]) -> Result<Imported, ReadError> {
@@ -41,7 +41,7 @@ pub(super) fn read_zip(bytes: &[u8]) -> Result<Imported, ReadError> {
     if archive.len() > MAX_ZIP_ENTRIES {
         return Err("this zip has more files than a Proton Pass export does".into());
     }
-    let attachments = archive.file_names().filter(|n| n.starts_with(FILES_DIR) && !n.ends_with('/')).count();
+    let attachments = archive.file_names().filter_map(Result::ok).filter(|n| n.starts_with(FILES_DIR) && !n.ends_with('/')).count();
     let mut data = Vec::new();
     match archive.by_name(DATA_JSON) {
         Ok(file) => {

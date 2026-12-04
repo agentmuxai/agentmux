@@ -192,7 +192,7 @@ fn office_kind_of_zip(path: &Path) -> Option<FileKind> {
     if zip.len() > super::extract::MAX_ZIP_ENTRIES {
         return None;
     }
-    let names: Vec<String> = zip.file_names().map(str::to_string).collect();
+    let names: Vec<String> = zip.file_names().filter_map(Result::ok).map(|n| n.to_string()).collect();
     let has = |n: &str| names.iter().any(|x| x == n);
     if has("word/document.xml") {
         return Some(FileKind::Word);

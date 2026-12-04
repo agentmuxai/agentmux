@@ -117,6 +117,18 @@ pub fn sanitize_context_relative_path(path: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
+/// Whether a zip entry's name is the archive's root itself (`.`, `./`, `.\`): a directory entry
+/// some writers put first (Python's `ZipFile.write(dir, ".")`), which carries no path and is
+/// skipped rather than refused. [`sanitize_context_relative_path`] answers `None` for it because
+/// nothing is left; an absolute name, a drive letter or a `..` is not this.
+pub fn is_root_zip_entry(name: &str) -> bool {
+    let normalized = name.replace('\\', "/");
+    !normalized.is_empty()
+        && !normalized.starts_with('/')
+        && !normalized.contains(':')
+        && normalized.split('/').all(|part| part.is_empty() || part == ".")
+}
+
 /// Export a bundle + its already-resolved components into the ABF layout.
 ///
 /// **This function does no store lookups and reads no component column off
@@ -748,7 +760,7 @@ mod tests {
         let mut found = false;
         for i in 0..archive.len() {
             let file = archive.by_index(i).unwrap();
-            if file.name() == "backend-dev-bundle/bundle.json" {
+            if file.name().map(|n| n == "backend-dev-bundle/bundle.json").unwrap_or(false) {
                 found = true;
             }
         }

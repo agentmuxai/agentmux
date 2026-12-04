@@ -190,7 +190,7 @@ fn unpack_zip(file: std::fs::File, dest: &Path, stop: &AtomicBool, budget: &mut 
             return Err("unpacking was stopped".to_string());
         }
         let mut entry = archive.by_index(i).map_err(|e| format!("can't decode the archive: {e}"))?;
-        let name = entry.name().to_string();
+        let name = entry.name().map_err(|e| format!("can't read an entry's name: {e}"))?.into_owned();
         if entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
             return Err(format!("refused a link in the package: {name}"));
         }

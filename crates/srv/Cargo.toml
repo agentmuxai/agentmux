@@ -94,7 +94,7 @@ ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] 
 # (backed by `subtle`, already present transitively). See
 # messaging/whatsapp/webhook.rs.
 hmac = "0.12"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
 tempfile = "3"
 bollard = { version = "0.18", features = ["chrono", "ssl"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
