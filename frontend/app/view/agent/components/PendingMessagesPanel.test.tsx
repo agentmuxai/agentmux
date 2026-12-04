@@ -68,10 +68,10 @@ describe("PendingMessagesPanel — flushing copy split", () => {
 
     // srv queued the delivered message behind the agent's live process (a command sent to the background keeps it
     // alive): "any moment" is not true, and the person is told what it waits for and how many are ahead.
-    it("says the agent's command is still running, not 'any moment', once srv queued it behind the process", () => {
+    it("says the message is delivered when the turn ends, not 'any moment', once srv queued it behind the process", () => {
         const [pending] = createSignal<PendingMessage[]>([msg({ flushing: true, waiting: { ahead: 0 } })]);
         render(() => <PendingMessagesPanel pendingMessages={pending} />);
-        expect(screen.getByText(/Waiting \(1 message\) — the agent's command is still running/)).toBeTruthy();
+        expect(screen.getByText(/Waiting \(1 message\) — delivered when the agent's current turn ends/)).toBeTruthy();
         expect(screen.queryByText(/reaching the agent any moment/)).toBeNull();
     });
 
@@ -81,7 +81,7 @@ describe("PendingMessagesPanel — flushing copy split", () => {
             msg({ id: "b", flushing: true, waiting: { ahead: 3 } }),
         ]);
         render(() => <PendingMessagesPanel pendingMessages={pending} />);
-        expect(screen.getByText(/Waiting \(2 messages, 2 ahead\) — the agent's command is still running/)).toBeTruthy();
+        expect(screen.getByText(/Waiting \(2 messages, 2 ahead\) — delivered when the agent's current turn ends/)).toBeTruthy();
     });
 
     // The header must follow the count and `ahead` while the panel stays in the waiting state (no clearing between).
