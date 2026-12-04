@@ -48,6 +48,14 @@ describe("release-channels.yml: one channel again, after the checks", () => {
         expect(source).toMatch(/TAG: \$\{\{ inputs\.tag \}\}/);
     });
 
+    it("reads again only the channel that was sent, never every channel (an older tag is not the updater's latest)", () => {
+        const ledger = source.slice(source.search(/^ {2}ledger:\n/m));
+        expect(ledger).toContain("CHANNEL: ${{ inputs.channel }}");
+        expect(ledger).toContain('--only "$only"');
+        expect(ledger).toContain("only=github-release");
+        expect(ledger).not.toContain("--advisory");
+    });
+
     it("pins its actions by commit", () => {
         for (const m of source.matchAll(/uses: (\S+)/g)) expect(m[1]).toMatch(/^(actions\/[a-z-]+@[0-9a-f]{40}|agentmuxai\/agentmux\/\.github\/workflows\/[a-z-]+\.yml@main)$/);
     });

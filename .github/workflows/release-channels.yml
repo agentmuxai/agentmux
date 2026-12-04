@@ -11,7 +11,7 @@
 #   1. `verify`: the tag's release is published, its signed manifest checks out against the keys the app pins, and the files of
 #      the release are the manifest's (the ledger's GitHub Release probe). Nothing is sent before this passes.
 #   2. The channel's own publish step, only that one, idempotent: it does nothing when the channel is already at the version.
-#   3. `ledger`: every channel is read again, so the run says whether the channel caught up.
+#   3. `ledger`: the channel that was sent is read again, so the run says whether it caught up.
 #
 # What each channel does here (a test keeps this list and scripts/release-channels.mjs's channels the same: a channel without
 # a line, or an `option` that is not a choice below, fails it):
@@ -102,7 +102,7 @@ jobs:
       version: ${{ needs.verify.outputs.version }}
 
   ledger:
-    name: Every channel, read again
+    name: The channel, read again
     needs: [verify, linux-repositories]
     if: ${{ !cancelled() && needs.verify.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.linux-repositories.result) }}
     runs-on: ubuntu-latest
@@ -111,6 +111,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GITHUB_TOKEN: ${{ github.token }}
       TAG: ${{ inputs.tag }}
+      CHANNEL: ${{ inputs.channel }}
       LINUX_REPO_ROLE: ${{ vars.LINUX_REPO_ROLE }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -121,13 +122,17 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Read each channel, waiting up to 30 minutes for one that is behind
+      # Only the channel that was sent (verify-only reads the release itself): channels that serve only the latest release, like the
+      # updater, are not expected to be at an older tag.
+      - name: Read the channel, waiting up to 30 minutes for it to catch up
         run: |
           set -euo pipefail
           status=0
           off=()
           if [ -z "$LINUX_REPO_ROLE" ]; then off+=(--off linux-repositories=LINUX_REPO_ROLE); fi
-          node scripts/release-channels.mjs --tag "$TAG" --repo "$GITHUB_REPOSITORY" --wait-minutes 30 --advisory homebrew "${off[@]}" | tee channels.txt || status=$?
+          only="$CHANNEL"
+          if [ "$only" = verify-only ]; then only=github-release; fi
+          node scripts/release-channels.mjs --tag "$TAG" --repo "$GITHUB_REPOSITORY" --wait-minutes 30 --only "$only" "${off[@]}" | tee channels.txt || status=$?
           {
             echo "### Channels for ${TAG}"
             echo
