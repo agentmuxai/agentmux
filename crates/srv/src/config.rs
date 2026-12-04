@@ -160,6 +160,10 @@ pub enum SrvCommand {
         /// Go back to the version that was current before the last upgrade, instead of upgrading.
         #[arg(long, conflicts_with = "version")]
         rollback: bool,
+        /// No server runs: do the check, the download and the question here, and leave the plan for `agentmux` to carry out
+        /// (`--port` is then the port the server will start on). Only `agentmux update` sends it.
+        #[arg(long, hide = true)]
+        offline: bool,
     },
     /// Print how many browsers are open on a headless srv that serves its own UI: one number. Proves the
     /// key to the server the way `open` does. Run by the same user; `agentmux status` shows it.

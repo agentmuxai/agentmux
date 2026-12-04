@@ -406,6 +406,58 @@ fn run_plan(paths: &agentmux_common::DataPaths, plan: &Plan, plan_path: &Path) -
     finish(apply(plan, &host, &Waits::REAL, &mut log))
 }
 
+/// `agentmux update` with no server: carry out the plan the command left, here, in the person's terminal, and say how it ended.
+/// Exit 0 only when the new version answered.
+pub fn run_here(paths: &agentmux_common::DataPaths, plan_path: &Path) -> i32 {
+    let plan = match read_plan(plan_path) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("agentmux update: {e}");
+            return 3;
+        }
+    };
+    let checked = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}")).and_then(|program| check_plan(&plan, super::VERSION, &program, plan_path));
+    let report = match checked {
+        Err(why) => Report { outcome: Outcome::Failed, from: plan.from.clone(), to: plan.to.clone(), reason: Some(format!("the plan was refused: {why}")), finished_unix: agentmux_common::time::now_secs_u64() },
+        Ok(()) => {
+            let host = RealHost::new(paths);
+            apply(&plan, &host, &Waits::REAL, &mut |line| {
+                if let Some(said) = friendly(line) {
+                    println!("{said}");
+                }
+            })
+        }
+    };
+    if let Err(e) = write_report(&plan.base, &report) {
+        eprintln!("agentmux update: cannot write the result: {e}");
+    }
+    let (code, lines) = ending(&plan, &report);
+    for line in lines {
+        println!("{line}");
+    }
+    code
+}
+
+/// What the person is told of a step of [`apply`], when it is worth telling.
+fn friendly(line: &str) -> Option<String> {
+    if let Some(to) = line.strip_prefix("switching current to ") {
+        return Some(format!("Switching to {to}."));
+    }
+    (line == "waiting for the new version to answer").then(|| "Starting it. This can take a few minutes while it prepares its data.".to_string())
+}
+
+/// How the run ended: the exit code and what is said.
+fn ending(plan: &Plan, report: &Report) -> (i32, Vec<String>) {
+    let (from, to) = (&plan.from, &plan.to);
+    let why = report.reason.clone().unwrap_or_default();
+    match report.outcome {
+        Outcome::Ok if plan.rollback => (0, vec![format!("Rolled back to {to}.")]),
+        Outcome::Ok => (0, vec![format!("Upgraded to {to}. AgentMux Headless is running.")]),
+        Outcome::RolledBack => (1, vec![format!("The upgrade to {to} did not finish: {why}"), format!("AgentMux Headless {from} is running again.")]),
+        Outcome::Failed => (1, vec![format!("The {} to {to} did not finish: {why}", if plan.rollback { "rollback" } else { "upgrade" })]),
+    }
+}
+
 /// The one-shot launchd job of [`launch_helper`] is taken away when its work is done: its file first (so nothing loads it
 /// again), then the job itself, which ends this process, so this is the last thing the helper does.
 fn remove_launchd_job(plan: &Plan) {
@@ -660,5 +712,22 @@ mod tests {
     fn newer_means_a_greater_number_and_nothing_else() {
         assert!(is_newer("0.60.55", "0.60.54") && is_newer("0.61.0", "0.60.99") && is_newer("1.0.0", "0.99.99"));
         assert!(!is_newer("0.60.54", "0.60.54") && !is_newer("0.60.53", "0.60.54") && !is_newer("weird", "0.60.54"));
+    }
+
+    #[test]
+    fn the_person_is_told_how_a_run_without_a_server_ended() {
+        let report = |outcome, reason: Option<&str>| Report { outcome, from: "0.60.55".into(), to: "0.60.56".into(), reason: reason.map(str::to_string), finished_unix: 2_000 };
+        let up = plan(Path::new("/b"), "0.60.55", "0.60.56");
+        assert_eq!(ending(&up, &report(Outcome::Ok, None)), (0, vec!["Upgraded to 0.60.56. AgentMux Headless is running.".to_string()]));
+        let (code, lines) = ending(&up, &report(Outcome::RolledBack, Some("0.60.56 did not answer within 300 seconds")));
+        assert_eq!(code, 1);
+        assert_eq!(lines, ["The upgrade to 0.60.56 did not finish: 0.60.56 did not answer within 300 seconds", "AgentMux Headless 0.60.55 is running again."]);
+        let (code, lines) = ending(&up, &report(Outcome::Failed, Some("could not switch")));
+        assert_eq!((code, lines.len()), (1, 1));
+        let back = Plan { rollback: true, ..plan(Path::new("/b"), "0.60.56", "0.60.55") };
+        assert_eq!(ending(&back, &report(Outcome::Ok, None)).1, ["Rolled back to 0.60.55."]);
+        assert_eq!(friendly("switching current to 0.60.56").as_deref(), Some("Switching to 0.60.56."));
+        assert!(friendly("waiting for the new version to answer").is_some());
+        assert_eq!(friendly("waiting for the server (pid 0) of 0.60.55 to leave"), None, "nothing is waited for without a server, and the person is not told of it");
     }
 }
