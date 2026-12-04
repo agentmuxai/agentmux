@@ -416,7 +416,7 @@ pub(crate) async fn run_unix(
     // independently useful number.
     startup_sink.stage_begin("host", "Host startup");
     let host_spawn_t = std::time::Instant::now();
-    let mut host_degraded = crate::gpu_safe_mode::start_degraded(&paths.common.cef_cache_dir, &paths.config_dir);
+    let mut host_degraded = crate::gpu_safe_mode::start_degraded(&paths.common.cef_cache_dir, &paths.common.logs_dir, &paths.config_dir);
     let mut host_child = match spawn_host_unix(real_exe, args, &srv.result, &host_env, host_degraded) {
         Some(c) => {
             startup_sink.stage_end(

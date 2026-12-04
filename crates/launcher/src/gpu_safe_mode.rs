@@ -91,32 +91,36 @@ fn store(config_dir: &Path, record: &Record) {
     }
 }
 
-/// Where the window process's Chromium log is, and where in it the current window process began.
-static LOG_PATH: OnceLock<PathBuf> = OnceLock::new();
-static LOG_MARK: AtomicU64 = AtomicU64::new(0);
+/// Where the window process's Chromium logs are (the GPU process writes `chrome_debug.log` in the cache folder,
+/// the window process `cef-debug.log` in the logs folder), and where in each the current window process began.
+static LOG_PATHS: OnceLock<[PathBuf; 2]> = OnceLock::new();
+static LOG_MARKS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static CONFIG_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// Tell this module where the files are. Called once, before the first window process is started.
-fn init(cef_cache_dir: &Path, config_dir: &Path) {
-    let _ = LOG_PATH.set(cef_cache_dir.join("chrome_debug.log"));
+fn init(cef_cache_dir: &Path, logs_dir: &Path, config_dir: &Path) {
+    let _ = LOG_PATHS.set([cef_cache_dir.join("chrome_debug.log"), logs_dir.join("cef-debug.log")]);
     let _ = CONFIG_DIR.set(config_dir.to_path_buf());
 }
 
 /// A window process is about to be started: what Chromium writes from now on is its.
 pub fn note_host_spawn() {
-    if let Some(path) = LOG_PATH.get() {
-        LOG_MARK.store(std::fs::metadata(path).map(|m| m.len()).unwrap_or(0), Ordering::Relaxed);
+    for (path, mark) in LOG_PATHS.get().into_iter().flatten().zip(&LOG_MARKS) {
+        mark.store(std::fs::metadata(path).map(|m| m.len()).unwrap_or(0), Ordering::Relaxed);
     }
 }
 
 /// The window process that just crashed left a GPU failure in the Chromium log.
 pub fn gpu_failed_since_spawn() -> bool {
-    LOG_PATH.get().is_some_and(|path| gpu_failure_in(&read_from(path, LOG_MARK.load(Ordering::Relaxed))))
+    LOG_PATHS.get().into_iter().flatten().zip(&LOG_MARKS).any(|(path, mark)| gpu_failure_in(&read_from(path, mark.load(Ordering::Relaxed))))
 }
 
 /// Whether the first window process should start without acceleration: this setup was written down.
-pub fn start_degraded(cef_cache_dir: &Path, config_dir: &Path) -> bool {
-    init(cef_cache_dir, config_dir);
+pub fn start_degraded(cef_cache_dir: &Path, logs_dir: &Path, config_dir: &Path) -> bool {
+    if !cfg!(target_os = "linux") {
+        return false; // the log watch and the record are Linux only: nothing is initialised elsewhere
+    }
+    init(cef_cache_dir, logs_dir, config_dir);
     let (Some(dir), Some(key)) = (CONFIG_DIR.get(), setup_key()) else { return false };
     let retry = std::env::var("AGENTMUX_GPU_RETRY").is_ok_and(|v| !v.is_empty() && v != "0");
     let remembered = applies(load(dir).as_ref(), &key, agentmux_common::time::now_ms_u64(), retry);
@@ -163,9 +167,7 @@ pub fn setup_key() -> Option<String> {
         for lib in ["libgbm.so.1", "libEGL_mesa.so.0", "libEGL.so.1"] {
             let Ok(real) = std::fs::canonicalize(Path::new(dir).join(lib)) else { continue };
             let Ok(meta) = std::fs::metadata(&real) else { continue };
-            let mtime = meta.modified().ok().and_then(|t| t.elapsed().ok()).map(|a| a.as_secs()).unwrap_or(0);
-            // The file's age moves with the clock; its size and name do not. Mesa puts its version in `libgallium-<version>.so`.
-            let _ = mtime;
+            // Name and size, not age: age moves with the clock. Mesa puts its version in `libgallium-<version>.so`.
             parts.push(format!("{}:{}", real.display(), meta.len()));
         }
         if let Ok(entries) = std::fs::read_dir(dir) {
