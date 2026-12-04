@@ -36,6 +36,13 @@ function addWSReconnectHandler(handler: () => void) {
     reconnectHandlers.push(handler);
 }
 
+const closeHandlers: (() => void)[] = [];
+
+/** `handler` runs when an open connection closes, before the reconnect is scheduled. */
+function addWSCloseHandler(handler: () => void) {
+    closeHandlers.push(handler);
+}
+
 type WSEventCallback = (arg0: WSEventType) => void;
 
 type WSAuthOpts = {
@@ -179,6 +186,7 @@ class WSControl {
         if (this.open || this.opening) {
             this.open = false;
             this.opening = false;
+            for (const handler of closeHandlers) handler();
             this.reconnect();
         }
     }
@@ -341,6 +349,7 @@ function sendWSCommand(cmd: WSCommandType) {
 
 export {
     WSControl,
+    addWSCloseHandler,
     addWSReconnectHandler,
     globalWS,
     initGlobalWS,

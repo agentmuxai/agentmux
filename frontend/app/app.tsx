@@ -61,6 +61,7 @@ import { PerfHud } from "@/perf/hud";
 import { DiagPanel } from "./devtools/diag-panel";
 import { checkSeparatorParity, setupDprTracking } from "./init/dpr";
 import { NotificationBubbles } from "./notification/notificationbubbles";
+import { UpgradeOverlay } from "./upgrade/UpgradeOverlay";
 import { BrowserPaneOutsideClickBridge } from "./window/browser-pane-outside-click-bridge";
 import { CredentialApprovalWindow } from "./view/credential-approval/CredentialApprovalWindow";
 import { SshApprovalWindow } from "./view/ssh-approval/SshApprovalWindow";
@@ -478,6 +479,7 @@ const AppInner = () => {
                 </Show>
                 <FlashError />
                 <NotificationBubbles />
+                <UpgradeOverlay />
                 <ZoomIndicator />
                 <Show when={isDev()}>
                     <PerfHud />

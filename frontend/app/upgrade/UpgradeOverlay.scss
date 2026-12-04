@@ -1,0 +1,38 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+.headless-upgrade-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--modal-bg-color);
+    color: var(--main-text-color);
+
+    .headless-upgrade-card {
+        max-width: 32rem;
+        padding: 1.5rem 2rem;
+        text-align: center;
+        line-height: var(--leading-normal);
+    }
+
+    .headless-upgrade-title {
+        font-size: var(--text-2xl);
+        font-weight: var(--font-weight-bold);
+        margin-bottom: 0.5rem;
+    }
+
+    .headless-upgrade-step,
+    .headless-upgrade-hint,
+    .headless-upgrade-reason {
+        font-size: var(--text-md);
+        opacity: 0.8;
+        margin-top: 0.4rem;
+    }
+
+    .headless-upgrade-actions {
+        margin-top: 1rem;
+    }
+}
