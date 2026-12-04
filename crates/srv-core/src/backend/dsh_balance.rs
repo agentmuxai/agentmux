@@ -10,7 +10,8 @@
 //!
 //! "Spent today" is the sum of the falls between one reading and the next since the first reading of the UTC day. A rise
 //! (a top-up or a grant) is not spend and adds nothing. A day that began while srv was stopped starts at srv's first
-//! reading, which the figure says (`since`).
+//! reading, which the figure says (`since`). A reading made with a different key is another account's: it starts the count
+//! again, and the figure of a day that has ended is not shown as today's.
 
 use std::sync::{Mutex, OnceLock};
 
@@ -65,6 +66,8 @@ pub fn parse(body: &str, at_ms: i64) -> Result<Reading, String> {
 /// The latest reading, and the falls since the first of the UTC day.
 #[derive(Debug, Default)]
 struct Account {
+    /// A digest of the key the readings were made with: it tells a replaced key from the same one, and is never shown.
+    identity: String,
     last: Option<Reading>,
     day: i64,
     since_ms: i64,
@@ -77,11 +80,19 @@ fn account() -> &'static Mutex<Account> {
     ACCOUNT.get_or_init(Default::default)
 }
 
-/// Takes in a new reading: the fall since the last one counts as spend, a rise does not, and a new UTC day starts again.
-pub fn observe(reading: Reading) {
+/// What tells one key from another without being the key: the first bytes of its SHA-256, in hex.
+pub fn identity_of(key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(&Sha256::digest(key.as_bytes())[..8])
+}
+
+/// Takes in a new reading made with the key whose [`identity_of`] is `identity`: the fall since the last one counts as
+/// spend, a rise does not, and a new UTC day, or a different key, starts the count again.
+pub fn observe(reading: Reading, identity: &str) {
     let mut acct = account().lock().unwrap();
     let day = reading.at_ms.div_euclid(DAY_MS);
-    if acct.day != day || acct.last.is_none() {
+    if acct.day != day || acct.last.is_none() || acct.identity != identity {
+        acct.identity = identity.to_string();
         // The first reading of a day is its baseline: a fall since the one before it belongs to a day that was not watched.
         acct.day = day;
         acct.since_ms = reading.at_ms;
@@ -107,15 +118,21 @@ pub fn observe(reading: Reading) {
 }
 
 /// The account as the listings show it: each currency's balance and what it has fallen by since `since`. `None` until a
-/// reading has been made.
+/// reading has been made. What was counted on an earlier UTC day is not today's: until a reading of today, the spend is
+/// shown as zero from now.
 pub fn view() -> Option<Value> {
+    view_at(agentmux_common::time::now_ms())
+}
+
+fn view_at(now_ms: i64) -> Option<Value> {
     let acct = account().lock().unwrap();
     let last = acct.last.as_ref()?;
+    let counted_today = acct.day == now_ms.div_euclid(DAY_MS);
     let balances: Vec<Value> = last
         .balances
         .iter()
         .map(|b| {
-            let spent = acct.spent.iter().find(|(c, _)| *c == b.currency).map_or(0.0, |(_, s)| *s);
+            let spent = acct.spent.iter().find(|(c, _)| *c == b.currency && counted_today).map_or(0.0, |(_, s)| *s);
             json!({ "currency": b.currency, "balance": b.total, "granted": b.granted, "topped_up": b.topped_up, "spent_today": spent })
         })
         .collect();
@@ -123,7 +140,7 @@ pub fn view() -> Option<Value> {
         "is_available": last.is_available,
         "balances": balances,
         "read_at": last.at_ms,
-        "since": acct.since_ms,
+        "since": if counted_today { acct.since_ms } else { now_ms },
         "note": "the whole account's balance, which every use of the key draws on; spent_today is how far it has fallen since `since`",
     }))
 }
