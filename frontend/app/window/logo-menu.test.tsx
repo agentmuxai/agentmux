@@ -15,7 +15,6 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import logoMark from "@/app/asset/logo-mark.svg?raw";
 import { cleanup, render } from "@solidjs/testing-library";
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
