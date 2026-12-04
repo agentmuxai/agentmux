@@ -136,6 +136,19 @@ if [ "${AGENTMUX_REGISTER_LINKS:-}" = 1 ] && [ -f "$links_template" ]; then
     fi
 fi
 
+# 3c. A portable install is updated in place or into a new folder, and each version is its own app id, so an older
+#     version's entry would stay in the launcher beside this one. AGENTMUX_PRUNE_OLD_ENTRIES=1 (the portable's
+#     agentmux.sh and install.sh set it) removes the other agentmux-*.desktop entries that start the very same file:
+#     they are this install's own older versions. An entry that starts another file (a dev build, an AppImage) stays.
+if [ "${AGENTMUX_PRUNE_OLD_ENTRIES:-}" = 1 ]; then
+    for old in "$APPS_DIR"/agentmux-*.desktop; do
+        [ -f "$old" ] || continue
+        [ "$old" = "$desktop" ] && continue
+        [ "$old" = "$APPS_DIR/agentmux-links.desktop" ] && continue
+        if grep -qxF "Exec=$quoted_exec %F" "$old" 2>/dev/null; then rm -f "$old"; fi
+    done
+fi
+
 # 4. Refresh caches (best-effort; tools may be absent on minimal systems)
 update-desktop-database "$APPS_DIR" 2>/dev/null || true
 gtk-update-icon-cache -f "$ICONS_ROOT" 2>/dev/null || true

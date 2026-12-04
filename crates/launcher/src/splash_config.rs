@@ -26,6 +26,18 @@ pub fn splash_disabled() -> bool {
     if crate::autostart::login_start() {
         return true;
     }
+    // Hyprland: on some setups the X11 splash makes its Xwayland exit (the compositor sends it a protocol error on a
+    // wl_surface.attach), and Hyprland does not start Xwayland again, so X11 is gone for the rest of the session and for
+    // every program in it. The Wayland splash would be tiled like a window, not centered. So no splash
+    // there; AGENTMUX_SPLASH=on (above) still forces it.
+    #[cfg(target_os = "linux")]
+    if hyprland_session(
+        std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
+        std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok().as_deref(),
+        std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
+    ) {
+        return true;
+    }
     // Best-effort settings.json read. Wrapped so a resolver panic/IO error can
     // never take down launcher startup — on any failure we keep the splash.
     std::panic::catch_unwind(|| {
@@ -34,6 +46,16 @@ pub fn splash_disabled() -> bool {
             .unwrap_or(false)
     })
     .unwrap_or(false)
+}
+
+/// Whether this is a native-Wayland session of the Hyprland compositor: a Wayland display, and Hyprland's own instance
+/// variable or its name in `XDG_CURRENT_DESKTOP` (a list, like `Hyprland:GNOME`; compared without case).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn hyprland_session(wayland_display: Option<&str>, instance_signature: Option<&str>, current_desktop: Option<&str>) -> bool {
+    let wayland = wayland_display.is_some_and(|v| !v.is_empty());
+    let hyprland = instance_signature.is_some_and(|v| !v.is_empty())
+        || current_desktop.is_some_and(|d| d.split(':').any(|n| n.trim().eq_ignore_ascii_case("hyprland")));
+    wayland && hyprland
 }
 
 /// `Some(true)` = disable, `Some(false)` = force-enable, `None` = no opinion.
@@ -83,6 +105,26 @@ mod tests {
         let p = std::env::temp_dir().join(format!("agentmux-splashcfg-{tag}-{}.json", std::process::id()));
         std::fs::write(&p, content).unwrap();
         p
+    }
+
+    #[test]
+    fn hyprland_wayland_session_has_no_splash() {
+        assert!(hyprland_session(Some("wayland-1"), Some("abc123"), None));
+        assert!(hyprland_session(Some("wayland-1"), None, Some("Hyprland")));
+        assert!(hyprland_session(Some("wayland-1"), None, Some("hyprland:GNOME")));
+        assert!(hyprland_session(Some("wayland-1"), Some("abc"), Some("Hyprland")));
+    }
+
+    #[test]
+    fn other_sessions_keep_the_splash() {
+        // GNOME, KDE, sway on Wayland, and plain X11 (a Hyprland variable left in the environment of an X11 login).
+        assert!(!hyprland_session(Some("wayland-0"), None, Some("ubuntu:GNOME")));
+        assert!(!hyprland_session(Some("wayland-0"), None, Some("KDE")));
+        assert!(!hyprland_session(Some("wayland-1"), None, Some("sway")));
+        assert!(!hyprland_session(None, Some("abc123"), Some("Hyprland")));
+        assert!(!hyprland_session(Some(""), Some("abc123"), None));
+        assert!(!hyprland_session(Some("wayland-0"), Some(""), Some("")));
+        assert!(!hyprland_session(Some("wayland-0"), None, Some("NotHyprland")));
     }
 
     #[test]
