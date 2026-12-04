@@ -105,7 +105,7 @@ describe("build-server-package.yml: the signing job", () => {
     });
 });
 
-describe("build-server-package.yml: the hand-offs are bound by digest", () => {
+describe("build-server-package.yml: the hand-offs are bound", () => {
     it("`package` reports one digest per macOS leg, from the step that names it", () => {
         const text = jobText("package");
         expect(text).toMatch(/programs_macos_arm64: \$\{\{ steps\.programs_digest\.outputs\.programs_macos_arm64 \}\}/);
@@ -119,20 +119,21 @@ describe("build-server-package.yml: the hand-offs are bound by digest", () => {
         );
     });
 
-    it("`sign-macos` reports the signed programs' digest after notarization, and `pack-macos` checks it before it packs", () => {
-        expect(jobText("sign-macos")).toMatch(/signed_arm64: \$\{\{ steps\.signed\.outputs\.signed_arm64 \}\}/);
+    it("`sign-macos` hands on no digest of the signed programs (the runner drops an output that may hold a secret), and `pack-macos` binds them to our team's Developer ID before it packs", () => {
+        expect(jobText("sign-macos")).not.toMatch(/signed_(arm64|x64)/);
         const n = names("sign-macos");
-        const notarize = n.findIndex((x) => /^Notarize the programs/.test(x));
-        const signed = n.findIndex((x) => /^Name the digest of the signed programs/.test(x));
-        const upload = n.findIndex((x) => /upload-artifact/.test(x));
-        expect(notarize).toBeGreaterThan(-1);
-        expect(signed).toBeGreaterThan(notarize);
-        expect(upload).toBeGreaterThan(signed);
+        expect(n.findIndex((x) => /upload-artifact/.test(x))).toBeGreaterThan(n.findIndex((x) => /^Notarize the programs/.test(x)));
         const pack = names("pack-macos");
-        const check = pack.findIndex((x) => /^The programs are the ones the signing job made/.test(x));
+        const check = pack.findIndex((x) => /^The programs are signed by our team/.test(x));
         expect(check).toBeGreaterThan(-1);
         expect(check).toBeLessThan(pack.findIndex((x) => /^Pack/.test(x)));
-        expect(stepsOf("pack-macos")[check]).toMatch(/WANT: \$\{\{ needs\.sign-macos\.outputs\[format\('signed_\{0\}', matrix\.arch\)\] \}\}/);
+        const step = stepsOf("pack-macos")[check];
+        expect(step).toContain("TEAM: ${{ vars.APPLE_TEAM_ID }}");
+        expect(step).toMatch(/\[ "\$\(find signed -mindepth 1 \| wc -l \| tr -d ' '\)" = 4 \]/);
+        expect(step).toContain("certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] =");
+        expect(step).toContain("identifier \"ai.agentmux.srv\" and ");
+        expect(step).toMatch(/codesign --verify --strict -R "=\$req" "\$f"/);
+        expect(step).toMatch(/\[ -f "\$f" \] && \[ ! -L "\$f" \]/);
     });
 
     it("hashes each file on stdin, as the repository's hash gate asks", () => {
