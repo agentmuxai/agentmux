@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { serverCap, serverCapIs, serverCapOn, serverKind } from "./server-caps";
-import { noteSrvInfoMessage, onSrvInfo, UI_VERSION } from "./srv-info";
+import { noteSrvConnectionOpened, noteSrvInfoMessage, onSrvInfo, UI_VERSION } from "./srv-info";
 
 describe("server capabilities", () => {
     it("knows what srv reported and asks by capability id", () => {
@@ -33,6 +33,20 @@ describe("server capabilities", () => {
         expect(serverKind()).toBeNull();
         onSrvInfo({ version: UI_VERSION, serverKind: "headless", caps: { "lan.discovery": "asked-at-setup" } });
         expect(serverKind()).toBe("headless");
+    });
+
+    it("knows nothing of a new connection until its own srvinfo arrives, and then what that srv says", () => {
+        onSrvInfo({ version: UI_VERSION, serverKind: "desktop", caps: { "relay.connect": "yes" } });
+        expect(serverCapOn("relay.connect")).toBe(true);
+        // A reconnect that may reach a different srv: the last answer is still held, but is not this connection's.
+        noteSrvConnectionOpened();
+        expect(serverCapOn("relay.connect")).toBe(false);
+        expect(serverCap("relay.connect")).toBeUndefined();
+        expect(serverKind()).toBeNull();
+        onSrvInfo({ version: UI_VERSION, serverKind: "web", caps: { "relay.connect": "no" } });
+        expect(serverKind()).toBe("web");
+        expect(serverCapOn("relay.connect")).toBe(false);
+        expect(serverCap("relay.connect")).toBe("no");
     });
 
     it("drops what an earlier srv said when a connection reaches one that sends no srvinfo", () => {
