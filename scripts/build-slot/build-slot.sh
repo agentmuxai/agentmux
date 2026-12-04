@@ -1,17 +1,25 @@
 #!/usr/bin/env bash
-# build-slot-version: 10
+# build-slot-version: 11
 # build-slot: run one heavy build or test command while holding the host-wide
 # build slot, so only one such command runs on this machine at a time.
 # Spec: docs/specs/SPEC_BUILD_SLOT_ENFORCEMENT_2026_10_20.md. AgentMux installs this file to
 # ~/.agentmux/shared/locks/build-slot.sh at startup when its version is newer than the installed one.
 #
 #   build-slot [--reason "text"] -- <command> [args...]   run <command> when the slot is free
-#   build-slot status                                     show the holder and the queue
-#   build-slot history                                    waits and holds of past runs, by reason
+#   build-slot status                                     show the holders and the queues of both lanes
+#   build-slot history                                    waits and holds of past runs, by reason and lane
+#
+# Two lanes, one script. BUILD_SLOT_LANE=light puts a short frontend run (npx vitest, npm test,
+# npx vite build) on the light lane; everything else is heavy (the default). Each lane has its own
+# queue and its own slots (queue, slot, slot-2 ... for heavy; queue-light, slot-light,
+# slot-light-2 ... for light), so a light run never waits for a heavy one and the other way round.
+# BUILD_SLOT_MAX / <locks>/build/limit sets the heavy count (default 1);
+# BUILD_SLOT_LIGHT_MAX / <locks>/build/limit-light sets the light count (default 1; 0 switches the
+# light lane off, and light commands use the heavy lane). A command started inside a held slot
+# (BUILD_SLOT_HELD=1) runs at once on either lane, so the two lanes cannot deadlock.
 #
 # Works in Git Bash (Windows), Linux and macOS: it needs only bash, mkdir, date, sleep.
-# One run at a time by default; BUILD_SLOT_MAX, or a number in <locks>/build/limit, allows more
-# (a machine with the memory for two srv compiles). A slot is a directory holding a `lock` file that its holder created with the
+# A slot is a directory holding a `lock` file that its holder created with the
 # shell's exclusive create (`set -C`, open with O_EXCL), which the kernel arbitrates; mkdir is not
 # the arbiter, because uutils coreutils' mkdir (Ubuntu 26.04) can report success to several callers
 # racing on one path (https://github.com/uutils/coreutils/issues/16344). The holder refreshes a heartbeat
@@ -25,39 +33,101 @@ main() {
 set -u
 
 ROOT="${AGENTMUX_BUILD_SLOT_DIR:-$HOME/.agentmux/shared/locks/build}"
-SLOT="$ROOT/slot"   # the slot this run holds (slot, slot-2, ...) once it has one
-QUEUE="$ROOT/queue"
-HISTORY="$ROOT/history.log"   # one line per run: epoch, agent, reason, waited, held, exit (tab-separated)
+HISTORY="$ROOT/history.log"   # one line per run: epoch, agent, reason, waited, held, exit, lane (tab-separated)
 STALE_SECS="${BUILD_SLOT_STALE_SECS:-90}"
 TICKET_STALE_SECS="${BUILD_SLOT_TICKET_STALE_SECS:-30}"   # a waiter touches its ticket every poll; older than this it may be gone
 TICKET_MAX_SECS="${BUILD_SLOT_TICKET_MAX_SECS:-300}"      # but a ticket untouched this long is dropped even if its pid answers
-MAX_WAIT="${BUILD_SLOT_MAX_WAIT:-3600}"
-LIMIT_FILE="$ROOT/limit"   # the number of runs allowed at once on this machine, if not 1
+MAX_WAIT="${BUILD_SLOT_MAX_WAIT:-1500}"
 POLL="${BUILD_SLOT_POLL:-3}"
+NOTE_EVERY="${BUILD_SLOT_NOTE_EVERY:-60}"   # seconds between waiting lines, by the clock (tests set it lower)
 ME="${AGENTMUX_AGENT_ID:-${USER:-unknown}}"
 PARENT="$PPID"
+
+case "$MAX_WAIT" in ''|*[!0-9]*) MAX_WAIT=1500 ;; esac
+case "$NOTE_EVERY" in ''|*[!0-9]*|0) NOTE_EVERY=60 ;; esac
+
+# How many runs may hold a light-lane slot at once: BUILD_SLOT_LIGHT_MAX, else the first number in
+# <locks>/build/limit-light, else 1. 0 .. 16; 0 means the light lane is off.
+light_limit() {
+  local n="${BUILD_SLOT_LIGHT_MAX:-}"
+  [ -n "$n" ] || n=$(head -1 "$ROOT/limit-light" 2>/dev/null | tr -dc '0-9')
+  case "$n" in ''|*[!0-9]*) n=1 ;; esac
+  n=$((10#$n))
+  [ "$n" -ge 0 ] 2>/dev/null || n=0
+  [ "$n" -le 16 ] || n=16
+  echo "$n"
+}
+
+# The lane of this run. heavy is the default and what an older shim gets (it sets no lane at all).
+LANE="${BUILD_SLOT_LANE:-heavy}"
+case "$LANE" in light|heavy) ;; *) LANE=heavy ;; esac
+# 0 switches the light lane off: a light command then uses the heavy lane exactly as before.
+if [ "$LANE" = light ] && [ "$(light_limit)" -eq 0 ]; then LANE=heavy; fi
+
+if [ "$LANE" = light ]; then
+  QUEUE="$ROOT/queue-light"
+  LIMIT_FILE="$ROOT/limit-light"
+  SLOT="$ROOT/slot-light"   # the slot this run holds (slot-light, slot-light-2, ...) once it has one
+else
+  QUEUE="$ROOT/queue"
+  LIMIT_FILE="$ROOT/limit"
+  SLOT="$ROOT/slot"
+fi
+
 # Whether we can watch our parent at all. Git Bash reports pid 1 (and cannot signal it) when
 # its parent is a native Windows program (cmd.exe, PowerShell, task.exe), which is how the
 # `cargo` shim usually reaches us; a wait must not take that for "the parent is gone".
 PARENT_VISIBLE=0
 if [ "$PARENT" -gt 1 ] 2>/dev/null && kill -0 "$PARENT" 2>/dev/null; then PARENT_VISIBLE=1; fi
 
-now() { date +%s; }
-# The "waiting" line goes to the terminal when there is one, even if stdout and stderr are
-# redirected to a file or a pipe: an agent's Bash wrapper stops a command that prints nothing
-# for 10 minutes, and a wait behind a long build prints nothing else. With no terminal
-# (cron, CI) it goes to stderr.
-wait_note() { { echo "$*" > /dev/tty; } 2>/dev/null || echo "$*" >&2; }
+# Time, without a fork where bash can do it (4.2 and later). A failed source (a fork the host could
+# not give, an empty `date`) must never become a negative wait or hold: fall back to the last good
+# value this process saw, else 0. BUILD_SLOT_NO_PRINTF_TIME=1 forces the `date` path, for the test
+# that checks a failing source cannot write a negative number.
+HAVE_PRINTF_TIME=0
+if [ -z "${BUILD_SLOT_NO_PRINTF_TIME:-}" ] && printf -v _amt '%(%s)T' -1 2>/dev/null && [ -n "${_amt:-}" ]; then
+  HAVE_PRINTF_TIME=1
+fi
+unset _amt
+NOW_LAST=0
+now() {
+  local t=""
+  if [ "$HAVE_PRINTF_TIME" = 1 ]; then printf -v t '%(%s)T' -1 2>/dev/null; fi
+  case "$t" in ''|*[!0-9]*) t=$(date +%s 2>/dev/null) ;; esac
+  case "$t" in ''|*[!0-9]*) t="$NOW_LAST" ;; esac
+  [ -n "$t" ] || t=0
+  if [ "$t" -lt 0 ] 2>/dev/null; then t="$NOW_LAST"; [ -n "$t" ] || t=0; fi
+  NOW_LAST="$t"
+  printf '%s\n' "$t"
+}
+
+# The "waiting" line always goes to stderr, so a caller that captures its output into a file, a pipe
+# or a background job still sees it. When stderr is not a terminal and one exists, it also goes to
+# /dev/tty: an agent's Bash wrapper stops a command that prints nothing for 10 minutes, and a wait
+# behind a long build prints nothing else. With no terminal (cron, CI) stderr alone is all there is.
+wait_note() {
+  local line="$*"
+  echo "$line" >&2
+  { [ -t 2 ] || echo "$line" > /dev/tty; } 2>/dev/null
+}
+
 mtime() { # file -> epoch seconds of last change, 0 if missing
   local f="$1" t
   [ -e "$f" ] || { echo 0; return; }
   t=$(stat -c %Y "$f" 2>/dev/null) || t=$(stat -f %m "$f" 2>/dev/null) || t=0
   echo "$t"
 }
-# How many runs may hold a slot at once: $BUILD_SLOT_MAX, else the first number in the limit
-# file, else 1. At most 16.
+# How many runs may hold a slot at once on this lane: the lane's environment variable, else the first
+# number in its limit file, else 1. At most 16 (light allows 0 only through light_limit, which is off).
 slot_limit() {
-  local n="${BUILD_SLOT_MAX:-}"
+  local n
+  if [ "$LANE" = light ]; then
+    n=$(light_limit)
+    [ "$n" -ge 1 ] || n=1
+    echo "$n"
+    return
+  fi
+  n="${BUILD_SLOT_MAX:-}"
   [ -n "$n" ] || n=$(head -1 "$LIMIT_FILE" 2>/dev/null | tr -dc '0-9')
   case "$n" in ''|*[!0-9]*) n=1 ;; esac
   n=$((10#$n))
@@ -65,7 +135,13 @@ slot_limit() {
   [ "$n" -le 16 ] || n=16
   echo "$n"
 }
-slot_dir() { if [ "$1" -le 1 ]; then echo "$ROOT/slot"; else echo "$ROOT/slot-$1"; fi; }
+slot_dir() { # index -> the lane's slot directory
+  if [ "$LANE" = light ]; then
+    if [ "$1" -le 1 ]; then echo "$ROOT/slot-light"; else echo "$ROOT/slot-light-$1"; fi
+  else
+    if [ "$1" -le 1 ]; then echo "$ROOT/slot"; else echo "$ROOT/slot-$1"; fi
+  fi
+}
 dfield() { sed -n "s/^$2=//p" "$1/owner" 2>/dev/null | head -1; } # slot dir, key
 field() { dfield "$SLOT" "$1"; }
 # A field as a number: an owner file still being written, or a slot released a
@@ -108,18 +184,41 @@ idle_note() {
   echo "      idle for $(( ($(now) - since) / 60 )) min, no CPU: its process tree has used none since then (may be stuck; it was not stopped)"
 }
 
-status() {
-  # Every slot there is room for: "slot" for the first, "slot-2", ... for the others.
-  local lim i d free=0 saved="$SLOT"
+# One lane's slots and queue. The glob for a lane's extra slots matches only its own names, so a
+# held `slot-light` is never counted as heavy's `slot-2` or the other way round.
+status_lane() {
+  local saved_lane="$LANE" saved_slot="$SLOT" saved_queue="$QUEUE" saved_limit="$LIMIT_FILE"
+  local lim i d free=0 label n=0 t who ll
+  LANE="$1"
+  if [ "$LANE" = light ]; then
+    QUEUE="$ROOT/queue-light"; LIMIT_FILE="$ROOT/limit-light"; SLOT="$ROOT/slot-light"
+    ll=$(light_limit)
+    if [ "$ll" -eq 0 ]; then
+      echo "light lane: off (limit-light 0), light commands use the heavy lane"
+      LANE="$saved_lane"; SLOT="$saved_slot"; QUEUE="$saved_queue"; LIMIT_FILE="$saved_limit"
+      return 0
+    fi
+  else
+    QUEUE="$ROOT/queue"; LIMIT_FILE="$ROOT/limit"; SLOT="$ROOT/slot"
+  fi
   lim=$(slot_limit)
-  for d in "$ROOT"/slot-*; do # a slot left from a higher limit that is still held shows too
-    [ -d "$d" ] || continue
-    i="${d##*/slot-}"; case "$i" in ''|*[!0-9]*) continue ;; esac
-    [ "$i" -gt "$lim" ] && lim="$i"
-  done
+  # A slot left from a higher limit that is still held shows too.
+  if [ "$LANE" = light ]; then
+    for d in "$ROOT"/slot-light-[0-9]*; do
+      [ -d "$d" ] || continue
+      i="${d##*/slot-light-}"; case "$i" in ''|*[!0-9]*) continue ;; esac
+      [ "$i" -gt "$lim" ] && lim="$i"
+    done
+  else
+    for d in "$ROOT"/slot-[0-9]*; do
+      [ -d "$d" ] || continue
+      i="${d##*/slot-}"; case "$i" in ''|*[!0-9]*) continue ;; esac
+      [ "$i" -gt "$lim" ] && lim="$i"
+    done
+  fi
   for i in $(seq 1 "$lim"); do
     d=$(slot_dir "$i"); SLOT="$d"
-    local label="slot"; [ "$i" -gt 1 ] && label="slot-$i"
+    label="${d##*/}"
     if [ -d "$d" ]; then
       if slot_is_stale; then free=$((free+1)); [ "$lim" -eq 1 ] && echo "$label: STALE (previous holder died), free to take over"
       else
@@ -129,26 +228,44 @@ status() {
       fi
     else free=$((free+1)); [ "$lim" -eq 1 ] && echo "$label: free"; fi
   done
-  SLOT="$saved"
-  [ "$lim" -gt 1 ] && echo "slots: $((lim - free)) of $lim in use"
-  local n=0 t who
+  if [ "$lim" -gt 1 ]; then
+    if [ "$LANE" = light ]; then echo "light slots: $((lim - free)) of $lim in use"; else echo "slots: $((lim - free)) of $lim in use"; fi
+  fi
   for t in "$QUEUE"/*; do
     [ -e "$t" ] || continue
+    case "${t##*/}" in .*) continue ;; esac
     ticket_live "$t" || continue
     who=$(cat "$t" 2>/dev/null)
     [ -n "$who" ] || who="(waiter pid ${t##*-})"   # a ticket being written
     n=$((n+1)); echo "  queued #$n: $who"
   done
   [ "$n" -eq 0 ] && echo "  queue: empty"
+  LANE="$saved_lane"; SLOT="$saved_slot"; QUEUE="$saved_queue"; LIMIT_FILE="$saved_limit"
   return 0
+}
+status() { status_lane heavy; status_lane light; }
+
+# A seconds value written to the history: a number, never empty and never negative.
+safe_secs() {
+  local v="${1:-}"
+  case "$v" in ''|*[!0-9]*) echo 0; return ;; esac
+  v=$((10#$v))
+  [ "$v" -ge 0 ] 2>/dev/null || v=0
+  echo "$v"
 }
 
 # One line per finished or given-up run, to tune the list of heavy commands and to see whether
-# a second slot would help. Short lines appended with >> do not interleave.
+# another slot (or the light lane) would help. Short lines appended with >> do not interleave.
+# The seventh column is the lane; a reader treats a row without it as heavy.
 log_history() { # waited-secs held-secs exit-code
-  local reason="${REASON:-${CMDLINE:-}}"
+  local reason="${REASON:-${CMDLINE:-}}" w h e t
+  w=$(safe_secs "${1:-}")
+  h=$(safe_secs "${2:-}")
+  e="${3:-}"
+  case "$e" in ''|*[!0-9]*) e=0 ;; esac
+  t=$(safe_secs "$(now)")
   reason=$(printf '%s' "$reason" | tr '\t\n' '  ' | cut -c1-120)
-  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(now)" "$ME" "$reason" "$1" "$2" "$3" >> "$HISTORY" 2>/dev/null || true
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$t" "$ME" "$reason" "$w" "$h" "$e" "$LANE" >> "$HISTORY" 2>/dev/null || true
 }
 # Two generations: past 2000 lines the log is renamed to history.log.1 (replacing the older one)
 # and the next append starts a new file. A rename rewrites nothing, so a line a waiter appends
@@ -165,11 +282,21 @@ history() {
   local files=() f
   for f in "$HISTORY.1" "$HISTORY"; do [ -s "$f" ] && files+=("$f"); done
   awk -F'\t' '
-    { n++; w[$3]+=$4; h[$3]+=$5; c[$3]++; if ($4>wm[$3]) wm[$3]=$4; tw+=$4; th+=$5; if ($6==75) gu++; if ($4>0) q++ }
+    { l = ($7 == "light") ? "light" : "heavy"
+      n++; w[l]+=$4; h[l]+=$5; c[l]++
+      tw+=$4; th+=$5; qa += ($4 > 0 ? 1 : 0)
+      if ($4 > 0) q[l]++
+      if ($6==75) g[l]++
+      k = l SUBSEP $3; rc[k]++; rw[k]+=$4; rh[k]+=$5
+      if ($4 > rwm[k]) rwm[k]=$4
+    }
     END {
-      printf "runs: %d, waited at all: %d, gave up: %d, total wait %d min, total held %d min\n", n, q, gu, tw/60, th/60
-      printf "%-40s %5s %9s %9s %10s\n", "reason", "runs", "avg wait", "max wait", "held (min)"
-      for (r in c) printf "%-40s %5d %8ds %8ds %10d\n", substr(r,1,40), c[r], w[r]/c[r], wm[r], h[r]/60
+      printf "runs: %d, waited at all: %d, gave up: %d, total wait %d min, total held %d min\n", n, qa, g["heavy"]+g["light"], tw/60, th/60
+      printf "%-6s %5s %8s %8s %11s %11s\n", "lane", "runs", "waited", "gave up", "wait (min)", "held (min)"
+      split("heavy light", lanes, " ")
+      for (i = 1; i <= 2; i++) { l = lanes[i]; printf "%-6s %5d %8d %8d %11d %11d\n", l, c[l]+0, q[l]+0, g[l]+0, (w[l]+0)/60, (h[l]+0)/60 }
+      printf "%-6s %-40s %5s %9s %9s %10s\n", "lane", "reason", "runs", "avg wait", "max wait", "held (min)"
+      for (k in rc) { split(k, p, SUBSEP); printf "%-6s %-40s %5d %8ds %8ds %10d\n", p[1], substr(p[2],1,40), rc[k], rw[k]/rc[k], rwm[k], rh[k]/60 }
     }' "${files[@]}"
 }
 
@@ -181,7 +308,7 @@ if [ "${1:-}" = "--reason" ]; then REASON="${2:-}"; shift 2; fi
 [ "${1:-}" = "--" ] && shift
 [ $# -ge 1 ] || { echo "usage: build-slot [--reason text] -- <command> [args...]" >&2; exit 64; }
 
-# A command started inside a held slot (task -> cargo) must not wait for itself.
+# A command started inside a held slot (task -> cargo) must not wait for itself, on either lane.
 if [ "${BUILD_SLOT_HELD:-}" = "1" ]; then exec "$@"; fi
 
 # A lock folder that can't be made or written must never stop the build: say so and run the
@@ -206,6 +333,7 @@ write_ticket
 HOLDING=0
 LOGGED=0
 ACQUIRED_AT=0
+ACQ_WAIT=0
 HB_PID=""
 release() {
   rm -f "$TICKET" "$QUEUE/.$QUEUED_AT-$$.tmp"
@@ -217,7 +345,10 @@ release() {
     # (130 is the exit code the signal trap gives).
     if [ "$LOGGED" -eq 0 ]; then
       LOGGED=1
-      log_history "$(( ACQUIRED_AT - QUEUED_AT ))" "$(( $(now) - ACQUIRED_AT ))" "${rc:-130}"
+      local w h
+      w=$(( ACQUIRED_AT - QUEUED_AT )); [ "$w" -ge 0 ] 2>/dev/null || w=0
+      h=$(( $(now) - ACQUIRED_AT )); [ "$h" -ge 0 ] 2>/dev/null || h=0
+      log_history "$w" "$h" "${rc:-130}"
     fi
     [ "$(field token)" = "$TOKEN" ] && rm -rf "$SLOT"
     HOLDING=0
@@ -230,6 +361,7 @@ first_in_line() {
   local t oldest=""
   for t in "$QUEUE"/*; do
     [ -e "$t" ] || continue
+    case "${t##*/}" in .*) continue ;; esac
     if [ "$t" != "$TICKET" ] && ! ticket_live "$t"; then rm -f "$t"; continue; fi
     oldest="$t"; break   # glob order is ticket order: epoch seconds, then pid
   done
@@ -280,16 +412,55 @@ try_slots() {
       [ -d "$d" ] || return 3
     fi
   done
-  SLOT="$ROOT/slot"
+  if [ "$LANE" = light ]; then SLOT="$ROOT/slot-light"; else SLOT="$ROOT/slot"; fi
   return 1
 }
 
-waited=0; said=0; unusable=0
+# This waiter's place in its lane's line: "<place> <live tickets>". Glob order is ticket order.
+queue_place() {
+  local t live=0 ahead=0
+  for t in "$QUEUE"/*; do
+    [ -e "$t" ] || continue
+    case "${t##*/}" in .*) continue ;; esac
+    ticket_live "$t" || continue
+    live=$((live + 1))
+    [ "$t" = "$TICKET" ] && ahead=$((live - 1))
+  done
+  [ "$live" -ge 1 ] || live=1
+  echo "$((ahead + 1)) $live"
+}
+
+# The one waiting line: the lane, this waiter's place, how long it has waited and when it gives up,
+# and the lane's longest-held slot. Written to stderr (and to the terminal when one exists).
+waiting_line() { # waited-seconds
+  local waited="$1" pt place total lim i d start best_start="" best_dir="" age who cmd holder=""
+  pt=$(queue_place); place="${pt%% *}"; total="${pt##* }"
+  lim=$(slot_limit)
+  for i in $(seq 1 "$lim"); do
+    d=$(slot_dir "$i")
+    [ -d "$d" ] || continue
+    SLOT="$d"
+    slot_is_stale && continue
+    start=$(dfield "$d" start)
+    case "$start" in ''|*[!0-9]*) start=0 ;; esac
+    if [ -z "$best_dir" ] || [ "$start" -lt "$best_start" ]; then best_dir="$d"; best_start="$start"; fi
+  done
+  if [ -n "$best_dir" ]; then
+    age=$(( ($(now) - best_start) / 60 )); [ "$age" -ge 0 ] 2>/dev/null || age=0
+    who=$(dfield "$best_dir" agent); [ -n "$who" ] || who="unknown"
+    cmd=$(dfield "$best_dir" cmd)
+    holder="; ${best_dir##*/} held ${age}m by ${who} (${cmd})"
+  fi
+  echo "build-slot: queued (${LANE} lane), place ${place} of ${total}, waited ${waited}s, gives up after ${MAX_WAIT}s${holder}"
+}
+
+waited=0; next_note=0; unusable=0
 while :; do
   refresh_ticket
+  waited=$(( $(now) - QUEUED_AT )); [ "$waited" -ge 0 ] 2>/dev/null || waited=0
   if first_in_line; then
     try_slots; got=$?
-    if [ "$got" -eq 0 ]; then HOLDING=1; ACQUIRED_AT=$(now); break; fi
+    if [ "$got" -eq 0 ]; then HOLDING=1; ACQUIRED_AT=$(now); ACQ_WAIT=$(( ACQUIRED_AT - QUEUED_AT )); [ "$ACQ_WAIT" -ge 0 ] 2>/dev/null || ACQ_WAIT=0; break; fi
     # A slot that can't be created three polls running means the folder is unusable (a single
     # failure is a holder releasing at that instant): run without the slot instead of waiting.
     if [ "$got" -eq 3 ]; then unusable=$((unusable + 1)); else unusable=0; fi
@@ -300,11 +471,15 @@ while :; do
     fi
   fi
   if [ "$waited" -ge "$MAX_WAIT" ]; then
-    log_history "$(( $(now) - QUEUED_AT ))" 0 75
-    echo "build-slot: gave up after ${MAX_WAIT}s waiting. $(status | head -2 | tr '\n' ' ')" >&2; exit 75
+    log_history "$waited" 0 75
+    echo "build-slot: gave up after ${MAX_WAIT}s waiting (nothing ran, run it again)" >&2
+    exit 75
   fi
-  if [ "$said" -eq 0 ] || [ $((waited % 60)) -lt "$POLL" ]; then
-    wait_note "build-slot: waiting for the build slot ($ME has waited $(( $(now) - QUEUED_AT ))s, gives up after ${MAX_WAIT}s) — $(status | head -2 | tr '\n' ' ')"; said=1
+  # At once, then every NOTE_EVERY seconds by the clock (not once per pass: a slow host must not
+  # stretch the interval, and a clock that jumps must not flood the output).
+  if [ "$waited" -ge "$next_note" ]; then
+    wait_note "$(waiting_line "$waited")"
+    next_note=$(( waited + NOTE_EVERY ))
   fi
   # A wait whose parent is gone (the tool or shell that started it was stopped) must not
   # keep a ticket in the queue: leave. BUILD_SLOT_DETACHED=1 turns this off for a wait
@@ -314,7 +489,6 @@ while :; do
   fi
   # Sleep in the background and wait for it, so a signal is handled at once, not after the sleep.
   sleep "$POLL" & wait $! 2>/dev/null
-  waited=$((waited + POLL))
 done
 
 # winpid: this process's Windows pid, which Git Bash does not report as $$. srv needs it to find
@@ -331,15 +505,17 @@ rm -f "$TICKET"
     touch "$SLOT/heartbeat" 2>/dev/null; sleep 20
   done ) >/dev/null 2>&1 </dev/null &
 HB_PID=$!
-echo "build-slot: acquired by $ME after $(( ACQUIRED_AT - QUEUED_AT ))s: $CMDLINE" >&2
+echo "build-slot: acquired by $ME after ${ACQ_WAIT}s (${LANE} lane): $CMDLINE" >&2
 
 BUILD_SLOT_HELD=1 "$@"
 rc=$?
 # Still holding the slot here, so a rotation cannot overlap another holder's.
 LOGGED=1
-log_history "$(( ACQUIRED_AT - QUEUED_AT ))" "$(( $(now) - ACQUIRED_AT ))" "$rc"
+WAITED_FOR=$(( ACQUIRED_AT - QUEUED_AT )); [ "$WAITED_FOR" -ge 0 ] 2>/dev/null || WAITED_FOR=0
+HELD_FOR=$(( $(now) - ACQUIRED_AT )); [ "$HELD_FOR" -ge 0 ] 2>/dev/null || HELD_FOR=0
+log_history "$WAITED_FOR" "$HELD_FOR" "$rc"
 rotate_history
-echo "build-slot: released (exit $rc)" >&2
+echo "build-slot: lane=${LANE} waited=${WAITED_FOR}s held=${HELD_FOR}s exit=${rc}" >&2
 exit "$rc"
 }
 main "$@"; exit $?
