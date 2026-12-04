@@ -23,6 +23,8 @@ use crate::server::local_proof;
 /// How long `open` waits for a browser to enter the code, and for the person to answer.
 const STEP_LIMIT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(500);
+/// How long srv has to answer one request, unless the ask says it needs longer.
+pub(crate) const ANSWER_LIMIT: Duration = Duration::from_secs(10);
 
 /// Runs `open` or `logout` and exits when that is what srv was started as; returns for any other start.
 pub(crate) async fn exit_if_requested() {
@@ -291,6 +293,8 @@ pub(crate) struct HttpServer {
     key: String,
     origin: String,
     channel: std::sync::Mutex<local_proof::Client>,
+    /// How long one request may wait for srv's answer.
+    patience: Duration,
 }
 
 impl HttpServer {
@@ -299,11 +303,17 @@ impl HttpServer {
     /// any other; a listener that is not this key's server sees one random nonce.
     pub(crate) async fn connect(target: &Target) -> Result<HttpServer, String> {
         // No proxy for a loopback address; the Host header is the address, as srv requires.
-        let client = crate::http_client::builder().no_proxy().timeout(Duration::from_secs(10)).build().map_err(|e| format!("could not build an http client: {e}"))?;
+        let client = crate::http_client::builder().no_proxy().timeout(ANSWER_LIMIT).build().map_err(|e| format!("could not build an http client: {e}"))?;
         let bound = format!("127.0.0.1:{}", target.port);
         let base = format!("http://{bound}");
         let channel = Self::hello(&client, &base, &bound, &target.key, &target.origin).await?;
-        Ok(HttpServer { client, base, bound, key: target.key.clone(), origin: target.origin.clone(), channel: std::sync::Mutex::new(channel) })
+        Ok(HttpServer { client, base, bound, key: target.key.clone(), origin: target.origin.clone(), channel: std::sync::Mutex::new(channel), patience: ANSWER_LIMIT })
+    }
+
+    /// The same server, with `patience` to answer each request.
+    pub(crate) fn waiting_up_to(mut self, patience: Duration) -> HttpServer {
+        self.patience = patience;
+        self
     }
 
     /// One hello: a channel srv has proved itself on, at the address `open` is talking to.
@@ -343,6 +353,7 @@ impl HttpServer {
             .header(local_proof::CHANNEL_HEADER, &signed.channel)
             .header(local_proof::SEQ_HEADER, signed.seq.to_string())
             .header(local_proof::PROOF_HEADER, &signed.proof)
+            .timeout(self.patience)
             .body(bytes.to_vec())
             .send()
             .await

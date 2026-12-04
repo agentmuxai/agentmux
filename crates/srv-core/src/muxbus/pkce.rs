@@ -118,9 +118,27 @@ pub fn login_progress() -> LoginProgress {
     PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// How many sign-ins a page has started: each takes the next number, and only the newest may say how it ended.
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Record the progress of the sign-in a page started.
 pub fn set_login_progress(progress: LoginProgress) {
     *PROGRESS.lock().unwrap_or_else(|e| e.into_inner()) = progress;
+}
+
+/// A page starts a sign-in: it is waiting, and its number is the one that may say how it ended.
+pub fn begin_login_progress() -> u64 {
+    let mut shown = PROGRESS.lock().unwrap_or_else(|e| e.into_inner());
+    *shown = LoginProgress::Waiting;
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+}
+
+/// The sign-in numbered `generation` ended: say how, unless a newer one has begun since (its progress is not this one's to set).
+pub fn end_login_progress(generation: u64, progress: LoginProgress) {
+    let mut shown = PROGRESS.lock().unwrap_or_else(|e| e.into_inner());
+    if GENERATION.load(std::sync::atomic::Ordering::SeqCst) == generation {
+        *shown = progress;
+    }
 }
 
 /// `identity_provider` (a Cognito provider name, already checked by the
@@ -750,6 +768,20 @@ Connection: close
         assert!(result.is_err_and(|e| e.contains("could not reach the login relay")));
         assert!(address.await.is_err(), "no address was sent");
         std::env::remove_var("AGENTMUX_MUXBUS_REST_URL");
+    }
+
+    // An older attempt that ends after a newer one began must not overwrite the newer one's progress (it would tell the newer
+    // attempt's page that it is done while it still waits for the person).
+    #[test]
+    fn an_older_sign_in_ending_does_not_overwrite_a_newer_ones_progress() {
+        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let a = begin_login_progress();
+        let b = begin_login_progress();
+        end_login_progress(a, LoginProgress::Idle);
+        assert_eq!(login_progress(), LoginProgress::Waiting, "A ended while B waits");
+        end_login_progress(b, LoginProgress::Failed("cancelled by the person".into()));
+        assert!(matches!(login_progress(), LoginProgress::Failed(_)), "B's own end counts");
+        set_login_progress(LoginProgress::Idle);
     }
 
     #[test]

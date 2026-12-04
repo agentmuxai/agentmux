@@ -12,7 +12,7 @@
 //   node scripts/gen-app-icons.mjs           write every file
 //   node scripts/gen-app-icons.mjs --check   fail if a committed file isn't what this would write
 //
-// Written: Linux hicolor PNGs, the Windows .ico (and the light .ico the host swaps to, the same picture), the frontend's
+// Written: Linux hicolor PNGs and the scalable SVG, the Windows .ico (and the light .ico the host swaps to, the same picture), the frontend's
 // 256 px icon, the tray and notification PNGs, the MSIX logos and taskbar sets, the macOS 1024 px icon (the tile
 // on Apple's rounded template, the blocks a little smaller so the rounded corners clear them) and the macOS menu-bar
 // glyph, assets/icon/web/ (the favicon set for the landing and docs sites, the apple-touch icon), and the mark the
@@ -247,7 +247,7 @@ export const markRects = (tile) => tile.slice(1);
 /** The mark as an SVG (also inlined by hand in index.html's pre-splash; a test keeps the two equal). */
 export function markSvg(tile) {
     const rects = markRects(tile).map((r) => `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="${hex(r.fill)}"/>`);
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" shape-rendering="crispEdges">${rects.join("")}</svg>
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">${rects.join("")}</svg>
 `;
 }
 
@@ -259,6 +259,9 @@ export function outputs(root = ROOT) {
 
     // The one icon, the tile, on every surface that draws a plain square: the same picture for a dark taskbar and a light one.
     for (const s of [16, 32, 48, 64, 128, 256, 512]) png(`assets/linux/icons/hicolor/${s}x${s}/apps/agentmux.png`, drawIcon(tile, s));
+    // The vector copy for launchers that scale an icon (a menu that draws it at 96 px or more would stretch a small PNG):
+    // the same SVG as the favicon, with no crisp-edge hint, so a scaled edge stays clean.
+    out.push({ path: "assets/linux/icons/hicolor/scalable/apps/agentmux.svg", bytes: Buffer.from(faviconSvg(tile)) });
     png("frontend/app/asset/agentmux-icon.png", drawIcon(tile, 256));
     const ico = encodeIco([16, 24, 32, 48, 64, 256].map((s) => drawIcon(tile, s)));
     out.push({ path: "crates/cef/resources/win/agentmux.ico", bytes: ico });

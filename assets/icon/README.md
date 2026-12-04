@@ -9,7 +9,7 @@ One flat source, `agentmux-tile.svg`: a dark square tile (`#111016`) and four fl
 | Every gap | 32 | 1 px |
 | Columns (tall block, gap, right blocks) | 224, 32, 192 wide | 7, 1, 6 px |
 
-Every edge is a multiple of 32 units, so it lands on a whole pixel at 16, 32, 48 ... px (1 px = 32 units at 16 px). The columns cannot be equal: after the margin and the gap, the 416 units left are an odd number (13) of 32 unit steps, so the tall block is one step wider than the right column. Keep every edge on that grid when you change the source. The decision and the exact numbers are in `docs/specs/REPORT_APP_ICON_FINAL_2026_12_03.md`.
+Every edge is a multiple of 32 units, so it lands on a whole pixel at 16, 32, 48 ... px (1 px = 32 units at 16 px). The columns cannot be equal: after the margin and the gap, the 416 units left are an odd number (13) of 32 unit steps, so the tall block is one step wider than the right column. Keep every edge on that grid when you change the source. The SVGs (the source, `logo-mark.svg`, the web favicon, the inline pre-splash mark and the title-bar glyph) set no `shape-rendering`: a crisp-edges setting snaps each edge to a pixel on its own, so at a fractional scale (browser zoom on a 125 percent display) the gaps come out 2 px or 3 px and change with the zoom, while the default antialiasing keeps all of them even (measured at 90 to 150 percent zoom: gaps within 0.02 px of the true width, against 2 and 3 px). The PNGs and the `.ico` are drawn by the generator on whole pixels at their own sizes. The decision and the exact numbers are in `docs/specs/REPORT_APP_ICON_FINAL_2026_12_03.md`.
 
 ## Regenerating
 
@@ -22,7 +22,7 @@ No image tools needed: the script reads the rectangles from the SVG and draws th
 
 ## What it writes
 
-- Linux: `assets/linux/icons/hicolor/<size>/apps/agentmux.png` (16 to 512).
+- Linux: `assets/linux/icons/hicolor/<size>/apps/agentmux.png` (16 to 512), and `assets/linux/icons/hicolor/scalable/apps/agentmux.svg` for launchers that draw the icon large (`scripts/install-linux-desktop.sh` installs both).
 - Windows: `crates/cef/resources/win/agentmux.ico` (16, 24, 32, 48, 64, 256), used by the exe, the launcher, srv and mcp. `agentmux-light.ico` is the same picture: the host embeds it as resource 2 and swaps the window icon to it while Windows is in light mode (`crates/cef/src/client/window_icon.rs`), a swap that stays so the host needs no change.
 - The frontend's `frontend/app/asset/agentmux-icon.png` (256), and the tray and notification PNGs `assets/favicon-{71,150,300}x*.png`.
 - MSIX (`packaging/msix/assets/`): the Store and tile logos (`StoreLogo`, `Square44x44Logo`, `Square71/150/310`, `Wide310x150`) and the taskbar sets (`Square44x44Logo.targetsize-N_altform-unplated` and `..._altform-lightunplated`): all the same tile.
