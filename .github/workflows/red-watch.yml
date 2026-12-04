@@ -4,7 +4,8 @@
 # Every hour this reads the newest scheduled runs on main of every scheduled workflow (scripts/red-watch.mjs) and keeps ONE issue up
 # to date with the workflows whose last two runs both failed: the workflow, its owner (the `# owner:` line of its header), how many
 # runs in a row, since when, a link to the latest run. When every scheduled workflow's latest run has passed it closes the issue by
-# itself. It only reads runs, holds no secret and runs only scripts from main. Not a gate: nothing fails here.
+# itself. A workflow whose runs cannot be read is not counted green: with none red among the rest the step fails and the issue is
+# left as it is. It only reads runs, holds no secret and runs only scripts from main. Not a gate.
 # docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 6.
 name: Red watch
 

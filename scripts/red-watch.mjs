@@ -75,9 +75,13 @@ async function json(get, url) {
     return JSON.parse(Buffer.from(res.bytes).toString("utf8"));
 }
 
-/** The watched workflows that are red: reads each one's newest scheduled runs on main. A workflow that cannot be read is named on stderr and not reported. */
+/**
+ * The watched workflows that are red, and the ones that could not be read: `{ reds, unread }`. A workflow that cannot be read (a rate
+ * limit, a server error) is not evidence that it is green, so the caller must not close the issue on an answer that has one.
+ */
 export async function findReds({ workflows, repo, get, need = 2 }) {
     const reds = [];
+    const unread = [];
     for (const w of workflows) {
         try {
             const { workflow_runs: runs } = await json(get, `https://api.github.com/repos/${repo}/actions/workflows/${encodeURIComponent(w.file)}/runs?event=schedule&branch=main&status=completed&per_page=10`);
@@ -85,16 +89,23 @@ export async function findReds({ workflows, repo, get, need = 2 }) {
             if (s.red.length >= need) reds.push({ ...w, ...s });
         } catch (e) {
             console.error(`${w.file}: ${e.message}`);
+            unread.push(w.file);
         }
     }
-    return reds;
+    return { reds, unread };
+}
+
+/** The standing issue's body for the workflows (empty: none is red). Throws when nothing is red among the ones that could be read but some could not be read: that is not an all-clear. */
+export async function report({ workflows, repo, get, need = 2, runUrl = "" }) {
+    const { reds, unread } = await findReds({ workflows, repo, get, need });
+    if (reds.length === 0 && unread.length) throw new Error(`${unread.length} scheduled workflow(s) could not be read, so no all-clear: ${unread.join(", ")}`);
+    return render({ reds, need, runUrl, repo });
 }
 
 async function main(argv) {
     const arg = (n, d) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] : d);
-    const need = Number(arg("--runs", 2));
-    const reds = await findReds({ workflows: scheduledWorkflows(arg("--dir", ".github/workflows")), repo: arg("--repo", "agentmuxai/agentmux"), get: realGet(), need });
-    const body = render({ reds, need, runUrl: arg("--run-url", ""), repo: arg("--repo", "agentmuxai/agentmux") });
+    const repo = arg("--repo", "agentmuxai/agentmux");
+    const body = await report({ workflows: scheduledWorkflows(arg("--dir", ".github/workflows")), repo, get: realGet(), need: Number(arg("--runs", 2)), runUrl: arg("--run-url", "") });
     if (body) process.stdout.write(body);
 }
 

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { findReds, isRed, render, scheduledWorkflows, streak } from "./red-watch.mjs";
+import { findReds, isRed, report, render, scheduledWorkflows, streak } from "./red-watch.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let id = 100;
@@ -79,10 +79,34 @@ describe("finding the red workflows", () => {
     };
     const w = (file) => ({ file, owner: "platform", leader: "AgentY" });
 
-    it("returns only the workflows that are red, and reads one that cannot be read as not red", async () => {
+    it("returns the workflows that are red, and names the ones that could not be read instead of counting them green", async () => {
         const table = { "a.yml": runs("failure", "failure"), "b.yml": runs("failure", "success"), "c.yml": runs("success", "success") };
-        const reds = await findReds({ workflows: [w("a.yml"), w("b.yml"), w("c.yml"), w("gone.yml")], repo: "agentmuxai/agentmux", get: get(table) });
+        const { reds, unread } = await findReds({ workflows: [w("a.yml"), w("b.yml"), w("c.yml"), w("gone.yml")], repo: "agentmuxai/agentmux", get: get(table) });
         expect(reds.map((r) => r.file)).toEqual(["a.yml"]);
+        expect(unread).toEqual(["gone.yml"]);
+    });
+});
+
+describe("the report", () => {
+    const get = (table) => async (url) => {
+        const file = decodeURIComponent(new URL(url).pathname.split("/workflows/")[1].split("/")[0]);
+        if (!(file in table)) return { status: 503, bytes: new Uint8Array() };
+        return { status: 200, bytes: Buffer.from(JSON.stringify({ workflow_runs: table[file] })) };
+    };
+    const w = (file) => ({ file, owner: "platform", leader: "AgentY" });
+    const ask = (workflows, table) => report({ workflows, repo: "agentmuxai/agentmux", get: get(table) });
+
+    it("is empty when every workflow could be read and none is red", async () => {
+        expect(await ask([w("a.yml"), w("b.yml")], { "a.yml": runs("success", "failure"), "b.yml": runs("failure", "success") })).toBe("");
+    });
+
+    it("is NOT an all-clear when a workflow could not be read and none of the others is red: it throws, so the standing issue is left as it is", async () => {
+        await expect(ask([w("a.yml"), w("b.yml")], { "a.yml": runs("success", "success") })).rejects.toThrow(/could not be read.*b.yml/);
+    });
+
+    it("still reports the red ones when another workflow could not be read", async () => {
+        const body = await ask([w("a.yml"), w("b.yml")], { "a.yml": runs("failure", "failure") });
+        expect(body).toContain("`a.yml`");
     });
 });
 
