@@ -433,6 +433,27 @@ fn uninstalling_or_forgetting_a_record_this_build_cannot_read_revokes_it() {
 }
 
 #[test]
+fn a_zip_with_a_root_directory_entry_installs() {
+    // Some writers (Python's ZipFile.write(dir, ".")) put an explicit `./` entry first. It carries
+    // no path, so it is skipped rather than refused: the package is otherwise valid.
+    let tmp = tempfile::tempdir().unwrap();
+    let widgets = tmp.path().join("widgets");
+    let zip_path = tmp.path().join("root-dir.zip");
+    {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        z.add_directory("./", opts).unwrap();
+        z.start_file("acme.rootdir/widget.json", opts).unwrap();
+        std::io::Write::write_all(&mut z, manifest("acme.rootdir").to_string().as_bytes()).unwrap();
+        z.start_file("acme.rootdir/index.html", opts).unwrap();
+        std::io::Write::write_all(&mut z, b"<p>r</p>").unwrap();
+        z.finish().unwrap();
+    }
+    assert_eq!(install(&widgets, &zip_path, false).unwrap(), "acme.rootdir");
+    assert!(widgets.join("acme.rootdir/index.html").exists());
+}
+
+#[test]
 fn a_zip_with_a_symlink_entry_is_refused_and_nothing_is_written_through_it() {
     // A link whose target leaves the extraction directory: this is the one place a package zip
     // writes files, so the link is refused there.

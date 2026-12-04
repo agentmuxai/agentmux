@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::Path;
 
-use crate::backend::bundle_export::sanitize_context_relative_path;
+use crate::backend::bundle_export::{is_root_zip_entry, sanitize_context_relative_path};
 use crate::backend::computer_use_skill::{content_hash, MANIFEST, SIG_FILE, VERIFIED_FILE};
 use crate::backend::skill_import::parse_skill_md;
 use crate::backend::storage::skill_app::SkillApp;
@@ -140,8 +140,12 @@ pub fn extract(zip_path: &Path, dest: &Path) -> Result<(), String> {
         }
         // Our own guard, not the zip library's normalization: a `..` component, an absolute name or a
         // drive letter is refused outright, so a crate change cannot loosen what a `.skill` may hold.
-        let rel = sanitize_context_relative_path(&raw_name)
-            .ok_or_else(|| format!("{raw_name} is not a path inside the folder"))?;
+        // An entry that is only the archive's root (`./`) carries no path and is skipped.
+        let rel = match sanitize_context_relative_path(&raw_name) {
+            Some(rel) => rel,
+            None if is_root_zip_entry(&raw_name) => continue,
+            None => return Err(format!("{raw_name} is not a path inside the folder")),
+        };
         let parts: Vec<String> = rel.split('/').map(str::to_string).collect();
         let Some(first) = parts.first().cloned() else { continue };
         match &top {
