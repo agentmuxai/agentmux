@@ -29,6 +29,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+pub mod ancestry;
 pub mod registry;
 
 #[cfg(windows)]
