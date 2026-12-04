@@ -65,7 +65,7 @@ pub fn host_restarted(code: i32, safe_mode: bool) -> Incident {
     let mut i = if safe_mode {
         let mut i = Incident::new("host_restarted_safe_mode", "AgentMux restarted without graphics acceleration", "launcher");
         i.cause = Some(format!(
-            "Its window process stopped the same way twice in a row, so AgentMux turned graphics acceleration off to get it running.{}",
+            "Its window process stopped, either the same way twice in a row or with its log naming the graphics driver, so AgentMux turned graphics acceleration off to get it running.{}",
             exit_cause(code).map(|c| format!(" {c}")).unwrap_or_default()
         ));
         i
@@ -76,7 +76,7 @@ pub fn host_restarted(code: i32, safe_mode: bool) -> Incident {
     };
     i.did = vec![REOPENED.to_string(), AGENTS_KEPT.to_string()];
     if safe_mode {
-        i.did.push("Graphics acceleration comes back the next time you start AgentMux.".to_string());
+        i.did.push("It tries graphics acceleration again at the latest after a graphics driver or AgentMux update.".to_string());
     }
     i
 }
@@ -184,8 +184,8 @@ mod tests {
         assert_eq!(plain.did, vec![REOPENED.to_string(), AGENTS_KEPT.to_string()]);
         let safe = host_restarted(1, true);
         assert_eq!(safe.kind, "host_restarted_safe_mode");
-        assert!(safe.cause.as_deref().unwrap().starts_with("Its window process stopped the same way twice"));
-        assert!(safe.did.last().unwrap().contains("next time you start AgentMux"));
+        assert!(safe.cause.as_deref().unwrap().starts_with("Its window process stopped, either the same way twice"));
+        assert!(safe.did.last().unwrap().contains("after a graphics driver or AgentMux update"));
     }
 
     #[test]

@@ -219,6 +219,7 @@ pub(crate) fn spawn_host_unix(
     host_env: &[(&'static str, std::ffi::OsString)],
     disable_gpu: bool,
 ) -> Option<tokio::process::Child> {
+    crate::gpu_safe_mode::note_host_spawn(); // what Chromium logs from here on is this window process's
     let mut host_cmd = tokio::process::Command::new(real_exe);
     host_cmd
         .args(args)
