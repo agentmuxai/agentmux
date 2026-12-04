@@ -9,7 +9,7 @@ One flat source, `agentmux-tile.svg`: a dark square tile (`#111016`) and four fl
 | Every gap | 32 | 1 px |
 | Columns (tall block, gap, right blocks) | 224, 32, 192 wide | 7, 1, 6 px |
 
-Every edge is a multiple of 32 units, so it lands on a whole pixel at 16, 32, 48 ... px (1 px = 32 units at 16 px). The columns cannot be equal: after the margin and the gap, the 416 units left are an odd number (13) of 32 unit steps, so the tall block is one step wider than the right column. Keep every edge on that grid when you change the source. The decision and the exact numbers are in `docs/specs/REPORT_APP_ICON_FINAL_2026_12_03.md`.
+Every edge is a multiple of 32 units, so it lands on a whole pixel at 16, 32, 48 ... px (1 px = 32 units at 16 px). The columns cannot be equal: after the margin and the gap, the 416 units left are an odd number (13) of 32 unit steps, so the tall block is one step wider than the right column. Keep every edge on that grid when you change the source. The SVGs (the source, `logo-mark.svg`, the web favicon, the inline pre-splash mark and the title-bar glyph) set no `shape-rendering`: a crisp-edges setting snaps each edge to a pixel on its own, so at a fractional scale (browser zoom on a 125 percent display) the gaps come out 2 px or 3 px and change with the zoom, while the default antialiasing keeps all of them even (measured at 90 to 150 percent zoom: gaps within 0.02 px of the true width, against 2 and 3 px). The PNGs and the `.ico` are drawn by the generator on whole pixels at their own sizes. The decision and the exact numbers are in `docs/specs/REPORT_APP_ICON_FINAL_2026_12_03.md`.
 
 ## Regenerating
 
