@@ -1,0 +1,46 @@
+// Copyright 2026, AgentMux Corp
+// SPDX-License-Identifier: Apache-2.0
+
+// The release's last job reads every channel after the release is out (docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 1).
+// It must come after what puts the release on each channel, must read only, and must say which channel is behind.
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const source = readFileSync(join(ROOT, ".github/workflows/release-core.yml"), "utf8").replace(/\r\n/g, "\n");
+const start = source.search(/^ {2}channels:\n/m);
+const job = start < 0 ? "" : source.slice(start);
+
+describe("release-core.yml: the channels job", () => {
+    it("is the last job, after the release is published and the Linux repositories are", () => {
+        expect(start).toBeGreaterThan(0);
+        expect(job).toMatch(/needs: \[gate, publish, publish-linux-repo\]/);
+        expect(job).toMatch(/if: \$\{\{ !cancelled\(\) && needs\.publish\.result == 'success' \}\}/);
+        // nothing after it
+        expect(job.slice(10)).not.toMatch(/^ {2}[a-z][a-z-]*:\n {4}(name|needs|if|uses|runs-on):/m);
+    });
+
+    it("only reads: no environment, no secret, no identity token, a read-only token", () => {
+        expect(job).not.toMatch(/^ {4}environment:/m);
+        expect(job).not.toMatch(/secrets\./);
+        expect(job).not.toMatch(/id-token:/);
+        expect(job).toMatch(/permissions:\n {6}contents: read/);
+        expect(job).not.toMatch(/(contents|packages|actions|issues|pull-requests): write/);
+    });
+
+    it("waits up to 30 minutes inside a job limit that is longer, and names Homebrew as the one advisory channel", () => {
+        expect(job).toMatch(/--wait-minutes 30\b/);
+        expect(job).toMatch(/--advisory homebrew\b/);
+        expect(job.match(/--advisory /g)).toHaveLength(1);
+        const limit = Number(/timeout-minutes: (\d+)/.exec(job)?.[1]);
+        expect(limit).toBeGreaterThan(30);
+    });
+
+    it("takes the script from the commit the run was created for and writes the lines to the run summary", () => {
+        expect(job).toMatch(/ref: \$\{\{ github\.sha \}\}/);
+        expect(job).toContain("GITHUB_STEP_SUMMARY");
+        expect(job).toContain("exit \"$status\"");
+    });
+});

@@ -1247,3 +1247,48 @@ jobs:
             echo "$line"
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$warn" = 1 ]; then echo "::warning title=Microsoft Store::$line"; else echo "$line"; fi
+
+  # The last job: every channel a release must reach is read at its public address, and the run is red when one that is on is
+  # still behind after 30 minutes (scripts/release-channels.mjs; docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 1).
+  # It only reads: no secret, no environment, a read-only token for the GitHub API's rate limit. The release is already out when
+  # it runs, so a red result means "a channel is behind, say which", never "the release failed".
+  # Homebrew is advisory: the tap follows its own schedule until the release asks it to run (spec item 2 of the cut order), so it
+  # is printed but does not stop the run. Remove the flag when that dispatch ships. WinGet and the Store have their own lines above.
+  channels:
+    name: Every channel serves this release
+    needs: [gate, publish, publish-linux-repo]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            scripts/release-channels.mjs
+            scripts/release-manifest.mjs
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Read each channel, waiting up to 30 minutes for one that is behind
+        run: |
+          set -euo pipefail
+          status=0
+          node scripts/release-channels.mjs --tag "v${VERSION}" --repo "$GITHUB_REPOSITORY" --wait-minutes 30 --advisory homebrew | tee channels.txt || status=$?
+          {
+            echo "### Channels for v${VERSION}"
+            echo
+            echo '```'
+            cat channels.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
