@@ -63,20 +63,45 @@ export const PROBE = `(() => {
     try { obs.observe({ type: "event", durationThreshold: 16 }); } catch {}
     try { obs.observe({ type: "longtask" }); } catch {}
     let downAt = null;
-    const onDown = (e) => { if (downAt === null) downAt = e.timeStamp; };
+    // What the page already shows when the press lands: a ghost still fading from an earlier close, or a tile already
+    // dimmed, is not this click's animation (a first run read those and called the animation "started" before the click).
+    let ghostsAtDown = 0;
+    let opacityAtDown = 1;
+    const tileOf = () => { const el = document.querySelector(sel); return el ? el.closest(".tile-node") || el : null; };
+    const onDown = (e) => {
+      if (downAt !== null) return;
+      downAt = e.timeStamp;
+      ghostsAtDown = document.querySelectorAll(".tile-ghost").length;
+      const tile = tileOf();
+      opacityAtDown = tile ? parseFloat(getComputedStyle(tile).opacity) : 1;
+    };
     window.addEventListener("pointerdown", onDown, true);
     let changedAt = null;
+    // The first frame in which the pane is visibly leaving: its own fade has begun (computed opacity below what it was
+    // at the press), or a new frame ghost is up, or it is gone. For a close this is where the animation starts;
+    // changedAt is the layout's.
+    let animAt = null;
+    const animStarted = () => {
+      const tile = tileOf();
+      if (!tile) return true;
+      return parseFloat(getComputedStyle(tile).opacity) < opacityAtDown - 0.01 || document.querySelectorAll(".tile-ghost").length > ghostsAtDown;
+    };
     let live = true;
     const tick = (t) => {
       if (!live) return;
       frames.push(t);
+      // The time the page really looks: t is the frame start, which a long click handler leaves in the past, so a
+      // frame that runs after an 80 ms handler would be dated before the handler began (a first run read an animation
+      // "starting" ahead of its own click that way).
+      const now = performance.now();
       const h = heightOf();
-      if (changedAt === null && downAt !== null && (h === null || (before !== null && Math.abs(h - before) > 40))) changedAt = t;
+      if (changedAt === null && downAt !== null && (h === null || (before !== null && Math.abs(h - before) > 40))) changedAt = now;
+      if (animAt === null && downAt !== null && animStarted()) animAt = now;
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
     lab.stop = () => { live = false; obs.disconnect(); window.removeEventListener("pointerdown", onDown, true); };
-    lab.read = () => { lab.stop(); return { events, longTasks, frames, downAt, changedAt, before, after: heightOf() }; };
+    lab.read = () => { lab.stop(); return { events, longTasks, frames, downAt, changedAt, animAt, before, after: heightOf() }; };
     return before !== null;
   };
   return true;
@@ -96,6 +121,10 @@ export function summarizeClick(raw) {
     presentation: click ? Math.round(click.start + click.dur - click.procEnd) : null,
     clickMs: click ? Math.round(click.dur) : null,
     changedAfter: raw.changedAt != null && t0 != null ? Math.round(raw.changedAt - t0) : null,
+    // From the press to the first frame in which the pane is visibly leaving (a close's fade, or its ghost).
+    animAfter: raw.animAt != null && t0 != null ? Math.round(raw.animAt - t0) : null,
+    // From the press to its release (the click event): how much of the wait is the person's own finger.
+    pressMs: click && raw.downAt != null ? Math.round(click.start - raw.downAt) : null,
     longTaskCount: tasks.length,
     longTaskMs: Math.round(tasks.reduce((a, t) => a + t.ms, 0)),
     worstFrameMs: gaps.length ? Math.round(Math.max(...gaps)) : null,
@@ -196,6 +225,8 @@ export function tableOf(results) {
         presentation: per("presentation"),
         clickMs: per("clickMs"),
         changedAfter: per("changedAfter"),
+        animAfter: per("animAfter"),
+        pressMs: per("pressMs"),
         longTaskMs: per("longTaskMs"),
         worstFrameMs: per("worstFrameMs"),
       });

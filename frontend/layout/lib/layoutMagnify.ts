@@ -17,9 +17,9 @@ import { setTransform } from "./utils";
 import type { LayoutModel } from "./layoutModel";
 import { clearLeafRevealGate } from "@/app/store/tab-reveal";
 import { sendViewIntent } from "./layoutIntents";
-import { askBeforeClose, beginClosing, endClosing } from "./layoutClosing";
+import { askBeforeClose, beginClosing, beginLeaving, endClosing, endLeaving } from "./layoutClosing";
 import { afterFrame, closeTraceRing, type CloseTrace } from "./closeTrace";
-import { controlPaintPassed, deferToAfterPaint } from "./controls/controlPath";
+import { controlFramePainted, controlPaintPassed, deferToAfterPaint } from "./controls/controlPath";
 
 /**
  * Toggle magnification of a given node.
@@ -131,8 +131,12 @@ export async function closeNode(model: LayoutModel, nodeId: string, opts?: { con
     const tabs = leaf?.data ? effectiveStack(leaf.data).length : 1;
     beginClosing(model, nodeId, tabs);
     const trace = closeTraceRing.start(`pane ${nodeId.slice(0, 4)} ${tabs} tab${tabs === 1 ? "" : "s"}`);
+    // A control's close: the pane's own exit (a fade, on opacity alone) starts in the click's frame, before the guards
+    // are asked (an agent pane's guard is a call to srv); the layout change that takes it out of the tree, and everything
+    // after it, waits for that frame to be drawn (anything other than the animation can happen after it starts).
+    const exit = opts?.paintFirst && nodeId !== model.magnifiedNodeId ? startExit(model, nodeId, trace) : undefined;
     try {
-        await closeNodeOnce(model, nodeId, opts, trace);
+        await closeNodeOnce(model, nodeId, opts, trace, exit);
     } catch (err) {
         trace.end("failed");
         throw err;
@@ -141,29 +145,47 @@ export async function closeNode(model: LayoutModel, nodeId: string, opts?: { con
         closing.delete(nodeId);
         // Gone, or kept: either way the pane is not closing any more.
         endClosing(model, nodeId);
+        endLeaving(model, nodeId);
     }
+}
+
+/** The pane begins to leave now; the promise resolves once the frame that shows it has been drawn. */
+function startExit(model: LayoutModel, nodeId: string, trace: CloseTrace): { drawn: Promise<void> } {
+    beginLeaving(model, nodeId);
+    trace.mark("exit");
+    return { drawn: controlFramePainted() };
 }
 
 /** The nodes of each layout whose close is under way (`closeNode`). */
 const closingNodes = new WeakMap<LayoutModel, Set<string>>();
 
-async function closeNodeOnce(model: LayoutModel, nodeId: string, opts: { confirmed?: boolean; paintFirst?: boolean } | undefined, trace: CloseTrace) {
+/** A floating (ephemeral) pane is not in the tree: it closes by itself. */
+async function closeEphemeralNode(model: LayoutModel, nodeId: string): Promise<void> {
+    // TODO: clean up the ephemeral node handling
+    const ephemeralNode = model.getter(model.ephemeralNode);
+    if (ephemeralNode?.id !== nodeId) {
+        console.error("unable to close node, cannot find it in tree", nodeId);
+        return;
+    }
+    model.setter(model.ephemeralNode, undefined);
+    model.treeState.focusedNodeId = undefined;
+    model.updateTree(false);
+    model.setter(model.localTreeStateAtom, { ...model.treeState });
+    sendViewIntent(model);
+    clearLeafRevealGate(nodeId);
+    await model.onNodeDelete?.(ephemeralNode.data);
+}
+
+async function closeNodeOnce(
+    model: LayoutModel,
+    nodeId: string,
+    opts: { confirmed?: boolean; paintFirst?: boolean } | undefined,
+    trace: CloseTrace,
+    exit?: { drawn: Promise<void> }
+) {
     const nodeToDelete = findNode(model.treeState.rootNode, nodeId);
     if (!nodeToDelete) {
-        // TODO: clean up the ephemeral node handling
-        // The ephemeral node is not in the tree, so we need to handle it separately.
-        const ephemeralNode = model.getter(model.ephemeralNode);
-        if (ephemeralNode?.id === nodeId) {
-            model.setter(model.ephemeralNode, undefined);
-            model.treeState.focusedNodeId = undefined;
-            model.updateTree(false);
-            model.setter(model.localTreeStateAtom, { ...model.treeState });
-            sendViewIntent(model);
-            clearLeafRevealGate(nodeId);
-            await model.onNodeDelete?.(ephemeralNode.data);
-            return;
-        }
-        console.error("unable to close node, cannot find it in tree", nodeId);
+        await closeEphemeralNode(model, nodeId);
         return;
     }
 
@@ -173,8 +195,15 @@ async function closeNodeOnce(model: LayoutModel, nodeId: string, opts: { confirm
     if (model.beforeNodeDelete && !opts?.confirmed) {
         const membersAsked = effectiveStack(nodeToDelete.data).join("\n");
         const proceed = await askBeforeClose(model, nodeToDelete.data, trace, {
-            pause: () => endClosing(model, nodeId),
-            resume: () => beginClosing(model, nodeId, effectiveStack(nodeToDelete.data).length),
+            // While a person is asked the pane stays: its exit, begun in the click, is taken back.
+            pause: () => {
+                endClosing(model, nodeId);
+                if (exit) endLeaving(model, nodeId);
+            },
+            resume: () => {
+                beginClosing(model, nodeId, effectiveStack(nodeToDelete.data).length);
+                if (exit) Object.assign(exit, startExit(model, nodeId, trace));
+            },
         });
         if (!proceed) return;
         // The tree may have changed while the prompt was open (a backend
@@ -189,7 +218,18 @@ async function closeNodeOnce(model: LayoutModel, nodeId: string, opts: { confirm
         closingData = current.data;
     }
 
-    // A control's close: the pane leaves in this task, and the send and the caret move wait for the paint.
+    // The exit began in the click (`closeNode`); the tree change waits for the frame that shows it, which a guard that
+    // took a while has long drawn.
+    if (exit) {
+        // The tabs that passed the guards, as text: a pane's data is changed in place, so the object cannot say it.
+        const approvedMembers = effectiveStack(closingData).join("\n");
+        await exit.drawn;
+        // Gone meanwhile (a push from the backend, another close): nothing left to take out. A tab that joined the
+        // pane while the frame was drawn was never confirmed: the pane stays (its exit ends with the close).
+        const now = findNode(model.treeState.rootNode, nodeId);
+        if (!now?.data || effectiveStack(now.data).join("\n") !== approvedMembers) return;
+    }
+    // The send and the caret move wait for the paint.
     const hold = <T,>(fn: () => T): T => (opts?.paintFirst ? deferToAfterPaint(fn) : fn());
     if (nodeId === model.magnifiedNodeId) {
         // Not focused: focusing the pane about to be deleted only to lose the

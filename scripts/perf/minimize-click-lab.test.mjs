@@ -13,6 +13,12 @@ describe("summarizeClick", () => {
         expect(s).toMatchObject({ seen: true, inputDelay: 180, processing: 20, presentation: 80, clickMs: 280, changedAfter: 260 });
     });
 
+    it("reads the animation start and the press time from the press, and says null when none was seen", () => {
+        const s = summarizeClick({ events: [{ ...click, start: 1090 }], downAt: 1000, animAt: 1033 });
+        expect(s).toMatchObject({ animAfter: 33, pressMs: 90 });
+        expect(summarizeClick({ events: [click], downAt: 1000 })).toMatchObject({ animAfter: null, pressMs: 0 });
+    });
+
     it("takes the slowest click entry when the page reported several", () => {
         const fast = { name: "click", start: 5000, procStart: 5001, procEnd: 5002, dur: 16 };
         expect(summarizeClick({ events: [fast, click], downAt: 1000 }).inputDelay).toBe(180);
