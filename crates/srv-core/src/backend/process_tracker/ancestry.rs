@@ -28,8 +28,15 @@ impl Ancestry {
     /// Notes the members listed now, and lets go of old notes about pids that are gone.
     pub fn note(&mut self, members: &[TrackedProcess], now_ms: u64) {
         for m in members {
-            if let Some(parent) = m.parent_pid {
-                self.seen.insert(m.pid, (parent, now_ms));
+            match m.parent_pid {
+                Some(parent) => {
+                    self.seen.insert(m.pid, (parent, now_ms));
+                }
+                // The tracker says a listed process has no known parent when the pid was reused: what was noted about the
+                // pid before belongs to another process.
+                None => {
+                    self.seen.remove(&m.pid);
+                }
             }
         }
         self.seen.retain(|_, (_, at)| now_ms.saturating_sub(*at) <= KEEP_MS);
@@ -46,8 +53,12 @@ impl Ancestry {
     /// and by the members' own parent pids. A member's own parent pid wins over an older note for the same pid, since a
     /// pid can be reused.
     pub fn descendants(&self, root_pid: u32, members: &[TrackedProcess]) -> Vec<u32> {
+        // A listed process is told by its own parent pid alone, known or not: a note is for a pid that is no longer listed.
         let parent_of = |pid: u32| -> Option<u32> {
-            members.iter().find(|m| m.pid == pid).and_then(|m| m.parent_pid).or_else(|| self.seen.get(&pid).map(|(parent, _)| *parent))
+            match members.iter().find(|m| m.pid == pid) {
+                Some(listed) => listed.parent_pid,
+                None => self.seen.get(&pid).map(|(parent, _)| *parent),
+            }
         };
         members
             .iter()
@@ -112,6 +123,19 @@ mod tests {
         let now = [member(12, 11), member(11, 99), member(40, 41)];
         assert_eq!(tree.descendants(10, &now), [] as [u32; 0]);
         assert_eq!(sorted(tree.descendants(99, &now)), [11, 12], "12's parent 11 is now a member of 99's");
+    }
+
+    #[test]
+    fn a_listed_process_of_unknown_parent_does_not_take_the_parent_an_old_note_gave_its_pid() {
+        let mut tree = Ancestry::default();
+        tree.note(&[member(11, 10), member(12, 11)], 1_000);
+        // Pid 11 is a new process now, and the tracker could not say whose child (it was reused). Worker 12 is still listed.
+        let reused = TrackedProcess { parent_pid: None, ..member(11, 0) };
+        let now = [reused.clone(), member(12, 11)];
+        assert!(tree.descendants(10, &now).is_empty(), "the reused pid is not the harness's, and nor is what hangs from it");
+        tree.note(&now, 2_000);
+        assert!(!tree.seen.contains_key(&11), "the old note about the pid is dropped");
+        assert!(tree.descendants(10, &[reused]).is_empty());
     }
 
     #[test]
