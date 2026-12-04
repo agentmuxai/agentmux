@@ -49,6 +49,8 @@ export interface DetailsInput {
     update: AppUpdateStatus | null;
     /** `update:auto` (check in the background) and `update:autodownload`, both on unless set false. */
     autoUpdate: { check: boolean; download: boolean };
+    /** What the Microsoft Store itself said, for a Store install (`storeUpdateLine`); undefined for any other install. */
+    storeLine?: string | null;
     /** The host's data folder, when the host that runs this page reports it; else null. */
     dataDir: string | null;
     isDev: boolean;
@@ -71,7 +73,8 @@ export function detailRows(input: DetailsInput): DetailRow[] {
     add("Runtime", [about.platform, about.arch].filter(Boolean).join(" · "));
     add("CEF", about.cefVersion);
     add("Built", about.buildTime ? formatUtcTimestamp(about.buildTime) : null);
-    add("Updates", updateLine(update));
+    // A Store install is updated by the Store: its answer, not GitHub's, is what the last check found.
+    add("Updates", input.storeLine !== undefined ? input.storeLine : updateLine(update));
     add("Update checks", autoUpdate.check ? "Automatic" : "Only when asked");
     add("Update download", autoUpdate.download ? "Automatic" : "Only when asked");
     add("Data folder", dataDir);

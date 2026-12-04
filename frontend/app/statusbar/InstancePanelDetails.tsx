@@ -7,11 +7,12 @@
  * a bug report.
  */
 
-import { appUpdate, loadAppUpdate } from "@/app/store/app-update";
+import { appUpdate, loadAppUpdate, storeAnswer, storePublishedNotListed, storeStandingLine, viaStore } from "@/app/store/app-update";
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { getApi, getHostName, isDev, settingsAtom } from "@/store/global";
 import { writeText as clipboardWriteText } from "@/util/clipboard";
+import { formatUtcTimestamp } from "@/util/format-time";
 import { createSignal, For, onCleanup, onMount, type Accessor, type JSX } from "solid-js";
 import { detailRows, detailsText, type DetailsInput } from "./instance-panel-details";
 import type { AboutDetails } from "./instance-panel-state";
@@ -32,6 +33,15 @@ async function ownDataDir(): Promise<string | null> {
     }
 }
 
+/** For a Microsoft Store install, what the Store said about updates (the Store, not GitHub, offers them); else undefined. */
+function storeUpdateLine(): string | null | undefined {
+    const s = appUpdate();
+    if (!viaStore(s)) return undefined;
+    const offer = storeAnswer(s);
+    if (offer?.state === "available") return `${offer.version ? `v${offer.version}` : "An update"} is available from the Microsoft Store`;
+    return storeStandingLine(offer, offer && offer.checkedMs > 0 ? formatUtcTimestamp(offer.checkedMs) : null, storePublishedNotListed(s));
+}
+
 export const AboutMore = (props: { about: Accessor<AboutDetails> }): JSX.Element => {
     const [dataDir, setDataDir] = createSignal<string | null>(null);
     const [copied, setCopied] = createSignal(false);
@@ -49,6 +59,7 @@ export const AboutMore = (props: { about: Accessor<AboutDetails> }): JSX.Element
             check: settingsAtom()?.["update:auto"] !== false,
             download: settingsAtom()?.["update:autodownload"] !== false,
         },
+        storeLine: storeUpdateLine(),
         dataDir: dataDir(),
         isDev: isDev(),
     });

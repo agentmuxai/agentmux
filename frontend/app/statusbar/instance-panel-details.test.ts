@@ -79,6 +79,12 @@ describe("detailRows", () => {
         expect(rows).toEqual(["Version", "Channel", "Runtime", "Update checks", "Update download"]);
     });
 
+    it("tells a Store install's update status in the Store's words, not GitHub's", () => {
+        const store = input({ update: update({ install: "windows-store", state: "available", latest: "0.60.60" }), storeLine: "The Microsoft Store has no newer version" });
+        expect(detailRows(store)).toContainEqual(["Updates", "The Microsoft Store has no newer version"]);
+        expect(detailsText(store)).not.toContain("0.60.60");
+    });
+
     it("says the checks and the download wait for the person when they are switched off", () => {
         const rows = detailRows(input({ autoUpdate: { check: false, download: false } }));
         expect(rows).toContainEqual(["Update checks", "Only when asked"]);

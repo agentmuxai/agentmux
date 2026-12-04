@@ -10,11 +10,16 @@ const h = vi.hoisted(() => ({
     hostInfo: (async () => ({})) as () => Promise<unknown>,
     written: [] as string[],
     loads: 0,
+    offer: null as null | { state: string; version: string; message: string; checkedMs: number },
 }));
 const [updateSignal, setUpdateSignal] = createSignal<unknown>(null);
 
 vi.mock("@/app/store/app-update", () => ({
     appUpdate: () => updateSignal(),
+    viaStore: (s: { install?: string } | null) => s?.install === "windows-store",
+    storeAnswer: () => h.offer,
+    storePublishedNotListed: () => null,
+    storeStandingLine: (offer: { state: string } | null) => (offer?.state === "none" ? "The Microsoft Store has no newer version" : "Not checked with the Microsoft Store yet"),
     loadAppUpdate: async () => {
         h.loads += 1;
     },
@@ -63,6 +68,16 @@ describe("AboutMore", () => {
         expect(rows).toContain("Data folderC:\\data");
         // The rows the About section shows itself are not repeated.
         expect(rows).not.toContain("Commit");
+    });
+
+    it("says what the Microsoft Store answered for a Store install, not the GitHub release", async () => {
+        setUpdateSignal({ state: "available", latest: "0.60.60", current: "0.60.56", checked_ms: Date.UTC(2026, 11, 4, 9, 0), install: "windows-store", can_download: false });
+        h.offer = { state: "none", version: "", message: "", checkedMs: Date.UTC(2026, 11, 4, 9, 5) };
+        render(() => <AboutMore about={about} />);
+        await waitFor(() => expect(shown().join("|")).toContain("Data folder"));
+        expect(shown().join("|")).toContain("UpdatesThe Microsoft Store has no newer version");
+        expect(shown().join("|")).not.toContain("0.60.60");
+        h.offer = null;
     });
 
     it("asks the host for the update status when it has none yet", () => {
