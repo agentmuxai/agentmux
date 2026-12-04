@@ -78,7 +78,7 @@ impl Writer {
             started_s: crate::backend::transcript::framer::start_time(sys, pid).unwrap_or(0),
             version: version.to_string(),
             channel: std::env::var("AGENTMUX_INSTANCE_CHANNEL").unwrap_or_default(),
-            headless: crate::backend::startup_mode::headless(),
+            headless: agentmux_common::server_kind::server_kind().is_hostless(),
         }
     }
 
