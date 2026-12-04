@@ -39,7 +39,7 @@ export function failureWindow(log) {
 }
 
 /** A line of our own code's failing (a compile error, a failed test, a panic): when the failure window holds one, the job failed for it and no infrastructure message beside it explains it. */
-const OWN_FAILURE = /error\[E\d+\]|test result: FAILED|panicked at|^FAIL /m;
+const OWN_FAILURE = /error\[E\d+\]|test result: FAILED|panicked at|^(\S+Z )?FAIL /m;
 
 /** The id of the rule a failed job's log matches at its end, or null: none when our own code's failure is in the window too. */
 export function matchRule(log, rules) {

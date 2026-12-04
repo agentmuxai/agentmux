@@ -19,7 +19,7 @@ const SAMPLES = {
     "registry-rate-limit": "error: toomanyrequests: You have reached your unauthenticated pull rate limit",
     "runner-lost": "The hosted runner lost communication with the server. Anything in your workflow that terminates the runner process, starves it for CPU/Memory, or blocks its network access can cause this error.",
     "compiler-out-of-memory": "rustc-LLVM ERROR: out of memory",
-    "spurious-network": "warning: spurious network error (0 tries remaining): [35] SSL connect error",
+    "spurious-network": "warning: spurious network error (1 tries remaining): [35] SSL connect error",
 };
 
 describe("release retry rules", () => {
@@ -53,8 +53,13 @@ describe("what part of a log counts", () => {
     it("leaves a job whose window holds a recovered warning and then a failure of our own code", () => {
         const log = ["warning: spurious network error (3 tries remaining): [35] SSL connect error", "Downloaded serde v1.0", "error[E0308]: mismatched types", "##[error]Process completed with exit code 101."].join("\n");
         expect(ask([{ name: "build", log }]).action).toBe("leave");
-        const tests = ["warning: spurious network error (0 tries remaining): x", "test result: FAILED. 1 passed; 1 failed", "##[error]Process completed with exit code 101."].join("\n");
+        const tests = ["warning: spurious network error (1 tries remaining): x", "test result: FAILED. 1 passed; 1 failed", "##[error]Process completed with exit code 101."].join("\n");
         expect(ask([{ name: "suite", log: tests }]).action).toBe("leave");
+    });
+
+    it("sees our own failing test in a log whose every line starts with a timestamp, as the job-logs API prints it", () => {
+        const log = ["2026-12-04T08:00:00.0000000Z warning: spurious network error (1 tries remaining): [35] SSL connect error", "2026-12-04T08:00:01.0000000Z FAIL src/x.test.ts > a thing", "2026-12-04T08:00:02.0000000Z ##[error]Process completed with exit code 1."].join("\n");
+        expect(ask([{ name: "suite", log }]).action).toBe("leave");
     });
 
     it("sees the message when it is what ended the step", () => {
