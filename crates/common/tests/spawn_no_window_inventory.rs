@@ -406,6 +406,8 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "test: unit-test or fixture code, never on a user machine"),
     ("crates/srv-core/src/backend/transcript/framer_tests.rs", "\"sleep\"", 1,
      "test: unit-test or fixture code, never on a user machine"),
+    ("crates/srv-core/src/backend/update/download.rs", "dir.join(\"bin\"", 1,
+     "no-window: calls no_window() in this file"),
     ("crates/srv-core/src/backend/update/download.rs", "tar_exe(", 2,
      "no-window: calls no_window()/creation_flags in this file"),
     ("crates/srv-core/src/backend/tool_store.rs", "\"where\"", 2,
