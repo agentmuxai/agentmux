@@ -7,7 +7,9 @@
 // that grows for a day leaves no trace of how it got big or which one it was. Every few minutes
 // the memory heartbeat calls [`log`], which writes one line per renderer process (app windows,
 // browser panes, pool windows, and the processes site isolation gives a pane's cross-site
-// iframes): its pid, role, the origin it shows and its private bytes. Logging only: nothing here
+// iframes): its pid, role, the origin it shows and its private bytes, then its whole working set and
+// its committed bytes where the OS reports them (a swing in the private figure alone may be the OS
+// trimming and refaulting pages rather than the renderer allocating). Logging only: nothing here
 // changes when or whether a renderer is recycled.
 //
 // Not on Linux: the renderer map holds the sandbox-namespace PID there, which only srv
@@ -47,6 +49,11 @@ struct Line {
     /// The origin (scheme, host and port: never a path or query) of each browser it serves.
     origin: String,
     private_bytes: Option<u64>,
+    /// The whole working set, shared pages included. The OS trims and refaults it, so a swing in
+    /// `private_bytes` with none here and in `commit_bytes` points to paging, not allocation.
+    resident_bytes: Option<u64>,
+    /// Committed private bytes: what the process has allocated, resident or not.
+    commit_bytes: Option<u64>,
 }
 
 /// `https://example.com:8443` for a page URL, with no user info, path, query or fragment. A URL
@@ -64,7 +71,8 @@ pub(crate) fn origin_of(url: &str) -> String {
 /// What the processes in `entries` are, largest first. `origins` is each browser's page origin by
 /// label; a process the OS could not measure is listed without a size.
 fn describe(entries: &[RendererEntry], procs: &[ProcInfo], origins: &HashMap<String, String>) -> Vec<Line> {
-    let private: HashMap<u32, Option<u64>> = procs.iter().map(|p| (p.pid, p.mem_private)).collect();
+    let sizes: HashMap<u32, (Option<u64>, Option<u64>, Option<u64>)> =
+        procs.iter().map(|p| (p.pid, (p.mem_private, p.mem_resident, p.mem_commit))).collect();
     let mut by_pid: BTreeMap<u32, Vec<&RendererEntry>> = BTreeMap::new();
     for e in entries {
         by_pid.entry(e.pid).or_default().push(e);
@@ -86,7 +94,8 @@ fn describe(entries: &[RendererEntry], procs: &[ProcInfo], origins: &HashMap<Str
             let mut seen: Vec<&str> = labels.iter().filter_map(|l| origins.get(l)).map(String::as_str).filter(|o| !o.is_empty()).collect();
             seen.sort_unstable();
             seen.dedup();
-            Line { pid, role, labels, origin: seen.join(","), private_bytes: private.get(&pid).copied().flatten() }
+            let (private_bytes, resident_bytes, commit_bytes) = sizes.get(&pid).copied().unwrap_or((None, None, None));
+            Line { pid, role, labels, origin: seen.join(","), private_bytes, resident_bytes, commit_bytes }
         })
         .collect();
     lines.sort_by(|a, b| b.private_bytes.cmp(&a.private_bytes).then(a.pid.cmp(&b.pid)));
@@ -100,7 +109,16 @@ fn mb(bytes: u64) -> u64 {
 fn text(l: &Line) -> String {
     let size = l.private_bytes.map_or("size unknown".to_string(), |b| format!("{} MB private", mb(b)));
     let origin = if l.origin.is_empty() { "no origin".to_string() } else { l.origin.clone() };
-    format!("[renderer-mem] pid {} {} {} ({}): {size}", l.pid, l.role, origin, l.labels.join(","))
+    // After the private size, so a reader that stops at "MB private" still works.
+    let also = match (l.resident_bytes, l.commit_bytes) {
+        (None, None) => String::new(),
+        (r, c) => {
+            let part = |name: &str, v: Option<u64>| v.map(|b| format!("{name} {} MB", mb(b)));
+            let parts: Vec<String> = [part("working set", r), part("committed", c)].into_iter().flatten().collect();
+            format!(" ({})", parts.join(", "))
+        }
+    };
+    format!("[renderer-mem] pid {} {} {} ({}): {size}{also}", l.pid, l.role, origin, l.labels.join(","))
 }
 
 fn summary(lines: &[Line]) -> String {
@@ -139,6 +157,8 @@ fn log(state: &AppState) {
             labels = %l.labels.join(","),
             origin = %l.origin,
             private_bytes = l.private_bytes,
+            resident_bytes = l.resident_bytes,
+            commit_bytes = l.commit_bytes,
             "{}",
             text(l)
         );
@@ -169,6 +189,10 @@ mod tests {
             mem_resident: None,
             mem_commit: None,
         }
+    }
+
+    fn proc_with(pid: u32, private: u64, resident: u64, commit: u64) -> ProcInfo {
+        ProcInfo { mem_resident: Some(resident), mem_commit: Some(commit), ..proc(pid, Some(private)) }
     }
 
     fn origins(pairs: &[(&str, &str)]) -> HashMap<String, String> {
@@ -212,6 +236,18 @@ mod tests {
         );
         assert_eq!(lines[0].private_bytes, Some(15_000 * MIB));
         assert!(text(&lines[0]).contains("pid 20 browser-pane https://dash.example.com (browser-pane-a-1): 15000 MB private"), "{}", text(&lines[0]));
+    }
+
+    #[test]
+    fn the_line_says_the_working_set_and_committed_bytes_after_the_private_size_when_the_os_reports_them() {
+        let entries = [entry(10, "main", None, true, false)];
+        let lines = describe(&entries, &[proc_with(10, 2_000 * MIB, 2_400 * MIB, 3_900 * MIB)], &origins(&[("main", "http://127.0.0.1:1")]));
+        assert_eq!((lines[0].resident_bytes, lines[0].commit_bytes), (Some(2_400 * MIB), Some(3_900 * MIB)));
+        assert_eq!(text(&lines[0]), "[renderer-mem] pid 10 app-window http://127.0.0.1:1 (main): 2000 MB private (working set 2400 MB, committed 3900 MB)");
+        // One of the two missing: only the other is written.
+        let only_commit = ProcInfo { mem_resident: None, ..proc_with(10, 2_000 * MIB, 0, 3_900 * MIB) };
+        let l = describe(&entries, &[only_commit], &HashMap::new());
+        assert!(text(&l[0]).ends_with("2000 MB private (committed 3900 MB)"), "{}", text(&l[0]));
     }
 
     #[test]
