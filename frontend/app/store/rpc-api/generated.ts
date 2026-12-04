@@ -433,6 +433,7 @@ import type { HistoryReclaim } from "@/types/rpc/HistoryReclaim";
 import type { HistoryReclaimReq } from "@/types/rpc/HistoryReclaimReq";
 import type { HistoryUsage } from "@/types/rpc/HistoryUsage";
 import type { HistoryUsageReq } from "@/types/rpc/HistoryUsageReq";
+import type { HostPanelFacts } from "@/types/rpc/HostPanelFacts";
 import type { HostSession } from "@/types/rpc/HostSession";
 import type { IdentityAccount } from "@/types/rpc/IdentityAccount";
 import type { IdentityAccountAvailabilityResult } from "@/types/rpc/IdentityAccountAvailabilityResult";
@@ -3404,6 +3405,10 @@ export const GeneratedApi = {
   // command "app.update-status"
   AppUpdateStatusCommand(client: RpcClient, opts?: RpcOpts): Promise<AppUpdateStatus> {
     return client.rpcCall("app.update-status", {}, opts);
+  },
+  // command "host.facts"
+  HostFactsCommand(client: RpcClient, opts?: RpcOpts): Promise<HostPanelFacts> {
+    return client.rpcCall("host.facts", {}, opts);
   },
   // command "app.update-check"
   AppUpdateCheckCommand(client: RpcClient, opts?: RpcOpts): Promise<AppUpdateStatus> {

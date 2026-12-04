@@ -166,6 +166,7 @@ pub(crate) mod github_token;
 pub(crate) mod pr_merge;
 pub(crate) mod push_scan;
 pub(crate) mod app_update;
+mod host_facts;
 pub(crate) mod desktop;
 pub(crate) mod desktop_group;
 pub(crate) mod viewer;
@@ -244,6 +245,7 @@ pub fn register_app_api_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     history_usage::register(engine, state);
     shells::register(engine, state);
     kanban::register(engine, state);
+    host_facts::register(engine, state);
     jobs::register(engine, state);
     jobs_edit::register(engine, state);
     crate::server::account_episodes::register(engine, state);

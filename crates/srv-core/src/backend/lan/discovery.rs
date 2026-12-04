@@ -26,6 +26,7 @@ use crate::backend::eventbus::EventBus;
 
 pub mod agent_names;
 pub mod events;
+pub mod facts;
 pub mod lan_instances;
 pub mod one_per_instance;
 mod probe_version;
