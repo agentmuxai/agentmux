@@ -233,19 +233,22 @@ describe("pane controls: the click paints first", () => {
         expect(isLeaving(model, nodeId)).toBe(false); // and the exit is over with the close
     });
 
-    it("a close the person declines never starts the exit", async () => {
+    it("the exit begins in the click, before the guard is answered; a close the person declines takes it back", async () => {
         const model = createLayoutModel();
         const { a: nodeId } = twoPanes(model);
         await afterTheFrame();
         model.onNodeDelete = vi.fn(async () => {});
-        model.beforeNodeDelete = vi.fn(async () => false);
+        let answer: (proceed: boolean) => void = () => {};
+        model.beforeNodeDelete = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
 
         paneControlHandlers(model, nodeId).onClose();
-        await Promise.resolve();
-        await Promise.resolve();
-        await Promise.resolve();
-        expect(isLeaving(model, nodeId)).toBe(false);
+        // Nothing awaited yet: the guard (an agent pane's is a call to srv) has not answered, and the pane already leaves.
+        expect(isLeaving(model, nodeId)).toBe(true);
+        expect(model.onNodeDelete).not.toHaveBeenCalled();
+
+        answer(false);
         await afterTheFrame();
+        expect(isLeaving(model, nodeId)).toBe(false);
         expect(findNode(model.treeState.rootNode, nodeId)).toBeDefined();
         expect(model.onNodeDelete).not.toHaveBeenCalled();
     });
