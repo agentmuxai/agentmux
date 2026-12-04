@@ -58,6 +58,14 @@ bash "$REPO_ROOT/scripts/stage-linux-runtime.sh" "$STAGEDIR/AgentMux"
 cp "$REPO_ROOT/scripts/linux-tarball-launcher.sh" "$STAGEDIR/AgentMux/agentmux.sh"
 chmod +x "$STAGEDIR/AgentMux/agentmux.sh"
 
+# --- 2b. The app-menu entry's writer and what it reads (the AppImage has the same pair at its root): agentmux.sh calls it
+#         on a start with no entry for this version, and install.sh right after unpacking. Without them the desktop's
+#         launcher cannot list AgentMux and only the `agentmux` command works. ---
+cp "$REPO_ROOT/scripts/install-linux-desktop.sh" "$STAGEDIR/AgentMux/install-linux-desktop.sh"
+chmod +x "$STAGEDIR/AgentMux/install-linux-desktop.sh"
+mkdir -p "$STAGEDIR/AgentMux/assets"
+cp -R "$REPO_ROOT/assets/linux" "$STAGEDIR/AgentMux/assets/linux"
+
 # --- 3. Archive ---
 mkdir -p "$OUTDIR"
 rm -f "$OUTPUT"

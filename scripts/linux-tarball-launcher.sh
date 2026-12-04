@@ -10,6 +10,28 @@ while [ -L "$SRC" ]; do
     case "$SRC" in /*) ;; *) SRC="$LINK_DIR/$SRC" ;; esac
 done
 DIR="$(cd -P "$(dirname "$SRC")" && pwd)"
+# The app-menu entry and icons (so the desktop's launcher lists AgentMux, and its dock shows the logo). Written when this
+# version has none yet: a fresh install, a new version, a folder that was unpacked by hand. The command people type is
+# ~/.local/bin/agentmux when it is a link to this script (it keeps working across updates); else this file. The
+# agentmux:// links are registered too, and the older versions' entries of the same file are removed. Best effort: it never
+# stops the app from starting, and a tarball without the helper (an older one) skips it.
+register_desktop_entry() {
+    [ -x "$DIR/install-linux-desktop.sh" ] || return 0
+    [ -n "${HOME:-}" ] || return 0
+    local exec_path="$DIR/agentmux.sh" link="$HOME/.local/bin/agentmux" target channel version app_id
+    if [ -L "$link" ]; then
+        target="$(readlink "$link")"
+        case "$target" in /*) ;; *) target="$(dirname "$link")/$target" ;; esac
+        [ "$target" = "$DIR/agentmux.sh" ] && exec_path="$link"
+    fi
+    version="$(cat "$DIR/usr/share/agentmux/VERSION" 2>/dev/null)" || return 0
+    channel="${AGENTMUX_CHANNEL:-$(cat "$DIR/usr/share/agentmux/CHANNEL" 2>/dev/null || echo stable)}"
+    app_id="agentmux-${channel}-${version}"
+    # Already written for this file: nothing to do (one grep, no copies).
+    grep -qxF "Exec=\"$exec_path\" %F" "$HOME/.local/share/applications/$app_id.desktop" 2> /dev/null && return 0
+    AGENTMUX_REGISTER_LINKS=1 AGENTMUX_PRUNE_OLD_ENTRIES=1 bash "$DIR/install-linux-desktop.sh" "$exec_path" "$app_id" > /dev/null 2>&1 || true
+}
+case "${1:-}" in --version|-V) ;; *) register_desktop_entry ;; esac
 export LD_LIBRARY_PATH="$DIR/usr/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 # A start-at-login entry must run this script, not the raw launcher.
 export AGENTMUX_STABLE_EXE="$DIR/agentmux.sh"
