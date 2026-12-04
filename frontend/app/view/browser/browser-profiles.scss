@@ -138,3 +138,28 @@
     border-radius: var(--radius-sm);
     font-size: var(--text-2xs);
 }
+
+// The card over the toolbar's Profile button (browser-profile-card.tsx): a few short lines, never a wide panel.
+.browser-profile-card-focus {
+    display: contents;
+}
+
+.browser-profile-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    max-width: 260px;
+    font-size: var(--text-sm);
+}
+
+.browser-profile-card-name {
+    font-weight: 600;
+}
+
+.browser-profile-card-line {
+    color: var(--secondary-text-color);
+}
+
+.browser-profile-card-driver {
+    color: var(--main-text-color);
+}
