@@ -83,4 +83,12 @@ describe("code scanning workflow", () => {
         expect(on).toMatch(/\n {2}merge_group:\n {4}types: \[checks_requested\]\n/);
         expect(on).toMatch(/\n {2}push:\n {4}branches: \[main\]\n/);
     });
+
+    it("skips the Rust analysis in the merge queue only, in every step", () => {
+        const steps = workflow.slice(workflow.indexOf("\n    steps:")).split(/\n {6}- name: /).slice(1);
+        expect(steps).toHaveLength(3);
+        for (const step of steps) {
+            expect(step).toContain("if: github.event_name != 'merge_group' || matrix.language != 'rust'");
+        }
+    });
 });
