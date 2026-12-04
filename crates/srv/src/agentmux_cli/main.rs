@@ -14,6 +14,7 @@
 //! Exit codes: 0 done, 1 the thing asked is not so (not running), 2 bad use, 3 could not do it.
 //! Nothing here prints a key, a code or a token.
 
+mod account;
 mod browsers;
 mod doctor;
 mod logs;
@@ -207,6 +208,8 @@ enum Cmd {
         #[arg(long, conflicts_with = "version")]
         rollback: bool,
     },
+    /// The AgentMux account of this server: whether one is connected, signing in through your browser, and signing out.
+    Account(account::AccountArgs),
     /// Remove AgentMux Headless that the install command put here: its login service and its program folder.
     Uninstall {
         /// Also delete this channel's own folder: its settings, key and log, and the workspaces, windows, tabs and
@@ -286,6 +289,7 @@ fn dispatch(cli: Cli) -> i32 {
         },
         Cmd::UpgradeApply { plan } => upgrade_apply::command(&paths, &plan),
         Cmd::Update { check, yes, version, now, rollback } => update_cmd::cmd_update(&paths, &update_args(check, yes, version, now, rollback), check, in_an_agents_terminal),
+        Cmd::Account(args) => account::cmd_account(&paths, &args),
         Cmd::Uninstall { remove_data, yes } => cmd_uninstall(&paths, remove_data, yes),
         Cmd::Version { .. } => unreachable!("answered above"),
         Cmd::Service { command } => winsvc_cli::dispatch(command, &paths),
@@ -814,6 +818,7 @@ fn cmd_status(paths: &DataPaths, json: bool) -> i32 {
     let blocked = state::read_blocked(&paths.instance_dir).filter(|_| record.is_none());
     let service = service_here(paths).is_some();
     let browsers = if healthy { browsers::asked(paths) } else { None };
+    let account = if healthy { account::asked(paths) } else { None };
     let reach = reach::read(&paths.channel, &paths.settings_file(), |k| std::env::var(k).ok());
     if json {
         println!(
@@ -830,6 +835,7 @@ fn cmd_status(paths: &DataPaths, json: bool) -> i32 {
                 "data_dir": record.as_ref().map(|s| s.data_dir.clone()),
                 "service": service,
                 "reach": reach::json(&reach),
+                "account": account,
                 "browser_sessions": browsers.as_ref().map(|b| b.count),
                 "browser_confirms": browsers.as_ref().map(|b| b.confirms.clone()),
                 "blocked": blocked.as_ref().map(|b| serde_json::json!({ "owner": b.owner, "reason": b.reason, "since_unix": b.since_unix, "what_to_do": b.sentence() })),
@@ -845,6 +851,9 @@ fn cmd_status(paths: &DataPaths, json: bool) -> i32 {
         }
         if let Some(b) = &browsers {
             browsers::print(b);
+        }
+        if let Some(a) = &account {
+            println!("  account: {}", account::line(a));
         }
         if s.version != VERSION {
             tell!("  installed version is {VERSION}: `agentmux restart` runs it");
