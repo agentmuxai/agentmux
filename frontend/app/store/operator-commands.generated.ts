@@ -256,6 +256,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "history.locate",
     "history.reclaim",
     "history.usage",
+    "host.facts",
     "identity.account.availability",
     "identity.account.move_agents",
     "identity.account.set_failover",

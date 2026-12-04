@@ -446,6 +446,7 @@ pub const READ_ONLY: &[&str] = &[
     "globalmemory:removed",
     "globalmemory:sections",
     "gpu.sample",
+    "host.facts",
     "history.agent_sessions",
     "history.agents",
     "history.locate",

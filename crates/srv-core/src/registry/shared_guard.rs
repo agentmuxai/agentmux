@@ -65,6 +65,9 @@ pub(super) struct Writer {
     pub started_s: u64,
     pub version: String,
     pub channel: String,
+    /// Started as a Headless server (no desktop window). Files written before this field existed read as a desktop.
+    #[serde(default)]
+    pub headless: bool,
 }
 
 impl Writer {
@@ -75,6 +78,7 @@ impl Writer {
             started_s: crate::backend::transcript::framer::start_time(sys, pid).unwrap_or(0),
             version: version.to_string(),
             channel: std::env::var("AGENTMUX_INSTANCE_CHANNEL").unwrap_or_default(),
+            headless: crate::backend::startup_mode::headless(),
         }
     }
 
@@ -365,6 +369,57 @@ fn refuse_beside(owner: &Writer, reason: &str) -> i32 {
     eprintln!("agentmux-srv: {} is using the shared folder and this data needs preparing ({reason}). Close it and start this one again.", owner.label());
     eprintln!("{}", agentmux_common::srv_stderr::shared_folder_held_line(&owner.label(), reason));
     agentmux_common::srv_stderr::SHARED_FOLDER_HELD_EXIT
+}
+
+/// One srv that uses the shared folder, as the version panel names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct SharedFolderUser {
+    pub version: String,
+    /// The install channel (`stable`, a dev build's own); empty when the srv did not say.
+    pub channel: String,
+    /// A Headless server, as against the desktop's own srv.
+    pub headless: bool,
+}
+
+/// Who uses the account-wide shared folder (agents, accounts, history) besides this srv.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct SharedFolderFacts {
+    /// This srv.
+    pub own: SharedFolderUser,
+    /// Whether this srv uses the shared folder; `false` when it gave the folder up to an earlier srv of another version.
+    pub shared: bool,
+    /// The other live srvs that use it, by the order they registered.
+    pub others: Vec<SharedFolderUser>,
+    /// A desktop and a Headless server both use the folder (this srv and one other, or two others).
+    pub desktop_and_headless: bool,
+}
+
+fn user_of(w: &Writer) -> SharedFolderUser {
+    SharedFolderUser { version: w.version.clone(), channel: w.channel.clone(), headless: w.headless }
+}
+
+/// Who uses the shared folder now, for the version panel. `None` when there is no shared folder (a bare run).
+pub fn facts() -> Option<SharedFolderFacts> {
+    let root = crate::registry::resolve_global_shared_root()?;
+    let sys = crate::backend::transcript::framer::scan_processes();
+    let me = Writer::this(&sys, env!("CARGO_PKG_VERSION"));
+    let alive = |w: &Writer| {
+        sys.process(sysinfo::Pid::from_u32(w.pid))
+            .is_some_and(|p| crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && p.start_time().abs_diff(w.started_s) <= 1)
+    };
+    Some(facts_in(&writers_dir(&root), &me, !deferred(), &alive))
+}
+
+fn facts_in(dir: &Path, me: &Writer, shared: bool, alive: &dyn Fn(&Writer) -> bool) -> SharedFolderFacts {
+    let mut entries = live_others(dir, me.pid, alive);
+    entries.sort_by_key(|e| e.seq);
+    let others: Vec<SharedFolderUser> = entries.iter().map(|e| user_of(&e.writer)).collect();
+    let own = user_of(me);
+    let all = others.iter().chain(shared.then_some(&own));
+    let desktop_and_headless = all.clone().any(|u| u.headless) && all.clone().any(|u| !u.headless);
+    SharedFolderFacts { own, shared, others, desktop_and_headless }
 }
 
 #[cfg(test)]

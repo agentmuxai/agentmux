@@ -1924,6 +1924,10 @@
             "method": "AppUpdateStatusCommand"
         },
         {
+            "command": "host.facts",
+            "method": "HostFactsCommand"
+        },
+        {
             "command": "app.update-check",
             "method": "AppUpdateCheckCommand"
         },
