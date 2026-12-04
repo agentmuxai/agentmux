@@ -173,6 +173,19 @@ fn only_one_folder_of_safe_names_is_unpacked() {
 }
 
 #[test]
+fn a_root_directory_entry_is_skipped_not_refused() {
+    // `ZipFile.write(dir, ".")` in Python puts an explicit `./` entry first; it carries no path.
+    let md = b"---\nname: acme-word\ndescription: d\n---\nbody\n";
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("in.skill");
+    std::fs::write(&file, raw_zip(&[("./", b""), ("acme-word/SKILL.md", md)])).unwrap();
+    let out = tmp.path().join("out");
+    extract(&file, &out).unwrap();
+    assert!(out.join("acme-word/SKILL.md").is_file());
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1, "only the skill's folder is written");
+}
+
+#[test]
 fn a_symbolic_link_entry_is_refused() {
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     zip.add_symlink("acme-word/SKILL.md", "/etc/passwd", zip::write::SimpleFileOptions::default()).unwrap();

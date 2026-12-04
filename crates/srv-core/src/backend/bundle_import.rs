@@ -1021,7 +1021,7 @@ pub fn unzip_bundle_import_with_budget(
         if entry.is_dir() {
             continue;
         }
-        raw_names.push(entry.name().to_string());
+        raw_names.push(entry.name().map_err(|e| format!("zip archive: entry {i}: {e}"))?.into_owned());
     }
     let common_wrapper: Option<&str> = raw_names.first().and_then(|first| {
         let candidate = first.split_once('/').map(|(root, _)| root)?;
@@ -1043,7 +1043,7 @@ pub fn unzip_bundle_import_with_budget(
         if entry.is_dir() {
             continue;
         }
-        let raw_name = entry.name().to_string();
+        let raw_name = entry.name().map_err(|e| format!("zip archive: entry {i}: {e}"))?.into_owned();
         let relative_name = match strip_len {
             Some(n) if raw_name.len() > n => &raw_name[n..],
             _ => raw_name.as_str(),

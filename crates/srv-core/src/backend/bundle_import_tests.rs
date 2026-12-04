@@ -1462,3 +1462,158 @@ fn the_formats_this_build_reads_and_a_schema_that_is_no_abf_format_are_not_refus
         parse_bundle_import(&[file(MANIFEST_FILE, &manifest_with_schema(schema, serde_json::json!({})))]).unwrap_or_else(|e| panic!("{schema}: {e}"));
     }
 }
+
+// ── Adversarial archives: the cases the zip 9 bump closes. Our guards are the point: nothing an
+//    archive declares or names can put a path outside the bundle, and a declared size cannot make us
+//    read it.
+
+/// CRC-32, the zip checksum: hand-built archives below carry a correct one without another dev-dep.
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 { 0xEDB8_8320 ^ (crc >> 1) } else { crc >> 1 };
+        }
+    }
+    crc ^ 0xFFFF_FFFF
+}
+
+/// A single stored entry whose declared uncompressed size is `declared`, carried in the ZIP64 extra
+/// field (the shape an archive needs to name a size over 4 GiB), with only `data` bytes stored.
+fn zip64_entry(name: &str, data: &[u8], declared: u64) -> Vec<u8> {
+    let crc = crc32(data);
+    let extra = |d: u64, real: u64| {
+        let mut e = Vec::new();
+        e.extend_from_slice(&0x0001u16.to_le_bytes()); // ZIP64 extended information
+        e.extend_from_slice(&16u16.to_le_bytes());
+        e.extend_from_slice(&d.to_le_bytes()); // uncompressed
+        e.extend_from_slice(&real.to_le_bytes()); // compressed
+        e
+    };
+    let mut out = Vec::new();
+    // Local file header (version 4.5, the ZIP64 minimum).
+    out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+    out.extend_from_slice(&45u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // stored
+    out.extend_from_slice(&0u16.to_le_bytes()); // time
+    out.extend_from_slice(&0x21u16.to_le_bytes()); // 1980-01-01
+    out.extend_from_slice(&crc.to_le_bytes());
+    out.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    out.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    out.extend_from_slice(&20u16.to_le_bytes());
+    out.extend_from_slice(name.as_bytes());
+    out.extend_from_slice(&extra(declared, data.len() as u64));
+    out.extend_from_slice(data);
+    let cd_offset = out.len() as u32;
+    // Central directory header.
+    out.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+    out.extend_from_slice(&45u16.to_le_bytes());
+    out.extend_from_slice(&45u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0x21u16.to_le_bytes());
+    out.extend_from_slice(&crc.to_le_bytes());
+    out.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    out.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    out.extend_from_slice(&20u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // comment
+    out.extend_from_slice(&0u16.to_le_bytes()); // disk
+    out.extend_from_slice(&0u16.to_le_bytes()); // internal attributes
+    out.extend_from_slice(&0u32.to_le_bytes()); // external attributes
+    out.extend_from_slice(&0u32.to_le_bytes()); // local header offset
+    out.extend_from_slice(name.as_bytes());
+    out.extend_from_slice(&extra(declared, data.len() as u64));
+    let cd_size = out.len() as u32 - cd_offset;
+    // End of central directory (one entry: a ZIP32 end record is valid however large the entry is).
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+/// One entry whose **local** name differs from its **central directory** name (two parsers would see
+/// two names), the two kept the same length so no offset moves.
+fn dual_header_zip(local: &str, central: &str, content: &str) -> Vec<u8> {
+    assert_eq!(local.len(), central.len(), "the names must be the same length to patch in place");
+    let mut bytes = build_zip(&[(central, content)]);
+    let sig = [0x50u8, 0x4b, 0x03, 0x04];
+    let i = bytes.windows(4).position(|w| w == sig).expect("a local file header");
+    let name_len = u16::from_le_bytes([bytes[i + 26], bytes[i + 27]]) as usize;
+    let extra_len = u16::from_le_bytes([bytes[i + 28], bytes[i + 29]]) as usize;
+    let at = i + 30 + extra_len;
+    assert_eq!(name_len, central.len());
+    bytes[at..at + name_len].copy_from_slice(local.as_bytes());
+    bytes
+}
+
+#[test]
+fn a_dual_header_archive_never_yields_a_path_outside_the_bundle() {
+    // Local header says `../../evil.txt`; the central directory disagrees. Whichever one the parser
+    // reports, the import must never hand back a path that leaves the bundle — and zip 9 checks the
+    // two headers against each other, so it is refused outright.
+    let evil = "../../evil.txt";
+    let central = format!("safe/{}.txt", "x".repeat(evil.len() - "safe/".len() - ".txt".len()));
+    for (local, central) in [(evil, central.as_str()), (central.as_str(), evil)] {
+        let zip_bytes = dual_header_zip(local, central, "x");
+        match unzip_bundle_import(&zip_bytes) {
+            Err(_refused) => {}
+            Ok((files, _warnings)) => {
+                for f in &files {
+                    let unsafe_path = f.path.split(['/', '\\']).any(|c| c == ".." || c == ".") || f.path.starts_with('/') || f.path.contains(':');
+                    assert!(!unsafe_path, "a dual-header entry reached the importer as {:?}", f.path);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_symlink_entry_named_outside_the_bundle_is_skipped_and_never_followed() {
+    use std::io::Write;
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut buf);
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file("armory.json", options).unwrap();
+        writer.write_all(b"{}").unwrap();
+        // A link would extract as a file holding a target path; its target escapes the bundle.
+        writer.add_symlink("../escape", "../../etc/passwd", options).unwrap();
+        writer.finish().unwrap();
+    }
+    let (files, warnings) = unzip_bundle_import(&buf.into_inner()).unwrap();
+    assert!(files.iter().all(|f| !f.path.contains("..")), "no path escapes: {:?}", files.iter().map(|f| &f.path).collect::<Vec<_>>());
+    assert!(files.iter().all(|f| f.path != "escape"), "a link is not imported as a file of the bundle");
+    assert!(warnings.iter().any(|w| w.contains("not a safe path")), "the link is reported, not silently dropped: {warnings:?}");
+}
+
+#[test]
+fn a_zip64_entry_declaring_a_huge_size_is_refused_without_being_read() {
+    let declared = 5 * 1024 * 1024 * 1024u64; // 5 GiB named in a ZIP64 extra field, 4 bytes stored
+    let zip_bytes = zip64_entry("instructions/context/huge.md", b"tiny", declared);
+    // The archive parses, and the size is the sender's word.
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes.clone())).expect("a parseable ZIP64 entry");
+    assert_eq!(archive.by_index_raw(0).expect("the entry").size(), declared);
+    drop(archive);
+
+    // Our import does not trust it and does not read it: refused or skipped, never a 5 GiB read.
+    match unzip_bundle_import(&zip_bytes) {
+        Err(e) => assert!(e.contains("exceeds") || e.contains("too large"), "{e}"),
+        Ok((files, warnings)) => {
+            assert!(!files.iter().any(|f| f.path.contains("huge.md")), "a 5 GiB-declared entry is not materialized");
+            assert!(
+                warnings.iter().any(|w| w.contains("exceeds the per-entry limit")),
+                "the declared size is reported: {warnings:?}"
+            );
+        }
+    }
+}

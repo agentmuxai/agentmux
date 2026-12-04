@@ -53,7 +53,7 @@ pub struct BundleWidget {
 pub fn read_from_zip(zip_bytes: &[u8]) -> Result<Vec<BundleWidget>, String> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).map_err(|e| format!("not a valid zip archive: {e}"))?;
     let names: Vec<String> = (0..archive.len())
-        .filter_map(|i| archive.by_index(i).ok().filter(|e| !e.is_dir()).map(|e| e.name().to_string()))
+        .filter_map(|i| archive.by_index(i).ok().filter(|e| !e.is_dir()).and_then(|e| e.name().ok().map(|n| n.into_owned())))
         .collect();
     // The same wrapper rule as the text importer: strip a first folder only
     // when every entry shares it.
@@ -67,7 +67,7 @@ pub fn read_from_zip(zip_bytes: &[u8]) -> Result<Vec<BundleWidget>, String> {
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name().to_string();
+        let name = entry.name().map_err(|e| format!("zip archive: entry {i}: {e}"))?.into_owned();
         let rel = match &wrapper {
             Some(w) => name.strip_prefix(w.as_str()).and_then(|r| r.strip_prefix('/')).unwrap_or(&name).to_string(),
             None => name.clone(),
