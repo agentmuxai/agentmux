@@ -2285,7 +2285,7 @@ export const GeneratedApi = {
   },
   // command "muxbus.login.begin"
   MuxBusLoginBeginCommand(client: RpcClient, data: MuxBusLoginReq, opts?: RpcOpts): Promise<MuxBusLoginBeginResp> {
-    return client.rpcCall("muxbus.login.begin", data, opts);
+    return client.rpcCall("muxbus.login.begin", data, { timeout: 60000, ...opts });
   },
   // command "muxbus.login"
   MuxBusLoginCommand(client: RpcClient, data: MuxBusLoginReq, opts?: RpcOpts): Promise<MuxBusLoginResp> {
