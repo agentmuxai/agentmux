@@ -591,9 +591,6 @@ jobs:
     # The Apple role's trust names this environment: it is the same one the desktop build's signing job runs in (no secrets,
     # deployments only from main and v* tags).
     environment: apple-signing
-    outputs:
-      signed_arm64: ${{ steps.signed.outputs.signed_arm64 }}
-      signed_x64: ${{ steps.signed.outputs.signed_x64 }}
     permissions:
       contents: read
       id-token: write   # the identity token the role for the Apple signing secrets accepts; this is the only job that has it
@@ -751,21 +748,6 @@ jobs:
             exit 1
           fi
 
-      # The signed, notarized programs have a digest too: the job that packs them checks the artifact against it.
-      - name: Name the digest of the signed programs
-        id: signed
-        shell: bash
-        env:
-          LEG: ${{ matrix.arch }}
-        run: |
-          set -euo pipefail
-          programs_digest() {
-            local dir="$1" f
-            for f in agentmux agentmux-mcp agentmux-bashwrap agentmux-srv; do [ -f "$dir/$f" ] && [ ! -L "$dir/$f" ] || return 1; done
-            for f in agentmux agentmux-mcp agentmux-bashwrap agentmux-srv; do printf '%s %s\n' "$f" "$(/usr/bin/shasum -a 256 < "$dir/$f" | /usr/bin/cut -d' ' -f1)"; done | /usr/bin/shasum -a 256 | /usr/bin/cut -d' ' -f1
-          }
-          echo "signed_${LEG}=$(programs_digest programs)" >> "$GITHUB_OUTPUT"
-
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: server-programs-signed-${{ matrix.os }}-${{ matrix.arch }}
@@ -804,21 +786,26 @@ jobs:
           name: server-programs-signed-${{ matrix.os }}-${{ matrix.arch }}
           path: signed
 
-      # The programs are the signed ones the signing job made (its digest came by job output), before any repository script touches them.
-      - name: The programs are the ones the signing job made
+      # The programs are what the signing job made: it is the only job that can sign for our team, so a program that verifies
+      # against our team's Developer ID requirement came from it, whatever name the artifact had. (A digest passed by job output
+      # does not work for this: the runner drops an output of a job that holds secrets when the value may contain one, and it
+      # did.) Before any repository script touches them, and the artifact holds the four programs and nothing else.
+      - name: The programs are signed by our team
         shell: bash
         env:
-          WANT: ${{ needs.sign-macos.outputs[format('signed_{0}', matrix.arch)] }}
+          TEAM: ${{ vars.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
-          programs_digest() {
-            local dir="$1" f
-            for f in agentmux agentmux-mcp agentmux-bashwrap agentmux-srv; do [ -f "$dir/$f" ] && [ ! -L "$dir/$f" ] || return 1; done
-            for f in agentmux agentmux-mcp agentmux-bashwrap agentmux-srv; do printf '%s %s\n' "$f" "$(shasum -a 256 < "$dir/$f" | cut -d' ' -f1)"; done | shasum -a 256 | cut -d' ' -f1
-          }
-          [[ "$WANT" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::the signing job reported no digest for the signed programs"; exit 1; }
+          [[ "$TEAM" =~ ^[A-Z0-9]{10}$ ]] || { echo "::error::the repository variable APPLE_TEAM_ID is not a team id"; exit 1; }
           [ "$(find signed -mindepth 1 | wc -l | tr -d ' ')" = 4 ] || { echo "::error::the artifact holds more or less than the four programs"; exit 1; }
-          [ "$(programs_digest signed)" = "$WANT" ] || { echo "::error::the programs in the artifact are not the ones the signing job made"; exit 1; }
+          for prog in agentmux agentmux-srv agentmux-mcp agentmux-bashwrap; do
+            f="signed/$prog"
+            [ -f "$f" ] && [ ! -L "$f" ] || { echo "::error::$prog is missing or is not a plain file"; exit 1; }
+            # A Developer ID Application certificate of our team; the server also carries the identifier the desktop's has.
+            req='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "'"$TEAM"'"'
+            [ "$prog" != agentmux-srv ] || req='identifier "ai.agentmux.srv" and '"$req"
+            codesign --verify --strict -R "=$req" "$f" || { echo "::error::$prog does not verify against our team's Developer ID requirement"; exit 1; }
+          done
 
       - uses: actions/download-artifact@v4
         with:
