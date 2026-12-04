@@ -25,7 +25,15 @@ register_desktop_entry() {
         [ "$target" = "$DIR/agentmux.sh" ] && exec_path="$link"
     fi
     version="$(cat "$DIR/usr/share/agentmux/VERSION" 2>/dev/null)" || return 0
-    channel="${AGENTMUX_CHANNEL:-$(cat "$DIR/usr/share/agentmux/CHANNEL" 2>/dev/null || echo stable)}"
+    # The channel the window will advertise: AGENTMUX_CHANNEL, else the one an upgrade recorded in this folder
+    # (agentmux-channel, first line; a value with anything outside letters, digits, . _ - is ignored, it names a file
+    # below), else the one this build was made for.
+    channel="${AGENTMUX_CHANNEL:-}"
+    if [ -z "$channel" ]; then
+        channel="$(head -n 1 "$DIR/agentmux-channel" 2>/dev/null | tr -d '[:space:]')" || channel=""
+        case "$channel" in *[!A-Za-z0-9._-]*) channel="" ;; esac
+    fi
+    [ -n "$channel" ] || channel="$(cat "$DIR/usr/share/agentmux/CHANNEL" 2>/dev/null || echo stable)"
     app_id="agentmux-${channel}-${version}"
     # Already written for this file: nothing to do (one grep, no copies).
     grep -qxF "Exec=\"$exec_path\" %F" "$HOME/.local/share/applications/$app_id.desktop" 2> /dev/null && return 0

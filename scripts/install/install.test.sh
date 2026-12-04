@@ -458,6 +458,21 @@ Exec="/somewhere/else" %%F
 env HOME="$DE/home" "$DE/home/.local/bin/agentmux" c > /dev/null 2>&1
 if [ -f "$DAPPS/agentmux-stable-1.2.4.desktop" ] && [ ! -e "$DAPPS/agentmux-stable-1.2.3.desktop" ]; then pass "a new version's entry replaces the older one of the same file"; else fail "a new version's entry replaces the older one: $(ls "$DAPPS")"; fi
 if [ -f "$DAPPS/agentmux-dev-x.desktop" ]; then pass "an entry that starts another file stays"; else fail "an entry that starts another file stays"; fi
+# The channel in the app id is the one the window advertises: AGENTMUX_CHANNEL, else the one an upgrade recorded in this folder
+# (agentmux-channel), else the build's own. A recorded value that is not a plain name is ignored.
+rec() { # <recorded text> <env channel or ""> -> the entries written
+    rm -rf "$DE/home/.local/share"
+    if [ -n "$1" ]; then printf '%s\n' "$1" > "$DE/AgentMux/agentmux-channel"; else rm -f "$DE/AgentMux/agentmux-channel"; fi
+    if [ -n "$2" ]; then env HOME="$DE/home" AGENTMUX_CHANNEL="$2" "$DE/home/.local/bin/agentmux" r > /dev/null 2>&1; else env -u AGENTMUX_CHANNEL HOME="$DE/home" "$DE/home/.local/bin/agentmux" r > /dev/null 2>&1; fi
+    ls "$DAPPS" 2> /dev/null | grep -E '^agentmux-.*[.]desktop$' | grep -v '^agentmux-links' | tr '\n' ' '
+}
+[ "$(rec 'local-main-7' '')" = "agentmux-local-main-7-1.2.4.desktop " ] && pass "a recorded channel names the entry" || fail "a recorded channel names the entry: $(rec 'local-main-7' '')"
+[ "$(rec 'local-main-7' 'envch')" = "agentmux-envch-1.2.4.desktop " ] && pass "AGENTMUX_CHANNEL wins over the recorded channel" || fail "AGENTMUX_CHANNEL wins: $(rec 'local-main-7' 'envch')"
+[ "$(rec '  nightly  ' '')" = "agentmux-nightly-1.2.4.desktop " ] && pass "a recorded channel's surrounding whitespace is dropped" || fail "recorded whitespace: $(rec '  nightly  ' '')"
+[ "$(rec '../evil' '')" = "agentmux-stable-1.2.4.desktop " ] && pass "a recorded value with a slash is ignored" || fail "a recorded value with a slash: $(rec '../evil' '')"
+[ "$(rec 'a b!' '')" = "agentmux-stable-1.2.4.desktop " ] && pass "a recorded value with other characters is ignored" || fail "a recorded value with other characters: $(rec 'a b!' '')"
+[ "$(rec '   ' '')" = "agentmux-stable-1.2.4.desktop " ] && pass "an empty record falls back to the build's channel" || fail "an empty record: $(rec '   ' '')"
+rm -f "$DE/AgentMux/agentmux-channel"
 rm -f "$DE/AgentMux/install-linux-desktop.sh"; rm -rf "$DE/home/.local/share"
 expect "a tarball without the entry writer still starts" 0 "launched: d" env HOME="$DE/home" "$DE/home/.local/bin/agentmux" d
 [ ! -e "$DAPPS" ] && pass "and writes no entry" || fail "and writes no entry"
