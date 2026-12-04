@@ -105,6 +105,10 @@ pub enum SwapOutcome {
     Stale,
     /// The old file grew by more than `max_tail`, or its end is not a whole line yet: read on.
     Behind { old_size: i64 },
+    /// The pass's own line count does not agree with the file's counter (see
+    /// [`InPlacePlan::old_lines`]): the in-place plan cannot be trusted, so the whole file must be
+    /// built again. Nothing was written.
+    PlanMismatch,
     /// `next` is missing or has no valid counted epoch: it is not a finished build.
     NotBuilt,
 }
@@ -224,6 +228,11 @@ pub struct InPlacePlan<'a> {
     pub old_size: i64,
     /// Counted lines before `base.size`: the kept prefix's line count.
     pub kept_lines: u64,
+    /// The pass's own count of the whole old file: `kept_lines` plus every counted line from the
+    /// boundary to `old_size`, as the pass read the end. The rewrite seeds the counter with
+    /// `kept_lines`, so it must equal the file counter's `lines` exactly; a mismatch (a bug in the
+    /// pass, or a boundary record that no longer describes the file) is [`SwapOutcome::PlanMismatch`].
+    pub old_lines: u64,
     /// The compact bytes of the turns settled since the last pass, complete lines.
     pub compacted: &'a [u8],
     /// The live window, complete lines; a blank line in it is dropped as every line append drops
@@ -283,64 +292,15 @@ impl FileStore {
                     return Ok(SwapOutcome::Stale);
                 }
             }
-            if count.lines < plan.kept_lines {
-                return Ok(SwapOutcome::Stale);
+            // The counter seeds the kept prefix with `kept_lines`, so it must be the prefix's exact
+            // line count. Splitting the file's count at an arbitrary byte would mean reading the
+            // prefix, the bytes this rewrite exists to leave alone; instead the pass counted on from
+            // the boundary, and its total must be the counter's. A mismatch means the boundary
+            // record the plan came from is wrong, and the whole file is built instead.
+            if count.lines != plan.old_lines {
+                return Ok(SwapOutcome::PlanMismatch);
             }
-            let mut touched: Vec<&str> = Vec::new();
-            for s in &plan.shorten {
-                match s {
-                    Shorten::To { name: derived, keep, header, meta, append, expected_size } => {
-                        let applied = super::replace::shorten_derived_in_tx(
-                            tx, zone_id, derived, *keep, header, meta, name, &plan.base.gen, Some(*expected_size),
-                        )?;
-                        if applied && !append.is_empty() {
-                            Self::append_in_tx(tx, zone_id, derived, append, AppendMode::Raw, now)?;
-                        }
-                        touched.push(derived);
-                    }
-                    Shorten::Drop { name: derived } => {
-                        super::replace::delete_file_rows_in_tx(tx, zone_id, derived)?;
-                        touched.push(derived);
-                    }
-                }
-            }
-            super::replace::truncate_parts_in(tx, zone_id, name, plan.base.size)?;
-            // Seed the epoch for the kept prefix; the ordinary line append then advances it, so the
-            // count, the open line and the `rev` guard are the ones every other writer keeps.
-            tx.execute(
-                "UPDATE db_wave_file SET size = ?1, modts = ?2, gen = ?3, lines = ?4, lines_size = ?1,
-                     lines_tail = ?1, lines_modts = ?2, lines_rev = COALESCE(rev, 0)
-                 WHERE zoneid = ?5 AND name = ?6",
-                params![plan.base.size, now, plan.new_gen, plan.kept_lines as i64, zone_id, name],
-            )?;
-            let mut appended = Vec::with_capacity(plan.compacted.len() + plan.tail.len());
-            appended.extend_from_slice(plan.compacted);
-            appended.extend_from_slice(plan.tail);
-            let (_, new_size) = Self::append_in_tx(tx, zone_id, name, &appended, AppendMode::Lines, now)?;
-            if new_size != plan.base.size + appended.len() as i64 {
-                return Err(StoreError::Other(format!(
-                    "{zone_id}/{name}: the in-place append wrote {} bytes, not {}",
-                    new_size - plan.base.size,
-                    appended.len()
-                )));
-            }
-            for (fname, f) in &plan.rewrite {
-                let Some(row) = super::counter::read_row(tx, zone_id, fname)? else { continue };
-                let Some(bytes) = super::counter::read_bytes_exact(tx, zone_id, fname, 0, row.size)? else { continue };
-                if let Some(new) = f(&bytes) {
-                    Self::replace_content_in(tx, zone_id, fname, &new, now)?;
-                }
-                touched.push(fname);
-            }
-            for (rname, bytes) in &plan.records {
-                ensure_counted_file(tx, zone_id, rname, now, &serde_json::to_string(&super::FileOpts::default())?)?;
-                Self::append_in_tx(tx, zone_id, rname, bytes, AppendMode::Raw, now)?;
-                touched.push(rname);
-            }
-            for gone in &plan.drop {
-                super::replace::delete_file_rows_in_tx(tx, zone_id, gone)?;
-                touched.push(gone);
-            }
+            Self::in_place_body_in_tx(tx, zone_id, name, plan, now)?;
             Ok(SwapOutcome::Swapped { old_size: old.size, tail: plan.tail.len() as i64, new_gen: plan.new_gen.to_string(), hold_ms: 0 })
         })?;
         let hold_ms = started.elapsed().as_millis() as u64;
@@ -361,6 +321,77 @@ impl FileStore {
             self.forget_cached(zone_id, &forget);
         }
         Ok(outcome)
+    }
+
+    /// [`FileStore::compact_in_place`] after the base is verified: shorten or drop the derived files,
+    /// truncate the file at the boundary, seed its counter with the kept prefix's count, append the
+    /// compacted turns and the live window, then write the small files and records that follow it.
+    fn in_place_body_in_tx(
+        tx: &rusqlite::Transaction<'_>,
+        zone_id: &str,
+        name: &str,
+        plan: &InPlacePlan<'_>,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        for s in &plan.shorten {
+            match s {
+                Shorten::To { name: derived, keep, header, meta, append, expected_size } => {
+                    let applied = super::replace::shorten_derived_in_tx(
+                        tx, zone_id, derived, *keep, header, meta, name, &plan.base.gen, Some(*expected_size),
+                    )?;
+                    if applied {
+                        if !append.is_empty() {
+                            Self::append_in_tx(tx, zone_id, derived, append, AppendMode::Raw, now)?;
+                        }
+                    } else {
+                        // The derived file changed under the pass (its size) or no longer describes
+                        // this file. Keeping it would leave records for bytes the rewrite replaced,
+                        // and the done record's `stamps_at` would name a sidecar layout that no
+                        // longer exists. It is a derived cache: drop it and let its reader rebuild it
+                        // (the line index) or restart it at the next append (the receive times).
+                        super::replace::delete_file_rows_in_tx(tx, zone_id, derived)?;
+                    }
+                }
+                Shorten::Drop { name: derived } => {
+                    super::replace::delete_file_rows_in_tx(tx, zone_id, derived)?;
+                }
+            }
+        }
+        super::replace::truncate_parts_in(tx, zone_id, name, plan.base.size)?;
+        // Seed the epoch for the kept prefix; the ordinary line append then advances it, so the
+        // count, the open line and the `rev` guard are the ones every other writer keeps.
+        tx.execute(
+            "UPDATE db_wave_file SET size = ?1, modts = ?2, gen = ?3, lines = ?4, lines_size = ?1,
+                 lines_tail = ?1, lines_modts = ?2, lines_rev = COALESCE(rev, 0)
+             WHERE zoneid = ?5 AND name = ?6",
+            params![plan.base.size, now, plan.new_gen, plan.kept_lines as i64, zone_id, name],
+        )?;
+        let mut appended = Vec::with_capacity(plan.compacted.len() + plan.tail.len());
+        appended.extend_from_slice(plan.compacted);
+        appended.extend_from_slice(plan.tail);
+        let (_, new_size) = Self::append_in_tx(tx, zone_id, name, &appended, AppendMode::Lines, now)?;
+        if new_size != plan.base.size + appended.len() as i64 {
+            return Err(StoreError::Other(format!(
+                "{zone_id}/{name}: the in-place append wrote {} bytes, not {}",
+                new_size - plan.base.size,
+                appended.len()
+            )));
+        }
+        for (fname, f) in &plan.rewrite {
+            let Some(row) = super::counter::read_row(tx, zone_id, fname)? else { continue };
+            let Some(bytes) = super::counter::read_bytes_exact(tx, zone_id, fname, 0, row.size)? else { continue };
+            if let Some(new) = f(&bytes) {
+                Self::replace_content_in(tx, zone_id, fname, &new, now)?;
+            }
+        }
+        for (rname, bytes) in &plan.records {
+            ensure_counted_file(tx, zone_id, rname, now, &serde_json::to_string(&super::FileOpts::default())?)?;
+            Self::append_in_tx(tx, zone_id, rname, bytes, AppendMode::Raw, now)?;
+        }
+        for gone in &plan.drop {
+            super::replace::delete_file_rows_in_tx(tx, zone_id, gone)?;
+        }
+        Ok(())
     }
 }
 

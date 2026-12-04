@@ -706,3 +706,104 @@ fn an_in_place_pass_shortens_and_relabels_the_line_index_instead_of_rebuilding_i
     assert_eq!(extended, rebuilt, "extended and rebuilt indexes differ");
     assert_eq!(fs.read_file(ZONE, "output.idx").unwrap().unwrap(), extended_bytes, "extend matches a rebuild byte for byte");
 }
+
+#[test]
+fn an_in_place_pass_whose_boundary_record_undercounts_the_lines_builds_the_whole_file() {
+    let fs = store(&old_transcript(2));
+    assert!(matches!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::Swapped { .. }));
+    let prefix = text(&fs, "output");
+    // A done record whose `lines_after` is one short: the in-place plan would seed the counter one
+    // line behind and every later line number would be wrong. It cannot be verified from the
+    // counter alone, so the pass's own total catches it and the whole file is built instead.
+    let patched: Vec<String> = text(&fs, CONSOL)
+        .lines()
+        .map(|l| {
+            let mut v: Value = serde_json::from_str(l).unwrap();
+            if v["k"] == "done" {
+                let n = v["lines_after"].as_u64().unwrap();
+                v["lines_after"] = json!(n - 1);
+            }
+            v.to_string()
+        })
+        .collect();
+    fs.write_file(ZONE, CONSOL, join(&patched).as_bytes()).unwrap();
+    let turn = old_turn(9);
+    fs.append_lines(ZONE, "output", join(&turn).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let d = done(&fs);
+    assert!(d.get("covered_before").is_none(), "the whole file was built, not only its end: {d}");
+    let after = text(&fs, "output");
+    assert!(after.starts_with(&prefix), "the compact prefix is kept");
+    assert!(!after.contains("stream_event"));
+    // The seeded count is the file's own: what a whole-file pass over the same lines gives.
+    let mut all = old_transcript(2);
+    all.extend(turn);
+    let twin = store(&all);
+    migrate_zone(&twin, ZONE, &quick(), &never());
+    assert_eq!(after, text(&twin, "output"));
+    let counted = fs.line_state(ZONE, "output").unwrap().unwrap().counted.unwrap();
+    assert_eq!(counted.lines, text(&twin, "output").lines().count() as u64);
+}
+
+/// One pass over a store whose boundary record was written before `stamps_at` existed: the pass has
+/// to find the sidecar byte itself. `strip` removes the field; both runs must end byte for byte the
+/// same.
+fn legacy_stamps_pass(strip: bool) -> (String, String) {
+    let fs = store(&old_transcript(2));
+    fs.make_file(ZONE, "output.tsidx", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines(ZONE, "output.tsidx", b"{\"off\":0,\"ms\":11}\n").unwrap();
+    assert!(matches!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::Swapped { .. }));
+    // A finished turn, with a receive-time record for each of its lines.
+    let turn = old_turn(7);
+    let start = fs.line_state(ZONE, "output").unwrap().unwrap().size;
+    fs.append_lines(ZONE, "output", join(&turn).as_bytes()).unwrap();
+    let mut at = start;
+    let mut stamps = String::new();
+    for (i, l) in turn.iter().enumerate() {
+        stamps.push_str(&format!("{{\"off\":{at},\"ms\":{}}}\n", 7000 + i));
+        at += l.len() as i64 + 1;
+    }
+    fs.append_lines(ZONE, "output.tsidx", stamps.as_bytes()).unwrap();
+    if strip {
+        let patched: Vec<String> = text(&fs, CONSOL)
+            .lines()
+            .map(|l| {
+                let mut v: Value = serde_json::from_str(l).unwrap();
+                if v["k"] == "done" {
+                    v.as_object_mut().unwrap().remove("stamps_at");
+                }
+                v.to_string()
+            })
+            .collect();
+        fs.write_file(ZONE, CONSOL, join(&patched).as_bytes()).unwrap();
+    }
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "strip={strip}: {:?}", report.outcome);
+    assert!(done(&fs)["stamps_at"].as_i64().unwrap() > 0, "the pass records where the live window starts");
+    (text(&fs, "output"), text(&fs, "output.tsidx"))
+}
+
+#[test]
+fn a_boundary_record_without_stamps_at_finds_the_sidecar_byte_the_record_would_have_given() {
+    assert_eq!(legacy_stamps_pass(true), legacy_stamps_pass(false), "the scan and the recorded byte agree");
+}
+
+#[test]
+fn the_sidecar_scan_finds_a_record_past_the_first_chunk() {
+    let fs = store(&old_transcript(1));
+    fs.make_file(ZONE, "output.tsidx", FileMeta::new(), FileOpts::default()).unwrap();
+    // Records whose length varies, so one of them straddles the 1 MiB chunk boundary.
+    let mut filler = String::new();
+    for i in 1..=80_000u64 {
+        filler.push_str(&format!("{{\"off\":0,\"ms\":{i}}}\n"));
+    }
+    fs.append_lines(ZONE, "output.tsidx", filler.as_bytes()).unwrap();
+    let last = "{\"off\":5000,\"ms\":99}\n";
+    fs.append_lines(ZONE, "output.tsidx", last.as_bytes()).unwrap();
+    let size = fs.line_state(ZONE, "output.tsidx").unwrap().unwrap().size;
+    assert!(size > 1 << 20, "the sidecar spans more than one chunk: {size}");
+    assert_eq!(sidecar_at(&fs, ZONE, 5000).unwrap(), size - last.len() as i64);
+    assert_eq!(sidecar_at(&fs, ZONE, 0).unwrap(), 0, "the first record is at byte 0");
+    assert_eq!(sidecar_at(&fs, ZONE, 6000).unwrap(), size, "no record: the sidecar's end");
+}

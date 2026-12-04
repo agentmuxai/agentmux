@@ -111,6 +111,9 @@ pub enum Outcome {
     /// The file changed under the pass (rewritten, repaired, trimmed); the build was thrown away and
     /// the zone is tried again at the next pass.
     Stale,
+    /// The in-place plan disagreed with the file's own line counter (the boundary record no longer
+    /// describes it): the whole file is built again in the same pass instead of retrying the plan.
+    PlanMismatch,
     /// A check failed or the file could not be read; nothing changed. Counts and positions only.
     Failed(String),
     /// Asked to stop; the half-built file was thrown away.
@@ -205,20 +208,37 @@ fn compact_boundary(fs: &FileStore, zone: &str, gen: &str, size: i64) -> Option<
 
 /// The byte of `zone`'s receive-time sidecar where the first record at or after `covered` starts;
 /// the sidecar's size when there is none. A line that is not a record is counted as its bytes.
+///
+/// Streamed in chunks: a long-lived pane's sidecar reaches tens of megabytes (`stamps.rs`), and this
+/// runs once per zone for a done record written before `stamps_at` existed, on the hourly worker.
 fn sidecar_at(fs: &FileStore, zone: &str, covered: i64) -> Result<i64, String> {
+    const CHUNK: i64 = 1 << 20;
     let Some(state) = fs.line_state(zone, "output.tsidx").map_err(|e| format!("read: {e}"))? else { return Ok(0) };
     if state.size <= 0 {
         return Ok(0);
     }
-    let raw = fs.read_bytes_db(zone, "output.tsidx", 0, state.size).map_err(|e| format!("read: {e}"))?;
     let mut at = 0i64;
-    for line in String::from_utf8_lossy(&raw).split_inclusive('\n') {
-        if let Ok(v) = serde_json::from_str::<Value>(line.trim_end()) {
-            if v.get("off").and_then(Value::as_i64).is_some_and(|off| off >= covered) {
-                return Ok(at);
+    let mut buf: Vec<u8> = Vec::new();
+    let mut pos = 0i64;
+    while pos < state.size {
+        let len = CHUNK.min(state.size - pos);
+        buf.extend_from_slice(&fs.read_bytes_db(zone, "output.tsidx", pos, len).map_err(|e| format!("read: {e}"))?);
+        pos += len;
+        // Whole lines only, until the last chunk: a record can straddle two of them.
+        let mut used = 0usize;
+        for line in buf.split_inclusive(|b| *b == b'\n') {
+            if line.last() != Some(&b'\n') && pos < state.size {
+                break;
             }
+            if let Ok(v) = serde_json::from_str::<Value>(String::from_utf8_lossy(line).trim_end()) {
+                if v.get("off").and_then(Value::as_i64).is_some_and(|off| off >= covered) {
+                    return Ok(at + used as i64);
+                }
+            }
+            used += line.len();
         }
-        at += line.len() as i64;
+        buf.drain(..used);
+        at += used as i64;
     }
     Ok(state.size)
 }
@@ -652,7 +672,18 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
     // the done record names (SPEC_TRANSCRIPT_STORE_COMPACT_PASS_HOLD_2026_12_03.md §4). The first
     // pass, and a file rewritten since, builds the whole file as before.
     if let Some((covered, covered_lines, stamps_at)) = compact_boundary(fs, zone, &gen, size0) {
-        return run_in_place(fs, zone, opts, stop, report, gen, covered, covered_lines, stamps_at);
+        // An in-place plan the file's counter disagrees with is not a race: the boundary record is
+        // wrong for this file, so building the whole file once re-counts the prefix and writes a
+        // fresh boundary. Retrying in place would answer the same way every hour.
+        let out = run_in_place(fs, zone, opts, stop, report, gen.clone(), covered, covered_lines, stamps_at)?;
+        if matches!(out, Outcome::PlanMismatch) {
+            if !opts.dry_run {
+                discard(fs, zone);
+                report.created_next = false;
+            }
+            return run_full(fs, zone, opts, stop, report, gen);
+        }
+        return Ok(out);
     }
     run_full(fs, zone, opts, stop, report, gen)
 }
@@ -744,7 +775,7 @@ fn run_in_place(
     let mut swap = |b: &mut Build<'_>, old_size: i64| in_place_with_record(fs, zone, b, old_size, covered, covered_lines, stamps_at, opts);
     let out = build_windows(fs, zone, opts, stop, &mut b, &mut swap, true)?;
     // A pass that wrote nothing has no counts to report: the work it planned was thrown away.
-    if matches!(out, Outcome::AlreadyCompact | Outcome::Stopped | Outcome::Stale) {
+    if matches!(out, Outcome::AlreadyCompact | Outcome::Stopped | Outcome::Stale | Outcome::PlanMismatch) {
         return Ok(out);
     }
     Ok(finish(report, &b, out))
@@ -791,6 +822,7 @@ fn build_windows(
                     return Ok(Outcome::Swapped { new_gen });
                 }
                 SwapOutcome::Stale => return Ok(Outcome::Stale),
+                SwapOutcome::PlanMismatch => return Ok(Outcome::PlanMismatch),
                 SwapOutcome::NotBuilt => return Err("the built file is not counted".to_string()),
                 SwapOutcome::Behind { .. } => {
                     swaps += 1;
@@ -914,7 +946,7 @@ fn in_place_with_record(
     }
     let compacted = if next_size > 0 { fs.read_bytes_db(zone, NEXT, 0, next_size).map_err(|e| format!("read: {e}"))? } else { Vec::new() };
     let new_gen = next_counted.gen;
-    let Some(tail) = normalized_tail(fs, zone, &base.gen, b.pos, old_size, opts)? else {
+    let Some((tail, tail_lines)) = normalized_tail(fs, zone, &base.gen, b.pos, old_size, opts)? else {
         return Ok(SwapOutcome::Behind { old_size });
     };
     let mut byte_runs = b.byte_runs.clone();
@@ -942,6 +974,7 @@ fn in_place_with_record(
         base,
         old_size,
         kept_lines: covered_lines,
+        old_lines: b.old_lines + tail_lines,
         compacted: &compacted,
         tail: &tail.out,
         new_gen: &new_gen,
@@ -955,23 +988,37 @@ fn in_place_with_record(
 
 /// The live window `[pos, old_size)` as an append writes it: whole lines, blank lines left out (the
 /// runs that map them), and a torn last line left out once the file has been idle. `None` when the
-/// window must wait (too long, or a torn line still being written).
-fn normalized_tail(fs: &FileStore, zone: &str, gen: &str, pos: i64, old_size: i64, opts: &Options) -> Result<Option<TailCopy>, String> {
+/// window must wait (too long, or a torn line still being written). The count is the tail's counted
+/// (non-blank) lines, a torn last line included, as the file counter counts them.
+fn normalized_tail(
+    fs: &FileStore,
+    zone: &str,
+    gen: &str,
+    pos: i64,
+    old_size: i64,
+    opts: &Options,
+) -> Result<Option<(TailCopy, u64)>, String> {
     let bytes = old_size - pos;
     if bytes > opts.max_tail {
         return Ok(None);
     }
     if bytes <= 0 {
-        return Ok(Some(TailCopy { bytes: 0, out: Vec::new(), dropped: Vec::new() }));
+        return Ok(Some((TailCopy { bytes: 0, out: Vec::new(), dropped: Vec::new() }, 0)));
     }
     let Some(tail) = read_old(fs, zone, gen, pos, bytes)? else { return Ok(None) };
     let modts = old_modts(fs, zone)?;
     let now = agentmux_common::time::now_ms();
     let mut out = Vec::with_capacity(tail.len());
     let mut dropped = Vec::new();
+    let mut lines = 0u64;
     let mut at = pos;
     for raw in tail.split_inclusive(|b| *b == b'\n') {
         let whole = raw.ends_with(b"\n");
+        if !is_blank_line(raw) {
+            // The counter counts a torn last line too, so the whole old file's count is
+            // `old_lines` (the boundary's count plus the windows read) and these.
+            lines += 1;
+        }
         if !whole {
             // A torn last line is still being written unless the file has been idle for the settle
             // rule; then it is a fragment nobody will finish and it is left out (with its run).
@@ -986,7 +1033,7 @@ fn normalized_tail(fs: &FileStore, zone: &str, gen: &str, pos: i64, old_size: i6
         }
         at += raw.len() as i64;
     }
-    Ok(Some(TailCopy { bytes, out, dropped }))
+    Ok(Some((TailCopy { bytes, out, dropped }, lines)))
 }
 
 /// The receive-time records of the live window, moved to where their lines land: the sidecar's

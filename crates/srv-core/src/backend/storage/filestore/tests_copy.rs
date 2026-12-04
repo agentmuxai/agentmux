@@ -182,6 +182,7 @@ fn a_copy_after_an_in_place_rewrite_takes_the_new_generation() {
         base,
         old_size: old.len() as i64,
         kept_lines: 2,
+        old_lines: 4,
         compacted: b"c\n",
         tail: b"",
         new_gen: "0123456789abcdef",

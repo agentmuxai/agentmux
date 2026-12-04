@@ -279,6 +279,7 @@ fn an_in_place_rewrite_keeps_the_compact_prefix_and_replaces_only_the_end() {
         base,
         old_size: 11,
         kept_lines: 2,
+        old_lines: 4,
         compacted: b"c\n",
         tail: b"d\n",
         new_gen: "0123456789abcdef",
@@ -305,6 +306,7 @@ fn an_in_place_rewrite_is_behind_when_the_file_grew_and_stale_when_it_was_rewrit
         base: SwapBase { gen: gen(&fs, "output"), size: 2 },
         old_size: 4,
         kept_lines: 1,
+        old_lines: 2,
         compacted: b"b\n",
         tail: b"",
         new_gen: "0123456789abcdef",
@@ -342,6 +344,7 @@ fn an_in_place_rewrite_shortens_the_derived_files_for_the_kept_prefix() {
         base: SwapBase { gen: gen(&fs, "output"), size: 4 },
         old_size: 8,
         kept_lines: 2,
+        old_lines: 4,
         compacted: b"c\n",
         tail: b"d\n",
         new_gen: "0123456789abcdef",
@@ -376,6 +379,64 @@ fn an_in_place_rewrite_shortens_the_derived_files_for_the_kept_prefix() {
     let stamps = text(&fs, "output.tsidx");
     assert_eq!(stamps, "{\"off\":0,\"ms\":1}\n{\"off\":2,\"ms\":2}\n{\"off\":4,\"ms\":30}\n", "the prefix kept, the tail appended");
     assert!(!exists(&fs, "output.next"), "a dropped derived file is gone");
+}
+
+#[test]
+fn an_in_place_rewrite_drops_a_derived_file_whose_shortening_is_refused_and_the_reader_rebuilds() {
+    use crate::backend::blockcontroller::shell::indexing::{output_index, rebuild_output_idx};
+    let fs = mem();
+    put(&fs, "output", b"a\nb\nc\nd\n");
+    // The index describes the old file; the sidecar holds a record for each line.
+    let mut idx = Vec::new();
+    idx.extend_from_slice(&4u64.to_le_bytes());
+    idx.extend_from_slice(&0u64.to_le_bytes());
+    idx.extend_from_slice(&2u64.to_le_bytes());
+    fs.make_file(ZONE, "output.idx", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_data(ZONE, "output.idx", &idx).unwrap();
+    put(&fs, "output.tsidx", b"{\"off\":0,\"ms\":1}\n{\"off\":2,\"ms\":2}\n{\"off\":4,\"ms\":3}\n");
+    let header = 4u64.to_le_bytes();
+    // Both derived files grew after the pass computed the shortening: each `expected_size` is one
+    // byte short of what is there now, so `shorten_derived_in_tx` refuses and writes nothing.
+    let plan = InPlacePlan {
+        base: SwapBase { gen: gen(&fs, "output"), size: 4 },
+        old_size: 8,
+        kept_lines: 2,
+        old_lines: 4,
+        compacted: b"c\n",
+        tail: b"d\n",
+        new_gen: "0123456789abcdef",
+        shorten: vec![
+            Shorten::To {
+                name: "output.idx",
+                keep: 8 + 2 * 8,
+                header: &header,
+                meta: vec![("for_gen", serde_json::json!("0123456789abcdef"))],
+                append: &[],
+                expected_size: idx.len() as i64 - 1,
+            },
+            Shorten::To {
+                name: "output.tsidx",
+                keep: 34,
+                header: &[],
+                meta: vec![],
+                append: b"{\"off\":4,\"ms\":30}\n",
+                expected_size: text(&fs, "output.tsidx").len() as i64 - 1,
+            },
+        ],
+        drop: vec![],
+        rewrite: vec![],
+        records: vec![],
+    };
+    assert!(matches!(fs.compact_in_place(ZONE, "output", &plan).unwrap(), SwapOutcome::Swapped { .. }));
+    assert_eq!(text(&fs, "output"), "a\nb\nc\nd\n", "the file itself is rewritten regardless");
+    assert!(!exists(&fs, "output.idx"), "the stale index is dropped, not left behind");
+    assert!(!exists(&fs, "output.tsidx"), "the stale sidecar is dropped too");
+    // A reader finds no index and rebuilds it from the file, which is correct again.
+    assert!(output_index(&fs, ZONE).unwrap().fresh_lines.is_none());
+    let state = fs.line_state(ZONE, "output").unwrap().unwrap();
+    let built = rebuild_output_idx(&fs, ZONE, state.size as u64, state.counted.map(|c| c.gen)).expect("a rebuild");
+    assert_eq!(built, 4, "one entry per line");
+    assert_eq!(output_index(&fs, ZONE).unwrap().fresh_lines, Some(4), "fresh after the rebuild");
 }
 
 #[test]
