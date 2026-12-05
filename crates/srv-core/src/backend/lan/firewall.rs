@@ -761,16 +761,27 @@ impl FirewallGate {
 /// Adapter addresses the firewall covers. A managed policy that stops local rules
 /// applying, or a rule that could not be read, means coverage cannot be proven, so
 /// nothing is covered (spec 4.3: never claim coverage that cannot be proven).
+///
+/// Each address is judged on its own: `coverage_with` succeeds when *any* of an
+/// adapter's addresses matches a rule's local scope, so judging the adapter as a
+/// whole would put an address outside that scope into the gate.
 pub fn covered_addresses(snapshot: &Snapshot, exe: &str, needs: &[Need]) -> HashSet<Ipv4Addr> {
     if snapshot.local_rules_ignored || snapshot.unreadable_rules > 0 {
         return HashSet::new();
     }
-    snapshot
-        .adapters
-        .iter()
-        .filter(|a| adapter_state_with(&snapshot.rules, exe, needs, a, snapshot.profiles) == AdapterState::Covered)
-        .flat_map(|a| a.ipv4.iter().copied())
-        .collect()
+    let mut covered = HashSet::new();
+    for adapter in &snapshot.adapters {
+        let Some(category) = adapter.category else {
+            continue;
+        };
+        let settings = snapshot.profiles.get(category);
+        for ip in &adapter.ipv4 {
+            if coverage_with(&snapshot.rules, exe, needs, category, settings, &[*ip]) == Coverage::Covered {
+                covered.insert(*ip);
+            }
+        }
+    }
+    covered
 }
 
 /// Watch the OS firewall while the LAN setting is on and tell the windows what it
@@ -843,11 +854,15 @@ pub fn spawn_watcher(
                     continue;
                 }
             };
-            // The viewer's port is read every tick: it comes and goes with the viewer listener.
-            let needs = lan_needs(web_port, ws_port, super::super::viewer::advertised_viewer_port());
+            // The viewer's port belongs in the status verdict, which must tell the
+            // truth about a viewer a paired phone cannot reach — but not in the
+            // gate: a gate that waited for a port only the viewer creates would
+            // stop the listeners, clear the port, and re-enable them on the next
+            // tick. The gate asks only for the ports the LAN listeners bind.
+            let report_needs = lan_needs(web_port, ws_port, super::super::viewer::advertised_viewer_port());
             // The listener gate follows the same verdict the status bar shows.
-            gate.set(covered_addresses(&snapshot, &exe, &needs));
-            let report = report(&snapshot, &exe, &needs);
+            gate.set(covered_addresses(&snapshot, &exe, &lan_needs(web_port, ws_port, None)));
+            let report = report(&snapshot, &exe, &report_needs);
             let wire = report.status.wire().to_string();
             let changed = last.as_deref() != Some(wire.as_str());
             if changed && report.status != FirewallStatus::Ok {
@@ -1282,6 +1297,34 @@ mod tests {
         let covered = covered_addresses(&snap, EXE, &needs());
         assert_eq!(covered, HashSet::from([private.ipv4[0]]));
         assert!(!covered.contains(&public.ipv4[0]), "a Public adapter with no allow rule must not be bound");
+    }
+
+    #[test]
+    fn the_gate_checks_each_address_against_an_address_scoped_rule() {
+        let mut multi = adapter("Ethernet", Some(Category::Private));
+        multi.ipv4 = vec!["203.0.113.7".parse().unwrap(), "203.0.113.8".parse().unwrap()];
+        let snap = Snapshot {
+            rules: vec![
+                FwRule {
+                    proto: Proto::Tcp,
+                    local_ports: PortSpec::parse("29700-29799"),
+                    local_addresses: LocalScope::parse("203.0.113.7"),
+                    ..rule("tcp")
+                },
+                FwRule { proto: Proto::Udp, local_ports: PortSpec::parse("5353,29700,47891"), ..rule("udp") },
+            ],
+            adapters: vec![multi],
+            ..Snapshot::default()
+        };
+        let covered = covered_addresses(&snap, EXE, &needs());
+        assert!(
+            covered.contains(&"203.0.113.7".parse().unwrap()),
+            "the address the rule names is covered"
+        );
+        assert!(
+            !covered.contains(&"203.0.113.8".parse().unwrap()),
+            "an address outside the rule's local scope must not be bound"
+        );
     }
 
     #[test]
