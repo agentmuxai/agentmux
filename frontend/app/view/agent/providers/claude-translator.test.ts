@@ -96,6 +96,14 @@ describe("ClaudeTranslator", () => {
                 expect(t.translate(reply("msg_2")).map((e) => e.type)).toEqual(["text", "session_end"]);
             });
 
+            it("does not let fragments of an interrupted reply hide the next turn's reply", () => {
+                const t = new ClaudeTranslator({ replay: true });
+                t.translate({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "half a rep" } } });
+                t.translate({ type: "result", subtype: "error_during_execution", is_error: true, result: "cut off" });
+                t.translate({ type: "user", message: { role: "user", content: "next question" } });
+                expect(t.translate(reply("msg_9")).map((e) => e.type)).toEqual(["text", "session_end"]);
+            });
+
             it("leaves a subagent's reply out of the main thread, and the live path as it was", () => {
                 expect(new ClaudeTranslator({ replay: true }).translate(reply("msg_1", { parent_tool_use_id: "toolu_1" })).map((e) => e.type)).toEqual(["session_end"]);
                 expect(new ClaudeTranslator().translate(reply("msg_1")).map((e) => e.type)).toEqual(["session_end"]);
