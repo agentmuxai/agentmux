@@ -93,6 +93,13 @@ fn plan_lines(plan: &UpdatePlan) -> Vec<String> {
     for line in &plan.stopping {
         lines.push(format!("  The restart stops: {line}"));
     }
+    if let Some(first) = plan.behind.first() {
+        let channel = first.split(' ').next().unwrap_or_default();
+        lines.push(format!(
+            "  Other instances on this install stay on their old version until they restart: {}. `agentmux --channel {channel} restart` moves one.",
+            plan.behind.join(", ")
+        ));
+    }
     lines
 }
 

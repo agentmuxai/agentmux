@@ -53,6 +53,9 @@ pub struct UpdatePlan {
     pub stopping: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download: Option<PlanDownload>,
+    /// Other instances of this install still on an older version, as `<channel> runs <version>`: they move when restarted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub behind: Vec<String>,
     /// The version `--rollback` would go back to, when it can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rollback_to: Option<String>,
@@ -128,6 +131,9 @@ pub async fn plan(ask: bool) -> UpdatePlan {
             plan.rollback_to = None;
             plan.rollback_blocked = Some(why);
         }
+    }
+    if let InstallKind::HeadlessUser { base, .. } = check::install_kind() {
+        plan.behind = super::behind::behind_now(&base, &plan.current);
     }
     plan.rollback = super::rollback::progress();
     plan.failure = super::handover::last_failure();

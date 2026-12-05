@@ -47,7 +47,7 @@ fn current_name(base: &Path) -> Option<String> {
 
 /// `path` with links resolved as far as it exists (a program that is gone since has no file to resolve), spelled alike on every
 /// system: forward slashes, no `\\?\` prefix, and lower case on Windows.
-fn resolved(path: &Path) -> String {
+pub(super) fn resolved(path: &Path) -> String {
     let mut rest = Vec::new();
     let mut head = path.to_path_buf();
     let base = loop {
@@ -69,7 +69,7 @@ fn resolved(path: &Path) -> String {
 }
 
 /// Is a program of `running` inside `folder`? Whole folder names only: `0.60.48` is not `0.60.480`.
-fn in_use(folder: &Path, running: &[PathBuf]) -> bool {
+pub(super) fn in_use(folder: &Path, running: &[PathBuf]) -> bool {
     let folder = format!("{}/", resolved(folder).trim_end_matches('/'));
     running.iter().any(|p| resolved(p).starts_with(&folder))
 }
@@ -105,7 +105,7 @@ pub(crate) fn removable(base: &Path, current: &str, now: u64, running: &[PathBuf
 }
 
 /// The programs running now, by the file each runs from.
-fn running_programs() -> Vec<PathBuf> {
+pub(super) fn running_programs() -> Vec<PathBuf> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
     let mut sys = sysinfo::System::new();
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet));
