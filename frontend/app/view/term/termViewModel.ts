@@ -45,6 +45,7 @@ import { META_OSC_TITLE } from "@/app/store/meta-keys";
 import type { BlockControllerRuntimeStatus } from "@/types/rpc/BlockControllerRuntimeStatus";
 import { isNewerControllerStatus } from "./controller-status";
 import type { ConnStatus } from "@/types/rpc/ConnStatus";
+import { programKeepsRightClick } from "./term-mouse-mode";
 /** The header's Start or Restart: a row of the pane's menu. */
 function startRestartButton(icon: string, title: string, click: () => void): IconButtonDecl {
     return { elemtype: "iconbutton", icon, click, title };
@@ -56,6 +57,9 @@ class TermViewModel {
     viewType: string;
     connected: boolean;
     termRef: { current: TermWrap | null } = { current: null };
+
+    /** A program in the terminal that asked for mouse reports (tmux with `mouse on`) gets the right-click; Shift opens the pane menu. */
+    keepsRightClick = (e: MouseEvent): boolean => programKeepsRightClick(this.termRef.current?.terminal?.modes.mouseTrackingMode, e.shiftKey);
     /** The block's meta — the host context's, reactive. */
     meta: Accessor<MetaType | undefined>;
     /** Whether this tab's pane has focus (multi-input follows it). */

@@ -477,7 +477,10 @@ jobs:
           # of installing libgtk-3-dev (a CEF-only need, dropped with this
           # split; GTK pulls in the X11/xcb stack transitively), not because
           # anything here actually needs GTK itself.
-          bash scripts/ci-apt.sh install -y libwayland-dev libxkbcommon-dev libdbus-1-dev pkg-config libxcb1-dev
+          # tmux: the tmux tests (SPEC_TMUX_SUPPORT_2026_12_05.md §12.1); ubuntu-latest ships 3.4, and
+          # the install is explicit so an image change cannot silently drop it. The harness's own job
+          # (.github/workflows/tmux-tests.yml) covers macOS and the pinned versions.
+          bash scripts/ci-apt.sh install -y libwayland-dev libxkbcommon-dev libdbus-1-dev pkg-config libxcb1-dev tmux
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -502,7 +505,7 @@ jobs:
       # tests it runs (the nextest step below), and checks the other crates there.
       - name: cargo check --tests (CEF-free crates)
         if: matrix.os == 'windows-latest'
-        run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats
+        run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats -p agentmux-tmux-testkit
 
       # Catches stale-assertion breaks (e.g. #1876's pre-JEKT expectations)
       # in the same CEF-free scope.
@@ -655,7 +658,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
       # Keep this crate list identical to the `rust` job's.
       - name: cargo check --tests (CEF-free crates)
-        run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats
+        run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats -p agentmux-tmux-testkit
 
   # Windows test EXECUTION on the PR (SPEC_CI_CHECK_PLACEMENT_PROTOCOL_2026_09_21.md
   # §6 said to restore a targeted Windows subset if Windows-only runtime
@@ -689,6 +692,10 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      # The runner has 4 cores and about 16 GB; four rustc processes compiling the large crates together ran out of
+      # memory twice (`rustc-LLVM ERROR: out of memory`), on a main commit and on a pull request. Three at a time
+      # trades some build time (the job has 35 minutes, a cold build about 18) for headroom.
+      CARGO_BUILD_JOBS: 3
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.99.1

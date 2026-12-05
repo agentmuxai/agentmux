@@ -65,7 +65,6 @@
 
 use serde::Deserialize;
 
-use crate::backend::obj::Block;
 use crate::backend::service::{get_arg, WebCallType, WebReturnType};
 use crate::backend::vault::signins::{self, Space};
 
@@ -81,6 +80,7 @@ pub(super) async fn handle_credential_service(state: &AppState, call: &WebCallTy
         "Lookup" => handle_lookup(state, call),
         "Save" => handle_save(state, call),
         "Delete" => handle_delete(state, call),
+        "Rechallenged" => handle_rechallenged(state, call),
         "Fill" => handle_fill(state, call),
         "Offer" => handle_offer(state, call),
         "Settled" => handle_settled(state, call),
@@ -178,13 +178,7 @@ fn handle_resolve_identity(state: &AppState, call: &WebCallType) -> WebReturnTyp
         Ok(a) => a,
         Err(e) => return WebReturnType::error(format!("credential.ResolveIdentity: {e}")),
     };
-    let profile = state
-        .mstore
-        .get::<Block>(&args.block_id)
-        .ok()
-        .flatten()
-        .and_then(|b| signins::profile_for_tab(b.meta.get(crate::server::browser_identity::IDENTITY_META_KEY).and_then(|v| v.as_str())))
-        .unwrap_or_default();
+    let profile = crate::server::vault_prompt_share::tab_profile(state, &args.block_id);
     WebReturnType::success(serde_json::json!({ "identity_id": profile }))
 }
 
@@ -209,6 +203,8 @@ fn handle_lookup(state: &AppState, call: &WebCallType) -> WebReturnType {
         Err(e) => return WebReturnType::error(format!("credential.Lookup: {e}")),
     };
     let Some(space) = args.space() else { return WebReturnType::success(serde_json::json!({ "found": false })) };
+    // The site asked again for a prompt it was just answered: whatever the answer was, nothing is recorded for it.
+    crate::server::prompt_realm::cancel(&space);
     match signins::find(&state.identity_store, &space) {
         Ok(Some((_, username))) => WebReturnType::success(serde_json::json!({
             "found": true,
@@ -238,9 +234,30 @@ fn lookup_shared(state: &AppState, space: &Space) -> WebReturnType {
             "agent": found.agent,
             "approval": if found.granted { "granted" } else { "ask" },
         })),
-        Ok(None) => WebReturnType::success(serde_json::json!({ "found": false })),
+        Ok(None) => lookup_first(state, space),
         Err(e) => {
             tracing::warn!("[credential] Lookup of a shared sign-in failed: {e}");
+            WebReturnType::error("lookup failed")
+        }
+    }
+}
+
+/// No login holds this prompt's realm: the one login for the site that names none may answer it once
+/// ([`crate::backend::vault::prompt_match`]). The answer says `first_use` and `approval: ask`, and never `granted`: the
+/// first use is the person's "Allow once" or nothing, whatever "Always" they gave any login before.
+fn lookup_first(state: &AppState, space: &Space) -> WebReturnType {
+    match crate::server::vault_prompt_share::lookup_first(state, space) {
+        Ok(Some(found)) => {
+            let mut answer = serde_json::json!({ "found": true, "username": found.username, "first_use": true, "approval": "ask" });
+            if let Some(agent) = found.agent {
+                answer["shared"] = serde_json::json!(true);
+                answer["agent"] = serde_json::json!(agent);
+            }
+            WebReturnType::success(answer)
+        }
+        Ok(None) => WebReturnType::success(serde_json::json!({ "found": false })),
+        Err(e) => {
+            tracing::warn!("[credential] Lookup of a first-use sign-in failed: {e}");
             WebReturnType::error("lookup failed")
         }
     }
@@ -294,7 +311,9 @@ fn handle_delete(state: &AppState, call: &WebCallType) -> WebReturnType {
         Err(e) => return WebReturnType::error(format!("credential.Delete: {e}")),
     };
     let Some(space) = args.space() else { return WebReturnType::success_empty() };
+    crate::server::prompt_realm::cancel(&space);
     // The profile's own sign-in is the one that was filled when it has one; otherwise it was a shared one.
+    // (A first-use login names no realm yet, so neither finds it: a site's repeated 401 never marks it refused.)
     let refused = match signins::find(&state.identity_store, &space) {
         Ok(None) => crate::server::vault_prompt_share::refused(state, &space),
         _ => signins::refused(&state.identity_store, &space),
@@ -309,6 +328,19 @@ fn handle_delete(state: &AppState, call: &WebCallType) -> WebReturnType {
             WebReturnType::error("delete failed")
         }
     }
+}
+
+/// The site asked again for a prompt right after the browser answered it, in a pane an agent drives (where nothing is
+/// deleted): nothing is recorded for that answer.
+fn handle_rechallenged(_state: &AppState, call: &WebCallType) -> WebReturnType {
+    let args: ProtectionSpaceArgs = match get_arg(&call.args, 0) {
+        Ok(a) => a,
+        Err(e) => return WebReturnType::error(format!("credential.Rechallenged: {e}")),
+    };
+    if let Some(space) = args.space() {
+        crate::server::prompt_realm::cancel(&space);
+    }
+    WebReturnType::success_empty()
 }
 
 #[derive(Deserialize)]
@@ -493,7 +525,11 @@ fn handle_fill(state: &AppState, call: &WebCallType) -> WebReturnType {
     let Some(space) = args.space() else { return WebReturnType::error("no stored credential for this pane") };
     // The profile's own sign-in first; in an agent's own profile that holds none, the one shared with the agent.
     let filled = match signins::fill(&state.identity_store, &space) {
-        Ok(None) => crate::server::vault_prompt_share::fill(state, &space),
+        Ok(None) => match crate::server::vault_prompt_share::fill(state, &space) {
+            // Neither holds this realm: the one login for the site that names none, once ([`lookup_first`]).
+            Ok(None) => crate::server::vault_prompt_share::fill_first(state, &space),
+            shared => shared,
+        },
         own => own,
     };
     match filled {

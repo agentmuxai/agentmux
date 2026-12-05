@@ -415,6 +415,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentmux-tmux-testkit"
+version = "0.60.58"
+dependencies = [
+ "portable-pty",
+ "tempfile",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

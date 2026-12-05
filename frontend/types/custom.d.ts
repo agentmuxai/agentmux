@@ -1146,6 +1146,9 @@ declare global {
          *  the `acceptsInput` capability. */
         paste?: (text: string) => void;
         getSettingsMenuItems?: () => ContextMenuItem[];
+        /** A view whose content takes right-clicks itself (a terminal while a program asked for mouse reports): true keeps
+         *  the pane menu closed for this click. Omitted: the pane menu opens, as for every other view. */
+        keepsRightClick?: (e: MouseEvent) => boolean;
         /** `browserCtx` is populated only for a browser pane's synthetic
          *  context menu (its native overlay content has no real DOM
          *  `contextmenu` event to carry this info — see

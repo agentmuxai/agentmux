@@ -227,7 +227,6 @@
 102 crates/srv/src/bootstrap/stores.rs::prepare_in_process
 113 crates/srv/src/bootstrap/watchers.rs::start_parent_watcher
 111 crates/srv/src/messaging/discord/gateway.rs::handle_dispatch
-130 crates/srv/src/messaging/slack/socket.rs::run_session
 104 crates/srv/src/sagas/agent_teardown.rs::close_cli
 123 crates/srv/src/sagas/close_pane.rs::run_inner
 101 crates/srv/src/sagas/delete_block.rs::run_inner
@@ -250,7 +249,6 @@
 118 crates/srv/src/server/muxspect_handlers.rs::handle_muxspect_find
 105 crates/srv/src/server/reactive.rs::try_cloud_relay
 110 crates/srv/src/server/remote_ops/receive.rs::receive
-130 crates/srv/src/server/service/host_ipc.rs::handle_register
 115 crates/srv/src/server/service/session_other_builds.rs::restore
 118 crates/srv/src/server/service/tab_move.rs::handle_move_block_to_tab
 122 crates/srv/src/server/service/tab_move.rs::handle_promote_block_to_tab

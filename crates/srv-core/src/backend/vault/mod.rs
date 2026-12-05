@@ -35,6 +35,7 @@ pub mod linked;
 pub mod pace;
 pub mod proposals;
 pub mod plain_export;
+pub mod prompt_match;
 pub mod requests;
 pub mod endpoint_key;
 pub mod route_key;
@@ -364,7 +365,7 @@ fn new_id_besides(store: &Store, kind: &str, label: &str, taken: &[String]) -> R
 }
 
 /// The actions that use an entry's value: one of an expired entry says so.
-const USES: &[&str] = &["filled a web form", signins::SIGNED_IN, "ran a command", "revealed", "copied", route_key::USED];
+const USES: &[&str] = &["filled a web form", signins::SIGNED_IN, prompt_match::SIGNED_IN_AT_PROMPT, "ran a command", "revealed", "copied", route_key::USED];
 
 /// Adds a line to the activity log; a failure to is logged, not raised.
 pub fn record(store: &Store, entry_id: &str, entry_label: &str, actor: &str, action: &str, target: &str, outcome: &str) {

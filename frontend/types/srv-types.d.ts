@@ -892,6 +892,7 @@ declare global {
         "remote:agent"?: string;
         "term:allowbracketedpaste"?: boolean;
         "term:shiftenternewline"?: boolean;
+        "term:macoptionismeta"?: boolean;
         "term:agentmaxruntimehours"?: number;
         "term:agentidletimeoutmins"?: number;
         "term:conndebug"?: string;
@@ -1164,6 +1165,7 @@ declare global {
         "term:scrollsensitivity"?: number;
         "term:allowbracketedpaste"?: boolean;
         "term:shiftenternewline"?: boolean;
+        "term:macoptionismeta"?: boolean;
         "browser:searchsuggestions"?: boolean;
         /** Downloads in a browser pane open the Save As dialog. On unless false; off saves into Downloads. */
         "browser:askdownloadlocation"?: boolean;

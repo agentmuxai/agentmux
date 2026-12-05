@@ -367,8 +367,9 @@ impl AgentMuxHandler {
         };
 
         let request_id = uuid::Uuid::new_v4().to_string();
-        let origin = origin_url.map(CefString::to_string).unwrap_or_default();
         let host_str = host.map(CefString::to_string).unwrap_or_default();
+        // The server that answered 401, never the page that asked for the resource (see `challenger_origin`).
+        let origin = crate::credential_broker::challenger_origin(&origin_url.map(CefString::to_string).unwrap_or_default(), &host_str, port, is_proxy != 0);
         let realm_str = realm.map(CefString::to_string).unwrap_or_default();
         let is_proxy_bool = is_proxy != 0;
 

@@ -83,6 +83,37 @@ pub(crate) fn close_approval_window(window_id: &str) {
 /// feel like a hang.
 const SRV_CALL_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// The origin a saved sign-in is matched against: the server that answered 401, the challenger, and never the page that
+/// asked for the resource. CEF names the challenger twice, as `host` and `port` and inside `origin_url`; a first use
+/// writes a realm onto a login for that origin, so the two must agree. When they do not (a page on one site whose
+/// subresource on another raised the challenge, if `origin_url` names the page), the origin is rebuilt from the
+/// challenger's own host and port (with the scheme `origin_url` has), so a login saved for the page's site is never
+/// offered for another server's challenge. A proxy's challenge keeps what CEF gave (its sign-ins are never a first use).
+pub(crate) fn challenger_origin(origin_url: &str, host: &str, port: i32, is_proxy: bool) -> String {
+    if is_proxy {
+        return origin_url.to_string();
+    }
+    let bare = |h: &str| h.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    let Ok(u) = reqwest::Url::parse(origin_url) else { return String::new() };
+    let same_host = u.host_str().is_some_and(|h| bare(h) == bare(host));
+    let same_port = port <= 0 || u.port_or_known_default().map(i32::from) == Some(port);
+    if same_host && same_port {
+        return origin_url.to_string();
+    }
+    tracing::warn!("[credential-broker] the challenge's origin names another server than its host and port: the origin is the challenger's");
+    let host = if host.contains(':') && !host.starts_with('[') { format!("[{host}]") } else { host.to_string() };
+    let default = match u.scheme() {
+        "https" => 443,
+        "http" => 80,
+        _ => -1,
+    };
+    if port <= 0 || port == default {
+        format!("{}://{host}", u.scheme())
+    } else {
+        format!("{}://{host}:{port}", u.scheme())
+    }
+}
+
 /// Entry point called from `on_auth_credentials` right after it parks the
 /// CEF `AuthCallback` in `browser_pane::auth` (unchanged). Spawns the
 /// async identity-resolve → keychain-lookup → (approval-window | fall
@@ -117,7 +148,7 @@ pub fn on_auth_challenge(
 /// No saved sign-in could answer: the prompt for the person, and an agent driving the pane is told so (the page stays
 /// blank while the prompt waits, and there is nothing the agent can do to answer it). A person's pane is told nothing.
 fn fall_through_noticed(state: &Arc<AppState>, block_id: &str, request_id: &str, origin: &str, host: &str, port: i32, realm: &str, is_proxy: bool) {
-    crate::client::agent_notice::auth_notice(state, block_id, "auth_required", host, port, realm);
+    crate::client::agent_notice::auth_notice(state, block_id, "auth_required", origin, host, port, realm, is_proxy);
     fall_through_to(state, block_id, request_id, origin, host, port, realm, is_proxy);
 }
 
@@ -137,8 +168,16 @@ async fn refused_again(
     realm: &str,
     is_proxy: bool,
 ) {
+    // The site asked again right after the answer: a first use at this prompt is not recorded (srv writes a realm only
+    // when nothing asked again), in a pane an agent drives as in one the person uses.
+    let _ = call_credential_service(
+        state,
+        "Rechallenged",
+        serde_json::json!({ "identity_id": identity_id, "origin": origin, "realm": realm, "is_proxy": is_proxy }),
+    )
+    .await;
     if crate::client::agent_notice::drives(state, block_id) {
-        crate::client::agent_notice::auth_notice(state, block_id, "auth_refused", host, port, realm);
+        crate::client::agent_notice::auth_notice(state, block_id, "auth_refused", origin, host, port, realm, is_proxy);
         if let Some(cb) = crate::browser_pane::auth::take(request_id) {
             use cef::ImplAuthCallback;
             cb.cancel();
@@ -164,7 +203,7 @@ async fn refused_again(
 
 /// Tell an agent driving the pane of one parked request what became of the saved sign-in the person was asked about.
 pub(crate) fn tell_parked(state: &Arc<AppState>, p: &approval::ParkedRequest, kind: &'static str, r: &approval::ResolvedApproval) {
-    crate::client::agent_notice::auth_notice(state, &p.block_id, kind, &r.host, r.port, &r.realm);
+    crate::client::agent_notice::auth_notice(state, &p.block_id, kind, &r.origin, &r.host, r.port, &r.realm, r.is_proxy);
 }
 
 /// The approval could not be used (its secret could not be read): every parked request gets the ordinary prompt, one per
@@ -206,8 +245,17 @@ pub(crate) async fn answer_approved(state: &Arc<AppState>, resolved: &approval::
 /// Whether the Vault's Lookup answer says the person already chose "always" for this agent and profile, so no per-use
 /// approval window is shown. Anything other than the exact word `granted` (a missing field, `ask`, a typo) asks the
 /// person as before.
+///
+/// Never for a first use ([`is_first_use`]): that answer is the person's "Allow once" or nothing, whatever an earlier
+/// "Always" said, so a `granted` that comes with `first_use` is read as a question.
 fn is_granted(lookup: &serde_json::Value) -> bool {
-    lookup.get("approval").and_then(|v| v.as_str()) == Some("granted")
+    lookup.get("approval").and_then(|v| v.as_str()) == Some("granted") && !is_first_use(lookup)
+}
+
+/// Whether the Vault's Lookup answer is the login that names no realm yet answering the first prompt it meets: the
+/// approval window then says whose box this is, and offers "Allow once" and "Deny" only.
+fn is_first_use(lookup: &serde_json::Value) -> bool {
+    lookup.get("first_use").and_then(|v| v.as_bool()) == Some(true)
 }
 
 /// The person already chose "always" for this agent and profile: answer the prompt now, with no window. A request for a
@@ -308,7 +356,7 @@ async fn run_challenge(
     }
     let masked_username = lookup.get("username").and_then(|v| v.as_str()).unwrap_or("").to_string();
     // The person's yes is asked (below); an agent driving the pane is told that is what the page waits for.
-    crate::client::agent_notice::auth_notice(&state, &block_id, "auth_waiting_approval", &host, port, &realm);
+    crate::client::agent_notice::auth_notice(&state, &block_id, "auth_waiting_approval", &origin, &host, port, &realm, is_proxy);
 
     match approval::reserve_or_join(
         &identity_id,
@@ -329,7 +377,7 @@ async fn run_challenge(
             );
         }
         approval::Reservation::New { approval_id } => {
-            match open_approval_window(&state, &block_id, &approval_id, &origin, &realm, is_proxy, &masked_username)
+            match open_approval_window(&state, &block_id, &approval_id, &origin, &realm, is_proxy, &masked_username, is_first_use(&lookup))
             {
                 Ok(window_id) => {
                     // The reservation can be cancelled (pane closed) or time
@@ -424,6 +472,7 @@ fn open_approval_window(
     realm: &str,
     is_proxy: bool,
     masked_username: &str,
+    first_use: bool,
 ) -> Result<String, String> {
     let parent_label = state
         .browser_pane_window_label(block_id)
@@ -435,6 +484,7 @@ fn open_approval_window(
         "realm": realm,
         "is_proxy": is_proxy,
         "masked_username": masked_username,
+        "first_use": first_use,
     })
     .to_string();
 
@@ -680,6 +730,26 @@ mod tests {
     }
 
     #[test]
+    fn the_origin_matched_is_the_server_that_answered_401_and_never_the_page_that_asked() {
+        use super::challenger_origin as c;
+        assert_eq!(c("https://site-a.example.com", "site-a.example.com", 443, false), "https://site-a.example.com");
+        assert_eq!(c("https://Site-A.example.com:443/login?x=1", "site-a.example.com", 443, false), "https://Site-A.example.com:443/login?x=1");
+        assert_eq!(c("http://127.0.0.1:8080/", "127.0.0.1", 8080, false), "http://127.0.0.1:8080/");
+        assert_eq!(c("http://[::1]:8080/", "::1", 8080, false), "http://[::1]:8080/");
+        // A page on A whose subresource on B raised the challenge: whichever of the two CEF names, B's login is the only
+        // one that could answer, and A's is never offered for it.
+        assert_eq!(c("https://site-a.example.com/", "site-b.example.com", 443, false), "https://site-b.example.com");
+        assert_eq!(c("https://site-a.example.com/", "site-b.example.com", 8443, false), "https://site-b.example.com:8443");
+        assert_eq!(c("https://site-b.example.com:8443/", "site-b.example.com", 443, false), "https://site-b.example.com");
+        assert_eq!(c("http://site-a.example.com/", "::1", 8080, false), "http://[::1]:8080");
+        assert_eq!(c("https://site-a.example.com.site-b.example.com", "site-a.example.com", 443, false), "https://site-a.example.com");
+        assert_eq!(c("not a url", "site-a.example.com", 443, false), "");
+        assert_eq!(c("", "site-a.example.com", 443, false), "");
+        // A proxy's challenge is passed on as it came.
+        assert_eq!(c("https://site-a.example.com/", "proxy.example.net", 3128, true), "https://site-a.example.com/");
+    }
+
+    #[test]
     fn only_the_word_granted_skips_the_approval_window() {
         let a = |v: serde_json::Value| super::is_granted(&v);
         assert!(a(serde_json::json!({ "found": true, "approval": "granted" })));
@@ -687,6 +757,17 @@ mod tests {
         assert!(!a(serde_json::json!({ "found": true })), "an older srv sends no field: the person is asked");
         assert!(!a(serde_json::json!({ "found": true, "approval": "Granted" })));
         assert!(!a(serde_json::json!({ "found": true, "approval": true })));
+    }
+
+    #[test]
+    fn a_first_use_is_always_asked_about_even_when_srv_says_granted() {
+        let a = |v: serde_json::Value| super::is_granted(&v);
+        assert!(!a(serde_json::json!({ "found": true, "approval": "granted", "first_use": true })));
+        assert!(a(serde_json::json!({ "found": true, "approval": "granted", "first_use": false })));
+        assert!(super::is_first_use(&serde_json::json!({ "first_use": true })));
+        for not in [serde_json::json!({}), serde_json::json!({ "first_use": false }), serde_json::json!({ "first_use": "true" }), serde_json::json!({ "first_use": 1 })] {
+            assert!(!super::is_first_use(&not), "{not}");
+        }
     }
 
     use super::recent_fill;
