@@ -939,6 +939,8 @@ declare global {
         "agent:spend_warning"?: { at: number; scope: "agent" | "route"; cap: number; spent: number; route: string; place: string } | null;
         /** The context stayed far over its compaction budget after srv sent /compact twice: a line above the composer, until it is back under. */
         "agent:context_warning"?: { at: number; context: number } | null;
+        /** srv sent the compaction the agent scheduled itself (`Agents compact`) at `at`: the context hover names the agent as the cause of the manual compaction that follows. Cleared (null) when nothing was sent. */
+        "agent:compact_by_agent"?: { at: number } | null;
         /** The daily spend cap is used and the gateway refuses the agent's requests: the stop card. Cleared (null) by a raise, a reset or a new UTC day. */
         "agent:spend_stopped"?: { at: number; scope: "agent" | "route"; cap: number; spent: number; route: string; place: string } | null;
         /** The `at` of the stop whose card the person dismissed (the stop itself stays). */

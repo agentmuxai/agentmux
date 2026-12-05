@@ -139,6 +139,15 @@ fn fresh_supported(provider: &str, container: bool) -> Result<(), &'static str> 
     }
 }
 
+/// The pane's mark that the agent itself scheduled its latest compaction (`Agents compact`): `{at}`, the moment srv sent it.
+/// The pane's hover names the agent as the cause of a manual compaction that follows it (the CLI reports that as `manual`,
+/// the same as one the person typed). Taken off (null) when nothing was sent.
+pub(crate) const AGENT_COMPACT_META_KEY: &str = "agent:compact_by_agent";
+
+pub(crate) fn agent_compaction_marker(now_ms: i64) -> serde_json::Value {
+    json!({ "at": now_ms })
+}
+
 /// `POST /api/v1/agent/self/compact`: `scheduled` (runs when the caller's turn
 /// ends) or `refused` with why.
 pub(crate) async fn handle_compact_self(
@@ -401,6 +410,8 @@ async fn compact_when_turn_ends(state: AppState, block_id: String, message: Stri
             context_reading::compact_sent(&block_id, false);
             return;
         }
+        // Before the send, so the pane has it by the time the boundary arrives (the hover names the agent as the cause).
+        crate::server::spend_watch::set_meta(&state, &block_id, AGENT_COMPACT_META_KEY, agent_compaction_marker(agentmux_common::time::now_ms()));
         if acp {
             context_reading::begin_acp_compaction(&block_id);
         }
@@ -424,6 +435,10 @@ async fn compact_when_turn_ends(state: AppState, block_id: String, message: Stri
         // Before the session opens there is no turn to wait for: give it a moment.
         tokio::time::sleep(SESSION_WAIT).await;
     }
+    if outcome.is_err() {
+        // Nothing was sent: take the mark off, so a later /compact the person types is not read as the agent's.
+        crate::server::spend_watch::set_meta(&state, &block_id, AGENT_COMPACT_META_KEY, serde_json::Value::Null);
+    }
     context_reading::compact_sent(&block_id, outcome.is_ok());
     match outcome {
         Ok(()) => tracing::info!(block_id = %block_id, tokens = context_reading::tokens_now(&block_id), "self-compaction sent"),
@@ -440,6 +455,12 @@ async fn compact_when_turn_ends(state: AppState, block_id: String, message: Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_scheduled_compaction_is_marked_on_the_pane_with_the_time_it_was_sent() {
+        assert_eq!(AGENT_COMPACT_META_KEY, "agent:compact_by_agent");
+        assert_eq!(agent_compaction_marker(1_796_450_000_000), json!({ "at": 1_796_450_000_000_i64 }));
+    }
 
     #[test]
     fn a_compaction_refused_for_a_running_turn_or_a_session_not_yet_open_is_tried_again() {

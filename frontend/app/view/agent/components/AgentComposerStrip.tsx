@@ -43,7 +43,7 @@
 import type { AutoCompactPoint } from "@/app/store/agent-pane-state/auto-compact";
 import type { CompactionState } from "@/app/store/agent-pane-state/types";
 import type { ContextCompactedNode } from "../../../agent-model/types";
-import { compactionOnlyTitle, type CompactionHistory } from "./compaction-hover";
+import { compactionOnlyTitle, readAgentCompactAt, type CompactionHistory } from "./compaction-hover";
 import { formatCompactNumber } from "@/util/format-count";
 import clsx from "clsx";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, type Accessor, type JSX } from "solid-js";
@@ -217,7 +217,9 @@ interface StripRefs {
 
 /** What the reading's hover says about compactions; undefined when the strip is not given the history. */
 function compactionHistoryOf(props: AgentComposerStripProps): CompactionHistory | undefined {
-    return props.lastCompaction === undefined ? undefined : { last: props.lastCompaction, running: props.compacting };
+    return props.lastCompaction === undefined
+        ? undefined
+        : { last: props.lastCompaction, running: props.compacting, agentSentAt: readAgentCompactAt(props.blockAtom?.()?.meta) };
 }
 
 function createStripDerived(props: AgentComposerStripProps): StripDerived {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { compactionHistoryLines, latestCompaction } from "./compaction-hover";
+import { AGENT_COMPACT_WINDOW_MS, compactionHistoryLines, latestCompaction, readAgentCompactAt } from "./compaction-hover";
 
 const card = (id: string, timestamp: number) =>
     ({ type: "context_compacted", id, tokensBefore: 100_000, tokensAfter: 4_000, contextAfter: 30_000, timestamp, source: "real", trigger: "auto" }) as never;
@@ -35,5 +35,38 @@ describe("compactionHistoryLines", () => {
 
     it("says there is none, once", () => {
         expect(compactionHistoryLines({ last: null })).toEqual(["No compaction yet in this conversation."]);
+    });
+});
+
+describe("a compaction the agent scheduled itself", () => {
+    const at = Date.now();
+    const manual = (timestamp: number) => ({ ...(card("m", timestamp) as object), trigger: "manual" }) as never;
+
+    it("is named as the agent's when srv sent it just before the manual compaction", () => {
+        const lines = compactionHistoryLines({ last: manual(at + 120_000), agentSentAt: at });
+        expect(lines[0]).toContain("the agent chose to compact (Agents compact)");
+    });
+
+    it("is still the person's /compact when none was sent, or the agent's was sent after it, or long before it", () => {
+        expect(compactionHistoryLines({ last: manual(at + 1_000), agentSentAt: null })[0]).toContain("you ran /compact");
+        expect(compactionHistoryLines({ last: manual(at - 1_000), agentSentAt: at })[0]).toContain("you ran /compact");
+        expect(compactionHistoryLines({ last: manual(at + AGENT_COMPACT_WINDOW_MS + 1), agentSentAt: at })[0]).toContain("you ran /compact");
+    });
+
+    it("never turns an automatic compaction into the agent's", () => {
+        expect(compactionHistoryLines({ last: card("a", at + 1_000), agentSentAt: at })[0]).toContain("auto-compaction");
+    });
+
+    it("names the agent as the cause of the one running now", () => {
+        const lines = compactionHistoryLines({ last: null, running: { trigger: "manual", startedAt: at + 5_000 }, agentSentAt: at });
+        expect(lines[0]).toMatch(/^Compacting now \(the agent chose to compact \(Agents compact\)\), started /);
+    });
+
+    it("is read from the pane's meta, and only a real time counts", () => {
+        expect(readAgentCompactAt({ "agent:compact_by_agent": { at: 1234 } })).toBe(1234);
+        expect(readAgentCompactAt({ "agent:compact_by_agent": null })).toBeNull();
+        expect(readAgentCompactAt({ "agent:compact_by_agent": { at: "soon" } })).toBeNull();
+        expect(readAgentCompactAt({})).toBeNull();
+        expect(readAgentCompactAt(undefined)).toBeNull();
     });
 });
