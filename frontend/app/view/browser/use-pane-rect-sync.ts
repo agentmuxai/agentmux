@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { isViewsPanesOnWindows } from "@/app/platform/pane-backend";
+import { badgeNeedsStrip } from "@/app/platform/pane-backend";
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, type Accessor } from "solid-js";
 import { getApi } from "@/util/app-api";
 import { FLOATER_BROWSER_EDGE_INSET } from "@/app/workspace/floater-resize";
@@ -279,7 +279,7 @@ export function usePaneRectSync(params: PaneRectSyncParams): PaneRectSync {
         }
         const rect = { x, y, width, height };
         const held = dragHold.apply(rect);
-        return model.splitterDragging?.() && !isViewsPanesOnWindows() ? insetForSizeBadge(held, dpr) : held;
+        return model.splitterDragging?.() && badgeNeedsStrip() ? insetForSizeBadge(held, dpr) : held;
     };
 
     /** CSS-pixel rect (same coordinate space as `getBoundingClientRect`
@@ -292,7 +292,7 @@ export function usePaneRectSync(params: PaneRectSyncParams): PaneRectSync {
             x: Math.round(r.x),
             y: Math.round(r.y),
             w,
-            h: model.splitterDragging?.() && !isViewsPanesOnWindows() ? Math.max(1, h - SIZE_BADGE_STRIP_CSS) : h,
+            h: model.splitterDragging?.() && badgeNeedsStrip() ? Math.max(1, h - SIZE_BADGE_STRIP_CSS) : h,
         };
     };
 

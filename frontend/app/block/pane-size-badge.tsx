@@ -21,7 +21,8 @@
  * Spec: docs/specs/SPEC_PANE_RESIZE_DIMENSION_OVERLAY_2026_05_26.md.
  */
 
-import { isViewsPanesOnWindows } from "@/app/platform/pane-backend";
+import { badgeNeedsStrip, isViewsPanesOnWindows } from "@/app/platform/pane-backend";
+import { usePaneOverlayRect, type OverlayRect } from "@/app/platform/pane-overlay";
 import { getPaneRect } from "@/app/platform/pane-rect-registry";
 import { getApi } from "@/util/app-api";
 import { createEffect, createSignal, onCleanup, onMount, type JSX } from "solid-js";
@@ -47,6 +48,28 @@ export const PaneSizeBadge = (props: PaneSizeBadgeProps): JSX.Element => {
     });
     onCleanup(() => {
         if (inPage()) void getApi().browserPanes.setBadge?.(props.blockId!, null);
+    });
+
+    // A browser pane whose page can be cut: the badge is shown in a hole in the page, which keeps its full height
+    // (a pane that cannot be cut stops its page short of the badge instead: badgeNeedsStrip). The hole follows the
+    // badge while the pane moves and resizes, a frame at a time, and only a browser pane's badge does this.
+    const [hole, setHole] = createSignal<OverlayRect | undefined>();
+    const cutsHole = (): boolean =>
+        !!props.blockId && !isViewsPanesOnWindows() && !badgeNeedsStrip() && getPaneRect(props.blockId) != null;
+    usePaneOverlayRect(hole);
+    createEffect(() => {
+        if (!cutsHole()) return;
+        let frame = 0;
+        const follow = () => {
+            frame = requestAnimationFrame(follow);
+            if (!badgeEl || size().w === 0) return;
+            const r = badgeEl.getBoundingClientRect();
+            const next = { x: Math.round(r.x), y: Math.round(r.y), w: Math.ceil(r.width), h: Math.ceil(r.height) };
+            const was = hole();
+            if (!was || was.x !== next.x || was.y !== next.y || was.w !== next.w || was.h !== next.h) setHole(next);
+        };
+        frame = requestAnimationFrame(follow);
+        onCleanup(() => cancelAnimationFrame(frame));
     });
 
     onMount(() => {

@@ -51,3 +51,13 @@ export function hidesPaneUnderOverlay(): boolean {
     const ua = navigator.userAgent;
     return (ua.includes("Linux") && !ua.includes("Windows")) || isViewsPanesOnWindows();
 }
+
+/**
+ * Whether the pane size badge (drawn over a pane while a splitter is dragged) needs the page to stop short of it: a
+ * pane whose host cannot cut a hole in the page and so hides the page under any overlay (Linux, or a Views pane
+ * without a clip). A pane that can be cut shows the badge in a hole in its page and keeps its full height; a Views
+ * pane on Windows draws the badge inside its page.
+ */
+export function badgeNeedsStrip(): boolean {
+    return !isViewsPanesOnWindows() && hidesPaneUnderOverlay();
+}
