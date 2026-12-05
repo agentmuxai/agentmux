@@ -25,6 +25,9 @@ pub fn for_call(command: &str, declared_background: bool) -> &'static str {
 /// a file or an argument that is called `wait` is not one.
 const OWN_HANDLING: &[&str] = &["wait", "nohup", "setsid", "disown"];
 
+/// Words after which a command is still to come.
+const KEYWORDS: &[&str] = &["if", "then", "elif", "else", "do", "while", "until", "time", "!"];
+
 /// The word being read, and where the command stands.
 #[derive(Default)]
 struct Scan {
@@ -50,8 +53,8 @@ impl Scan {
         if self.command_position && !quoted && OWN_HANDLING.contains(&word.as_str()) {
             self.handled = true;
         }
-        // `NAME=value cmd`: the assignment is not the command.
-        if !(self.command_position && assignment) {
+        // `NAME=value cmd` and `if cmd`: the assignment and the keyword are not the command.
+        if !(self.command_position && (assignment || KEYWORDS.contains(&word.as_str()))) {
             self.command_position = false;
         }
     }
@@ -74,9 +77,12 @@ pub fn starts_background_job(command: &str) -> bool {
     while i < chars.len() {
         let c = chars[i];
         if comment {
-            comment = c != '\n';
-            i += 1;
-            continue;
+            // The newline that ends a comment is a newline like any other: a here-document begins after it.
+            if c != '\n' {
+                i += 1;
+                continue;
+            }
+            comment = false;
         }
         if single {
             single = c != '\'';
@@ -132,6 +138,12 @@ pub fn starts_background_job(command: &str) -> bool {
                     scan.found = true;
                 }
                 scan.separator();
+            }
+            // `(( flags & 4 ))`: an arithmetic command, where `&` is a bitwise operator.
+            '(' if scan.command_position && after == '(' => {
+                i = skip_arithmetic(&chars, i + 2);
+                scan.command_position = false;
+                continue;
             }
             ';' | '|' | '(' | ')' | '{' | '}' => scan.separator(),
             c if c.is_whitespace() => scan.end_word(),
@@ -266,6 +278,24 @@ mod tests {
         assert!(!starts_background_job("echo $(( flags & 4 ))"));
         // A job after the here-document counts.
         assert!(starts_background_job("cat <<EOF\nx\nEOF\n./server &"));
+    }
+
+    #[test]
+    fn a_comment_ends_at_its_newline_like_any_other_line() {
+        // A here-document declared before a comment still starts after the comment's line.
+        assert!(!starts_background_job("cat <<EOF # write documentation\nfish & chips\nEOF"));
+        // The command position resets there, so a wait on the next line counts.
+        assert!(!starts_background_job("sleep 1 & echo started # log\nwait"));
+        assert!(starts_background_job("echo hi # note\n./server &"));
+    }
+
+    #[test]
+    fn an_arithmetic_command_is_not_a_job() {
+        assert!(!starts_background_job("(( flags & 4 )) && echo set"));
+        assert!(!starts_background_job("if (( a & 1 )); then echo odd; fi"));
+        assert!(starts_background_job("(( n++ )); ./server &"));
+        // A subshell is not arithmetic.
+        assert!(starts_background_job("( ./server & )"));
     }
 
     #[test]
