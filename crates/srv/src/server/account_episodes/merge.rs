@@ -77,6 +77,7 @@ fn merge(state: &AppState, root: Option<&std::path::Path>, all: &[IdentityAccoun
     let provider = canonical(&keep.provider);
     let same_provider: Vec<IdentityAccount> = all.iter().filter(|a| canonical(&a.provider) == provider).cloned().collect();
     for dup in m.drop.iter().filter_map(|id| all.iter().find(|a| a.id == *id)) {
+        retarget_queued_switches(state, &dup.id, &keep.id);
         let linked = agents_on(state, &dup.id);
         let mut moved = Vec::new();
         for agent in &linked {
@@ -87,7 +88,7 @@ fn merge(state: &AppState, root: Option<&std::path::Path>, all: &[IdentityAccoun
                 // No pane wants to run: link it and leave it stopped (a switch would start it).
                 Standing::Idle => match super::moves::relink(state, agent, keep, &provider) {
                     Ok(_) => {
-                        follow_to(state, agent, &dup.id, &keep.id);
+                        follow_to(state, agent, dup, keep, &provider);
                         moved.push(agent.clone());
                     }
                     Err(e) => tracing::warn!(target: "identity", agent = %agent, error = %e, "identity.merge: could not link an agent to the login kept"),
@@ -146,16 +147,41 @@ fn standing(state: &AppState, agent: &str, keep_id: &str) -> Standing {
     }
 }
 
-/// An agent's stopped panes launched on the login removed: they follow it to the login kept, so no
-/// pane is left naming a login that is gone.
-fn follow_to(state: &AppState, agent: &str, from: &str, to: &str) {
-    let ids: Vec<String> = super::switch::open_panes(state, agent)
+/// A switch someone queued to the login removed (`agent:pending_account`, for an agent mid-turn on another
+/// account) lands on the login kept, so the removal doesn't drop it.
+fn retarget_queued_switches(state: &AppState, from: &str, to: &str) {
+    let ids: Vec<String> = tab_blocks(&state.mstore)
         .into_iter()
-        .filter(|b| b.meta.get(crate::backend::agent_state::RUN_ACCOUNT_META_KEY).and_then(|v| v.as_str()) == Some(from))
+        .filter(|b| b.meta.get(super::switch::META_PENDING_ACCOUNT).and_then(|v| v.as_str()) == Some(from))
         .map(|b| b.oid)
         .collect();
     let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-    crate::server::prep::set_block_meta(state, &ids, &[(crate::backend::agent_state::RUN_ACCOUNT_META_KEY, serde_json::json!(to))]);
+    crate::server::prep::set_block_meta(state, &ids, &[(super::switch::META_PENDING_ACCOUNT, serde_json::json!(to))]);
+}
+
+/// An agent's stopped panes that launched on, or are set to use, the login removed follow it to the login
+/// kept without starting: the pane names the login kept, and its config-dir variable points at that login's
+/// folder, so a later sign-in check or recovery doesn't look in a folder that is gone.
+fn follow_to(state: &AppState, agent: &str, dup: &IdentityAccount, keep: &IdentityAccount, provider: &str) {
+    let dup_dir = match &dup.secret_ref {
+        SecretRef::OAuthConfigDir { dir } => Some(dir.as_str()),
+        _ => None,
+    };
+    let env_var = crate::backend::providers::get_provider(provider).map(|p| p.auth_config_dir_env_var).filter(|v| !v.is_empty());
+    for pane in super::switch::open_panes(state, agent) {
+        let launched_on_dup = pane.meta.get(crate::backend::agent_state::RUN_ACCOUNT_META_KEY).and_then(|v| v.as_str()) == Some(dup.id.as_str());
+        let env_on_dup = match (dup_dir, env_var) {
+            (Some(dir), Some(var)) => crate::backend::blockcontroller::cmd_env_of(&pane.meta).get(var).is_some_and(|v| v == dir),
+            _ => false,
+        };
+        if !launched_on_dup && !env_on_dup {
+            continue;
+        }
+        super::switch::refresh_auth_env(state, &pane, keep, provider);
+        if launched_on_dup {
+            crate::server::prep::set_block_meta(state, &[pane.oid.as_str()], &[(crate::backend::agent_state::RUN_ACCOUNT_META_KEY, serde_json::json!(keep.id))]);
+        }
+    }
 }
 
 /// Whether a pane that may run launched on account `id` (`agent:run_account`).
