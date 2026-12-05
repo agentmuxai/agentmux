@@ -760,7 +760,7 @@ jobs:
   # not require, and why a release may go out without each:
   #   - container-image: the agent image is pushed to a registry, not attached to the release; the signed manifest names
   #     it by digest when there is one, and without one the app pulls the image's version tag (see sign-release).
-  #   - linux-upgrade-check, publish-linux-repo, winget, ms-store: they run after publish and need it, so they can't hold it.
+  #   - linux-upgrade-check, headless-upgrade-check, publish-linux-repo, winget, ms-store: they run after publish and need it, so they can't hold it.
   # Skipped is accepted only where a switch turns the job off on purpose: gate (a run that is not a release), check-macos,
   # cef-runtime-pins, build-macos (no Apple identity set up) and sign-release (RELEASE_SIGNING_ENABLED is not 'true').
   # scripts/release-publish-needs.test.mjs fails when a package job stops being required here.
@@ -957,6 +957,21 @@ jobs:
     uses: agentmuxai/agentmux/.github/workflows/linux-upgrade-check.yml@main
     with:
       to-version: ${{ needs.gate.outputs.version }}
+
+  # After the release is out: the previous release's Headless upgrades to this one with `agentmux update --yes`, and test builds prove the
+  # refusals and the rollback (scripts/headless-upgrade-harness). It only reports (`report-only`: an error annotation and the job summary on
+  # a failure); the release is already published. It shares no build output with the release: it uploads no artifact the release or publish
+  # jobs download, and its cargo cache key is its own.
+  headless-upgrade-check:
+    name: Headless upgrade check
+    needs: [gate, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    permissions:
+      contents: read
+    uses: agentmuxai/agentmux/.github/workflows/headless-upgrade-check.yml@main
+    with:
+      to-version: ${{ needs.gate.outputs.version }}
+      report-only: true
 
   # After the release is out: its .deb and .rpm go into the signed apt and dnf repository, which is then read back
   # from containers. Does nothing until the repository's variables are set (publish-linux-repo.yml has the list).

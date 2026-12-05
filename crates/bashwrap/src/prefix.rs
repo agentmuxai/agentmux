@@ -389,7 +389,10 @@ pub async fn run(script: String) -> Result<i32> {
              told: it runs in the folder Claude Code gave it, and no agent's saved folder is used or changed"
         );
     }
+    let background = args.declared_background;
     let result = crate::bash_wrap::run_command(args, script).await;
+    // After the output, where the model reads it: a job started with `&` ended with the call.
+    print!("{}", crate::background_hint::for_call(&command, background));
     if let Some(task) = report {
         // Bounded past the publish's own timeout; main exits right after.
         let _ = tokio::time::timeout(Duration::from_secs(6), task).await;

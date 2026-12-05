@@ -136,6 +136,20 @@ async fn check_names_the_other_instances_that_stay_on_the_old_version() {
     assert!(!alone.said_has("stay on their old version"));
 }
 
+#[tokio::test]
+async fn an_up_to_date_server_still_names_the_instances_that_lag() {
+    let mut current = plan("0.60.55", "up-to-date");
+    current.behind = vec!["work runs 0.60.54".into()];
+    let mut screen = Screen::default();
+    assert_eq!(run(&Fake::new(current), &mut screen, &mut Script::default(), &Options { check: true, ..Options::default() }).await, 0);
+    assert!(screen.said_has("AgentMux Headless 0.60.55 is up to date."));
+    assert!(screen.said_has("work runs 0.60.54"));
+    assert!(screen.said_has("`agentmux --channel work restart`"));
+    let mut alone = Screen::default();
+    assert_eq!(run(&Fake::new(plan("0.60.55", "up-to-date")), &mut alone, &mut Script::default(), &Options { check: true, ..Options::default() }).await, 0);
+    assert!(!alone.said_has("stay on their old version"));
+}
+
 fn yes() -> Options {
     Options { yes: true, ..Options::default() }
 }

@@ -104,12 +104,17 @@ pub(crate) fn removable(base: &Path, current: &str, now: u64, running: &[PathBuf
     out
 }
 
-/// The programs running now, by the file each runs from.
-pub(super) fn running_programs() -> Vec<PathBuf> {
+/// The processes running now with the file each runs from: process id and program.
+pub(super) fn running_processes() -> Vec<(u32, PathBuf)> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
     let mut sys = sysinfo::System::new();
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet));
-    sys.processes().values().filter_map(|p| p.exe().map(Path::to_path_buf)).collect()
+    sys.processes().iter().filter_map(|(pid, p)| p.exe().map(|exe| (pid.as_u32(), exe.to_path_buf()))).collect()
+}
+
+/// The programs running now, by the file each runs from.
+pub(super) fn running_programs() -> Vec<PathBuf> {
+    running_processes().into_iter().map(|(_, exe)| exe).collect()
 }
 
 /// One look at `base`: remove what [`removable`] says may go, logging each. Returns the names removed.
