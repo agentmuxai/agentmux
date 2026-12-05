@@ -28,7 +28,11 @@ node scripts/test-release/make-key.mjs --out "$OUT/other-key" --thumbprint "$THU
 export AGENTMUX_TEST_RELEASE_ORIGIN="$ORIGIN"
 export AGENTMUX_TEST_RELEASE_KEY_FILE="$OUT/key/release-key.bin"
 
-restore() { git checkout -q -- Cargo.toml Cargo.lock 2>/dev/null || true; }
+# The workspace version is edited for the second build: keep the files as they were (with any uncommitted change of yours)
+# and put exactly those back, whatever happens.
+ASIDE="$(mktemp -d)"
+cp Cargo.toml Cargo.lock "$ASIDE/"
+restore() { cp "$ASIDE/Cargo.toml" "$ASIDE/Cargo.lock" . 2>/dev/null || true; rm -rf "$ASIDE"; }
 trap restore EXIT
 
 pack() { # version

@@ -7,12 +7,12 @@ name: Headless upgrade check
 #              passes, a package changed after it was signed is refused, a release signed by another key is refused, a program that
 #              will not start is refused, and a new version that never answers is rolled back.
 #
-# It is called from release-core.yml after `publish` and can be run by hand for any pair of published releases. A pull request that
-# changes the harness or this file runs it too, on the latest published release against the one before it.
+# It can be called after a release publishes (`report-only: true`) and run by hand for any pair of published releases. A pull request
+# that changes the harness or this file runs it too, on the latest published release against the one before it.
 #
-# After a release it reports and never blocks: the release is already published. A failure leaves an error annotation and the
-# failed cases in the run's job summary; the job itself ends green so a flaky registry never marks the Release red. On a pull
-# request a failure fails the check.
+# Report-only (an explicit input, not the event: a called workflow sees its caller's event): every step that can fail ends green, and
+# a failure leaves an error annotation and the failed cases in the job summary, so a flaky registry never marks a Release red. Without
+# it (a pull request, a manual run) a failed case fails the check.
 
 on:
   pull_request:
@@ -26,6 +26,11 @@ on:
         description: 'The release to upgrade to, like 0.60.8 (no leading v)'
         required: true
         type: string
+      report-only:
+        description: 'Report a failure as an annotation and never fail the run (set by the release workflow)'
+        required: false
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       to-version:
@@ -53,10 +58,11 @@ jobs:
       TO: ${{ inputs.to-version }}
     steps:
       - uses: actions/checkout@v4
+        continue-on-error: ${{ inputs.report-only == true }}
 
       - name: Pick the releases
         id: pick
-        continue-on-error: ${{ github.event_name != 'workflow_dispatch' && github.event_name != 'pull_request' }}
+        continue-on-error: ${{ inputs.report-only == true }}
         shell: bash
         env:
           FROM_IN: ${{ inputs.from-version }}
@@ -72,6 +78,7 @@ jobs:
           [[ "$TO" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$TO' is not a release version"; exit 1; }
           FROM="${FROM_IN#v}"
           [ -n "$FROM" ] || FROM=$(published | awk -v to="$TO" '$0 == to { seen = 1 } !seen { last = $0 } END { print last }')
+          if [ -n "$FROM" ] && ! [[ "$FROM" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::'$FROM' is not a release version"; exit 1; fi
           echo "from=$FROM" >> "$GITHUB_OUTPUT"
           echo "to=$TO" >> "$GITHUB_OUTPUT"
           # 0.60.57 is the first release whose Headless upgrades itself.
@@ -86,11 +93,14 @@ jobs:
       - name: Run the harness
         id: harness
         if: ${{ steps.pick.outputs.run == 'true' }}
-        continue-on-error: ${{ github.event_name != 'workflow_dispatch' && github.event_name != 'pull_request' }}
+        continue-on-error: ${{ inputs.report-only == true }}
         shell: bash
+        env:
+          FROM_VERSION: ${{ steps.pick.outputs.from }}
+          TO_VERSION: ${{ steps.pick.outputs.to }}
         run: |
           set -o pipefail
-          scripts/headless-upgrade-harness/run.sh real "${{ steps.pick.outputs.from }}" "${{ steps.pick.outputs.to }}" 2>&1 | tee "$RUNNER_TEMP/published.log"
+          scripts/headless-upgrade-harness/run.sh real "$FROM_VERSION" "$TO_VERSION" 2>&1 | tee "$RUNNER_TEMP/published.log"
 
       - name: Summary
         if: ${{ always() && steps.pick.outputs.run == 'true' }}
@@ -99,8 +109,8 @@ jobs:
           { echo '```'; grep -E '^(==|  PASS|  FAIL)|cases? .*FAILED|all cases passed' "$RUNNER_TEMP/published.log" | cut -c1-300 || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Report a failure
-        if: ${{ steps.harness.outcome == 'failure' && github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch' }}
-        run: echo "::error::The Headless upgrade check from ${{ steps.pick.outputs.from }} to ${{ steps.pick.outputs.to }} failed after the release published; see the job summary."
+        if: ${{ inputs.report-only == true && (steps.pick.outcome == 'failure' || steps.harness.outcome == 'failure') }}
+        run: echo "::error::The Headless upgrade check from the previous release to this one failed or could not run after the release published; see the job summary and the failed step."
 
   built:
     name: test builds, refusals and rollback
@@ -110,28 +120,36 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        continue-on-error: ${{ inputs.report-only == true }}
       - uses: dtolnay/rust-toolchain@1.99.1
+        continue-on-error: ${{ inputs.report-only == true }}
         with:
           components: clippy, rustfmt
       - uses: rui314/setup-mold@v1
+        continue-on-error: ${{ inputs.report-only == true }}
+      # Its own cache key: the harness's builds share no build output with the release's.
       - uses: Swatinem/rust-cache@v2
+        continue-on-error: ${{ inputs.report-only == true }}
         with:
           key: headless-upgrade-harness
       - name: Build the test-only packages
+        id: build
+        continue-on-error: ${{ inputs.report-only == true }}
         shell: bash
         run: scripts/headless-upgrade-harness/build-test-packages.sh "$RUNNER_TEMP/packages"
       - name: Run the harness
         id: harness
-        continue-on-error: ${{ github.event_name != 'workflow_dispatch' && github.event_name != 'pull_request' }}
+        if: ${{ steps.build.outcome == 'success' }}
+        continue-on-error: ${{ inputs.report-only == true }}
         shell: bash
         run: |
           set -o pipefail
           scripts/headless-upgrade-harness/run.sh built "$RUNNER_TEMP/packages" 2>&1 | tee "$RUNNER_TEMP/built.log"
       - name: Summary
-        if: ${{ always() }}
+        if: ${{ always() && steps.harness.outcome != 'skipped' }}
         shell: bash
         run: |
           { echo '```'; grep -E '^(==|  PASS|  FAIL)|cases? .*FAILED|all cases passed' "$RUNNER_TEMP/built.log" | cut -c1-300 || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Report a failure
-        if: ${{ steps.harness.outcome == 'failure' && github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch' }}
-        run: echo "::error::The Headless upgrade check with test builds failed after the release published; see the job summary."
+        if: ${{ inputs.report-only == true && (steps.build.outcome == 'failure' || steps.harness.outcome == 'failure') }}
+        run: echo "::error::The Headless upgrade check with test builds failed or could not run after the release published; see the job summary and the failed step."
