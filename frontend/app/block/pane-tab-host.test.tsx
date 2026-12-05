@@ -160,6 +160,19 @@ describe("adaptPaneTabInstance", () => {
         expect(vm.blockBg?.()).toBe(bg);
     });
 
+    // A terminal whose program asked for mouse reports keeps the right-click:
+    // the host's context-menu handler reads this off the ViewModel.
+    it("forwards keepsRightClick to the host ViewModel", () => {
+        const keepsRightClick = vi.fn(() => true);
+        const vm = adaptPaneTabInstance(manifest, makePaneTabHostContext("b1", {} as any), {
+            component: () => null as any,
+            keepsRightClick,
+        });
+        const e = { shiftKey: false } as MouseEvent;
+        expect(vm.keepsRightClick?.(e)).toBe(true);
+        expect(keepsRightClick).toHaveBeenCalledWith(e);
+    });
+
     // useSearch runs when the view mounts, after the adapter: Ctrl+F must see
     // the find bar created later, not a copy taken at adapt time.
     it("reads the find bar live", () => {
@@ -200,6 +213,7 @@ describe("adaptPaneTabInstance", () => {
         expect(vm.searchAtoms).toBeUndefined();
         expect(vm.getSelection).toBeUndefined();
         expect(vm.paste).toBeUndefined();
+        expect(vm.keepsRightClick).toBeUndefined();
         expect(vm.setProgressBarMount).toBeUndefined();
         expect(vm.blockBg).toBeUndefined();
         expect(vm.setViewName).toBeUndefined();

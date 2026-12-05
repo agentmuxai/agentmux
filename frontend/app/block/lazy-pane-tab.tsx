@@ -160,6 +160,7 @@ function createStandIn(
         search: () => real()?.search?.(),
         selection: () => real()?.selection?.() ?? window.getSelection()?.toString() ?? "",
         paste: (text) => real()?.paste?.(text),
+        keepsRightClick: (e) => real()?.keepsRightClick?.(e) ?? false,
         progressMount: (el) => {
             progressEl = el;
             real()?.progressMount?.(el);
