@@ -350,7 +350,6 @@ async fn a_test_controller_never_opens_a_daemon() {
     assert!(c.health().is_none());
 }
 
-
 /// The cache's time left for `name`, if it has an entry.
 fn agent_cache_left(c: &LanDiscoveryController, name: &str) -> Option<std::time::Duration> {
     c.agent_cache.read().unwrap().get(name).map(|e| e.expires.saturating_duration_since(std::time::Instant::now()))
@@ -365,14 +364,14 @@ async fn a_peer_that_gave_no_answer_is_not_remembered_as_the_agent_being_elsewhe
     *c.peers_for_test.lock().unwrap() = vec![peer_at("127.0.0.1:1")];
     assert!(c.find_agent("charlie-agent", &http).await.is_none());
     let left = agent_cache_left(&c, "charlie-agent").expect("the miss is remembered");
-    assert!(left <= std::time::Duration::from_secs(3), "an unheard peer: a short memory, not {left:?}");
+    assert!(left <= std::time::Duration::from_secs(agent_lookup::UNHEARD_MISS_SECS), "an unheard peer: a short memory, not {left:?}");
 
     let (said_no, _) = routed_peer(vec![]).await;
     let c = controller();
     *c.peers_for_test.lock().unwrap() = vec![peer_at(&said_no)];
     assert!(c.find_agent("charlie-agent", &http).await.is_none());
     let left = agent_cache_left(&c, "charlie-agent").unwrap();
-    assert!(left > std::time::Duration::from_secs(30), "every peer said no: the full memory, not {left:?}");
+    assert!(left > std::time::Duration::from_secs(LAN_AGENT_CACHE_TTL_SECS / 2), "every peer said no: the full memory, not {left:?}");
 }
 
 /// One fan-out that left a peer unheard is repeated at once, so a peer that failed once and answers the second time still
@@ -407,4 +406,21 @@ Connection: close
     let found = c.find_agent("charlie-agent", &http).await;
     assert!(found.is_some(), "the second ask finds it");
     assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+/// A peer that stays unheard is asked less and less often: each miss in a row remembers the next for longer.
+#[tokio::test]
+async fn a_peer_that_stays_unheard_is_asked_less_and_less_often() {
+    let http = reqwest::Client::new();
+    let c = controller();
+    *c.peers_for_test.lock().unwrap() = vec![peer_at("127.0.0.1:1")];
+    let mut remembered = Vec::new();
+    for _ in 0..4 {
+        assert!(c.find_agent("charlie-agent", &http).await.is_none());
+        remembered.push(agent_cache_left(&c, "charlie-agent").unwrap().as_secs_f64().ceil() as u64);
+        // The memory has run out, as it would after its time; the streak stays.
+        c.agent_cache.write().unwrap().get_mut("charlie-agent").unwrap().expires = std::time::Instant::now();
+    }
+    assert!(remembered.windows(2).all(|w| w[1] >= w[0]), "{remembered:?}");
+    assert!(remembered[3] > remembered[0], "{remembered:?}");
 }

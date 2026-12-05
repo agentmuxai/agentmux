@@ -291,6 +291,8 @@ struct LanCacheEntry {
     peer_url: Option<String>,
     auth_key: String,
     expires: std::time::Instant,
+    /// Misses in a row in which a peer gave no answer, so a peer that stays down is asked less often (agent_lookup.rs).
+    unheard_streak: u32,
 }
 
 /// One in-flight `GET /agentmux/reactive/agent?id=…` against a single peer.
@@ -1597,7 +1599,8 @@ impl LanDiscoveryController {
     /// lan_key)` for the first peer that responds 2xx to the agent-lookup
     /// endpoint. Results — both positive and negative — are cached for
     /// `LAN_AGENT_CACHE_TTL_SECS` seconds to avoid a blocking peer fan-out on
-    /// every inject for cloud-only agents.
+    /// every inject for cloud-only agents. A miss in which a peer gave no answer is
+    /// remembered only briefly (`agent_lookup`).
     ///
     /// Security:
     /// the value broadcast in the mDNS TXT record / UDP probe response
