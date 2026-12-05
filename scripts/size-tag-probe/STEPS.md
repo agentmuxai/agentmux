@@ -1,0 +1,47 @@
+Pixel probe for the Browser pane's size tag: steps for a host run
+=================================================================
+
+Spec: `docs/specs/SPEC_PANE_ATTACHED_PANEL_SIZE_TAG_2026_12_05.md`, sections 9.3 and 10 (phase 0). Task #49237.
+
+The question: when a Browser pane is dragged larger and smaller with a splitter, is the page's new area painted
+(H1), does the tag's box lag the pane (H2), is it the wrong size at 125% and 150% (H3), or is it something else (H5).
+The probe counts the frames where it is wrong. Two runs, each at 100% and 150% display scale:
+
+- run 1: branch `jory/size-tag-probe` (current `origin/main` plus the probe only);
+- run 2: branch `jory/size-tag-probe-hole` (this branch plus the earlier hole attempt, frontend only).
+
+The script was written without a live window to try it on, so expect to fix a selector or an ffmpeg option on the
+first go. A fix to the script is fine; say what you changed.
+
+Setup (each run)
+----------------
+1. Build and start your own dev instance from the commit (`task dev TITLE=probe-<label>`, with its own CDP port, for
+   example `AGENTMUX_CDP_PORT=9331`). Its window must be the only AgentMux window on that port, visible, not
+   minimised, and nothing over it while the run takes about 10 seconds. One tab, two panes side by side.
+2. Set the display scale (100%, then 150%) and start the dev instance after the change.
+3. Open a Browser pane (any page) next to a second pane. `node scripts/size-tag-probe/probe.mjs --cdp 9331 --list` prints each pane's block id and rect: note the Browser pane's.
+4. `node scripts/size-tag-probe/probe.mjs --cdp 9331 --block <id> --label main-100 --out <dir>` prints a page URL
+   (`http://127.0.0.1:<port>/`) and waits up to two minutes. Go to that URL in that Browser pane
+   (its page must be the red one, the rest of the tab a second pane); the run starts 1.5 seconds after the page
+   is first requested.
+5. The run: green tag, one fast splitter drag out and back (synthetic DevTools input; no real mouse or keyboard),
+   an ffmpeg capture of the window's client area at 60 fps, then one JSON line.
+
+Needs `ffmpeg` on the PATH (or `FFMPEG=<path>`), and Node with the repo's `ws` package (run from the repo root).
+
+The result line
+---------------
+`frames`, `missingTag` (frames with no green box at all), `holeFrames` and `worstHole` (frames with pixels inside the
+page's box that are neither red nor green: a band or a stale area), `shortFrames` (frames where the red page is smaller
+than the pane's own rect: the new area is not painted; rough, one frame either way). Per-frame numbers are in
+`<out>/<label>.json`.
+
+Reading it
+----------
+- H1: `shortFrames` above 1 while the pane grows, on main.
+- H2: `holeFrames` above 1 on run 2, with a band around the tag.
+- H3: counts differ between 100% and 150% only.
+- All counts at most 1 on both: the hole is sound, and the change is the tag's rect alone.
+
+Stop at the first run that shows H1 or H2 in frames, at a clean null on both, at 30 minutes of run time, or if C:
+falls under 20 GB free. Send Jory one message with the four result lines.
