@@ -727,8 +727,8 @@ describe("AgentComposerStrip — the reading's hover reports compactions", () =>
         expect(title).toContain("The context went from 267,000 to 44,000 tokens.");
     });
 
-    it("says the cause of a compaction the person asked for", () => {
-        expect(hover({ lastCompaction: real({ trigger: "manual" }) })).toContain("you ran /compact");
+    it("says the CLI does not tell who ran a manual compaction when srv marked none", () => {
+        expect(hover({ lastCompaction: real({ trigger: "manual" }) })).toContain("a /compact, and the CLI does not say who ran it");
     });
 
     it("gives the summary's size when the context's own size after it is not known yet", () => {
@@ -754,7 +754,7 @@ describe("AgentComposerStrip — the reading's hover reports compactions", () =>
 
     it("names the one running now, beside the last one that finished", () => {
         const title = hover({ lastCompaction: real(), compacting: { trigger: "manual", startedAt: NOON } });
-        expect(title).toContain("Compacting now (you ran /compact), started ");
+        expect(title).toContain("Compacting now (a /compact, and the CLI does not say who ran it), started ");
         expect(title).toContain("Last compaction: ");
     });
 
@@ -789,7 +789,7 @@ describe("AgentComposerStrip — the hover with no context reading (a compaction
         ));
         const title = screen.getByRole("button", { name: "session" }).getAttribute("title") ?? "";
         expect(title).toContain("Last compaction: ");
-        expect(title).toContain("you ran /compact");
+        expect(title).toContain("a /compact, and the CLI does not say who ran it");
         expect(title).toContain("the summary that replaced it is 5,000 tokens");
     });
 
@@ -819,7 +819,7 @@ describe("AgentComposerStrip — the hover names the agent as the cause of a com
         expect(hover({ "agent:compact_by_agent": { at: sentAt } })).toContain("the agent chose to compact (Agents compact)");
     });
 
-    it("says the person ran it when the pane carries no mark", () => {
-        expect(hover({})).toContain("you ran /compact");
+    it("says the CLI does not tell who ran it when the pane carries no mark", () => {
+        expect(hover({})).toContain("a /compact, and the CLI does not say who ran it");
     });
 });
