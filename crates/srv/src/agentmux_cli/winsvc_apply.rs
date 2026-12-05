@@ -204,11 +204,26 @@ fn install(channel: &str, a: &ApplyArgs, layout: &Layout, report: &mut Report) -
     check_folders(layout)?;
     report.say(&format!("Copying AgentMux Headless {} to a staging folder and checking it.", crate::VERSION));
     let stage = stage_copy(layout, &package, &digest)?;
+    // The copy is what is checked: every program in it must be signed by AgentMux Corp before the service is touched.
+    if let Err(why) = programs_are_ours(stage.as_deref().unwrap_or(&layout.version_dir)) {
+        if let Some(stage) = &stage {
+            let _ = std::fs::remove_dir_all(stage);
+        }
+        return Err(format!("{why}. The copy is deleted and nothing was changed."));
+    }
     let done = commit(channel, a, layout, stage.as_deref(), &readers, report);
     if let Some(stage) = &stage {
         let _ = std::fs::remove_dir_all(stage);
     }
     done
+}
+
+/// Every program of `dir` is signed by AgentMux Corp (a test run of a debug build can skip this check, and only that).
+fn programs_are_ours(dir: &Path) -> Result<(), String> {
+    if signature_check_skipped() {
+        return Ok(());
+    }
+    release::every_program_signed(dir, &super::winsvc_trust::signed_by_us)
 }
 
 /// `service update --from <staged folder>`, as an administrator, by the installed copy. The folder is the person's staged release, a
@@ -454,6 +469,18 @@ fn check_above(folder: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// A test run of a debug build can skip the check that the programs are signed by us (and only that one). The release build does not
+/// contain the code, or the name of the variable.
+#[cfg(debug_assertions)]
+fn signature_check_skipped() -> bool {
+    std::env::var_os("AGENTMUX_TEST_SKIP_SIGNATURE_CHECK").is_some()
+}
+
+#[cfg(not(debug_assertions))]
+fn signature_check_skipped() -> bool {
+    false
 }
 
 /// A test run of a debug build can skip the check of the folders above (and only that one). The release build does not contain
