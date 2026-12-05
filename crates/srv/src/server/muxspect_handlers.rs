@@ -27,6 +27,8 @@ use crate::backend::storage::filestore::FileStore;
 
 use super::AppState;
 
+pub use super::muxspect_conversations::handle_muxspect_conversations;
+
 /// Bounded tail window read from a block's own persisted `output` file
 /// when looking for a trailing `error_during_execution` frame — see
 /// [`last_error_frame`]. Large enough to comfortably hold the frame itself
@@ -955,13 +957,13 @@ const PREVIEW_TAIL_BYTES: i64 = 4096;
 /// [`handle_muxspect_conversations`] — a single dead/unresponsive channel
 /// must not stall the whole listing; best-effort, matches this file's
 /// diagnostic (never authoritative) posture elsewhere.
-const CROSS_CHANNEL_PREVIEW_TIMEOUT_MS: u64 = 1500;
+pub(super) const CROSS_CHANNEL_PREVIEW_TIMEOUT_MS: u64 = 1500;
 
 /// Truncate a preview line to [`PREVIEW_MAX_CHARS`], appending an ellipsis
 /// when it was actually cut. Shared by the host-tier and cross-channel
 /// preview paths so they can't drift out of sync again (codex P2 on
 /// PR #2715 — the cross-channel path originally didn't call this at all).
-fn truncate_preview(line: &str) -> String {
+pub(super) fn truncate_preview(line: &str) -> String {
     if line.chars().count() > PREVIEW_MAX_CHARS {
         line.chars().take(PREVIEW_MAX_CHARS).collect::<String>() + "…"
     } else {
@@ -991,7 +993,7 @@ fn truncate_preview(line: &str) -> String {
 /// handles archived/gzip sessions) only when the fast path finds nothing —
 /// no live file yet, or genuinely archived — at the cost of no cheap
 /// activity timestamp in that fallback case (`None`, not a guessed value).
-fn last_line_preview_and_activity(
+pub(super) fn last_line_preview_and_activity(
     mstore: &std::sync::Arc<crate::backend::storage::store::Store>,
     filestore: &std::sync::Arc<FileStore>,
     block_id: &str,
@@ -1015,150 +1017,6 @@ fn last_line_preview_and_activity(
         }
         Err(_) => (None, None),
     }
-}
-
-/// `GET /api/v1/muxspect/conversations` — a single-call, all-tier glance at
-/// every agent's most recent activity, so an agent (or a human via `muxspect
-/// conversations`) doesn't have to compose `DiscoverAgents` +
-/// N×`GetAgentTranscript` calls by hand. See
-/// `docs/specs/SPEC_MUXSPECT_CROSS_TIER_CONVERSATION_VISIBILITY_2026_08_21.md`
-/// Phase A.
-///
-/// Host and cross-channel entries carry a `last_message_preview` (the tail
-/// non-blank transcript line) and `turn_active`, read directly for host
-/// (this instance's own `mstore`/`filestore`) and via a single best-effort
-/// forwarded HTTP call per channel for cross-channel (same auth/loopback
-/// pattern `handle_reactive_inject`'s Tier 2b and this instance's own
-/// `handle_muxspect_verify_sender` already use — see those for the security
-/// rationale; not repeated here). LAN and WAN entries carry no preview
-/// (`remote_fetch_required: true`) — Phase A deliberately does not invent a
-/// remote-read protocol for those tiers; see the spec's Phase B/C.
-///
-/// Always 200 — an empty `agents` list is a legitimate result, not an
-/// error, matching every other handler in this file.
-pub async fn handle_muxspect_conversations(State(state): State<AppState>) -> impl IntoResponse {
-    let mut agents: Vec<serde_json::Value> = Vec::new();
-    let work_facts = super::work_facts_handlers::start_conversation_facts(&state); // beside the previews below
-
-    // Host tier — direct local read, no network.
-    for reg in state.reactive_handler.list_agents() {
-        let (m, f, b) = (state.mstore.clone(), state.filestore.clone(), reg.block_id.clone());
-        let (preview, activity_ms) = super::transcript_tail::off_worker(move || last_line_preview_and_activity(&m, &f, &b)).await;
-        let turn_active = crate::backend::blockcontroller::get_block_controller_status(&reg.block_id).map(|s| s.turn_active).unwrap_or(false);
-        let (agent_state, unavailable) = crate::backend::agent_state::state_and_unavailable(&state.mstore, &reg.block_id);
-        agents.push(json!({
-            "name": reg.agent_id,
-            "tier": "host",
-            "block_id": reg.block_id,
-            "turn_active": turn_active,
-            "state": agent_state, "unavailable": unavailable, // never its account: other hosts receive this
-            // Transcript-write time (last_line_preview_and_activity), else registration time.
-            "last_activity_ms": activity_ms.unwrap_or(reg.last_seen),
-            "last_message_preview": preview,
-        }));
-    }
-
-    // Cross-channel tier — one best-effort forwarded call per channel, ALL
-    // concurrent (codex P2 on PR #2715: sequential fetches meant a single
-    // dead/slow channel added its full CROSS_CHANNEL_PREVIEW_TIMEOUT_MS to
-    // TOTAL latency instead of every channel paying it once, in parallel).
-    // `forwarded=true` caps each of these at the same single-hop guard
-    // `handle_reactive_transcript`'s own cross-channel fallback uses (see
-    // TranscriptQuery::forwarded's doc comment) — this call IS a forward,
-    // from the target instance's point of view, exactly like that one.
-    let own_channel = std::env::var("AGENTMUX_CHANNEL").unwrap_or_else(|_| "stable".to_string());
-    let local_url = state.local_web_url.clone();
-    if let Some(shared_dir) = crate::registry::resolve_shared_reactive_dir() {
-        let cross_channel_entries: Vec<_> =
-            crate::backend::reactive::registry::list_all_shared(&shared_dir)
-                .into_iter()
-                .filter(|e| e.channel != own_channel && e.local_url != local_url)
-                .collect();
-
-        let mut join_set = tokio::task::JoinSet::new();
-        for entry in cross_channel_entries {
-            let http_client = state.http_client.clone();
-            join_set.spawn(async move {
-                let mut preview: Option<String> = None;
-                let mut turn_active: Option<bool> = None;
-
-                let fetch = http_client
-                    .get(format!("{}/agentmux/reactive/transcript", entry.local_url))
-                    .header(agentmux_common::AUTH_KEY_HEADER, &entry.auth_key)
-                    .query(&[
-                        ("agent", entry.agent_id.as_str()),
-                        ("max_lines", "1"),
-                        ("forwarded", "true"),
-                    ])
-                    .send();
-
-                if let Ok(Ok(resp)) = tokio::time::timeout(
-                    std::time::Duration::from_millis(CROSS_CHANNEL_PREVIEW_TIMEOUT_MS),
-                    fetch,
-                )
-                .await
-                {
-                    if resp.status().is_success() {
-                        if let Ok(body) = resp.json::<serde_json::Value>().await {
-                            turn_active = body.get("turn_active").and_then(|v| v.as_bool());
-                            preview = body
-                                .get("lines")
-                                .and_then(|v| v.as_array())
-                                .and_then(|arr| arr.last())
-                                .and_then(|v| v.as_str())
-                                .map(truncate_preview);
-                        }
-                    }
-                }
-                // Timeout/connection/parse failure: list the agent anyway
-                // with no preview — best-effort, same as every other tier
-                // here.
-
-                json!({
-                    "name": entry.agent_id,
-                    "tier": "cross-channel",
-                    "channel": entry.channel,
-                    "block_id": entry.block_id,
-                    "turn_active": turn_active,
-                    "last_activity_ms": entry.updated_at,
-                    "last_message_preview": preview,
-                })
-            });
-        }
-        while let Some(res) = join_set.join_next().await {
-            // A panicked/cancelled task just doesn't contribute a row —
-            // best-effort, matching this whole tier's posture elsewhere.
-            if let Ok(value) = res {
-                agents.push(value);
-            }
-        }
-    }
-
-    // LAN tier — liveness only, no remote-read protocol in Phase A.
-    for lan_instance in state.lan_discovery.get_instances() {
-        for agent_name in &lan_instance.agents {
-            agents.push(json!({
-                "name": agent_name,
-                "tier": "lan",
-                "host": format!("{}:{}", lan_instance.address, lan_instance.port),
-                "remote_fetch_required": true,
-            }));
-        }
-    }
-
-    // WAN tier — liveness only, no remote-read protocol in Phase A.
-    if let Some(subscriber) = crate::muxbus::cloud_subscriber::get_global_subscriber() {
-        for agent_name in subscriber.subscribed_agents() {
-            agents.push(json!({
-                "name": agent_name,
-                "tier": "wan",
-                "remote_fetch_required": true,
-            }));
-        }
-    }
-
-    super::work_facts_handlers::annotate_conversations(work_facts, &mut agents).await; // their `work`
-    Json(json!({ "agents": agents })).into_response()
 }
 
 /// Flatten one layout tree into a compact, renderable node list.
@@ -1944,6 +1802,57 @@ mod tests {
         // last_line_preview's own doc comment), not something this test
         // should treat as a failure.
         assert_eq!(entry["last_message_preview"], serde_json::Value::Null);
+    }
+
+    #[tokio::test]
+    async fn handle_muxspect_conversations_host_row_has_the_documented_fields() {
+        let state = crate::server::tests::test_state();
+        let unique = uuid::Uuid::new_v4();
+        let agent_id = format!("conversations-shape-agent-{unique}");
+        let block_id = format!("conversations-shape-block-{unique}");
+        state.reactive_handler.register_agent(&agent_id, &block_id, None).unwrap();
+        let last_seen = state
+            .reactive_handler
+            .list_agents()
+            .into_iter()
+            .find(|r| r.agent_id == agent_id)
+            .expect("registered")
+            .last_seen;
+
+        let resp = handle_muxspect_conversations(State(state)).await.into_response();
+        let body = json_body(resp).await;
+        let entry = body["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == agent_id)
+            .expect("registered agent should appear in the listing")
+            .clone();
+        assert_eq!(entry["block_id"], block_id);
+        assert_eq!(entry["turn_active"], false);
+        // With no transcript the activity time is the registration time.
+        assert_eq!(entry["last_activity_ms"], last_seen);
+        assert!(entry.get("state").is_some() && entry.get("unavailable").is_some());
+        // Never the account: other hosts receive this row.
+        assert!(entry.get("account").is_none());
+    }
+
+    #[tokio::test]
+    async fn handle_muxspect_conversations_lists_each_host_agent_once() {
+        let state = crate::server::tests::test_state();
+        let unique = uuid::Uuid::new_v4();
+        let (a, b) = (format!("conv-once-a-{unique}"), format!("conv-once-b-{unique}"));
+        state.reactive_handler.register_agent(&a, &format!("blk-{a}"), None).unwrap();
+        state.reactive_handler.register_agent(&b, &format!("blk-{b}"), None).unwrap();
+
+        let resp = handle_muxspect_conversations(State(state)).await.into_response();
+        let body = json_body(resp).await;
+        let agents = body["agents"].as_array().unwrap();
+        for name in [&a, &b] {
+            let rows: Vec<_> = agents.iter().filter(|r| r["name"] == name.as_str()).collect();
+            assert_eq!(rows.len(), 1, "{name} should be listed once");
+            assert_eq!(rows[0]["tier"], "host");
+        }
     }
 
     /// Minimal, non-archived `Block` row so `read_session_output` takes its
