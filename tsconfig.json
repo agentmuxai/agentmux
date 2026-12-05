@@ -28,7 +28,7 @@
             "@/perf/*": ["./frontend/perf/*"],
             "@/web-host/*": ["./frontend/web-host/*"]
         },
-        "lib": ["dom", "dom.iterable", "es6"],
+        "lib": ["dom", "dom.iterable", "esnext"],
         "types": ["vite/client", "@testing-library/jest-dom/vitest"],
         "allowJs": true,
         "strict": false,
