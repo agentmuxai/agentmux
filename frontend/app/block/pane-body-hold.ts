@@ -124,6 +124,9 @@ let fastRound = false;
 // way TCP shares a link (up one after a good frame, halved after a late one). A frame with a single body is as before.
 const MAX_SHARED = 6;
 let quickBudget = 1;
+// After a late shared frame the budget stays down until this time: the group is served in smaller ones (alone, at one)
+// for a pace first, so that the next growth is not made at once on the strength of one quiet frame.
+let growAfter = 0;
 let lastRan: { runs: CatchUp[]; at: number } | null = null;
 
 
@@ -221,11 +224,12 @@ function clockStep(t: number): void {
             // Which of several cost it is unknown: none is blamed, the group is made smaller.
             if (cost > CHEAP_FRAME_MS) {
                 quickBudget = Math.max(1, Math.floor(runs.length / 2));
+                growAfter = t + dragRefreshMs();
                 // A body not known to be cheap is tried again on its own, so that its own cost is what is measured.
                 for (const run of runs) if (!cheap.has(run)) tried.delete(run);
             } else {
                 for (const run of runs) cheap.add(run);
-                if (runs.length >= quickBudget) quickBudget = Math.min(MAX_SHARED, quickBudget + 1);
+                if (t >= growAfter && runs.length >= quickBudget) quickBudget = Math.min(MAX_SHARED, quickBudget + 1);
             }
         } else {
             const run = runs[0];
@@ -235,7 +239,7 @@ function clockStep(t: number): void {
                 // A body that made one late frame is not heavy for the rest of the drag: a quiet frame after it says so,
                 // unless it is a kind that is known to be heavy.
                 if (heavy.has(run) && !HEAVY_VIEWS.has(bodyOf.get(run)?.view ?? "")) heavy.delete(run);
-                if (quickBudget === 1) quickBudget = 2;
+                if (quickBudget === 1 && t >= growAfter) quickBudget = 2;
             } else cheap.delete(run);
         }
     }
@@ -295,6 +299,7 @@ function addCatchUp(run: CatchUp, body: { view: string; el: HTMLElement | null |
         stats = { moves: 0, firstMoveAt: 0, lastMoveAt: 0, byView: new Map(), atRelease: [], frameGaps: [] };
         lastFrameAt = 0;
         quickBudget = 1;
+        growAfter = 0;
         lastRoundAt = performance.now();
         lastMoveAt = lastRoundAt;
         window.addEventListener("pointermove", onDragPointerMove, { capture: true, passive: true });
