@@ -194,7 +194,7 @@ export function AccountDeleteNotice({ model }: { model: IdentityViewModel }): JS
 
 function AccountRow(props: {
     account: Account;
-    /** Every account, so two with one email show `email ·2`. */
+    /** Every account, so two with one email (a personal and a Team sign-in) show `email (Organisation)`. */
     all?: readonly Account[];
     expanded: boolean;
     onClick: () => void;

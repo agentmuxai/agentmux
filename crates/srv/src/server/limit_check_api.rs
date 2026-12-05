@@ -60,7 +60,7 @@ fn check_blocking(state: &AppState, account: Option<&str>) -> Result<CheckLimits
     let wanted: Option<String> = match account.map(str::trim).filter(|a| !a.is_empty()) {
         None => None,
         Some(wanted) => {
-            let found: Vec<&_> = accounts.iter().filter(|a| crate::identity::account_numbering::names(a, wanted, &accounts)).collect();
+            let found: Vec<&_> = accounts.iter().filter(|a| crate::identity::account_names::names(a, wanted, &accounts)).collect();
             match found.as_slice() {
                 [one] => Some(one.id.clone()),
                 [] => return Err(ApiError::not_found(format!("no account named \"{wanted}\"; Identity with action \"accounts\" lists them"))),

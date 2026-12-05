@@ -63,6 +63,15 @@ banner (`move_agents` becomes a loop over it) and the agent API (§3.4) all call
 
 ### 3.3 Numbering
 
+> **Replaced.** There is one login per email per provider, so there is no numbering and no `·N`. An account is
+> shown by its email alone, and named by it. Two logins of one account (the same provider account and
+> organisation) merge into the one that has a valid sign-in, the newest if several do: their agents move to it
+> after their turn, and the copy's credentials are removed (never the last valid one, and never revoked at the
+> provider, which would sign the kept login out too). One email in two organisations (a personal and a Team
+> sign-in) stays two accounts, shown as `email (Organisation)`. The code is `identity::account_merge` (the
+> plan), `account_episodes::merge` (the pass, run on every account tick) and `identity::account_names` (naming).
+> The text below is what was built first and is kept for the record.
+
 - Accounts with the same provider **and** the same (case-folded) email form a group. When a group has two or more live
   accounts, each shows `email ·N` (middle dot, space before, no space after: `user@example.com ·2`). A lone account shows
   the bare email.

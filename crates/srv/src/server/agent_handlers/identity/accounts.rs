@@ -17,18 +17,16 @@ pub(super) async fn list_identity_accounts(
     identity_store: Arc<Store>,
     provider: Option<String>,
 ) -> Result<Vec<IdentityAccount>, String> {
-    tokio::task::spawn_blocking(move || list_with_numbers(&mstore, &identity_store, provider.as_deref()))
+    tokio::task::spawn_blocking(move || list_accounts(&mstore, &identity_store, provider.as_deref()))
         .await
         .map_err(|e| format!("listidentityaccounts: task: {e}"))?
 }
 
-fn list_with_numbers(mstore: &Store, identity_store: &Store, provider: Option<&str>) -> Result<Vec<IdentityAccount>, String> {
+fn list_accounts(mstore: &Store, identity_store: &Store, provider: Option<&str>) -> Result<Vec<IdentityAccount>, String> {
     let mut accounts = mstore.identity_list(provider).map_err(|e| format!("listidentityaccounts: {e}"))?;
     backfill_emails(&mut accounts, mstore, identity_store);
-    allocate_numbers(mstore, identity_store);
-    // Answer with the numbers as stored now, including any a list that ran just before this one allocated.
-    let numbered = mstore.identity_list(None).unwrap_or_default();
-    copy_stored_numbers(&mut accounts, &numbered);
+    forget_numbers(&mut accounts);
+    name_organizations(&mut accounts);
     Ok(accounts)
 }
 
@@ -39,15 +37,7 @@ fn list_with_numbers(mstore: &Store, identity_store: &Store, provider: Option<&s
 /// the mirror's `secret_ref`). A failed write still returns the email.
 fn backfill_emails(accounts: &mut [IdentityAccount], mstore: &Store, identity_store: &Store) {
     for account in accounts {
-        let before = account.context.get("email").and_then(|e| e.as_str()).unwrap_or("").to_string();
         if let Some(email) = crate::identity::account_email::refresh_account_email(account) {
-            // Another address is another group (the store drops the number the same way).
-            if !crate::identity::account_numbering::same_email(&before, &email) {
-                if let Some(ctx) = account.context.as_object_mut() {
-                    ctx.remove("seq");
-                    ctx.remove("seqmax");
-                }
-            }
             for store in [mstore, identity_store] {
                 if let Err(e) = store.identity_set_context_email(&account.id, &email) {
                     tracing::warn!(target: "identity", account_id = %account.id, error = %e, "listidentityaccounts: email backfill write failed");
@@ -57,41 +47,29 @@ fn backfill_emails(accounts: &mut [IdentityAccount], mstore: &Store, identity_st
     }
 }
 
-/// #4936 §3.3: give each account that shares a provider and email with another a number that stays its own.
-/// Computed over the unfiltered list, so a provider filter can't renumber a group. One allocation at a time,
-/// from a fresh read: two overlapping lists must not both plan the same number, or the one written last
-/// renumbers what the first returned.
-fn allocate_numbers(mstore: &Store, identity_store: &Store) {
-    static NUMBERING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _numbering = NUMBERING.lock().unwrap_or_else(|e| e.into_inner());
-    let all = mstore.identity_list(None).unwrap_or_default();
-    for u in crate::identity::account_numbering::numbering_updates(&all) {
-        for store in [mstore, identity_store] {
-            if let Err(e) = store.identity_set_context_numbering(&u.id, u.seq, u.high) {
-                tracing::warn!(target: "identity", account_id = %u.id, error = %e, "listidentityaccounts: number write failed");
-            }
+/// Accounts used to carry a number (`context.seq`, `seqmax`) that told two logins of one address apart.
+/// There is one login per address now: an old row's number is no longer shown, read or matched.
+fn forget_numbers(accounts: &mut [IdentityAccount]) {
+    for a in accounts {
+        if let Some(ctx) = a.context.as_object_mut() {
+            ctx.remove("seq");
+            ctx.remove("seqmax");
         }
     }
 }
 
-/// Each listed account carries the `seq` and `seqmax` the store holds now, or neither.
-fn copy_stored_numbers(accounts: &mut [IdentityAccount], numbered: &[IdentityAccount]) {
-    for a in accounts {
-        let Some(stored) = numbered.iter().find(|n| n.id == a.id) else { continue };
-        for key in ["seq", "seqmax"] {
-            match stored.context.get(key) {
-                Some(v) => {
-                    if !a.context.is_object() {
-                        a.context = serde_json::json!({});
-                    }
-                    a.context[key] = v.clone();
-                }
-                None => {
-                    if let Some(ctx) = a.context.as_object_mut() {
-                        ctx.remove(key);
-                    }
-                }
-            }
+/// Two accounts of one provider with one email (a personal and a Team sign-in) show the organisation after
+/// the email. Added to the listed copy only, never stored; an account that shares its email with no other
+/// carries none.
+fn name_organizations(accounts: &mut [IdentityAccount]) {
+    let found: Vec<(usize, String)> = accounts
+        .iter()
+        .enumerate()
+        .filter_map(|(i, a)| Some((i, crate::identity::account_names::organization_when_shared(a, accounts)?)))
+        .collect();
+    for (i, organization) in found {
+        if let Some(ctx) = accounts[i].context.as_object_mut() {
+            ctx.insert("organization".to_string(), serde_json::Value::String(organization));
         }
     }
 }
@@ -462,13 +440,33 @@ mod tests {
     }
 
     #[test]
-    fn a_listed_account_takes_the_numbers_as_stored_or_loses_them() {
-        let mut listed = vec![account("a", json!({ "seq": 9 })), account("b", json!({})), account("c", json!({ "seq": 1 }))];
-        let stored = vec![account("a", json!({})), account("b", json!({ "seq": 2, "seqmax": 3 }))];
-        copy_stored_numbers(&mut listed, &stored);
-        assert_eq!(listed[0].context, json!({}), "a number the store no longer holds is dropped");
-        assert_eq!(listed[1].context, json!({ "seq": 2, "seqmax": 3 }));
-        assert_eq!(listed[2].context, json!({ "seq": 1 }), "an account the store doesn't know is left as listed");
+    fn a_listed_account_shows_no_number() {
+        let mut listed = vec![account("a", json!({ "seq": 9, "seqmax": 9, "email": "me@x.com" })), account("b", json!({}))];
+        forget_numbers(&mut listed);
+        assert_eq!(listed[0].context, json!({ "email": "me@x.com" }));
+        assert_eq!(listed[1].context, json!({}));
+    }
+
+    #[test]
+    fn two_logins_of_one_email_in_two_organisations_carry_the_organisation_when_listed() {
+        let dir = |org: &str| {
+            let d = tempfile::tempdir().unwrap();
+            std::fs::write(d.path().join(".claude.json"), format!(r#"{{"oauthAccount":{{"emailAddress":"me@x.com","organizationName":"{org}"}}}}"#)).unwrap();
+            d
+        };
+        let (personal, team) = (dir("Personal"), dir("Acme Team"));
+        let mut a = account("a", json!({ "email": "me@x.com" }));
+        a.secret_ref = SecretRef::OAuthConfigDir { dir: personal.path().to_str().unwrap().into() };
+        let mut b = account("b", json!({ "email": "me@x.com" }));
+        b.secret_ref = SecretRef::OAuthConfigDir { dir: team.path().to_str().unwrap().into() };
+        let mut lone = account("c", json!({ "email": "you@x.com" }));
+        lone.secret_ref = SecretRef::OAuthConfigDir { dir: team.path().to_str().unwrap().into() };
+        let mut listed = vec![a, b, lone];
+        listed.iter_mut().for_each(|x| x.provider = "claude".into());
+        name_organizations(&mut listed);
+        assert_eq!(listed[0].context["organization"], "Personal");
+        assert_eq!(listed[1].context["organization"], "Acme Team");
+        assert!(listed[2].context.get("organization").is_none(), "an email with one login shows just the email");
     }
 
     #[test]

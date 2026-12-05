@@ -26,6 +26,14 @@ pub fn email_from_oauth_dir(provider: &str, dir: &str) -> Option<String> {
     (!email.is_empty()).then(|| email.to_string())
 }
 
+/// The organisation the login in `dir` belongs to (`oauthAccount.organizationName`), when the CLI recorded one:
+/// what tells a personal sign-in and a Team one of the same email apart.
+pub fn organization_name_from_oauth_dir(provider: &str, dir: &str) -> Option<String> {
+    let account = oauth_account(provider, dir)?;
+    let name = account.get("organizationName")?.as_str()?.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
 /// The Anthropic identity a Claude config dir is signed in as: a short hash
 /// of `oauthAccount.accountUuid` and `oauthAccount.organizationUuid`
 /// (SPEC_RESUME_GATE_AND_SAME_IDENTITY_CONTINUATION_2026_09_25.md §4.1).
@@ -104,6 +112,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(".claude.json"), claude_json).unwrap();
         dir
+    }
+
+    #[test]
+    fn reads_the_organisation_a_login_belongs_to() {
+        let dir = dir_with(r#"{"oauthAccount":{"emailAddress":"me@example.com","organizationName":" Acme Team "}}"#);
+        let d = dir.path().to_str().unwrap();
+        assert_eq!(organization_name_from_oauth_dir("claude", d).as_deref(), Some("Acme Team"));
+        let none = dir_with(r#"{"oauthAccount":{"emailAddress":"me@example.com","organizationName":""}}"#);
+        assert_eq!(organization_name_from_oauth_dir("claude", none.path().to_str().unwrap()), None);
+        assert_eq!(organization_name_from_oauth_dir("codex", d), None);
     }
 
     #[test]
