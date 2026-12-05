@@ -22,6 +22,10 @@ use super::{is_agentmux_compaction, SubprocessControllerInner};
 /// background task's notice) is working again, so neither is cut short.
 pub(super) const GRACE: Duration = Duration::from_secs(20);
 
+/// How long the ended exec is given to exit after the TERM, and then after a KILL. The next turn resumes the same session, so
+/// it starts only once the first process is gone: two writers fork the session's history.
+const EXIT_WAITS: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(5)];
+
 /// What the controller tells the model when it ended its background command to deliver a message.
 const NOTE: &str = "Your last reply ended while a command you sent to the background was still running. AgentMux ended it so that this message could reach you; start it again if you still need it.";
 
@@ -35,11 +39,13 @@ pub(super) struct Pass {
     pub(super) yield_requested: bool,
     /// [`GRACE`], shorter in tests.
     pub(super) grace: Duration,
+    /// How long the ended exec is given to exit on a TERM, then on a KILL, before the queue is held instead of run.
+    pub(super) exit_waits: [Duration; 2],
 }
 
 impl Default for Pass {
     fn default() -> Self {
-        Self { over: false, epoch: 0, yield_requested: false, grace: GRACE }
+        Self { over: false, epoch: 0, yield_requested: false, grace: GRACE, exit_waits: EXIT_WAITS }
     }
 }
 
@@ -83,10 +89,12 @@ fn end_exec_for_queue(inner: &Arc<Mutex<SubprocessControllerInner>>, block_id: &
         }
         let Some(kill_tx) = g.kill_tx.take() else { return };
         g.pass.yield_requested = true;
-        if let Some(front) = g.pending_messages.front_mut().filter(|m| !is_agentmux_compaction(m)) {
-            crate::backend::reactive::held_notes::hold(block_id, "background-ended", NOTE);
-            let (full, attached) = crate::backend::reactive::held_notes::attach(block_id, &front.message);
-            front.message = full;
+        // The note is held in any case; it goes with the first message that is not an AgentMux compaction (which takes no
+        // notes), or stays held for the next message there is.
+        crate::backend::reactive::held_notes::hold(block_id, "background-ended", NOTE);
+        if let Some(first) = g.pending_messages.iter_mut().find(|m| !is_agentmux_compaction(m)) {
+            let (full, attached) = crate::backend::reactive::held_notes::attach(block_id, &first.message);
+            first.message = full;
             attached.delivered();
         }
         kill_tx

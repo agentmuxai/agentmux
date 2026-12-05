@@ -824,6 +824,11 @@ impl ContainerManager {
         Ok(info.exit_code)
     }
 
+    /// Whether the exec is still running, by the Docker socket: a finished exec with no code is not.
+    pub async fn exec_running(&self, exec_id: &str) -> Result<bool, ContainerError> {
+        Ok(self.inner.docker.inspect_exec(exec_id).await?.running == Some(true))
+    }
+
     /// Run `argv` in the container and collect its output and exit code.
     async fn exec_collect(
         &self,

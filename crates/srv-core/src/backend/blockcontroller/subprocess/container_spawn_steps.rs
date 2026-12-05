@@ -654,6 +654,41 @@ impl Turn {
         self.release_and_drain();
     }
 
+    /// Wait for the exec ended for a waiting message to exit, TERM first and then KILL, each for a bounded time. The queue
+    /// runs the next turn on the same session, so it must not start while this process can still write to it.
+    async fn wait_exec_ended(&self, exec_id: &str) -> bool {
+        let waits = self.inner_arc.lock().unwrap().pass.exit_waits;
+        for (round, wait) in waits.into_iter().enumerate() {
+            if round > 0 {
+                if let Err(e) = self.cm.signal_exec_process(&self.container_name, &self.kill_pattern, true).await {
+                    tracing::warn!(block_id = %self.block_id, error = %e, "container exec kill after a yield failed");
+                }
+            }
+            let deadline = tokio::time::Instant::now() + wait;
+            loop {
+                match self.cm.exec_running(exec_id).await {
+                    Ok(false) => return true,
+                    Ok(true) => {}
+                    Err(e) => tracing::warn!(block_id = %self.block_id, error = %e, "container exec inspect after a yield failed"),
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        }
+        false
+    }
+
+    /// The exec ended for a waiting message is still alive: the queue is held, as a stop holds it, and runs behind the
+    /// next turn that is accepted.
+    fn hold_queue_for_live_exec(&self) {
+        tracing::warn!(block_id = %self.block_id, "the exec ended for a waiting message did not exit: the queue is held");
+        let mut inner = self.inner_arc.lock().unwrap();
+        let queued = std::mem::take(&mut inner.pending_messages);
+        inner.held_after_stop.extend(queued);
+    }
+
     /// The turn's real exit code: the output ending is not the process ending, so ask the daemon.
     async fn exit_code_of(&self, exec_id: &str, read: &Read) -> i32 {
         let (killed, stream_errored) = (read.killed, read.stream_errored);
@@ -666,8 +701,13 @@ impl Turn {
         // crashed / non-zero in-container CLI is never misreported to the
         // client and to the health monitor as a successful (Idle) turn.
         let exit_code: i32 = if read.yielded {
-            // Ended for a waiting message after the CLI had answered: the turn is complete.
-            0
+            // Ended for a waiting message after the CLI had answered: the turn is complete once its process is gone.
+            if self.wait_exec_ended(exec_id).await {
+                0
+            } else {
+                self.hold_queue_for_live_exec();
+                -1
+            }
         } else if killed {
             // Interrupted by stop_subprocess — report non-zero (matches the
             // host spawn_turn kill path) so health treats it as not-Idle.
