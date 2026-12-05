@@ -104,7 +104,7 @@ fn set_pending(state: &AppState, blocks: &[Block], pending: Option<(&str, &str)>
 
 /// Point the pane's own `cmd:env` config-dir variable at `to`. The spawn injects the linked
 /// account over it, but the window's auth re-check and login recovery read `cmd:env` as it is.
-fn refresh_auth_env(state: &AppState, block: &Block, to: &IdentityAccount, provider: &str) {
+pub(super) fn refresh_auth_env(state: &AppState, block: &Block, to: &IdentityAccount, provider: &str) {
     let SecretRef::OAuthConfigDir { dir } = &to.secret_ref else { return };
     let Some(var) = crate::backend::providers::get_provider(provider).map(|p| p.auth_config_dir_env_var).filter(|v| !v.is_empty()) else { return };
     let mut env = blockcontroller::cmd_env_of(&block.meta);
