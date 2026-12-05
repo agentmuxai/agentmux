@@ -480,6 +480,7 @@ expect "--version writes nothing" 0 "launched: --version" env HOME="$DE/home" "$
 
 # agentmux.sh --uninstall: takes out the entries, icons, link handler, ~/.local/bin/agentmux link and (at the installer's own
 # location) the folder; keeps the other AgentMux's entries, the data and the keyring unless --purge.
+unset XDG_CONFIG_HOME # the fixtures keep mimeapps.list under their own HOME/.config; a runner may point it elsewhere
 mk_un() { # <name> -> a portable folder at the installer's location, as install.sh leaves it, with home and a start done
     local R="$W/$1"; rm -rf "$R"
     mkdir -p "$R/home/.local/share/agentmux/AgentMux/usr/bin" "$R/home/.local/share/agentmux/AgentMux/usr/share/agentmux" "$R/home/.local/share/agentmux/AgentMux/assets" "$R/home/.local/bin" "$R/home/.agentmux" "$R/home/.config"
