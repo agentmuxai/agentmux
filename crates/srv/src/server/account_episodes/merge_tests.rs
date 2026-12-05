@@ -167,3 +167,61 @@ async fn a_login_outside_the_identities_root_keeps_its_folder() {
     assert_eq!(ids(&state), ["new"]);
     assert!(std::path::Path::new(&old_dir).join(".credentials.json").exists());
 }
+
+fn meta_of(state: &AppState, block: &str, key: &str) -> serde_json::Value {
+    state.mstore.get::<Block>(block).unwrap().unwrap().meta.get(key).cloned().unwrap_or(serde_json::Value::Null)
+}
+
+#[tokio::test]
+async fn the_never_fail_over_mark_goes_to_the_login_kept() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    state.id_store.identity_set_never_failover("old", true).unwrap();
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["new"]);
+    let kept = state.id_store.identity_get("new").unwrap().unwrap();
+    assert!(failover::is_never(&kept), "the person's mark survives the merge");
+}
+
+#[tokio::test]
+async fn an_agent_stopped_on_purpose_is_linked_to_the_login_kept_and_stays_stopped() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    agent_def(&state, "ag");
+    state.identity_store.agent_identity_link("ag", "old", "claude").unwrap();
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "ag", "Agent ag", "old", None, false).await;
+    crate::server::prep::set_block_meta(&state, &[block.as_str()], &[("agent:desired", json!("stopped"))]);
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["new"], "the login is removed: no pane that may run is on it");
+    assert_eq!(linked_account(&state, "ag"), ["new"]);
+    assert_eq!(meta_of(&state, &block, "agent:desired"), json!("stopped"), "a merge never starts an agent");
+    assert_eq!(meta_of(&state, &block, "agent:run_account"), json!("new"), "its pane no longer names a login that is gone");
+    cleanup(&[&block]);
+}
+
+#[tokio::test]
+async fn a_switch_someone_queued_to_another_account_is_not_overwritten() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    login(&state, "third", "valid", "other@example.com", "u9", "o9", 3);
+    agent_def(&state, "ag");
+    state.identity_store.agent_identity_link("ag", "old", "claude").unwrap();
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "ag", "Agent ag", "old", None, true).await;
+    crate::server::prep::set_block_meta(&state, &[block.as_str()], &[("agent:pending_account", json!("third")), ("agent:pending_by", json!("operator"))]);
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(meta_of(&state, &block, "agent:pending_account"), json!("third"), "the queued choice stays");
+    assert_eq!(linked_account(&state, "ag"), ["old"], "the agent is left for its own switch");
+    assert!(ids(&state).contains(&"old".to_string()), "so is the login it is on, until it has moved");
+    cleanup(&[&block]);
+}

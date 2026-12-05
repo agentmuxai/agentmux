@@ -80,9 +80,24 @@ fn merge(state: &AppState, root: Option<&std::path::Path>, all: &[IdentityAccoun
         let linked = agents_on(state, &dup.id);
         let mut moved = Vec::new();
         for agent in &linked {
-            match super::switch::switch_to(state, ACTOR, agent, keep, &provider, &same_provider, AccountSwitchWhen::AfterTurn) {
-                Ok(_) => moved.push(agent.clone()),
-                Err(e) => tracing::warn!(target: "identity", agent = %agent, error = %e, "identity.merge: could not move an agent to the login kept"),
+            match standing(state, agent, &keep.id) {
+                // Someone asked for a move to another account and it hasn't landed: it stays theirs,
+                // and the next pass tries again.
+                Standing::Asked => {}
+                // No pane wants to run: link it and leave it stopped (a switch would start it).
+                Standing::Idle => match super::moves::relink(state, agent, keep, &provider) {
+                    Ok(_) => {
+                        follow_to(state, agent, &dup.id, &keep.id);
+                        moved.push(agent.clone());
+                    }
+                    Err(e) => tracing::warn!(target: "identity", agent = %agent, error = %e, "identity.merge: could not link an agent to the login kept"),
+                },
+                Standing::Running => {
+                    match super::switch::switch_to(state, ACTOR, agent, keep, &provider, &same_provider, AccountSwitchWhen::AfterTurn) {
+                        Ok(_) => moved.push(agent.clone()),
+                        Err(e) => tracing::warn!(target: "identity", agent = %agent, error = %e, "identity.merge: could not move an agent to the login kept"),
+                    }
+                }
             }
         }
         // Still wanted: an agent not moved yet (its turn runs), or a pane launched on it.
@@ -102,9 +117,53 @@ fn agents_on(state: &AppState, id: &str) -> Vec<String> {
     agents
 }
 
-/// Whether a pane's run launched on account `id` (`agent:run_account`).
+/// How an agent's panes stand towards a move to the login kept.
+enum Standing {
+    /// A switch to another account is queued on one of its panes (`agent:pending_account`).
+    Asked,
+    /// Every pane was stopped on purpose, or it has none open: nothing runs.
+    Idle,
+    /// A pane runs, or is meant to: it moves after its turn.
+    Running,
+}
+
+/// A pane the person (or an agent) stopped on purpose stays stopped.
+fn stopped(block: &crate::backend::obj::Block) -> bool {
+    crate::server::app_api::agent_attach::desired_of(block).as_deref() == Some(crate::server::app_api::agent_attach::DESIRED_STOPPED)
+        || crate::server::app_api::agent_attach::stopped_this_run(&block.oid)
+}
+
+fn standing(state: &AppState, agent: &str, keep_id: &str) -> Standing {
+    let panes = super::switch::open_panes(state, agent);
+    let queued_elsewhere =
+        |b: &crate::backend::obj::Block| b.meta.get(super::switch::META_PENDING_ACCOUNT).and_then(|v| v.as_str()).is_some_and(|to| to != keep_id);
+    if panes.iter().any(queued_elsewhere) {
+        Standing::Asked
+    } else if panes.iter().all(stopped) {
+        Standing::Idle
+    } else {
+        Standing::Running
+    }
+}
+
+/// An agent's stopped panes launched on the login removed: they follow it to the login kept, so no
+/// pane is left naming a login that is gone.
+fn follow_to(state: &AppState, agent: &str, from: &str, to: &str) {
+    let ids: Vec<String> = super::switch::open_panes(state, agent)
+        .into_iter()
+        .filter(|b| b.meta.get(crate::backend::agent_state::RUN_ACCOUNT_META_KEY).and_then(|v| v.as_str()) == Some(from))
+        .map(|b| b.oid)
+        .collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    crate::server::prep::set_block_meta(state, &ids, &[(crate::backend::agent_state::RUN_ACCOUNT_META_KEY, serde_json::json!(to))]);
+}
+
+/// Whether a pane that may run launched on account `id` (`agent:run_account`).
 fn pane_runs_on(state: &AppState, id: &str) -> bool {
-    tab_blocks(&state.mstore).iter().any(|b| b.meta.get(crate::backend::agent_state::RUN_ACCOUNT_META_KEY).and_then(|v| v.as_str()) == Some(id))
+    tab_blocks(&state.mstore)
+        .iter()
+        .filter(|b| !stopped(b))
+        .any(|b| b.meta.get(crate::backend::agent_state::RUN_ACCOUNT_META_KEY).and_then(|v| v.as_str()) == Some(id))
 }
 
 /// Remove the login `dup`, a copy of `keep`: its credentials (while `keep` holds a valid sign-in, and
@@ -126,6 +185,14 @@ fn remove(state: &AppState, root: Option<&std::path::Path>, keep: &IdentityAccou
         } else {
             "kept"
         };
+    }
+    // The person's "never fail over to this" survives the merge: the login kept takes the mark.
+    if super::failover::is_never(dup) && !super::failover::is_never(keep) {
+        for store in [&state.id_store, &state.identity_store] {
+            if let Err(e) = store.identity_set_never_failover(&keep.id, true) {
+                tracing::warn!(target: "identity", error = %e, "identity.merge: could not carry the never-fail-over mark to the login kept");
+            }
+        }
     }
     for store in [&state.id_store, &state.identity_store] {
         if let Err(e) = store.identity_delete(&dup.id) {
