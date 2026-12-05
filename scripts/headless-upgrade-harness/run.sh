@@ -36,7 +36,8 @@ trap cleanup EXIT
 pass() { echo "  PASS $1"; }
 fail() { echo "  FAIL $1"; FAILED=$((FAILED + 1)); }
 ag() { "$B/current/bin/agentmux" "${H[@]}" "$@"; }
-version_now() { ag status 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1; }
+# The version `status` reports, only while the server answers (a server that is up but not answering exits 1).
+version_now() { local out; out="$(ag status 2>&1)" || return 1; printf '%s\n' "$out" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1; }
 current_is() { [ "$(basename "$(readlink "$B/current" 2>/dev/null)")" = "$1" ]; }
 result_is() { grep -q "\"outcome\": *\"$1\"" "$B/upgrade/result.json" 2>/dev/null; }
 
@@ -127,18 +128,18 @@ built() {
     local top="agentmux-headless-$x-linux-x64"
     rm -rf "$T/nostart" && mkdir -p "$T/nostart" && tar -xzf "$pkgx" -C "$T/nostart"
     printf '#!/bin/sh\nexit 1\n' >"$T/nostart/$top/bin/agentmux" && chmod +x "$T/nostart/$top/bin/agentmux"
-    tar -czf "$T/nostart.tar.gz" -C "$T/nostart" "$top"
+    mkdir -p "$T/nostart-out" && tar -czf "$T/nostart-out/$top.tar.gz" -C "$T/nostart" "$top"
     rm -rf "$rel" && mkdir -p "$rel"
-    publish "$rel" "$T/nostart.tar.gz" "$dir/key" || { fail "make the release with a program that will not start"; return; }
+    publish "$rel" "$T/nostart-out/$top.tar.gz" "$dir/key" || { fail "make the release with a program that will not start"; return; }
     ag update --yes --now >"$T/nostart.log" 2>&1; code=$?
     [ "$code" -ne 0 ] && untouched "$v" && pass "a program that will not start is refused and $v keeps running" || { fail "a program that will not start was not refused"; cat "$T/nostart.log"; }
 
     # 4. A new version whose server never answers is rolled back to $v (the helper waits several minutes).
     rm -rf "$T/hang" && mkdir -p "$T/hang" && tar -xzf "$dir/agentmux-headless-$w-linux-x64.tar.gz" -C "$T/hang"
     printf '#!/bin/sh\nexec /bin/sleep 100000\n' >"$T/hang/agentmux-headless-$w-linux-x64/bin/agentmux-srv" && chmod +x "$T/hang/agentmux-headless-$w-linux-x64/bin/agentmux-srv"
-    tar -czf "$T/hang.tar.gz" -C "$T/hang" "agentmux-headless-$w-linux-x64"
+    mkdir -p "$T/hang-out" && tar -czf "$T/hang-out/agentmux-headless-$w-linux-x64.tar.gz" -C "$T/hang" "agentmux-headless-$w-linux-x64"
     rm -rf "$rel" && mkdir -p "$rel"
-    publish "$rel" "$T/hang.tar.gz" "$dir/key" || { fail "make the release whose server never answers"; return; }
+    publish "$rel" "$T/hang-out/agentmux-headless-$w-linux-x64.tar.gz" "$dir/key" || { fail "make the release whose server never answers"; return; }
     ag update --yes --now >"$T/hang.log" 2>&1
     cat "$T/hang.log"
     wait_version "$v" 900 && current_is "$v" && result_is rolled_back && pass "a new version that never answers is rolled back to $v" || { fail "no rollback to $v"; cat "$B/upgrade/helper.log" 2>/dev/null; }

@@ -34,7 +34,7 @@ on:
   workflow_dispatch:
     inputs:
       to-version:
-        description: 'The release to upgrade to (no leading v; blank: the latest published release)'
+        description: 'The release to upgrade to (no leading v; blank or the latest published release: the update only goes to the latest)'
         required: false
         default: ''
         type: string
@@ -76,6 +76,13 @@ jobs:
           TO="${TO#v}"
           [ -n "$TO" ] || TO=$(published | tail -n 1)
           [[ "$TO" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$TO' is not a release version"; exit 1; }
+          # `agentmux update` only goes to the latest release, so a release that is no longer the latest cannot be checked.
+          LATEST=$(published | tail -n 1)
+          if [ "$TO" != "$LATEST" ]; then
+            echo "from=" >> "$GITHUB_OUTPUT"; echo "to=$TO" >> "$GITHUB_OUTPUT"; echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing to check: $TO is not the latest release ($LATEST), and the update only goes to the latest." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           FROM="${FROM_IN#v}"
           [ -n "$FROM" ] || FROM=$(published | awk -v to="$TO" '$0 == to { seen = 1 } !seen { last = $0 } END { print last }')
           if [ -n "$FROM" ] && ! [[ "$FROM" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::'$FROM' is not a release version"; exit 1; fi
