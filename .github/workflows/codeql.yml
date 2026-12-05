@@ -36,7 +36,6 @@ jobs:
       contents: read
       security-events: write
       actions: read
-      pull-requests: read # the changed-file list of a pull request (the Rust scope step)
     strategy:
       fail-fast: false
       matrix:
@@ -50,42 +49,14 @@ jobs:
           - language: rust
             build-mode: none
     steps:
-      # Rust takes about 23 minutes, against 4 for the other languages, so it is not analysed where it cannot have changed:
-      # the queue's run skips it (the pull request's own run and the push to main analyse it), and a pull request that
-      # touches no Rust skips it too. Push to main, the weekly run and a manual run always analyse it. The other languages
-      # always run, so the pull request keeps CodeQL results for the rule that requires them.
-      #
-      # The list of changed files comes from the API for the pull request number in the event, never from the checked-out
-      # tree. Any failure, an empty answer or 3000 files (the API's limit) means Rust runs.
-      - id: scope
-        name: Decide whether the pull request changes Rust
-        if: github.event_name == 'pull_request' && matrix.language == 'rust'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          skip=false
-          if files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)') && [ -n "$files" ]; then
-            if [ "$(printf '%s\n' "$files" | wc -l)" -ge 3000 ]; then
-              echo "3000 files or more: Rust runs"
-            elif printf '%s\n' "$files" | grep -Eq '(\.rs$|(^|/)Cargo\.(toml|lock)$|(^|/)rust-toolchain(\.toml)?$|(^|/)\.cargo/|^crates/|^\.github/codeql/|^\.github/workflows/codeql\.yml$)'; then
-              echo "the pull request changes Rust: Rust runs"
-            else
-              skip=true
-              echo "the pull request changes no Rust: Rust is skipped"
-            fi
-          else
-            echo "the changed files could not be read: Rust runs"
-          fi
-          echo "skip=$skip" >> "$GITHUB_OUTPUT"
-
+      # The queue's run skips Rust (about 23 minutes, against 4 for the other languages): the pull request's own run and the push to
+      # main analyse it.
       - name: Check out the repository
-        if: (github.event_name != 'merge_group' || matrix.language != 'rust') && steps.scope.outputs.skip != 'true'
+        if: github.event_name != 'merge_group' || matrix.language != 'rust'
         uses: actions/checkout@v4
 
       - name: Initialize CodeQL
-        if: (github.event_name != 'merge_group' || matrix.language != 'rust') && steps.scope.outputs.skip != 'true'
+        if: github.event_name != 'merge_group' || matrix.language != 'rust'
         uses: github/codeql-action/init@v3
         with:
           languages: ${{ matrix.language }}
@@ -93,7 +64,7 @@ jobs:
           config-file: ./.github/codeql/codeql-config.yml
 
       - name: Analyze
-        if: (github.event_name != 'merge_group' || matrix.language != 'rust') && steps.scope.outputs.skip != 'true'
+        if: github.event_name != 'merge_group' || matrix.language != 'rust'
         uses: github/codeql-action/analyze@v3
         with:
           category: "/language:${{ matrix.language }}"
