@@ -20,7 +20,6 @@ use super::reducer_helpers::{
 // `Workspace.pinnedtabids`; bootstrap merges them into
 // `tab_ids` so they behave as regular tabs.
 pub(crate) async fn handle_create_tab(state: &AppState, call: &WebCallType) -> WebReturnType {
-    let store = &state.mstore;
     let args = &call.args;
     let ws_id: String = match service::get_arg(args, 0) {
         Ok(v) => v,
@@ -44,7 +43,6 @@ pub(crate) async fn handle_create_tab(state: &AppState, call: &WebCallType) -> W
     // bug events, they're caller-visible failures, and the
     // generic "did not emit TabCreated" message below would
     // mask the real reason. Matches the SetActiveTab pattern.
-    // (reagent P1 #616.)
     if let Some(err_msg) = events.iter().find_map(|e| match e {
         agentmux_common::ipc::Event::Error { message, .. } => Some(message.clone()),
         _ => None,
@@ -55,33 +53,8 @@ pub(crate) async fn handle_create_tab(state: &AppState, call: &WebCallType) -> W
         agentmux_common::ipc::Event::TabCreated { tab_id, .. } => Some(tab_id.clone()),
         _ => None,
     });
-    // Apply synchronously to mstore (forward+compensate on
-    // failure — same pattern as CreateWorkspace in E.2c.2).
-    let mut apply_err: Option<String> = None;
-    for ev in &events {
-        if let Err(e) = crate::persist_subscriber::apply_event_to_mstore(ev, store) {
-            apply_err = Some(e.to_string());
-            break;
-        }
-    }
-    if let Some(err) = apply_err {
-        if let Some(tid) = tab_id.as_ref() {
-            compensate_via_reducer(
-                state,
-                agentmux_common::ipc::Command::DeleteTab {
-                    workspace_id: ws_id.clone(),
-                    tab_id: tid.clone(),
-                    // Compensation must bypass the last-tab
-                    // guard to roll back a just-created sole
-                    // tab when its persist failed (codex P1
-                    // round 2 + P2 round 4 PR #633).
-                    force: true,
-                },
-                store,
-            )
-            .await;
-        }
-        return WebReturnType::error(format!("CreateTab: SQLite write failed: {}", err));
+    if let Err(err) = apply_created_tab(state, &events, &ws_id, tab_id.as_deref()).await {
+        return WebReturnType::error(err);
     }
     publish_events(state, &events);
     // If `activate=true` and the reducer didn't auto-activate
@@ -89,67 +62,100 @@ pub(crate) async fn handle_create_tab(state: &AppState, call: &WebCallType) -> W
     let auto_activated = events
         .iter()
         .any(|e| matches!(e, agentmux_common::ipc::Event::ActiveTabChanged { .. }));
-    if activate && !auto_activated {
-        if let Some(tid) = tab_id.as_ref() {
-            let active_events = dispatch_to_reducer(
-                state,
-                agentmux_common::ipc::Command::SetActiveTab {
-                    workspace_id: ws_id.clone(),
-                    tab_id: tid.clone(),
-                },
-            )
-            .await;
-            let mut active_err: Option<String> = None;
-            for ev in &active_events {
-                if let Err(e) =
-                    crate::persist_subscriber::apply_event_to_mstore(ev, store)
-                {
-                    active_err = Some(e.to_string());
-                    break;
-                }
-            }
-            if active_err.is_none() {
-                publish_events(state, &active_events);
-            }
-            // SetActiveTab failure is non-fatal here — the
-            // tab exists; activation can be retried by the
-            // caller. Log if it happened.
-            if let Some(err) = active_err {
-                tracing::warn!(
-                    "CreateTab: post-create activate failed: {}",
-                    err
-                );
-            }
-        }
+    if let (true, false, Some(tid)) = (activate, auto_activated, tab_id.as_deref()) {
+        activate_created_tab(state, &ws_id, tid).await;
     }
     match tab_id {
-        Some(id) => {
-            let mut updates = vec![];
-            if let Ok(tab) = store.must_get::<Tab>(&id) {
-                updates.push(MuxObjUpdate {
-                    updatetype: "update".into(),
-                    otype: OTYPE_TAB.to_string(),
-                    oid: id.clone(),
-                    obj: Some(mux_obj_to_value(&tab)),
-                });
-            }
-            if let Ok(ws) = store.must_get::<Workspace>(&ws_id) {
-                updates.push(MuxObjUpdate {
-                    updatetype: "update".into(),
-                    otype: OTYPE_WORKSPACE.to_string(),
-                    oid: ws_id.clone(),
-                    obj: Some(mux_obj_to_value(&ws)),
-                });
-            }
-            WebReturnType::success_data_updates(
-                serde_json::to_value(&id).unwrap_or_default(),
-                updates,
-            )
-        }
+        Some(id) => created_tab_answer(state, &ws_id, &id),
         None => WebReturnType::error(
             "CreateTab: reducer did not emit TabCreated".to_string(),
         ),
     }
+}
+
+/// Applies the reducer's events to mstore synchronously (forward+compensate on
+/// failure — same pattern as CreateWorkspace in E.2c.2): when one fails to
+/// persist, the tab just created is deleted again.
+async fn apply_created_tab(
+    state: &AppState,
+    events: &[agentmux_common::ipc::Event],
+    ws_id: &str,
+    tab_id: Option<&str>,
+) -> Result<(), String> {
+    let mut apply_err: Option<String> = None;
+    for ev in events {
+        if let Err(e) = crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore) {
+            apply_err = Some(e.to_string());
+            break;
+        }
+    }
+    let Some(err) = apply_err else { return Ok(()) };
+    if let Some(tid) = tab_id {
+        compensate_via_reducer(
+            state,
+            agentmux_common::ipc::Command::DeleteTab {
+                workspace_id: ws_id.to_string(),
+                tab_id: tid.to_string(),
+                // Compensation must bypass the last-tab
+                // guard to roll back a just-created sole
+                // tab when its persist failed (#633).
+                force: true,
+            },
+            &state.mstore,
+        )
+        .await;
+    }
+    Err(format!("CreateTab: SQLite write failed: {}", err))
+}
+
+/// SetActiveTab for a tab just created. A failure is non-fatal: the tab
+/// exists, and the caller can retry the activation; it is only logged.
+async fn activate_created_tab(state: &AppState, ws_id: &str, tab_id: &str) {
+    let active_events = dispatch_to_reducer(
+        state,
+        agentmux_common::ipc::Command::SetActiveTab {
+            workspace_id: ws_id.to_string(),
+            tab_id: tab_id.to_string(),
+        },
+    )
+    .await;
+    let mut active_err: Option<String> = None;
+    for ev in &active_events {
+        if let Err(e) = crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore) {
+            active_err = Some(e.to_string());
+            break;
+        }
+    }
+    match active_err {
+        None => publish_events(state, &active_events),
+        Some(err) => tracing::warn!("CreateTab: post-create activate failed: {}", err),
+    }
+}
+
+/// The answer to a CreateTab: the new tab's id, with the tab and its workspace as updates.
+fn created_tab_answer(state: &AppState, ws_id: &str, id: &str) -> WebReturnType {
+    let store = &state.mstore;
+    let mut updates = vec![];
+    if let Ok(tab) = store.must_get::<Tab>(id) {
+        updates.push(MuxObjUpdate {
+            updatetype: "update".into(),
+            otype: OTYPE_TAB.to_string(),
+            oid: id.to_string(),
+            obj: Some(mux_obj_to_value(&tab)),
+        });
+    }
+    if let Ok(ws) = store.must_get::<Workspace>(ws_id) {
+        updates.push(MuxObjUpdate {
+            updatetype: "update".into(),
+            otype: OTYPE_WORKSPACE.to_string(),
+            oid: ws_id.to_string(),
+            obj: Some(mux_obj_to_value(&ws)),
+        });
+    }
+    WebReturnType::success_data_updates(
+        serde_json::to_value(id).unwrap_or_default(),
+        updates,
+    )
 }
 
 /// A SetActiveTab that took longer than this is logged with where the time went.
