@@ -208,7 +208,10 @@ async fn run<R, W>(
             }
         };
 
+        // Biased: what the server said is taken before anything else, so the end of the stream
+        // is reported as the end of the stream and not as the write error it causes.
         tokio::select! {
+            biased;
             read = reader.read(&mut buf) => match read {
                 Ok(0) => {
                     forward(&events, &mut waiting, client.finish());
@@ -299,7 +302,9 @@ fn forward(
                     let _ = events.send(ChannelEvent::Reply(reply));
                 }
             },
-            ClientEvent::Reply { id: None, reply, .. } => {
+            ClientEvent::Reply {
+                id: None, reply, ..
+            } => {
                 let _ = events.send(ChannelEvent::Reply(reply));
             }
             ClientEvent::Stray(line) => {

@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use tokio::io::{
-    duplex, split, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream,
-    ReadHalf, WriteHalf,
+    duplex, split, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, ReadHalf,
+    WriteHalf,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -23,7 +23,10 @@ impl Server {
     }
 
     async fn say(&mut self, text: &str) {
-        self.out.write_all(text.as_bytes()).await.expect("server write");
+        self.out
+            .write_all(text.as_bytes())
+            .await
+            .expect("server write");
     }
 
     /// A reply block with `body` and the closing guard `%end`.
@@ -82,7 +85,9 @@ async fn an_error_reply_is_an_answer_not_a_failure() {
         async move { channel.request(cmd("kill-pane -t %99")).await }
     });
     server.line().await;
-    server.say("%begin 1 3 1\ncan't find pane: %99\n%error 1 3 1\n").await;
+    server
+        .say("%begin 1 3 1\ncan't find pane: %99\n%error 1 3 1\n")
+        .await;
     let reply = asked.await.unwrap().expect("a reply");
     assert_eq!(reply.status, ReplyStatus::Error);
     assert_eq!(reply.body_text(), "can't find pane: %99");
@@ -180,12 +185,13 @@ async fn exit_closes_the_channel_with_the_reason_and_fails_what_waits() {
 
 #[tokio::test]
 async fn the_end_of_the_stream_closes_the_channel() {
-    let (channel, mut events, server) = open(ChannelConfig::default());
+    let (channel, mut events, mut server) = open(ChannelConfig::default());
     let asked = tokio::spawn({
         let channel = channel.clone();
         async move { channel.request(cmd("x")).await }
     });
-    tokio::task::yield_now().await;
+    // The command is on the wire before the server goes, so no write is left to fail.
+    assert_eq!(server.line().await.as_deref(), Some("x"));
     drop(server);
     assert_eq!(asked.await.unwrap(), Err(ChannelError::Closed));
     assert_eq!(
@@ -227,7 +233,10 @@ async fn a_reply_in_time_does_not_trip_the_timeout() {
         assert!(asked.await.unwrap().is_ok(), "round {round}");
     }
     assert!(!channel.is_closed());
-    assert!(events.try_recv().is_err(), "nothing was said besides the replies");
+    assert!(
+        events.try_recv().is_err(),
+        "nothing was said besides the replies"
+    );
 }
 
 #[tokio::test]
