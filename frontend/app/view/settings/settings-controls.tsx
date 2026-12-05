@@ -72,7 +72,7 @@ export function SettingRow(p: {
             <Field
                 label={p.label}
                 description={linkedDescription(p.id, p.description)}
-                layout={p.stacked ? "stacked" : "inline"}
+                layout={p.stacked ? "stacked" : "compact"}
                 adornment={p.settingKey ? <SavedFlag settingKey={p.settingKey} /> : undefined}
                 error={failed() ? t("settings.saveFailed") : undefined}
             >
