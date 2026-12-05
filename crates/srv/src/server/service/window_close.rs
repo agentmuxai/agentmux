@@ -368,13 +368,32 @@ mod close_window_divergence_tests {
 #[cfg(test)]
 mod close_window_known_tests {
     use super::super::window::handle_window_service;
+    use super::super::window_create::handle_create_window;
     use crate::backend::obj::{Client, Window, Workspace};
     use crate::backend::service::WebCallType;
-    use crate::backend::wcore;
     use crate::server::tests::test_state;
 
     fn close_call(args: Vec<serde_json::Value>) -> WebCallType {
         WebCallType { service: "window".to_string(), method: "CloseWindow".to_string(), uicontext: None, args }
+    }
+
+    fn id_arg(id: &str) -> Vec<serde_json::Value> {
+        vec![serde_json::Value::String(id.to_string())]
+    }
+
+    /// A window made through the service, so the reducer knows it, in `workspace_id` (empty for a new one).
+    async fn create_window(state: &crate::server::AppState, workspace_id: &str) -> Window {
+        let call = WebCallType {
+            service: "window".to_string(),
+            method: "CreateWindow".to_string(),
+            uicontext: None,
+            args: vec![serde_json::Value::Null, serde_json::Value::String(workspace_id.to_string())],
+        };
+        let resp = handle_create_window(state, &call).await;
+        assert!(resp.success, "CreateWindow failed: {:?}", resp.error);
+        let win: Window = serde_json::from_value(resp.data.unwrap()).unwrap();
+        assert!(state.srv_state.lock().await.windows.contains_key(&win.oid), "precondition: reducer knows it");
+        win
     }
 
     #[tokio::test]
@@ -394,25 +413,26 @@ mod close_window_known_tests {
     #[tokio::test]
     async fn closing_a_known_window_prunes_its_row_and_client_entry() {
         let state = test_state();
-        let win = wcore::create_window_full(&state.mstore, "").unwrap();
-        let ret =
-            handle_window_service(&state, &close_call(vec![serde_json::Value::String(win.oid.clone())])).await;
+        let win = create_window(&state, "").await;
+        let ret = handle_window_service(&state, &close_call(id_arg(&win.oid))).await;
         assert!(ret.success, "CloseWindow failed: {:?}", ret.error);
         assert!(state.mstore.get::<Window>(&win.oid).unwrap().is_none());
         let client = state.mstore.get_all::<Client>().unwrap().into_iter().next().unwrap();
         assert!(!client.windowids.contains(&win.oid));
+        assert!(!state.srv_state.lock().await.windows.contains_key(&win.oid), "the reducer drops it too");
     }
 
     #[tokio::test]
     async fn a_workspace_another_window_shows_is_kept() {
         let state = test_state();
-        let first = wcore::create_window_full(&state.mstore, "").unwrap();
-        let second = wcore::create_window_full(&state.mstore, &first.workspaceid).unwrap();
-        let ret =
-            handle_window_service(&state, &close_call(vec![serde_json::Value::String(first.oid.clone())])).await;
+        let first = create_window(&state, "").await;
+        let second = create_window(&state, &first.workspaceid).await;
+        assert_eq!(second.workspaceid, first.workspaceid, "precondition: one workspace, two windows");
+        let ret = handle_window_service(&state, &close_call(id_arg(&first.oid))).await;
         assert!(ret.success, "CloseWindow failed: {:?}", ret.error);
         assert!(state.mstore.get::<Workspace>(&first.workspaceid).unwrap().is_some());
         assert!(state.mstore.get::<Window>(&second.oid).unwrap().is_some());
+        assert!(state.srv_state.lock().await.windows.contains_key(&second.oid));
     }
 }
 
