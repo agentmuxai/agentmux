@@ -4,9 +4,8 @@
 //! A signed-in account's id that is the same on every machine
 //! (`docs/specs/SPEC_AGENTS_OPERATE_OTHER_MACHINES_2026_10_30.md` §4.4).
 //!
-//! An account's local id is a UUID made when it was added, and its label
-//! (`email ·2`) is numbered per machine, so two machines that signed in to one
-//! provider account share neither. The stable id is derived from what the
+//! An account's local id is a UUID made when it was added, so two machines that
+//! signed in to one provider account don't share it. The stable id is derived from what the
 //! provider says the account is: for Claude, a hash of the OAuth account and
 //! organization ids its CLI recorded ([`identity_key_from_oauth_dir`]), so one
 //! email in a personal and a Team organization stays two accounts. Without

@@ -65,7 +65,7 @@ pub struct AccountView {
     pub account_id: String,
     pub provider: String,
     pub email: String,
-    /// What the pane shows: the name or email, numbered (`email ·2`) when several share it.
+    /// What the pane shows: the email, with the organisation after it (`email (Acme Team)`) when several share it.
     pub label: String,
     /// `valid`, `ok`, `unknown`, `expired`, `needs_reauth` or `invalid`.
     pub sign_in: String,
@@ -225,7 +225,7 @@ pub(super) fn pick<'a>(
             )),
         };
     }
-    if let Some(a) = accounts.iter().find(|a| crate::identity::account_numbering::names(a, wanted, accounts)) {
+    if let Some(a) = accounts.iter().find(|a| crate::identity::account_names::names(a, wanted, accounts)) {
         return Ok(a);
     }
     Err(SwitchError::new(SwitchRefusal::NoSuchAccount, format!("UNKNOWN_ACCOUNT: no {provider} account {wanted:?}; the accounts are: {}", list(false))))

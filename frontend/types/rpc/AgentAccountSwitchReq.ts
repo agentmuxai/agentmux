@@ -10,7 +10,7 @@ export type AgentAccountSwitchReq = {
  */
 agent_id: string | null, 
 /**
- * The account: its stable or local id, the label the pane shows (`email ·2`), an email
+ * The account: its stable or local id, the label the pane shows (`email (Acme Team)` when two share an email), an email
  * that names exactly one account with quota, or `any with quota` (another account of the
  * agent's provider that can run now).
  */

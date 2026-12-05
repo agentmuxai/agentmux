@@ -145,7 +145,7 @@ async fn the_agent_that_was_cut_off_is_told_to_carry_on_and_the_idle_one_gets_a_
     let notes = held_for(&idle);
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert!(notes[0].starts_with("[AgentMux] Your login expired") && notes[0].contains("me@x.com"), "{notes:?}");
-    let resume = login_expiry::resume_note("me@x.com ·2");
+    let resume = login_expiry::resume_note("me@x.com");
     assert!(resume.contains("moved you to") && resume.contains("check git status and your PR first"), "{resume}");
     cleanup(&[&cut_off, &idle]);
 }
