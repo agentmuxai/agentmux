@@ -95,6 +95,12 @@ describe("a compact Field with a text control", () => {
         expect(await screen.findByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeTruthy();
         fireEvent(info, new Event("pointerdown", { bubbles: true }));
         expect(tip()).not.toBeNull();
+        // A press on something inside the explanation itself (a link in it) keeps it open.
+        fireEvent(
+            screen.getByText("Lines kept per terminal", { selector: ".ui-field-tip-text" }),
+            new Event("pointerdown", { bubbles: true })
+        );
+        expect(tip()).not.toBeNull();
         fireEvent(document.body, new Event("pointerdown", { bubbles: true }));
         expect(tip()).toBeNull();
         fireEvent.click(info);
@@ -130,7 +136,9 @@ describe("a compact Field with a text control", () => {
         expect(document.querySelector(".ui-field-tip-title")).toBeNull();
         input.value = "5000";
         fireEvent.input(input);
-        expect((await screen.findByText("Scrollback", { selector: ".ui-field-tip-title" })).textContent).toBe("Scrollback");
+        expect((await screen.findByText("Scrollback", { selector: ".ui-field-tip-title" })).textContent).toBe(
+            "Scrollback"
+        );
     });
 
     it("shows an error inline, not only in a hover", () => {

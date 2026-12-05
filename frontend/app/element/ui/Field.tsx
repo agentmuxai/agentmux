@@ -1,9 +1,19 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import clsx from "clsx";
-import { createContext, createEffect, createSignal, createUniqueId, type JSX, onCleanup, onMount, Show, useContext } from "solid-js";
 import { Tooltip } from "@/app/element/tooltip";
+import clsx from "clsx";
+import {
+    createContext,
+    createEffect,
+    createSignal,
+    createUniqueId,
+    type JSX,
+    onCleanup,
+    onMount,
+    Show,
+    useContext,
+} from "solid-js";
 
 import "./ui.scss";
 
@@ -45,7 +55,7 @@ export interface FieldProps {
     /**
      * `inline` (default): text left, control right, stacking when narrow. `compact`: one line. A text control shows the
      * label as its ghost text, any other control keeps the label beside it, and the description moves into an
-     * instant hover (on the row, on keyboard focus, and by tapping the small info mark): see
+     * instant hover (on the row, while a control in it has focus, and by tapping the small info mark): see
      * `.claude/skills/ui-form-fields`.
      */
     layout?: "inline" | "stacked" | "compact";
@@ -147,9 +157,9 @@ function InfoMark(props: { onToggle: () => void }): JSX.Element {
 function HiddenDescription(props: { id: string; children: JSX.Element }): JSX.Element {
     let el: HTMLDivElement | undefined;
     const untab = () =>
-        el?.querySelectorAll("a, button, input, select, textarea, [tabindex]").forEach((n) =>
-            n.setAttribute("tabindex", "-1")
-        );
+        el
+            ?.querySelectorAll("a, button, input, select, textarea, [tabindex]")
+            .forEach((n) => n.setAttribute("tabindex", "-1"));
     onMount(() => {
         untab();
         // A description that changes while the Field lives brings new links.
@@ -166,7 +176,7 @@ function HiddenDescription(props: { id: string; children: JSX.Element }): JSX.El
 
 /**
  * The `compact` layout. The explanation (and, once the ghost text is gone, the heading) shows in a hover with no delay,
- * on the row, on keyboard focus inside it, and while the info mark is pinned open by a tap.
+ * on the row, while a control inside it has focus, and while the info mark is pinned open by a tap.
  */
 function CompactRow(props: { parts: FieldParts; ghosted: () => boolean }): JSX.Element {
     const { labelId, descriptionId } = props.parts; // fixed for the Field's life
@@ -184,8 +194,13 @@ function CompactRow(props: { parts: FieldParts; ghosted: () => boolean }): JSX.E
     // A pinned explanation closes on a press outside the row (the mark takes no focus, so there is no blur to close it), on Escape and on Tab.
     createEffect(() => {
         if (!pinned()) return;
+        // The explanation renders in a portal, outside the row: a press on a link inside it is not a press elsewhere.
+        const inside = (n: EventTarget | null) =>
+            n instanceof Element
+                ? !!(root?.contains(n) || n.closest(".ui-field-tip"))
+                : n instanceof Node && !!root?.contains(n);
         const outside = (e: Event) => {
-            if (!(e.target instanceof Node && root?.contains(e.target))) setPinned(false);
+            if (!inside(e.target)) setPinned(false);
         };
         const escape = (e: KeyboardEvent) => (e.key === "Escape" || e.key === "Tab") && setPinned(false);
         document.addEventListener("pointerdown", outside, true);
