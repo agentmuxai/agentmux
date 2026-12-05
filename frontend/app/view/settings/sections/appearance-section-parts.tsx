@@ -6,7 +6,8 @@
 import { Select } from "@/app/element/ui";
 import { For, Show, type JSX } from "solid-js";
 
-import { THEME_OPTIONS } from "@/app/menu/base-menus";
+import { isOmarchyTheme, THEME_OPTIONS } from "@/app/menu/base-menus";
+import { OMARCHY_THEMES } from "@/app/themes/omarchy/omarchy-themes";
 import { hostHas } from "@/util/host-caps";
 import { NumberControl, SettingRow, SliderControl, ToggleControl, set } from "../settings-controls";
 import type { APPEARANCE_SETTINGS as AppearanceSettings } from "./appearance-section";
@@ -14,6 +15,46 @@ import { LanguageRow } from "./language-row";
 import { MagnifiedSizeRow } from "./magnified-size-row";
 
 type Rows = { s: () => any; rows: typeof AppearanceSettings };
+
+// What a person last chose under each skin in this session, so switching the skin back and forth keeps their palette.
+let lastAgentmuxTheme = "default";
+let lastOmarchyTheme = "omarchy-tokyo-night";
+
+/**
+ * The skin (AgentMux's own look, or Omarchy's) and, under it, the theme: AgentMux's themes, or Omarchy's palettes in dark and
+ * light groups. A palette id carries its skin (`omarchy-<name>`), so the one setting, `window:theme`, holds both choices.
+ */
+function ThemeControl(props: { theme: () => string }): JSX.Element {
+    const omarchy = () => isOmarchyTheme(props.theme());
+    const choose = (id: string) => {
+        if (isOmarchyTheme(id)) lastOmarchyTheme = id;
+        else lastAgentmuxTheme = id;
+        set("window:theme", id);
+    };
+    return (
+        <div class="setting-theme-pair" style={{ display: "flex", gap: "var(--space-2)", "flex-wrap": "wrap" }}>
+            <Select
+                class="setting-select"
+                ariaLabel="Skin"
+                value={omarchy() ? "omarchy" : "agentmux"}
+                onChange={(v) => choose(v === "omarchy" ? (isOmarchyTheme(lastOmarchyTheme) ? lastOmarchyTheme : "omarchy-tokyo-night") : lastAgentmuxTheme)}
+            >
+                <option value="agentmux">AgentMux</option>
+                <option value="omarchy">Omarchy</option>
+            </Select>
+            <Select class="setting-select" ariaLabel="Theme" value={props.theme()} onChange={choose}>
+                <Show when={omarchy()} fallback={<For each={THEME_OPTIONS}>{(t) => <option value={t.id}>{t.label}</option>}</For>}>
+                    <optgroup label="Dark">
+                        <For each={OMARCHY_THEMES.filter((t) => !t.light)}>{(t) => <option value={t.id}>{t.label}</option>}</For>
+                    </optgroup>
+                    <optgroup label="Light">
+                        <For each={OMARCHY_THEMES.filter((t) => t.light)}>{(t) => <option value={t.id}>{t.label}</option>}</For>
+                    </optgroup>
+                </Show>
+            </Select>
+        </div>
+    );
+}
 
 /** The theme, the language and the startup splash. */
 export function ThemeRows(props: Rows): JSX.Element {
@@ -25,15 +66,7 @@ export function ThemeRows(props: Rows): JSX.Element {
                 id={rows.theme.id}
                 label={rows.theme.label}
                 description={rows.theme.description}
-                control={
-                    <Select
-                        class="setting-select"
-                        value={(s()["window:theme"] as string) ?? "default"}
-                        onChange={(v) => set("window:theme", v)}
-                    >
-                        <For each={THEME_OPTIONS}>{(t) => <option value={t.id}>{t.label}</option>}</For>
-                    </Select>
-                }
+                control={<ThemeControl theme={() => (s()["window:theme"] as string) ?? "default"} />}
             />
             <LanguageRow />
             <SettingRow

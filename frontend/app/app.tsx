@@ -17,7 +17,7 @@ startRendererStateReports();
 import { Workspace } from "@/app/workspace/workspace";
 import { FloatingPaneWorkspace } from "@/app/workspace/floating-pane-workspace";
 import { showTextInputContextMenu } from "@/store/contextmenu";
-import { LIGHT_THEME_IDS } from "@/app/menu/base-menus";
+import { isLightTheme, isOmarchyTheme } from "@/app/menu/base-menus";
 import { atoms, getSettingsPrefixAtom, isDev, removeFlashError, flashErrors } from "@/store/global";
 import { appHandleKeyDown, keyboardMouseDownHandler } from "@/store/keymodel";
 import {
@@ -144,9 +144,15 @@ function AppSettingsUpdater() {
         } else {
             document.documentElement.removeAttribute("data-theme");
         }
+        // The Omarchy skin's shape layer (themes/omarchy/_skin.scss) goes with any of its palettes.
+        if (isOmarchyTheme(theme)) {
+            document.documentElement.setAttribute("data-skin", "omarchy");
+        } else {
+            document.documentElement.removeAttribute("data-skin");
+        }
         // Generic light/dark polarity marker, independent of which specific
         // theme is active — see LIGHT_THEME_IDS for why this exists.
-        if (theme && LIGHT_THEME_IDS.has(theme)) {
+        if (isLightTheme(theme)) {
             document.documentElement.setAttribute("data-theme-polarity", "light");
         } else {
             document.documentElement.removeAttribute("data-theme-polarity");

@@ -32,6 +32,7 @@ vi.mock("@/app/menu/base-menus", () => ({
         { id: "default", label: "Default" },
         { id: "dark", label: "Dark" },
     ],
+    isOmarchyTheme: (id: string) => id.startsWith("omarchy-"),
 }));
 vi.mock("@/app/element/ui", () => ({
     SegmentedControl: (p: { value: string; options: Array<{ value: string }>; onChange: (v: string) => void }) => (
@@ -159,6 +160,8 @@ const look = (label: string) => {
 };
 const control = (id: string) => host.querySelector<HTMLElement>(`[data-id='${id}'] [data-stand]`)!;
 const click = (id: string) => fireEvent.click(control(id));
+/** The row's n-th control: the Theme row has two, the skin first and then the theme. */
+const clickNth = (id: string, n: number) => fireEvent.click(host.querySelectorAll<HTMLElement>(`[data-id='${id}'] [data-stand]`)[n]);
 const blurWith = (id: string, value: string) => {
     const input = control(id) as HTMLInputElement;
     input.value = value;
@@ -222,7 +225,8 @@ describe("AppearanceSection, pinned", () => {
 
     it("writes each row's setting back: the theme, the splash inverted, transparency, opacity and blur, the pane gap, the background color (blank as none) and the four hover-magnify numbers", () => {
         mount();
-        click("appearance.theme");
+        clickNth("appearance.theme", 1); // the theme: the stand-in picks "dark"
+        clickNth("appearance.theme", 0); // the skin: a value that is not "omarchy" is the AgentMux skin, back to the theme it had
         click("appearance.splash");
         click("appearance.transparency");
         setSettings({ "window:transparent": true });

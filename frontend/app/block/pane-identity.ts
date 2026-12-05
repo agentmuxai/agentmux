@@ -8,7 +8,7 @@
  * docs/specs/SPEC_WIDGET_DEFAULT_PANE_COLORS_2026_10_05.md §3.1–3.2.
  */
 
-import { LIGHT_THEME_IDS } from "@/app/menu/base-menus";
+import { isLightTheme } from "@/app/menu/base-menus";
 import { getSettingsKeyAtom } from "@/app/store/block-atom-cache";
 import { currentWindowTheme } from "@/app/store/window-appearance";
 import { identitySlot, paneRoleColor, type PaneColorRole } from "./pane-color-scheme";
@@ -133,5 +133,5 @@ export function widgetRoleColor(
 /** Whether the current theme is a light one. Reactive. */
 export function isLightThemeActive(): boolean {
     const themeId = currentWindowTheme();
-    return typeof themeId === "string" && LIGHT_THEME_IDS.has(themeId);
+    return isLightTheme(themeId);
 }

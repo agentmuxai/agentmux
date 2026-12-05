@@ -84,6 +84,7 @@ vi.mock("@/app/menu/base-menus", () => ({
         { id: "dark", label: "Dark" },
         { id: "light", label: "Light" },
     ],
+    OMARCHY_THEME_OPTIONS: [{ id: "omarchy-tokyo-night", label: "Tokyo Night" }],
 }));
 vi.mock("@/app/keybindings", () => ({ shortcutFor: (command: string) => (log(`shortcutFor ${command}`), `<${command}>`) }));
 vi.mock("@/app/store/user-workspace", () => ({

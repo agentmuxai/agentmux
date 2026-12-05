@@ -2,6 +2,8 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { OMARCHY_THEMES } from "@/app/themes/omarchy/omarchy-themes";
+
 /**
  * Theme list shown in the AgentMux logo menu Theme submenu. Order matters
  * for muscle memory — don't reshuffle. Ids must match the schema enum
@@ -45,3 +47,23 @@ export const LIGHT_THEME_IDS: ReadonlySet<string> = new Set([
     "gruvbox-light",
 ]);
 
+
+/**
+ * The Omarchy skin's palettes (themes/omarchy/_generated.scss), listed apart from THEME_OPTIONS: they are a second choice,
+ * made in Settings > Appearance > Skin, and the AgentMux themes' own tests walk THEME_OPTIONS.
+ */
+export const OMARCHY_THEME_OPTIONS: ReadonlyArray<{ id: string; label: string }> = OMARCHY_THEMES.map(({ id, label }) => ({ id, label }));
+
+/** Whether a theme id is one of the Omarchy palettes, which carry the Omarchy skin (`data-skin="omarchy"`). */
+export function isOmarchyTheme(themeId: string | undefined | null): boolean {
+    return typeof themeId === "string" && themeId.startsWith("omarchy-");
+}
+
+/**
+ * Whether a theme is a light one: the AgentMux light themes and the light Omarchy palettes. LIGHT_THEME_IDS stays the
+ * AgentMux themes alone, because the theme tests walk it against the stylesheets in themes/.
+ */
+export function isLightTheme(themeId: string | undefined | null): boolean {
+    if (typeof themeId !== "string") return false;
+    return LIGHT_THEME_IDS.has(themeId) || OMARCHY_THEMES.some((t) => t.id === themeId && t.light);
+}
