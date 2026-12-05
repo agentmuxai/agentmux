@@ -782,6 +782,41 @@ fn an_in_place_pass_whose_boundary_record_holds_pending_fragments_builds_the_who
     assert_eq!(after, text(&twin, "output"));
 }
 
+#[test]
+fn a_gap_larger_than_the_in_place_cap_builds_the_whole_file_and_the_next_pass_is_in_place() {
+    let fs = store(&old_transcript(2));
+    // The first pass makes the zone compact, so every later pass would be in place.
+    assert!(matches!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::Swapped { .. }));
+    let prefix = text(&fs, "output");
+    // The appends a pass would rewrite: many hours of turns, larger than the cap it is given.
+    let gap: Vec<String> = (100..160).flat_map(old_turn).collect();
+    let gap_bytes = join(&gap).len() as i64;
+    assert!(gap_bytes > 64 << 10, "the gap is larger than the cap: {gap_bytes} bytes");
+    fs.append_lines(ZONE, "output", join(&gap).as_bytes()).unwrap();
+    let opts = Options { max_compacted_bytes: 64 << 10, ..quick() };
+    let report = migrate_zone(&fs, ZONE, &opts, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    assert!(report.swap_hold_ms <= opts.hold_budget_ms, "one transaction held the writer {} ms", report.swap_hold_ms);
+    let after = text(&fs, "output");
+    assert!(after.starts_with(&prefix), "the compact prefix is kept");
+    assert!(!after.contains("\"stream_event\""), "the gap is compacted");
+    let d = done(&fs);
+    assert!(d.get("covered_before").is_none(), "the whole file was built, not only its end: {d}");
+    assert_eq!(d["pending_fragments"], 0);
+    // The whole file, not a capped part of the gap: a single pass over the same lines gives it.
+    let mut all = old_transcript(2);
+    all.extend(gap);
+    let twin = store(&all);
+    migrate_zone(&twin, ZONE, &quick(), &never());
+    assert_eq!(after, text(&twin, "output"));
+    // The next pass is in place again: only the end is rewritten.
+    fs.append_lines(ZONE, "output", join(&old_turn(7)).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    assert_eq!(done(&fs)["scope"], "window");
+    assert!(!text(&fs, "output").contains("\"stream_event\""));
+}
+
 /// One pass over a store whose boundary record was written before `stamps_at` existed: the pass has
 /// to find the sidecar byte itself. `strip` removes the field; both runs must end byte for byte the
 /// same.
