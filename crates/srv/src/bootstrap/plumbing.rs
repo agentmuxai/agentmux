@@ -139,21 +139,7 @@ pub fn build_app_state(
     // docs/specs/SPEC_NATIVE_CONTAINER_DEV_PROXY_2026_09_19.md.
     let dev_proxy = crate::backend::dev_proxy::DevProxyRegistry::new();
 
-    // The viewer (backend::viewer): its certificate lives in this instance's
-    // data directory, and its port is advertised on the fleet feed and the
-    // UDP replies while a viewer listener is up.
-    let viewer = crate::backend::viewer::ViewerService::new(Some(base::get_mux_data_dir()), &broker);
-    viewer.install_global(Arc::clone(&broker));
-
-    let fleet_feed = Arc::new(
-        crate::backend::fleet_feed::FleetFeed::new(
-            net.hostname.clone(),
-            crate::backend::reactive::registry::local_channel_id(),
-            version.clone(),
-        )
-        .with_install_id(crate::backend::fleet_source::install_id())
-        .with_viewer_port(viewer.advertised_port_handle()),
-    );
+    let (viewer, fleet_feed) = build_viewer_and_fleet_feed(&net.hostname, &version, &broker);
 
     AppState {
         auth_key: config.auth_key.clone(),
@@ -184,20 +170,7 @@ pub fn build_app_state(
         viewer,
         lsp_supervisor: net.lsp_supervisor.clone(),
         local_web_url: net.local_web_url.clone(),
-        // Bounded request timeout: cross-instance reactive-inject forwards
-        // (Tier 2/2b/3) chain through this client, and an unbounded client
-        // combined with a forwarding cycle (two channels each holding a
-        // stale-but-PID-alive shared-registry entry pointing at the other)
-        // could otherwise hang a request indefinitely. The hop-count guard
-        // in server/reactive.rs bounds the CYCLE; this bounds each
-        // individual HOP (reagent P1 on PR #2350).
-        http_client: crate::http_client::builder()
-            .timeout(std::time::Duration::from_secs(10))
-            .build()
-            .unwrap_or_else(|e| {
-                tracing::warn!(error = %e, "failed to build http_client with timeout, using default");
-                crate::http_client::client()
-            }),
+        http_client: build_bounded_http_client(),
         host_ipc: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
         host_reg_secret: config.host_reg_secret.clone(),
         process_tracker: net.process_tracker.clone(),
@@ -216,36 +189,9 @@ pub fn build_app_state(
         // `seed + 1`; on a fresh DB seed=0, first saga gets id 1.
         saga_id_alloc: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(stores.saga_id_seed)),
         saga_log: stores.saga_log,
-        auth_session_manager: {
-            let mgr = std::sync::Arc::new(crate::identity::auth_session::AuthSessionManager::new());
-            // Ends timed-out logins and drops finished ones, polled or not.
-            mgr.spawn_sweeper();
-            mgr
-        },
+        auth_session_manager: start_auth_session_manager(),
         install_sessions: crate::server::install_handlers::InstallSessionRegistry::new(),
-        container_manager: {
-            // Self-healing: unlike a plain `Option<ContainerManager>` fixed at
-            // boot, `ContainerRuntimeHandle` retries the connect on demand, so
-            // a daemon that starts after this point is picked up by later
-            // calls without an app restart. See
-            // docs/retro/RETRO_DOCKER_DETECTION_DIVERGENCE_2026_07_04.md.
-            let handle = std::sync::Arc::new(
-                crate::backend::container::ContainerRuntimeHandle::connect_at_startup(),
-            );
-            handle.set_dev_proxy_registry(dev_proxy.clone());
-            let handle_check = handle.clone();
-            tokio::spawn(async move {
-                if handle_check.is_available().await {
-                    tracing::info!("Docker daemon available — container agent panes enabled");
-                } else {
-                    tracing::warn!(
-                        "Docker daemon not reachable at startup; container agent panes will \
-                         become available automatically once Docker is running"
-                    );
-                }
-            });
-            handle
-        },
+        container_manager: connect_container_runtime(&dev_proxy),
         dev_proxy,
         shell_sessions: crate::backend::shell_node::ShellSessionRegistry::new(),
         cron_scheduler: crate::backend::cron::CronScheduler::new(
@@ -260,6 +206,78 @@ pub fn build_app_state(
         files_watcher: bg.files_watcher,
         fs_watch_pool: bg.fs_watch_pool,
     }
+}
+
+/// The viewer (backend::viewer): its certificate lives in this instance's
+/// data directory, and its port is advertised on the fleet feed and the
+/// UDP replies while a viewer listener is up.
+fn build_viewer_and_fleet_feed(
+    hostname: &str,
+    version: &str,
+    broker: &Arc<crate::backend::mps::Broker>,
+) -> (Arc<crate::backend::viewer::ViewerService>, Arc<crate::backend::fleet_feed::FleetFeed>) {
+    let viewer = crate::backend::viewer::ViewerService::new(Some(base::get_mux_data_dir()), broker);
+    viewer.install_global(Arc::clone(broker));
+
+    let fleet_feed = Arc::new(
+        crate::backend::fleet_feed::FleetFeed::new(
+            hostname.to_string(),
+            crate::backend::reactive::registry::local_channel_id(),
+            version.to_string(),
+        )
+        .with_install_id(crate::backend::fleet_source::install_id())
+        .with_viewer_port(viewer.advertised_port_handle()),
+    );
+    (viewer, fleet_feed)
+}
+
+/// The client behind cross-instance requests, with a bounded request timeout:
+/// cross-instance reactive-inject forwards (Tier 2/2b/3) chain through it, and
+/// an unbounded client combined with a forwarding cycle (two channels each
+/// holding a stale-but-PID-alive shared-registry entry pointing at the other)
+/// could otherwise hang a request indefinitely. The hop-count guard in
+/// server/reactive.rs bounds the cycle; this bounds each individual hop.
+fn build_bounded_http_client() -> reqwest::Client {
+    crate::http_client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "failed to build http_client with timeout, using default");
+            crate::http_client::client()
+        })
+}
+
+/// The auth session manager, with its sweeper running: it ends timed-out
+/// logins and drops finished ones, polled or not.
+fn start_auth_session_manager() -> std::sync::Arc<crate::identity::auth_session::AuthSessionManager> {
+    let mgr = std::sync::Arc::new(crate::identity::auth_session::AuthSessionManager::new());
+    mgr.spawn_sweeper();
+    mgr
+}
+
+/// The container runtime handle, wired to the dev-proxy registry so `stop` and
+/// `remove` clear an agent's routes when its container goes away (see
+/// docs/specs/SPEC_NATIVE_CONTAINER_DEV_PROXY_2026_09_19.md). Unlike a plain
+/// `Option<ContainerManager>` fixed at boot, the handle retries the connect on
+/// demand, so a daemon that starts later is picked up without an app restart
+/// (see docs/retro/RETRO_DOCKER_DETECTION_DIVERGENCE_2026_07_04.md).
+fn connect_container_runtime(
+    dev_proxy: &crate::backend::dev_proxy::DevProxyRegistry,
+) -> std::sync::Arc<crate::backend::container::ContainerRuntimeHandle> {
+    let handle = std::sync::Arc::new(crate::backend::container::ContainerRuntimeHandle::connect_at_startup());
+    handle.set_dev_proxy_registry(dev_proxy.clone());
+    let handle_check = handle.clone();
+    tokio::spawn(async move {
+        if handle_check.is_available().await {
+            tracing::info!("Docker daemon available — container agent panes enabled");
+        } else {
+            tracing::warn!(
+                "Docker daemon not reachable at startup; container agent panes will \
+                 become available automatically once Docker is running"
+            );
+        }
+    });
+    handle
 }
 
 /// Phase E.1b — srv pipe IPC server. Bound when launcher passes
@@ -328,3 +346,7 @@ fn open_move_staging() -> Option<Arc<crate::backend::agent_move::staging::Stagin
         }
     }
 }
+
+#[cfg(test)]
+#[path = "plumbing_tests.rs"]
+mod tests;
