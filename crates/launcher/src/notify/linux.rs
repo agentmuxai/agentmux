@@ -245,8 +245,7 @@ async fn run(mut rx: mpsc::UnboundedReceiver<Cmd>, actions: mpsc::UnboundedSende
                         if resident {
                             hints.insert("resident", Value::from(true));
                         }
-                        let action_list = action_args(&n, has_actions);
-                        let icon = current_app_icon();
+                        let (action_list, icon) = (action_args(&n, has_actions), current_app_icon());
                         let args = (
                             "AgentMux",
                             replaces,
