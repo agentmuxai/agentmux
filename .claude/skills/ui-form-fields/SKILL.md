@@ -24,7 +24,7 @@ The rule (the operator's, 2026-12-05): forms are efficient with space. A field's
 
 ## Existing forms
 
-- Settings converts through `SettingRow` (`frontend/app/view/settings/settings-controls.tsx`), which builds its `Field` compact unless the row is `stacked`.
+- Settings rows (`SettingRow`, `frontend/app/view/settings/settings-controls.tsx`) keep the inline layout, heading plus explanation: the operator found the compact form fits the Drone pane better than Settings. A Settings row can opt in with `layout="compact"` where it clearly fits.
 - Any other form converts by changing its `Field` to `layout="compact"` (and giving its text controls no label of their own). Convert by area, a few PRs, not in one sweep; each PR says which forms moved.
 - `layout="stacked"` (a wide control under its label, such as a text area or a list editor) is left alone until its area is converted: say in the PR what it was.
 - Don't convert a field that has no short heading (a sentence used as a label): shorten the heading first, and move the sentence to `description`.
