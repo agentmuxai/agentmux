@@ -1,5 +1,15 @@
 # AgentMux Version History
 
+## 0.60.58 — 2026-12-04
+
+- A test-only build can read a local signed release (checked by a test key and a test publisher); release builds refuse the feature and are scanned for it
+- A pull request's server package run replaces the old head's run and builds one macOS leg, so release signing is not queued behind it
+- A virtual GPU that cannot scan out under Wayland (VMware SVGA3D) starts in software on a Wayland session, so the window process does not crash on its first start
+- When AgentMux's window process cannot start and the desktop has no dialog tool, the failure shows as a desktop notification instead of on the terminal only
+- The menu button's mark uses the new app icon's thick-bar proportions
+- agentmux update on a Headless install now follows the server's own record after the version changes, so it reports the upgrade instead of waiting on the old version's key
+- A Browser pane no longer keeps drawing the loading logo over a page that has loaded after its view is rebuilt (for example after Take over)
+
 ## 0.60.57 — 2026-12-04
 
 - A message waiting behind an agent's turn says it is delivered when the turn ends, not that a command is still running
