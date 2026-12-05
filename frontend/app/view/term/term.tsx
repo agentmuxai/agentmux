@@ -102,6 +102,8 @@ function TerminalView(props: { model: TermViewModel }): JSX.Element {
     // per-pane via term:allowbracketedpaste=false for legacy shells that
     // don't support it.
     const termAllowBracketedPaste = createMemo(() => getOverrideConfigAtom(blockId, "term:allowbracketedpaste")() ?? true);
+    // Option as Meta on macOS (off unless set): Option+key sends Esc then the key, which tmux, readline and Emacs read as M-key.
+    const termMacOptionIsMeta = createMemo(() => getOverrideConfigAtom(blockId, "term:macoptionismeta")() ?? false);
     const isFocused = createMemo(() => model.isFocused());
     const isMI = createMemo(() => atoms.isTermMultiInput());
     const isBasicTerm = createMemo(() => meta()?.controller != "cmd");
@@ -200,6 +202,7 @@ function TerminalView(props: { model: TermViewModel }): JSX.Element {
                 scrollback: termScrollbackDepth(),
                 allowProposedApi: true,
                 ignoreBracketedPasteMode: !termAllowBracketedPaste(),
+                macOptionIsMeta: termMacOptionIsMeta(),
             },
             {
                 keydownHandler: model.handleTerminalKeydown.bind(model),
@@ -281,11 +284,13 @@ function TerminalView(props: { model: TermViewModel }): JSX.Element {
         const ss = termScrollSensitivity();
         const sb = termScrollbackDepth();
         const bpm = termAllowBracketedPaste();
+        const optionIsMeta = termMacOptionIsMeta();
         const termWrap = model.termRef.current;
         if (termWrap?.terminal && termWrap.loaded) {
             termWrap.terminal.options.scrollSensitivity = ss;
             termWrap.terminal.options.scrollback = sb;
             termWrap.terminal.options.ignoreBracketedPasteMode = !bpm;
+            termWrap.terminal.options.macOptionIsMeta = optionIsMeta;
         }
     });
 

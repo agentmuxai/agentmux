@@ -137,6 +137,7 @@ const CONFIGURED = {
     "term:scrollback": 50000,
     "term:copyonselect": true,
     "term:shiftenternewline": true,
+    "term:macoptionismeta": true,
     "term:durable": false,
     "conn:helper": "always",
     "term:allowbracketedpaste": false,
