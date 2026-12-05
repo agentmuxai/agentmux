@@ -1,5 +1,59 @@
 # AgentMux Version History
 
+## 0.60.57 — 2026-12-04
+
+- A message waiting behind an agent's turn says it is delivered when the turn ends, not that a command is still running
+- agentmux setup --check --json says what this computer has for the first run and what each goal still needs; a first-run check script records it on a fresh machine
+- A route agent's compact hint is given once until its context drops under a quarter of its window, and a route refusal's detail keeps the quoted name in the provider's sentence
+- Headless: agentmux update --rollback goes back to the version that was current before the last upgrade, through the same helper; from inside an agent's terminal it asks for the rollback as its own kind of request instead
+- test: pin the in-place transcript rewrite on a framed multi-part file
+- Stopping or losing an ACP harness (the DeepSeek Harness) now also ends the processes it left running in its pane, which on Windows outlived it
+- Linux tarball install: ~/.local/bin/agentmux now runs; the launch script follows the link to its real folder
+- fix(linux): start without a hung X socket, so a dead Xwayland no longer stops the window opening (Hyprland, #49182)
+- The window's five-minute memory line also says how much text each pane holds and what its pictures and canvases take, and the census logs a busy minute when nobody types
+- The host log's per-renderer memory line also gives each renderer's working set and committed bytes, to tell paging from allocation
+- A toast that closes itself shows just "Toast closes in Xs", with no progress bar
+- A stopped ACP harness's leftover processes are found even when a process in between has already exited, from who-started-whom notes taken while the tree was alive
+- A reused process id in a stopped ACP harness's pane is no longer taken for one of its leftovers when the tracker cannot say whose child it is
+- Headless: an upgrade or rollback is refused before the server stops when another AgentMux of another version is using the shared folder, and agentmux update says so up front
+- Headless: agentmux update works with no server running: it checks, asks, downloads, verifies, unpacks and switches itself, then starts the server and waits for it to answer, and agentmux update --rollback does the same
+- The Browser pane's Profile button shows a card the moment you hover it: the profile, who is driving the pane, and auto-approve or a site limit
+- The app icon is one tile on every surface: four flat blocks of one thickness (the top bar as thick as the right-hand blocks) on the dark tile; the bare, outlined and light sources are gone
+- After Open here moves an agent into a pane, a reload no longer brings back the Open in another pane row
+- The status bar's host panel shows the LAN switch, a publish-to-my-devices switch and a link to the network settings on every page, the Headless page in a browser included
+- The version panel shows how AgentMux was installed, the last update check, the update settings and the data folder, and has a Copy details button for bug reports
+- AgentMux knows which of Desktop, Headless and AgentMux Web it is: one kind decided at start and one capability table, with a check that lists every place that still asks the old way
+- Vault approvals: Accept always for one agent, kept per agent and entry (on one site for a fill), listed on the entry's card with one-click revoke, and a request from an agent with no pane shows in that agent's pane as soon as it opens
+- feat(status bar): host.facts, the LAN address and port, install time and shared-folder users the network and version panels show (#49198)
+- Headless: sign in to the AgentMux account from the page (the server hands back the sign-in page's address, and the status says how the sign-in stands)
+- The catch-up after a compaction, a new session or a resume lets an agent with assigned work carry on after reporting, instead of stopping to wait
+- The page is told which of Desktop, Headless and AgentMux Web the server is and what it offers, once, in the server's first message
+- agentmux account: say whether an AgentMux account is connected to a Headless server, sign in through the browser and sign out; agentmux status shows the account line
+- srv logs how long each relay message waited before this host claimed it, and whether it was then held here or given back (a warning past two minutes)
+- A server with no AgentMux account (or a refused one) logs the refresh failure once and when it changes, not on every attempt
+- Whether the server binds its fixed loopback ports and whether it offers the streamed browser now come from the server capability table, with the same answers as before
+- Code scanning leaves test code, docs and developer-only tooling out of scope, through an advanced CodeQL setup
+- Linux: the portable install adds AgentMux to the desktop's app launcher (entry and icons), and no splash on Hyprland, where it made Xwayland exit
+- Which install a server reports, and so how it is updated, now comes from the server capability table (no change in behavior)
+- Server package build restores its caches only after the check that the code is main's
+- Whether the server prunes old agent build folders by itself now comes from the server capability table (no change in behavior)
+- A computer whose graphics driver crashes the window starts without graphics acceleration from the first crash on, and remembers it until its graphics setup or AgentMux changes
+- Two checks in the server now read the server capability table; each kind gets the same answer as before
+- The icon's SVGs (logo mark, title-bar glyph, pre-splash) use default antialiasing, so the gaps between the blocks stay even at any zoom
+- Code scanning also leaves out the measurement, screenshot and upgrade-check harnesses
+- The version panel's note of an upgrade a tab started now reads the server capability table; each kind gets the same answer as before
+- AgentMux account sign-in: a slow cloud no longer loses the sign-in address, an overlapping sign-in cannot end another's progress, a cancelled re-sign-in is not a success, and sign-out clears a refresh-only sign-in
+- Linux: the install adds a scalable AgentMux icon, so an app launcher that draws it large no longer shows a blurry raster
+- The host panel's LAN discovery switch now follows the server capability table; each kind that offers discovery shows it as before
+- Code scanning also runs in the merge queue, and the contributor guide says what to do when it flags a pull request
+- The server-kind ratchet counts a channel compared with a name only where the channel is not a build's identity (no change in behavior)
+- agentmux update upgrades a Windows service: the service installs only a release it has verified inside its own program folder, and it watches the new version and puts the service back if it does not answer
+- Linux: the portable's app-launcher entry follows the channel an upgrade recorded, so its name matches the window
+- The merge queue's code scanning run skips the slow Rust analysis, which the pull request and main runs cover
+- The server-kind ratchet has no baseline now, so any new check of the headless flag, the channel's name or the install label fails; the old headless checks are removed
+- Development tooling moves to eslint 10 and a fixed minimatch, so the known-vulnerability check is green again
+- The programs in the Headless package are signed: the Windows .zip's five programs with AgentMux Corp's certificate, and the macOS programs with our Developer ID and notarized; a release is checked for any unsigned program before it is published
+
 ## 0.60.56 — 2026-12-03
 
 - A model route's refusal (a model with no access, a key it no longer takes) is a route error with the provider's reason, not a sign-in: the agent keeps taking messages. Route agents show the gateway's cost and the catalog's window, and a stopped agent that is signed out or idle reads stopped.
