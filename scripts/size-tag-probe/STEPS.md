@@ -38,10 +38,17 @@ than the pane's own rect: the new area is not painted; rough, one frame either w
 
 Reading it
 ----------
-- H1: `shortFrames` above 1 while the pane grows, on main.
-- H2: `holeFrames` above 1 on run 2, with a band around the tag.
-- H3: counts differ between 100% and 150% only.
-- All counts at most 1 on both: the hole is sound, and the change is the tag's rect alone.
+On `main` the page is short of the pane's rect for exactly the frames the tag shows (the 32 px strip, and the page held
+at its starting size while the pane grows), so `shortFrames` on main is the strip's frames by design: run 1 is the
+baseline, not a finding (run 1 on Area54: 712 short frames of 999, 712 tag frames). What matters is run 2 against it:
 
-Stop at the first run that shows H1 or H2 in frames, at a clean null on both, at 30 minutes of run time, or if C:
-falls under 20 GB free. Send Jory one message with the four result lines.
+- H1 (stale region while the pane grows): `shortFrames` well above what the hold alone explains, or `holeFrames` above
+  a few, in run 2; the per-frame file shows when.
+- H2 (the hole lags the pane): `holeFrames` above 1 in run 2, a band of the pane's background beside the tag, or
+  `missingTag` frames inside the drag.
+- H3 (wrong size at a scale): run 2 clean at 100% and not at 150%.
+- Clean run 2 at 100% and 150% (`holeFrames` 0, `missingTag` only outside the drag, `shortFrames` not above run 1's):
+  the hole is sound, and the change is the tag's rect alone.
+
+Run 1 needs no 150% run. Stop at the first run 2 that shows H1 or H2 in frames, at a clean null, at 30 minutes of run
+time, or if C: falls under 20 GB free. Send Jory one message with the result lines.

@@ -61,8 +61,8 @@ async function main() {
         res.setHeader("content-type", "text/html");
         res.end("<!doctype html><title>probe</title><body style='margin:0;background:#f00'><div style='position:fixed;inset:0;background:#f00'></div>");
     });
-    await new Promise((r) => server.listen(0, "127.0.0.1", r));
-    console.log(`page: http://127.0.0.1:${server.address().port}/ (open a Browser pane on it next to another pane)`);
+    await new Promise((r) => server.listen(0, "0.0.0.0", r));
+    console.log(`page: http://${args.host ?? "127.0.0.1"}:${server.address().port}/ (open a Browser pane on it next to another pane)`);
 
     // The run starts when the pane has asked for the page (up to two minutes).
     for (let i = 0; i < 240 && !hit && !args.list; i++) await new Promise((r) => setTimeout(r, 500));
@@ -71,7 +71,9 @@ async function main() {
 
     // 2. DevTools
     const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();
-    const pages = targets.filter((t) => t.type === "page");
+    let pages = targets.filter((t) => t.type === "page");
+    // a dev build also holds hidden pre-warmed windows: keep the one real app window ("<TITLE> - Tab N - AgentMux")
+    if (pages.length > 1) pages = pages.filter((t) => / - Tab \d+ - AgentMux$/.test(t.title));
     if (pages.length !== 1) { console.error(`${pages.length} pages on port ${cdpPort}; close all but the one app window`); process.exit(2); }
     const ws = new WebSocket(pages[0].webSocketDebuggerUrl, { perMessageDeflate: false });
     await new Promise((r, e) => { ws.once("open", r); ws.once("error", e); });
@@ -144,7 +146,13 @@ async function main() {
             const r = rectAt(rows, (i + shift) * (1000 / fps));
             return r && { x: px(r.x), y: px(r.y), w: px(r.w), h: px(r.h) };
         });
-        const s = { shift, ...summarize(frames, rects) };
+        // the block's rect holds the pane's own chrome (header, URL bar) above the page: take the page's box as the
+        // pane's rect minus that constant margin, measured on the first (idle) frame
+        const f0 = frames[0].page, r0 = rects[0];
+        const dw = r0 && f0.n ? Math.max(0, r0.w - (f0.x1 - f0.x0 + 1)) : 0;
+        const dh = r0 && f0.n ? Math.max(0, r0.h - (f0.y1 - f0.y0 + 1)) : 0;
+        const pageRects = rects.map((r) => r && { ...r, w: r.w - dw, h: r.h - dh });
+        const s = { shift, chromeW: dw, chromeH: dh, ...summarize(frames, pageRects) };
         if (!best || s.shortFrames < best.shortFrames) best = s;
     }
     const result = { label, dpr: geo.dpr, region, splitter: handle.row ? "column" : "row", dragMs, ...best, note: "shift = frames the page log was moved to line up with the capture; shortFrames is rough (+-1 frame)" };
