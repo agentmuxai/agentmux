@@ -125,15 +125,21 @@ function acknowledged(id: string): void {
     setHistory((h) => h.map((x) => (x.id === id && !x.acknowledged_at_ms ? { ...x, acknowledged_at_ms: Date.now() } : x)));
 }
 
-/** Show `i`; a record of a notice that is already open joins it (one toast with a count, the newest words). */
-function show(i: Incident): void {
-    if (!i?.id || i.acknowledged_at_ms) return;
+/** Add `i` to its notice, opening it if need be; the notice's key, or nothing for a record that is closed or known. */
+function add(i: Incident): string | undefined {
+    if (!i?.id || i.acknowledged_at_ms) return undefined;
     const key = noticeKey(i);
     const n = open.get(key);
-    if (n?.records.some((r) => r.id === i.id)) return;
+    if (n?.records.some((r) => r.id === i.id)) return undefined;
     if (n) n.records.push(i);
     else open.set(key, { records: [i], toastId: "" });
-    render(key);
+    return key;
+}
+
+/** Show `i`; a record of a notice that is already open joins it (one toast with a count, the newest words). */
+function show(i: Incident): void {
+    const key = add(i);
+    if (key !== undefined) render(key);
 }
 
 /** Record `id` is acknowledged (here or in another window): it leaves its notice, which stays open for the records
@@ -194,8 +200,13 @@ export async function surfaceIncidents(): Promise<void> {
             const ids = new Set(live.map((i) => i.id));
             return [...live, ...incidents.filter((i) => !ids.has(i.id))].sort((a, b) => b.at_ms - a.at_ms).slice(0, HISTORY_MAX);
         });
-        // Oldest first, so the newest ends up on top.
-        for (const i of [...incidents].reverse()) show(i);
+        // Oldest first, so the newest ends up on top; a notice of several records is drawn once, not once per record.
+        const keys = new Set<string>();
+        for (const i of [...incidents].reverse()) {
+            const key = add(i);
+            if (key !== undefined) keys.add(key);
+        }
+        for (const key of keys) render(key);
     } catch {
         // An older host, or no record: nothing to tell.
     }

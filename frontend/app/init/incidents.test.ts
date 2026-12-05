@@ -96,9 +96,9 @@ describe("recovery notices", () => {
         const restart = { id: "r1", at_ms: Date.now() - 3_000, kind: "host_restarted", what: "AgentMux restarted its window after it stopped unexpectedly" };
         api.listIncidents.mockResolvedValue({ incidents: [{ ...restart, id: "r3", at_ms: restart.at_ms + 2_000 }, { ...restart, id: "r2", at_ms: restart.at_ms + 1_000 }, restart] });
         await surfaceIncidents();
-        // Oldest first as always, but each later record replaces the toast of the one before it.
-        expect(pushed.map((n) => n.id)).toEqual(["incident-r1", "incident-r2", "incident-r3"]);
-        expect(removed).toEqual(["incident-r1", "incident-r2"]);
+        // The three records at start are one toast, drawn once (no "(2 times)" on the way to "(3 times)").
+        expect(pushed.map((n) => n.id)).toEqual(["incident-r3"]);
+        expect(removed).toEqual([]);
         expect(pushed.at(-1)?.title).toBe("AgentMux restarted its window after it stopped unexpectedly (3 times)");
         // A fourth one while the window is open joins the same toast.
         handlers.get("incident-recorded")?.({ ...restart, id: "r4", at_ms: restart.at_ms + 3_000 });
