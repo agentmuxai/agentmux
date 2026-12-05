@@ -45,9 +45,9 @@
     // In a terminal, Shift+Enter sends a newline instead of running the line.
     // "term:shiftenternewline": false,
 
-    // On macOS, the Option key works as Meta in a terminal (Option+B sends Esc b, as tmux, readline and
-    // Emacs expect) instead of typing a symbol. Keys that need Option to type a character, such as
-    // accents, then do not type it.
+    // On macOS, the Option key works as Meta in a terminal (Option+B sends Esc b, as tmux,
+    // readline and Emacs expect) instead of typing a symbol. Keys that need Option to type a
+    // character, such as accents, then do not type it.
     // "term:macoptionismeta": false,
 
     // Show typed characters locally at once while waiting on a slow or remote shell.
