@@ -82,12 +82,15 @@ fn auth_words(host: &str, port: i32, realm: &str) -> String {
 /// raised: `auth_required` (nothing saved could answer it), `auth_waiting_approval` (a saved one waits for the person's
 /// yes), `auth_answered`, `auth_refused` (the site refused the saved one) and `auth_denied`. Without this the pane stays
 /// blank and looks like a page still loading. A pane the person drives is not told anything.
-pub(crate) fn auth_notice(state: &Arc<crate::state::AppState>, block_id: &str, kind: &'static str, host: &str, port: i32, realm: &str) {
+///
+/// The notice also carries the prompt's origin, its realm and whether it is a proxy's, so srv can say why nothing answered
+/// it (`auth_required`): the site and the name the server gave its realm, no user name and no secret.
+pub(crate) fn auth_notice(state: &Arc<crate::state::AppState>, block_id: &str, kind: &'static str, origin: &str, host: &str, port: i32, realm: &str, is_proxy: bool) {
     if !drives(state, block_id) || !due(block_id, kind, Instant::now()) {
         return;
     }
     tracing::info!(target = %block_id, kind, "browser pane: a sign-in prompt in an agent-driven pane, the agent was told");
-    super::jsdialog::notify(state, serde_json::json!({ "target": block_id, "notice": kind, "message": auth_words(host, port, realm) }));
+    super::jsdialog::notify(state, serde_json::json!({ "target": block_id, "notice": kind, "message": auth_words(host, port, realm), "origin": origin, "realm": realm, "proxy": is_proxy }));
 }
 
 /// [`tell`] for a navigation the handler cancels: returns 1, `on_before_browse`'s "cancel".

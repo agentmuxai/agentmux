@@ -174,7 +174,8 @@ pub fn schema_revision() -> usize {
 pub const VALUE_SETTING: [&str; 7] = ["generated", "captured", "rotated", "replaced", "restored", "created", "imported"];
 
 /// The actions that hand an entry's value to a process, a form or a sign-in: each is made under the version then current.
-pub const VALUE_USES: [&str; 7] = ["filled a web form", "signed in", "ran a command", "revealed", "copied", "sent on sign-up", "filled on sign-up"];
+pub const VALUE_USES: [&str; 8] =
+    ["filled a web form", "signed in", "signed in at a prompt", "ran a command", "revealed", "copied", "sent on sign-up", "filled on sign-up"];
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct VaultActivityRow {

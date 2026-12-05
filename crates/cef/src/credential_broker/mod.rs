@@ -117,7 +117,7 @@ pub fn on_auth_challenge(
 /// No saved sign-in could answer: the prompt for the person, and an agent driving the pane is told so (the page stays
 /// blank while the prompt waits, and there is nothing the agent can do to answer it). A person's pane is told nothing.
 fn fall_through_noticed(state: &Arc<AppState>, block_id: &str, request_id: &str, origin: &str, host: &str, port: i32, realm: &str, is_proxy: bool) {
-    crate::client::agent_notice::auth_notice(state, block_id, "auth_required", host, port, realm);
+    crate::client::agent_notice::auth_notice(state, block_id, "auth_required", origin, host, port, realm, is_proxy);
     fall_through_to(state, block_id, request_id, origin, host, port, realm, is_proxy);
 }
 
@@ -137,8 +137,16 @@ async fn refused_again(
     realm: &str,
     is_proxy: bool,
 ) {
+    // The site asked again right after the answer: a first use at this prompt is not recorded (srv writes a realm only
+    // when nothing asked again), in a pane an agent drives as in one the person uses.
+    let _ = call_credential_service(
+        state,
+        "Rechallenged",
+        serde_json::json!({ "identity_id": identity_id, "origin": origin, "realm": realm, "is_proxy": is_proxy }),
+    )
+    .await;
     if crate::client::agent_notice::drives(state, block_id) {
-        crate::client::agent_notice::auth_notice(state, block_id, "auth_refused", host, port, realm);
+        crate::client::agent_notice::auth_notice(state, block_id, "auth_refused", origin, host, port, realm, is_proxy);
         if let Some(cb) = crate::browser_pane::auth::take(request_id) {
             use cef::ImplAuthCallback;
             cb.cancel();
@@ -164,7 +172,7 @@ async fn refused_again(
 
 /// Tell an agent driving the pane of one parked request what became of the saved sign-in the person was asked about.
 pub(crate) fn tell_parked(state: &Arc<AppState>, p: &approval::ParkedRequest, kind: &'static str, r: &approval::ResolvedApproval) {
-    crate::client::agent_notice::auth_notice(state, &p.block_id, kind, &r.host, r.port, &r.realm);
+    crate::client::agent_notice::auth_notice(state, &p.block_id, kind, &r.origin, &r.host, r.port, &r.realm, r.is_proxy);
 }
 
 /// The approval could not be used (its secret could not be read): every parked request gets the ordinary prompt, one per
@@ -206,8 +214,17 @@ pub(crate) async fn answer_approved(state: &Arc<AppState>, resolved: &approval::
 /// Whether the Vault's Lookup answer says the person already chose "always" for this agent and profile, so no per-use
 /// approval window is shown. Anything other than the exact word `granted` (a missing field, `ask`, a typo) asks the
 /// person as before.
+///
+/// Never for a first use ([`is_first_use`]): that answer is the person's "Allow once" or nothing, whatever an earlier
+/// "Always" said, so a `granted` that comes with `first_use` is read as a question.
 fn is_granted(lookup: &serde_json::Value) -> bool {
-    lookup.get("approval").and_then(|v| v.as_str()) == Some("granted")
+    lookup.get("approval").and_then(|v| v.as_str()) == Some("granted") && !is_first_use(lookup)
+}
+
+/// Whether the Vault's Lookup answer is the login that names no realm yet answering the first prompt it meets: the
+/// approval window then says whose box this is, and offers "Allow once" and "Deny" only.
+fn is_first_use(lookup: &serde_json::Value) -> bool {
+    lookup.get("first_use").and_then(|v| v.as_bool()) == Some(true)
 }
 
 /// The person already chose "always" for this agent and profile: answer the prompt now, with no window. A request for a
@@ -307,8 +324,9 @@ async fn run_challenge(
         return;
     }
     let masked_username = lookup.get("username").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let first_use = is_first_use(&lookup);
     // The person's yes is asked (below); an agent driving the pane is told that is what the page waits for.
-    crate::client::agent_notice::auth_notice(&state, &block_id, "auth_waiting_approval", &host, port, &realm);
+    crate::client::agent_notice::auth_notice(&state, &block_id, "auth_waiting_approval", &origin, &host, port, &realm, is_proxy);
 
     match approval::reserve_or_join(
         &identity_id,
@@ -329,7 +347,7 @@ async fn run_challenge(
             );
         }
         approval::Reservation::New { approval_id } => {
-            match open_approval_window(&state, &block_id, &approval_id, &origin, &realm, is_proxy, &masked_username)
+            match open_approval_window(&state, &block_id, &approval_id, &origin, &realm, is_proxy, &masked_username, first_use)
             {
                 Ok(window_id) => {
                     // The reservation can be cancelled (pane closed) or time
@@ -424,6 +442,7 @@ fn open_approval_window(
     realm: &str,
     is_proxy: bool,
     masked_username: &str,
+    first_use: bool,
 ) -> Result<String, String> {
     let parent_label = state
         .browser_pane_window_label(block_id)
@@ -435,6 +454,7 @@ fn open_approval_window(
         "realm": realm,
         "is_proxy": is_proxy,
         "masked_username": masked_username,
+        "first_use": first_use,
     })
     .to_string();
 
@@ -687,6 +707,17 @@ mod tests {
         assert!(!a(serde_json::json!({ "found": true })), "an older srv sends no field: the person is asked");
         assert!(!a(serde_json::json!({ "found": true, "approval": "Granted" })));
         assert!(!a(serde_json::json!({ "found": true, "approval": true })));
+    }
+
+    #[test]
+    fn a_first_use_is_always_asked_about_even_when_srv_says_granted() {
+        let a = |v: serde_json::Value| super::is_granted(&v);
+        assert!(!a(serde_json::json!({ "found": true, "approval": "granted", "first_use": true })));
+        assert!(a(serde_json::json!({ "found": true, "approval": "granted", "first_use": false })));
+        assert!(super::is_first_use(&serde_json::json!({ "first_use": true })));
+        for not in [serde_json::json!({}), serde_json::json!({ "first_use": false }), serde_json::json!({ "first_use": "true" }), serde_json::json!({ "first_use": 1 })] {
+            assert!(!super::is_first_use(&not), "{not}");
+        }
     }
 
     use super::recent_fill;

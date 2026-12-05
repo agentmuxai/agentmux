@@ -181,7 +181,7 @@ fn share_list(state: &AppState, id: &str) -> Result<Value, String> {
     let row = store.vault_get(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
     let listed = vault::shares::listed(&vault::signins::fields_of(&row));
     let defs = state.mstore.agent_def_list().map_err(|e| e.to_string())?;
-    let signed_in = store.vault_activity_for_entry(id, &[vault::signins::SIGNED_IN], row.created_at, 1000).map_err(|e| e.to_string())?;
+    let signed_in = store.vault_activity_for_entry(id, &[vault::signins::SIGNED_IN, vault::prompt_match::SIGNED_IN_AT_PROMPT], row.created_at, 1000).map_err(|e| e.to_string())?;
     let uses: Vec<(String, i64)> = signed_in
         .iter()
         .filter(|r| r.outcome == "done")
@@ -794,3 +794,5 @@ mod identity_tests;
 mod share_tests;
 #[cfg(test)]
 mod share_ask_tests;
+#[cfg(test)]
+mod first_use_tests;

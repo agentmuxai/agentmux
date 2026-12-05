@@ -27,6 +27,8 @@ import { getApi } from "@/util/app-api";
 import { Button as UiButton } from "@/app/element/ui";
 import { Button } from "@/element/button";
 
+import { approvalWords } from "./credential-approval-words";
+
 import "./credential-approval-window.scss";
 
 type ApprovalMeta = {
@@ -35,6 +37,8 @@ type ApprovalMeta = {
     realm: string;
     isProxy: boolean;
     maskedUsername: string;
+    /** The login that names no realm yet is answering the first prompt it meets: Allow once or Deny, never Always. */
+    firstUse: boolean;
 };
 
 function parseMeta(): ApprovalMeta | null {
@@ -49,6 +53,7 @@ function parseMeta(): ApprovalMeta | null {
             realm: typeof parsed.realm === "string" ? parsed.realm : "",
             isProxy: Boolean(parsed.is_proxy),
             maskedUsername: typeof parsed.masked_username === "string" ? parsed.masked_username : "",
+            firstUse: parsed.first_use === true,
         };
     } catch {
         return null;
@@ -107,10 +112,11 @@ export const CredentialApprovalWindow = (): JSX.Element => {
         );
     }
 
+    const words = approvalWords(meta);
     return (
         <div class="credential-approval-window">
             <header class="credential-approval-header">
-                <h2>{meta.isProxy ? "Use saved proxy credential?" : "Use saved sign-in?"}</h2>
+                <h2>{words.title}</h2>
                 <p class="credential-approval-origin">
                     <strong>{meta.origin || "This site"}</strong>
                 </p>
@@ -121,17 +127,15 @@ export const CredentialApprovalWindow = (): JSX.Element => {
                 ) : null}
             </header>
             <div class="credential-approval-body">
-                <p>
-                    AgentMux has a saved credential for <strong>{meta.maskedUsername || "this account"}</strong>.
-                    Approve to sign in without exposing the password to the agent controlling this pane.
-                </p>
+                <p>{words.body}</p>
+                {words.note ? <p>{words.note}</p> : null}
             </div>
             <footer class="credential-approval-footer">
                 <Button onClick={() => decide(false)} disabled={busy() || decided()}>
-                    Deny
+                    {words.deny}
                 </Button>
                 <UiButton onClick={() => decide(true)} tone="attention" disabled={busy() || decided()}>
-                    Approve
+                    {words.allow}
                 </UiButton>
             </footer>
         </div>
