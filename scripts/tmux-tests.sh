@@ -7,7 +7,7 @@
 #
 #   scripts/tmux-tests.sh
 #
-# The harness needs tmux 3.2 or newer for control mode (SPEC_TMUX_SUPPORT_2026_12_05.md §3.3,
+# The harness needs tmux 3.2 or newer for control mode (the tmux support spec, #49260 §3.3,
 # §12.1). A missing tmux FAILS here under CI and skips visibly on a developer machine; the tests
 # themselves decide that (`require_tmux!`), and this script says it first so the reason is not
 # buried in a captured test log.
@@ -38,7 +38,7 @@ fi
 if [ "$have_tmux" = 1 ]; then
     printf 'tmux: %s (%s), harness floor 3.2\n' "$version" "$bin"
 elif [ -n "${CI:-}" ]; then
-    echo "::error::tmux is not installed; the harness needs tmux 3.2 or newer (SPEC_TMUX_SUPPORT_2026_12_05.md §12.1)"
+    echo "::error::tmux is not installed; the harness needs tmux 3.2 or newer (the tmux support spec, #49260 §12.1)"
     exit 1
 else
     printf 'tmux: not found; the real-tmux tests will skip. Install tmux 3.2+ or run this on Linux/macOS.\n'

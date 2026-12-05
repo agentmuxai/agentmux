@@ -16,7 +16,7 @@
 # ncurses development files:
 #   Debian/Ubuntu: sudo apt-get install -y build-essential bison libevent-dev libncurses-dev pkg-config
 #   macOS (Homebrew): brew install libevent bison   (ncurses is in the SDK)
-# SPEC_TMUX_SUPPORT_2026_12_05.md §12.1 asks the matrix to build and cache these versions.
+# The tmux support spec (#49260) §12.1 asks the matrix to build and cache these versions.
 set -euo pipefail
 
 version="${1:?usage: scripts/install-tmux.sh <version|latest> [prefix]}"
