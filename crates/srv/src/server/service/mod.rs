@@ -28,6 +28,8 @@ mod layout_intents_tests;
 mod pane_tab_command_tests;
 #[cfg(test)]
 mod tab_lifecycle_tests;
+#[cfg(test)]
+mod tab_move_tests;
 mod misc;
 pub(crate) mod pane_share;
 mod object;
