@@ -25,6 +25,7 @@ pub mod mount_source;
 pub mod mounts;
 pub mod oneshot;
 pub mod session_files;
+mod exec_state;
 pub mod status_source;
 pub(crate) use self::mounts::container_memory_dir;
 pub mod pull;
@@ -822,11 +823,6 @@ impl ContainerManager {
             return Ok(None);
         }
         Ok(info.exit_code)
-    }
-
-    /// Whether the exec is still running, by the Docker socket: a finished exec with no code is not.
-    pub async fn exec_running(&self, exec_id: &str) -> Result<bool, ContainerError> {
-        Ok(self.inner.docker.inspect_exec(exec_id).await?.running == Some(true))
     }
 
     /// Run `argv` in the container and collect its output and exit code.

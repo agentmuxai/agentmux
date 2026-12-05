@@ -630,9 +630,9 @@ async fn a_turn_that_has_not_answered_yet_is_never_ended_for_a_waiting_message()
 }
 
 /// The next turn resumes the same session, so it starts only once the ended exec is gone. When it does not exit (not even on
-/// a KILL, after the bounded wait), nothing runs on the session: the queue is held, as a stop holds it.
+/// a KILL, after the bounded wait), the session stays held: a message sent now queues behind it, and nothing runs on it.
 #[tokio::test]
-async fn the_queue_does_not_run_while_the_ended_exec_is_still_alive() {
+async fn nothing_runs_on_the_session_while_the_ended_exec_is_still_alive() {
     let fake = FakeDocker::start().await;
     fake.script(vec![Turn { hold_open: true, still_running: true, ..Turn::says(&[INIT, RESULT_OK], 0) }, Turn::says(&[RESULT_OK], 0)]);
     let ctrl = controller(&unique("blk"), None);
@@ -644,15 +644,16 @@ async fn the_queue_does_not_run_while_the_ended_exec_is_still_alive() {
     let (cm, name) = (fake.manager(), unique("c"));
     ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("start the build")).unwrap();
     wait_for("the CLI to answer", || ctrl.inner.lock().unwrap().pass.over).await;
-    ctrl.spawn_container_turn(cm, name, cli(), config("waits")).unwrap();
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("waits")).unwrap();
 
-    wait_for("the turn to settle", || !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    wait_for("the KILL", || fake.execs(Kind::Interrupt).len() == 2).await;
     let kinds: Vec<Vec<String>> = fake.execs(Kind::Interrupt).into_iter().map(|e| e.0).collect();
     assert_eq!(kinds, [["pkill", "-TERM", "-f", "claude"], ["pkill", "-KILL", "-f", "claude"]], "TERM first, then KILL");
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert!(ctrl.turn_in_flight(), "the session is still held");
+    ctrl.spawn_container_turn(cm, name, cli(), config("sent meanwhile")).unwrap();
     assert_eq!(fake.execs(Kind::Turn).len(), 1, "no second process on the session");
-    let inner = ctrl.inner.lock().unwrap();
-    assert!(inner.pending_messages.is_empty());
-    assert_eq!(inner.held_after_stop.len(), 1, "the message is kept for the next turn that is accepted");
+    assert_eq!(queued_messages(&ctrl).len(), 2, "both messages wait");
 }
 
 /// An AgentMux compaction at the front of the queue takes no note: the note stays for the first message that can carry it.

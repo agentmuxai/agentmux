@@ -74,6 +74,8 @@ pub(super) struct Read {
     /// The exec was ended for a message waiting behind a command in the background (yield_to_queue.rs), so the
     /// turn, whose answer was complete, counts as completed.
     yielded: bool,
+    /// ...and the exec had not exited after the TERM and the KILL.
+    alive: bool,
 }
 
 /// Run one container turn to its end.
@@ -645,12 +647,19 @@ impl Turn {
     }
 
     /// The exec has ended: settle the turn from its exit code and what the CLI said.
-    async fn finish(&self, exec_id: String, read: Read, oom_before: Option<u64>) {
+    async fn finish(&self, exec_id: String, mut read: Read, oom_before: Option<u64>) {
+        // An exec ended for a waiting message is gone before this turn lets go of the session (the next turn resumes it).
+        if read.yielded {
+            read.alive = !self.wait_exec_ended(&exec_id).await;
+        }
         let exit_code = self.exit_code_of(&exec_id, &read).await;
         let mut run_failure = classify_failure(exit_code, &read);
         self.note_memory_kill(read.killed, oom_before, &mut run_failure).await;
         self.mark_done(exit_code, &run_failure);
         self.record_outcome(&run_failure);
+        if read.alive {
+            self.wait_exec_gone(&exec_id).await;
+        }
         self.release_and_drain();
     }
 
@@ -680,13 +689,26 @@ impl Turn {
         false
     }
 
-    /// The exec ended for a waiting message is still alive: the queue is held, as a stop holds it, and runs behind the
-    /// next turn that is accepted.
-    fn hold_queue_for_live_exec(&self) {
-        tracing::warn!(block_id = %self.block_id, "the exec ended for a waiting message did not exit: the queue is held");
-        let mut inner = self.inner_arc.lock().unwrap();
-        let queued = std::mem::take(&mut inner.pending_messages);
-        inner.held_after_stop.extend(queued);
+    /// The exec ended for a waiting message did not exit on TERM or KILL. The run lock stays held, so a message sent now
+    /// queues as it does behind any running turn, until the exec is gone: a second process on the session forks its history.
+    /// This is what a waiting message met before this change (it waited for the exec), so it is never worse. A daemon that
+    /// cannot be asked, as when the container has been removed, ends the wait.
+    async fn wait_exec_gone(&self, exec_id: &str) {
+        tracing::warn!(block_id = %self.block_id, "the exec ended for a waiting message did not exit: the session stays held until it does");
+        let mut errors = 0;
+        loop {
+            match self.cm.exec_running(exec_id).await {
+                Ok(false) => return,
+                Ok(true) => errors = 0,
+                Err(_) => {
+                    errors += 1;
+                    if errors >= 5 {
+                        return;
+                    }
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
     }
 
     /// The turn's real exit code: the output ending is not the process ending, so ask the daemon.
@@ -702,12 +724,7 @@ impl Turn {
         // client and to the health monitor as a successful (Idle) turn.
         let exit_code: i32 = if read.yielded {
             // Ended for a waiting message after the CLI had answered: the turn is complete once its process is gone.
-            if self.wait_exec_ended(exec_id).await {
-                0
-            } else {
-                self.hold_queue_for_live_exec();
-                -1
-            }
+            if read.alive { -1 } else { 0 }
         } else if killed {
             // Interrupted by stop_subprocess — report non-zero (matches the
             // host spawn_turn kill path) so health treats it as not-Idle.
