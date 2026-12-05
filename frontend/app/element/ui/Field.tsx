@@ -55,6 +55,173 @@ export interface FieldProps {
     children: JSX.Element;
 }
 
+/** What the two layouts share: the Field's props, the ids it hands out, and the context its controls read. */
+interface FieldParts {
+    field: FieldProps;
+    id: () => string;
+    labelId: string;
+    descriptionId: string;
+    hintId: string;
+    errorId: string;
+    context: FieldContextValue;
+}
+
+/** The note under a control (hint) and the error in the error colour: the same in every layout. */
+function FieldNotes(props: { parts: FieldParts }): JSX.Element {
+    const { hintId, errorId } = props.parts; // fixed for the Field's life
+    return (
+        <>
+            <Show when={props.parts.field.hint != null}>
+                <div class="ui-field-hint" id={hintId}>
+                    {props.parts.field.hint}
+                </div>
+            </Show>
+            <Show when={props.parts.field.error}>
+                <div class="ui-field-error" id={errorId}>
+                    {props.parts.field.error}
+                </div>
+            </Show>
+        </>
+    );
+}
+
+/** The `inline` and `stacked` layouts: label and description on one side, the control and its notes on the other. */
+function LabelledRow(props: { parts: FieldParts }): JSX.Element {
+    const { labelId, descriptionId } = props.parts; // fixed for the Field's life
+    const field = () => props.parts.field;
+    return (
+        <div class={clsx("ui-field", `ui-field--${field().layout ?? "inline"}`, field().class)}>
+            <div class="ui-field-text">
+                <Show
+                    when={field().adornment != null}
+                    fallback={
+                        <label class="ui-field-label" id={labelId} for={props.parts.id()}>
+                            {field().label}
+                        </label>
+                    }
+                >
+                    <div class="ui-field-label-row">
+                        <label class="ui-field-label" id={labelId} for={props.parts.id()}>
+                            {field().label}
+                        </label>
+                        {field().adornment}
+                    </div>
+                </Show>
+                <Show when={field().description != null}>
+                    <div class="ui-field-description" id={descriptionId}>
+                        {field().description}
+                    </div>
+                </Show>
+            </div>
+            <div class="ui-field-control">
+                <FieldContext.Provider value={props.parts.context}>{field().children}</FieldContext.Provider>
+                <FieldNotes parts={props.parts} />
+            </div>
+        </div>
+    );
+}
+
+/** The small "i" for a finger: a tap pins the hover open, a second tap closes it. */
+function InfoMark(props: { onToggle: () => void }): JSX.Element {
+    // Not a tab stop and hidden from a screen reader, which has the description through aria-describedby. A press must
+    // not move focus onto the mark: the row would count that as keyboard focus and keep the explanation open after the
+    // second tap un-pins it.
+    return (
+        <button
+            type="button"
+            class="ui-field-info"
+            tabindex="-1"
+            aria-hidden="true"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={props.onToggle}
+        >
+            i
+        </button>
+    );
+}
+
+/**
+ * The `compact` layout. The explanation (and, once the ghost text is gone, the heading) shows in a hover with no delay,
+ * on the row, on keyboard focus inside it, and while the info mark is pinned open by a tap.
+ */
+function CompactRow(props: { parts: FieldParts; ghosted: () => boolean }): JSX.Element {
+    const { labelId, descriptionId } = props.parts; // fixed for the Field's life
+    const field = () => props.parts.field;
+    let root: HTMLDivElement | undefined;
+    const [focused, setFocused] = createSignal(false);
+    const [pinned, setPinned] = createSignal(false);
+    const [filled, setFilled] = createSignal(false);
+    const refreshFilled = () => {
+        const text = root?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+            "textarea, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden])"
+        );
+        setFilled(!!text && text.value !== "");
+    };
+    const heading = () => props.ghosted() && filled();
+    const hasTip = () => field().description != null || heading();
+
+    return (
+        <div
+            ref={root}
+            class={clsx("ui-field", "ui-field--compact", props.ghosted() && "ui-field--ghosted", field().class)}
+            onFocusIn={() => {
+                refreshFilled();
+                setFocused(true);
+            }}
+            onFocusOut={(e) => {
+                if (e.relatedTarget instanceof Node && root?.contains(e.relatedTarget)) return;
+                setFocused(false);
+                setPinned(false);
+            }}
+            onInput={refreshFilled}
+            onMouseEnter={refreshFilled}
+        >
+            <Tooltip
+                immediate
+                placement="top"
+                divClassName="ui-field-compact-anchor"
+                disable={!hasTip()}
+                forceOpen={hasTip() && (focused() || pinned())}
+                content={
+                    <div class="ui-field-tip">
+                        <Show when={heading()}>
+                            <div class="ui-field-tip-title">{field().label}</div>
+                        </Show>
+                        <Show when={field().description != null}>
+                            <div class="ui-field-tip-text">{field().description}</div>
+                        </Show>
+                    </div>
+                }
+            >
+                <div class="ui-field-compact-row">
+                    {/* The label names the control either way: visible beside a control that can't show ghost text,
+                        hidden (still its accessible name) when the heading is the ghost text. */}
+                    <label
+                        class={clsx("ui-field-label", props.ghosted() && "ui-field-label--sr")}
+                        id={labelId}
+                        for={props.parts.id()}
+                    >
+                        {field().label}
+                    </label>
+                    {field().adornment}
+                    <div class="ui-field-control">
+                        <FieldContext.Provider value={props.parts.context}>{field().children}</FieldContext.Provider>
+                    </div>
+                    <Show when={field().description != null}>
+                        <InfoMark onToggle={() => setPinned((v) => !v)} />
+                    </Show>
+                </div>
+            </Tooltip>
+            <Show when={field().description != null}>
+                <div class="ui-field-description ui-field-description--sr" id={descriptionId}>
+                    {field().description}
+                </div>
+            </Show>
+            <FieldNotes parts={props.parts} />
+        </div>
+    );
+}
+
 /**
  * A labelled row: label and description, plus one control. Controls from
  * element/ui/ inside it pick up its id, `aria-describedby` and invalid
@@ -96,141 +263,11 @@ export function Field(props: FieldProps): JSX.Element {
             onCleanup(() => setGhosts((n) => n - 1));
         },
     };
-
-    // Compact: the explanation (and, once the ghost text is gone, the heading) shows in a hover with no delay, on the row,
-    // on keyboard focus inside it, and while the info mark is pinned open by a tap.
-    let root: HTMLDivElement | undefined;
-    const [focused, setFocused] = createSignal(false);
-    const [pinned, setPinned] = createSignal(false);
-    const [filled, setFilled] = createSignal(false);
-    const refreshFilled = () => {
-        const text = root?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
-            "textarea, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden])"
-        );
-        setFilled(!!text && text.value !== "");
-    };
-    const heading = () => ghosted() && filled();
-    const hasTip = () => props.description != null || heading();
+    const parts: FieldParts = { field: props, id, labelId, descriptionId, hintId, errorId, context };
 
     return (
-        <Show
-            when={compact()}
-            fallback={
-                <div class={clsx("ui-field", `ui-field--${props.layout ?? "inline"}`, props.class)}>
-                    <div class="ui-field-text">
-                        <Show
-                            when={props.adornment != null}
-                            fallback={
-                                <label class="ui-field-label" id={labelId} for={id()}>
-                                    {props.label}
-                                </label>
-                            }
-                        >
-                            <div class="ui-field-label-row">
-                                <label class="ui-field-label" id={labelId} for={id()}>
-                                    {props.label}
-                                </label>
-                                {props.adornment}
-                            </div>
-                        </Show>
-                        <Show when={props.description != null}>
-                            <div class="ui-field-description" id={descriptionId}>
-                                {props.description}
-                            </div>
-                        </Show>
-                    </div>
-                    <div class="ui-field-control">
-                        <FieldContext.Provider value={context}>{props.children}</FieldContext.Provider>
-                        <Show when={props.hint != null}>
-                            <div class="ui-field-hint" id={hintId}>
-                                {props.hint}
-                            </div>
-                        </Show>
-                        <Show when={props.error}>
-                            <div class="ui-field-error" id={errorId}>
-                                {props.error}
-                            </div>
-                        </Show>
-                    </div>
-                </div>
-            }
-        >
-            <div
-                ref={root}
-                class={clsx("ui-field", "ui-field--compact", ghosted() && "ui-field--ghosted", props.class)}
-                onFocusIn={() => {
-                    refreshFilled();
-                    setFocused(true);
-                }}
-                onFocusOut={(e) => {
-                    if (e.relatedTarget instanceof Node && root?.contains(e.relatedTarget)) return;
-                    setFocused(false);
-                    setPinned(false);
-                }}
-                onInput={refreshFilled}
-                onMouseEnter={refreshFilled}
-            >
-                <Tooltip
-                    immediate
-                    placement="top"
-                    divClassName="ui-field-compact-anchor"
-                    disable={!hasTip()}
-                    forceOpen={hasTip() && (focused() || pinned())}
-                    content={
-                        <div class="ui-field-tip">
-                            <Show when={heading()}>
-                                <div class="ui-field-tip-title">{props.label}</div>
-                            </Show>
-                            <Show when={props.description != null}>
-                                <div class="ui-field-tip-text">{props.description}</div>
-                            </Show>
-                        </div>
-                    }
-                >
-                    <div class="ui-field-compact-row">
-                        {/* The label names the control either way: visible beside a control that can't show ghost text,
-                            hidden (still its accessible name) when the heading is the ghost text. */}
-                        <label class={clsx("ui-field-label", ghosted() && "ui-field-label--sr")} id={labelId} for={id()}>
-                            {props.label}
-                        </label>
-                        {props.adornment}
-                        <div class="ui-field-control">
-                            <FieldContext.Provider value={context}>{props.children}</FieldContext.Provider>
-                        </div>
-                        <Show when={props.description != null}>
-                            {/* For a finger: a tap pins the hover open. Not a tab stop and hidden from a screen reader,
-                                which has the description through aria-describedby. */}
-                            <button
-                                type="button"
-                                class="ui-field-info"
-                                tabindex="-1"
-                                aria-hidden="true"
-                                // A press must not move focus onto the mark: the row would count that as keyboard
-                                // focus and keep the explanation open after the second tap un-pins it.
-                                onMouseDown={(e) => e.preventDefault()}
-                                onClick={() => setPinned((v) => !v)}
-                            >
-                                i
-                            </button>
-                        </Show>
-                    </div>
-                </Tooltip>
-                <Show when={props.description != null}>
-                    <div class="ui-field-description ui-field-description--sr" id={descriptionId}>
-                        {props.description}
-                    </div>
-                </Show>
-                <Show when={props.hint != null}>
-                    <div class="ui-field-hint" id={hintId}>
-                        {props.hint}
-                    </div>
-                </Show>
-                <Show when={props.error}>
-                    <div class="ui-field-error" id={errorId}>
-                        {props.error}
-                    </div>
-                </Show>
-            </div>
+        <Show when={compact()} fallback={<LabelledRow parts={parts} />}>
+            <CompactRow parts={parts} ghosted={ghosted} />
         </Show>
     );
 }
