@@ -28,3 +28,54 @@
     --space-3: 10px;
     --space-4: 14px;
 }
+
+// Window tabs and pane tabs, in the right-click menu's treatment: flat, no fill of the pane's colour, the menu's lifted
+// surface and 1px edge on the selected one, and the same lifted wash on hover. The pane's own colour stays as the marker
+// (the 2px line on the selected tab); it is an identity, not a fill. `:root[...]` outranks the tab stylesheets.
+:root[data-skin="omarchy"] {
+    // Window tabs (tab/tab.scss).
+    .tab .tab-inner,
+    .tab.tab-colored .tab-inner {
+        background: transparent;
+    }
+
+    body:not(.nohover) .tab:not(.active):hover .tab-inner,
+    body:not(.nohover) .tab:not(.active).dragging .tab-inner {
+        background: var(--tint-3);
+    }
+
+    .tab.active .tab-inner,
+    .tab.tab-colored.active .tab-inner,
+    body:not(.nohover) .tab.active:hover .tab-inner {
+        background: var(--menu-bg-color);
+        box-shadow: inset 0 0 0 1px var(--menu-edge-color);
+    }
+
+    // Pane tabs (element/PaneTabStrip.scss).
+    .pane-tab,
+    .pane-tab--colored {
+        background: transparent;
+    }
+
+    .pane-tab:hover,
+    .pane-tab--colored:hover:not(.pane-tab--active) {
+        background: var(--tint-3);
+    }
+
+    .pane-tab--active,
+    .pane-tab--active:hover {
+        background: var(--menu-bg-color);
+        box-shadow:
+            inset 0 -2px 0 0 var(--pane-tab-underline, var(--accent-color)),
+            inset 0 0 0 1px var(--menu-edge-color);
+    }
+}
+
+// The band behind a pane's tabs is the pane colour set inline, with a text colour chosen for it. Under the skin it is the
+// one flat strip colour with the menu's hairline under it, and the pane colour is kept where it marks something: the ring
+// and the selected tab's line. `!important` because the colour is an inline style.
+:root[data-skin="omarchy"] .block-frame-default-header {
+    background-color: var(--block-bg-solid-color) !important;
+    color: var(--secondary-text-color) !important;
+    border-bottom: 1px solid var(--menu-edge-color);
+}
