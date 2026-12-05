@@ -589,10 +589,11 @@ jobs:
           path: ${{ runner.temp }}/resource-trace.log
           retention-days: 7
           if-no-files-found: ignore
-      # nextest does not run doctests. Only these three have a library target.
+      # nextest does not run doctests. These four are the CEF-free crates with a library target (the nightly runs
+      # the same four).
       - name: cargo test --doc (CEF-free crates)
         if: matrix.os != 'windows-latest' && needs.changes.outputs.queue != 'true'
-        run: cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats
+        run: cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats -p agentmux-srv-core
 
       # frontend/types/rpc/*.ts is generated from the Rust request/response
       # types by ts-rs. This turns the audit's "keep in sync with the
