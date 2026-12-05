@@ -79,3 +79,17 @@
     color: var(--secondary-text-color) !important;
     border-bottom: 1px solid var(--menu-edge-color);
 }
+
+// The text on the tabs and on the pane header band is the right-click menu's type: the skin's monospace, the rows' size
+// and the regular weight, in place of the tab and header stylesheets' own face, 11px and bold. The colours already
+// follow the tokens (the selected one in the main text colour, the others in the secondary one).
+:root[data-skin="omarchy"] {
+    .tab .name,
+    .pane-tab,
+    .pane-tab-label,
+    .block-frame-default-header {
+        font-family: var(--font-sans);
+        font-size: var(--menu-row-font-size);
+        font-weight: 400;
+    }
+}
