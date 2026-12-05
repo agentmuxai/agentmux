@@ -17,7 +17,7 @@ stable_id?: string,
  */
 account_id: string, provider: string, email: string, 
 /**
- * What the pane shows: the name or email, numbered (`email ·2`) when several share it.
+ * What the pane shows: the email, with the organisation after it (`email (Acme Team)`) when several share it.
  */
 label: string, 
 /**

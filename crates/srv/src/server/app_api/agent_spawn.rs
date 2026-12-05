@@ -602,15 +602,17 @@ pub(crate) use crate::backend::agent_seat::{worker_of, WORKER_OF_CONTENT};
 /// The account a pane's run launched on (`agent_state::RUN_ACCOUNT_META_KEY`).
 pub(crate) use crate::backend::agent_state::RUN_ACCOUNT_META_KEY;
 
-/// [`account_label`] with the number that tells it from the other accounts of
-/// its provider and email (`all`).
+/// [`account_label`] with the organisation's name after it (`a@x.com (Acme Team)`) while another account
+/// of the provider (`all`) has the same email. Never a number.
 pub(crate) fn account_label_in(a: &IdentityAccount, all: &[IdentityAccount]) -> String {
-    crate::identity::account_numbering::numbered_label(a, &account_label(a), all)
+    crate::identity::account_names::label_in(a, &account_label(a), all)
 }
 
+/// What a person sees for an account: its email, whatever name it was given; the name only for an
+/// account with no email (an API key, say).
 pub(crate) fn account_label(a: &IdentityAccount) -> String {
-    let email = a.context.get("email").and_then(|e| e.as_str()).unwrap_or("");
-    [a.display_name.as_str(), email, a.name.as_str()]
+    let email = a.context.get("email").and_then(|e| e.as_str()).unwrap_or("").trim();
+    [email, a.display_name.as_str(), a.name.as_str()]
         .into_iter()
         .find(|s| !s.trim().is_empty())
         .unwrap_or(&a.id)
@@ -619,7 +621,7 @@ pub(crate) fn account_label(a: &IdentityAccount) -> String {
 
 /// `wanted` names `a`: its id, name, display name or email, ignoring case.
 fn account_matches(a: &IdentityAccount, wanted: &str, all: &[IdentityAccount]) -> bool {
-    crate::identity::account_numbering::names(a, wanted, all)
+    crate::identity::account_names::names(a, wanted, all)
 }
 
 /// "<Leader> worker N", the first N no agent is named.

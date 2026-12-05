@@ -73,7 +73,7 @@ export function sortAccounts(accounts: readonly Account[]): Account[] {
     );
 }
 
-/** What a card's title and subtitle say, for the filter. `all`: the numbered label (`email ·2`) needs the others. */
+/** What a card's title and subtitle say, for the filter. `all`: the label of two accounts sharing an email (`email (Organisation)`) needs the others. */
 export function accountSearchText(a: Account, all?: readonly Account[]): string[] {
     return [accountLabel(a, all), a.display_name ?? "", PROVIDER_LABELS[brandForProvider(a.provider)] ?? a.provider];
 }
@@ -117,7 +117,7 @@ export function useAccountUseCounts(agents: Accessor<AgentDefinition[]>): Access
 
 export function AccountCard(props: {
     account: Account;
-    /** Every account, so two with one email show `email ·2` (SPEC_ACCOUNT_SWITCH_FROM_THE_COMPOSER_NO_BIND_2026_10_26.md §3.3). */
+    /** Every account, so two with one email (a personal and a Team sign-in) show `email (Organisation)`. */
     all?: readonly Account[];
     usedBy: number;
     selected: boolean;

@@ -1433,9 +1433,8 @@ jobs:
   # still behind after 30 minutes (scripts/release-channels.mjs; docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 1).
   # It only reads: no secret, no environment, a read-only token for the GitHub API's rate limit. The release is already out when
   # it runs, so a red result means "a channel is behind, say which", never "the release failed".
-  # Homebrew is advisory until the dispatch of the `follow` job above has been seen to start the tap's bump on a real release (a
-  # merge of the bump's pull request needs its review, which can take a while): then remove the flag. WinGet and the Store have their
-  # own lines above.
+  # Homebrew is a required channel: the `follow` job above starts the tap's bump, whose pull request merges itself once its checks
+  # pass (seen on v0.60.57 and v0.60.58, within minutes of the publish). WinGet and the Store have their own lines above.
   channels:
     name: Every channel serves this release
     needs: [gate, publish, publish-linux-repo, follow]
@@ -1469,7 +1468,7 @@ jobs:
           # A channel switched off on purpose is reported as off (the Linux repositories publish only when LINUX_REPO_ROLE is set).
           off=()
           if [ -z "$LINUX_REPO_ROLE" ]; then off+=(--off linux-repositories=LINUX_REPO_ROLE); fi
-          node scripts/release-channels.mjs --tag "v${VERSION}" --repo "$GITHUB_REPOSITORY" --wait-minutes 30 --advisory homebrew "${off[@]}" | tee channels.txt || status=$?
+          node scripts/release-channels.mjs --tag "v${VERSION}" --repo "$GITHUB_REPOSITORY" --wait-minutes 30 "${off[@]}" | tee channels.txt || status=$?
           {
             echo "### Channels for v${VERSION}"
             echo

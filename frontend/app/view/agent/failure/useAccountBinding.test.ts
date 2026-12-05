@@ -269,19 +269,19 @@ describe("useAccountBinding", () => {
         m.dispose();
     });
 
-    it("names same-email accounts with their numbers, in the chip and the menu", async () => {
-        const numbered = (id: string, seq: number): Account => ({ ...oauth(id, "me@x"), context: { email: "me@x", seq } }) as Account;
+    it("names same-email accounts with their organisation, in the chip and the menu", async () => {
+        const inOrg = (id: string, organization: string): Account => ({ ...oauth(id, "me@x"), context: { email: "me@x", organization } }) as Account;
         const m = mount({
-            accounts: [numbered("acc-1", 1), numbered("acc-2", 2)],
+            accounts: [inOrg("acc-1", "Personal"), inOrg("acc-2", "Acme Team")],
             links: [{ provider: "claude", account_id: "acc-2" }],
             pending: "acc-1",
         });
         await flush();
-        expect(m.authEmail()).toBe("me@x \u00b72");
-        expect(m.pendingAccountLabel()).toBe("me@x \u00b71");
+        expect(m.authEmail()).toBe("me@x (Acme Team)");
+        expect(m.pendingAccountLabel()).toBe("me@x (Personal)");
         m.onSwitchAccount(new MouseEvent("click"));
         const items = m.showPicker.mock.calls[0][0] as ContextMenuItem[];
-        expect(items.filter((i) => i.type === "checkbox").map((i) => i.label).sort()).toEqual(["me@x \u00b71", "me@x \u00b72"]);
+        expect(items.filter((i) => i.type === "checkbox").map((i) => i.label).sort()).toEqual(["me@x (Acme Team)", "me@x (Personal)"]);
         m.dispose();
     });
 
