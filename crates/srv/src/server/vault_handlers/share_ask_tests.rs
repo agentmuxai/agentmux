@@ -50,7 +50,7 @@ fn no_card(id: &str, slug: &str) -> bool {
     !uses::uses().list().iter().any(|u| u.share && u.entry_id == id && u.agent == slug)
 }
 
-async fn host(app: &axum::Router, body: Value) -> (StatusCode, Value) {
+pub(super) async fn host(app: &axum::Router, body: Value) -> (StatusCode, Value) {
     let req = Request::builder().uri("/api/v1/host/vault").method("POST").header("X-AuthKey", "test-secret-key").header("X-Host-Token", "host-ipc-token").header("Content-Type", "application/json").body(Body::from(body.to_string())).unwrap();
     let resp = app.clone().oneshot(req).await.unwrap();
     let status = resp.status();
@@ -327,13 +327,13 @@ async fn generate_makes_a_login_for_the_agents_own_profile_and_leaves_where_it_i
 
 /// A call the browser's own process makes to srv about a prompt met in `space` (`credential.Lookup`, `credential.Fill`),
 /// with the secret only the paired host holds when `secret` is given.
-async fn broker(state: &crate::server::AppState, method: &str, space: &Space, secret: Option<&str>) -> crate::backend::service::WebReturnType {
+pub(super) async fn broker(state: &crate::server::AppState, method: &str, space: &Space, secret: Option<&str>) -> crate::backend::service::WebReturnType {
     let args = json!({ "identity_id": space.profile, "origin": space.origin, "realm": space.realm, "is_proxy": space.proxy });
     let call = crate::backend::service::WebCallType { service: "credential".into(), method: method.into(), uicontext: None, args: vec![args, json!(secret.unwrap_or(""))] };
     crate::server::service::run_service_call(state, &call).await
 }
 
-const HOST_SECRET: &str = "test-host-reg-secret";
+pub(super) const HOST_SECRET: &str = "test-host-reg-secret";
 
 #[tokio::test]
 async fn a11_the_browsers_credential_calls_answer_a_prompt_from_a_share_the_agent_asked_for() {

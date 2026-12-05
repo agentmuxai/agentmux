@@ -18,6 +18,7 @@ use parking_lot::Mutex;
 
 use crate::backend::browser_profiles_store::agent_profile_id;
 use crate::backend::vault::shares;
+use crate::backend::vault::prompt_match;
 use crate::backend::vault::signins::{self, ProfileOwner, Space};
 
 use super::AppState;
@@ -90,6 +91,85 @@ pub(crate) fn fill(state: &AppState, space: &Space) -> Result<Option<(String, ze
     let Some((row, username, password)) = signins::fill_shared(&state.identity_store, space, &owner, &actor)? else { return Ok(None) };
     yes_used(&row.id, &owner.uid);
     Ok(Some((username, password)))
+}
+
+/// The profile pane `block_id` keeps its sign-ins under (`personal` or `profile:<id>`); empty for an Incognito pane, which
+/// keeps none, and for a pane that is gone.
+pub(crate) fn tab_profile(state: &AppState, block_id: &str) -> String {
+    use crate::backend::obj::Block;
+    state
+        .mstore
+        .get::<Block>(block_id)
+        .ok()
+        .flatten()
+        .and_then(|b| signins::profile_for_tab(b.meta.get(crate::server::browser_identity::IDENTITY_META_KEY).and_then(|v| v.as_str())))
+        .unwrap_or_default()
+}
+
+/// The login the browser may offer for the first time at a prompt that names a realm no login holds yet (the first-use
+/// fallback, [`prompt_match`]), as the host is told of it: never the password, the user name masked.
+pub(crate) struct First {
+    pub username: String,
+    /// The agent it is shared with, as the person reads it, when it reaches the pane by a share.
+    pub agent: Option<String>,
+}
+
+/// The fallback login for `space`, if the first-use rules (see [`prompt_match`]) leave exactly one.
+pub(crate) fn lookup_first(state: &AppState, space: &Space) -> Result<Option<First>, String> {
+    let owner = owner_of(state, &space.profile);
+    let found = prompt_match::resolve(&state.identity_store, space, owner.as_ref().map(|(o, _)| o))?;
+    Ok(match found {
+        Ok(m) if m.first => {
+            // The question is asked: the `Fill` that follows may take this login, once, and nothing else.
+            super::prompt_realm::offer(space, &m.row.id);
+            Some(First { username: signins::mask(&m.username), agent: m.shared.then(|| owner.map(|(_, name)| name)).flatten() })
+        }
+        _ => None,
+    })
+}
+
+/// The user name and password of the fallback login for `space`, for the browser to give the site once the person said
+/// yes. The use is logged as a sign-in at a prompt, and the realm is written onto the login after the wait in
+/// [`super::prompt_realm`] unless the site asks again first.
+pub(crate) fn fill_first(state: &AppState, space: &Space) -> Result<Option<(String, zeroize::Zeroizing<String>)>, String> {
+    let owner = owner_of(state, &space.profile);
+    let store = &state.identity_store;
+    let o = owner.as_ref().map(|(o, _)| o);
+    let Ok(found) = prompt_match::resolve(store, space, o)? else { return Ok(None) };
+    // Only the login `Lookup` offered, once: a `Fill` that follows no question gives nothing, whoever calls it.
+    if !found.first || !super::prompt_realm::take_offer(space, &found.row.id) {
+        return Ok(None);
+    }
+    let agent_actor = o.and_then(|o| o.names.first().cloned()).unwrap_or_default();
+    let Some(filled) = prompt_match::fill_first(store, space, o, &found.row.id, &agent_actor)? else { return Ok(None) };
+    let (st, sp, id, actor) = (state.clone(), space.clone(), filled.id.clone(), filled.actor.clone());
+    super::prompt_realm::arm(space, super::prompt_realm::commit_after(), move || record_realm(&st, &sp, &id, &actor));
+    Ok(Some((filled.username, filled.password)))
+}
+
+/// The site did not ask again: write the realm onto the login the browser used, if it is still the one.
+fn record_realm(state: &AppState, space: &Space, id: &str, actor: &str) {
+    let owner = owner_of(state, &space.profile);
+    match prompt_match::record_realm(&state.identity_store, space, owner.as_ref().map(|(o, _)| o), id, actor) {
+        Ok(true) => super::vault_handlers::publish(state),
+        Ok(false) => {}
+        Err(e) => tracing::warn!("[credential] couldn't record a realm at first use: {e}"),
+    }
+}
+
+/// Why nothing answers the prompt pane `block_id` met (a site's, or a proxy's), in words an agent reads; `None` when
+/// something does. Never a value.
+pub(crate) fn why_not(state: &AppState, block_id: &str, origin: &str, realm: &str, proxy: bool) -> Option<String> {
+    let profile = tab_profile(state, block_id);
+    if !signins::is_profile(&profile) {
+        return Some("This pane keeps no saved sign-ins (a private pane keeps none), so nothing could answer its sign-in prompt.".to_string());
+    }
+    let space = Space { profile, origin: origin.to_string(), realm: realm.to_string(), proxy };
+    let owner = owner_of(state, &space.profile);
+    match prompt_match::resolve(&state.identity_store, &space, owner.as_ref().map(|(o, _)| o)) {
+        Ok(Err(why)) => Some(prompt_match::words(&why, origin, realm)),
+        _ => None,
+    }
 }
 
 /// The site refused the shared sign-in given for `space`: it is marked, as the profile's own would be.
