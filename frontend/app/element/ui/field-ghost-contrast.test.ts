@@ -19,7 +19,7 @@ const scss = readFileSync(new URL("./ui.scss", import.meta.url), "utf8");
 describe("a compact Field's ghost text", () => {
     it("is the theme's muted text colour, at full strength", () => {
         expect(scss).toMatch(/--ghost-text-color:\s*var\(--secondary-text-color\);/);
-        expect(scss).toMatch(/\.ui-field--ghosted \.ui-input::placeholder \{\s*color: var\(--ghost-text-color\);\s*opacity: 1;/);
+        expect(scss).toMatch(/\.ui-field--ghosted :is\(input, textarea\)::placeholder \{\s*color: var\(--ghost-text-color\);\s*opacity: 1;/);
     });
 
     it("reads at 4.5:1 on the window and on a panel, in every bundled theme", () => {

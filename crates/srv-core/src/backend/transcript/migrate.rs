@@ -187,6 +187,13 @@ fn compact_boundary(fs: &FileStore, zone: &str, gen: &str, size: i64) -> Option<
     if done.get("gen_after").and_then(Value::as_str) != Some(gen) || done.get("ok") != Some(&Value::Bool(true)) {
         return None;
     }
+    // Fragments of a reply that had not finished when the record was written sit before
+    // `bytes_after`. An in-place pass reads only the suffix, so it would never revisit them and they
+    // would stay in the compact form for good (a whole-file build drops them once the reply's
+    // complete line arrives). Build the whole file instead, as every pass did before design 2.
+    if done.get("pending_fragments").and_then(Value::as_u64).unwrap_or(0) != 0 {
+        return None;
+    }
     let covered = done.get("bytes_after").and_then(Value::as_i64)?;
     let lines = done.get("lines_after").and_then(Value::as_u64)?;
     let stamps_at = done.get("stamps_at").and_then(Value::as_i64).unwrap_or(0);

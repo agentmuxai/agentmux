@@ -1,0 +1,72 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A selected node's rows are compact Fields: a text box shows its heading as ghost text and keeps the heading as its
+ * accessible name, the example is the explanation (an instant hover, with an info mark for a finger), and a select keeps
+ * its heading beside it. Real DroneViewModel and DroneView; only RPC is mocked.
+ */
+
+import { cleanup, render } from "@solidjs/testing-library";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/app/store/rpc-api", () => ({
+    RpcApi: {
+        ListDronesCommand: () => Promise.resolve([]),
+        ListDroneRunsCommand: () => Promise.resolve([]),
+        ListBundlesCommand: () => Promise.resolve([]),
+    },
+}));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+
+import { DroneViewModel } from "./drone-model";
+import { DroneView } from "./drone-view";
+
+let model: DroneViewModel | null = null;
+
+vi.stubGlobal(
+    "ResizeObserver",
+    class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+    }
+);
+
+afterEach(() => {
+    cleanup();
+    model?.dispose();
+    model = null;
+});
+
+function mountSelected(kind: Parameters<DroneViewModel["addNode"]>[0]) {
+    model = new DroneViewModel({ blockId: "drone-test-block", meta: () => ({}) } as any);
+    const node = model.addNode(kind, { x: 0, y: 0 });
+    model.setSelected(node.id);
+    return render(() => <DroneView model={model!} />);
+}
+
+describe("a node's rows", () => {
+    it("show a text box's heading as its ghost text and keep it as the box's name", () => {
+        const view = mountSelected("task");
+        const title = view.getByLabelText("Title") as HTMLInputElement;
+        expect(title.placeholder).toBe("Title");
+        expect(title.closest(".ui-field--compact")?.classList.contains("nodrag")).toBe(true);
+    });
+
+    it("put the example in the explanation, with an info mark, not in the box", () => {
+        const view = mountSelected("task");
+        const key = view.getByLabelText("Key") as HTMLInputElement;
+        expect(key.placeholder).toBe("Key");
+        const row = key.closest(".ui-field--compact")!;
+        expect(row.querySelector(".ui-field-description--sr")?.textContent).toBe("one task per key, e.g. {{a.workflow}}");
+        expect(row.querySelector("button.ui-field-info")).not.toBeNull();
+    });
+
+    it("keep a select's heading beside it", () => {
+        const view = mountSelected("api");
+        const method = view.getByLabelText("Method");
+        expect(method.tagName).toBe("SELECT");
+        expect(method.closest(".ui-field--compact")?.classList.contains("ui-field--ghosted")).toBe(false);
+    });
+});

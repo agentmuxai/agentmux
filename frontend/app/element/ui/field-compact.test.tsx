@@ -95,6 +95,12 @@ describe("a compact Field with a text control", () => {
         expect(await screen.findByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeTruthy();
         fireEvent(info, new Event("pointerdown", { bubbles: true }));
         expect(tip()).not.toBeNull();
+        // A press on something inside the explanation itself (a link in it) keeps it open.
+        fireEvent(
+            screen.getByText("Lines kept per terminal", { selector: ".ui-field-tip-text" }),
+            new Event("pointerdown", { bubbles: true })
+        );
+        expect(tip()).not.toBeNull();
         fireEvent(document.body, new Event("pointerdown", { bubbles: true }));
         expect(tip()).toBeNull();
         fireEvent.click(info);
@@ -105,6 +111,22 @@ describe("a compact Field with a text control", () => {
         expect(await screen.findByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeTruthy();
         fireEvent.keyDown(document.body, { key: "Tab" });
         expect(tip()).toBeNull();
+    });
+
+    it("keeps a pinned explanation open when focus moves to a link inside it", async () => {
+        render(() => (
+            <Field label="Scrollback" description={<a href="#place">Remotes</a>} layout="compact">
+                <TextInput value="" />
+            </Field>
+        ));
+        const input = screen.getByLabelText("Scrollback");
+        fireEvent.focusIn(input);
+        fireEvent.click(document.querySelector("button.ui-field-info")!);
+        const link = (await screen.findByText("Remotes", { selector: ".ui-field-tip-text a" })) as HTMLElement;
+        fireEvent.focusOut(input, { relatedTarget: link });
+        expect(screen.queryByText("Remotes", { selector: ".ui-field-tip-text a" })).not.toBeNull();
+        fireEvent.focusOut(input, { relatedTarget: document.body });
+        expect(screen.queryByText("Remotes", { selector: ".ui-field-tip-text a" })).toBeNull();
     });
 
     it("keeps a link in the screen-reader description out of the tab order", async () => {
@@ -130,7 +152,9 @@ describe("a compact Field with a text control", () => {
         expect(document.querySelector(".ui-field-tip-title")).toBeNull();
         input.value = "5000";
         fireEvent.input(input);
-        expect((await screen.findByText("Scrollback", { selector: ".ui-field-tip-title" })).textContent).toBe("Scrollback");
+        expect((await screen.findByText("Scrollback", { selector: ".ui-field-tip-title" })).textContent).toBe(
+            "Scrollback"
+        );
     });
 
     it("shows an error inline, not only in a hover", () => {
