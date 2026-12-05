@@ -224,33 +224,7 @@ export class TermWrap {
         );
         this.loadRendererAddon(muxOptions.useWebGl);
 
-        // Register OSC handlers
-        this.terminal.parser.registerOscHandler(9283, (data: string) => {
-            return handleOscMuxCommand(data, this.blockId, this.loaded);
-        });
-        this.terminal.parser.registerOscHandler(7, (data: string) => {
-            return handleOsc7Command(data, this.blockId, this.loaded);
-        });
-        this.terminal.parser.registerOscHandler(16162, (data: string) => {
-            return handleOsc16162Command(data, this.blockId, this.loaded, this.terminal);
-        });
-        this.terminal.parser.registerOscHandler(0, (data: string) => {
-            return handleOscTitleCommand(data, this.blockId, this.loaded);
-        });
-        this.terminal.parser.registerOscHandler(2, (data: string) => {
-            return handleOscTitleCommand(data, this.blockId, this.loaded);
-        });
-        // OSC 52: a program asks for the clipboard to be written (tmux's copy mode does). Write only, live output only, from
-        // the pane the person is typing in (term-osc52.ts). xterm.js does not handle it itself.
-        this.terminal.parser.registerOscHandler(52, (data: string) => {
-            return handleOsc52Command(
-                data,
-                this.loaded,
-                this.terminal.textarea != null && this.terminal.textarea === document.activeElement,
-                clipboardWriteText,
-                (message) => console.log(message)
-            );
-        });
+        this.registerOscHandlers();
         this.terminal.attachCustomKeyEventHandler(muxOptions.keydownHandler);
 
         // Tier-2 scroll fix: block macOS trackpad momentum scroll events.
@@ -262,6 +236,22 @@ export class TermWrap {
             if (ev.ctrlKey || ev.metaKey) return false; // propagate for mod+wheel zoom (⌘ on macOS, Ctrl elsewhere)
             if (Math.abs(ev.deltaY) < 4) return false;
             return true;
+        });
+    }
+
+    /** The escape sequences AgentMux handles itself: its own commands, the working directory, the title, and the clipboard. */
+    private registerOscHandlers() {
+        const osc = this.terminal.parser;
+        osc.registerOscHandler(9283, (data: string) => handleOscMuxCommand(data, this.blockId, this.loaded));
+        osc.registerOscHandler(7, (data: string) => handleOsc7Command(data, this.blockId, this.loaded));
+        osc.registerOscHandler(16162, (data: string) => handleOsc16162Command(data, this.blockId, this.loaded, this.terminal));
+        osc.registerOscHandler(0, (data: string) => handleOscTitleCommand(data, this.blockId, this.loaded));
+        osc.registerOscHandler(2, (data: string) => handleOscTitleCommand(data, this.blockId, this.loaded));
+        // OSC 52: a program asks for the clipboard to be written (tmux's copy mode does). Write only, live output only, from
+        // the pane the person is typing in (term-osc52.ts). xterm.js does not handle it itself.
+        osc.registerOscHandler(52, (data: string) => {
+            const focused = this.terminal.textarea != null && this.terminal.textarea === document.activeElement;
+            return handleOsc52Command(data, this.loaded, focused, clipboardWriteText, (message) => console.log(message));
         });
     }
 
