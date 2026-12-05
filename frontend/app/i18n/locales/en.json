@@ -460,6 +460,8 @@
     "settings.kanban.closeOnMerge.description": "A task in review closes by itself when its pull request merges, with no click to accept it. Turn this off to accept each one yourself.",
     "settings.kanban.reviewLimit.label": "Review limit",
     "settings.kanban.reviewLimit.description": "Past this many tasks, the stage that shows Review turns amber in its header. 0 is no limit. Nothing is blocked.",
+    "settings.kanban.headingSize.label": "Section heading size",
+    "settings.kanban.headingSize.description": "How large a section's name is when the Kanban pane shows one list of sections, in pixels (12 to 32). The board's other views keep their own size.",
     "settings.kanban.stages.label": "Kanban stages",
     "settings.kanban.stages.description": "The columns of a board: how many, what each is called, its colour and what it shows. A board keeps its own.",
     "settings.kanban.board": "Board",

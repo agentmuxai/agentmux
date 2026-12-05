@@ -22,6 +22,7 @@ import {
     repoLabel,
     repoLanes,
     requestedBy,
+    headingSizeOf,
     reviewLimitOf,
     reviewLoad,
     stageWord,
@@ -307,6 +308,15 @@ describe("what a card says", () => {
         expect(reviewLimitOf({ "kanban:reviewlimit": 0 })).toBe(0);
         expect(reviewLimitOf({ "kanban:reviewlimit": "4" })).toBe(0);
         expect(reviewLimitOf(undefined)).toBe(0);
+    });
+
+    it("reads the section heading size, kept between 12 and 32 with 18 when it is not a number", () => {
+        expect(headingSizeOf({ "kanban:headingsize": 20 })).toBe(20);
+        expect(headingSizeOf({ "kanban:headingsize": 4 })).toBe(12);
+        expect(headingSizeOf({ "kanban:headingsize": 99 })).toBe(32);
+        expect(headingSizeOf({ "kanban:headingsize": 17.6 })).toBe(18);
+        expect(headingSizeOf({ "kanban:headingsize": "20" })).toBe(18);
+        expect(headingSizeOf(undefined)).toBe(18);
     });
 
     it("says what a task still waits for, and reads the numbers typed for it", () => {

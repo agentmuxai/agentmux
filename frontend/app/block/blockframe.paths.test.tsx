@@ -340,7 +340,7 @@ describe("the colours", () => {
             computeBlockIdentityColor(meta, false)
         );
         cleanup();
-        h.theme = "light";
+        h.theme = "omarchy-white";
         const lightPane = setup({ meta: hue });
         expect(style(lightPane.view.container).getPropertyValue("--block-agent-color")).toBe(light);
         expect(computeBlockIdentityColor(meta, true)).not.toBe(computeBlockIdentityColor(meta, false));
