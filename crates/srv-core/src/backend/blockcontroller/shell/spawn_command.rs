@@ -185,7 +185,7 @@ impl ShellController {
         let mut c = CommandBuilder::new(&shell_path);
 
         // Apply shell-specific startup args (--rcfile, -File, etc.)
-        let startup = crate::backend::shellintegration::get_shell_startup(shell_type, &shell_home);
+        let startup = crate::backend::shellintegration::get_deployed_shell_startup(shell_type, &shell_home);
         let integration = startup
             .as_ref()
             .map(|s| s.extra_args.as_slice())
