@@ -71,6 +71,9 @@ pub(super) struct Read {
     /// The CLI's `result` came and its exec is still alive (a command the model sent to the background keeps it
     /// up): the pass is over. A `system/init` after a finished background task's notice starts the next one.
     pass_over: bool,
+    /// The exec was ended for a message waiting behind a command in the background (yield_to_queue.rs), so the
+    /// turn, whose answer was complete, counts as completed.
+    yielded: bool,
 }
 
 /// Run one container turn to its end.
@@ -280,6 +283,7 @@ impl Turn {
         {
             let mut inner = inner_arc.lock().unwrap();
             inner.kill_tx = Some(kill_tx);
+            inner.pass.begin_turn();
             SubprocessController::set_status(&mut inner, STATUS_RUNNING);
         }
         // turn_active=true on the start publish — the start edge the
@@ -497,8 +501,10 @@ impl Turn {
                 biased;
                 kill = &mut kill_rx => {
                     let force = kill.unwrap_or(false);
+                    let yield_requested = std::mem::take(&mut inner_arc.lock().unwrap().pass.yield_requested);
                     self.interrupt(force, prompt_path_for_kill).await;
                     read.killed = true;
+                    read.yielded = yield_requested && read.pass_over;
                     break;
                 }
                 item = pinned.next() => {
@@ -569,7 +575,9 @@ impl Turn {
             (Some("result"), _) if frame.get("is_error").and_then(|v| v.as_bool()) == Some(true) || read.last_inband_error.is_some() => false,
             (Some("result"), _) => {
                 read.pass_over = true;
+                self.inner_arc.lock().unwrap().pass.ended();
                 self.health_monitor.end_pass(None);
+                super::super::yield_to_queue::watch(&self.inner_arc, &self.block_id);
                 true
             }
             (Some("system"), Some("task_notification")) => {
@@ -578,6 +586,7 @@ impl Turn {
             }
             (Some("system"), Some("init")) if read.pass_over && self.health_monitor.mark_turn_active_from_cli() => {
                 read.pass_over = false;
+                self.inner_arc.lock().unwrap().pass.over = false;
                 true
             }
             _ => false,
@@ -656,7 +665,10 @@ impl Turn {
         // unavailable code, or a failed inspect is treated as a failure so a
         // crashed / non-zero in-container CLI is never misreported to the
         // client and to the health monitor as a successful (Idle) turn.
-        let exit_code: i32 = if killed {
+        let exit_code: i32 = if read.yielded {
+            // Ended for a waiting message after the CLI had answered: the turn is complete.
+            0
+        } else if killed {
             // Interrupted by stop_subprocess — report non-zero (matches the
             // host spawn_turn kill path) so health treats it as not-Idle.
             -1
@@ -721,6 +733,7 @@ impl Turn {
             SubprocessController::set_status(&mut inner, STATUS_DONE);
             inner.current_pid = None;
             inner.kill_tx = None;
+            inner.pass.over = false;
         }
 
         {
