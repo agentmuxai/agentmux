@@ -36,6 +36,7 @@ jobs:
           ref: main
           sparse-checkout: |
             scripts/update-omarchy-skin.mjs
+            scripts/gen-omarchy-skin.mjs
             schema/omarchy-themes.json
           sparse-checkout-cone-mode: false
 
