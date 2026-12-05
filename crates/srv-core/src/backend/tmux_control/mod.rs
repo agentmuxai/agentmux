@@ -1,9 +1,11 @@
 //! tmux control mode (`tmux -C`, and `tmux -CC` as iTerm2 runs it): a parser for what the server
 //! writes, the commands a client sends, and a small client that matches replies to commands.
 //!
-//! It is a building block with no I/O and no UI: the caller runs tmux on a pty, a pipe or an
-//! ssh channel, writes the bytes [`Client::send`] hands back, and gives what it reads to
-//! [`Client::feed`]. The tests read sessions recorded from a real tmux 3.3a
+//! The parser, the commands and [`Client`] are a building block with no I/O and no UI: the
+//! caller runs tmux on a pty, a pipe or an ssh channel, writes the bytes [`Client::send`] hands
+//! back, and gives what it reads to [`Client::feed`]. [`start_channel`] (`channel.rs`) is that
+//! caller for any async byte stream: a task that does the reading and writing, matches replies
+//! to commands and ends with a reason. The tests read sessions recorded from a real tmux 3.3a
 //! (`fixtures/`, made by the `record-*.sh` scripts beside them).
 //!
 //! What the protocol looks like on the wire, as recorded:
@@ -18,6 +20,7 @@
 //! %exit
 //! ```
 
+mod channel;
 mod client;
 mod commands;
 mod escape;
@@ -27,6 +30,8 @@ mod layout;
 mod notify;
 mod parser;
 
+#[cfg(test)]
+mod channel_tests;
 #[cfg(test)]
 mod client_tests;
 #[cfg(test)]
@@ -38,6 +43,10 @@ mod layout_tests;
 #[cfg(test)]
 mod parser_tests;
 
+pub use channel::{
+    start as start_channel, Channel, ChannelConfig, ChannelError, ChannelEvent, CloseReason,
+    MAX_IN_FLIGHT, REPLY_TIMEOUT,
+};
 pub use client::{Client, ClientEvent, CommandId, SendError, DETACH_LINE, MAX_PENDING};
 pub use commands::{
     capture_pane, continue_pane, detach, display_message, kill_pane, kill_window, list_panes,
