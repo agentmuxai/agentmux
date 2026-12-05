@@ -125,6 +125,12 @@
           "x-section": "Terminal",
           "default": false
         },
+        "term:macoptionismeta": {
+          "type": "boolean",
+          "description": "On macOS, the Option key works as Meta in a terminal (Option+B sends Esc b, as tmux, readline and Emacs expect) instead of typing a symbol. Keys that need Option to type a character, such as accents, then do not type it.",
+          "x-section": "Terminal",
+          "default": false
+        },
         "browser:hibernate": {
           "type": "boolean",
           "default": true,

@@ -123,6 +123,18 @@ export function KeysGroup(): JSX.Element {
                     />
                 }
             />
+            <SettingRow
+                settingKey="term:macoptionismeta"
+                id={TERMINAL_SETTINGS.macOptionIsMeta.id}
+                label={TERMINAL_SETTINGS.macOptionIsMeta.label}
+                description={TERMINAL_SETTINGS.macOptionIsMeta.description}
+                control={
+                    <ToggleControl
+                        checked={!!(s()["term:macoptionismeta"] as boolean)}
+                        onChange={(v) => set("term:macoptionismeta", v)}
+                    />
+                }
+            />
         </>
     );
 }
