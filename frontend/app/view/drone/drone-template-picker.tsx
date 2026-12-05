@@ -45,7 +45,7 @@ export const TemplateForm = (p: {
     onBack: () => void;
 }): JSX.Element => (
     <div class="drone-templates-form">
-        <Field label={t("drone.templates.name")} layout="stacked">
+        <Field label={t("drone.templates.name")} layout="compact">
             <TextInput value={p.name} maxLength={200} onInput={(e) => p.onName(e.currentTarget.value)} />
         </Field>
         <Show when={p.info.manifest}>

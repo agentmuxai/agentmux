@@ -522,22 +522,19 @@
     text-underline-offset: 2px;
 }
 
-// Compact horizontal label + control row inside a node.
+// A row inside a node: the compact Field (a text control's heading is its ghost text, the example is an instant
+// hover); the node's own spacing around it.
 .drone-node-field {
-    display: grid;
-    grid-template-columns: 58px 1fr;
-    align-items: center;
-    gap: 4px;
-    padding: 0 6px;
+    padding: 1px 6px;
     min-height: 26px;
     cursor: default;
-}
 
-.drone-node-field-label {
-    font-size: var(--text-2xs);
-    color: var(--secondary-text-color);
-    @include mixins.truncate;
-    @include mixins.label-caps;
+    .ui-field-label {
+        font-size: var(--text-2xs);
+        color: var(--secondary-text-color);
+        @include mixins.truncate;
+        @include mixins.label-caps;
+    }
 }
 
 .drone-input {
