@@ -335,9 +335,11 @@ mod tests {
 
     #[test]
     fn the_embedded_files_are_what_the_installer_expects() {
-        assert!(version_of(SCRIPT).is_some(), "build-slot.sh needs a `# build-slot-version: N` line");
+        assert_eq!(version_of(SCRIPT), Some(11), "build-slot.sh needs a `# build-slot-version: 11` line");
         assert!(SHIM_SH.contains(SHIM_MARKER), "the cargo shim must carry its marker");
         assert!(SHIM_CMD.contains(SHIM_MARKER), "the cargo.cmd shim must carry its marker");
+        assert!(SHIM_SH.contains("agentmux-build-slot-shim v6"), "the bash shim is version 6");
+        assert!(SHIM_CMD.contains("agentmux-build-slot-shim v6"), "the batch shim is version 6");
         assert!(!lf(SCRIPT).contains('\r') && !lf(SHIM_SH).contains('\r'));
         // One function, called on the last line: bash reads a script a piece at a time, so a
         // wait still running an older copy would break mid-line when the file is replaced.
@@ -580,6 +582,58 @@ mod tests {
         assert_eq!(run_tool("docker", false, false, &["build", "."]).unwrap(), "REAL build .", "no lock script: docker still runs");
     }
 
+    /// The shim puts a one-shot frontend run on the light lane and leaves every other slotted
+    /// command heavy, so an old script that ignores the variable still runs it (heavy).
+    #[test]
+    fn the_shim_sends_frontend_runs_on_the_light_lane() {
+        let Some(bash) = bash() else { return };
+        let h = home();
+        std::fs::create_dir_all(h.path().join("proj")).unwrap();
+        for f in ["proj/package.json", "proj/Cargo.toml"] {
+            std::fs::write(h.path().join(f), "{}").unwrap();
+        }
+        let (shim, real_dir) = (shim_dir(h.path()), h.path().join("real"));
+        std::fs::create_dir_all(&shim).unwrap();
+        std::fs::create_dir_all(&real_dir).unwrap();
+        for tool in ["npx", "npm", "cargo"] {
+            std::fs::write(shim.join(tool), lf(SHIM_SH)).unwrap();
+            std::fs::write(real_dir.join(tool), format!("#!/bin/sh\necho REAL {tool}\n")).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(real_dir.join(tool), std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        std::fs::create_dir_all(script_path(h.path()).parent().unwrap()).unwrap();
+        // A stand-in for the lock script: it says only which lane it was given.
+        std::fs::write(script_path(h.path()), "#!/usr/bin/env bash\necho \"LANE=${BUILD_SLOT_LANE:-unset}\"\n").unwrap();
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        let path = format!("{}{sep}{}{sep}{}", shim.display(), real_dir.display(), std::env::var("PATH").unwrap_or_default());
+        let run = |tool: &str, args: &[&str]| {
+            let mut cmd = std::process::Command::new(&bash);
+            cmd.arg(shim.join(tool))
+                .args(args)
+                .env("PATH", &path)
+                .env("HOME", h.path())
+                .env("BUILD_SLOT_ASSUME_TTY", "1")
+                .env_remove("AGENTMUX_BUILD_SLOT_DIR")
+                .env_remove("AGENTMUX_BUILD_SLOT_OFF")
+                .current_dir(h.path().join("proj"));
+            #[cfg(windows)]
+            {
+                use crate::win32::NoWindow;
+                cmd.no_window();
+            }
+            String::from_utf8_lossy(&cmd.output().unwrap().stdout).replace("\r\n", "\n").trim().to_string()
+        };
+        assert_eq!(run("npx", &["vitest", "run"]), "LANE=light");
+        assert_eq!(run("npx", &["vite", "build"]), "LANE=light");
+        assert_eq!(run("npm", &["test", "--", "--run"]), "LANE=light");
+        assert_eq!(run("npm", &["run", "test", "--", "--run"]), "LANE=light");
+        assert_eq!(run("cargo", &["test"]), "LANE=heavy");
+        assert_eq!(run("npm", &["run", "build"]), "LANE=heavy");
+    }
+
     /// With a terminal, a bare vitest watches and keeps running, so it is not slotted unless the
     /// arguments ask for a single run (`npm test -- --run`, #5379).
     #[test]
@@ -689,12 +743,74 @@ mod tests {
         let log = std::fs::read_to_string(root.join("history.log")).unwrap();
         let rows: Vec<Vec<&str>> = log.lines().map(|l| l.split('\t').collect()).collect();
         assert_eq!(rows.len(), 2, "one line per run: {log:?}");
-        assert!(rows.iter().all(|r| r.len() == 6), "epoch, agent, reason, waited, held, exit: {log:?}");
-        assert_eq!((rows[0][2], rows[0][5]), ("cargo test", "0"));
+        assert!(rows.iter().all(|r| r.len() == 7), "epoch, agent, reason, waited, held, exit, lane: {log:?}");
+        assert_eq!((rows[0][2], rows[0][5], rows[0][6]), ("cargo test", "0", "heavy"));
         assert_eq!((rows[1][2], rows[1][5]), ("task package", "3"), "the wrapped command's exit code is recorded");
         let summary = String::from_utf8_lossy(&run(&["history"]).stdout).to_string();
         assert!(summary.starts_with("runs: 2,"), "got {summary:?}");
         assert!(contains_all(&summary, &["cargo test", "task package"]), "got {summary:?}");
+    }
+
+    /// The light lane: a short frontend run holds its own slot beside a heavy holder and its row
+    /// says which lane it ran on.
+    #[test]
+    fn a_light_run_does_not_wait_behind_a_heavy_holder_and_is_recorded_as_light() {
+        let Some(bash) = bash() else { return };
+        let h = home();
+        let script = h.path().join("build-slot.sh");
+        std::fs::write(&script, lf(SCRIPT)).unwrap();
+        let root = h.path().join("locks");
+        let mut holder = spawn_slot(&bash, &script, &root, None, &["--", "sleep", "20"]);
+        wait_for("the heavy holder", || read_holder(&root, now_secs()).is_some());
+        let light = spawn_slot_env(
+            &bash,
+            &script,
+            &root,
+            &[("BUILD_SLOT_LANE", "light"), ("BUILD_SLOT_MAX_WAIT", "20")],
+            &["--", "true"],
+        )
+        .wait_with_output()
+        .unwrap();
+        let err = String::from_utf8_lossy(&light.stderr).replace("\r\n", "\n");
+        assert_eq!(light.status.code(), Some(0), "{err}");
+        assert!(err.contains("acquired by ") && err.contains("(light lane)"), "got {err:?}");
+        assert!(!err.contains("queued"), "a light run queued behind a heavy holder: {err:?}");
+        assert!(read_holder(&root, now_secs()).is_some(), "the heavy holder is still holding its slot");
+        let log = std::fs::read_to_string(root.join("history.log")).unwrap();
+        let row: Vec<&str> = log.lines().next().unwrap().split('\t').collect();
+        assert_eq!((row.len(), row[6]), (7, "light"), "the light run's row says which lane: {log:?}");
+        assert!(row[3].parse::<u64>().is_ok() && row[4].parse::<u64>().is_ok(), "numeric wait and hold: {log:?}");
+        let _ = holder.kill();
+        let _ = holder.wait();
+    }
+
+    /// `limit-light` 0 switches the light lane off: a light command waits on the heavy lane again.
+    #[test]
+    fn a_light_limit_of_zero_puts_light_runs_back_on_the_heavy_lane() {
+        let Some(bash) = bash() else { return };
+        let h = home();
+        let script = h.path().join("build-slot.sh");
+        std::fs::write(&script, lf(SCRIPT)).unwrap();
+        let root = h.path().join("locks");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("limit-light"), "0\n").unwrap();
+        let mut holder = spawn_slot(&bash, &script, &root, None, &["--", "sleep", "20"]);
+        wait_for("the heavy holder", || read_holder(&root, now_secs()).is_some());
+        let out = spawn_slot_env(
+            &bash,
+            &script,
+            &root,
+            &[("BUILD_SLOT_LANE", "light"), ("BUILD_SLOT_MAX_WAIT", "2")],
+            &["--", "true"],
+        )
+        .wait_with_output()
+        .unwrap();
+        assert_eq!(out.status.code(), Some(75), "with limit-light 0 a light run waits on the heavy lane: {}", String::from_utf8_lossy(&out.stderr));
+        let status = spawn_slot(&bash, &script, &root, None, &["status"]).wait_with_output().unwrap();
+        let s = String::from_utf8_lossy(&status.stdout);
+        assert!(s.contains("light lane: off"), "status says the light lane is off: {s:?}");
+        let _ = holder.kill();
+        let _ = holder.wait();
     }
 
     /// A run cut short by a signal is still recorded (once, exit 130), and the log rotates
@@ -713,7 +829,7 @@ mod tests {
         let log = std::fs::read_to_string(root.join("history.log")).unwrap();
         let rows: Vec<Vec<&str>> = log.lines().map(|l| l.split('\t').collect()).collect();
         assert_eq!(rows.len(), 1, "recorded once, not twice: {log:?}");
-        assert_eq!((rows[0][2], rows[0][5]), ("cargo test", "130"));
+        assert_eq!((rows[0][2], rows[0][5], rows[0][6]), ("cargo test", "130", "heavy"));
         assert!(!root.join("slot").exists(), "the slot is freed");
 
         let filler = "1\tx\told\t0\t0\t0\n".repeat(2001);
@@ -723,6 +839,7 @@ mod tests {
         assert!(!root.join("history.log").exists(), "and the next append starts a new file");
         let summary = String::from_utf8_lossy(&run(&["history"]).stdout).to_string();
         assert!(summary.starts_with("runs: 2002,"), "history reads both generations: {summary:?}");
+        assert!(contains_all(&summary, &["heavy", "light"]), "history prints both lanes, and a six-column row reads as heavy: {summary:?}");
     }
 
     #[test]
@@ -855,7 +972,7 @@ mod tests {
         let second = second.wait_with_output().unwrap();
         assert_eq!(second.status.code(), Some(0));
         let waited = String::from_utf8_lossy(&second.stderr).to_string();
-        assert!(contains_all(&waited, &["waiting for the build slot", "has waited", "slot: HELD by"]), "got {waited:?}");
+        assert!(contains_all(&waited, &["queued (heavy lane)", "place ", " of ", "gives up after", "held "]), "got {waited:?}");
         first.wait_with_output().unwrap();
 
         // A limit of two, from the limit file: two hold at once, the third waits.

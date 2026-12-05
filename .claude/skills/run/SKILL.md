@@ -73,8 +73,8 @@ AGENTMUX_VITE_PORT=$(bash scripts/vite-port.sh pick) task dev TITLE="<your-agent
 that Chromium will load pages from**, and it **claims** that port for your clone
 (a folder under `~/.agentmux/dev-port-claims`, kept for two hours or until the run
 exits), so another agent's `pick` or `task dev` at the same moment cannot get it.
-A port that is merely free is not reserved: `task dev` can wait most of an hour for
-the shared build slot, and runs it releases together start Vite in the same second
+A port that is merely free is not reserved: `task dev` can wait up to 25
+minutes for the shared build slot, and runs it releases together start Vite in the same second
 (that is how two agents' windows once loaded one Vite, see
 [`docs/retro/RETRO_DEV_VITE_PORT_RACE_COUPLED_INSTANCES_2026_11_06.md`](../../../docs/retro/RETRO_DEV_VITE_PORT_RACE_COUPLED_INSTANCES_2026_11_06.md)).
 Run `task dev` right after `pick`, and if it says another dev run claimed the port,
@@ -264,6 +264,20 @@ launcher, then the rest, then check a few seconds later that nothing under
 that folder has restarted.
 
 ## 5. Backgrounding: use `run_in_background`, don't try to fully detach
+
+**A command that queues for the build slot says so.** A slotted run prints
+`build-slot: queued (<lane> lane), place … of …, waited …s, gives up after …s; …` to
+stderr at once and again every minute, and gives up after **25 minutes**
+(`BUILD_SLOT_MAX_WAIT`, default 1500 s) with exit code **75** and
+`nothing ran, run it again`. So a long `cargo`, `npm` or `task` call whose log
+stays empty is likely queued, not hung, and exit 75 means rerun, not failure.
+Redirect both streams to a file (a `| tail` hides the waiting lines until the
+end), and if the tool has its own limit set `BUILD_SLOT_MAX_WAIT` to that limit
+minus the run's expected time minus a minute. Short frontend runs
+(`npx vitest`, `npx vite build`, `npm test`) are on the light lane and do not
+wait behind a cargo build. See
+[`docs/specs/SPEC_BUILD_SLOT_ENFORCEMENT_2026_10_20.md` §3](../../../docs/specs/SPEC_BUILD_SLOT_ENFORCEMENT_2026_10_20.md)
+for the two lanes and the limits.
 
 A `run_in_background: true` Bash tool call survives many subsequent,
 unrelated tool calls in the same session without incident — that's the
