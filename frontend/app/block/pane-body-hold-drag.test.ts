@@ -89,14 +89,31 @@ describe("usePaneBodyHold during a drag", () => {
 
 
     describe("the catch-up clock", () => {
-        const move = () => window.dispatchEvent(new Event("pointermove"));
+        // A pointer move stamped with the fake clock the catch-up clock reads (jsdom stamps events with the real one).
+        const move = () => {
+            const e = new Event("pointermove");
+            Object.defineProperty(e, "timeStamp", { value: performance.now() });
+            window.dispatchEvent(e);
+        };
         // A frame is 16 ms on the fake clock.
         const frames = (n: number) => vi.advanceTimersByTime(16 * n);
 
-        it("waits while the pointer keeps moving, and catches up when it pauses", () => {
+        // A frame that begins 26 ms after the one before it: not late (BEHIND_FRAME_MS), but a catch-up before it was not cheap.
+        const slowFrames = () => {
+            const spy = vi
+                .spyOn(window, "requestAnimationFrame")
+                .mockImplementation((cb) => window.setTimeout(() => cb(performance.now()), 26) as unknown as number);
+            const cancel = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => window.clearTimeout(id));
+            return () => {
+                spy.mockRestore();
+                cancel.mockRestore();
+            };
+        };
+
+        it("waits while the pointer keeps moving, and catches up when it pauses (a heavy body)", () => {
             const f = frame({ w: 400, h: 300 });
             const [dragging, setDragging] = createSignal(true);
-            const { hold, dispose } = mount(dragging, f.el);
+            const { hold, dispose } = mount(dragging, f.el, "agent");
             f.size.w = 450;
             for (let t = 0; t < DEFAULT_DRAG_REFRESH_MS - 100; t += 16) {
                 move();
@@ -109,18 +126,89 @@ describe("usePaneBodyHold during a drag", () => {
             dispose();
         });
 
-        it("catches up at the latest after the pace even while the pointer keeps moving", () => {
+        it("catches up at the latest after the pace even while the pointer keeps moving (a body that is not cheap)", () => {
+            const restore = slowFrames();
             const f = frame({ w: 400, h: 300 });
             const [dragging, setDragging] = createSignal(true);
             const { hold, dispose } = mount(dragging, f.el);
             f.size.w = 450;
-            for (let t = 0; t < DEFAULT_DRAG_REFRESH_MS + 64; t += 16) {
+            for (let t = 0; t < DEFAULT_DRAG_REFRESH_MS + 128; t += 26) {
                 move();
-                frames(1);
+                vi.advanceTimersByTime(26);
             }
             expect(hold()).toEqual({ width: 450, height: 300 });
             setDragging(false);
             dispose();
+            restore();
+        });
+
+        describe("a body that is cheap follows its frame", () => {
+            it("on every frame its size changes, while the pointer keeps moving, and tries a body once to know", () => {
+                const f = frame({ w: 400, h: 300 });
+                const [dragging, setDragging] = createSignal(true);
+                const { hold, dispose } = mount(dragging, f.el);
+                for (let i = 1; i <= 12; i++) {
+                    f.size.w = 400 + i * 10;
+                    move();
+                    frames(1);
+                    // The body is at most a frame behind its frame, not a pace.
+                    expect(hold()!.width).toBeGreaterThanOrEqual(400 + (i - 1) * 10);
+                }
+                expect(hold()!.width).toBeGreaterThanOrEqual(500);
+                setDragging(false);
+                dispose();
+            });
+
+            it("is not a reason for the pace's round or the browser pages' clock to run", () => {
+                const f = frame({ w: 400, h: 300 });
+                const [dragging, setDragging] = createSignal(true);
+                const { dispose } = mount(dragging, f.el);
+                const before = dragRefreshTick();
+                for (let i = 1; i <= 12; i++) {
+                    f.size.w = 400 + i * 10;
+                    move();
+                    frames(1);
+                }
+                expect(dragRefreshTick()).toBe(before);
+                setDragging(false);
+                dispose();
+            });
+
+            it("goes back to the pace when a catch-up costs the next frame more than a frame", () => {
+                const restore = slowFrames();
+                const f = frame({ w: 400, h: 300 });
+                const [dragging, setDragging] = createSignal(true);
+                const { hold, dispose } = mount(dragging, f.el);
+                for (let i = 1; i <= 8; i++) {
+                    f.size.w = 400 + i * 10;
+                    move();
+                    vi.advanceTimersByTime(26);
+                }
+                // It was tried once (the first frame), found not cheap, and then waits: 8 frames of change, one catch-up.
+                expect(hold()!.width).toBeLessThan(400 + 3 * 10);
+                setDragging(false);
+                dispose();
+                restore();
+            });
+
+            it("is not made to wait by a heavy body, and a heavy body is not made to run by it", () => {
+                const agent = frame({ w: 400, h: 300 });
+                const term = frame({ w: 200, h: 300 });
+                const [dragging, setDragging] = createSignal(true);
+                const a = mount(dragging, agent.el, "agent");
+                const t = mount(dragging, term.el, "term");
+                for (let i = 1; i <= 12; i++) {
+                    agent.size.w = 400 + i * 10;
+                    term.size.w = 200 + i * 10;
+                    move();
+                    frames(1);
+                }
+                expect(t.hold()!.width).toBeGreaterThanOrEqual(200 + 11 * 10);
+                expect(a.hold()).toEqual({ width: 400, height: 300 });
+                setDragging(false);
+                a.dispose();
+                t.dispose();
+            });
         });
 
         it("lays out one body in a frame, not all of them in one", () => {
@@ -130,7 +218,6 @@ describe("usePaneBodyHold during a drag", () => {
             const [dragging, setDragging] = createSignal(true);
             const holds = [mount(dragging, a.el), mount(dragging, b.el), mount(dragging, c.el)];
             for (const fr of [a, b, c]) fr.size.w += 50;
-            vi.advanceTimersByTime(DRAG_PAUSE_MS);
             const changed = () => holds.filter((m, i) => m.hold()!.width !== [400, 200, 300][i]).length;
             let most = 0;
             for (let i = 0; i < 8; i++) {
@@ -189,6 +276,7 @@ describe("usePaneBodyHold during a drag", () => {
             const f = frame({ w: 400, h: 300 });
             const [dragging, setDragging] = createSignal(true);
             const { hold, dispose } = mount(dragging, f.el);
+            vi.advanceTimersByTime(BEHIND_FRAME_MS + 20); // the first frame has none before it to be late after
             f.size.w = 450;
             vi.advanceTimersByTime(DEFAULT_DRAG_REFRESH_MS * (STARVED_ROUNDS - 1));
             expect(hold()).toEqual({ width: 400, height: 300 });

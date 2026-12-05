@@ -60,8 +60,7 @@ describe("[perf] border-content", () => {
         const dispose = mount(dragging, el, "term");
         for (let i = 0; i < 6; i++) move();
         size.w = 450;
-        vi.advanceTimersByTime(100);
-        observed.report!(el); // the frame changed size 100 ms before the catch-up
+        observed.report!(el); // the frame changed size; a body not known to be heavy is tried on the next frame
         vi.advanceTimersByTime(DEFAULT_DRAG_REFRESH_MS);
         setDragging(false);
         dispose();
