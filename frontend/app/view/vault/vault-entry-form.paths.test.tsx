@@ -416,7 +416,7 @@ describe("the secret parts", () => {
     it("says nothing about a part that is not set and not the main one", () => {
         mountEdit({ kind: "card", section: "cards", parts_set: ["number"], fields: {} });
         expect(hintOf("Security code (CVC, 3 digits)")).toBeNull();
-        expect(field("Security code (CVC, 3 digits)").placeholder).toBe("");
+        expect(field("Security code (CVC, 3 digits)").placeholder).toBe("Security code (CVC, 3 digits)");
     });
 
     it("offers Clear on a set part that is not the main one", () => {
@@ -459,7 +459,7 @@ describe("the secret parts", () => {
         expect(ta.rows).toBe(4);
         expect(ta.getAttribute("spellcheck")).toBe("false");
         expect(ta.getAttribute("autocomplete")).toBe("off");
-        expect(ta.placeholder).toBe("");
+        expect(ta.placeholder).toBe("Text");
         expect(hintOf("Text")).toBe("Required.");
     });
 

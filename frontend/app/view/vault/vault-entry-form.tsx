@@ -265,7 +265,7 @@ function FormFields({ s }: { s: FormState }) {
             }}
         >
             <Show when={!s.editing && s.kindOptions().length > 1}>
-                <Field label={t("vault.form.kind")} layout="stacked">
+                <Field label={t("vault.form.kind")} layout="compact">
                     <Select value={s.kindName()} onChange={s.setKindName} options={s.kindOptions()} />
                 </Field>
             </Show>
@@ -278,7 +278,7 @@ function FormFields({ s }: { s: FormState }) {
             </Show>
             <Field
                 label={t("vault.form.label")}
-                layout="stacked"
+                layout="compact"
                 description={t("vault.form.labelHelp")}
             >
                 <TextInput
@@ -320,7 +320,7 @@ function cardBrandOf(s: FormState): string {
 function CardNumberRow({ s, p }: { s: FormState; p: VaultInput }) {
     const digits = () => cardDigits(s.parts.number ?? "");
     return (
-        <Field label={p.label} layout="stacked" hint={partHint(s, p)}>
+        <Field label={p.label} layout="compact" hint={partHint(s, p)}>
             <div class="vault-part vault-card-number">
                 <TextInput
                     inputmode="numeric"
@@ -349,7 +349,7 @@ function CardCodeRow({ s, p }: { s: FormState; p: VaultInput }) {
     return (
         <Field
             label={length() === 4 ? t("vault.form.cid") : t("vault.form.cvc")}
-            layout="stacked"
+            layout="compact"
             hint={partHint(s, p)}
         >
             <div class="vault-part">
@@ -389,7 +389,7 @@ function CardExpiryRow({ s }: { s: FormState }) {
         if (on) choose("", "");
     };
     return (
-        <Field label={t("vault.form.expiry")} layout="stacked" hint={cleared() ? t("vault.form.willClear") : undefined}>
+        <Field label={t("vault.form.expiry")} layout="compact" hint={cleared() ? t("vault.form.willClear") : undefined}>
             <div class="vault-part vault-card-expiry">
                 <ExpirySelects
                     month={cleared() ? "" : month()}
@@ -417,7 +417,7 @@ function PartRow({ s, p }: { s: FormState; p: VaultInput }) {
         if (p.name === "cvc") return <CardCodeRow s={s} p={p} />;
     }
     return (
-        <Field label={p.label} layout="stacked" hint={partHint(s, p)}>
+        <Field label={p.label} layout="compact" hint={partHint(s, p)}>
             <div class="vault-part">
                 <PartControl s={s} p={p} />
                 <Show when={s.editing && s.isSet(p.name) && p.name !== s.main()}>
@@ -471,7 +471,8 @@ function FieldRow({ s, f }: { s: FormState; f: VaultInput }) {
     return (
         <Field
             label={f.label}
-            layout="stacked"
+            // The profile row says whose tabs are offered a login: that stays written out. The other rows' notes are hovers.
+            layout={f.profile ? "stacked" : "compact"}
             description={
                 f.profile
                     ? t("vault.form.profileHelp")

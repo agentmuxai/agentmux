@@ -160,23 +160,23 @@ export function MachineCopyFields(props: { fields: Record<string, string>; setFi
         <>
             <Field
                 label={t("vault.machineCopy.label")}
-                layout="stacked"
+                layout="compact"
                 description={t("vault.machineCopy.description")}
             >
                 <Select value={kind()} onChange={(v) => props.setFields("source_kind", v)} options={KIND_OPTIONS} />
             </Field>
             <Show when={kind()}>
-                <Field label={(LOCATION[kind()] ?? LOCATION.other).label} layout="stacked">
+                <Field label={(LOCATION[kind()] ?? LOCATION.other).label} layout="compact">
                     {input("source_location", (LOCATION[kind()] ?? LOCATION.other).placeholder)}
                 </Field>
-                <Field label={(KEY[kind()] ?? KEY.other).label} layout="stacked">
+                <Field label={(KEY[kind()] ?? KEY.other).label} layout="compact">
                     {input("source_key", (KEY[kind()] ?? KEY.other).placeholder)}
                 </Field>
                 <Show when={kind() === AWS}>
-                    <Field label={t("vault.machineCopy.region")} layout="stacked">
+                    <Field label={t("vault.machineCopy.region")} layout="compact">
                         {input("source_region", "e.g. us-east-1; empty for this computer's default")}
                     </Field>
-                    <Field label={t("vault.machineCopy.profile")} layout="stacked" description={t("vault.machineCopy.profileDescription")}>
+                    <Field label={t("vault.machineCopy.profile")} layout="compact" description={t("vault.machineCopy.profileDescription")}>
                         {input("source_profile", "optional")}
                     </Field>
                 </Show>
