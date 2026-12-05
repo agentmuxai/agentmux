@@ -90,7 +90,7 @@ describe("BrowserNavBar layout structure", () => {
         expect(grid.querySelector(".browser-address-wrap > input.browser-address-bar")).toBeTruthy();
     });
 
-    it("puts Back, Forward, Reload and Home in the nav group, Bookmarks in its own cell and Profile alone on the right", () => {
+    it("puts Back, Forward, Reload and Home in the nav group, Bookmarks in its own cell and Profile, after the loading mark's slot, on the right", () => {
         const bar = renderBar();
         const nav = bar.querySelector(".browser-nav-group--nav")!;
         expect(titles(nav).slice(0, 3)).toEqual(["Back", "Forward", "Reload"]);
@@ -98,7 +98,9 @@ describe("BrowserNavBar layout structure", () => {
         expect(bar.querySelector('.browser-nav-group--bookmarks [title="Bookmarks"]')).toBeTruthy();
         const profile = bar.querySelector(".browser-nav-group--profile")!;
         // The sign-in list's hidden anchor (display: none) takes no place in the row.
-        expect([...profile.children].filter((c) => !c.classList.contains("browser-signin-list-anchor"))).toHaveLength(1);
+        // The loading mark's slot is always there, so the bar does not shift while a page loads.
+        expect([...profile.children].filter((c) => !c.classList.contains("browser-signin-list-anchor") && !c.classList.contains("browser-load-mark"))).toHaveLength(1);
+        expect(profile.querySelector(".browser-load-mark")).toBeTruthy();
         expect(profile.querySelector(".browser-profile-btn")).toBeTruthy();
     });
 });

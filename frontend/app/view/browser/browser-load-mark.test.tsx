@@ -1,0 +1,59 @@
+// @vitest-environment jsdom
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The page-is-loading mark in the nav bar: the blocks alone at 90% opacity, no background of any kind, no click taken; shown
+ * while the model loads; and nothing of it drawn over the page (a mark over the native page needs a hole in the page, which
+ * showed a square of the pane's colour).
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createSignal } from "solid-js";
+import { render } from "@solidjs/testing-library";
+import { describe, expect, it } from "vitest";
+import { LoadMark } from "./browser-nav-parts";
+
+const dir = join(process.cwd(), "frontend/app/view/browser");
+const scss = readFileSync(join(dir, "browser-view.scss"), "utf8");
+const rule = (selector: string): string => {
+    const start = scss.indexOf(`${selector} {`);
+    expect(start, `${selector} in browser-view.scss`).toBeGreaterThan(-1);
+    let depth = 0;
+    for (let i = scss.indexOf("{", start); i < scss.length; i++) {
+        if (scss[i] === "{") depth++;
+        if (scss[i] === "}" && --depth === 0) return scss.slice(start, i + 1);
+    }
+    throw new Error(`unterminated ${selector}`);
+};
+
+describe("LoadMark", () => {
+    it("is the mark in a slot that is always there, lit while the model loads", () => {
+        const [loading, setLoading] = createSignal(false);
+        const { container } = render(() => <LoadMark model={{ loadingAtom: loading } as never} />);
+        const mark = container.querySelector(".browser-load-mark")!;
+        expect(mark.querySelector("svg")).not.toBeNull();
+        expect(mark.getAttribute("aria-hidden")).toBe("true");
+        expect(mark.classList.contains("is-loading")).toBe(false);
+        setLoading(true);
+        expect(mark.classList.contains("is-loading")).toBe(true);
+        setLoading(false);
+        expect(mark.classList.contains("is-loading")).toBe(false);
+    });
+});
+
+describe("the mark's style", () => {
+    it("has no background, takes no clicks, and is 90% opaque while loading", () => {
+        const base = rule(".browser-load-mark");
+        expect(base).toMatch(/background:\s*none/);
+        expect(base).toMatch(/pointer-events:\s*none/);
+        expect(base).toMatch(/&\.is-loading\s*\{\s*opacity:\s*0\.9;/);
+        expect(base).not.toMatch(/box-shadow|border|background-color|filter/);
+    });
+
+    it("is not drawn over the page any more: no corner badge, and the page's overlays are the first-load cover alone", () => {
+        expect(scss).not.toContain(".browser-loading-badge");
+        const view = readFileSync(join(dir, "browser-view.tsx"), "utf8");
+        expect(view).not.toContain("browser-loading-badge");
+    });
+});

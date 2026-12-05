@@ -13,7 +13,7 @@ import { BrowserSigninList } from "./browser-signin-list";
 import { useBookmarkList, useBookmarkMenuItems, useStartPage } from "./browser-bookmarks-menu";
 import { useAddressBarState, useAddressNavigation, type BrowserNavBarProps } from "./browser-nav-address";
 import { useBrowserPaneShortcuts } from "./browser-nav-shortcuts";
-import { AddressInput, BookmarksButton, NavButtons } from "./browser-nav-parts";
+import { AddressInput, BookmarksButton, LoadMark, NavButtons } from "./browser-nav-parts";
 
 /**
  * Address bar + nav buttons (back/forward/reload/go). Owns the address-bar
@@ -89,6 +89,7 @@ export function BrowserNavBar(props: BrowserNavBarProps): JSX.Element {
                     <div class="browser-nav-break" aria-hidden="true" />
                     <AddressInput bar={props} address={address} nav={nav} />
                     <div class="browser-nav-group browser-nav-group--profile">
+                        <LoadMark model={model} />
                         <DownloadsButton model={model} pane={pane} />
                         <BrowserSigninList blockId={model.blockId} meta={() => model.meta()} />
                         <BrowserSigninKey blockId={model.blockId} meta={() => model.meta()} />

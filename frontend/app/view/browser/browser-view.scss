@@ -856,41 +856,37 @@ $browser-nav-stack-below: 388px;
     overflow: hidden;
 }
 
-// Small corner badge used instead of .browser-loading-overlay once the pane
-// has already painted real content once (layer 2,
-// SPEC_BROWSER_PANE_LOADING_INDICATOR_FLICKER_2026_08_17.md — see
-// browser-view.tsx's hasPaintedOnce branch). Deliberately tiny: its
-// data-pane-overlay rect only needs to cover itself, not the page, so even
-// a loading flip layer 1 doesn't catch can't blank the visible content.
-.browser-loading-badge {
-    position: absolute;
-    top: 8px;
-    right: 8px;
-    width: 24px;
-    height: 24px;
-    // Only the mark: no ring, no shadow, no disc, and no plate. The page is a native surface above the DOM, so the badge's
-    // rect is cut out of it (pane-overlay-auto.ts) and shows what is behind the badge in the DOM, which is
-    // .browser-placeholder's own background: the page itself cannot show through a hole in itself. A rect is the smallest
-    // hole there is.
-    opacity: 1;
+// The loading mark in the nav bar (browser-nav-parts.tsx's LoadMark) shown for a load after the pane has painted: the
+// four blocks alone, no background of any kind, at 90% opacity (the operator's number), over the bar's own colour. It
+// takes no clicks. Its slot is always there, so the bar does not shift while a page loads. The spinner's own pulse
+// keeps running, but only in size: its opacity pulse is off, because the mark is held at one strength.
+.browser-load-mark {
+    flex: 0 0 auto;
+    width: 20px;
+    height: 20px;
+    background: none;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity var(--duration-base) var(--ease-out);
 
-    &.is-fading {
-        opacity: 0;
-        transition: opacity var(--duration-base) var(--ease-out);
-        pointer-events: none;
+    &.is-loading {
+        opacity: 0.9;
+    }
+
+    .brain-spinner svg {
+        width: 18px;
+        height: 18px;
+        opacity: 1;
+        animation: browser-load-mark-pulse var(--duration-breathe) var(--ease-in-out) infinite;
+        @include mixins.when-motion-reduced(status) {
+            animation: none;
+        }
     }
 }
 
-// The blocks of the badge are 85% transparent (the operator's number): they sit over the pane's background, not over a plate, and
-// are a hint that a load is running, not the pane's one message as the full-pane overlay's mark is. The spinner's own pulse keeps
-// running inside; its brightest point is 0.9 of the mark, so the badge is held at 0.15 / 0.9 and that point is 0.15.
-.browser-loading-badge-spinner {
-    opacity: calc(0.15 / 0.9);
-
-    svg {
-        width: 20px;
-        height: 20px;
-    }
+@keyframes browser-load-mark-pulse {
+    0%, 100% { transform: scale(1) translateZ(0); }
+    50%      { transform: scale(0.92) translateZ(0); }
 }
 
 .browser-pane-unavailable {
