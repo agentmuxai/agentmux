@@ -101,6 +101,10 @@ describe("a compact Field with a text control", () => {
         expect(await screen.findByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeTruthy();
         fireEvent.keyDown(document.body, { key: "Escape" });
         expect(tip()).toBeNull();
+        fireEvent.click(info);
+        expect(await screen.findByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeTruthy();
+        fireEvent.keyDown(document.body, { key: "Tab" });
+        expect(tip()).toBeNull();
     });
 
     it("keeps a link in the screen-reader description out of the tab order", async () => {

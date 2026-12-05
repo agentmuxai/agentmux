@@ -181,13 +181,13 @@ function CompactRow(props: { parts: FieldParts; ghosted: () => boolean }): JSX.E
         );
         setFilled(!!text && text.value !== "");
     };
-    // A pinned explanation closes on a press outside the row (the mark takes no focus, so there is no blur to close it) and on Escape.
+    // A pinned explanation closes on a press outside the row (the mark takes no focus, so there is no blur to close it), on Escape and on Tab.
     createEffect(() => {
         if (!pinned()) return;
         const outside = (e: Event) => {
             if (!(e.target instanceof Node && root?.contains(e.target))) setPinned(false);
         };
-        const escape = (e: KeyboardEvent) => e.key === "Escape" && setPinned(false);
+        const escape = (e: KeyboardEvent) => (e.key === "Escape" || e.key === "Tab") && setPinned(false);
         document.addEventListener("pointerdown", outside, true);
         document.addEventListener("keydown", escape, true);
         onCleanup(() => {
