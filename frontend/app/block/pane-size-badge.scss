@@ -6,10 +6,11 @@
 
 @use "../element/menu-frame";
 
-// tag: fixed - a hard-cornered mono readout over the pane while it is dragged, not a label on a card
 .pane-size-badge {
     // Above pane content (the block mask, the terminal's stickers) but
     // below the focused ring.
+    // tag: fixed - a hard-cornered mono readout over the pane while it is dragged, not a label on a card
+    // (its corner and inset are the PanePanel's, set inline)
     z-index: var(--z-pane-badge);
     padding: 2px var(--space-1-5);
     font-family: var(--font-mono);
