@@ -253,7 +253,6 @@
 118 crates/srv/src/server/service/tab_move.rs::handle_move_block_to_tab
 122 crates/srv/src/server/service/tab_move.rs::handle_promote_block_to_tab
 111 crates/srv/src/server/service/tear_off.rs::handle_tear_off_block
-129 crates/srv/src/server/shell_secrets.rs::inject
 107 crates/srv/src/server/ui_handlers.rs::handle_host_browser_popup
 120 crates/srv/src/server/vault_rotate.rs::handle_vault_rotate
 111 crates/srv/src/server/widget_agent_handlers.rs::handle_widgets_install
@@ -365,7 +364,7 @@
 127 frontend/app/view/sysinfo/sysinfo-model.ts::sampleReducer
 290 frontend/app/view/term/term.tsx::TerminalView
 218 frontend/app/view/term/termViewModel.ts::TermViewModel::constructor
-127 frontend/app/view/term/termwrap.ts::TermWrap::constructor
+112 frontend/app/view/term/termwrap.ts::TermWrap::constructor
 268 frontend/app/view/term/termwrap.ts::TermWrap::init
 125 frontend/app/view/toolchain/CliDiskSpace.tsx::CliDiskSpace
 102 frontend/app/view/toolchain/SystemToolInstallInline.tsx::SystemToolInstallInline

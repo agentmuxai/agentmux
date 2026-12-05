@@ -227,11 +227,8 @@ impl ControlClient {
     pub fn wait_for(&mut self, needle: &str, timeout: Duration) -> Result<(), ControlError> {
         let deadline = Instant::now() + timeout;
         loop {
-            if self.seen[self.wait_cursor..]
-                .iter()
-                .any(|line| line.contains(needle))
-            {
-                self.wait_cursor = self.seen.len();
+            if let Some(cursor) = cursor_past_match(&self.seen, self.wait_cursor, needle) {
+                self.wait_cursor = cursor;
                 return Ok(());
             }
             self.next_line(deadline)
@@ -550,6 +547,15 @@ struct FrameId {
     number: String,
 }
 
+/// Where a wait leaves the cursor: just past the first line at or after `from` that contains
+/// `needle`. Lines that arrived after it (a second notification, or a reply read while a command
+/// was in flight) stay for a later [`ControlClient::wait_for`], which would otherwise time out on an
+/// event the client already received.
+fn cursor_past_match(seen: &[String], from: usize, needle: &str) -> Option<usize> {
+    let rest = seen.get(from..)?;
+    rest.iter().position(|line| line.contains(needle)).map(|found| from + found + 1)
+}
+
 /// The frame `line` opens or terminates (`"%begin"`, `"%end"`, `"%error"`), if it is that marker.
 fn frame_id(line: &str, marker: &str) -> Option<FrameId> {
     let mut parts = line.split_whitespace();
@@ -568,5 +574,36 @@ fn with_what(error: ControlError, what: &str) -> ControlError {
             tail,
         },
         other => other,
+    }
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::cursor_past_match;
+
+    fn lines(texts: &[&str]) -> Vec<String> {
+        texts.iter().map(|text| text.to_string()).collect()
+    }
+
+    #[test]
+    fn a_wait_stops_just_past_its_own_line_so_later_notifications_stay() {
+        // A command read three notifications while it waited for its reply; a test then waits for
+        // two of them in sequence.
+        let seen = lines(&["%output %0 first", "%output %0 second", "%output %0 third"]);
+        let after_first = cursor_past_match(&seen, 0, "first").expect("the first event is there");
+        assert_eq!(after_first, 1, "the cursor stops just past the matching line");
+        // Before the fix the cursor would have jumped to `seen.len()` and this second wait would
+        // have timed out on an event the client had already received.
+        assert_eq!(cursor_past_match(&seen, after_first, "second"), Some(2));
+        assert_eq!(cursor_past_match(&seen, 2, "third"), Some(3));
+        assert_eq!(cursor_past_match(&seen, 3, "third"), None, "nothing is left after the last wait");
+    }
+
+    #[test]
+    fn a_wait_does_not_see_lines_before_its_cursor() {
+        let seen = lines(&["%output a", "%output b"]);
+        assert_eq!(cursor_past_match(&seen, 1, "a"), None);
+        assert_eq!(cursor_past_match(&seen, 2, "b"), None);
+        assert_eq!(cursor_past_match(&seen, 3, "b"), None, "a cursor at or past the end matches nothing");
     }
 }

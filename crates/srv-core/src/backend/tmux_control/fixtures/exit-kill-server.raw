@@ -1,0 +1,9 @@
+%begin 1796491981 259 0
+%end 1796491981 259 0
+%window-add @0
+%sessions-changed
+%session-changed $0 fx
+%begin 1796491981 265 1
+%end 1796491981 265 1
+%sessions-changed
+%exit
