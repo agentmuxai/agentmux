@@ -366,7 +366,18 @@ jobs:
       - name: cargo test -p agentmux-cef --features test-authfile
         if: ${{ !cancelled() && matrix.mode == 'test' }}
         timeout-minutes: ${{ matrix.os == 'macos-latest' && 25 || 60 }}
-        run: cargo test -p agentmux-cef --features test-authfile --no-fail-fast -- --test-threads=1
+        shell: bash
+        run: |
+          # cef-dll-sys's build script downloads the CEF distribution, and a dropped connection ("Peer disconnected") ended
+          # a night in 20 seconds without running a test. The build alone is tried up to three times; the tests run once,
+          # so a test that fails still fails the step.
+          for attempt in 1 2 3; do
+            if cargo test -p agentmux-cef --features test-authfile --no-run; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            echo "::warning::the agentmux-cef test build failed (attempt $attempt of 3); trying again"
+            sleep 30
+          done
+          cargo test -p agentmux-cef --features test-authfile --no-fail-fast -- --test-threads=1
 
       # Superset invariant (protocol §3). Needs a Rust toolchain and a built
       # agentmux-srv, which this job already has, so it belongs here rather

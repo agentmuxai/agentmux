@@ -23,114 +23,33 @@ use super::reducer_helpers::{dispatch_to_reducer, publish_events};
 // Closing is not deleting: SPEC_WORKSPACES_2026_10_23.md §2, §5.
 pub(crate) async fn handle_close_window(state: &AppState, call: &WebCallType) -> WebReturnType {
     let store = &state.mstore;
-    let args = &call.args;
-    let window_id: String = match service::get_arg(args, 0) {
+    let window_id: String = match service::get_arg(&call.args, 0) {
         Ok(v) => v,
         Err(e) => return WebReturnType::error(e),
     };
-    // Look up the window's workspace before we close it.
-    // Read SQLite (source of truth during migration).
-    // And its name, appearance and placement, which the session record and
-    // the closed-window list keep: the row is gone by then.
-    let (ws_id, closing): (Option<String>, ClosingWindow) = match store.get::<Window>(&window_id) {
-        Ok(Some(w)) => (
-            Some(w.workspaceid.clone()),
-            ClosingWindow {
-                name: super::session_windows::saved_name(store, &w),
-                appearance: super::session_windows::saved_appearance(store, &w),
-                placement: super::session_closed::placement_of(store, &w),
-            },
-        ),
-        Ok(None) => (None, ClosingWindow::default()),
-        Err(e) => {
-            return WebReturnType::error(format!(
-                "CloseWindow: window lookup failed: {}",
-                e
-            ));
-        }
+    // Read before the close: the row is gone by then.
+    let (ws_id, closing) = match closing_window(store, &window_id) {
+        Ok(found) => found,
+        Err(e) => return WebReturnType::error(format!("CloseWindow: window lookup failed: {}", e)),
     };
-    // Step 1: drop the window mapping in reducer.
     let close_events = dispatch_to_reducer(
         state,
-        agentmux_common::ipc::Command::CloseWindowInternal {
-            window_id: window_id.clone(),
-        },
+        agentmux_common::ipc::Command::CloseWindowInternal { window_id: window_id.clone() },
     )
     .await;
-    // reagent P1 #622: surface reducer rejection before
-    // applying / publishing. Every other primary dispatch in
-    // this PR follows this pattern; CloseWindow was missing it.
-    if let Some(err_msg) = close_events.iter().find_map(|e| match e {
-        agentmux_common::ipc::Event::Error { message, .. } => Some(message.clone()),
-        _ => None,
-    }) {
+    if let Some(err_msg) = reducer_rejection(&close_events) {
         return WebReturnType::error(err_msg);
     }
-    // #2051 — the reducer's CloseWindowInternal is an idempotent
-    // silent no-op on unknown ids (no event emitted). The SQLite
-    // prune below only runs off the SrvWindowClosed event, so
-    // without this branch a window the reducer never knew
-    // (bootstrap skipped it, or state/store desync) returns 200
-    // while its `Client.windowids` entry and Window row survive
-    // forever — the leak class that fueled the #2048 window
-    // storm. Prune the durable store directly and warn about the
-    // divergence; a window that is gone from BOTH sides stays a
-    // clean idempotent success.
     if close_events.is_empty() {
-        let had_row = ws_id.is_some();
-        let had_client_entry = store
-            .get_all::<Client>()
-            .ok()
-            .and_then(|cs| cs.into_iter().next())
-            .map(|c| c.windowids.iter().any(|id| id == &window_id))
-            .unwrap_or(false);
-        if !had_row && !had_client_entry {
-            return WebReturnType::success_empty();
-        }
-        tracing::warn!(
-            window_id = %window_id,
-            had_row,
-            had_client_entry,
-            "CloseWindow: window unknown to the reducer but still present in the \
-             store — pruning defensively (#2051)"
-        );
-        if let Err(e) =
-            crate::persist_subscriber::apply_srv_window_closed(store, &window_id)
-        {
-            return WebReturnType::error(format!(
-                "CloseWindow: divergence prune failed: {}",
-                e
-            ));
-        }
-        // Same guarded cascade as the normal path below, but
-        // judged from the store (the reducer has no record of
-        // this window's workspace peers). The prune above already
-        // deleted this window's own row, so any remaining
-        // reference means the workspace is genuinely shared. On a
-        // read error keep the workspace — losing user tabs is
-        // worse than leaking an empty workspace row.
-        if let Some(ws_id) = ws_id {
-            let any_other_window = store
-                .get_all::<Window>()
-                .map(|ws| ws.iter().any(|w| w.workspaceid == ws_id))
-                .unwrap_or(true);
-            if !any_other_window {
-                close_unshown_workspace(state, &window_id, ws_id, closing).await;
-            }
-        }
-        return WebReturnType::success_empty();
+        return close_unknown_window(state, &window_id, ws_id, closing).await;
     }
     for ev in &close_events {
         if let Err(e) = crate::persist_subscriber::apply_event_to_mstore(ev, store) {
-            return WebReturnType::error(format!(
-                "CloseWindow: SQLite write failed: {}",
-                e
-            ));
+            return WebReturnType::error(format!("CloseWindow: SQLite write failed: {}", e));
         }
     }
     publish_events(state, &close_events);
-    // Step 2: the workspace, if no other window points at it. The
-    // reducer keeps state.windows updated; check there.
+    // Step 2: the workspace, if no other window points at it. The reducer keeps state.windows updated.
     if let Some(ws_id) = ws_id {
         let any_other_window = {
             let s = state.srv_state.lock().await;
@@ -140,9 +59,82 @@ pub(crate) async fn handle_close_window(state: &AppState, call: &WebCallType) ->
             close_unshown_workspace(state, &window_id, ws_id, closing).await;
         }
     }
-    // Subscriber's apply_srv_window_closed already pruned
-    // Client.windowids and deleted the Window row; nothing
-    // more for the handler to do.
+    // The subscriber already pruned Client.windowids and the Window row.
+    WebReturnType::success_empty()
+}
+
+/// The window's workspace, and its name, appearance and placement, which the session record and the
+/// closed-window list keep. `None` and a default when the window has no row.
+fn closing_window(
+    store: &crate::backend::storage::store::Store,
+    window_id: &str,
+) -> Result<(Option<String>, ClosingWindow), String> {
+    match store.get::<Window>(window_id) {
+        Ok(Some(w)) => Ok((
+            Some(w.workspaceid.clone()),
+            ClosingWindow {
+                name: super::session_windows::saved_name(store, &w),
+                appearance: super::session_windows::saved_appearance(store, &w),
+                placement: super::session_closed::placement_of(store, &w),
+            },
+        )),
+        Ok(None) => Ok((None, ClosingWindow::default())),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The message of the first `Error` event, if the reducer rejected the command.
+fn reducer_rejection(events: &[agentmux_common::ipc::Event]) -> Option<String> {
+    events.iter().find_map(|e| match e {
+        agentmux_common::ipc::Event::Error { message, .. } => Some(message.clone()),
+        _ => None,
+    })
+}
+
+/// The reducer's `CloseWindowInternal` is a silent no-op on ids it never knew (#2051), and the store prune
+/// only runs off the `SrvWindowClosed` event it would have emitted. Without this a window the reducer
+/// never knew (bootstrap skipped it, or the state and the store diverged) would return 200 while its
+/// `Client.windowids` entry and Window row survive. Prune the store directly and warn; a window gone from
+/// both sides stays a clean idempotent success.
+async fn close_unknown_window(
+    state: &AppState,
+    window_id: &str,
+    ws_id: Option<String>,
+    closing: ClosingWindow,
+) -> WebReturnType {
+    let store = &state.mstore;
+    let had_row = ws_id.is_some();
+    let had_client_entry = store
+        .get_all::<Client>()
+        .ok()
+        .and_then(|cs| cs.into_iter().next())
+        .map(|c| c.windowids.iter().any(|id| id == window_id))
+        .unwrap_or(false);
+    if !had_row && !had_client_entry {
+        return WebReturnType::success_empty();
+    }
+    tracing::warn!(
+        window_id = %window_id,
+        had_row,
+        had_client_entry,
+        "CloseWindow: window unknown to the reducer but still present in the \
+         store — pruning defensively (#2051)"
+    );
+    if let Err(e) = crate::persist_subscriber::apply_srv_window_closed(store, window_id) {
+        return WebReturnType::error(format!("CloseWindow: divergence prune failed: {}", e));
+    }
+    // The same guarded cascade, judged from the store. This window's own row is already deleted, so any
+    // remaining reference means the workspace is shared. On a read error keep it: losing user tabs is worse
+    // than leaking an empty workspace row.
+    if let Some(ws_id) = ws_id {
+        let any_other_window = store
+            .get_all::<Window>()
+            .map(|ws| ws.iter().any(|w| w.workspaceid == ws_id))
+            .unwrap_or(true);
+        if !any_other_window {
+            close_unshown_workspace(state, window_id, ws_id, closing).await;
+        }
+    }
     WebReturnType::success_empty()
 }
 
@@ -248,10 +240,7 @@ pub(crate) async fn detach_window(state: &AppState, window_id: &str) -> Result<O
         agentmux_common::ipc::Command::CloseWindowInternal { window_id: window_id.to_string() },
     )
     .await;
-    if let Some(err) = events.iter().find_map(|e| match e {
-        agentmux_common::ipc::Event::Error { message, .. } => Some(message.clone()),
-        _ => None,
-    }) {
+    if let Some(err) = reducer_rejection(&events) {
         return Err(err);
     }
     if events.is_empty() {
@@ -372,6 +361,78 @@ mod close_window_divergence_tests {
         let state = test_state();
         let ret = handle_window_service(&state, &close_call("no-such-window")).await;
         assert!(ret.success, "idempotent CloseWindow failed: {:?}", ret.error);
+    }
+}
+
+/// `CloseWindow` on a window the reducer knows (the normal path), and on a bad argument.
+#[cfg(test)]
+mod close_window_known_tests {
+    use super::super::window::handle_window_service;
+    use super::super::window_create::handle_create_window;
+    use crate::backend::obj::{Client, Window, Workspace};
+    use crate::backend::service::WebCallType;
+    use crate::server::tests::test_state;
+
+    fn close_call(args: Vec<serde_json::Value>) -> WebCallType {
+        WebCallType { service: "window".to_string(), method: "CloseWindow".to_string(), uicontext: None, args }
+    }
+
+    fn id_arg(id: &str) -> Vec<serde_json::Value> {
+        vec![serde_json::Value::String(id.to_string())]
+    }
+
+    /// A window made through the service, so the reducer knows it, in `workspace_id` (empty for a new one).
+    async fn create_window(state: &crate::server::AppState, workspace_id: &str) -> Window {
+        let call = WebCallType {
+            service: "window".to_string(),
+            method: "CreateWindow".to_string(),
+            uicontext: None,
+            args: vec![serde_json::Value::Null, serde_json::Value::String(workspace_id.to_string())],
+        };
+        let resp = handle_create_window(state, &call).await;
+        assert!(resp.success, "CreateWindow failed: {:?}", resp.error);
+        let win: Window = serde_json::from_value(resp.data.unwrap()).unwrap();
+        assert!(state.srv_state.lock().await.windows.contains_key(&win.oid), "precondition: reducer knows it");
+        win
+    }
+
+    #[tokio::test]
+    async fn a_missing_window_id_is_an_error() {
+        let state = test_state();
+        let ret = handle_window_service(&state, &close_call(vec![])).await;
+        assert!(!ret.success);
+    }
+
+    #[tokio::test]
+    async fn a_window_id_that_is_not_a_string_is_an_error() {
+        let state = test_state();
+        let ret = handle_window_service(&state, &close_call(vec![serde_json::json!(7)])).await;
+        assert!(!ret.success);
+    }
+
+    #[tokio::test]
+    async fn closing_a_known_window_prunes_its_row_and_client_entry() {
+        let state = test_state();
+        let win = create_window(&state, "").await;
+        let ret = handle_window_service(&state, &close_call(id_arg(&win.oid))).await;
+        assert!(ret.success, "CloseWindow failed: {:?}", ret.error);
+        assert!(state.mstore.get::<Window>(&win.oid).unwrap().is_none());
+        let client = state.mstore.get_all::<Client>().unwrap().into_iter().next().unwrap();
+        assert!(!client.windowids.contains(&win.oid));
+        assert!(!state.srv_state.lock().await.windows.contains_key(&win.oid), "the reducer drops it too");
+    }
+
+    #[tokio::test]
+    async fn a_workspace_another_window_shows_is_kept() {
+        let state = test_state();
+        let first = create_window(&state, "").await;
+        let second = create_window(&state, &first.workspaceid).await;
+        assert_eq!(second.workspaceid, first.workspaceid, "precondition: one workspace, two windows");
+        let ret = handle_window_service(&state, &close_call(id_arg(&first.oid))).await;
+        assert!(ret.success, "CloseWindow failed: {:?}", ret.error);
+        assert!(state.mstore.get::<Workspace>(&first.workspaceid).unwrap().is_some());
+        assert!(state.mstore.get::<Window>(&second.oid).unwrap().is_some());
+        assert!(state.srv_state.lock().await.windows.contains_key(&second.oid));
     }
 }
 
