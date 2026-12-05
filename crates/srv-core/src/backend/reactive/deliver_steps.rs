@@ -228,6 +228,11 @@ fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str) ->
 }
 
 impl Handler {
+    /// See `display_identity_confirmer`'s field doc comment.
+    pub fn set_display_identity_confirmer(&mut self, confirmer: AgentIdentityConfirmer) {
+        self.display_identity_confirmer = Some(confirmer);
+    }
+
     /// Tidy the request before anything reads it, and return its request ID (made here if the
     /// caller gave none).
     pub(super) fn prepare_request(&mut self, req: &mut InjectionRequest) -> String {
@@ -558,5 +563,12 @@ impl Handler {
             outcome,
             None,
         );
+    }
+}
+
+impl ReactiveHandler {
+    /// See the inner [`Handler::set_display_identity_confirmer`].
+    pub fn set_display_identity_confirmer(&self, confirmer: AgentIdentityConfirmer) {
+        self.inner.lock().set_display_identity_confirmer(confirmer);
     }
 }

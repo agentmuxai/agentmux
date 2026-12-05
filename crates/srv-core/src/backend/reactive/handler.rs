@@ -218,11 +218,6 @@ impl Handler {
         self.stable_agent_identity_confirmer = Some(confirmer);
     }
 
-    /// See `display_identity_confirmer`'s field doc comment.
-    pub fn set_display_identity_confirmer(&mut self, confirmer: AgentIdentityConfirmer) {
-        self.display_identity_confirmer = Some(confirmer);
-    }
-
     /// See `uid_identity_confirmer`'s field doc comment (identity M2).
     pub fn set_uid_identity_confirmer(&mut self, confirmer: AgentIdentityConfirmer) {
         self.uid_identity_confirmer = Some(confirmer);
@@ -1120,13 +1115,6 @@ impl ReactiveHandler {
         self.inner
             .lock()
             .set_stable_agent_identity_confirmer(confirmer);
-    }
-
-    /// See the inner [`Handler::set_display_identity_confirmer`].
-    pub fn set_display_identity_confirmer(&self, confirmer: AgentIdentityConfirmer) {
-        self.inner
-            .lock()
-            .set_display_identity_confirmer(confirmer);
     }
 
     /// See the inner [`Handler::set_uid_identity_confirmer`] (identity M2).

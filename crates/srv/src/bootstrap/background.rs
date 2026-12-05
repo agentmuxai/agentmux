@@ -391,8 +391,7 @@ fn set_up_reactive_handler(mstore: &Arc<Store>) -> (&'static reactive::ReactiveH
     let display_identity_store = Arc::clone(mstore);
     reactive_handler.set_display_identity_confirmer(Arc::new(move |block_id: &str| {
         let uid = backend::blockcontroller::get_controller(block_id).and_then(|c| c.stable_agent_uid())?;
-        let def = display_identity_store.agent_def_get(&uid).ok().flatten()?;
-        backend::reactive::sanitize::route_name(&def.name)
+        backend::reactive::sanitize::route_name(&display_identity_store.current_title_of(&uid)?)
     }));
     // Identity M2: the UID confirmer, consulted only for targets that
     // resolved by UID — see `Handler::uid_identity_confirmer` for why it is
