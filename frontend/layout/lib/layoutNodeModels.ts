@@ -9,6 +9,7 @@ import { createMemo, createRoot, createSignal } from "solid-js";
 import { LayoutNode, LayoutNodeAdditionalProps, NodeModel } from "./types";
 import type { LayoutModel } from "./layoutModel";
 import { closingTabs, isLeaving } from "./layoutClosing";
+import { isControlMarked } from "./layoutControlMark";
 import { paneControlHandlers } from "./controls/paneControls";
 
 /**
@@ -132,10 +133,7 @@ export function getNodeModel(model: LayoutModel, node: LayoutNode): NodeModel {
                 activeViewModel: activeViewModelSig,
                 setActiveViewModel,
                 blockNum: createMemo(() => model.leafOrder().findIndex((leafEntry) => leafEntry.nodeid === nodeid) + 1),
-                isFocused: createMemo(() => {
-                    const treeState = model.localTreeStateAtom();
-                    return treeState.focusedNodeId === nodeid;
-                }),
+                isFocused: createMemo(() => model.localTreeStateAtom().focusedNodeId === nodeid),
                 numLeafs: model.numLeafs,
                 isResizing: model.isResizing,
                 isSplitterDragging: model.isSplitterDragging,
@@ -145,6 +143,7 @@ export function getNodeModel(model: LayoutModel, node: LayoutNode): NodeModel {
                 closingTabs: createMemo(() => closingTabs(model, nodeid)),
                 isClosing: createMemo(() => closingTabs(model, nodeid) > 0),
                 isLeaving: createMemo(() => isLeaving(model, nodeid)),
+                isMarked: createMemo(() => isControlMarked(model, nodeid)),
                 canMinimize: createMemo(() => {
                     const minimizedIds = model.minimizedNodeIds();
                     // Restoring is always allowed; minimizing requires at

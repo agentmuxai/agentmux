@@ -25,6 +25,14 @@
     width: 28px;
     // The mark's cell, in whole device pixels (see the svg below); the anchor's height is built from it.
     --mark-cell: max(var(--snap-chrome), round(nearest, 4px, var(--snap-chrome)));
+    // The mark is five cells wide and tall, in whole device pixels, and each of its four blocks is placed on whole
+    // device pixels too (see the svg's rects below): the gap between blocks is the same everywhere, and each block
+    // takes the rounding, not the gap. All lengths are in the zoomed header's CSS px; `--snap-chrome` is one device pixel.
+    --mark-size: calc(5 * var(--mark-cell));
+    --mark-gap: max(var(--snap-chrome), round(nearest, calc(var(--mark-size) / 20), var(--snap-chrome)));
+    --mark-bar: round(nearest, calc(var(--mark-size) * 0.3), var(--snap-chrome));
+    --mark-left: round(nearest, calc(var(--mark-size) * 0.5), var(--snap-chrome));
+    --mark-right-block: round(nearest, calc(var(--mark-size) * 0.3), var(--snap-chrome));
     // The band's height less the line, shrunk so that what is left over around the mark is an even number of
     // device pixels: the band is a fractional number of them at some zooms (150% on a 1x screen is 48.5), and
     // centring a mark in an odd leftover puts its top on half a pixel and half-covers its bottom row.
@@ -63,20 +71,57 @@
         color: color-mix(in srgb, var(--accent-color), white 25%);
     }
 
-    // Inline SVG (the AgentMux mark; before it, three bars in place of the fa-bars icon font). Icon fonts
-    // rasterize each glyph at its own fractional size; SVG rectangles fill uniformly and scale predictably
-    // with parent zoom.
+    // The AgentMux mark (four boxes; before it, three bars in place of the fa-bars icon font). Icon fonts
+    // rasterize each glyph at its own fractional size; boxes fill uniformly and can be put on whole pixels.
     //
     // Sized in whole device pixels. The header is CSS-zoomed (chrome zoom) on a screen with its own pixel
     // ratio, so a fixed 4px cell is a fractional number of device pixels at most zoom levels, and each edge
     // of the four blocks rounds on its own: parts of the mark drift a pixel against each other as the zoom
     // changes. `--snap-chrome` is one device pixel in this header's CSS px, so a cell rounded to it is a
-    // whole number of them (never less than one), and every edge lands on a device pixel at every zoom.
-    svg {
+    // whole number of them (never less than one), and the mark's side is too. Inside it, each block's size and
+    // place are rounded to whole device pixels one by one, with the gap between blocks one length everywhere, so
+    // no edge is half-covered and no gap is a pixel and a half. The blocks are boxes, not svg rects: a browser
+    // lays boxes out again on every zoom step, and an svg's geometry properties kept their values from the step
+    // before in testing.
+    .logo-menu-mark {
         display: block;
-        width: calc(5 * var(--mark-cell));
-        height: calc(5 * var(--mark-cell));
+        position: relative;
+        width: var(--mark-size);
+        height: var(--mark-size);
         // Lower than the band's centre, by whole device pixels so no edge lands on a half pixel.
         transform: translateY(calc(2 * var(--snap-chrome)));
+
+        > span {
+            position: absolute;
+            background: currentColor;
+        }
+        // The bar across the top.
+        .logo-menu-mark-bar {
+            left: 0;
+            top: 0;
+            width: var(--mark-size);
+            height: var(--mark-bar);
+        }
+        // The left block, under the bar.
+        .logo-menu-mark-left {
+            left: 0;
+            top: calc(var(--mark-bar) + var(--mark-gap));
+            width: var(--mark-left);
+            height: calc(var(--mark-size) - var(--mark-bar) - var(--mark-gap));
+        }
+        // The upper right block.
+        .logo-menu-mark-upper {
+            left: calc(var(--mark-left) + var(--mark-gap));
+            top: calc(var(--mark-bar) + var(--mark-gap));
+            width: calc(var(--mark-size) - var(--mark-left) - var(--mark-gap));
+            height: var(--mark-right-block);
+        }
+        // The lower right block, down to the mark's foot.
+        .logo-menu-mark-lower {
+            left: calc(var(--mark-left) + var(--mark-gap));
+            top: calc(var(--mark-bar) + 2 * var(--mark-gap) + var(--mark-right-block));
+            width: calc(var(--mark-size) - var(--mark-left) - var(--mark-gap));
+            height: calc(var(--mark-size) - var(--mark-bar) - 2 * var(--mark-gap) - var(--mark-right-block));
+        }
     }
 }
