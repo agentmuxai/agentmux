@@ -88,10 +88,11 @@ jobs:
           if [ -n "$FROM" ] && ! [[ "$FROM" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::'$FROM' is not a release version"; exit 1; fi
           echo "from=$FROM" >> "$GITHUB_OUTPUT"
           echo "to=$TO" >> "$GITHUB_OUTPUT"
-          # 0.60.57 is the first release whose Headless upgrades itself.
-          if [ -z "$FROM" ] || [ "$(printf '%s\n%s\n' 0.60.57 "$FROM" | sort -V | head -n 1)" != 0.60.57 ]; then
+          # 0.60.58 is the first release whose `agentmux update` follows the new server after an upgrade (0.60.57's waits out its limit
+          # on the old server's key), so it is the first release to upgrade from.
+          if [ -z "$FROM" ] || [ "$(printf '%s\n%s\n' 0.60.58 "$FROM" | sort -V | head -n 1)" != 0.60.58 ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "Nothing to check: the previous release is '${FROM:-none}', older than 0.60.57." >> "$GITHUB_STEP_SUMMARY"
+            echo "Nothing to check: the previous release is '${FROM:-none}', older than 0.60.58." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "Upgrading $FROM to $TO." >> "$GITHUB_STEP_SUMMARY"

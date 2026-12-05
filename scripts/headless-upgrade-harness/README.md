@@ -5,7 +5,7 @@ Checks that an AgentMux Headless install upgrades itself with `agentmux update -
 `systemd --user`). Everything runs in a temporary `HOME`; nothing outside it is touched.
 
 ```
-scripts/headless-upgrade-harness/run.sh real 0.60.57 0.60.58      # the published packages, the real signed manifest
+scripts/headless-upgrade-harness/run.sh real 0.60.58 0.60.59      # the published packages, the real signed manifest
 scripts/headless-upgrade-harness/build-test-packages.sh /tmp/pk   # then:
 scripts/headless-upgrade-harness/run.sh built /tmp/pk             # test builds against a local release server
 ```
