@@ -1,6 +1,6 @@
 # Pane resize: content that follows the border
 
-**Status:** draft — S1 built (Jory@narko, 2026-12-04, task 49226), S2 and S3 not. RCA with measurements, and a design. Ships with the PR of S1.
+**Status:** active — S1 built in PR 9084 (Jory@narko, 2026-12-04, task 49226); S2 (heavy measured, not named by view kind) and S3 (the transcript, task 48765) are not built. RCA with measurements, and a design. Ships with the PR of S1.
 
 The doc corrections it calls for are listed in `REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04.md`.
 Evidence files: Jory's workspace, `rca-resize-lag/` (frames, per-frame numbers, the lab's JSON, the lab scripts).
