@@ -113,6 +113,22 @@ describe("a compact Field with a text control", () => {
         expect(tip()).toBeNull();
     });
 
+    it("keeps a pinned explanation open when focus moves to a link inside it", async () => {
+        render(() => (
+            <Field label="Scrollback" description={<a href="#place">Remotes</a>} layout="compact">
+                <TextInput value="" />
+            </Field>
+        ));
+        const input = screen.getByLabelText("Scrollback");
+        fireEvent.focusIn(input);
+        fireEvent.click(document.querySelector("button.ui-field-info")!);
+        const link = (await screen.findByText("Remotes", { selector: ".ui-field-tip-text a" })) as HTMLElement;
+        fireEvent.focusOut(input, { relatedTarget: link });
+        expect(screen.queryByText("Remotes", { selector: ".ui-field-tip-text a" })).not.toBeNull();
+        fireEvent.focusOut(input, { relatedTarget: document.body });
+        expect(screen.queryByText("Remotes", { selector: ".ui-field-tip-text a" })).toBeNull();
+    });
+
     it("keeps a link in the screen-reader description out of the tab order", async () => {
         render(() => (
             <Field label="Scrollback" description={<a href="#place">Remotes</a>} layout="compact">

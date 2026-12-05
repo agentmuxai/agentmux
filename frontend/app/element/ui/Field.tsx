@@ -191,14 +191,14 @@ function CompactRow(props: { parts: FieldParts; ghosted: () => boolean }): JSX.E
         );
         setFilled(!!text && text.value !== "");
     };
+    // The explanation renders in a portal, outside the row: a press or focus on a link inside it is not leaving the field.
+    const inside = (n: EventTarget | null) =>
+        n instanceof Element
+            ? !!(root?.contains(n) || n.closest(".ui-field-tip"))
+            : n instanceof Node && !!root?.contains(n);
     // A pinned explanation closes on a press outside the row (the mark takes no focus, so there is no blur to close it), on Escape and on Tab.
     createEffect(() => {
         if (!pinned()) return;
-        // The explanation renders in a portal, outside the row: a press on a link inside it is not a press elsewhere.
-        const inside = (n: EventTarget | null) =>
-            n instanceof Element
-                ? !!(root?.contains(n) || n.closest(".ui-field-tip"))
-                : n instanceof Node && !!root?.contains(n);
         const outside = (e: Event) => {
             if (!inside(e.target)) setPinned(false);
         };
@@ -222,7 +222,7 @@ function CompactRow(props: { parts: FieldParts; ghosted: () => boolean }): JSX.E
                 setFocused(true);
             }}
             onFocusOut={(e) => {
-                if (e.relatedTarget instanceof Node && root?.contains(e.relatedTarget)) return;
+                if (inside(e.relatedTarget)) return;
                 setFocused(false);
                 setPinned(false);
             }}
