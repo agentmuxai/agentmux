@@ -179,6 +179,7 @@
         "crates/srv-core/src/backend/provider_sessions.rs",
         "crates/srv/src/server/agent_handlers/bundle.rs",
         "crates/srv/src/server/agent_handlers/identity_delete.rs",
+        "crates/srv/src/server/account_episodes/merge.rs",
         "crates/srv-core/src/identity/auth_dirs.rs",
         "crates/srv/src/server/providers_handlers.rs",
         "crates/srv-core/src/backend/providers.rs",
