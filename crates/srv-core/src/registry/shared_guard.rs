@@ -342,6 +342,32 @@ pub fn claim_at_boot(version: &str) {
     }
 }
 
+/// Give up this process's place among the writers of the shared folder; how many places went. Only for a process that is
+/// about to end at once (a shutdown that did not finish in time): while it can still write, it keeps its place, because the
+/// place is what keeps a srv of another version from writing the same stores. It does not log: a caller that cannot afford to
+/// block on the log does that apart.
+pub fn release_this_process() -> usize {
+    let Some(root) = crate::registry::resolve_global_shared_root() else { return 0 };
+    release_in(&writers_dir(&root), std::process::id())
+}
+
+/// Remove the places in `dir` that process `pid` holds; how many were removed.
+pub(crate) fn release_in(dir: &Path, pid: u32) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let mut released = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if seq_of(&path).is_none() {
+            continue;
+        }
+        let mine = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Writer>(&b).ok()).is_some_and(|w| w.pid == pid);
+        if mine && std::fs::remove_file(&path).is_ok() {
+            released += 1;
+        }
+    }
+    released
+}
+
 /// Registers this process with the writers of the shared folder; `None` when there is no shared folder.
 fn claim_this_process(version: &str) -> Option<(Writer, Claim)> {
     let root = crate::registry::resolve_global_shared_root()?;
