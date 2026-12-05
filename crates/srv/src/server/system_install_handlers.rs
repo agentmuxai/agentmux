@@ -613,6 +613,85 @@ pub fn register_system_install_handlers(engine: &Arc<WshRpcEngine>, state: &AppS
     });
 }
 
+/// Where one install session's output goes: `install:<sessionId>` events, the same `install_chunk` wire shape
+/// `install.start` already emits (`sessionId`/`line`/`stream`, and a terminal `{op:"done", ok, error?}`), so the
+/// frontend's streaming-log subscription needs no new event type to render this.
+#[derive(Clone)]
+struct InstallEvents {
+    broker: Arc<Broker>,
+    session_id: String,
+    scope: String,
+}
+
+impl InstallEvents {
+    fn new(broker: Arc<Broker>, session_id: &str) -> Self {
+        Self { broker, session_id: session_id.to_string(), scope: format!("install:{}", session_id) }
+    }
+
+    fn line(&self, line: String, stream: InstallStream) {
+        self.broker.publish_event::<crate::backend::mps_events::InstallChunk>(&InstallChunkEvent::line(&self.session_id, line, stream), vec![self.scope.clone()], 1024);
+    }
+
+    fn done(&self, ok: bool, error: Option<String>) {
+        self.broker.publish_event::<crate::backend::mps_events::InstallChunk>(&InstallChunkEvent::done(&self.session_id, ok, json!(error)), vec![self.scope.clone()], 1024);
+    }
+}
+
+/// The install program of a recipe step, with no input and both outputs piped.
+fn install_command(step: &SystemInstallStep) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(&step.program);
+    // An arbitrary install program from a recipe step.
+    crate::backend::pane_env::sanitize_external_command(&mut cmd);
+    cmd.args(&step.args);
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        cmd.no_window(); // CREATE_NO_WINDOW
+    }
+    cmd
+}
+
+/// Publishes each line `reader` yields as `stream`, until it ends.
+fn forward_lines<R>(events: InstallEvents, reader: R, stream: InstallStream) -> tokio::task::JoinHandle<()>
+where
+    R: tokio::io::AsyncRead + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        use tokio::io::AsyncBufReadExt;
+        let mut lines = tokio::io::BufReader::new(reader).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            events.line(line, stream);
+        }
+    })
+}
+
+/// Ends the session for how the install program exited.
+async fn report_exit(events: &InstallEvents, step: &SystemInstallStep, wait: std::io::Result<std::process::ExitStatus>) {
+    match wait {
+        Ok(s) if s.success() => {
+            // The package manager succeeding does not mean this running process sees the new binary: its PATH
+            // was captured at startup and a registry-change broadcast or a new login-shell read doesn't refresh
+            // it. Re-probe as the caller's post-install refresh will, so a stale PATH is explained here instead of
+            // contradicted a moment later (#2790).
+            if resolve_tool_path(&step.verify_bin).await.is_none() {
+                events.line(
+                    format!(
+                        "Note: {} finished successfully, but AgentMux's current session doesn't see \"{}\" yet — restart AgentMux to pick up the updated PATH.",
+                        step.program, step.verify_bin
+                    ),
+                    InstallStream::Stdout,
+                );
+            }
+            events.done(true, None);
+        }
+        Ok(s) => events.done(false, Some(format!("{} exited {:?}", step.program, s.code()))),
+        Err(e) => events.done(false, Some(format!("wait: {e}"))),
+    }
+}
+
 fn spawn_system_install_task(
     broker: Arc<Broker>,
     registry: Arc<crate::server::install_handlers::InstallSessionRegistry>,
@@ -625,107 +704,27 @@ fn spawn_system_install_task(
     mut cancel_rx: tokio::sync::oneshot::Receiver<()>,
 ) {
     tokio::spawn(async move {
-        use std::process::Stdio;
-        use tokio::io::{AsyncBufReadExt, BufReader};
-        use tokio::process::Command;
+        let events = InstallEvents::new(broker, &session_id);
+        events.line(format!("$ {} {}", step.program, step.args.join(" ")), InstallStream::Stdout);
 
-        // Reuses the EXACT `install_chunk` wire shape `install.start`
-        // already emits (`sessionId`/`line`/`stream`, and a terminal
-        // `{op:"done", ok, error?}`) scoped `install:<sessionId>` — so
-        // the frontend's existing streaming-log subscription code needs
-        // no new event type to render this.
-        let scope = format!("install:{}", session_id);
-        let emit_line = |broker: &Broker, line: String, stream: InstallStream| {
-            broker.publish_event::<crate::backend::mps_events::InstallChunk>(&InstallChunkEvent::line(&session_id, line, stream), vec![scope.clone()], 1024);
-        };
-        let emit_done = |broker: &Broker, ok: bool, error: Option<String>| {
-            broker.publish_event::<crate::backend::mps_events::InstallChunk>(&InstallChunkEvent::done(&session_id, ok, json!(error)), vec![scope.clone()], 1024);
-        };
-
-        emit_line(
-            &broker,
-            format!("$ {} {}", step.program, step.args.join(" ")),
-            InstallStream::Stdout,
-        );
-
-        let mut cmd = Command::new(&step.program);
-        // An arbitrary install program from a recipe step.
-        crate::backend::pane_env::sanitize_external_command(&mut cmd);
-        cmd.args(&step.args);
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(windows)]
-        {
-            cmd.no_window(); // CREATE_NO_WINDOW
-        }
-
-        let mut child = match cmd.spawn() {
+        let mut child = match install_command(&step).spawn() {
             Ok(c) => c,
             Err(e) => {
-                emit_done(&broker, false, Some(format!("spawn {}: {e}", step.program)));
+                events.done(false, Some(format!("spawn {}: {e}", step.program)));
                 registry.drop_session(&session_id);
                 registry.release_system_tool(&claim_key);
                 return;
             }
         };
 
-        let stdout = child.stdout.take().expect("piped");
-        let stderr = child.stderr.take().expect("piped");
-
-        let broker_out = broker.clone();
-        let scope_out = scope.clone();
-        let session_out = session_id.clone();
-        let stdout_task = tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                broker_out.publish_event::<crate::backend::mps_events::InstallChunk>(&InstallChunkEvent::line(&session_out, line, InstallStream::Stdout), vec![scope_out.clone()], 1024);
-            }
-        });
-
-        let broker_err = broker.clone();
-        let scope_err = scope.clone();
-        let session_err = session_id.clone();
-        let stderr_task = tokio::spawn(async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                broker_err.publish_event::<crate::backend::mps_events::InstallChunk>(&InstallChunkEvent::line(&session_err, line, InstallStream::Stderr), vec![scope_err.clone()], 1024);
-            }
-        });
+        let stdout_task = forward_lines(events.clone(), child.stdout.take().expect("piped"), InstallStream::Stdout);
+        let stderr_task = forward_lines(events.clone(), child.stderr.take().expect("piped"), InstallStream::Stderr);
 
         tokio::select! {
             wait = child.wait() => {
                 let _ = stdout_task.await;
                 let _ = stderr_task.await;
-                match wait {
-                    Ok(s) if s.success() => {
-                        // The package manager succeeding does NOT mean
-                        // THIS already-running process can see the new
-                        // binary yet — its own PATH was captured at
-                        // startup and isn't refreshed by a Windows
-                        // registry-change broadcast or a new login-shell
-                        // read. Re-probe with the same mechanism the
-                        // caller's post-install refresh will use, so a
-                        // stale-PATH case is explained here instead of
-                        // silently contradicting itself a moment later
-                        // when that refresh still reports "not found".
-                        // Codex P1, PR #2790.
-                        if resolve_tool_path(&step.verify_bin).await.is_none() {
-                            emit_line(
-                                &broker,
-                                format!(
-                                    "Note: {} finished successfully, but AgentMux's current session doesn't see \"{}\" yet — restart AgentMux to pick up the updated PATH.",
-                                    step.program, step.verify_bin
-                                ),
-                                InstallStream::Stdout,
-                            );
-                        }
-                        emit_done(&broker, true, None);
-                    }
-                    Ok(s) => emit_done(&broker, false, Some(format!("{} exited {:?}", step.program, s.code()))),
-                    Err(e) => emit_done(&broker, false, Some(format!("wait: {e}"))),
-                }
+                report_exit(&events, &step, wait).await;
             }
             // Reachable only if a session dies via connection drop before
             // the process starts producing output — the frontend never
@@ -740,7 +739,7 @@ fn spawn_system_install_task(
                 let _ = child.kill().await;
                 let _ = stdout_task.await;
                 let _ = stderr_task.await;
-                emit_done(&broker, false, Some("cancelled".into()));
+                events.done(false, Some("cancelled".into()));
             }
         }
 
@@ -903,5 +902,115 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// What `spawn_system_install_task` publishes for one run of `program`, in order, as `(data, scopes)` of every
+    /// event the broker saw, and whether the claim and the session were let go afterwards.
+    #[cfg(unix)]
+    struct Run {
+        events: Vec<serde_json::Value>,
+        scopes: Vec<Vec<String>>,
+        claim_released: bool,
+    }
+
+    #[cfg(unix)]
+    async fn run_install(program: &str, args: &[&str], verify_bin: &str, cancel_after_first_event: bool) -> Run {
+        use std::sync::Mutex;
+        let broker = Arc::new(Broker::new());
+        let seen: Arc<Mutex<Vec<(serde_json::Value, Vec<String>)>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        broker.add_observer(Arc::new(move |e: &crate::backend::mps::MuxEvent| {
+            sink.lock().unwrap().push((e.data.clone().unwrap_or_default(), e.scopes.clone()));
+        }));
+        let registry = crate::server::install_handlers::InstallSessionRegistry::new();
+        assert!(registry.try_claim_system_tool("git"));
+        let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+        registry.insert("sysinstall-test".to_string(), cancel_tx);
+        let mut step = step();
+        step.program = program.to_string();
+        step.args = args.iter().map(|a| a.to_string()).collect();
+        step.verify_bin = verify_bin.to_string();
+        spawn_system_install_task(broker, registry.clone(), "sysinstall-test".to_string(), "git".to_string(), step, cancel_rx);
+        if cancel_after_first_event {
+            while seen.lock().unwrap().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert!(registry.cancel("sysinstall-test"));
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let claim_released = loop {
+            let done = seen.lock().unwrap().iter().any(|(d, _)| d["op"] == "done");
+            if done && registry.try_claim_system_tool("git") {
+                break true;
+            }
+            if std::time::Instant::now() > deadline {
+                break false;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        };
+        let seen = seen.lock().unwrap();
+        Run { events: seen.iter().map(|(d, _)| d.clone()).collect(), scopes: seen.iter().map(|(_, s)| s.clone()).collect(), claim_released }
+    }
+
+    #[cfg(unix)]
+    fn lines(run: &Run, stream: &str) -> Vec<String> {
+        run.events.iter().filter(|d| d["stream"] == stream).map(|d| d["line"].as_str().unwrap().to_string()).collect()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_successful_install_echoes_the_command_streams_both_outputs_and_ends_ok() {
+        let run = run_install("sh", &["-c", "echo out; echo err 1>&2"], "sh", false).await;
+        assert_eq!(run.events[0]["line"], "$ sh -c echo out; echo err 1>&2");
+        assert_eq!(run.events[0]["stream"], "stdout");
+        assert_eq!(lines(&run, "stdout"), vec!["$ sh -c echo out; echo err 1>&2".to_string(), "out".to_string()]);
+        assert_eq!(lines(&run, "stderr"), vec!["err".to_string()]);
+        let done = run.events.last().unwrap();
+        assert_eq!((done["op"].as_str(), done["ok"].as_bool(), done["sessionId"].as_str()), (Some("done"), Some(true), Some("sysinstall-test")));
+        assert!(done["error"].is_null(), "{done}");
+        assert!(run.scopes.iter().all(|s| s == &vec!["install:sysinstall-test".to_string()]), "{:?}", run.scopes);
+        assert!(run.claim_released, "the tool's claim is let go once it is done");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failing_install_ends_not_ok_naming_the_exit_code() {
+        let run = run_install("sh", &["-c", "exit 3"], "sh", false).await;
+        let done = run.events.last().unwrap();
+        assert_eq!((done["ok"].as_bool(), done["error"].as_str()), (Some(false), Some("sh exited Some(3)")));
+        assert!(run.claim_released);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_program_that_cannot_start_ends_not_ok_naming_it() {
+        let run = run_install("/nonexistent/agentmux-install-test", &[], "sh", false).await;
+        let done = run.events.last().unwrap();
+        assert_eq!(done["ok"].as_bool(), Some(false));
+        assert!(done["error"].as_str().unwrap().starts_with("spawn /nonexistent/agentmux-install-test: "), "{done}");
+        assert_eq!(run.events.len(), 2, "the echoed command, then the end: {:?}", run.events);
+        assert!(run.claim_released);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_success_whose_binary_this_process_cannot_see_says_to_restart() {
+        let run = run_install("sh", &["-c", "true"], "agentmux-no-such-binary-xyz", false).await;
+        let note = lines(&run, "stdout").into_iter().find(|l| l.starts_with("Note: ")).expect("a note");
+        assert_eq!(
+            note,
+            "Note: sh finished successfully, but AgentMux's current session doesn't see \"agentmux-no-such-binary-xyz\" yet — restart AgentMux to pick up the updated PATH."
+        );
+        let done = run.events.last().unwrap();
+        assert_eq!(done["ok"].as_bool(), Some(true), "the install itself did succeed");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_cancelled_install_kills_the_program_and_ends_not_ok() {
+        let run = run_install("sleep", &["30"], "sh", true).await;
+        let done = run.events.last().unwrap();
+        assert_eq!((done["ok"].as_bool(), done["error"].as_str()), (Some(false), Some("cancelled")));
+        assert!(run.claim_released);
     }
 }
