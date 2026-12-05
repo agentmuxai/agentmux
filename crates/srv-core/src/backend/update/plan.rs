@@ -133,7 +133,7 @@ pub async fn plan(ask: bool) -> UpdatePlan {
         }
     }
     if let InstallKind::HeadlessUser { base, .. } = check::install_kind() {
-        plan.behind = super::behind::behind_now(&base, &plan.current);
+        plan.behind = super::behind::behind_now(&base);
     }
     plan.rollback = super::rollback::progress();
     plan.failure = super::handover::last_failure();

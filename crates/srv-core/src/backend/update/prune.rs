@@ -41,7 +41,7 @@ fn numbers(name: &str) -> Option<(u64, u64, u64)> {
 }
 
 /// The name of the folder the `current` link of `base` leads to.
-fn current_name(base: &Path) -> Option<String> {
+pub(super) fn current_name(base: &Path) -> Option<String> {
     std::fs::read_link(base.join("current")).ok()?.file_name()?.to_str().map(str::to_string)
 }
 

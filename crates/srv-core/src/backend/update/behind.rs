@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::prune::{in_use, resolved, running_programs};
+use super::prune::{current_name, in_use, resolved, running_programs};
 
 /// What one instance's `server.json` says that matters here.
 struct Record {
@@ -44,10 +44,19 @@ pub(crate) fn behind_in(base: &Path, own_dir: &Path, installed: &str, running: &
     behind.into_iter().map(|(channel, version)| format!("{channel} runs {version}")).collect()
 }
 
-/// [`behind_in`] for this server's own install and instance folder; empty when either is not known.
-pub fn behind_now(base: &Path, installed: &str) -> Vec<String> {
+/// [`behind_in`] against the version the install's `current` link leads to (what a restart would run), which is not always the version
+/// this server runs; empty when the link is not there.
+fn behind_current(base: &Path, own_dir: &Path, running: &[PathBuf]) -> Vec<String> {
+    match current_name(base) {
+        Some(installed) => behind_in(base, own_dir, &installed, running),
+        None => Vec::new(),
+    }
+}
+
+/// [`behind_current`] for this server's own instance folder; empty when it is not known.
+pub fn behind_now(base: &Path) -> Vec<String> {
     match std::env::var_os("AGENTMUX_INSTANCE_DIR").filter(|d| !d.is_empty()) {
-        Some(own) => behind_in(base, Path::new(&own), installed, &running_programs()),
+        Some(own) => behind_current(base, Path::new(&own), &running_programs()),
         None => Vec::new(),
     }
 }
@@ -81,6 +90,22 @@ mod tests {
         instance(&channels, "play", "0.60.54", &old);
         let running = [old.clone(), new];
         assert_eq!(behind_in(&base, &channels.join("headless"), "0.60.57", &running), ["play runs 0.60.54", "work runs 0.60.54"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn instances_are_compared_with_the_installed_version_not_the_one_this_server_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("headless");
+        let channels = dir.path().join("channels");
+        let (old, new) = (program(&base, "0.60.54"), program(&base, "0.60.57"));
+        std::os::unix::fs::symlink(base.join("0.60.57"), base.join("current")).unwrap();
+        // This server still runs 0.60.54; the others already run what `current` leads to.
+        instance(&channels, "headless", "0.60.54", &old);
+        instance(&channels, "work", "0.60.57", &new);
+        let running = [old, new];
+        assert!(behind_current(&base, &channels.join("headless"), &running).is_empty());
+        assert!(behind_current(&dir.path().join("no-install"), &channels.join("headless"), &running).is_empty());
     }
 
     #[test]
