@@ -1568,6 +1568,14 @@
           "description": "A task is closed when its pull request merges.",
           "x-section": "Kanban"
         },
+        "kanban:headingsize": {
+          "type": "integer",
+          "default": 18,
+          "description": "The size, in pixels, of a section's heading when the Kanban pane shows one list of sections (a narrow pane).",
+          "x-section": "Kanban",
+          "minimum": 12,
+          "maximum": 32
+        },
         "kanban:reviewlimit": {
           "type": "integer",
           "default": 0,

@@ -924,6 +924,10 @@
     // A task is closed when its pull request merges.
     // "kanban:closeonmerge": true,
 
+    // The size, in pixels, of a section's heading when the Kanban pane shows one list of
+    // sections (a narrow pane).
+    // "kanban:headingsize": 18,
+
     // How many tasks the board may hold in Review before its header says so. 0 means no limit.
     // "kanban:reviewlimit": 0,
 

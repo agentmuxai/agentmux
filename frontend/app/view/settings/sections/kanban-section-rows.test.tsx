@@ -37,7 +37,10 @@ afterEach(() => {
 });
 
 const toggle = () => document.querySelector<HTMLElement>('[data-stand="toggle"]')!;
-const number = () => document.querySelector<HTMLElement>('[data-stand="number"]')!;
+const numbers = () => [...document.querySelectorAll<HTMLElement>('[data-stand="number"]')];
+// The rows in order: the section heading size, then Review's limit.
+const headingNumber = () => numbers()[0]!;
+const number = () => numbers()[1]!;
 
 describe("Kanban behaviour rows", () => {
     it("says what each does, under a Behaviour heading", () => {
@@ -68,6 +71,25 @@ describe("Kanban behaviour rows", () => {
         h.arg = -3;
         fireEvent.click(number());
         expect(h.writes).toEqual(["kanban:reviewlimit 6", "kanban:reviewlimit 0"]);
+    });
+
+    it("shows the heading size as the board reads it (kept between 12 and 32, else 18) and writes a whole number in range", () => {
+        h.settings = { "kanban:headingsize": 22 };
+        render(() => <KanbanBehaviourRows />);
+        expect(headingNumber().dataset.value).toBe("22");
+        h.arg = 20.4;
+        fireEvent.click(headingNumber());
+        h.arg = 99;
+        fireEvent.click(headingNumber());
+        h.arg = 3;
+        fireEvent.click(headingNumber());
+        expect(h.writes).toEqual(["kanban:headingsize 20", "kanban:headingsize 32", "kanban:headingsize 12"]);
+    });
+
+    it("shows 18 when no heading size is set", () => {
+        h.settings = undefined;
+        render(() => <KanbanBehaviourRows />);
+        expect(headingNumber().dataset.value).toBe("18");
     });
 
     it("shows no limit (0) when the setting is unset or not a number", () => {

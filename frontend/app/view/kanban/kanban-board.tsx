@@ -14,11 +14,12 @@ import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX, type
 
 import { kanbanCardItemType } from "@/app/drag/drag-types";
 import { Button, IconButton } from "@/app/element/ui";
+import { settingsAtom } from "@/app/store/global";
 import { formatAge } from "@/app/view/warden-shared/warden-shared";
 
 import { tip } from "@/app/element/tip";
 import { AgentChip, agentStateWords, KanbanCard, UntrackedCard } from "./kanban-card";
-import { backlogGroups, columnStats, rankBetween, rankOf, reviewLoad, type BacklogGroup, type ColumnStats } from "./kanban-columns";
+import { backlogGroups, columnStats, headingSizeOf, rankBetween, rankOf, reviewLoad, type BacklogGroup, type ColumnStats } from "./kanban-columns";
 import type { KanbanModel } from "./kanban-model";
 import { KanbanSectionBar, sectionOrder, useSectionBar, type SectionBarEntry } from "./kanban-section-bar";
 import {
@@ -290,7 +291,11 @@ export function KanbanBoard(props: BoardProps): JSX.Element {
         });
     };
     return (
-        <div ref={board} class="kanban-board" style={{ "grid-template-columns": s.gridColumns() }}>
+        <div ref={board} class="kanban-board" style={{
+                "grid-template-columns": s.gridColumns(),
+                "--kanban-heading-size": `${headingSizeOf((settingsAtom() ?? {}) as Record<string, unknown>)}px`,
+            }}
+        >
             <Show when={props.narrow && props.sectionBar}>
                 <KanbanSectionBar
                     entries={entries()}

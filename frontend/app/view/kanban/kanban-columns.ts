@@ -315,6 +315,18 @@ export function reviewLimitOf(settings: Record<string, unknown> | undefined): nu
     return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
 }
 
+/** The default size, in px, of a section's heading in the list view (the narrow pane): large so the sections read at a glance, not overwhelming. */
+export const KANBAN_HEADING_SIZE_DEFAULT = 18;
+export const KANBAN_HEADING_SIZE_MIN = 12;
+export const KANBAN_HEADING_SIZE_MAX = 32;
+
+/** The size of a section's heading in the list view from the settings (`kanban:headingsize`), in px: a whole number from 12 to 32, else the default. */
+export function headingSizeOf(settings: Record<string, unknown> | undefined): number {
+    const v = settings?.["kanban:headingsize"];
+    if (typeof v !== "number" || !Number.isFinite(v)) return KANBAN_HEADING_SIZE_DEFAULT;
+    return Math.min(KANBAN_HEADING_SIZE_MAX, Math.max(KANBAN_HEADING_SIZE_MIN, Math.round(v)));
+}
+
 /** The tasks this one starts after that aren't finished yet: while any is, nobody takes it. */
 export function waitingOn(t: KanbanTask): KanbanAfter[] {
     return (t.card.after ?? []).filter((a) => a.state !== "done" && a.state !== "cancelled");
