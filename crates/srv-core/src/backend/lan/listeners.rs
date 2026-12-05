@@ -583,8 +583,10 @@ impl LanListenerSupervisor {
                 tracing::warn!("could not adopt LAN listener into the tokio runtime");
                 return;
             };
-            // With the peer's address as `ConnectInfo`: a remote operation names the machine it came from.
-            let served = axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>())
+            // The same connection info the loopback listeners give (`conn_info::Conn`, with the plain peer address beside it),
+            // so what is decided from the other end of a connection sees the same thing on every listener.
+            let router = crate::backend::conn_info::with_plain_peer(router);
+            let served = axum::serve(listener, router.into_make_service_with_connect_info::<crate::backend::conn_info::Conn>())
                 .with_graceful_shutdown(async move { token.cancelled().await })
                 .await;
             if let Err(e) = served {

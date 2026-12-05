@@ -7,43 +7,10 @@
 //! tunnel (it carries forwarding headers) are refused, and the refusal says what works. Every confirm is recorded by
 //! [`super::local_session`].
 
-use std::net::SocketAddr;
-
-use axum::extract::connect_info::{ConnectInfo, Connected};
-use axum::serve::IncomingStream;
-
 use super::local_session::ConfirmHow;
 use super::AppState;
 
-/// Both ends of a connection as the listener accepted it. The peer alone is not enough to find who holds the other end: the
-/// server's own end is whichever listener took the connection, not always the web port.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Conn {
-    /// Told apart from every other connection this srv accepted: what a per-connection answer is kept under.
-    pub id: u64,
-    pub peer: SocketAddr,
-    /// The listener's address for this connection; `None` when the system did not say.
-    pub local: Option<SocketAddr>,
-}
-
-impl Connected<IncomingStream<'_>> for Conn {
-    fn connect_info(stream: IncomingStream<'_>) -> Self {
-        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        Conn { id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed), peer: stream.remote_addr(), local: stream.local_addr().ok() }
-    }
-}
-
-/// Make the plain peer address (`ConnectInfo<SocketAddr>`, which the other routes read) available beside [`Conn`].
-pub(crate) fn with_plain_peer(router: axum::Router) -> axum::Router {
-    router.layer(axum::middleware::from_fn(plain_peer))
-}
-
-async fn plain_peer(mut req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
-    if let Some(ConnectInfo(conn)) = req.extensions().get::<ConnectInfo<Conn>>().copied() {
-        req.extensions_mut().insert(ConnectInfo(conn.peer));
-    }
-    next.run(req).await
-}
+pub(crate) use agentmux_srv_core::backend::conn_info::{with_plain_peer, Conn};
 
 /// What an agent that sent a confirm is told.
 pub(crate) const REFUSED_TEXT: &str = "this confirm is the person's own answer to their sign-in: ask the person to answer it in their terminal";
