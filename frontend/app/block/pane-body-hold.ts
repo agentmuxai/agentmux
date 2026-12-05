@@ -265,10 +265,14 @@ function clockStep(t: number): void {
             const share = fastRound ? quickBudget : 1;
             const ran: CatchUp[] = [];
             while (round.length > 0 && ran.length < share) {
+                // A body whose cost is not known is laid out alone in its frame, so that the cost is its own.
+                if (ran.length > 0 && !tried.has(round[0])) break;
                 const next = round.shift()!;
+                const known = tried.has(next);
                 if (catchUps.has(next) && next()) {
                     ran.push(next);
                     tried.add(next);
+                    if (!known) break;
                 }
             }
             if (ran.length > 0) lastRan = { runs: ran, at: t };

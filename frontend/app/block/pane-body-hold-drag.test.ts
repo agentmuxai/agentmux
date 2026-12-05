@@ -211,6 +211,35 @@ describe("usePaneBodyHold during a drag", () => {
                 ms.forEach((m) => m.dispose());
             });
 
+            it("lays a body of unknown cost out alone, even when the budget is up from the bodies before it", () => {
+                const a = frame({ w: 400, h: 300 });
+                const [dragging, setDragging] = createSignal(true);
+                const ma = mount(dragging, a.el);
+                for (let i = 1; i <= 12; i++) {
+                    a.size.w = 400 + i * 10;
+                    move();
+                    frames(1); // A is tried, found cheap, and the shared frame is up to several
+                }
+                const b = frame({ w: 200, h: 300 });
+                const c = frame({ w: 300, h: 300 });
+                const mb = mount(dragging, b.el);
+                const mc = mount(dragging, c.el);
+                b.size.w = 250;
+                c.size.w = 350;
+                const moved = () => [mb, mc].filter((m, i) => m.hold()!.width !== [200, 300][i]).length;
+                let most = 0;
+                for (let i = 0; i < 6; i++) {
+                    const before = moved();
+                    frames(1);
+                    most = Math.max(most, moved() - before);
+                }
+                // B and C have no known cost: each is laid out in a frame of its own, not the two in one.
+                expect(most).toBe(1);
+                expect(moved()).toBe(2);
+                setDragging(false);
+                [ma, mb, mc].forEach((m) => m.dispose());
+            });
+
             it("share fewer when the shared frame is late, down to one, and none is called heavy for it", () => {
                 const restore = slowFrames();
                 const frs = [0, 1, 2, 3].map((i) => frame({ w: 200 + i * 10, h: 300 }));
@@ -279,7 +308,7 @@ describe("usePaneBodyHold during a drag", () => {
             });
         });
 
-        it("lays out a body in the first frame alone, then a few at a time, not all of them in one", () => {
+        it("lays out one body in a frame, not all of them in one, while their costs are not known", () => {
             const a = frame({ w: 400, h: 300 });
             const b = frame({ w: 200, h: 300 });
             const c = frame({ w: 300, h: 300 });
@@ -293,8 +322,8 @@ describe("usePaneBodyHold during a drag", () => {
                 frames(1);
                 most = Math.max(most, changed() - before);
             }
-            // The first catch-up is alone in its frame (its cost is not known); sharing starts once it cost nothing.
-            expect(most).toBeLessThan(3);
+            // A body whose cost is not known is laid out alone in its frame.
+            expect(most).toBe(1);
             expect(changed()).toBe(3);
             setDragging(false);
             holds.forEach((m) => m.dispose());
