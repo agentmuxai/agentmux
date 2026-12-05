@@ -38,10 +38,9 @@ describe("release-core.yml: the channels job", () => {
         expect(watch).toContain("--off linux-repositories=LINUX_REPO_ROLE");
     });
 
-    it("waits up to 30 minutes inside a job limit that is longer, and names Homebrew as the one advisory channel", () => {
+    it("waits up to 30 minutes inside a job limit that is longer, and makes every channel required (none is advisory)", () => {
         expect(job).toMatch(/--wait-minutes 30\b/);
-        expect(job).toMatch(/--advisory homebrew\b/);
-        expect(job.match(/--advisory /g)).toHaveLength(1);
+        expect(job).not.toMatch(/--advisory\b/);
         const limit = Number(/timeout-minutes: (\d+)/.exec(job)?.[1]);
         expect(limit).toBeGreaterThan(30);
     });
