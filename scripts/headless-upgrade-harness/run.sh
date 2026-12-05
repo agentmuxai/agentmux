@@ -143,7 +143,9 @@ built() {
     cat "$T/hang.log"
     wait_version "$v" 900 && current_is "$v" && result_is rolled_back && pass "a new version that never answers is rolled back to $v" || { fail "no rollback to $v"; cat "$B/upgrade/helper.log" 2>/dev/null; }
 
-    # 5. The upgrade itself passes.
+    # 5. The upgrade itself passes. The rolled-back folder stays on disk and a staged folder is used as it is, so clear the one case 4
+    #    staged with its stand-in server: the good package has to be downloaded and unpacked.
+    rm -rf "$B/$w" "$B/$w.new"
     rm -rf "$rel" && mkdir -p "$rel"
     publish "$rel" "$dir/agentmux-headless-$w-linux-x64.tar.gz" "$dir/key" || { fail "make the $w release"; return; }
     ag update --yes --now >"$T/pass.log" 2>&1; code=$?
