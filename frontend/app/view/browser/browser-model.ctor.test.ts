@@ -196,6 +196,37 @@ describe("construction", () => {
     });
 });
 
+describe("two models for one block", () => {
+    it("a model disposed after a newer one registered leaves the newer one's pane alone, so its page's load events still land", async () => {
+        const stale = build();
+        await settle();
+        // The tab's view is rebuilt: a new model for the same block registers while the earlier one is still alive.
+        const fresh = build({ url: "https://example.org/" });
+        await settle();
+        stale.vm.dispose();
+        expect(stale.vm.closed).toBe(true);
+        expect(fresh.vm.closed).toBe(false);
+        expect(bpSnapshot(BLOCK)?.closed).toBe(false);
+        // Its constructor started a load; the page was already there, and the host answers with where it is.
+        expect(fresh.vm.loadingAtom()).toBe(true);
+        fire("browser-pane-nav-state", { block_id: BLOCK, url: "https://example.org/", is_loading: false, can_go_back: false, can_go_forward: false });
+        await settle(300);
+        expect(fresh.vm.loadingAtom()).toBe(false);
+    });
+
+    it("a model that lost its pane to a newer one is closed, and drops the page's events", async () => {
+        const stale = build();
+        await settle();
+        build({ url: "https://example.org/" });
+        await settle();
+        expect(stale.vm.closed).toBe(true);
+        const before = stale.vm.urlAtom();
+        fire("browser-pane-nav-state", { block_id: BLOCK, url: "https://elsewhere.example/", is_loading: true });
+        await settle(300);
+        expect(stale.vm.urlAtom()).toBe(before);
+    });
+});
+
 describe("the atoms the pane's meta feeds", () => {
     const full = {
         url: "https://a.example/",

@@ -103,7 +103,22 @@ export function registerPane(
     slots.set(blockId, { state: initialState(), proj });
 }
 
-export function unregisterPane(blockId: string): void {
+/**
+ * Whether `proj` is the projection set of the pane now registered under `blockId`: the model that registered it still owns
+ * the slot. A block can have two models for a moment (a tab's view is rebuilt, and the earlier model is disposed after the
+ * new one has registered); only the owner may write the slot, and only the owner's dispose may drop it.
+ */
+export function ownsPane(blockId: string, proj: BrowserPaneProjections): boolean {
+    return slots.get(blockId)?.proj === proj;
+}
+
+/**
+ * Drop a pane's slot. With `proj`, only if that model still owns it: a model disposed after a newer one registered for the
+ * same block must leave the newer one's slot alone (it would otherwise delete it, and every later load event of the page
+ * would be dropped, leaving the loading mark drawn for good).
+ */
+export function unregisterPane(blockId: string, proj?: BrowserPaneProjections): void {
+    if (proj !== undefined && !ownsPane(blockId, proj)) return;
     slots.delete(blockId);
 }
 
