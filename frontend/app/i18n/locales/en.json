@@ -1462,6 +1462,7 @@
     "vault.machineCopy.label": "Machine copy",
     "vault.machineCopy.description": "Where a copy of this value lives for a service or a build to read. Only the place is kept here, never the value.",
     "vault.machineCopy.region": "Region",
+    "vault.machineCopy.regionExample": "e.g. us-east-1; empty for this computer's default",
     "vault.machineCopy.profile": "AWS profile",
     "vault.machineCopy.profileDescription": "The login a check reads it with; empty for this computer's default.",
     "vault.export.linksName": "Linked entries only",
