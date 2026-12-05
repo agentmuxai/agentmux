@@ -181,20 +181,21 @@ struct Inner {
 
 impl Inner {
     fn members(&self, fresh: bool) -> Vec<TrackedProcess> {
-        self.members_by(fresh, Some(&self.tag))
-    }
-
-    /// The tree by its roots and their descendants alone: a process that only carries the block's environment tag is not in it.
-    fn descended(&self) -> Vec<TrackedProcess> {
-        self.members_by(true, None)
-    }
-
-    fn members_by(&self, fresh: bool, tag: Option<&OsString>) -> Vec<TrackedProcess> {
         let after = fresh.then(std::time::Instant::now);
         with_snapshot(after, |sys| {
             let mut roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
             roots.retain(|pid, started| sys.process(sysinfo::Pid::from_u32(*pid)).is_some_and(|p| same_process(*started, p)));
-            members_in(sys, &roots, tag)
+            members_in(sys, &roots, Some(&self.tag))
+        })
+    }
+
+    /// Whether one of this agent's roots is in `chain`, a process and its ancestors: the peer descends from the agent's CLI.
+    /// Reads the snapshot the other readers share, never a scan of its own: the chain is already a fresh read of the process
+    /// table, and a root has been in the table since it was assigned.
+    fn rooted_in(&self, chain: &[u32]) -> bool {
+        let roots = self.roots.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        with_snapshot(None, |sys| {
+            roots.iter().any(|(pid, started)| chain.contains(pid) && sys.process(sysinfo::Pid::from_u32(*pid)).is_some_and(|p| same_process(*started, p)))
         })
     }
 
@@ -271,8 +272,8 @@ impl TrackerHandle for ScanTracker {
         self.inner.members(true).len()
     }
 
-    fn origin_pids(&self) -> Vec<u32> {
-        self.inner.descended().into_iter().map(|p| p.pid).collect()
+    fn holds_by_origin(&self, chain: &[u32]) -> bool {
+        self.inner.rooted_in(chain)
     }
 }
 
@@ -394,10 +395,10 @@ mod tests {
         let _ = other.wait();
     }
 
-    /// `origin_pids` is the roots and their descendants alone: a process that only carries the block's environment tag is a
-    /// member of the tree for teardown, and is not one for deciding where a sender came from.
+    /// A peer is in the tree by its ancestors: a descendant of an assigned root is, and a process that only carries the block's
+    /// environment tag is a member of the tree for teardown and is not one for deciding where a sender came from.
     #[test]
-    fn origin_pids_leave_out_a_process_that_only_carries_the_tag() {
+    fn a_peer_is_in_the_tree_by_its_ancestors_and_not_by_the_environment_tag() {
         let block = format!("scan-test-origin-{}", std::process::id());
         let tracker = ScanTracker::new(&block);
         let mut root = spawn("exec sleep 4051", None);
@@ -405,9 +406,9 @@ mod tests {
         let mut copied = spawn("exec sleep 4052", Some(&block));
         assert!(wait_for(|| commands(&tracker).iter().any(|c| c == "sleep 4052")), "{:?}", commands(&tracker));
         assert!(tracker.member_pids().contains(&copied.id()), "the tagged process is a member");
-        let origin = tracker.origin_pids();
-        assert!(origin.contains(&root.id()), "the root is in its own tree");
-        assert!(!origin.contains(&copied.id()), "a process that only copied the environment is not");
+        assert!(tracker.holds_by_origin(&[root.id()]), "the root is in its own tree");
+        assert!(tracker.holds_by_origin(&[u32::MAX - 1, root.id()]), "a descendant has the root in its chain");
+        assert!(!tracker.holds_by_origin(&[copied.id()]), "a process that only copied the environment is not");
         let _ = (root.kill(), copied.kill());
         let _ = (root.wait(), copied.wait());
     }

@@ -2,14 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! An agent's token is honoured only from the process tree of the agent it was issued to. A request that carries a token is
-//! tied to the process that holds the other end of its connection; the token is taken only when that process is inside the
+//! tied to the process that holds the other end of its connection; the token is honoured only when that process is inside the
 //! tree of the agent the token names. A process outside every agent's tree, or inside another agent's, is refused.
 //!
 //! A sender on this host that reached srv by an address other than IPv4 loopback (the host's own LAN address, `::1`) cannot be
 //! placed in a tree, and is refused: the agent's own tools connect over IPv4 loopback.
 //!
-//! Where the process cannot be determined (the peer is a host other than this one, the system's tables could not be read, no
-//! process was found) the token is taken and the case is counted (`m4.token_origin_undetermined`), once per connection.
+//! A sender whose process cannot be determined is counted (`m4.token_origin_undetermined`), once per connection.
 //!
 //! The answer is kept per connection for [`TTL`], so a connection that keeps its socket open is looked up once.
 
@@ -44,7 +43,7 @@ pub(crate) enum Located {
 pub(crate) enum Verdict {
     Honour,
     Refuse,
-    /// The process could not be determined: taken, and counted.
+    /// The process could not be determined: counted.
     AdmitUndetermined,
 }
 
@@ -177,7 +176,7 @@ pub(crate) async fn check(state: &AppState, conn: Option<Conn>, uid: &str) -> Ve
             keep(conn.id, found, now);
             if located == Located::Undetermined {
                 crate::backend::agent_resolve::record_uid_fallback("m4.token_origin_undetermined");
-                tracing::warn!(peer = %conn.peer, "an agent's token came from a process that could not be determined; it was taken");
+                tracing::warn!(peer = %conn.peer, "the process that sent an agent's token could not be determined");
             }
             located
         }
@@ -270,7 +269,7 @@ mod tests {
     }
 
     #[test]
-    fn a_process_that_could_not_be_determined_is_taken_and_counted_not_refused() {
+    fn a_process_that_could_not_be_determined_is_counted() {
         assert_eq!(decide("uid-a", &Located::Undetermined), Verdict::AdmitUndetermined);
     }
 

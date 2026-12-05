@@ -1,8 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! A token through the router: honoured from inside its own agent's tree, refused from anywhere else that was found, taken and
-//! counted where the sender could not be determined. What the process lookup finds is set by the test (`hook`), so the cases do
+//! A token through the router: honoured from inside its own agent's tree, refused from anywhere else that was found, and counted
+//! where the sender could not be determined. What the process lookup finds is set by the test (`hook`), so the cases do
 //! not depend on the machine's process table.
 
 use axum::body::Body;
@@ -60,7 +60,7 @@ async fn a_token_is_served_from_its_own_agents_tree_and_refused_from_anywhere_el
     assert_eq!(ask(&state, &aria, 7_100_003).await.0, StatusCode::FORBIDDEN);
     assert!(counted("m4.token_origin_refused") > before, "a refusal is counted");
 
-    // The sender could not be determined: taken, and counted.
+    // The sender could not be determined: counted.
     let before = counted("m4.token_origin_undetermined");
     hook::set(Located::Undetermined);
     assert_eq!(ask(&state, &aria, 7_100_004).await, (StatusCode::OK, Some("uid-aria".into())));

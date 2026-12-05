@@ -206,12 +206,12 @@ pub trait TrackerHandle: Send + Sync {
         self.list_members().into_iter().map(|p| p.pid).collect()
     }
 
-    /// The PIDs that are in this tree because of how they were started (the roots and what descends from them, or the
-    /// kernel's own grouping), never because of what their environment says. [`member_pids`](Self::member_pids) on a tracker
-    /// that also counts processes carrying the block's environment tag includes a process that merely inherited that
-    /// environment; a decision that must not admit one reads this.
-    fn origin_pids(&self) -> Vec<u32> {
-        self.member_pids()
+    /// Whether this tree holds any process of `chain` (a process and its ancestors) because of how it was started: the tree's
+    /// roots and what descends from them, or the kernel's own grouping, never what a process's environment says. A tracker
+    /// that also counts processes carrying the block's environment tag answers differently from
+    /// [`member_pids`](Self::member_pids): a process that merely inherited that environment is not in the tree.
+    fn holds_by_origin(&self, chain: &[u32]) -> bool {
+        self.member_pids().iter().any(|m| chain.contains(m))
     }
 
     /// CPU time the whole tree has used, in nanoseconds, **including members
