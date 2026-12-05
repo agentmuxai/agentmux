@@ -12,7 +12,7 @@ vi.mock("@/util/app-api", () => ({
     getApi: () => ({ getAboutModalDetails: () => ({ paneBackend: env.backend, paneClip: env.clip }), listen: env.listen }),
 }));
 
-import { hidesPaneUnderOverlay, isViewsPanesOnWindows } from "./pane-backend";
+import { hidesPaneUnderOverlay, isViewsPanesOnWindows, panePanelMode } from "./pane-backend";
 
 const WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
 const LINUX = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36";
@@ -105,5 +105,27 @@ describe("a host whose runtime turns out to have no clip", () => {
         // A pane that gets a hole by other means is not affected.
         at(MAC, "");
         expect(fresh.hidesPaneUnderOverlay()).toBe(false);
+    });
+});
+
+// The one place that says how a panel attached to a pane is shown over its native page. Until the host applies a
+// pane's holes with its move (phase 2 of the spec) no backend uses `hole`.
+describe("panePanelMode", () => {
+    it("is in-page for a Views pane on Windows", () => {
+        at(WINDOWS, "");
+        expect(panePanelMode()).toBe("in-page");
+    });
+
+    it("is strip for a Windows child window, in a floating window, on Linux and on macOS", () => {
+        at(WINDOWS, "");
+        env.backend = "hwnd";
+        expect(panePanelMode()).toBe("strip");
+        env.backend = "views";
+        at(WINDOWS, "?windowLabel=floating-1f0c");
+        expect(panePanelMode()).toBe("strip");
+        at(LINUX, "");
+        expect(panePanelMode()).toBe("strip");
+        at(MAC, "");
+        expect(panePanelMode()).toBe("strip");
     });
 });

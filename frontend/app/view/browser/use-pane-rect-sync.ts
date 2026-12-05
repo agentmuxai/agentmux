@@ -1,7 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { isViewsPanesOnWindows } from "@/app/platform/pane-backend";
+import { panePanelMode } from "@/app/platform/pane-backend";
+import { DEFAULT_STRIP_CSS, stripCssFor } from "@/app/platform/pane-panel-registry";
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, type Accessor } from "solid-js";
 import { getApi } from "@/util/app-api";
 import { FLOATER_BROWSER_EDGE_INSET } from "@/app/workspace/floater-resize";
@@ -21,18 +22,19 @@ import { observePaneElement } from "./pane-resize-observer";
  *  after it changes. */
 const DISCARD_SETTLE_MS = 1500;
 
-/** CSS px the native page stops short of the pane's bottom while a splitter is
- *  dragged, so the pane size badge (bottom-left, `pane-size-badge.scss`: 8px
- *  inset, about 21px tall) shows in the same place as on every other pane.
- *  The page is a native window above the DOM and would cover it otherwise
- *  (docs/reports/REPORT_PANE_SIZE_BADGE_HIDDEN_ON_BROWSER_PANES_RCA_2026_10_12.md).
- *  A rect inset, not an overlay clip: the rect is already sent every frame of a
- *  drag, while a clip would re-clip every pane on every frame. */
-export const SIZE_BADGE_STRIP_CSS = 32;
+/** CSS px the native page stops short of the pane's bottom while a splitter is dragged, until the size tag has
+ *  registered its own size (`stripCssFor`; the tag mounts a moment after the drag begins). The page is a native
+ *  window above the DOM and would cover the tag otherwise
+ *  (docs/reports/REPORT_PANE_SIZE_BADGE_HIDDEN_ON_BROWSER_PANES_RCA_2026_10_12.md). A rect inset, not an overlay
+ *  clip: the rect is already sent every frame of a drag. */
+export const SIZE_BADGE_STRIP_CSS = DEFAULT_STRIP_CSS;
 
-/** `rect` (device px) without the bottom strip the size badge needs. */
-export function insetForSizeBadge(rect: PaneRect, dpr: number): PaneRect {
-    return { ...rect, height: Math.max(1, rect.height - Math.round(SIZE_BADGE_STRIP_CSS * dpr)) };
+/** The strip (CSS px) a pane's page leaves at its bottom during a drag: what its panels need, else the default. */
+const stripFor = (blockId: string): number => stripCssFor(blockId) || SIZE_BADGE_STRIP_CSS;
+
+/** `rect` (device px) without the bottom strip the size badge needs (`stripCss` CSS px). */
+export function insetForSizeBadge(rect: PaneRect, dpr: number, stripCss: number = SIZE_BADGE_STRIP_CSS): PaneRect {
+    return { ...rect, height: Math.max(1, rect.height - Math.round(stripCss * dpr)) };
 }
 
 /** The rect the native page takes while a splitter is dragged: where its pane is, but never larger than the
@@ -279,7 +281,7 @@ export function usePaneRectSync(params: PaneRectSyncParams): PaneRectSync {
         }
         const rect = { x, y, width, height };
         const held = dragHold.apply(rect);
-        return model.splitterDragging?.() && !isViewsPanesOnWindows() ? insetForSizeBadge(held, dpr) : held;
+        return model.splitterDragging?.() && panePanelMode() === "strip" ? insetForSizeBadge(held, dpr, stripFor(model.blockId)) : held;
     };
 
     /** CSS-pixel rect (same coordinate space as `getBoundingClientRect`
@@ -292,7 +294,7 @@ export function usePaneRectSync(params: PaneRectSyncParams): PaneRectSync {
             x: Math.round(r.x),
             y: Math.round(r.y),
             w,
-            h: model.splitterDragging?.() && !isViewsPanesOnWindows() ? Math.max(1, h - SIZE_BADGE_STRIP_CSS) : h,
+            h: model.splitterDragging?.() && panePanelMode() === "strip" ? Math.max(1, h - stripFor(model.blockId)) : h,
         };
     };
 

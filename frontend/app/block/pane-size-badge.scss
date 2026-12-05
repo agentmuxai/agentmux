@@ -8,9 +8,6 @@
 
 // tag: fixed - a hard-cornered mono readout over the pane while it is dragged, not a label on a card
 .pane-size-badge {
-    position: absolute;
-    left: var(--space-2);
-    bottom: var(--space-2);
     // Above pane content (the block mask, the terminal's stickers) but
     // below the focused ring.
     z-index: var(--z-pane-badge);
