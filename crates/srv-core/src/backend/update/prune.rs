@@ -7,15 +7,16 @@
 //! for a day.
 //!
 //! Nothing here removes a folder that may be needed: no upgrade report, one that did not finish ok, or one younger than a day
-//! removes nothing; the folder `current` leads to, the one the last upgrade came from and came to, the recorded previous one and any
-//! folder a program is running from (another instance on the same install, an agent's tool) stay; only a real folder named like a
-//! version is ever a candidate (never a link, never `upgrade`, never a half-unpacked `.new`). Each removal is logged.
+//! removes nothing, and neither does an upgrade under way (a plan that is pending); the folder `current` leads to, the one the last
+//! upgrade came from and came to, the recorded previous one, any folder newer than `current` (a release staged and not applied yet)
+//! and any folder a program is running from (another instance on the same install, an agent's tool) stay; only a real folder named
+//! like a version is ever a candidate (never a link, never `upgrade`, never a half-unpacked `.new`). Each removal is logged.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use agentmux_common::headless_upgrade::{read_report, Outcome, PREVIOUS_FILE, UPGRADE_DIR};
+use agentmux_common::headless_upgrade::{read_pending_plan, read_report, Outcome, PREVIOUS_FILE, UPGRADE_DIR};
 
 use crate::backend::update::install::InstallKind;
 
@@ -31,6 +32,12 @@ fn is_version_folder(name: &str) -> bool {
     let core = name.split(['-', '+']).next().unwrap_or("");
     let numbers: Vec<&str> = core.split('.').collect();
     numbers.len() == 3 && numbers.iter().all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
+}
+
+/// The three numbers of a version folder's name, for comparing.
+fn numbers(name: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = name.split(['-', '+']).next()?.split('.').map(|n| n.parse::<u64>().ok());
+    Some((parts.next()??, parts.next()??, parts.next()??))
 }
 
 /// The name of the folder the `current` link of `base` leads to.
@@ -70,7 +77,7 @@ fn in_use(folder: &Path, running: &[PathBuf]) -> bool {
 /// The folders of `base` that may be removed at `now`: see the module's rules. `current` is the folder name the link leads to.
 pub(crate) fn removable(base: &Path, current: &str, now: u64, running: &[PathBuf]) -> Vec<String> {
     let Some(report) = read_report(base) else { return Vec::new() };
-    if report.outcome != Outcome::Ok || report.finished_unix.saturating_add(HELD_FOR_SECS) > now {
+    if report.outcome != Outcome::Ok || report.finished_unix.saturating_add(HELD_FOR_SECS) > now || read_pending_plan(base).is_some() {
         return Vec::new();
     }
     let mut keep: HashSet<String> = [report.from.clone(), report.to.clone(), current.to_string()].into_iter().collect();
@@ -82,6 +89,10 @@ pub(crate) fn removable(base: &Path, current: &str, now: u64, running: &[PathBuf
     for entry in entries.flatten() {
         let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
         if !is_version_folder(&name) || keep.contains(&name) {
+            continue;
+        }
+        // A folder newer than `current` is a release staged and not applied yet, whatever the old report says.
+        if numbers(&name).zip(numbers(current)).is_some_and(|(folder, current)| folder > current) {
             continue;
         }
         let real_folder = std::fs::symlink_metadata(entry.path()).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink());
@@ -191,6 +202,27 @@ mod tests {
         // A folder whose name only starts the same is not the same folder.
         let near = [dir.path().join("0.60.480").join("bin").join("agentmux-srv")];
         assert_eq!(removable(dir.path(), "0.60.57", NOW, &near), ["0.60.48", "0.60.54"]);
+    }
+
+    #[test]
+    fn a_release_staged_and_not_applied_yet_and_an_upgrade_under_way_are_left_alone() {
+        let dir = install(&["0.60.48", "0.60.56", "0.60.57", "0.60.58"]);
+        upgraded(dir.path(), "0.60.56", "0.60.57", Outcome::Ok, NOW - HELD_FOR_SECS);
+        assert_eq!(removable(dir.path(), "0.60.57", NOW, &[]), ["0.60.48"], "0.60.58 is newer than current: staged, not applied");
+        let plan = agentmux_common::headless_upgrade::Plan {
+            from: "0.60.57".into(),
+            to: "0.60.58".into(),
+            base: dir.path().to_path_buf(),
+            starter: agentmux_common::headless_upgrade::Starter::Direct,
+            channel: "headless".into(),
+            home: None,
+            web_port: 7380,
+            server_pid: 1,
+            at_unix: NOW,
+            rollback: false,
+        };
+        agentmux_common::headless_upgrade::write_plan(&plan).unwrap();
+        assert!(removable(dir.path(), "0.60.57", NOW, &[]).is_empty(), "a plan is pending: the helper may be switching");
     }
 
     #[test]

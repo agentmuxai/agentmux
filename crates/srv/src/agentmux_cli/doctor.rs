@@ -114,7 +114,12 @@ pub fn install_folders(exe: Option<&Path>, instance_dir: &Path, installed_versio
         .flatten()
         .flatten()
         .filter(|e| Some(e.file_name()) != own)
-        .filter_map(|e| crate::state::read(&e.path()).filter(|s| crate::process::is_server(s.pid)).map(|s| (e.file_name().to_string_lossy().into_owned(), s.version)))
+        .filter_map(|e| {
+            let record = crate::state::read(&e.path()).filter(|s| crate::process::is_server(s.pid))?;
+            // Only an instance that runs from this install (another install's channel is not moved by restarting it here).
+            let from_here = crate::uninstall::is_under(&crate::service::plain_path(&record.srv), &crate::service::plain_path(&base));
+            from_here.then(|| (e.file_name().to_string_lossy().into_owned(), record.version))
+        })
         .filter(|(_, version)| version != installed_version)
         .collect();
     behind.sort();
