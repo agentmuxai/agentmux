@@ -83,6 +83,26 @@ describe("a compact Field with a text control", () => {
         expect(screen.queryByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeNull();
     });
 
+    it("closes a pinned explanation on a press outside the row and on Escape, but not on a press inside it", async () => {
+        render(() => (
+            <Field label="Scrollback" description="Lines kept per terminal" layout="compact">
+                <TextInput value="" />
+            </Field>
+        ));
+        const tip = () => screen.queryByText("Lines kept per terminal", { selector: ".ui-field-tip-text" });
+        const info = document.querySelector<HTMLButtonElement>("button.ui-field-info")!;
+        fireEvent.click(info);
+        expect(await screen.findByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeTruthy();
+        fireEvent(info, new Event("pointerdown", { bubbles: true }));
+        expect(tip()).not.toBeNull();
+        fireEvent(document.body, new Event("pointerdown", { bubbles: true }));
+        expect(tip()).toBeNull();
+        fireEvent.click(info);
+        expect(await screen.findByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeTruthy();
+        fireEvent.keyDown(document.body, { key: "Escape" });
+        expect(tip()).toBeNull();
+    });
+
     it("keeps a link in the screen-reader description out of the tab order", async () => {
         render(() => (
             <Field label="Scrollback" description={<a href="#place">Remotes</a>} layout="compact">

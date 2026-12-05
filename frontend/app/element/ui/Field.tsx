@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import clsx from "clsx";
-import { createContext, createSignal, createUniqueId, type JSX, onCleanup, onMount, Show, useContext } from "solid-js";
+import { createContext, createEffect, createSignal, createUniqueId, type JSX, onCleanup, onMount, Show, useContext } from "solid-js";
 import { Tooltip } from "@/app/element/tooltip";
 
 import "./ui.scss";
@@ -181,6 +181,20 @@ function CompactRow(props: { parts: FieldParts; ghosted: () => boolean }): JSX.E
         );
         setFilled(!!text && text.value !== "");
     };
+    // A pinned explanation closes on a press outside the row (the mark takes no focus, so there is no blur to close it) and on Escape.
+    createEffect(() => {
+        if (!pinned()) return;
+        const outside = (e: Event) => {
+            if (!(e.target instanceof Node && root?.contains(e.target))) setPinned(false);
+        };
+        const escape = (e: KeyboardEvent) => e.key === "Escape" && setPinned(false);
+        document.addEventListener("pointerdown", outside, true);
+        document.addEventListener("keydown", escape, true);
+        onCleanup(() => {
+            document.removeEventListener("pointerdown", outside, true);
+            document.removeEventListener("keydown", escape, true);
+        });
+    });
     const heading = () => props.ghosted() && filled();
     const hasTip = () => field().description != null || heading();
 
