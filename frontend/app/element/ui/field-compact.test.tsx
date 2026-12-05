@@ -129,6 +129,27 @@ describe("a compact Field with a text control", () => {
         expect(screen.queryByText("Remotes", { selector: ".ui-field-tip-text a" })).toBeNull();
     });
 
+    it("does not count another field's open explanation as its own", async () => {
+        render(() => (
+            <>
+                <Field label="Scrollback" description={<a href="#a">Alpha</a>} layout="compact">
+                    <TextInput value="" />
+                </Field>
+                <Field label="Lines" description={<a href="#b">Beta</a>} layout="compact">
+                    <TextInput value="" />
+                </Field>
+            </>
+        ));
+        const first = screen.getByLabelText("Scrollback");
+        fireEvent.focusIn(first);
+        fireEvent.click(document.querySelectorAll<HTMLButtonElement>("button.ui-field-info")[1]);
+        const other = (await screen.findByText("Beta", { selector: ".ui-field-tip-text a" })) as HTMLElement;
+        expect(await screen.findByText("Alpha", { selector: ".ui-field-tip-text a" })).toBeTruthy();
+        // Focus leaving the first field for a link in the second field's panel is leaving it.
+        fireEvent.focusOut(first, { relatedTarget: other });
+        expect(screen.queryByText("Alpha", { selector: ".ui-field-tip-text a" })).toBeNull();
+    });
+
     it("keeps a link in the screen-reader description out of the tab order", async () => {
         render(() => (
             <Field label="Scrollback" description={<a href="#place">Remotes</a>} layout="compact">
