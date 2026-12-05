@@ -54,6 +54,9 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 ts = ["dep:ts-rs"]
 tls-provider = ["dep:rustls"]
 local-http = ["tls-provider", "dep:reqwest"]
+# Test only, and refused by every release build (scripts/check-test-support-off.mjs): a build that reads a local signed release, signed by
+# a test key and a test publisher (test_release_source.rs). It does not build unless the compiler is given both values it needs.
+test-release-source = []
 
 # `process::kill_pid` / `kill_process_group` — SIGTERM/SIGKILL by pid and
 # process group. Same pin as agentmux-srv.

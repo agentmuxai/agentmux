@@ -59,7 +59,7 @@ pub(crate) fn newer_than(tag: &str, current: &str) -> bool {
 }
 
 /// Where `tag`'s upgrade floor is read: the repo's `UPGRADE_FLOOR` at that tag.
-const FLOOR_FILE_PREFIX: &str = "https://raw.githubusercontent.com/agentmuxai/agentmux/";
+const FLOOR_FILE_PREFIX: &str = crate::backend::update::release_urls::FLOOR_FILE;
 
 /// A floor file is a version and a newline; anything longer is not one.
 const MAX_FLOOR_BYTES: usize = 64;

@@ -307,6 +307,22 @@ jobs:
         if: matrix.os == 'windows'
         run: cargo build --profile fast-release --locked -p agentmux-srv -p agentmux-mcp -p agentmux-bashwrap
 
+      # A shipped program carries no switch that only a test run of a debug build reads, and nothing of a test-only release source
+      # (scripts/check-release-binary-strings.mjs).
+      - name: Check the programs carry no test-only switch
+        shell: bash
+        run: |
+          set -euo pipefail
+          # On Windows the programs end in .exe (and the shell finds `agentmux` for `agentmux.exe`, so only the real name is looked for).
+          ext=""
+          if [ "$RUNNER_OS" = Windows ]; then ext=".exe"; fi
+          programs=()
+          for name in agentmux agentmux-srv agentmuxw; do
+            file="target/fast-release/$name$ext"
+            if [ -f "$file" ]; then programs+=("$file"); fi
+          done
+          node scripts/check-release-binary-strings.mjs "${programs[@]}"
+
       - name: Upload the resource trace
         if: ${{ always() && matrix.os == 'linux' && (failure() || cancelled()) }}
         uses: actions/upload-artifact@v4
