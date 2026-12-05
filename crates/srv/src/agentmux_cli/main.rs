@@ -968,13 +968,6 @@ fn cmd_client(paths: &DataPaths, name: &str, extra: &[String]) -> i32 {
     run_client(paths, name, extra, false).0
 }
 
-/// The server's record the client follows after an upgrade, when the client's target came from that record. The server writes a new key
-/// at every start, in its own version's folder, so the client re-reads the record to find the new one. A target that came from
-/// elsewhere (a Windows service's) is not the record's: a stale record left by another server must not replace it.
-fn client_state_file(target_is_the_live_record: bool, channel_dir: &Path) -> Option<PathBuf> {
-    target_is_the_live_record.then(|| state::state_path(channel_dir))
-}
-
 /// Runs a client command of `agentmux-srv`. With `capture` its output comes back to the caller and nothing is shown;
 /// without, it keeps the person's terminal. The code is the command's exit code.
 fn run_client(paths: &DataPaths, name: &str, extra: &[String], capture: bool) -> (i32, String) {
@@ -995,7 +988,7 @@ fn run_client(paths: &DataPaths, name: &str, extra: &[String], capture: bool) ->
     };
     let mut command = Command::new(&srv);
     command.arg(name).args(["--port", &port.to_string(), "--key-file"]).arg(&key_file).args(extra);
-    if let Some(state_file) = client_state_file(live.is_some(), &paths.instance_dir) {
+    if let Some(state_file) = state::client_state_file(live.is_some(), &paths.instance_dir) {
         command.env("AGENTMUX_SERVER_STATE_FILE", state_file);
     }
     if capture {
@@ -1179,13 +1172,6 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
         Cli::try_parse_from([&["agentmux"], args].concat())
-    }
-
-    #[test]
-    fn a_client_follows_the_servers_record_only_when_its_target_came_from_it() {
-        let dir = Path::new("/c/channels/headless");
-        assert_eq!(client_state_file(true, dir), Some(state::state_path(dir)));
-        assert_eq!(client_state_file(false, dir), None, "a service's target is not replaced by a stale record");
     }
 
     #[test]
