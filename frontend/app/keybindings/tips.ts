@@ -236,6 +236,14 @@ export const TIPS: TipRow[] = [
         source: { file: "frontend/app/view/term/termwrap.ts", anchor: "this.terminal = new Terminal({" },
     },
     {
+        id: "term:shiftRightClick",
+        area: "Terminal",
+        gesture: "shift+rightclick",
+        where: "in a terminal whose program uses the mouse (tmux with mouse on, vim)",
+        label: "Open the pane menu (a plain right-click goes to the program)",
+        source: { file: "frontend/app/block/blockframe-hooks.ts", anchor: "keepsRightClick?.(e)" },
+    },
+    {
         id: "term:select",
         area: "Terminal",
         gesture: "dblclick / tripleclick",

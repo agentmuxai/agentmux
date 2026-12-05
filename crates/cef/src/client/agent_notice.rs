@@ -70,7 +70,7 @@ pub(crate) fn drives(state: &Arc<crate::state::AppState>, block_id: &str) -> boo
 /// or a query.
 fn auth_words(host: &str, port: i32, realm: &str) -> String {
     let site = if port > 0 { format!("{host}:{port}") } else { host.to_string() };
-    let realm: String = realm.chars().filter(|c| !c.is_control()).take(80).collect();
+    let realm = agentmux_common::plain_label::plain(realm, 80);
     if realm.is_empty() {
         site
     } else {
@@ -82,12 +82,15 @@ fn auth_words(host: &str, port: i32, realm: &str) -> String {
 /// raised: `auth_required` (nothing saved could answer it), `auth_waiting_approval` (a saved one waits for the person's
 /// yes), `auth_answered`, `auth_refused` (the site refused the saved one) and `auth_denied`. Without this the pane stays
 /// blank and looks like a page still loading. A pane the person drives is not told anything.
-pub(crate) fn auth_notice(state: &Arc<crate::state::AppState>, block_id: &str, kind: &'static str, host: &str, port: i32, realm: &str) {
+///
+/// The notice also carries the prompt's origin, its realm and whether it is a proxy's, so srv can say why nothing answered
+/// it (`auth_required`): the site and the name the server gave its realm, no user name and no secret.
+pub(crate) fn auth_notice(state: &Arc<crate::state::AppState>, block_id: &str, kind: &'static str, origin: &str, host: &str, port: i32, realm: &str, is_proxy: bool) {
     if !drives(state, block_id) || !due(block_id, kind, Instant::now()) {
         return;
     }
     tracing::info!(target = %block_id, kind, "browser pane: a sign-in prompt in an agent-driven pane, the agent was told");
-    super::jsdialog::notify(state, serde_json::json!({ "target": block_id, "notice": kind, "message": auth_words(host, port, realm) }));
+    super::jsdialog::notify(state, serde_json::json!({ "target": block_id, "notice": kind, "message": auth_words(host, port, realm), "origin": origin, "realm": realm, "proxy": is_proxy }));
 }
 
 /// [`tell`] for a navigation the handler cancels: returns 1, `on_before_browse`'s "cancel".
@@ -120,6 +123,8 @@ mod tests {
         assert_eq!(auth_words("intranet.example", 8080, "staff"), "intranet.example:8080 (realm \"staff\")");
         assert_eq!(auth_words("intranet.example", 0, ""), "intranet.example");
         assert_eq!(auth_words("h", 443, "a\nb\u{7}c"), "h:443 (realm \"abc\")");
+        // A direction override or a zero-width character can't reorder or hide what the agent reads.
+        assert_eq!(auth_words("h", 443, "Ad\u{202E}min\u{200B}\u{2066}x"), "h:443 (realm \"Adminx\")");
         let long = "x".repeat(500);
         assert_eq!(auth_words("h", 1, &long).len(), "h:1 (realm \"\")".len() + 80);
     }

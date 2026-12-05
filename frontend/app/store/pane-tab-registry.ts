@@ -131,6 +131,9 @@ export interface PaneTabInstance {
     headerText?: Accessor<string | HeaderElem[]>;
     headerActions?: Accessor<(IconButtonDecl | ToggleIconButtonDecl)[]>;
     contextMenu?(ctx?: unknown): ContextMenuItem[];
+    /** True when a right-click belongs to the program in the tab (a terminal
+     *  whose program asked for mouse reports), so the host skips the pane menu. */
+    keepsRightClick?(e: MouseEvent): boolean;
     /** The pane menu's Copy for a view of media (an image), which has no text selection to enable the plain one; `selection` is the pane's. */
     copyMenu?(selection: string): ContextMenuItem[];
     /** Items for the header's settings menu. */

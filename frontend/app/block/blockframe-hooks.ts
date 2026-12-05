@@ -105,6 +105,7 @@ export function useBodyContextMenu(opts: {
         if (!blockData() || opts.preview) return;
         e.preventDefault();
         e.stopPropagation();
+        if (viewModel?.keepsRightClick?.(e)) return;
         // A registered region (context-menu-region.ts) under the click — e.g.
         // the agent shell drawer — can add its own items and drop pane
         // sections that make no sense there. No region (every other click,

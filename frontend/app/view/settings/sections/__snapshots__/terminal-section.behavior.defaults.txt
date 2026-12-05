@@ -85,6 +85,21 @@
               "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "In a terminal: Shift+Enter sends a newline instead of running the line"
+    <div class="setting-row" id="setting-terminal.mac_option_is_meta">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <label id="ui-field-label-cl-N" class="ui-field-label">
+              "Option as Meta (macOS)"
+            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div data-stand="ToggleControl" data-checked="false">
+                <span data-cb="onChange">
+                  "toggle"
+            <button type="button" class="ui-field-info" aria-hidden="true">
+              "i"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "In a terminal on macOS: the Option key works as Meta (Option+B sends Esc b, as tmux, readline and Emacs expect) instead of typing a symbol. Keys that need Option to type a character, such as accents, then do not type it"
     <div class="setting-row" id="setting-terminal.durable_ssh">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">

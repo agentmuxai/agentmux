@@ -158,6 +158,9 @@ pub struct SettingsType {
     #[serde(rename = "term:shiftenternewline", default, skip_serializing_if = "Option::is_none")]
     pub term_shift_enter_newline: Option<bool>,
 
+    #[serde(rename = "term:macoptionismeta", default, skip_serializing_if = "Option::is_none")]
+    pub term_mac_option_is_meta: Option<bool>,
+
     /// A browser pane's address bar also asks the default search engine for
     /// suggestions while you type (each edit is sent to it before you submit),
     /// as Chrome does. Unset: on. Off: suggestions come only from this
