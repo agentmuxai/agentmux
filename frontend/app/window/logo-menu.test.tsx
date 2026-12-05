@@ -47,7 +47,7 @@ const h = vi.hoisted(() => {
     // (window-appearance.ts / window-opacity-store.ts). A test can swap in
     // reactive sources.
     const win = {
-        theme: (): string => "default",
+        theme: (): string => "omarchy-anduril-bluechip",
         opacity: (): number => 1,
         live: (): number | undefined => undefined,
         setTheme: vi.fn((_: string) => Promise.resolve()),
@@ -428,7 +428,7 @@ describe("Theme and Opacity", () => {
     });
 
     it("move the checkmark when this window's theme changes, without rebuilding the items", () => {
-        const [theme, setTheme] = createSignal("default");
+        const [theme, setTheme] = createSignal("omarchy-anduril-bluechip");
         h.win.theme = theme;
         createRoot((dispose) => {
             render(() => <LogoMenu />);
@@ -440,7 +440,7 @@ describe("Theme and Opacity", () => {
             expect(sub("Theme").filter((i) => i.checked)).toHaveLength(0);
             dispose();
         });
-        h.win.theme = () => "default";
+        h.win.theme = () => "omarchy-anduril-bluechip";
         cleanup();
     });
 });
@@ -564,7 +564,7 @@ describe("DevTools follows dev mode", () => {
 
     it("appears when dev mode is turned on, and Theme is not rebuilt by anything else", () => {
         const [on, setOn] = createSignal(false);
-        const [theme, setTheme] = createSignal("default");
+        const [theme, setTheme] = createSignal("omarchy-anduril-bluechip");
         h.dev.read = on;
         h.win.theme = theme;
         createRoot((dispose) => {
@@ -578,7 +578,7 @@ describe("DevTools follows dev mode", () => {
             expect(h.menu.live().map((item) => item.label)).toContain("DevTools");
             dispose();
         });
-        h.win.theme = () => "default";
+        h.win.theme = () => "omarchy-anduril-bluechip";
     });
 });
 

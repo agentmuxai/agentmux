@@ -6,7 +6,7 @@
 import { Select } from "@/app/element/ui";
 import { For, Show, type JSX } from "solid-js";
 
-import { THEME_OPTIONS } from "@/app/menu/base-menus";
+import { DEFAULT_THEME_ID, isKnownTheme, THEME_OPTIONS } from "@/app/menu/base-menus";
 import { hostHas } from "@/util/host-caps";
 import { NumberControl, SettingRow, SliderControl, ToggleControl, set } from "../settings-controls";
 import type { APPEARANCE_SETTINGS as AppearanceSettings } from "./appearance-section";
@@ -14,6 +14,15 @@ import { LanguageRow } from "./language-row";
 import { MagnifiedSizeRow } from "./magnified-size-row";
 
 type Rows = { s: () => any; rows: typeof AppearanceSettings };
+
+/** The theme: one list of the Omarchy palettes, in Omarchy's order, the first being the default. */
+function ThemeControl(props: { theme: () => string; label: string }): JSX.Element {
+    return (
+        <Select class="setting-select" ariaLabel={props.label} value={props.theme()} onChange={(id) => set("window:theme", id)}>
+            <For each={THEME_OPTIONS}>{(t) => <option value={t.id}>{t.label}</option>}</For>
+        </Select>
+    );
+}
 
 /** The theme, the language and the startup splash. */
 export function ThemeRows(props: Rows): JSX.Element {
@@ -25,15 +34,7 @@ export function ThemeRows(props: Rows): JSX.Element {
                 id={rows.theme.id}
                 label={rows.theme.label}
                 description={rows.theme.description}
-                control={
-                    <Select
-                        class="setting-select"
-                        value={(s()["window:theme"] as string) ?? "default"}
-                        onChange={(v) => set("window:theme", v)}
-                    >
-                        <For each={THEME_OPTIONS}>{(t) => <option value={t.id}>{t.label}</option>}</For>
-                    </Select>
-                }
+                control={<ThemeControl label={rows.theme.label} theme={() => (isKnownTheme(s()["window:theme"]) ? (s()["window:theme"] as string) : DEFAULT_THEME_ID)} />}
             />
             <LanguageRow />
             <SettingRow

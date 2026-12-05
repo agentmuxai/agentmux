@@ -154,6 +154,8 @@ $kanban-narrow: 760px;
 .kanban-board {
     // A collapsed column's width (board.tsx sets the track list when some are collapsed).
     --kanban-strip-width: 40px;
+    // The size of a section's heading in the list view; the board's inline style sets it from the Kanban setting.
+    --kanban-heading-size: var(--text-xl);
 
     display: grid;
     grid-template-columns: repeat(8, minmax(160px, 1fr));
@@ -206,7 +208,8 @@ $kanban-narrow: 760px;
     // while scrolling. Qualified by the board for the same reason as the rules above: the base
     // label and count rules come later in this file.
     .kanban-board .kanban-column__label {
-        font-size: var(--text-2xl);
+        // The size is a setting (Kanban in Settings; kanban-board.tsx sets the variable on the board).
+        font-size: var(--kanban-heading-size);
         line-height: var(--leading-tight);
 
         // The stage's dot grows with the label.

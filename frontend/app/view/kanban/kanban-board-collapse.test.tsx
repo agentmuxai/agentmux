@@ -104,7 +104,7 @@ describe("a collapsed Kanban column", () => {
     it("gives the strip a thin track and the others their usual share", () => {
         const { container } = board({ collapsed: ["review", "merged"], onToggle: vi.fn() });
         const style = (container.querySelector(".kanban-board") as HTMLElement).getAttribute("style") ?? "";
-        const tracks = style.replace(/^grid-template-columns:\s*/, "").replace(/;$/, "").split(/ (?![^(]*\))/);
+        const tracks = (style.match(/grid-template-columns:\s*([^;]*);/)?.[1] ?? "").split(/ (?![^(]*\))/);
         expect(tracks).toHaveLength(8);
         expect(tracks.filter((t) => t.includes("--kanban-strip-width"))).toHaveLength(2);
         expect(tracks.filter((t) => t.includes("minmax(160px"))).toHaveLength(6);

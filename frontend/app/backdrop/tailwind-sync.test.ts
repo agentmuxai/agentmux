@@ -9,28 +9,32 @@
  * list the same as the themes', so a token synced in the themes later is synced in a pane too.
  */
 
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { bundledThemeIds, paletteBlock } from "@/app/element/ui/theme-test-utils";
 
 const APP = join(__dirname, "..");
 
 /** The `--color-*: var(--…)` declarations of a stylesheet, in order of name. */
 function sync(path: string): string[] {
-    const text = readFileSync(path, "utf8");
+    return syncOf(readFileSync(path, "utf8"));
+}
+
+function syncOf(text: string): string[] {
     return [...text.matchAll(/^\s*(--color-[\w-]+):\s*(var\(--[\w-]+\));/gm)].map((m) => `${m[1]}: ${m[2]}`).sort();
 }
 
 describe("the Tailwind token sync in a pane's scope", () => {
     const pane = sync(join(APP, "backdrop/backdrop.scss"));
-    const themes = readdirSync(join(APP, "themes")).filter((f) => f.endsWith(".scss") && f !== "index.scss");
+    const themes = bundledThemeIds();
 
     it("is not empty, and there are themes to compare it with", () => {
         expect(pane.length).toBeGreaterThan(10);
-        expect(themes.length).toBeGreaterThan(5);
+        expect(themes.length).toBeGreaterThan(20);
     });
 
-    it.each(themes)("says what %s says", (file) => {
-        expect(pane).toEqual(sync(join(APP, "themes", file)));
+    it.each(themes)("says what %s says", (id) => {
+        expect(pane).toEqual(syncOf(paletteBlock(id)));
     });
 });

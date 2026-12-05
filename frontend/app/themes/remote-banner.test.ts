@@ -9,8 +9,9 @@
  * drop one below the bar.
  */
 
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { bundledThemeIds, paletteBlock } from "@/app/element/ui/theme-test-utils";
 
 type Rgb = [number, number, number];
 
@@ -45,13 +46,11 @@ const token = (scss: string, name: string) => scss.match(new RegExp(`--${name}:\
 
 const base = read("../theme.scss");
 
-const themes = readdirSync(new URL("./", import.meta.url))
-    .filter((f) => f.endsWith(".scss") && f !== "index.scss")
-    .map((f) => f.replace(/\.scss$/, ""));
+const themes = bundledThemeIds();
 
 describe("the Remote banner's colours", () => {
-    for (const id of ["default", ...themes]) {
-        const own = id === "default" ? "" : read(`./${id}.scss`);
+    for (const id of themes) {
+        const own = paletteBlock(id);
         const pick = (name: string) => parse(token(own, name)) ?? parse(token(base, name));
 
         it(`has words at 4.5:1 on its red, and a red 3:1 off the pane, on ${id}`, () => {
@@ -63,8 +62,8 @@ describe("the Remote banner's colours", () => {
     }
 
     it("is still red: the red channel leads in every theme", () => {
-        for (const id of ["default", ...themes]) {
-            const own = id === "default" ? "" : read(`./${id}.scss`);
+        for (const id of themes) {
+            const own = paletteBlock(id);
             const red = parse(token(own, "remote-banner-bg")) ?? parse(token(base, "remote-banner-bg"));
             expect(red, id).toBeTruthy();
             const [r, g, b] = red!;
