@@ -9,8 +9,9 @@
  * on every theme, which left code pale on the four light ones.
  */
 
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { bundledThemeIds, paletteBlock } from "@/app/element/ui/theme-test-utils";
 import { LIGHT_THEME_IDS } from "@/app/menu/base-menus";
 
 type Rgb = [number, number, number];
@@ -53,16 +54,11 @@ const NAMES = ["keyword", "name", "function", "constant", "plain", "type", "oper
 // (Gruvbox, Monokai, Nord, Dracula) reach the bar; the hues are unchanged.
 const BAR = { light: 4.5, dark: 4.5 };
 
-const themes = readdirSync(new URL("../../themes/", import.meta.url))
-    .filter((f) => f.endsWith(".scss") && f !== "index.scss")
-    .map((f) => {
-        const id = f.replace(/\.scss$/, "");
-        return { id, surface: parse(token(read(`../../themes/${f}`), "main-bg-color")), light: LIGHT_THEME_IDS.has(id) };
-    });
+const themes = bundledThemeIds().map((id) => ({ id, surface: parse(token(paletteBlock(id), "main-bg-color")), light: LIGHT_THEME_IDS.has(id) }));
 
 describe("editor syntax colours", () => {
     it("finds every theme's surface", () => {
-        expect(themes.length).toBeGreaterThanOrEqual(12);
+        expect(themes.length).toBeGreaterThanOrEqual(24);
         for (const t of themes) expect(t.surface, t.id).not.toBeNull();
     });
 

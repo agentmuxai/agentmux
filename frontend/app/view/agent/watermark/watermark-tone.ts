@@ -42,7 +42,7 @@ export const FALLBACK_INK = { dark: "#a3a3a3", light: "#5b6270" } as const;
 
 /** The pane surface to set the opacity against when the real one cannot be read: the default dark and light themes' `--main-bg-color`. */
 // colour: fixed (the default themes' surfaces, read from the theme files by the test)
-export const REFERENCE_SURFACE = { dark: "#222222", light: "#f6f6f7" } as const;
+export const REFERENCE_SURFACE = { dark: "#0a0b0c", light: "#ffffff" } as const;
 
 /** A computed `rgb(...)` or `rgba(...)` colour, or a `#rrggbb` or `#rgb` one, as `#rrggbb`; undefined for anything else (alpha is ignored). */
 export function rgbToHex(value: string | undefined): string | undefined {

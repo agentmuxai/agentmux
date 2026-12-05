@@ -563,8 +563,32 @@
         },
         "window:theme": {
           "type": "string",
-          "default": "default",
+          "default": "omarchy-anduril-bluechip",
           "enum": [
+            "omarchy-anduril-bluechip",
+            "omarchy-catppuccin",
+            "omarchy-catppuccin-latte",
+            "omarchy-ethereal",
+            "omarchy-everforest",
+            "omarchy-flexoki-light",
+            "omarchy-gruvbox",
+            "omarchy-hackerman",
+            "omarchy-jade-horse",
+            "omarchy-kanagawa",
+            "omarchy-last-horizon",
+            "omarchy-lumon",
+            "omarchy-lupine",
+            "omarchy-matte-black",
+            "omarchy-miasma",
+            "omarchy-nord",
+            "omarchy-retro-82",
+            "omarchy-ristretto",
+            "omarchy-rose-pine",
+            "omarchy-solitude",
+            "omarchy-starship",
+            "omarchy-tokyo-night",
+            "omarchy-vantablack",
+            "omarchy-white",
             "default",
             "midnight",
             "high-contrast",
@@ -579,7 +603,7 @@
             "solarized-light",
             "gruvbox-light"
           ],
-          "description": "UI color theme. Options: default (dark grey + blue), midnight (deep navy), high-contrast (black + cyan), monokai (warm dark + green), nord (arctic blue-grey), dracula (purple dark), catppuccin (pastel dark + mauve), tokyo-night (blue-purple), gruvbox (retro warm + yellow), light (white + blue), catppuccin-latte (pastel light + blue), solarized-light (cream + cyan/blue), gruvbox-light (retro warm cream + orange)",
+          "description": "UI color theme: one of the 24 Omarchy palettes, shown in the order Omarchy lists them. The first, omarchy-anduril-bluechip, is the default; an earlier theme name (default, midnight, dracula and the rest, listed last) is still accepted when settings are read and shows as the default. The look (flat, monospace, sharp corners) is Omarchy's in every palette.",
           "x-section": "Window"
         },
         "telemetry:*": {
@@ -1543,6 +1567,14 @@
           "default": true,
           "description": "A task is closed when its pull request merges.",
           "x-section": "Kanban"
+        },
+        "kanban:headingsize": {
+          "type": "integer",
+          "default": 18,
+          "description": "The size, in pixels, of a section's heading when the Kanban pane shows one list of sections (a narrow pane).",
+          "x-section": "Kanban",
+          "minimum": 12,
+          "maximum": 32
         },
         "kanban:reviewlimit": {
           "type": "integer",

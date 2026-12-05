@@ -6,8 +6,9 @@
  * (`--accent-color`), which every named theme overrides, not a fixed green.
  */
 
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { bundledThemeIds, paletteBlock } from "@/app/element/ui/theme-test-utils";
 import { describe, expect, it } from "vitest";
 
 import { DefaultPlotMeta } from "./sysinfo-types";
@@ -27,11 +28,10 @@ describe("sysinfo CPU colour is theme aware", () => {
     });
 
     it("every named theme sets its own --accent-color, so the CPU colour differs per theme", () => {
-        const themesDir = join(appDir, "themes");
-        const names = readdirSync(themesDir).filter((f) => f.endsWith(".scss") && f !== "index.scss");
-        expect(names.length).toBeGreaterThan(5);
+        const names = bundledThemeIds();
+        expect(names.length).toBeGreaterThan(20);
         for (const f of names) {
-            expect(readFileSync(join(themesDir, f), "utf8"), f).toMatch(/--accent-color:/);
+            expect(paletteBlock(f), f).toMatch(/--accent-color:/);
         }
     });
 });
@@ -47,9 +47,8 @@ describe("sysinfo CPU and Mem are told apart", () => {
     // Monokai's primary colour is itself a lime green (#a6e22e), so a green Mem would
     // sit next to a green CPU there; it gets a cyan from its own palette instead.
     it("a theme whose primary colour is green gives Mem a different colour", () => {
-        const themesDir = join(appDir, "themes");
-        for (const f of readdirSync(themesDir).filter((n) => n.endsWith(".scss") && n !== "index.scss")) {
-            const css = readFileSync(join(themesDir, f), "utf8");
+        for (const f of bundledThemeIds()) {
+            const css = paletteBlock(f);
             const accent = val(css, "--accent-color")?.toLowerCase() ?? "";
             const isGreen = /^#([a-f0-9]{2})([a-f0-9]{2})([a-f0-9]{2})$/.test(accent) && greenDominant(accent);
             if (isGreen) expect(val(css, "--sysinfo-mem-color"), `${f} needs its own Mem colour`).toBeDefined();

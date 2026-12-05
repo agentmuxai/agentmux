@@ -47,6 +47,7 @@ function workspaceAction(run: (m: typeof import("./workspaces")) => Promise<void
 // 2026_10_12). Settings → Appearance holds the default for windows
 // that have no value of their own.
 function buildThemeItems(): MenuItem[] {
+    // The themes are the Omarchy palettes, in Omarchy's order; the first is the default.
     return THEME_OPTIONS.map((opt) => ({
         label: opt.label,
         get checked() {

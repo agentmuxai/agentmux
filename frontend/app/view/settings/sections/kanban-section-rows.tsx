@@ -9,7 +9,7 @@ import type { JSX } from "solid-js";
 
 import { t } from "@/app/i18n/i18n";
 import { settingsAtom } from "@/app/store/global";
-import { reviewLimitOf } from "@/app/view/kanban/kanban-columns";
+import { headingSizeOf, KANBAN_HEADING_SIZE_MAX, KANBAN_HEADING_SIZE_MIN, reviewLimitOf } from "@/app/view/kanban/kanban-columns";
 
 import { NumberControl, SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
 import { settingEntry } from "../settings-model";
@@ -23,6 +23,14 @@ export const KANBAN_ROW_SETTINGS = {
         section: "kanban",
         groupKey: "settings.kanban.group.behaviour",
         keywords: ["pull request", "merge", "review", "accept", "close a task", "kanban:closeonmerge"],
+    }),
+    headingSize: settingEntry({
+        id: "kanban.heading_size",
+        labelKey: "settings.kanban.headingSize.label",
+        descriptionKey: "settings.kanban.headingSize.description",
+        section: "kanban",
+        groupKey: "settings.kanban.group.behaviour",
+        keywords: ["heading", "section", "size", "font", "large", "text", "list", "kanban:headingsize"],
     }),
     reviewLimit: settingEntry({
         id: "kanban.review_limit",
@@ -50,6 +58,23 @@ export function KanbanBehaviourRows(): JSX.Element {
                 description={KANBAN_ROW_SETTINGS.closeOnMerge.description}
                 control={
                     <ToggleControl checked={closeOnMergeOn(settings())} onChange={(v) => set("kanban:closeonmerge", v)} />
+                }
+            />
+            <SettingRow
+                id={KANBAN_ROW_SETTINGS.headingSize.id}
+                settingKey="kanban:headingsize"
+                label={KANBAN_ROW_SETTINGS.headingSize.label}
+                description={KANBAN_ROW_SETTINGS.headingSize.description}
+                control={
+                    <NumberControl
+                        class="setting-number"
+                        min={KANBAN_HEADING_SIZE_MIN}
+                        max={KANBAN_HEADING_SIZE_MAX}
+                        step={1}
+                        parse="int"
+                        value={headingSizeOf(settings())}
+                        onChange={(v) => set("kanban:headingsize", Math.min(KANBAN_HEADING_SIZE_MAX, Math.max(KANBAN_HEADING_SIZE_MIN, Math.round(v))))}
+                    />
                 }
             />
             <SettingRow

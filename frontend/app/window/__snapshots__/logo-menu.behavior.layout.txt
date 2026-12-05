@@ -20,8 +20,8 @@ refreshWorkspaceList
     <div data-item="2" data-label="New Window" data-icon="window-restore" data-shortcut="<window:new>" data-checked="undefined" data-keepopen="undefined" data-divider="false">
     <div data-item="3" data-label="" data-checked="undefined" data-keepopen="undefined" data-divider="true">
     <div data-item="4" data-label="Theme" data-icon="palette" data-checked="undefined" data-keepopen="undefined" data-divider="false">
-      <div data-item="4.0" data-label="Dark" data-checked="true" data-keepopen="true" data-divider="false">
-      <div data-item="4.1" data-label="Light" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="4.0" data-label="Anduril Bluechip" data-checked="false" data-keepopen="true" data-divider="false">
+      <div data-item="4.1" data-label="Tokyo Night" data-checked="false" data-keepopen="true" data-divider="false">
     <div data-item="5" data-label="Opacity" data-icon="circle-half-stroke" data-checked="undefined" data-keepopen="undefined" data-divider="false">
       <div data-item="5.0" data-label="100%" data-checked="true" data-keepopen="true" data-divider="false">
       <div data-item="5.1" data-label="95%" data-checked="false" data-keepopen="true" data-divider="false">

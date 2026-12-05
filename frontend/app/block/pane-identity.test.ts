@@ -124,12 +124,12 @@ describe("blockRoleColor", () => {
 
 describe("isLightThemeActive", () => {
     it("is true only when this window's theme is a light one", () => {
-        setWindowTheme("light");
+        setWindowTheme("omarchy-white");
         expect(isLightThemeActive()).toBe(true);
-        setWindowTheme("default");
+        setWindowTheme("omarchy-anduril-bluechip");
         expect(isLightThemeActive()).toBe(false);
         // The setting is only the default; the window's own theme decides.
-        setSettings({ "window:theme": "light" });
+        setSettings({ "window:theme": "omarchy-white" });
         expect(isLightThemeActive()).toBe(false);
     });
 });

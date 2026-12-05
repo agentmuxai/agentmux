@@ -10,10 +10,11 @@
  * (WCAG 1.4.11, a non-text mark). A theme where two meet overrides an alias.
  */
 
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { bundledThemeIds, paletteBlock } from "@/app/element/ui/theme-test-utils";
 import { LIGHT_THEME_IDS } from "@/app/menu/base-menus";
 
 const appDir = join(__dirname, "..", "..");
@@ -132,12 +133,9 @@ function themes(): Map<string, Vars> {
     const base = declarations(block(themeScss, ":root"));
     const light = declarations(block(themeScss, '[data-theme-polarity="light"]'));
     const out = new Map<string, Vars>();
-    out.set("default", new Map([...base, ...declarations(block(themeScss, ":root:not([data-theme])"))]));
-    const dir = join(appDir, "themes");
-    for (const f of readdirSync(dir).filter((n) => n.endsWith(".scss") && n !== "index.scss")) {
-        const id = f.replace(/\.scss$/, "");
+    for (const id of bundledThemeIds()) {
         const polarity = LIGHT_THEME_IDS.has(id) ? light : new Map();
-        out.set(id, new Map([...base, ...polarity, ...declarations(readFileSync(join(dir, f), "utf8"))]));
+        out.set(id, new Map([...base, ...polarity, ...declarations(paletteBlock(id))]));
     }
     return out;
 }
@@ -146,7 +144,7 @@ describe("Kanban stage colours", () => {
     const all = themes();
 
     it("are measured in every theme", () => {
-        expect(all.size).toBeGreaterThanOrEqual(13);
+        expect(all.size).toBeGreaterThanOrEqual(24);
     });
 
     for (const [theme, vars] of all) {

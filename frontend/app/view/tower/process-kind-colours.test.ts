@@ -14,8 +14,9 @@
  *   non-text mark (1.4.11).
  */
 
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { bundledThemeIds, paletteBlock } from "@/app/element/ui/theme-test-utils";
 import { describe, expect, it } from "vitest";
 
 const appDir = join(__dirname, "..", "..");
@@ -123,10 +124,8 @@ function themes(): Map<string, Vars> {
     const themeScss = readFileSync(join(appDir, "theme.scss"), "utf8");
     const base = declarations(block(themeScss, ":root"));
     const out = new Map<string, Vars>();
-    out.set("default", new Map([...base, ...declarations(block(themeScss, ":root:not([data-theme])"))]));
-    const dir = join(appDir, "themes");
-    for (const f of readdirSync(dir).filter((n) => n.endsWith(".scss") && n !== "index.scss")) {
-        out.set(f.replace(/\.scss$/, ""), new Map([...base, ...declarations(readFileSync(join(dir, f), "utf8"))]));
+    for (const id of bundledThemeIds()) {
+        out.set(id, new Map([...base, ...declarations(paletteBlock(id))]));
     }
     return out;
 }
@@ -135,7 +134,7 @@ describe("process-kind colours", () => {
     const all = themes();
 
     it("are measured in every theme", () => {
-        expect(all.size).toBeGreaterThanOrEqual(13);
+        expect(all.size).toBeGreaterThanOrEqual(24);
     });
 
     for (const [theme, vars] of all) {

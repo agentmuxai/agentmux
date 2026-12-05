@@ -510,6 +510,8 @@ guarantees. See [LICENSE](./LICENSE) sections 7 (Disclaimer of Warranty) and
 
 AgentMux is released under the [Apache License 2.0](./LICENSE).
 
+The default look of AgentMux, its styles and concept, is inspired by and adapted from [Omarchy](https://omarchy.org) by David Heinemeier Hansson and contributors. The colour palettes are Omarchy's themes, used under the MIT licence (the notice is in `THIRD_PARTY_NOTICES.txt`). AgentMux is not affiliated with or endorsed by Omarchy.
+
 - [NOTICE](./NOTICE) — required attributions per Apache License 2.0 § 4(d)
 - [LEGAL.md](./LEGAL.md) — corporate entity and legal contact
 - [ACKNOWLEDGEMENTS.md](./ACKNOWLEDGEMENTS.md) — third-party software and attributions
