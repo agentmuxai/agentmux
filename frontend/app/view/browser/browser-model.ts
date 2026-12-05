@@ -16,6 +16,7 @@ import {
 import {
     type BrowserPaneProjections,
     dispatch as bpDispatch,
+    ownsPane as bpOwnsPane,
     registerPane as bpRegisterPane,
     setEventSink as bpSetEventSink,
     snapshot as bpSnapshot,
@@ -172,6 +173,8 @@ export class BrowserViewModel {
      *  every freshly built ViewModel starts with. */
     private _titleIsReal = createSignal<boolean>(false);
 
+    /** The projections this model registered for its pane's slot: its claim on the slot (see `ownsPane`). */
+    private readonly _projections: BrowserPaneProjections;
     private _favicon = createSignal<string>("");
     /** Pane favicon URL. Derived projection of `state.url` per the
      *  reducer (slice #9 §3e completion). Empty when the URL is
@@ -299,6 +302,8 @@ export class BrowserViewModel {
      *  or never-registered) as `true` so a stale reference never fires
      *  IPC. */
     get closed(): boolean {
+        // A model that lost its slot to a newer one for the same block is closed: it must not act for the pane.
+        if (!bpOwnsPane(this.blockId, this._projections)) return true;
         return bpSnapshot(this.blockId)?.closed ?? true;
     }
 
@@ -325,7 +330,7 @@ export class BrowserViewModel {
         // `bpDispatch` would throw — same semantics as the reducer's
         // `post-close-command-dropped` event, just enforced at the
         // model layer because the slot is gone entirely.
-        if (bpSnapshot(this.blockId) == null) {
+        if (bpSnapshot(this.blockId) == null || !bpOwnsPane(this.blockId, this._projections)) {
             this.diag(`post-close-event-dropped name=${cmd.type} src=${src}`);
             return;
         }
@@ -416,7 +421,8 @@ export class BrowserViewModel {
         // subscription can dispatch: the store throws on an unregistered dispatch
         // (silent drops would defeat the audit ring). Re-registering on hot reload
         // resets the state to initial.
-        bpRegisterPane(blockId, this.projections());
+        this._projections = this.projections();
+        bpRegisterPane(blockId, this._projections);
         installEventSinkOnce();
         this._memoRootDispose = this.createMemos();
         this.subscribeTitleAndFavicon();
@@ -1230,7 +1236,10 @@ export class BrowserViewModel {
     dispose(): void {
         this.diag(`dispose`);
         this.cancelPendingLoadingHide();
-        this._dispatch({ type: "Disposed" }, "dispose");
+        // A model that lost the slot to a newer one (its tab's view was rebuilt and this one is disposed after the
+        // new one registered) leaves the slot alone: marking it closed or dropping it would end the new model's pane.
+        const ownsSlot = bpOwnsPane(this.blockId, this._projections);
+        if (ownsSlot) this._dispatch({ type: "Disposed" }, "dispose");
         if (this._navUnsub) {
             this._navUnsub();
             this._navUnsub = null;
@@ -1271,6 +1280,6 @@ export class BrowserViewModel {
         // is the final step so future post-dispose `_dispatch` calls
         // will throw a clear "unregistered pane" error rather than
         // silently no-oping (the slot store's no-silent-drops rule).
-        bpUnregisterPane(this.blockId);
+        if (ownsSlot) bpUnregisterPane(this.blockId, this._projections);
     }
 }
