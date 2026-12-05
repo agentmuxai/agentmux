@@ -121,7 +121,7 @@ frame its size has changed, as a window resize lays it out. As built: a body tha
 tried once, on the first frame its size has changed, and that catch-up's cost says which it is (cheap: it keeps following;
 over 24 ms: back to the present pace; a late frame: the existing `heavy` demotion to pause-only, unchanged). The state is
 per drag. A "quick" round (cheap or untried bodies) runs between the pace's rounds and does not move the pace's clock or the
-browser pages' tick. The shared "one body per frame" round stays as the guard for a tab of many bodies. Lab: 512 to 30 ms, border no worse.
+browser pages' tick. The shared "one body per frame" round stays as the guard for a tab of many bodies. **Follow-up (macOS look check of PR #9084, nine panes):** one body per frame made six light panes a ring of six frames, so cheap bodies now share a frame, a group that makes the next frame late is halved (no body is blamed for it), the pace's round leaves the cheap bodies to the quick rounds, and a body called heavy by one late frame is cheap again after a quiet catch-up (agent panes stay heavy by kind until S2). Lab: 512 to 30 ms, border no worse.
 Expected: the recording's CPU, Swarm, Shortcuts and Editor panes follow within about two frames.
 
 **S2. Heavy is measured, not named (evidence for the rule exists; the picker's cost needs one measurement).**
