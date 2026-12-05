@@ -82,7 +82,7 @@ fn is_root(roots: &HashMap<u32, u64>, pid: u32, p: &sysinfo::Process) -> bool {
 /// The members of one agent's tree in `sys`: its live `roots` (PID → start
 /// time) and every process whose environment holds `tag`
 /// (`AGENTMUX_BLOCKID=<block>`), then all their descendants. Never srv itself.
-fn members_in(sys: &sysinfo::System, roots: &HashMap<u32, u64>, tag: &OsString) -> Vec<TrackedProcess> {
+fn members_in(sys: &sysinfo::System, roots: &HashMap<u32, u64>, tag: Option<&OsString>) -> Vec<TrackedProcess> {
     let me = std::process::id();
     let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
     for (pid, p) in sys.processes() {
@@ -94,7 +94,7 @@ fn members_in(sys: &sysinfo::System, roots: &HashMap<u32, u64>, tag: &OsString) 
         .processes()
         .iter()
         .filter(|(_, p)| p.status() != sysinfo::ProcessStatus::Zombie)
-        .filter(|(pid, p)| is_root(roots, pid.as_u32(), p) || p.environ().iter().any(|e| e == tag))
+        .filter(|(pid, p)| is_root(roots, pid.as_u32(), p) || tag.is_some_and(|tag| p.environ().iter().any(|e| e == tag)))
         .map(|(pid, _)| pid.as_u32())
         .collect();
     let mut seen: HashSet<u32> = set.iter().copied().collect();
@@ -168,7 +168,7 @@ pub fn block_tag(block_id: &str) -> OsString {
 /// Every live process tagged with `block_id` (and its descendants), from a
 /// fresh scan. What a teardown reports as having escaped its tracker.
 pub fn tagged(block_id: &str) -> Vec<TrackedProcess> {
-    with_snapshot(Some(std::time::Instant::now()), |sys| members_in(sys, &HashMap::new(), &block_tag(block_id)))
+    with_snapshot(Some(std::time::Instant::now()), |sys| members_in(sys, &HashMap::new(), Some(&block_tag(block_id))))
 }
 
 struct Inner {
@@ -181,11 +181,20 @@ struct Inner {
 
 impl Inner {
     fn members(&self, fresh: bool) -> Vec<TrackedProcess> {
+        self.members_by(fresh, Some(&self.tag))
+    }
+
+    /// The tree by its roots and their descendants alone: a process that only carries the block's environment tag is not in it.
+    fn descended(&self) -> Vec<TrackedProcess> {
+        self.members_by(true, None)
+    }
+
+    fn members_by(&self, fresh: bool, tag: Option<&OsString>) -> Vec<TrackedProcess> {
         let after = fresh.then(std::time::Instant::now);
         with_snapshot(after, |sys| {
             let mut roots = self.roots.lock().unwrap_or_else(|e| e.into_inner());
             roots.retain(|pid, started| sys.process(sysinfo::Pid::from_u32(*pid)).is_some_and(|p| same_process(*started, p)));
-            members_in(sys, &roots, &self.tag)
+            members_in(sys, &roots, tag)
         })
     }
 
@@ -260,6 +269,10 @@ impl TrackerHandle for ScanTracker {
 
     fn member_count(&self) -> usize {
         self.inner.members(true).len()
+    }
+
+    fn origin_pids(&self) -> Vec<u32> {
+        self.inner.descended().into_iter().map(|p| p.pid).collect()
     }
 }
 
@@ -379,6 +392,24 @@ mod tests {
         let _ = root.wait();
         let _ = other.kill();
         let _ = other.wait();
+    }
+
+    /// `origin_pids` is the roots and their descendants alone: a process that only carries the block's environment tag is a
+    /// member of the tree for teardown, and is not one for deciding where a sender came from.
+    #[test]
+    fn origin_pids_leave_out_a_process_that_only_carries_the_tag() {
+        let block = format!("scan-test-origin-{}", std::process::id());
+        let tracker = ScanTracker::new(&block);
+        let mut root = spawn("exec sleep 4051", None);
+        tracker.assign_process(root.id()).unwrap();
+        let mut copied = spawn("exec sleep 4052", Some(&block));
+        assert!(wait_for(|| commands(&tracker).iter().any(|c| c == "sleep 4052")), "{:?}", commands(&tracker));
+        assert!(tracker.member_pids().contains(&copied.id()), "the tagged process is a member");
+        let origin = tracker.origin_pids();
+        assert!(origin.contains(&root.id()), "the root is in its own tree");
+        assert!(!origin.contains(&copied.id()), "a process that only copied the environment is not");
+        let _ = (root.kill(), copied.kill());
+        let _ = (root.wait(), copied.wait());
     }
 
     /// Dropping the tracker (the agent's block is gone) ends what it left.

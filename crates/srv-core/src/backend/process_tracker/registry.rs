@@ -479,6 +479,14 @@ impl AgentProcessRegistry {
         trackers.into_iter().find(|(_, t)| t.member_pids().iter().any(|m| pids.contains(m))).map(|(id, _)| id)
     }
 
+    /// [`agent_block_holding`](Self::agent_block_holding) by how a process was started alone: a process that only carries a
+    /// block's environment tag (a copy of an agent's environment) is not in its tree.
+    pub fn agent_block_by_origin(&self, pids: &[u32]) -> Option<String> {
+        let trackers: Vec<(String, Arc<dyn TrackerHandle>)> =
+            self.inner.lock().iter().filter(|(_, e)| e.agent).map(|(id, e)| (id.clone(), e.tracker.clone())).collect();
+        trackers.into_iter().find(|(_, t)| t.origin_pids().iter().any(|m| pids.contains(m))).map(|(id, _)| id)
+    }
+
     /// The PIDs in every agent block's process tree, each with its block.
     pub fn agent_member_pids(&self) -> Vec<(String, u32)> {
         let trackers: Vec<(String, Arc<dyn TrackerHandle>)> =

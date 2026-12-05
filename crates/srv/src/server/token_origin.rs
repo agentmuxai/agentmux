@@ -5,12 +5,16 @@
 //! tied to the process that holds the other end of its connection; the token is taken only when that process is inside the
 //! tree of the agent the token names. A process outside every agent's tree, or inside another agent's, is refused.
 //!
-//! Where the process cannot be determined (the peer is not on IPv4 loopback, the system's tables could not be read, no process
-//! was found) the token is taken and the case is counted (`m4.token_origin_undetermined`), once per connection.
+//! A sender on this host that reached srv by an address other than IPv4 loopback (the host's own LAN address, `::1`) cannot be
+//! placed in a tree, and is refused: the agent's own tools connect over IPv4 loopback.
+//!
+//! Where the process cannot be determined (the peer is a host other than this one, the system's tables could not be read, no
+//! process was found) the token is taken and the case is counted (`m4.token_origin_undetermined`), once per connection.
 //!
 //! The answer is kept per connection for [`TTL`], so a connection that keeps its socket open is looked up once.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -29,6 +33,8 @@ pub(crate) enum Located {
     Agent(String),
     /// Found, and inside no agent's tree.
     NoAgent,
+    /// A process on this host that reached srv by an address the process lookup does not cover.
+    ThisHostUnplaced,
     /// Could not be said.
     Undetermined,
 }
@@ -46,7 +52,7 @@ pub(crate) enum Verdict {
 pub(crate) fn decide(token_uid: &str, located: &Located) -> Verdict {
     match located {
         Located::Agent(uid) if uid == token_uid => Verdict::Honour,
-        Located::Agent(_) | Located::NoAgent => Verdict::Refuse,
+        Located::Agent(_) | Located::NoAgent | Located::ThisHostUnplaced => Verdict::Refuse,
         Located::Undetermined => Verdict::AdmitUndetermined,
     }
 }
@@ -57,6 +63,10 @@ pub(crate) const REFUSED_TEXT: &str = "this credential is honoured only from the
 struct Kept {
     at: Instant,
     located: Located,
+    /// The process found at the other end, for the log line of a refusal.
+    pid: Option<u32>,
+    /// A refusal on this connection has been logged.
+    warned: bool,
 }
 
 static KEPT: Mutex<Option<HashMap<u64, Kept>>> = Mutex::new(None);
@@ -68,7 +78,9 @@ fn get_in(table: &Table, id: u64, now: Instant) -> Option<Located> {
     table.get(&id).filter(|k| now.duration_since(k.at) < TTL).map(|k| k.located.clone())
 }
 
-fn put_in(table: &mut Table, id: u64, located: Located, now: Instant) {
+/// Keeps what was found for connection `id`. Full of fresh entries, each insert scans the table (at most [`MAX_KEPT`] entries)
+/// while the caller holds the table's lock: a flood of new connections pays that scan per request, and no more.
+fn put_in(table: &mut Table, id: u64, found: Found, now: Instant) {
     if table.len() >= MAX_KEPT {
         table.retain(|_, k| now.duration_since(k.at) < TTL);
     }
@@ -77,7 +89,16 @@ fn put_in(table: &mut Table, id: u64, located: Located, now: Instant) {
             table.remove(&oldest);
         }
     }
-    table.insert(id, Kept { at: now, located });
+    table.insert(id, Kept { at: now, located: found.located, pid: found.pid, warned: false });
+}
+
+/// Whether this is the first refusal on connection `id` (and so is logged), and the process found there. A connection no longer
+/// kept counts as a first refusal.
+fn first_refusal_in(table: &mut Table, id: u64) -> (bool, Option<u32>) {
+    match table.get_mut(&id) {
+        Some(k) => (!std::mem::replace(&mut k.warned, true), k.pid),
+        None => (true, None),
+    }
 }
 
 fn kept(id: u64, now: Instant) -> Option<Located> {
@@ -85,26 +106,57 @@ fn kept(id: u64, now: Instant) -> Option<Located> {
     get_in(guard.as_ref()?, id, now)
 }
 
-fn keep(id: u64, located: Located, now: Instant) {
+fn keep(id: u64, found: Found, now: Instant) {
     let mut guard = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-    put_in(guard.get_or_insert_with(HashMap::new), id, located, now);
+    put_in(guard.get_or_insert_with(HashMap::new), id, found, now);
+}
+
+fn first_refusal(id: u64) -> (bool, Option<u32>) {
+    let mut guard = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    first_refusal_in(guard.get_or_insert_with(HashMap::new), id)
+}
+
+/// What a lookup found: where the sender stands, and the process at the other end when there was one.
+struct Found {
+    located: Located,
+    pid: Option<u32>,
+}
+
+impl Found {
+    fn of(located: Located) -> Self {
+        Found { located, pid: None }
+    }
+}
+
+/// Whether a sender on `peer` is a process on this host that the process lookup does not cover: it did not connect from IPv4
+/// loopback to IPv4 loopback, and its address is `::1` or the address of one of this host's own interfaces.
+fn this_host_unplaced(peer: SocketAddr, server: SocketAddr, this_host: &HashSet<IpAddr>) -> bool {
+    let (peer_ip, server_ip) = (peer.ip().to_canonical(), server.ip().to_canonical());
+    let covered = peer_ip.is_ipv4() && peer_ip.is_loopback() && server_ip.is_ipv4() && server_ip.is_loopback();
+    !covered && (peer_ip.is_loopback() || this_host.contains(&peer_ip))
 }
 
 /// Where the sender of a request on `conn` stands. Reads the process tables, so it runs off the async threads.
-fn locate(state: &AppState, conn: Conn) -> Located {
+fn locate(state: &AppState, conn: Conn) -> Found {
     #[cfg(test)]
     if let Some(located) = hook::take() {
-        return located;
+        return Found::of(located);
     }
-    let Some(server) = conn.local else { return Located::Undetermined };
-    let Some(pid) = super::peer_process::owner_of(conn.peer, server) else { return Located::Undetermined };
-    let Some(registry) = crate::backend::process_tracker::registry::global() else { return Located::Undetermined };
-    let Some(chain) = super::confirm_peer::ancestors_of(pid) else { return Located::Undetermined };
-    match registry.agent_block_holding(&chain) {
-        None => Located::NoAgent,
+    let Some(server) = conn.local else { return Found::of(Located::Undetermined) };
+    let Some(pid) = super::peer_process::owner_of(conn.peer, server) else {
+        let this_host = crate::backend::lan::listeners::cached_local_addresses();
+        let located = if this_host_unplaced(conn.peer, server, &this_host) { Located::ThisHostUnplaced } else { Located::Undetermined };
+        return Found::of(located);
+    };
+    let found = |located| Found { located, pid: Some(pid) };
+    let Some(registry) = crate::backend::process_tracker::registry::global() else { return found(Located::Undetermined) };
+    let Some(chain) = super::confirm_peer::ancestors_of(pid) else { return found(Located::Undetermined) };
+    // By how the process was started, never by its environment: a copy of an agent's environment is not its tree.
+    match registry.agent_block_by_origin(&chain) {
+        None => found(Located::NoAgent),
         Some(block) => match crate::backend::agent_resolve::uid_for_block(&state.mstore, &block) {
-            Some(uid) => Located::Agent(uid),
-            None => Located::Undetermined,
+            Some(uid) => found(Located::Agent(uid)),
+            None => found(Located::Undetermined),
         },
     }
 }
@@ -120,8 +172,9 @@ pub(crate) async fn check(state: &AppState, conn: Option<Conn>, uid: &str) -> Ve
         Some(located) => located,
         None => {
             let state = state.clone();
-            let located = tokio::task::spawn_blocking(move || locate(&state, conn)).await.unwrap_or(Located::Undetermined);
-            keep(conn.id, located.clone(), now);
+            let found = tokio::task::spawn_blocking(move || locate(&state, conn)).await.unwrap_or(Found::of(Located::Undetermined));
+            let located = found.located.clone();
+            keep(conn.id, found, now);
             if located == Located::Undetermined {
                 crate::backend::agent_resolve::record_uid_fallback("m4.token_origin_undetermined");
                 tracing::warn!(peer = %conn.peer, "an agent's token came from a process that could not be determined; it was taken");
@@ -132,8 +185,33 @@ pub(crate) async fn check(state: &AppState, conn: Option<Conn>, uid: &str) -> Ve
     let verdict = decide(uid, &located);
     if verdict == Verdict::Refuse {
         crate::backend::agent_resolve::record_uid_fallback("m4.token_origin_refused");
+        let (first, pid) = first_refusal(conn.id);
+        if first {
+            log_refusal(uid, conn.peer, pid, &located).await;
+        }
     }
     verdict
+}
+
+/// One warning for a refused connection: whose token it carried and who sent it, never the token.
+async fn log_refusal(uid: &str, peer: SocketAddr, pid: Option<u32>, located: &Located) {
+    let image = match pid {
+        Some(pid) => tokio::task::spawn_blocking(move || {
+            agentmux_procstats::snapshot().ok().and_then(|all| all.into_iter().find(|p| p.pid == pid)).map(|p| p.name)
+        })
+        .await
+        .ok()
+        .flatten(),
+        None => None,
+    };
+    tracing::warn!(
+        token_uid = uid,
+        %peer,
+        peer_pid = ?pid,
+        peer_image = image.as_deref().unwrap_or("unknown"),
+        found = ?located,
+        "an agent's token was refused: it came from outside the process tree of the agent it was issued to"
+    );
 }
 
 /// What a test makes the next lookup find: no process table, no tracker.
@@ -162,6 +240,33 @@ mod tests {
         assert_eq!(decide("uid-a", &Located::Agent("uid-a".into())), Verdict::Honour);
         assert_eq!(decide("uid-a", &Located::Agent("uid-b".into())), Verdict::Refuse);
         assert_eq!(decide("uid-a", &Located::NoAgent), Verdict::Refuse);
+        assert_eq!(decide("uid-a", &Located::ThisHostUnplaced), Verdict::Refuse);
+    }
+
+    #[test]
+    fn a_sender_on_this_host_that_came_by_another_address_is_told_from_another_host() {
+        let this_host: HashSet<IpAddr> = ["203.0.113.20".parse().unwrap(), "2001:db8::20".parse().unwrap()].into();
+        let at = |s: &str| -> SocketAddr { s.parse().unwrap() };
+        // IPv4 loopback to IPv4 loopback is what the process lookup covers.
+        assert!(!this_host_unplaced(at("127.0.0.1:5000"), at("127.0.0.1:9000"), &this_host));
+        // The host's own LAN address, `::1`, and an IPv4 address mapped into IPv6 are this host's, and are not covered.
+        assert!(this_host_unplaced(at("203.0.113.20:5000"), at("203.0.113.20:9000"), &this_host));
+        assert!(this_host_unplaced(at("[2001:db8::20]:5000"), at("[2001:db8::20]:9000"), &this_host));
+        assert!(this_host_unplaced(at("[::1]:5000"), at("[::1]:9000"), &this_host));
+        assert!(this_host_unplaced(at("[::ffff:203.0.113.20]:5000"), at("203.0.113.20:9000"), &this_host));
+        // Another host (a LAN peer, a virtual-machine guest) is not this host's.
+        assert!(!this_host_unplaced(at("203.0.113.77:5000"), at("203.0.113.20:9000"), &this_host));
+        assert!(!this_host_unplaced(at("198.51.100.2:5000"), at("198.51.100.1:9000"), &this_host));
+    }
+
+    #[test]
+    fn a_refusal_is_logged_once_per_connection() {
+        let now = Instant::now();
+        let mut table = Table::new();
+        put_in(&mut table, 5, Found { located: Located::NoAgent, pid: Some(4242) }, now);
+        assert_eq!(first_refusal_in(&mut table, 5), (true, Some(4242)));
+        assert_eq!(first_refusal_in(&mut table, 5), (false, Some(4242)));
+        assert_eq!(first_refusal_in(&mut table, 6).0, true, "a connection no longer kept is logged again");
     }
 
     #[test]
@@ -173,7 +278,7 @@ mod tests {
     fn what_was_found_is_kept_for_the_ttl_and_not_past_it() {
         let now = Instant::now();
         let mut table = Table::new();
-        put_in(&mut table, 1, Located::Agent("uid-a".into()), now);
+        put_in(&mut table, 1, Found::of(Located::Agent("uid-a".into())), now);
         assert_eq!(get_in(&table, 1, now + TTL - Duration::from_secs(1)), Some(Located::Agent("uid-a".into())));
         assert_eq!(get_in(&table, 1, now + TTL), None);
         assert_eq!(get_in(&table, 2, now), None, "another connection has its own answer");
@@ -184,7 +289,7 @@ mod tests {
         let now = Instant::now();
         let mut table = Table::new();
         for id in 0..(MAX_KEPT as u64 + 50) {
-            put_in(&mut table, id, Located::NoAgent, now);
+            put_in(&mut table, id, Found::of(Located::NoAgent), now);
         }
         assert!(table.len() <= MAX_KEPT, "{} connections kept", table.len());
     }

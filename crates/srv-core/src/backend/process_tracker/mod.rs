@@ -206,6 +206,14 @@ pub trait TrackerHandle: Send + Sync {
         self.list_members().into_iter().map(|p| p.pid).collect()
     }
 
+    /// The PIDs that are in this tree because of how they were started (the roots and what descends from them, or the
+    /// kernel's own grouping), never because of what their environment says. [`member_pids`](Self::member_pids) on a tracker
+    /// that also counts processes carrying the block's environment tag includes a process that merely inherited that
+    /// environment; a decision that must not admit one reads this.
+    fn origin_pids(&self) -> Vec<u32> {
+        self.member_pids()
+    }
+
     /// CPU time the whole tree has used, in nanoseconds, **including members
     /// that have exited** (a Job Object's accounting, a cgroup's `cpu.stat`),
     /// so a burst of short-lived build processes isn't lost between two
