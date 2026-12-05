@@ -143,6 +143,17 @@ describe("recovery notices", () => {
         expect(removed.at(-1)).toBe("incident-r1");
     });
 
+    it("keeps records that differ in what was lost as separate notices", async () => {
+        vi.resetModules();
+        const { surfaceIncidents } = await import("./incidents");
+        const one = { id: "s1", at_ms: Date.now() - 2_000, kind: "srv_restarted", what: "AgentMux's background service restarted", did: ["1 running agent was stopped with the service."], lost: ["Whatever it had under way in its current turn."] };
+        const three = { ...one, id: "s2", at_ms: Date.now() - 1_000, did: ["3 running agents were stopped with the service."], lost: ["Whatever each had under way in its current turn."] };
+        api.listIncidents.mockResolvedValue({ incidents: [three, one] });
+        await surfaceIncidents();
+        expect(pushed.map((n) => n.id)).toEqual(["incident-s1", "incident-s2"]);
+        expect(pushed.every((n) => !String(n.title).includes("times"))).toBe(true);
+    });
+
     it("closes a restart notice that is over a day old instead of showing it at the next start", async () => {
         vi.resetModules();
         const { surfaceIncidents, recentIncidents, hasOpenIncident } = await import("./incidents");

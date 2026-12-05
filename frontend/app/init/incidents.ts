@@ -69,9 +69,11 @@ const RECOVERED_KINDS = new Set(["host_restarted", "host_restarted_safe_mode", "
 /** How long a notice of a `RECOVERED_KINDS` kind stays unread before it is closed for the user. */
 export const RECOVERED_NOTICE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-/** What a notice says, so a repeat of it is the same notice: two crashes of the window are one notice seen twice. */
+/** Everything a notice says, so a repeat of it is the same notice: two crashes of the window are one notice seen
+ *  twice, while records that differ in what was kept or may be lost (a service restart that stopped one agent, another
+ *  that stopped three) are two, and neither's words are hidden behind the other's. */
 function noticeKey(i: Incident): string {
-    return `${i.kind}\u0000${i.what}`;
+    return [i.kind, i.what, i.cause ?? "", ...(i.did ?? []), "\u0001", ...(i.lost ?? [])].join("\u0000");
 }
 
 /** The notices open in this window: each one's records, and the id of the toast on show for it. */
