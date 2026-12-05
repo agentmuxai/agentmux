@@ -955,6 +955,7 @@ fn facts(paths: &DataPaths, port: u16, srv_flag: Option<&Path>, web_dir_flag: Op
         service_installed: service_text.is_some(),
         service_names_exe: service_text.zip(exe).map(|(text, exe)| service::file_names_exe(&text, &exe)),
         windows_service: winsvc_cli::doctor_facts(&paths.channel),
+        install_folders: doctor::install_folders(exe_dir().ok().map(|d| d.join("agentmux")).as_deref(), &paths.instance_dir, VERSION),
     }
 }
 
