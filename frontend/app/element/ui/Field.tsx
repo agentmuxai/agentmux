@@ -192,9 +192,11 @@ function CompactRow(props: { parts: FieldParts; ghosted: () => boolean }): JSX.E
         setFilled(!!text && text.value !== "");
     };
     // The explanation renders in a portal, outside the row: a press or focus on a link inside it is not leaving the field.
+    // Only this field's own panel: another field's open panel is somewhere else to be.
+    let tip: HTMLDivElement | undefined;
     const inside = (n: EventTarget | null) =>
         n instanceof Element
-            ? !!(root?.contains(n) || n.closest(".ui-field-tip"))
+            ? !!(root?.contains(n) || (tip && n.closest(".ui-field-tip") === tip))
             : n instanceof Node && !!root?.contains(n);
     // A pinned explanation closes on a press outside the row (the mark takes no focus, so there is no blur to close it), on Escape and on Tab.
     createEffect(() => {
@@ -236,7 +238,7 @@ function CompactRow(props: { parts: FieldParts; ghosted: () => boolean }): JSX.E
                 disable={!hasTip()}
                 forceOpen={hasTip() && (focused() || pinned())}
                 content={
-                    <div class="ui-field-tip">
+                    <div ref={tip} class="ui-field-tip">
                         <Show when={heading()}>
                             <div class="ui-field-tip-title">{field().label}</div>
                         </Show>
