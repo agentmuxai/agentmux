@@ -35,7 +35,7 @@
         "@emnapi/core": "^1.11.1",
         "@emnapi/runtime": "^1.11.1",
         "@emnapi/wasi-threads": "^1.2.2",
-        "@eslint/js": "^8.57.0",
+        "@eslint/js": "^10.0.1",
         "@solidjs/testing-library": "^0.8.10",
         "@tailwindcss/vite": "^4.1.18",
         "@testing-library/jest-dom": "^6.9.1",
@@ -52,7 +52,7 @@
         "@typescript/native": "npm:typescript@^7.0.2",
         "@vitest/coverage-istanbul": "5.0.3",
         "csstype": "^3.2.3",
-        "eslint": "^8.57.0",
+        "eslint": "^10.16.0",
         "eslint-config-prettier": "^10.1.8",
         "jsdom": "^29.1.1",
         "knip": "^5.88.1",
@@ -139,7 +139,7 @@
     "overrides": {
         "brace-expansion@5.x": "^5.0.8",
         "@typescript-eslint/typescript-estree": {
-            "minimatch": "^11.0.1"
+            "minimatch": "^11.0.10"
         },
         "tsconfck": {
             "typescript": "$typescript"
