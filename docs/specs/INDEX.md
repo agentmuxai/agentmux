@@ -260,6 +260,12 @@ partial list.
 |---|---|---|---|---|
 | [`SPEC_AGENT_WAITING_AMBIENT_SOUND_2026_06_19`](SPEC_AGENT_WAITING_AMBIENT_SOUND_2026_06_19.md) | SPEC: Agent Waiting Ambient Sound | proposed | 2026-06-19 |  |
 
+### themes
+
+| Spec | Title | Status | Date | Replaces / replaced by |
+|---|---|---|---|---|
+| [`SPEC_OMARCHY_THEMES_2026_12_04`](SPEC_OMARCHY_THEMES_2026_12_04.md) | SPEC: The Omarchy themes for AgentMux (2026-12-04) | implemented | 2026-12-04 |  |
+
 ### unsorted
 
 No `**Area:**` line yet (or one that is not a short plain name), newest

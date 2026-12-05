@@ -1,6 +1,8 @@
 # SPEC: The Omarchy themes for AgentMux (2026-12-04)
 
-Status: draft for approval. Owner of the spec: Rafe@narko. Build: #49218 (waits for approval). Task: #49217.
+**Status:** implemented — the Omarchy themes shipped in PR #9126 (#49218): the 24 palettes are the only themes and Anduril Bluechip is the default. Owner of the spec: Rafe@narko; build: Loap@narko.
+
+**Area:** themes
 
 ## Requirement
 
