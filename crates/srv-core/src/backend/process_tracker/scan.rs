@@ -75,20 +75,6 @@ fn same_process(started_ms: u64, p: &sysinfo::Process) -> bool {
     started_ms.abs_diff(p.start_time() * 1000) <= 1000
 }
 
-/// The session `pid` is in (the pid of the session's leader), if the system says. A pane's process is its own session's leader,
-/// and what it starts keeps the session unless it starts one of its own.
-#[cfg(unix)]
-fn session_of(pid: u32) -> Option<u32> {
-    // SAFETY: getsid(2) only reads the process table.
-    let session = unsafe { libc::getsid(pid as libc::pid_t) };
-    (session > 0).then_some(session as u32)
-}
-
-#[cfg(not(unix))]
-fn session_of(_pid: u32) -> Option<u32> {
-    None
-}
-
 fn is_root(roots: &HashMap<u32, u64>, pid: u32, p: &sysinfo::Process) -> bool {
     roots.get(&pid).is_some_and(|started| same_process(*started, p))
 }
@@ -203,24 +189,13 @@ impl Inner {
         })
     }
 
-    /// Whether the sender `chain` (a process and its ancestors) is in this agent's tree: one of its roots is in the chain, or
-    /// the sender (`chain[0]`) is in a session the agent's own process leads. A background job, a `nohup` and a double-forked
-    /// child of the agent's shell stay in the session of the pane they were started in after their parent exits and the system
-    /// hands them to init; a process that starts a session of its own (a daemon, a tmux server) does not, and neither does
-    /// one that only holds a copy of the environment. Reads the snapshot the other readers share, never a scan of its own: the
-    /// chain is already a fresh read of the process table, and a root has been in the table since it was assigned.
+    /// Whether one of this agent's roots is in `chain`, a process and its ancestors: the peer descends from the agent's CLI.
+    /// Reads the snapshot the other readers share, never a scan of its own: the chain is already a fresh read of the process
+    /// table, and a root has been in the table since it was assigned.
     fn rooted_in(&self, chain: &[u32]) -> bool {
         let roots = self.roots.lock().unwrap_or_else(|e| e.into_inner()).clone();
         with_snapshot(None, |sys| {
-            let live_roots: Vec<u32> = roots
-                .iter()
-                .filter(|(pid, started)| sys.process(sysinfo::Pid::from_u32(**pid)).is_some_and(|p| same_process(**started, p)))
-                .map(|(pid, _)| *pid)
-                .collect();
-            live_roots.iter().any(|root| chain.contains(root))
-                || chain.first().is_some_and(|peer| {
-                    session_of(*peer).is_some_and(|session| live_roots.iter().any(|root| *root == session && session_of(*root) == Some(session)))
-                })
+            roots.iter().any(|(pid, started)| chain.contains(pid) && sys.process(sysinfo::Pid::from_u32(*pid)).is_some_and(|p| same_process(*started, p)))
         })
     }
 
@@ -420,51 +395,22 @@ mod tests {
         let _ = other.wait();
     }
 
-    fn spawn_in_own_session(script: &str) -> std::process::Child {
-        use std::os::unix::process::CommandExt;
-        let mut cmd = std::process::Command::new("sh");
-        cmd.args(["-c", script]);
-        // SAFETY: setsid(2) between fork and exec, as a pane's pty child does.
-        unsafe {
-            cmd.pre_exec(|| {
-                libc::setsid();
-                Ok(())
-            });
-        }
-        cmd.spawn().expect("spawn sh")
-    }
-
-    /// A sender is in the tree by its ancestors or by the session the agent's own process leads, and not by the environment tag:
-    /// a background job stays in it after its parent exits and is handed to init; a process that starts a session of its own,
-    /// one that only copied the environment, and an unrelated one do not.
+    /// A peer is in the tree by its ancestors: a descendant of an assigned root is, and a process that only carries the block's
+    /// environment tag is a member of the tree for teardown and is not one for deciding where a sender came from.
     #[test]
-    fn a_sender_is_in_the_tree_by_ancestry_or_session_and_not_by_the_environment_tag() {
+    fn a_peer_is_in_the_tree_by_its_ancestors_and_not_by_the_environment_tag() {
         let block = format!("scan-test-origin-{}", std::process::id());
         let tracker = ScanTracker::new(&block);
-        // The root leads a session; its worker is started by a subshell that exits at once, so it is handed to init.
-        let mut root = spawn_in_own_session("(sleep 4061 &); sleep 4062");
+        let mut root = spawn("exec sleep 4051", None);
         tracker.assign_process(root.id()).unwrap();
         let mut copied = spawn("exec sleep 4052", Some(&block));
-        let mut unrelated = spawn("exec sleep 4063", None);
-        let mut daemon = spawn_in_own_session("exec sleep 4064");
         assert!(wait_for(|| commands(&tracker).iter().any(|c| c == "sleep 4052")), "{:?}", commands(&tracker));
         assert!(tracker.member_pids().contains(&copied.id()), "the tagged process is a member");
         assert!(tracker.holds_by_origin(&[root.id()]), "the root is in its own tree");
+        assert!(tracker.holds_by_origin(&[u32::MAX - 1, root.id()]), "a descendant has the root in its chain");
         assert!(!tracker.holds_by_origin(&[copied.id()]), "a process that only copied the environment is not");
-        assert!(!tracker.holds_by_origin(&[unrelated.id()]), "an unrelated process is not");
-        assert!(!tracker.holds_by_origin(&[daemon.id()]), "a process in a session of its own is not");
-        let worker = || {
-            let all = agentmux_procstats::snapshot().unwrap();
-            all.into_iter().find(|p| p.name == "sleep" && p.ppid != Some(root.id()) && session_of(p.pid) == Some(root.id())).map(|p| p.pid)
-        };
-        assert!(wait_for(|| worker().is_some()), "the worker started in the root's session");
-        let worker = worker().unwrap();
-        assert!(tracker.holds_by_origin(&[worker]), "a background job of the agent's shell is in its tree with no live parent");
-        for child in [&mut root, &mut copied, &mut unrelated, &mut daemon] {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        kill_now(worker);
+        let _ = (root.kill(), copied.kill());
+        let _ = (root.wait(), copied.wait());
     }
 
     /// Dropping the tracker (the agent's block is gone) ends what it left.
