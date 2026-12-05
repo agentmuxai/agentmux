@@ -228,7 +228,6 @@
 113 crates/srv/src/bootstrap/watchers.rs::start_parent_watcher
 111 crates/srv/src/messaging/discord/gateway.rs::handle_dispatch
 104 crates/srv/src/sagas/agent_teardown.rs::close_cli
-123 crates/srv/src/sagas/close_pane.rs::run_inner
 101 crates/srv/src/sagas/delete_block.rs::run_inner
 115 crates/srv/src/sagas/delete_tab.rs::run
 111 crates/srv/src/sagas/pending_shutdown.rs::request_within
