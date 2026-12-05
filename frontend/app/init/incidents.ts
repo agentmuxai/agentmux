@@ -74,8 +74,34 @@ function noticeKey(i: Incident): string {
     return `${i.kind}\u0000${i.what}`;
 }
 
-/** The notices open in this window: each one's newest record and the ids of its earlier records. */
-const open = new Map<string, { latest: Incident; earlier: string[] }>();
+/** The notices open in this window: each one's records, and the id of the toast on show for it. */
+const open = new Map<string, { records: Incident[]; toastId: string }>();
+
+/** (Re)draw the toast of the notice `key`: the newest record's words, the count of its records; no records, no toast. */
+function render(key: string): void {
+    const n = open.get(key);
+    if (!n) return;
+    if (!n.records.length) {
+        open.delete(key);
+        removeNotificationById(n.toastId);
+        return;
+    }
+    const latest = n.records.reduce((a, b) => (b.at_ms >= a.at_ms ? b : a));
+    // The toast is keyed by its newest record, so a newer one replaces it (a toast with the same id is updated).
+    if (n.toastId && n.toastId !== incidentToastId(latest.id)) removeNotificationById(n.toastId);
+    n.toastId = incidentToastId(latest.id);
+    const toast = incidentNotification(
+        latest,
+        n.records.filter((r) => r !== latest).map((r) => r.id)
+    );
+    const acknowledgeAll = toast.onClose;
+    // Closed by the user here: the whole notice is closed, so the acknowledgements coming back do not draw it again.
+    toast.onClose = () => {
+        open.delete(key);
+        acknowledgeAll?.();
+    };
+    pushNotification(toast);
+}
 
 /** How many incidents the status bar's history keeps (§4.3). */
 export const HISTORY_MAX = 20;
@@ -101,28 +127,20 @@ function acknowledged(id: string): void {
 function show(i: Incident): void {
     if (!i?.id || i.acknowledged_at_ms) return;
     const key = noticeKey(i);
-    const shown = open.get(key);
-    if (shown && (shown.latest.id === i.id || shown.earlier.includes(i.id))) return;
-    let earlier: string[] = [];
-    let latest = i;
-    if (shown) {
-        // A record older than the one on show (a list read after the event) joins as an earlier one.
-        const newer = shown.latest.at_ms >= i.at_ms;
-        latest = newer ? shown.latest : i;
-        earlier = [...shown.earlier, newer ? i.id : shown.latest.id];
-        removeNotificationById(incidentToastId(shown.latest.id));
-    }
-    open.set(key, { latest, earlier });
-    pushNotification(incidentNotification(latest, earlier));
+    const n = open.get(key);
+    if (n?.records.some((r) => r.id === i.id)) return;
+    if (n) n.records.push(i);
+    else open.set(key, { records: [i], toastId: "" });
+    render(key);
 }
 
-/** The notice `id` belongs to is closed (here or in another window): drop it and its toast. */
+/** Record `id` is acknowledged (here or in another window): it leaves its notice, which stays open for the records
+ *  that are not. */
 function close(id: string): void {
     for (const [key, n] of open) {
-        if (n.latest.id === id || n.earlier.includes(id)) {
-            open.delete(key);
-            removeNotificationById(incidentToastId(n.latest.id));
-        }
+        if (!n.records.some((r) => r.id === id)) continue;
+        n.records = n.records.filter((r) => r.id !== id);
+        render(key);
     }
 }
 

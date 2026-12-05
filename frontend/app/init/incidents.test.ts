@@ -110,13 +110,37 @@ describe("recovery notices", () => {
         api.acknowledgeIncident.mockClear();
         pushed.at(-1)?.onClose?.();
         expect(api.acknowledgeIncident.mock.calls.map((c) => c[0] as string).sort()).toEqual(["r1", "r2", "r3", "r4"]);
-        // Closed (here or in another window): the toast goes, and a later one starts a new count.
-        removed.length = 0;
-        handlers.get("incident-acknowledged")?.({ id: "r2" });
-        expect(removed).toEqual(["incident-r4"]);
-        handlers.get("incident-recorded")?.({ ...restart, id: "r5", at_ms: restart.at_ms + 9_000 });
+        // Closed by the user here: acknowledging each record does not bring the toast back.
+        const before = pushed.length;
+        for (const id of ["r1", "r2", "r3", "r4"]) handlers.get("incident-acknowledged")?.({ id });
+        expect(pushed.length).toBe(before);
+        // A record of that notice recorded later starts a new count.
+        handlers.get("incident-recorded")?.({ ...restart, id: "r4b", at_ms: restart.at_ms + 3_500 });
         expect(pushed.at(-1)?.title).toBe("AgentMux restarted its window after it stopped unexpectedly");
-        handlers.get("incident-acknowledged")?.({ id: "r5" });
+        handlers.get("incident-acknowledged")?.({ id: "r4b" });
+    });
+
+    it("keeps a notice open for the records that are not acknowledged when another window closes one", async () => {
+        vi.resetModules();
+        const { surfaceIncidents } = await import("./incidents");
+        const restart = { id: "r1", at_ms: Date.now() - 3_000, kind: "host_restarted", what: "AgentMux restarted its window after it stopped unexpectedly" };
+        api.listIncidents.mockResolvedValue({ incidents: [{ ...restart, id: "r2", at_ms: restart.at_ms + 1_000 }, { ...restart, id: "r3", at_ms: restart.at_ms + 2_000 }, restart] });
+        await surfaceIncidents();
+        removed.length = 0;
+        pushed.length = 0;
+        // One record closed in another window (a day-old one expiring there): the others stay on show, recounted.
+        handlers.get("incident-acknowledged")?.({ id: "r2" });
+        expect(removed).toEqual([]);
+        expect(pushed.at(-1)?.id).toBe("incident-r3");
+        expect(pushed.at(-1)?.title).toContain("(2 times)");
+        // The newest one closed: the toast is keyed by the next newest, and the notice goes on.
+        handlers.get("incident-acknowledged")?.({ id: "r3" });
+        expect(removed).toEqual(["incident-r3"]);
+        expect(pushed.at(-1)?.id).toBe("incident-r1");
+        expect(pushed.at(-1)?.title).toBe("AgentMux restarted its window after it stopped unexpectedly");
+        // The last one: the toast goes.
+        handlers.get("incident-acknowledged")?.({ id: "r1" });
+        expect(removed.at(-1)).toBe("incident-r1");
     });
 
     it("closes a restart notice that is over a day old instead of showing it at the next start", async () => {
