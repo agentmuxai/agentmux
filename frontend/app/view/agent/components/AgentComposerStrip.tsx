@@ -42,6 +42,7 @@
 
 import type { AutoCompactPoint } from "@/app/store/agent-pane-state/auto-compact";
 import type { CompactionState } from "@/app/store/agent-pane-state/types";
+import type { ContextCompactedNode } from "../../../agent-model/types";
 import { formatCompactNumber } from "@/util/format-count";
 import clsx from "clsx";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, type Accessor, type JSX } from "solid-js";
@@ -86,6 +87,8 @@ interface AgentComposerStripProps {
     /** Where auto-compaction happens (auto-compact.ts): the CLI's own point,
      *  "off", or — when absent — the default window − 33K, assumed. */
     autoCompact?: AutoCompactPoint | null;
+    /** The latest compaction in the conversation, for the reading's hover; null: none yet. Left out, the hover says nothing about compactions. */
+    lastCompaction?: ContextCompactedNode | null;
     /** Resolved model id on the last main-agent reply (the Runtime menu shows it). */
     lastReplyModel?: string | null;
     /** Durable logged-in/out state (useAgentControllerStatus's authStatus) —
@@ -472,7 +475,13 @@ function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
                         ctxClass={d.ctxClass()}
                         title={
                             props.contextTokens != null
-                                ? contextTitle(props.contextTokens, props.contextWindow, props.contextNote, props.autoCompact) +
+                                ? contextTitle(
+                                      props.contextTokens,
+                                      props.contextWindow,
+                                      props.contextNote,
+                                      props.autoCompact,
+                                      props.lastCompaction === undefined ? undefined : { last: props.lastCompaction, running: props.compacting },
+                                  ) +
                                   // The countdown is not drawn when tight: the tooltip has it.
                                   (compact() && d.ctxCountdownText() ? ` ${d.ctxCountdownText()}` : "")
                                 : undefined
