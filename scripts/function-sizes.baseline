@@ -365,7 +365,7 @@
 127 frontend/app/view/sysinfo/sysinfo-model.ts::sampleReducer
 290 frontend/app/view/term/term.tsx::TerminalView
 218 frontend/app/view/term/termViewModel.ts::TermViewModel::constructor
-127 frontend/app/view/term/termwrap.ts::TermWrap::constructor
+112 frontend/app/view/term/termwrap.ts::TermWrap::constructor
 268 frontend/app/view/term/termwrap.ts::TermWrap::init
 125 frontend/app/view/toolchain/CliDiskSpace.tsx::CliDiskSpace
 102 frontend/app/view/toolchain/SystemToolInstallInline.tsx::SystemToolInstallInline
