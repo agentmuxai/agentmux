@@ -277,6 +277,20 @@ describe("pane controls: the click paints first", () => {
         await afterTheFrame();
     });
 
+    it("restoring a minimized pane makes its change in the click: its tile is not dimmed", async () => {
+        const model = createLayoutModel();
+        const { a: nodeId } = twoPanes(model);
+        await afterTheFrame();
+        paneControlHandlers(model, nodeId).toggleMinimize();
+        await afterTheFrame();
+        expect(findNode(model.treeState.rootNode, nodeId)?.minimized).toBe(true);
+
+        paneControlHandlers(model, nodeId).toggleMinimize();
+        expect(isControlMarked(model, nodeId)).toBe(false);
+        expect(findNode(model.treeState.rootNode, nodeId)?.minimized).toBeFalsy();
+        await afterTheFrame();
+    });
+
     it("Close starts the pane's own exit in the click; the layout change follows the frame, and srv after it, after the layout's own send", async () => {
         const model = createLayoutModel();
         const { a: nodeId } = twoPanes(model);

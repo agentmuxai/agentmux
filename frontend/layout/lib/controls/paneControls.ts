@@ -26,10 +26,12 @@ export function paneKindOf(model: LayoutModel, nodeid: string): string {
  * click asks for, is made after the frame that draws the dim, in a task of its own, as a close's tree change is. That
  * change gives every pane its new size, which is what makes the frame after a click slow; without the dim the page shows
  * nothing until that frame is drawn. A second click on the same control before the frame replaces the first.
- * A pane that is not in the tree (a floating one) has no tile to dim: its change is made at once.
+ * A pane that is not in the tree (a floating one) has no tile to dim: its change is made at once. So is a chip's restore:
+ * its tile is not the pane the person sees, and dimming it would only dip the pane that then opens in its place.
  */
 function markThenChange(model: LayoutModel, nodeid: string, action: string, change: () => void): void {
-    if (!findNode(model.treeState.rootNode, nodeid)) {
+    const node = findNode(model.treeState.rootNode, nodeid);
+    if (!node || node.minimized) {
         change();
         return;
     }
