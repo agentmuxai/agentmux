@@ -3,9 +3,9 @@
 
 //! The tmux test harness: scripted tmux sessions and control-mode clients on a private server.
 //!
-//! `docs/specs/SPEC_TMUX_SUPPORT_2026_12_05.md` §12.1 asks for one harness that every part of the
-//! tmux work tests on, and this crate is it. It is test-only: no release build links it. A part
-//! opts in with a dev-dependency and one line at the top of a test:
+//! The tmux support spec (#49260) §12.1 asks for one harness that every part of the tmux work tests
+//! on, and this crate is it. It is test-only: no release build links it. A part opts in with a
+//! dev-dependency and one line at the top of a test:
 //!
 //! ```text
 //! let _tmux = agentmux_tmux_testkit::require_tmux!();
