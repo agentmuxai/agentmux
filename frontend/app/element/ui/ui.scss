@@ -509,7 +509,8 @@
 
 // The theme's own muted text at full strength, not at 70% as a placeholder was: field-ghost-contrast.test.ts holds every
 // bundled theme's muted text to 4.5:1 on the window and on a panel.
-.ui-field--ghosted .ui-input::placeholder {
+// Any text box in the Field, not only the kit-styled one: a `plain` box (a graph node's) has no `ui-input` class.
+.ui-field--ghosted :is(input, textarea)::placeholder {
     color: var(--ghost-text-color);
     opacity: 1;
 }

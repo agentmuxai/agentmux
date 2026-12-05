@@ -746,6 +746,42 @@ fn an_in_place_pass_whose_boundary_record_undercounts_the_lines_builds_the_whole
     assert_eq!(counted.lines, text(&twin, "output").lines().count() as u64);
 }
 
+#[test]
+fn an_in_place_pass_whose_boundary_record_holds_pending_fragments_builds_the_whole_file() {
+    let fs = store(&old_transcript(2));
+    // A whole-file pass that cannot copy the live window (`max_tail: 0`) compacts a reply still in
+    // progress as Open: its fragments are kept, and the done record says they are pending. They are
+    // before `bytes_after`, so the boundary is not a place an in-place pass may start from.
+    let mut live = vec![init(), user("still going")];
+    live.extend(fragments("live", "half an answer"));
+    fs.append_lines(ZONE, "output", join(&live).as_bytes()).unwrap();
+    let opts = Options { max_tail: 0, ..quick() };
+    assert!(matches!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::Swapped { .. }));
+    let prefix = text(&fs, "output");
+    let d = done(&fs);
+    assert_eq!(d["pending_fragments"], 6, "the unfinished reply's fragments are pending: {d}");
+    assert_eq!(d["bytes_after"].as_i64().unwrap(), prefix.len() as i64);
+    assert_eq!(prefix.matches("\"stream_event\"").count(), 6, "they are before the boundary");
+    // The reply finishes. An in-place pass over the appended lines alone would never see the
+    // fragments before its boundary, so it builds the whole file and drops them.
+    fs.append_lines(ZONE, "output", join(&[assistant("live", "half an answer"), result()]).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &opts, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let after = text(&fs, "output");
+    assert!(!after.contains("\"stream_event\""), "the pending fragments are revisited and dropped");
+    let d = done(&fs);
+    assert_eq!(d["pending_fragments"], 0);
+    assert!(d.get("covered_before").is_none(), "the whole file was built, not only its end: {d}");
+    // The compact form a single whole-file pass over the same lines gives.
+    let mut all = old_transcript(2);
+    all.extend(live);
+    all.push(assistant("live", "half an answer"));
+    all.push(result());
+    let twin = store(&all);
+    migrate_zone(&twin, ZONE, &opts, &never());
+    assert_eq!(after, text(&twin, "output"));
+}
+
 /// One pass over a store whose boundary record was written before `stamps_at` existed: the pass has
 /// to find the sidecar byte itself. `strip` removes the field; both runs must end byte for byte the
 /// same.
