@@ -1,6 +1,6 @@
 # Spec: Desktop, Headless and AgentMux Web: one table of where they differ, and one place in the code that decides it
 
-**Status:** active — approved 2026-12-04. Step 1 of section 6 (the kind, the table, the launcher's parse, the ratchet and its baseline) shipped in PR #9045 (the build's first PR), and step 2 (the page is told the kind and the table) after it; step 3 is under way (3a, the listener binding and the streamed browser, shipped in PR #9052, and 3b, the install a server reports); the rest of step 3 and steps 4 and 5 remain.
+**Status:** active — approved 2026-12-04. Step 1 of section 6 (the kind, the table, the launcher's parse, the ratchet and its baseline) shipped in PR #9045 (the build's first PR), and step 2 (the page is told the kind and the table) after it; step 3 shipped in PRs #9052, #9056, #9057, #9060, #9062, #9065 and #9067; step 5 (the ratchet at zero with no baseline file, the old checks deleted) follows it; step 4, AgentMux Cloud setting the variable, remains.
 **Owner:** AgentA. **Date:** 2026-12-04. **Task:** Spec #2812, build #2813. Read from agentmux `origin/main` at `81ed1d70a7`. Readers before the operator: Lazo (Headless), Korp (AgentMux Web).
 
 ## 0. Summary
