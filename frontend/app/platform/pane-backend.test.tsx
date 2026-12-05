@@ -108,21 +108,26 @@ describe("a host whose runtime turns out to have no clip", () => {
     });
 });
 
-// The one place that says how a panel attached to a pane is shown over its native page. Until the host applies a
-// pane's holes with its move (phase 2 of the spec) no backend uses `hole`.
+// The one place that says how a panel attached to a pane is shown over its native page. Only Windows child windows
+// cut a hole for now (phase 2); every other backend keeps what it did.
 describe("panePanelMode", () => {
+    it("is hole for a Windows child window, in an app window or a floating one", () => {
+        at(WINDOWS, "");
+        env.backend = "hwnd";
+        expect(panePanelMode()).toBe("hole");
+        env.backend = undefined;
+        expect(panePanelMode()).toBe("hole");
+        env.backend = "views";
+        at(WINDOWS, "?windowLabel=floating-1f0c");
+        expect(panePanelMode()).toBe("hole");
+    });
+
     it("is in-page for a Views pane on Windows", () => {
         at(WINDOWS, "");
         expect(panePanelMode()).toBe("in-page");
     });
 
-    it("is strip for a Windows child window, in a floating window, on Linux and on macOS", () => {
-        at(WINDOWS, "");
-        env.backend = "hwnd";
-        expect(panePanelMode()).toBe("strip");
-        env.backend = "views";
-        at(WINDOWS, "?windowLabel=floating-1f0c");
-        expect(panePanelMode()).toBe("strip");
+    it("is strip on Linux and on macOS", () => {
         at(LINUX, "");
         expect(panePanelMode()).toBe("strip");
         at(MAC, "");

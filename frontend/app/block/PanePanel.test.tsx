@@ -4,7 +4,7 @@
 import { clearPanePanels, panelsFor, stripCssFor } from "@/app/platform/pane-panel-registry";
 import { cleanup, render } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it } from "vitest";
-import { anchorStyle, PanePanel } from "./PanePanel";
+import { anchorStyle, overlayForDeviceBox, PanePanel } from "./PanePanel";
 
 afterEach(() => {
     cleanup();
@@ -59,5 +59,15 @@ describe("PanePanel", () => {
         expect(panelsFor("b1")).toHaveLength(1);
         b.unmount();
         expect(panelsFor("b1")).toHaveLength(0);
+    });
+});
+
+describe("PanePanel in hole mode", () => {
+    it("overlayForDeviceBox gives back the exact box after the registry's round(css * dpr)", () => {
+        for (const dpr of [1, 1.25, 1.5, 1.75, 2, 3]) {
+            const box = { x: 13, y: 977, width: 97, height: 33 };
+            const o = overlayForDeviceBox(box, dpr);
+            expect([Math.round(o.x * dpr), Math.round(o.y * dpr), Math.round(o.w * dpr), Math.round(o.h * dpr)]).toEqual([13, 977, 97, 33]);
+        }
     });
 });
