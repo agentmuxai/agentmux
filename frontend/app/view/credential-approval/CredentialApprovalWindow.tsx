@@ -118,11 +118,11 @@ export const CredentialApprovalWindow = (): JSX.Element => {
             <header class="credential-approval-header">
                 <h2>{words.title}</h2>
                 <p class="credential-approval-origin">
-                    <strong>{meta.origin || "This site"}</strong>
+                    <strong>{words.origin || "This site"}</strong>
                 </p>
-                {meta.realm ? (
+                {words.realm ? (
                     <p class="credential-approval-realm">
-                        says: <em>{meta.realm}</em>
+                        says: <em>{words.realm}</em>
                     </p>
                 ) : null}
             </header>

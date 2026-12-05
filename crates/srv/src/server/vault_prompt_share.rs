@@ -119,7 +119,11 @@ pub(crate) fn lookup_first(state: &AppState, space: &Space) -> Result<Option<Fir
     let owner = owner_of(state, &space.profile);
     let found = prompt_match::resolve(&state.identity_store, space, owner.as_ref().map(|(o, _)| o))?;
     Ok(match found {
-        Ok(m) if m.first => Some(First { username: signins::mask(&m.username), agent: m.shared.then(|| owner.map(|(_, name)| name)).flatten() }),
+        Ok(m) if m.first => {
+            // The question is asked: the `Fill` that follows may take this login, once, and nothing else.
+            super::prompt_realm::offer(space, &m.row.id);
+            Some(First { username: signins::mask(&m.username), agent: m.shared.then(|| owner.map(|(_, name)| name)).flatten() })
+        }
         _ => None,
     })
 }
@@ -132,7 +136,8 @@ pub(crate) fn fill_first(state: &AppState, space: &Space) -> Result<Option<(Stri
     let store = &state.identity_store;
     let o = owner.as_ref().map(|(o, _)| o);
     let Ok(found) = prompt_match::resolve(store, space, o)? else { return Ok(None) };
-    if !found.first {
+    // Only the login `Lookup` offered, once: a `Fill` that follows no question gives nothing, whoever calls it.
+    if !found.first || !super::prompt_realm::take_offer(space, &found.row.id) {
         return Ok(None);
     }
     let agent_actor = o.and_then(|o| o.names.first().cloned()).unwrap_or_default();

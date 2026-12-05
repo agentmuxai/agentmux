@@ -213,7 +213,8 @@ pub fn fill_first(store: &Store, s: &Space, owner: Option<&ProfileOwner>, id: &s
 /// still, now, the one [`resolve`] finds as the fallback for `s` (so nothing changed it since, and every rule above
 /// still holds) and the realm is a plain label. History says who and when. Returns whether it was written.
 pub fn record_realm(store: &Store, s: &Space, owner: Option<&ProfileOwner>, id: &str, actor: &str) -> Result<bool, String> {
-    if s.realm.is_empty() || s.realm.chars().count() > MAX_REALM || s.realm.chars().any(char::is_control) {
+    // A realm is the server's own text: only a plain line (no control, format or separator characters) is written.
+    if s.realm.is_empty() || s.realm.chars().count() > MAX_REALM || !agentmux_common::plain_label::is_plain(&s.realm) {
         return Ok(false);
     }
     let Ok(found) = resolve(store, s, owner)? else { return Ok(false) };
@@ -228,6 +229,8 @@ pub fn record_realm(store: &Store, s: &Space, owner: Option<&ProfileOwner>, id: 
         return Ok(false);
     }
     record(store, &row.id, &row.label, actor, REALM_RECORDED, &format!("{} (realm {})", s.origin, s.realm), "done");
+    // For muxlog: the entry, the site and who. No user name and no value.
+    tracing::info!(entry = %row.id, origin = %s.origin, actor = %actor, "vault: realm recorded at first use of a sign-in at a prompt");
     Ok(true)
 }
 
@@ -257,7 +260,7 @@ fn origin_words(origin: &str) -> String {
 
 /// A realm or origin as a sentence shows it: one line, bounded.
 fn shown(text: &str) -> String {
-    text.chars().filter(|c| !c.is_control()).take(80).collect()
+    agentmux_common::plain_label::plain(text, 80)
 }
 
 #[cfg(test)]

@@ -83,6 +83,37 @@ pub(crate) fn close_approval_window(window_id: &str) {
 /// feel like a hang.
 const SRV_CALL_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// The origin a saved sign-in is matched against: the server that answered 401, the challenger, and never the page that
+/// asked for the resource. CEF names the challenger twice, as `host` and `port` and inside `origin_url`; a first use
+/// writes a realm onto a login for that origin, so the two must agree. When they do not (a page on one site whose
+/// subresource on another raised the challenge, if `origin_url` names the page), the origin is rebuilt from the
+/// challenger's own host and port (with the scheme `origin_url` has), so a login saved for the page's site is never
+/// offered for another server's challenge. A proxy's challenge keeps what CEF gave (its sign-ins are never a first use).
+pub(crate) fn challenger_origin(origin_url: &str, host: &str, port: i32, is_proxy: bool) -> String {
+    if is_proxy {
+        return origin_url.to_string();
+    }
+    let bare = |h: &str| h.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    let Ok(u) = reqwest::Url::parse(origin_url) else { return String::new() };
+    let same_host = u.host_str().is_some_and(|h| bare(h) == bare(host));
+    let same_port = port <= 0 || u.port_or_known_default().map(i32::from) == Some(port);
+    if same_host && same_port {
+        return origin_url.to_string();
+    }
+    tracing::warn!("[credential-broker] the challenge's origin names another server than its host and port: the origin is the challenger's");
+    let host = if host.contains(':') && !host.starts_with('[') { format!("[{host}]") } else { host.to_string() };
+    let default = match u.scheme() {
+        "https" => 443,
+        "http" => 80,
+        _ => -1,
+    };
+    if port <= 0 || port == default {
+        format!("{}://{host}", u.scheme())
+    } else {
+        format!("{}://{host}:{port}", u.scheme())
+    }
+}
+
 /// Entry point called from `on_auth_credentials` right after it parks the
 /// CEF `AuthCallback` in `browser_pane::auth` (unchanged). Spawns the
 /// async identity-resolve → keychain-lookup → (approval-window | fall
@@ -324,7 +355,6 @@ async fn run_challenge(
         return;
     }
     let masked_username = lookup.get("username").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let first_use = is_first_use(&lookup);
     // The person's yes is asked (below); an agent driving the pane is told that is what the page waits for.
     crate::client::agent_notice::auth_notice(&state, &block_id, "auth_waiting_approval", &origin, &host, port, &realm, is_proxy);
 
@@ -347,7 +377,7 @@ async fn run_challenge(
             );
         }
         approval::Reservation::New { approval_id } => {
-            match open_approval_window(&state, &block_id, &approval_id, &origin, &realm, is_proxy, &masked_username, first_use)
+            match open_approval_window(&state, &block_id, &approval_id, &origin, &realm, is_proxy, &masked_username, is_first_use(&lookup))
             {
                 Ok(window_id) => {
                     // The reservation can be cancelled (pane closed) or time
@@ -697,6 +727,26 @@ mod tests {
             assert!(reqwest::Url::parse(&url).is_ok(), "{url}");
         }
         assert!(reqwest::Url::parse("127.0.0.1:29705/agentmux/service").is_err(), "the bare form is what failed to build");
+    }
+
+    #[test]
+    fn the_origin_matched_is_the_server_that_answered_401_and_never_the_page_that_asked() {
+        use super::challenger_origin as c;
+        assert_eq!(c("https://site-a.example.com", "site-a.example.com", 443, false), "https://site-a.example.com");
+        assert_eq!(c("https://Site-A.example.com:443/login?x=1", "site-a.example.com", 443, false), "https://Site-A.example.com:443/login?x=1");
+        assert_eq!(c("http://127.0.0.1:8080/", "127.0.0.1", 8080, false), "http://127.0.0.1:8080/");
+        assert_eq!(c("http://[::1]:8080/", "::1", 8080, false), "http://[::1]:8080/");
+        // A page on A whose subresource on B raised the challenge: whichever of the two CEF names, B's login is the only
+        // one that could answer, and A's is never offered for it.
+        assert_eq!(c("https://site-a.example.com/", "site-b.example.com", 443, false), "https://site-b.example.com");
+        assert_eq!(c("https://site-a.example.com/", "site-b.example.com", 8443, false), "https://site-b.example.com:8443");
+        assert_eq!(c("https://site-b.example.com:8443/", "site-b.example.com", 443, false), "https://site-b.example.com");
+        assert_eq!(c("http://site-a.example.com/", "::1", 8080, false), "http://[::1]:8080");
+        assert_eq!(c("https://site-a.example.com.site-b.example.com", "site-a.example.com", 443, false), "https://site-a.example.com");
+        assert_eq!(c("not a url", "site-a.example.com", 443, false), "");
+        assert_eq!(c("", "site-a.example.com", 443, false), "");
+        // A proxy's challenge is passed on as it came.
+        assert_eq!(c("https://site-a.example.com/", "proxy.example.net", 3128, true), "https://site-a.example.com/");
     }
 
     #[test]

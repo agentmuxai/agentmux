@@ -122,6 +122,10 @@ fn a_realm_is_written_only_when_the_login_is_still_the_one_that_was_used() {
     // Nor a realm that is not a plain label.
     assert!(!record_realm(&s, &here("two\nlines"), None, &id, "you").unwrap());
     assert!(!record_realm(&s, &here(&"r".repeat(MAX_REALM + 1)), None, &id, "you").unwrap());
+    // Format characters (direction overrides, zero-width, separators) are not a plain label either.
+    for hostile in ["Admin\u{202E}gnp", "zero\u{200B}width", "iso\u{2066}late", "bom\u{FEFF}", "soft\u{00AD}hyphen", "line\u{2028}sep", "tag\u{E0041}"] {
+        assert!(!record_realm(&s, &here(hostile), None, &id, "you").unwrap(), "{hostile:?}");
+    }
     assert!(!record_realm(&s, &here(""), None, &id, "you").unwrap());
     assert!(!signins::fields_of(&s.vault_get(&id).unwrap().unwrap()).contains_key("realm"));
 }
@@ -359,6 +363,8 @@ fn the_reason_says_what_is_wrong_and_never_a_value() {
 
 #[test]
 fn the_words_keep_a_hostile_realm_to_one_short_line() {
+    let hostile = words(&Why::Several(2), SITE, "Ad\u{202E}min\u{200B}\u{2066}x");
+    assert!(hostile.contains("\"Adminx\""), "{hostile}");
     let long = format!("a\nb{}", "x".repeat(500));
     let text = words(&Why::Several(2), SITE, &long);
     assert!(!text.contains('\n') && text.len() < 400, "{text}");

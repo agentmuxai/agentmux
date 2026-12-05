@@ -72,6 +72,7 @@ async fn the_one_login_for_the_site_that_names_no_realm_answers_the_first_prompt
     }
     assert!(fields_of(&state, &id).get("realm").is_none());
     let filled = broker(&state, "Fill", &sp, Some(HOST_SECRET)).await;
+    assert!(filled.success, "{filled:?}");
     assert_eq!((filled.data.as_ref().unwrap()["username"].as_str(), filled.data.as_ref().unwrap()["password"].as_str()), (Some("alice"), Some("pw-first-use-value")));
     assert!(fields_of(&state, &id).get("realm").is_none(), "not written at the answer: the site has not accepted it yet");
     let used = actions(&state, &id);
@@ -88,6 +89,7 @@ async fn the_realm_is_written_once_nothing_asked_again_and_the_login_then_answer
     let id = login_at(&app, site, "alice", json!({})).await;
     share(&state, &id, "vid-fu-b");
     let sp = space("vid-fu-b", site, REALM);
+    lookup(&state, &sp).await;
     assert!(broker(&state, "Fill", &sp, Some(HOST_SECRET)).await.success);
     tokio::time::sleep(WAIT * 3).await;
     assert_eq!(fields_of(&state, &id).get("realm").map(String::as_str), Some(REALM));
@@ -109,6 +111,7 @@ async fn a_site_that_asks_again_records_no_realm_and_its_401_does_not_mark_the_l
     share(&state, &id, "vid-fu-c");
     let sp = space("vid-fu-c", site, REALM);
     for repeat in ["Rechallenged", "Delete", "Lookup"] {
+        lookup(&state, &sp).await;
         assert!(broker(&state, "Fill", &sp, Some(HOST_SECRET)).await.success);
         assert!(broker(&state, repeat, &sp, Some(HOST_SECRET)).await.success, "{repeat}");
         tokio::time::sleep(Duration::from_millis(900)).await;
@@ -118,11 +121,60 @@ async fn a_site_that_asks_again_records_no_realm_and_its_401_does_not_mark_the_l
         assert!(!tags.contains("refused"), "{repeat}: a site's 401 never disables the person's login: {tags}");
     }
     // A caller without the host's secret ends nothing.
+    lookup(&state, &sp).await;
     assert!(broker(&state, "Fill", &sp, Some(HOST_SECRET)).await.success);
     let no = broker(&state, "Rechallenged", &sp, None).await;
     assert!(!no.success, "{no:?}");
     tokio::time::sleep(Duration::from_millis(900)).await;
     assert_eq!(fields_of(&state, &id).get("realm").map(String::as_str), Some(REALM), "the wait ran out: it is the host's word only");
+}
+
+#[tokio::test]
+async fn a_fill_gives_a_first_use_login_only_after_the_question_about_it_and_only_once() {
+    prompt_realm::set_commit_after_for_tests(WAIT);
+    let (app, state) = setup().await;
+    let _t = agent(&state, "vid-fu-h");
+    let site = "https://staging.example.com";
+    let id = login_at(&app, site, "alice", json!({})).await;
+    share(&state, &id, "vid-fu-h");
+    let sp = space("vid-fu-h", site, REALM);
+    // The password is never given to a Fill that follows no Lookup, with or without the host's secret.
+    for secret in [None, Some("not-the-secret"), Some(HOST_SECRET)] {
+        let asked = broker(&state, "Fill", &sp, secret).await;
+        assert!(!asked.success && asked.data.is_none(), "{secret:?}: {asked:?}");
+    }
+    lookup(&state, &sp).await;
+    // A caller without the secret can't use the question the host asked.
+    assert!(broker(&state, "Fill", &sp, None).await.data.is_none());
+    assert!(broker(&state, "Fill", &sp, Some(HOST_SECRET)).await.success, "the host's answer to its own question");
+    let again = broker(&state, "Fill", &sp, Some(HOST_SECRET)).await;
+    assert!(!again.success && again.data.is_none(), "one answer per question: {again:?}");
+    // The same origin written as a page's address on it is the same prompt.
+    let paged = Space { origin: "https://staging.example.com:443/login?next=1".into(), ..sp.clone() };
+    lookup(&state, &paged).await;
+    assert!(broker(&state, "Fill", &sp, Some(HOST_SECRET)).await.success);
+    tokio::time::sleep(WAIT * 3).await;
+    // Another login than the one offered is never what a Fill gives: a second login now makes it a choice.
+    let other = login_at(&app, "https://staging2.example.com", "bob", json!({})).await;
+    share(&state, &other, "vid-fu-h");
+    assert_eq!(lookup(&state, &space("vid-fu-h", "https://staging2.example.com", REALM)).await["first_use"], true);
+    assert!(!broker(&state, "Fill", &space("vid-fu-h", "https://staging3.example.com", REALM), Some(HOST_SECRET)).await.success);
+}
+
+#[tokio::test]
+async fn a_subresource_challenge_from_another_origin_is_that_origins_and_not_the_pages() {
+    // The host reports the origin that answered 401 (the challenger), whatever page asked for the resource: a page on A
+    // whose subresource from B raises the 401 is a prompt of B. A's login is not offered for it, and B's has none.
+    let (app, state) = setup().await;
+    let _t = agent(&state, "vid-fu-i");
+    let a = login_at(&app, "https://site-a.example.com", "alice", json!({})).await;
+    share(&state, &a, "vid-fu-i");
+    assert_eq!(lookup(&state, &space("vid-fu-i", "https://site-a.example.com", REALM)).await["first_use"], true, "A's own prompt");
+    for challenger in ["https://site-b.example.com", "https://site-b.example.com:8443", "https://site-a.example.com.site-b.example.com"] {
+        let data = lookup(&state, &space("vid-fu-i", challenger, REALM)).await;
+        assert_eq!(data["found"], false, "{challenger}: {data}");
+        assert!(!broker(&state, "Fill", &space("vid-fu-i", challenger, REALM), Some(HOST_SECRET)).await.success, "{challenger}");
+    }
 }
 
 #[tokio::test]
