@@ -528,6 +528,7 @@ export const terminalPaneTab: PaneTabManifest = {
             search: () => model.searchAtoms,
             selection: () => model.getSelection(),
             paste: (text) => model.paste(text),
+            keepsRightClick: (e) => model.keepsRightClick(e),
             focus: () => model.giveFocus(),
             dispose: () => model.dispose(),
         };

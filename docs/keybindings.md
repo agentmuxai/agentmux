@@ -193,6 +193,7 @@ Gestures that aren't plain keys: modifier + mouse, double- and middle-click, dra
 | Copy them into the terminal's folder | files onto a terminal | drop | drop |
 | Move the cursor there (the terminal sends the shell arrow keys) | on the prompt line | ⌥ + click | Alt + click |
 | Extend the selection to there | in a terminal | ⇧ + click | Shift + click |
+| Open the pane menu (a plain right-click goes to the program) | in a terminal whose program uses the mouse (tmux with mouse on, vim) | ⇧ + right-click | Shift + right-click |
 | Select a word / a whole line | in a terminal | double-click or triple-click | double-click or triple-click |
 | Find in a terminal (⌃F / Ctrl+F there goes to the shell) |  | — | Ctrl + Shift + F |
 
