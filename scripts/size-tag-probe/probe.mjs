@@ -4,7 +4,7 @@
 // Pixel probe, step 2: drive one splitter drag in a dev build and count the frames where the Browser pane is wrong.
 // Spec: docs/specs/SPEC_PANE_ATTACHED_PANEL_SIZE_TAG_2026_12_05.md, sections 9.3 and 10 (phase 0). See STEPS.md.
 //
-//   node probe.mjs --cdp 9223 --block <blockId> [--seconds 6] [--fps 60] [--out DIR] [--label main-100] [--list]
+//   node probe.mjs --cdp 9223 --block <blockId> [--seconds 6] [--fps 60] [--out DIR] [--label main-100] [--shot] [--list]
 //
 // It serves one flat red page on 127.0.0.1 (open it in the pane first: the URL is printed), paints the size tag green
 // with an injected style (the page's own copy of the tag copies the computed colours), drags the splitter next to the
@@ -130,6 +130,8 @@ async function main() {
     await mouse("mousePressed", handle.x, handle.y);
     const steps = 30;
     for (let i = 1; i <= steps; i++) await mouse("mouseMoved", ...at(i, steps));
+    // --shot: one picture of the window at the drag's far end (the pane at its most changed, the tag showing)
+    if (args.shot) await new Promise((r) => spawn(process.env.FFMPEG ?? "ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "gdigrab", "-offset_x", String(region.x), "-offset_y", String(region.y), "-video_size", `${region.w}x${region.h}`, "-draw_mouse", "0", "-i", "desktop", "-frames:v", "1", path.join(out, `${label}-peak.png`)], { stdio: "inherit" }).once("close", r));
     for (let i = steps; i >= 0; i--) await mouse("mouseMoved", ...at(i, steps));
     await mouse("mouseReleased", handle.x, handle.y);
     const dragMs = Date.now() - t0;
