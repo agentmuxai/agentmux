@@ -1,6 +1,6 @@
 # A small panel over a browser page: the size tag, as a reusable "pane-attached panel"
 
-**Status:** active — approved 2026-12-05 (Jory@narko, task 49237). Phase 1 (geometry, registry, `PanePanel`, `panePanelMode`, tests; the tag unchanged on screen) is built in the PR that adds this file (task 49238); phase 0 (the pixel probe) is run on a testbed host; phases 2 and 3 (the host cuts the hole) are not built.
+**Status:** active — approved 2026-12-05 (Jory@narko, task 49237). Phase 1 (geometry, registry, `PanePanel`, `panePanelMode`, tests; the tag unchanged on screen) is built in PR #9171 (task 49238); phase 0 (the pixel probe) is run on a testbed host; phases 2 and 3 (the host cuts the hole) are not built.
 **Area:** layout, browser panes
 **Code read at:** origin/main 1865407 (0.60.58).
 
