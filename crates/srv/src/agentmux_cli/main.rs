@@ -987,6 +987,8 @@ fn run_client(paths: &DataPaths, name: &str, extra: &[String], capture: bool) ->
     };
     let mut command = Command::new(&srv);
     command.arg(name).args(["--port", &port.to_string(), "--key-file"]).arg(&key_file).args(extra);
+    // The server writes a new key at every start, in its own version's folder: the client follows the record to the new one after an upgrade.
+    command.env("AGENTMUX_SERVER_STATE_FILE", state::state_path(&paths.instance_dir));
     if capture {
         return match command.stdin(Stdio::null()).stderr(Stdio::null()).output() {
             Ok(out) => (out.status.code().unwrap_or(3), String::from_utf8_lossy(&out.stdout).into_owned()),
