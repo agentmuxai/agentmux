@@ -144,6 +144,11 @@ fn fresh_supported(provider: &str, container: bool) -> Result<(), &'static str> 
 /// the same as one the person typed). Taken off (null) when nothing was sent.
 pub(crate) const AGENT_COMPACT_META_KEY: &str = "agent:compact_by_agent";
 
+/// Nothing was sent: take the mark off, so a later /compact the person types is not read as the agent's.
+fn clear_agent_compaction_mark(state: &AppState, block_id: &str) {
+    crate::server::spend_watch::set_meta(state, block_id, AGENT_COMPACT_META_KEY, serde_json::Value::Null);
+}
+
 pub(crate) fn agent_compaction_marker(now_ms: i64) -> serde_json::Value {
     json!({ "at": now_ms })
 }
@@ -172,7 +177,7 @@ pub(crate) async fn handle_compact_self(
     let focus_note = (message == "/compact" && req.focus.as_deref().is_some_and(|f| !f.trim().is_empty()))
         .then_some("this harness takes no focus: it compacts with its own prompt");
     tracing::info!(block_id = %block_id, provider = %provider, tokens = context_reading::tokens_now(&block_id), focus_chars = req.focus.as_deref().map_or(0, str::len), "self-compaction scheduled");
-    tokio::spawn(compact_when_turn_ends(state, block_id, message, container));
+    tokio::spawn(compact_when_turn_ends(state, block_id, message, container, true));
     Json(json!({ "status": "scheduled", "runs": "when your current turn ends", "note": focus_note })).into_response()
 }
 
@@ -381,7 +386,7 @@ pub(crate) fn compact_for_backstop(state: &AppState, block_id: &str) -> Result<(
     let (provider, container) = provider_of(state, block_id).ok_or("the pane can't be read")?;
     let message = compact_request(&provider, container, None)?;
     context_reading::schedule_compact(block_id, agentmux_common::time::now_ms_u64())?;
-    tokio::runtime::Handle::current().spawn(compact_when_turn_ends(state.clone(), block_id.to_string(), message, container));
+    tokio::runtime::Handle::current().spawn(compact_when_turn_ends(state.clone(), block_id.to_string(), message, container, false));
     Ok(())
 }
 
@@ -397,7 +402,10 @@ fn waits_to_retry(refusal: &str) -> bool {
 /// the turn in flight ends and ahead of the messages already waiting. Waiting for a moment with no turn running could
 /// take as long as the queue stays full, and the compaction would then go behind it (the queue is never empty for a busy
 /// agent: the next waiting message starts the moment a turn ends).
-async fn compact_when_turn_ends(state: AppState, block_id: String, message: String, container: bool) {
+///
+/// `by_agent`: the agent asked for it (`Agents compact`), not srv's backstop: only then is the pane marked
+/// ([`AGENT_COMPACT_META_KEY`]), and the mark comes off again on every way out that sent nothing.
+async fn compact_when_turn_ends(state: AppState, block_id: String, message: String, container: bool, by_agent: bool) {
     let deps = crate::server::agent_handlers::AgentTurnDeps::from_state(&state);
     let acp = crate::backend::blockcontroller::get_controller(&block_id)
         .is_some_and(|c| c.as_any().is::<crate::backend::blockcontroller::acp::AcpController>() || c.as_any().is::<crate::backend::blockcontroller::msp::MspController>());
@@ -407,11 +415,16 @@ async fn compact_when_turn_ends(state: AppState, block_id: String, message: Stri
     for _ in 0..FRESH_ATTEMPTS {
         if !container && !wait_for_turn_end(&block_id).await {
             tracing::warn!(block_id = %block_id, "self-compaction given up: the turn didn't end within 30 minutes");
+            if by_agent {
+                clear_agent_compaction_mark(&state, &block_id);
+            }
             context_reading::compact_sent(&block_id, false);
             return;
         }
         // Before the send, so the pane has it by the time the boundary arrives (the hover names the agent as the cause).
-        crate::server::spend_watch::set_meta(&state, &block_id, AGENT_COMPACT_META_KEY, agent_compaction_marker(agentmux_common::time::now_ms()));
+        if by_agent {
+            crate::server::spend_watch::set_meta(&state, &block_id, AGENT_COMPACT_META_KEY, agent_compaction_marker(agentmux_common::time::now_ms()));
+        }
         if acp {
             context_reading::begin_acp_compaction(&block_id);
         }
@@ -435,9 +448,8 @@ async fn compact_when_turn_ends(state: AppState, block_id: String, message: Stri
         // Before the session opens there is no turn to wait for: give it a moment.
         tokio::time::sleep(SESSION_WAIT).await;
     }
-    if outcome.is_err() {
-        // Nothing was sent: take the mark off, so a later /compact the person types is not read as the agent's.
-        crate::server::spend_watch::set_meta(&state, &block_id, AGENT_COMPACT_META_KEY, serde_json::Value::Null);
+    if by_agent && outcome.is_err() {
+        clear_agent_compaction_mark(&state, &block_id);
     }
     context_reading::compact_sent(&block_id, outcome.is_ok());
     match outcome {
