@@ -71,50 +71,55 @@
         color: color-mix(in srgb, var(--accent-color), white 25%);
     }
 
-    // Inline SVG (the AgentMux mark; before it, three bars in place of the fa-bars icon font). Icon fonts
-    // rasterize each glyph at its own fractional size; SVG rectangles fill uniformly and scale predictably
-    // with parent zoom.
+    // The AgentMux mark (four boxes; before it, three bars in place of the fa-bars icon font). Icon fonts
+    // rasterize each glyph at its own fractional size; boxes fill uniformly and can be put on whole pixels.
     //
     // Sized in whole device pixels. The header is CSS-zoomed (chrome zoom) on a screen with its own pixel
     // ratio, so a fixed 4px cell is a fractional number of device pixels at most zoom levels, and each edge
     // of the four blocks rounds on its own: parts of the mark drift a pixel against each other as the zoom
     // changes. `--snap-chrome` is one device pixel in this header's CSS px, so a cell rounded to it is a
-    // whole number of them (never less than one), and the mark's side is too. Inside it, the blocks' sizes and
-    // places are rounded to whole device pixels one by one (the rects below), with the gap between blocks one
-    // length everywhere, so no edge is half-covered and no gap is a pixel and a half. The rects' x, y, width and
-    // height in logo-menu.tsx are the same shape on 20 px, which is what is drawn where these properties don't apply.
-    svg {
+    // whole number of them (never less than one), and the mark's side is too. Inside it, each block's size and
+    // place are rounded to whole device pixels one by one, with the gap between blocks one length everywhere, so
+    // no edge is half-covered and no gap is a pixel and a half. The blocks are boxes, not svg rects: a browser
+    // lays boxes out again on every zoom step, and an svg's geometry properties kept their values from the step
+    // before in testing.
+    .logo-menu-mark {
         display: block;
+        position: relative;
         width: var(--mark-size);
         height: var(--mark-size);
         // Lower than the band's centre, by whole device pixels so no edge lands on a half pixel.
         transform: translateY(calc(2 * var(--snap-chrome)));
 
+        > span {
+            position: absolute;
+            background: currentColor;
+        }
         // The bar across the top.
-        rect:nth-of-type(1) {
-            x: 0;
-            y: 0;
+        .logo-menu-mark-bar {
+            left: 0;
+            top: 0;
             width: var(--mark-size);
             height: var(--mark-bar);
         }
         // The left block, under the bar.
-        rect:nth-of-type(2) {
-            x: 0;
-            y: calc(var(--mark-bar) + var(--mark-gap));
+        .logo-menu-mark-left {
+            left: 0;
+            top: calc(var(--mark-bar) + var(--mark-gap));
             width: var(--mark-left);
             height: calc(var(--mark-size) - var(--mark-bar) - var(--mark-gap));
         }
         // The upper right block.
-        rect:nth-of-type(3) {
-            x: calc(var(--mark-left) + var(--mark-gap));
-            y: calc(var(--mark-bar) + var(--mark-gap));
+        .logo-menu-mark-upper {
+            left: calc(var(--mark-left) + var(--mark-gap));
+            top: calc(var(--mark-bar) + var(--mark-gap));
             width: calc(var(--mark-size) - var(--mark-left) - var(--mark-gap));
             height: var(--mark-right-block);
         }
         // The lower right block, down to the mark's foot.
-        rect:nth-of-type(4) {
-            x: calc(var(--mark-left) + var(--mark-gap));
-            y: calc(var(--mark-bar) + 2 * var(--mark-gap) + var(--mark-right-block));
+        .logo-menu-mark-lower {
+            left: calc(var(--mark-left) + var(--mark-gap));
+            top: calc(var(--mark-bar) + 2 * var(--mark-gap) + var(--mark-right-block));
             width: calc(var(--mark-size) - var(--mark-left) - var(--mark-gap));
             height: calc(var(--mark-size) - var(--mark-bar) - 2 * var(--mark-gap) - var(--mark-right-block));
         }

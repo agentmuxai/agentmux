@@ -604,34 +604,31 @@ describe("the menu button's glyph", () => {
 
     it("keeps its title, is one button, and draws the glyph for the eye only", () => {
         expect(button().getAttribute("title")).toBe("Menu");
-        const svg = button().querySelector("svg")!;
-        expect(svg.getAttribute("aria-hidden")).toBe("true");
-        expect(svg.getAttribute("fill")).toBe("currentColor");
+        const mark = button().querySelector(".logo-menu-mark")!;
+        expect(mark.getAttribute("aria-hidden")).toBe("true");
+        expect(scssText()).toMatch(/> span \{\s*position: absolute;\s*background: currentColor;/);
     });
 
-    it("is the app icon's four blocks on a 20 x 20 grid of 1 px units: 20 px, so every edge is on a whole pixel", () => {
-        const svg = button().querySelector("svg")!;
-        // No viewBox: the stylesheet places each block in the header's CSS px, on whole device pixels (next tests).
-        expect([svg.getAttribute("width"), svg.getAttribute("height"), svg.getAttribute("viewBox")]).toEqual(["20", "20", null]);
-        const drawn = [...svg.querySelectorAll("rect")].map((r) => ["x", "y", "width", "height"].map((a) => Number(r.getAttribute(a))));
-        expect(drawn).toHaveLength(4);
-        for (const rect of drawn) for (const v of rect) expect(Number.isInteger(v)).toBe(true);
-        // The icon's shape (frontend/app/asset/logo-mark.svg is the same four blocks on 512 units, a 14 x 14 grid of 32): a bar
-        // 4 of 14 tall, a left block 7 wide and 9 tall, two right blocks 6 wide and 4 tall, one unit between each.
-        expect(drawn).toEqual([
-            [0, 0, 20, 6],
-            [0, 7, 10, 13],
-            [11, 7, 9, 6],
-            [11, 14, 9, 6],
+    it("is the app icon's four blocks, as four boxes in one mark that is for the eye only", () => {
+        const mark = button().querySelector(".logo-menu-mark")!;
+        expect(mark.getAttribute("aria-hidden")).toBe("true");
+        expect([...mark.children].map((c) => c.className)).toEqual([
+            "logo-menu-mark-bar",
+            "logo-menu-mark-left",
+            "logo-menu-mark-upper",
+            "logo-menu-mark-lower",
         ]);
+        expect(button().querySelector("svg")).toBeNull();
     });
 
     it("sizes its cell in whole device pixels at any chrome zoom, so no edge of the mark drifts against another", () => {
         const scss = readFileSync(join(process.cwd(), "frontend/app/window/logo-menu.scss"), "utf8");
         expect(scss).toMatch(/--mark-cell: max\(var\(--snap-chrome\), round\(nearest, 4px, var\(--snap-chrome\)\)\);/);
         expect(scss).toMatch(/--mark-size: calc\(5 \* var\(--mark-cell\)\);/);
-        expect(scss).toMatch(/\n {8}width: var\(--mark-size\);\n {8}height: var\(--mark-size\);/);
+        expect(scss).toMatch(/\.logo-menu-mark \{[^}]*\n {8}width: var\(--mark-size\);\n {8}height: var\(--mark-size\);/);
     });
+
+    const scssText = () => readFileSync(join(process.cwd(), "frontend/app/window/logo-menu.scss"), "utf8");
 
     /** The value of a custom property declared in the stylesheet, with the line breaks and comments of the source gone. */
     function declared(scss: string, name: string): string {
@@ -693,9 +690,12 @@ describe("the menu button's glyph", () => {
         for (const name of ["--mark-cell", "--mark-size", "--mark-gap", "--mark-bar", "--mark-left", "--mark-right-block"]) vars[name] = declared(scss, name);
         // Each rect's x, y, width and height, as the stylesheet writes them.
         const rects = [1, 2, 3, 4].map((n) => {
-            const block = scss.match(new RegExp(`rect:nth-of-type\\(${n}\\) \\{([^}]*)\\}`))?.[1];
-            expect(block, `rect ${n}`).toBeTruthy();
-            return Object.fromEntries(["x", "y", "width", "height"].map((p) => [p, block!.match(new RegExp(`${p}: ([^;]+);`))![1].trim()]));
+            const name = ["bar", "left", "upper", "lower"][n - 1];
+            const block = scss.match(new RegExp(`\\.logo-menu-mark-${name} \\{([^}]*)\\}`))?.[1];
+            expect(block, `block ${name}`).toBeTruthy();
+            return Object.fromEntries(
+                [["x", "left"], ["y", "top"], ["width", "width"], ["height", "height"]].map(([k, p]) => [k, block!.match(new RegExp(`${p}: ([^;]+);`))![1].trim()]),
+            );
         });
         const whole = (v: number, snap: number) => Math.abs(v / snap - Math.round(v / snap)) < 1e-6;
         for (const dpr of [1, 1.25, 1.5, 2, 3]) {
