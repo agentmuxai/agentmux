@@ -529,6 +529,11 @@
     min-height: 26px;
     cursor: default;
 
+    // The heading's column, as before: a select sits beside it in the node's width instead of dropping under it.
+    .ui-field-compact-row > .ui-field-label {
+        flex: 0 0 58px;
+    }
+
     .ui-field-label {
         font-size: var(--text-2xs);
         color: var(--secondary-text-color);
