@@ -225,3 +225,46 @@ async fn a_switch_someone_queued_to_another_account_is_not_overwritten() {
     assert!(ids(&state).contains(&"old".to_string()), "so is the login it is on, until it has moved");
     cleanup(&[&block]);
 }
+
+#[tokio::test]
+async fn a_switch_queued_to_a_duplicate_lands_on_the_login_kept() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    login(&state, "third", "valid", "other@example.com", "u9", "o9", 3);
+    agent_def(&state, "ag");
+    state.identity_store.agent_identity_link("ag", "third", "claude").unwrap();
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "ag", "Agent ag", "third", None, true).await;
+    // The agent is mid-turn on another account, and a move to the duplicate waits for the turn to end.
+    crate::server::prep::set_block_meta(&state, &[block.as_str()], &[("agent:pending_account", json!("old")), ("agent:pending_by", json!("operator"))]);
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["new", "third"], "the duplicate is removed");
+    assert_eq!(meta_of(&state, &block, "agent:pending_account"), json!("new"), "the queued move goes to the login kept, not to a login that is gone");
+    assert_eq!(linked_account(&state, "ag"), ["third"], "the agent stays where it is until its turn ends");
+    cleanup(&[&block]);
+}
+
+#[tokio::test]
+async fn a_stopped_panes_auth_env_follows_it_to_the_login_kept() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    agent_def(&state, "ag");
+    state.identity_store.agent_identity_link("ag", "old", "claude").unwrap();
+    let var = crate::backend::providers::get_provider("claude").unwrap().auth_config_dir_env_var;
+    let (old_dir, new_dir) = (dir_of(&state, "old"), dir_of(&state, "new"));
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "ag", "Agent ag", "old", None, false).await;
+    crate::server::prep::set_block_meta(&state, &[block.as_str()], &[("agent:desired", json!("stopped")), ("cmd:env", json!({ var: old_dir }))]);
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["new"]);
+    assert_eq!(meta_of(&state, &block, "cmd:env")[var], json!(new_dir), "a later sign-in check or recovery looks in the folder that is kept");
+    assert_eq!(meta_of(&state, &block, "agent:desired"), json!("stopped"), "and the pane is not started");
+    assert_eq!(meta_of(&state, &block, "agent:run_account"), json!("new"));
+    cleanup(&[&block]);
+}
