@@ -3730,7 +3730,7 @@
     "composerStrip.ctxCompactingNow": "Compacting now ({{cause}}), started {{when}}.",
     "composerStrip.ctxLastCompaction": "Last compaction: {{when}}, {{cause}}. The context went from {{before}} to {{after}} tokens.",
     "composerStrip.ctxLastCompactionSummary": "Last compaction: {{when}}, {{cause}}. The context was {{before}} tokens; the summary that replaced it is {{summary}} tokens.",
-    "composerStrip.ctxCause.manual": "you ran /compact",
+    "composerStrip.ctxCause.manual": "a /compact, and the CLI does not say who ran it",
     "composerStrip.ctxCause.auto": "auto-compaction",
     "composerStrip.ctxCause.agent": "the agent chose to compact (Agents compact)",
     "composerStrip.ctxCause.unknown": "found from a drop in the context size",
