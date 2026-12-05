@@ -28,8 +28,12 @@ describe("ci-nightly-build.yml: the macOS leg saves its cache", () => {
         expect(jobLimit).toBeGreaterThan(0);
     });
 
-    it("cuts each compiling step before the job: together they leave at least 30 minutes for the upload", () => {
-        const names = ["cargo test --workspace", "cargo test -p agentmux-cef --features test-authfile"];
+    it("cuts each compiling and running step before the job: together they leave at least 30 minutes for the upload", () => {
+        const names = [
+            "cargo nextest compile (macOS; a timeout here is a cold cache)",
+            "cargo nextest run (macOS)",
+            "cargo test -p agentmux-cef --features test-authfile",
+        ];
         let sum = 0;
         for (const name of names) {
             const at = job.indexOf(`- name: ${name}\n`);
