@@ -557,15 +557,32 @@ pub fn spawn_serving_loops(
     );
 }
 
+/// How long a shutdown may take in all: the agents' teardown cap and a few seconds for the rest. A server that is not gone by
+/// then ends itself: a hung shutdown keeps the install, its port and the shared folder for as long as it lasts, and the
+/// upgrade helper or the person is waiting on the process.
+const SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(agentmux_common::process::SRV_APP_EXIT_CAP.as_secs() + 4);
+
+/// End the process when the shutdown has not finished in [`SHUTDOWN_DEADLINE`]. A thread of its own, not a task: what hangs may
+/// be the runtime itself.
+fn arm_shutdown_deadline() {
+    let _ = std::thread::Builder::new().name("shutdown-deadline".into()).spawn(|| {
+        std::thread::sleep(SHUTDOWN_DEADLINE);
+        tracing::error!(seconds = SHUTDOWN_DEADLINE.as_secs(), "shutdown: did not finish in time; ending the process");
+        std::process::exit(0);
+    });
+}
+
 /// What runs once the servers have stopped: this channel leaves the LAN, then every agent closes.
 pub async fn shut_down(
     state: &AppState,
     lan_discovery: &backend::lan::discovery::LanDiscoveryController,
 ) {
+    arm_shutdown_deadline();
     // This host's other LAN channels stop listing this one as a sibling.
     lan_discovery.withdraw_instance_record();
     backend::instance_registry::withdraw();
     crate::headless::withdraw_port_file();
+    tracing::info!("shutdown: left the LAN, the instance registry and the port file");
 
     // Shutdown cleanup: close every agent through the one teardown
     // (SPEC_AGENT_TEARDOWN_SINGLE_PATH_2026_10_01.md, `Policy::app_exit()`),
@@ -580,12 +597,17 @@ pub async fn shut_down(
         crate::muxbus::wan_presence::goodbye_on_shutdown(),
     );
     tracing::info!(agents = closed, "shutdown: agents closed");
+    // Nothing writes the shared stores after the agents: a srv of another version that waits for the folder need not wait for
+    // the rest of this shutdown.
+    super::shared_guard::release_this_process();
     // The helper container of Docker Desktop's gateway forwarder ends with this srv: its secret was made for this launch.
     if let Some(cm) = state.container_manager.get().await {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(3), backend::container::gateway_fwd::remove(&cm)).await;
     }
+    tracing::info!("shutdown: container gateway removed");
     #[cfg(unix)]
     backend::process_tracker::roots_file::finish();
+    tracing::info!("shutdown: finished; the runtime ends");
 }
 
 /// Opens every store and starts the background subsystems that need no app state, then what

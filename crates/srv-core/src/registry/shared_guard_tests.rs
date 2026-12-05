@@ -33,6 +33,22 @@ fn an_earlier_srv_of_another_version_keeps_the_folder_and_this_one_runs_without_
 }
 
 #[test]
+fn a_srv_that_gave_up_its_place_no_longer_holds_the_folder_for_a_later_one_of_another_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    register_at(tmp.path(), 1, &writer(10, 100, "0.60.10"));
+    register_at(tmp.path(), 2, &writer(30, 300, "0.60.10"));
+    let me = writer(20, 200, "0.60.12");
+    assert_eq!(release_in(tmp.path(), 10), 1, "only its own place goes");
+    assert_eq!(names(tmp.path()), ["2.json"]);
+    assert_eq!(release_in(tmp.path(), 10), 0);
+    assert_eq!(release_in(&tmp.path().join("missing"), 10), 0);
+    // The other srv of the old version still holds the folder; with the leaver gone from the list, a later one waits only for it.
+    assert_eq!(claim_in(tmp.path(), &me, &|w| w.pid == 30, NONE, NONE), Claim::Deferred(writer(30, 300, "0.60.10")));
+    assert_eq!(release_in(tmp.path(), 30), 1);
+    assert_eq!(claim_in(tmp.path(), &me, &|_| true, NONE, NONE), Claim::Owner);
+}
+
+#[test]
 fn srvs_of_one_version_share_the_folder_as_they_always_have() {
     let tmp = tempfile::tempdir().unwrap();
     register_at(tmp.path(), 1, &writer(10, 100, "0.60.12"));

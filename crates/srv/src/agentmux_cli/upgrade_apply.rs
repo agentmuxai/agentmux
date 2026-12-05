@@ -187,8 +187,16 @@ pub fn apply(plan: &Plan, host: &dyn Host, waits: &Waits, log: &mut dyn FnMut(&s
     };
     log(&format!("waiting for the server (pid {}) of {} to leave", plan.server_pid, plan.from));
     if !wait_until(host, waits.server_exit, waits.poll, || !host.server_running(plan)) {
-        log("the server did not leave; nothing was changed");
-        return report(Outcome::Failed, Some("the server did not stop in time, so nothing was changed".to_string()), host);
+        // A server that was told to stop and hangs in its shutdown holds the install and its shared stores for as long as it is
+        // left: end it (the stop that ends a new version that did not come up: asked first, then at once) and go on.
+        log("the server did not leave in time; ending it");
+        let ended = host.stop_server(plan);
+        if ended.is_err() || host.server_running(plan) {
+            let why = ended.err().map(|e| format!(" ({e})")).unwrap_or_default();
+            log(&format!("the server could not be ended{why}; nothing was changed"));
+            return report(Outcome::Failed, Some("the server did not stop and could not be ended, so nothing was changed".to_string()), host);
+        }
+        log("the server is gone; going on");
     }
     let previous_path = plan.base.join(UPGRADE_DIR).join(PREVIOUS_FILE);
     let before = std::fs::read_to_string(&previous_path).ok();
@@ -485,6 +493,9 @@ mod tests {
         restarts: RefCell<Vec<String>>,
         stopped: Cell<u32>,
         restart_fails: bool,
+        /// `stop_server` ends the old server (what it does for a real one) unless this is set.
+        cannot_be_ended: bool,
+        ended: Cell<bool>,
     }
 
     impl Fake {
@@ -498,6 +509,8 @@ mod tests {
                 restarts: RefCell::new(Vec::new()),
                 stopped: Cell::new(0),
                 restart_fails: false,
+                cannot_be_ended: false,
+                ended: Cell::new(false),
             }
         }
     }
@@ -506,7 +519,7 @@ mod tests {
         fn server_running(&self, _: &Plan) -> bool {
             let n = self.running_polls.get() + 1;
             self.running_polls.set(n);
-            n <= self.leaves_after
+            n <= self.leaves_after && !self.ended.get()
         }
         fn restart(&self, _: &Plan) -> Result<(), String> {
             let now = current_target(&self.base).unwrap_or_default();
@@ -520,6 +533,10 @@ mod tests {
         fn stop_server(&self, _: &Plan) -> Result<(), String> {
             self.stopped.set(self.stopped.get() + 1);
             *self.up.borrow_mut() = None;
+            if self.cannot_be_ended {
+                return Err("pid 1 did not end".to_string());
+            }
+            self.ended.set(true);
             Ok(())
         }
         fn serving(&self, _: &Plan) -> Option<String> {
@@ -618,15 +635,31 @@ mod tests {
     }
 
     #[test]
-    fn a_server_that_does_not_leave_changes_nothing() {
+    fn a_server_that_cannot_be_ended_changes_nothing() {
         let (_dir, base) = install(&["0.60.54", "0.60.55"], "0.60.54");
         let mut host = Fake::new(&base, &["0.60.55"]);
         host.leaves_after = u32::MAX;
+        host.cannot_be_ended = true;
         let report = apply(&plan(&base, "0.60.54", "0.60.55"), &host, &WAITS, &mut quiet());
         assert_eq!(report.outcome, Outcome::Failed);
+        assert_eq!(host.stopped.get(), 1, "it was tried once");
         assert_eq!(current_target(&base).as_deref(), Some("0.60.54"));
         assert!(host.restarts.borrow().is_empty());
         assert!(!base.join(UPGRADE_DIR).join(PREVIOUS_FILE).exists());
+    }
+
+    #[test]
+    fn a_server_that_hangs_in_its_shutdown_is_ended_and_the_upgrade_goes_on() {
+        let (_dir, base) = install(&["0.60.54", "0.60.55"], "0.60.54");
+        let mut host = Fake::new(&base, &["0.60.55"]);
+        host.leaves_after = u32::MAX;
+        let mut said = Vec::new();
+        let report = apply(&plan(&base, "0.60.54", "0.60.55"), &host, &WAITS, &mut |l: &str| said.push(l.to_string()));
+        assert_eq!(report.outcome, Outcome::Ok, "{said:?}");
+        assert_eq!(host.stopped.get(), 1);
+        assert_eq!(current_target(&base).as_deref(), Some("0.60.55"));
+        assert!(said.iter().any(|l| l.contains("did not leave in time; ending it")), "{said:?}");
+        assert_eq!(std::fs::read_to_string(base.join(UPGRADE_DIR).join(PREVIOUS_FILE)).unwrap().trim(), "0.60.54");
     }
 
     #[test]

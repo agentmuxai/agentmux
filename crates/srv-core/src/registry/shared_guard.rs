@@ -342,6 +342,34 @@ pub fn claim_at_boot(version: &str) {
     }
 }
 
+/// This srv has written the shared stores for the last time (its agents are closed, at exit): give up its place among the
+/// writers at once, so a srv of another version that waits for the folder does not wait on a process that is only finishing
+/// its shutdown (or hangs in it). A srv that is still writing keeps its place.
+pub fn release_this_process() {
+    let Some(root) = crate::registry::resolve_global_shared_root() else { return };
+    let released = release_in(&writers_dir(&root), std::process::id());
+    if released > 0 {
+        tracing::info!(released, "shared guard: this srv gave up its place among the writers of the shared folder");
+    }
+}
+
+/// Remove the places in `dir` that process `pid` holds; how many were removed.
+pub(crate) fn release_in(dir: &Path, pid: u32) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let mut released = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if seq_of(&path).is_none() {
+            continue;
+        }
+        let mine = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Writer>(&b).ok()).is_some_and(|w| w.pid == pid);
+        if mine && std::fs::remove_file(&path).is_ok() {
+            released += 1;
+        }
+    }
+    released
+}
+
 /// Registers this process with the writers of the shared folder; `None` when there is no shared folder.
 fn claim_this_process(version: &str) -> Option<(Writer, Claim)> {
     let root = crate::registry::resolve_global_shared_root()?;
