@@ -113,7 +113,7 @@ describe("nothing that floats over a pane is see-through", () => {
 });
 
 describe("the dialog colour is opaque on every theme", () => {
-    it.each(["default", ...bundledThemeIds()])("--modal-bg-color on %s is a literal colour that ignores the window opacity", (id) => {
+    it.each(bundledThemeIds())("--modal-bg-color on %s is a literal colour that ignores the window opacity", (id) => {
         const raw = resolveTheme(id).raw("modal-bg-color") ?? "";
         expect(raw).toMatch(/^\s*(#[0-9a-f]{6}|rgb\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\))\s*$/i);
     });

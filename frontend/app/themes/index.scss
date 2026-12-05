@@ -1,19 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Theme barrel — all named themes. Add new themes here.
+// Theme barrel: the Omarchy skin and its palettes, which are the app's only themes.
 
-@use "midnight";
-@use "high-contrast";
-@use "monokai";
-@use "nord";
-@use "dracula";
-@use "catppuccin";
-@use "tokyo-night";
-@use "gruvbox";
-@use "light";
-@use "catppuccin-latte";
-@use "solarized-light";
-@use "gruvbox-light";
 @use "omarchy/skin";
 @use "omarchy/generated";

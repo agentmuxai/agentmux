@@ -81,10 +81,9 @@ vi.mock("@/app/store/window-identity", () => ({ windowId: () => h.windowId[0]() 
 vi.mock("@/app/store/dev-mode", () => ({ devModeOn: () => (log("devModeOn"), h.dev[0]()) }));
 vi.mock("@/app/menu/base-menus", () => ({
     THEME_OPTIONS: [
-        { id: "dark", label: "Dark" },
-        { id: "light", label: "Light" },
+        { id: "omarchy-anduril-bluechip", label: "Anduril Bluechip" },
+        { id: "omarchy-tokyo-night", label: "Tokyo Night" },
     ],
-    OMARCHY_THEME_OPTIONS: [{ id: "omarchy-tokyo-night", label: "Tokyo Night" }],
 }));
 vi.mock("@/app/keybindings", () => ({ shortcutFor: (command: string) => (log(`shortcutFor ${command}`), `<${command}>`) }));
 vi.mock("@/app/store/user-workspace", () => ({

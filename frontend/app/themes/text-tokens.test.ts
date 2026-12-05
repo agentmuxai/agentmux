@@ -8,9 +8,10 @@
  * on all four light themes.
  */
 
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { LIGHT_THEME_IDS } from "@/app/menu/base-menus";
+import { bundledThemeIds, paletteBlock } from "@/app/element/ui/theme-test-utils";
 
 type Rgb = [number, number, number];
 
@@ -45,18 +46,16 @@ const token = (scss: string, name: string) => scss.match(new RegExp(`--${name}:\
 const base = read("../theme.scss");
 const lightBlock = base.slice(base.indexOf('[data-theme-polarity="light"]'));
 
-const themes = readdirSync(new URL("./", import.meta.url))
-    .filter((f) => f.endsWith(".scss") && f !== "index.scss")
-    .map((f) => f.replace(/\.scss$/, ""));
+const themes = bundledThemeIds();
 
 describe("the text tokens", () => {
     it("cover every theme", () => {
-        expect(themes.length).toBeGreaterThanOrEqual(12);
+        expect(themes.length).toBeGreaterThanOrEqual(24);
     });
 
-    for (const id of ["default", ...themes]) {
+    for (const id of themes) {
         const light = LIGHT_THEME_IDS.has(id);
-        const own = id === "default" ? "" : read(`./${id}.scss`);
+        const own = paletteBlock(id);
         // A theme's own value wins, then the light polarity's, then :root's.
         const pick = (name: string) =>
             parse(token(own, name)) ?? (light ? parse(token(lightBlock, name)) : null) ?? parse(token(base, name));

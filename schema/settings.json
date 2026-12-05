@@ -563,21 +563,8 @@
         },
         "window:theme": {
           "type": "string",
-          "default": "default",
+          "default": "omarchy-anduril-bluechip",
           "enum": [
-            "default",
-            "midnight",
-            "high-contrast",
-            "monokai",
-            "nord",
-            "dracula",
-            "catppuccin",
-            "tokyo-night",
-            "gruvbox",
-            "light",
-            "catppuccin-latte",
-            "solarized-light",
-            "gruvbox-light",
             "omarchy-anduril-bluechip",
             "omarchy-catppuccin",
             "omarchy-catppuccin-latte",
@@ -603,7 +590,7 @@
             "omarchy-vantablack",
             "omarchy-white"
           ],
-          "description": "UI color theme. Options: default (dark grey + blue), midnight (deep navy), high-contrast (black + cyan), monokai (warm dark + green), nord (arctic blue-grey), dracula (purple dark), catppuccin (pastel dark + mauve), tokyo-night (blue-purple), gruvbox (retro warm + yellow), light (white + blue), catppuccin-latte (pastel light + blue), solarized-light (cream + cyan/blue), gruvbox-light (retro warm cream + orange), omarchy-<name> (the Omarchy skin: the flat monospace look, in one of Omarchy's 24 palettes)",
+          "description": "UI color theme: one of the 24 Omarchy palettes, shown in the order Omarchy lists them. The first, omarchy-anduril-bluechip, is the default; a name that is not in the list is the default too. The look (flat, monospace, sharp corners) is Omarchy's in every palette.",
           "x-section": "Window"
         },
         "telemetry:*": {

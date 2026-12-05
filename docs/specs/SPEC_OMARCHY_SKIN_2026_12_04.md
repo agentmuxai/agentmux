@@ -82,6 +82,8 @@ A light theme (`mode = "light"`) also sets `data-theme-polarity="light"`, as Age
 
 ## 3. Themes and the Linux follow option
 
+> **Decision after the live review (2026-12-05).** The Omarchy look is the app's only look, not a skin beside AgentMux's own: the other themes are removed, the 24 palettes are the theme list in the order Omarchy gives them, and the first, Anduril Bluechip, is the default and has no name of its own. There is no "Skin" row; the logo menu's Theme submenu and Settings > Appearance list the palettes. A window or setting that names a removed theme shows the default. The rest of this section is what was designed before that decision.
+
 **Which palettes: all 24, generated.** Each is a data row, not code: the cost of the 24th is the same as the first. The picker lists them under an "Omarchy" group beside AgentMux's own, dark and light in separate sub-lists. If the operator prefers a first release of fewer, the order by how widely the palettes are known is tokyo-night, catppuccin, catppuccin-latte, gruvbox, nord, everforest, kanagawa, rose-pine, flexoki-light, matte-black; the rest are Omarchy's own and follow.
 
 **Settings > Appearance.** A new "Skin" row: "AgentMux" (the default, as today) or "Omarchy". Choosing Omarchy sets `data-skin` and lists the 24 palettes as the theme choices. The default for everyone stays the current look; nothing changes until the person picks it.

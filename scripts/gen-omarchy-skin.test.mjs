@@ -19,7 +19,7 @@ const luma = (hex) => hexToRgb(hex).reduce((a, c) => a + c, 0);
 /** The `enum` of the window:theme setting, wherever the schema keeps it. */
 function findThemeEnum(node) {
     if (node && typeof node === "object") {
-        if (Array.isArray(node.enum) && node.enum.includes("tokyo-night")) return node.enum;
+        if (Array.isArray(node.enum) && node.enum.includes("omarchy-tokyo-night")) return node.enum;
         for (const v of Object.values(node)) {
             const r = findThemeEnum(v);
             if (r) return r;
@@ -111,6 +111,8 @@ describe("where the skin is wired in", () => {
     it("every palette id is a value of the window:theme setting (the schema is enforced when settings are read)", () => {
         const enumIds = findThemeEnum(JSON.parse(read("schema/settings.json")));
         for (const n of names) expect(enumIds).toContain(themeId(n));
+        // Nothing else: the palettes are the only themes.
+        expect([...enumIds].sort()).toEqual(names.map(themeId).sort());
     });
 
     it("the shape layer is one block under data-skin=omarchy, and the barrel imports it with the palettes", () => {

@@ -8,8 +8,9 @@
  * keeps its contrast over the inked pixels.
  */
 
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { bundledThemeIds, paletteBlock } from "@/app/element/ui/theme-test-utils";
 import { LIGHT_THEME_IDS } from "@/app/menu/base-menus";
 import { contrastRatio, slotRoleColor } from "@/app/block/pane-color-scheme";
 import { PALETTE } from "@/app/theme/palette";
@@ -33,14 +34,10 @@ const token = (scss: string, name: string) => scss.match(new RegExp(`--${name}:\
 /** `rgb(...)`, `rgba(...)` or `#rrggbb` as `#rrggbb`. */
 const hexOf = (v: string | undefined): string | undefined => rgbToHex(v) ?? v?.match(/#[0-9a-f]{6}\b/i)?.[0];
 const base = read("../../../theme.scss");
-const themeDir = new URL("../../../themes/", import.meta.url);
-const themeIds = readdirSync(themeDir)
-    .filter((f) => f.endsWith(".scss") && f !== "index.scss")
-    .map((f) => f.replace(/\.scss$/, ""));
 
-/** Every theme's pane surface and text, as the theme files declare them (a theme that declares none uses the base's). */
-const themes = ["default", ...themeIds].map((id) => {
-    const own = id === "default" ? "" : readFileSync(new URL(`${id}.scss`, themeDir), "utf8");
+/** Every theme's pane surface and text, as the palettes declare them (a token a palette does not declare is the base's). */
+const themes = bundledThemeIds().map((id) => {
+    const own = paletteBlock(id);
     const pick = (name: string) => hexOf(token(own, name)) ?? hexOf(token(base, name));
     return { id, light: LIGHT_THEME_IDS.has(id), surface: pick("main-bg-color")!, text: pick("main-text-color")! };
 });
@@ -64,7 +61,7 @@ describe("the watermark setting", () => {
 
 describe("the ink over every theme's surface", () => {
     it("found each theme's surface and text colour", () => {
-        expect(themes.length).toBeGreaterThanOrEqual(12);
+        expect(themes.length).toBeGreaterThanOrEqual(24);
         for (const t of themes) expect([t.id, t.surface, t.text], t.id).toSatisfy((v: string[]) => !!v[1] && !!v[2]);
     });
 
@@ -123,9 +120,9 @@ describe("the ink over every theme's surface", () => {
         }
     });
 
-    it("the reference surfaces, used when the real one cannot be read, are the default themes' own", () => {
-        const dark = themes.find((t) => t.id === "default")!;
-        const light = themes.find((t) => t.id === "light")!;
+    it("the reference surfaces, used when the real one cannot be read, are the default dark theme's and White's own", () => {
+        const dark = themes.find((t) => t.id === "omarchy-anduril-bluechip")!;
+        const light = themes.find((t) => t.id === "omarchy-white")!;
         expect(REFERENCE_SURFACE.dark).toBe(dark.surface);
         expect(REFERENCE_SURFACE.light).toBe(light.surface);
     });

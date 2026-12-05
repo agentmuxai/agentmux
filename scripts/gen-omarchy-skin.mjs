@@ -107,6 +107,73 @@ export function readable(hex, surfaces, light) {
 /** Whichever of `candidates` has the best contrast with `bg`. */
 const bestOn = (bg, candidates) => candidates.map(hexToRgb).sort((x, y) => contrast(y, bg) - contrast(x, bg)).map(rgbToHex)[0];
 
+/** `hex` as a line or outline: itself when it reaches `bar` against every one of `surfaces`, else the same hue with its lightness moved away from them. */
+export function outline(hex, surfaces, light, bar = 3.05) {
+    const base = hexToRgb(hex);
+    const reads = (rgb) => surfaces.every((s) => contrast(rgb, s) >= bar);
+    if (reads(base)) return { hex, moved: false };
+    const lch = toOklch(base);
+    for (let step = 1; step <= 200; step++) {
+        const L = light ? lch[0] - step * 0.005 : lch[0] + step * 0.005;
+        if (L < 0 || L > 1) break;
+        const rgb = atLightness(lch, L).map(Math.round);
+        if (reads(rgb)) return { hex: rgbToHex(rgb), moved: true };
+    }
+    return { hex: light ? "#000000" : "#ffffff", moved: true };
+}
+
+/** How far apart two colours look: the distance in OKLab, times 100. */
+export function apart(a, b) {
+    const [x, y] = [toOklch(a), toOklch(b)];
+    return 100 * Math.hypot(x[0] - y[0], x[1] * Math.cos(x[2]) - y[1] * Math.cos(y[2]), x[1] * Math.sin(x[2]) - y[1] * Math.sin(y[2]));
+}
+
+/**
+ * `hex` moved the least that puts it at least `bar` from every one of `others`: its lightness moved a little each way and
+ * its hue turned round the circle in steps of 20 degrees (a colour with almost no chroma gets some, so turning it means
+ * something), the nearest candidate first.
+ */
+export function turnedApart(hex, others, bar = 9.5, also = () => true) {
+    const rgb = hexToRgb(hex);
+    if (others.every((o) => apart(rgb, o) >= bar) && also(rgb)) return { hex, moved: false };
+    const [L, C, h] = toOklch(rgb);
+    const candidates = [];
+    for (const dL of [0, 0.04, -0.04, 0.08, -0.08, 0.12, -0.12, 0.18, -0.18, 0.25, -0.25, 0.32, -0.32]) {
+        for (let step = 0; step < 18; step++) {
+            for (const c of C < 0.03 ? [C, 0.09] : [C]) {
+                const l = L + dL;
+                if (l <= 0.05 || l >= 0.97) continue;
+                candidates.push({ cost: Math.abs(dL) * 4 + Math.min(step, 18 - step) * 0.05 + (c !== C ? 0.2 : 0), L: l, c, h: h + (step * Math.PI) / 9 });
+            }
+        }
+    }
+    candidates.sort((x, y) => x.cost - y.cost);
+    // The bar with a little margin first, then the bar itself.
+    for (const margin of [bar, bar - 0.4]) {
+        for (const cand of candidates) {
+            const rgbOut = atLightness([cand.L, cand.c, cand.h], cand.L).map(Math.round);
+            if (others.every((o) => apart(rgbOut, o) >= margin) && also(rgbOut)) return { hex: rgbToHex(rgbOut), moved: true };
+        }
+    }
+    return { hex, moved: false };
+}
+
+/** `hex` at least `apartBar` from every one of `others` and `bar`:1 against every one of `surfaces`: turned and moved until both hold. */
+export function settled(hex, others, surfaces, light, apartBar = 9.5, bar = 3.05) {
+    let cur = hex;
+    for (let i = 0; i < 6; i++) {
+        const o = outline(cur, surfaces, light, bar);
+        const t = turnedApart(o.hex, others, apartBar, (rgb) => surfaces.every((sf) => contrast(rgb, sf) >= bar));
+        cur = t.hex;
+        if (!o.moved && !t.moved) break;
+    }
+    return cur;
+}
+
+/** The Swarm's seat and model hues, as theme.scss derives them: from the base colours and the palette's own accent and bright yellow. */
+const SEATS = ["leader", "super", "specialist", "platform-tester", "analyst", "worker"];
+const MODELS = ["fable", "opus", "sonnet", "haiku", "gpt", "gemini", "other"];
+
 // ---- the palette layer --------------------------------------------------------------------------------------------
 
 const rgba = (hex, a) => `rgba(${hexToRgb(hex).join(", ")}, ${a})`;
@@ -126,9 +193,24 @@ export function tokensFor(name, p) {
         if (r.moved) moves.push(`${token} ${hex} -> ${r.hex}`);
         return r.hex;
     };
+    const menu = rgbToHex(over(hexToRgb(p.bright_foreground), hexToRgb(p.lighter_background), 0.07));
+    // The text colours read on the menu's lifted surface too, not only on the three surfaces of the palette.
+    const textOnAll = (token, hex) => {
+        const r = readable(hex, [...surfaces, hexToRgb(menu)], light);
+        if (r.moved) moves.push(`${token} ${hex} -> ${r.hex}`);
+        return r.hex;
+    };
+    const mainText = textOnAll("--main-text-color", p.bright_foreground);
+    // The secondary text is a step quieter than the main text: a palette whose two foregrounds are the same colour gets its
+    // secondary from the main text laid 70% over the background, as far as it still reads.
+    const secondaryBase = contrast(hexToRgb(p.bright_foreground), hexToRgb(p.foreground)) < 1.6
+        ? rgbToHex(over(hexToRgb(p.bright_foreground), hexToRgb(p.background), 0.7))
+        : p.foreground;
+    const secondaryText = textOnAll("--secondary-text-color", secondaryBase);
+    const greyText = textOnAll("--grey-text-color", p.dark_foreground);
+    const errorText = text("--error-text-color", p.red);
     const link = text("--link-color", p.cyan);
     const accentFg = text("--accent-fg-color", p.accent);
-    const menu = rgbToHex(over(hexToRgb(p.bright_foreground), hexToRgb(p.lighter_background), 0.07));
     const onAccent = bestOn(hexToRgb(p.accent), [p.background, "#ffffff", "#000000"]);
     const onError = bestOn(hexToRgb(p.red), [p.background, "#ffffff", "#000000"]);
     const fg = p.foreground;
@@ -141,9 +223,9 @@ export function tokensFor(name, p) {
         ["--modal-bg-color", p.lighter_background],
         ["--menu-bg-color", menu],
         ["--menu-edge-color", p.muted],
-        ["--main-text-color", p.bright_foreground],
-        ["--secondary-text-color", p.foreground],
-        ["--grey-text-color", p.dark_foreground],
+        ["--main-text-color", mainText],
+        ["--secondary-text-color", secondaryText],
+        ["--grey-text-color", greyText],
         ["--accent-color", p.accent],
         ["--accent-fg-color", accentFg],
         ["--accent-color-rgb", hexToRgb(p.accent).join(", ")],
@@ -166,10 +248,10 @@ export function tokensFor(name, p) {
         ["--status-bar-bg", rgba(p.darker_background, 0.85)],
         ["--error-color", p.red],
         ["--on-error-color", onError],
-        ["--on-error-edge", "#fff"],
+        ["--on-error-edge", luminance(hexToRgb(onError)) > 0.5 ? "#000" : "#fff"],
         ["--warning-color", p.yellow],
         ["--success-color", p.green],
-        ["--error-text-color", text("--error-text-color", p.red)],
+        ["--error-text-color", errorText],
         ["--warning-text-color", text("--warning-text-color", p.yellow)],
         ["--success-text-color", text("--success-text-color", p.green)],
         ["--scrollbar-thumb-color", rgba(p.accent, 0.5)],
@@ -194,12 +276,64 @@ export function tokensFor(name, p) {
         ["--term-bright-white", p.bright_foreground],
     ];
     if (light) {
-        t.push(
-            ["--success-edge", "color-mix(in srgb, var(--success-color) 85%, var(--main-text-color))"],
-            ["--warning-edge", "color-mix(in srgb, var(--warning-color) 65%, var(--main-text-color))"],
-            ["--remote-banner-bg", "#a61b1b"],
-            ["--remote-banner-fg", "#fff"],
-        );
+        t.push(["--remote-banner-bg", "#a61b1b"], ["--remote-banner-fg", "#fff"]);
+    }
+    // The danger row of a menu: the error text pulled toward the text colour, readable on the menu's surface and on the
+    // error wash a hovered danger row gets.
+    const menuRgb = hexToRgb(menu);
+    const dangerBase = rgbToHex(over(hexToRgb(errorText), hexToRgb(mainText), 0.65));
+    const danger = readable(dangerBase, [menuRgb, over(hexToRgb(p.red), menuRgb, 0.16)], light);
+    if (danger.moved) moves.push(`--menu-danger-text-color ${dangerBase} -> ${danger.hex}`);
+    t.push(["--menu-danger-text-color", danger.hex]);
+    // Tags: the outlines of the tones and of the Swarm's seat and model hues read at 3:1 on the window, a card, a panel and
+    // the selected row, and the hues in each set stay apart. The hues are theme.scss's own (the palette's accent and
+    // bright yellow in two of them), turned only where this palette makes two meet.
+    const winRgb = hexToRgb(p.background);
+    const panelRgb = hexToRgb(p.lighter_background);
+    const edgeSurfaces = [winRgb, over(panelRgb, winRgb, 0.35), panelRgb, over(hexToRgb(p.selection), winRgb, 0.9)];
+    const edgeOf = (token, hex) => {
+        const r = outline(hex, edgeSurfaces, light);
+        if (r.moved) moves.push(`${token} ${hex} -> ${r.hex}`);
+        return r.hex;
+    };
+    t.push(
+        ["--success-edge", edgeOf("--success-edge", p.green)],
+        ["--warning-edge", edgeOf("--warning-edge", p.yellow)],
+        ["--error-edge", edgeOf("--error-edge", p.red)],
+        ["--accent-edge", edgeOf("--accent-edge", p.accent)],
+    );
+    const attention = light ? "#c4009b" : "#ff2bd6";
+    const hueBase = {
+        "seat-leader": p.accent, "seat-super": attention, "seat-specialist": "#ef476f", "seat-platform-tester": p.bright_yellow,
+        "seat-analyst": "#9b6ce0", "seat-worker": "#58c142",
+        "model-fable": "#fda7fd", "model-opus": "#ffa24e", "model-sonnet": "#497bf8", "model-haiku": "#dbde52",
+        "model-gpt": "#58c142", "model-gemini": "#aa67ff", "model-other": secondaryText,
+    };
+    for (const set of [SEATS.map((n) => `seat-${n}`), MODELS.map((n) => `model-${n}`)]) {
+        const placed = [];
+        for (const hue of set) {
+            const r = turnedApart(hueBase[hue], placed);
+            if (r.moved) {
+                moves.push(`--${hue} ${hueBase[hue]} -> ${r.hex}`);
+                t.push([`--${hue}`, r.hex]);
+            }
+            placed.push(hexToRgb(r.hex));
+            const edge0 = rgbToHex(over(hexToRgb(r.hex), hexToRgb(mainText), light ? 0.4 : 0.6));
+            t.push([`--${hue}-edge`, edgeOf(`--${hue}-edge`, edge0)]);
+        }
+    }
+    // The Kanban's eight stage colours: 3:1 on the window and at least 9 apart from each other in OKLab, as theme.scss
+    // derives them from the palette's own colours (and the base info and attention colours).
+    const stageBase = [
+        ["backlog", secondaryText], ["research", p.cyan], ["specd", "#9b6ce0"], ["progress", p.magenta],
+        ["needs", attention], ["review", p.yellow], ["merged", p.green], ["released", p.blue],
+    ];
+    const stagePlaced = [];
+    for (const [stage, hex] of stageBase) {
+        const out = settled(hex, stagePlaced, [winRgb], light);
+        if (out !== hex) moves.push(`--kanban-stage-${stage} ${hex} -> ${out}`);
+        stagePlaced.push(hexToRgb(out));
+        t.push([`--kanban-stage-${stage}`, out]);
     }
     // The Tailwind sync tokens: unchanged, they read the tokens above.
     const sync = [
@@ -220,13 +354,20 @@ export function tokensFor(name, p) {
         ["--color-border", "var(--border-color)"],
         ["--color-modalbg", "var(--modal-bg-color)"],
     ];
+    // The five process kinds are 3:1 on the window and at least 9 apart from each other in OKLab.
+    const kindPlaced = [];
     const kinds = [
-        ["--process-kind-agents", p.magenta],
-        ["--process-kind-agentmux", p.cyan],
-        ["--process-kind-shells", p.green],
-        ["--process-kind-builds", p.yellow],
-        ["--process-kind-runtimes", p.blue],
-    ];
+        ["agents", p.magenta],
+        ["agentmux", p.cyan],
+        ["shells", p.green],
+        ["builds", p.yellow],
+        ["runtimes", p.blue],
+    ].map(([kind, hex]) => {
+        const out = settled(hex, kindPlaced, [winRgb], light);
+        if (out !== hex) moves.push(`--process-kind-${kind} ${hex} -> ${out}`);
+        kindPlaced.push(hexToRgb(out));
+        return [`--process-kind-${kind}`, out];
+    });
     return { tokens: [...t, ...sync, ...kinds], moves, name };
 }
 

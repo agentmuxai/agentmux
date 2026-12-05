@@ -14,7 +14,7 @@ import {
 import { liveWindowOpacity, setWindowOpacityFor } from "@/app/store/window-opacity-store";
 import { windowId } from "@/app/store/window-identity";
 import { devModeOn } from "@/app/store/dev-mode";
-import { OMARCHY_THEME_OPTIONS, THEME_OPTIONS } from "@/app/menu/base-menus";
+import { THEME_OPTIONS } from "@/app/menu/base-menus";
 import { commandMenuParts } from "@/app/store/command-menu-parts";
 import { refreshWorkspaceList, workspaceList, workspaceName } from "@/app/store/user-workspace";
 import { createEffect, createMemo, on, onCleanup } from "solid-js";
@@ -47,26 +47,15 @@ function workspaceAction(run: (m: typeof import("./workspaces")) => Promise<void
 // 2026_10_12). Settings → Appearance holds the default for windows
 // that have no value of their own.
 function buildThemeItems(): MenuItem[] {
-    // AgentMux's themes, then the Omarchy skin's palettes under a submenu of their own.
-    const item = (opt: { id: string; label: string }): MenuItem => ({
+    // The themes are the Omarchy palettes, in Omarchy's order; the first is the default.
+    return THEME_OPTIONS.map((opt) => ({
         label: opt.label,
         get checked() {
             return currentWindowTheme() === opt.id;
         },
         keepOpen: true,
         onClick: () => fireAndForget(() => setCurrentWindowTheme(opt.id)),
-    });
-    return [
-        ...THEME_OPTIONS.map(item),
-        {
-            label: "Omarchy",
-            keepOpen: true,
-            get checked() {
-                return OMARCHY_THEME_OPTIONS.some((o) => o.id === currentWindowTheme());
-            },
-            subItems: OMARCHY_THEME_OPTIONS.map(item),
-        },
-    ];
+    }));
 }
 
 function buildOpacityItems(): MenuItem[] {

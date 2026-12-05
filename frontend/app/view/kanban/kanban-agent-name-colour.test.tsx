@@ -8,8 +8,6 @@
  * in one theme is already lifted or darkened there.
  */
 import { cleanup, render } from "@solidjs/testing-library";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { ListAgentDefinitionsCommand: vi.fn().mockResolvedValue([]) } }));
@@ -17,6 +15,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
 
 import { contrastRatio, paneRoleColor } from "@/app/block/pane-color-scheme";
+import { bundledThemeIds, paletteBlock } from "@/app/element/ui/theme-test-utils";
 import { LIGHT_THEME_IDS } from "@/app/menu/base-menus";
 import { PALETTE } from "@/app/theme/palette";
 import { AgentChip } from "./kanban-card";
@@ -52,27 +51,13 @@ describe("an agent's name in its colour", () => {
 });
 
 describe("the name colour is readable on every theme", () => {
-    const themes = join(__dirname, "..", "..", "themes");
-    const ids = [
-        "catppuccin-latte",
-        "catppuccin",
-        "dracula",
-        "gruvbox-light",
-        "gruvbox",
-        "high-contrast",
-        "light",
-        "midnight",
-        "monokai",
-        "nord",
-        "solarized-light",
-        "tokyo-night",
-    ];
+    const ids = bundledThemeIds();
     /** Text at the chip's size (`--text-xs`): WCAG 1.4.3 AA. */
     const MIN_CONTRAST = 4.5;
 
     /** A theme's surface (`--main-bg-color`), as `#rrggbb`. */
     const surfaceOf = (id: string): string => {
-        const m = readFileSync(join(themes, `${id}.scss`), "utf8").match(
+        const m = paletteBlock(id).match(
             /--main-bg-color:\s*rgba\((\d+),\s*(\d+),\s*(\d+)/
         );
         expect(m, `${id} sets --main-bg-color`).not.toBeNull();

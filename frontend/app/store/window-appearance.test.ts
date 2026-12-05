@@ -12,17 +12,24 @@ import { describe, expect, it } from "vitest";
 import { hasOwnTheme, opacityFor, themeFor } from "./window-appearance";
 
 describe("themeFor", () => {
-    it("is the window's own theme, else the default setting, else the built-in default", () => {
-        expect(themeFor({ "window:theme": "dracula" }, { "window:theme": "light" })).toBe("dracula");
-        expect(themeFor({}, { "window:theme": "light" })).toBe("light");
-        expect(themeFor(undefined, undefined)).toBe("default");
-        expect(themeFor({ "window:theme": "" }, {})).toBe("default");
+    it("is the window's own theme, else the default setting, else the first theme", () => {
+        expect(themeFor({ "window:theme": "omarchy-nord" }, { "window:theme": "omarchy-gruvbox" })).toBe("omarchy-nord");
+        expect(themeFor({}, { "window:theme": "omarchy-gruvbox" })).toBe("omarchy-gruvbox");
+        expect(themeFor(undefined, undefined)).toBe("omarchy-anduril-bluechip");
+        expect(themeFor({ "window:theme": "" }, {})).toBe("omarchy-anduril-bluechip");
+    });
+
+    it("takes a theme that was dropped (an id of the old themes) as the first theme", () => {
+        expect(themeFor({ "window:theme": "dracula" }, { "window:theme": "omarchy-gruvbox" })).toBe("omarchy-gruvbox");
+        expect(themeFor({}, { "window:theme": "default" })).toBe("omarchy-anduril-bluechip");
+        expect(themeFor({ "window:theme": "tokyo-night" }, {})).toBe("omarchy-anduril-bluechip");
     });
 });
 
 describe("hasOwnTheme", () => {
-    it("is true for a window with a theme of its own, whatever the default says, and false for none or an empty one", () => {
-        expect(hasOwnTheme({ "window:theme": "high-contrast" })).toBe(true);
+    it("is true for a window with a theme of its own, whatever the default says, and false for none, an empty one or one that was dropped", () => {
+        expect(hasOwnTheme({ "window:theme": "omarchy-lupine" })).toBe(true);
+        expect(hasOwnTheme({ "window:theme": "high-contrast" })).toBe(false);
         expect(hasOwnTheme({ "window:theme": "" })).toBe(false);
         expect(hasOwnTheme({})).toBe(false);
         expect(hasOwnTheme(undefined)).toBe(false);
