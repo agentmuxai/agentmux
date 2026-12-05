@@ -1,7 +1,11 @@
 # Spec: Build slot — a light lane for short frontend runs, and a waiting run that says so
 
+**Status:** active — implemented by the build for #48328 (this PR); the operator approved the design.
+**Date:** 2026-12-03
+**Author:** Tolly@narko
+
 Follows #48327 (and #48318's research). Supersedes the 2026-11-21 draft by Clamk@narko; updated for
-shim v5 already on main (PR #8166) and for the negative-hold arithmetic. Status: draft for approval.
+shim v5 already on main (PR #8166) and for the negative-hold arithmetic.
 This document changes nothing on any host; the build that follows does.
 
 ## 1. What the record shows (one day, narko; from #48318, not re-measured)
