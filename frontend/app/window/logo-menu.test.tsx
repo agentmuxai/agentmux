@@ -611,7 +611,8 @@ describe("the menu button's glyph", () => {
 
     it("is the app icon's four blocks on a 20 x 20 grid of 1 px units: 20 px, so every edge is on a whole pixel", () => {
         const svg = button().querySelector("svg")!;
-        expect([svg.getAttribute("width"), svg.getAttribute("height"), svg.getAttribute("viewBox")]).toEqual(["20", "20", "0 0 20 20"]);
+        // No viewBox: the stylesheet places each block in the header's CSS px, on whole device pixels (next tests).
+        expect([svg.getAttribute("width"), svg.getAttribute("height"), svg.getAttribute("viewBox")]).toEqual(["20", "20", null]);
         const drawn = [...svg.querySelectorAll("rect")].map((r) => ["x", "y", "width", "height"].map((a) => Number(r.getAttribute(a))));
         expect(drawn).toHaveLength(4);
         for (const rect of drawn) for (const v of rect) expect(Number.isInteger(v)).toBe(true);
@@ -623,6 +624,13 @@ describe("the menu button's glyph", () => {
             [11, 7, 9, 6],
             [11, 14, 9, 6],
         ]);
+    });
+
+    it("sizes its cell in whole device pixels at any chrome zoom, so no edge of the mark drifts against another", () => {
+        const scss = readFileSync(join(process.cwd(), "frontend/app/window/logo-menu.scss"), "utf8");
+        expect(scss).toMatch(/--mark-cell: max\(var\(--snap-chrome\), round\(nearest, 4px, var\(--snap-chrome\)\)\);/);
+        expect(scss).toMatch(/--mark-size: calc\(5 \* var\(--mark-cell\)\);/);
+        expect(scss).toMatch(/\n {8}width: var\(--mark-size\);\n {8}height: var\(--mark-size\);/);
     });
 
     /** The value of a custom property declared in the stylesheet, with the line breaks and comments of the source gone. */
@@ -679,34 +687,63 @@ describe("the menu button's glyph", () => {
         return sum();
     }
 
-    it("sizes its unit in whole device pixels, and its mark from it", () => {
+    it("places each of the four blocks on whole device pixels with one gap between them, at every chrome zoom and pixel ratio", () => {
         const scss = readFileSync(join(process.cwd(), "frontend/app/window/logo-menu.scss"), "utf8");
-        expect(scss).toMatch(/--mark-unit-whole: max\(var\(--snap-chrome\), round\(nearest, 1px, var\(--snap-chrome\)\)\);/);
-        expect(scss).toMatch(/width: calc\(20 \* var\(--mark-unit\)\);/);
-        expect(scss).toMatch(/height: calc\(20 \* var\(--mark-unit\)\);/);
-    });
-
-    it("at every chrome zoom and pixel ratio: whole device pixels where the unit can be one, and a mark that fits its box", () => {
-        const scss = readFileSync(join(process.cwd(), "frontend/app/window/logo-menu.scss"), "utf8");
-        const vars: Record<string, string> = {
-            "--mark-unit-whole": declared(scss, "--mark-unit-whole"),
-            "--mark-unit-small": declared(scss, "--mark-unit-small"),
-            "--mark-unit": declared(scss, "--mark-unit"),
-        };
-        const whole = (v: number) => Math.abs(v - Math.round(v)) < 1e-6;
+        const vars: Record<string, string> = {};
+        for (const name of ["--mark-cell", "--mark-size", "--mark-gap", "--mark-bar", "--mark-left", "--mark-right-block"]) vars[name] = declared(scss, name);
+        // Each rect's x, y, width and height, as the stylesheet writes them.
+        const rects = [1, 2, 3, 4].map((n) => {
+            const block = scss.match(new RegExp(`rect:nth-of-type\\(${n}\\) \\{([^}]*)\\}`))?.[1];
+            expect(block, `rect ${n}`).toBeTruthy();
+            return Object.fromEntries(["x", "y", "width", "height"].map((p) => [p, block!.match(new RegExp(`${p}: ([^;]+);`))![1].trim()]));
+        });
+        const whole = (v: number, snap: number) => Math.abs(v / snap - Math.round(v / snap)) < 1e-6;
         for (const dpr of [1, 1.25, 1.5, 2, 3]) {
             for (const zoom of [0.5, 0.6, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.33, 1.5, 1.75, 2]) {
                 const snap = 1 / (dpr * zoom);
                 const at = `dpr ${dpr}, zoom ${zoom}`;
-                const unit = evaluate("var(--mark-unit)", { ...vars, "--snap-chrome": `${snap}px` });
-                // 20 units is the mark's side: at most 26.67px (the anchor is at least as wide, see the width rules) ...
-                expect(20 * unit, at).toBeLessThanOrEqual(26.67);
-                // ... and is a whole number of device pixels, so the box and the mark centre on whole pixels.
-                expect(whole((20 * unit) / snap), at).toBe(true);
-                // Where a device pixel is small enough, so is the unit: every edge and every gap is whole.
-                if (snap <= 1.3) expect(whole(unit / snap) && unit / snap >= 1 - 1e-6, at).toBe(true);
-                // Where it is not, the mark is what it was: 20px, its five cells each rounded to whole device pixels.
-                else expect(Math.abs(20 * unit - 20), at).toBeLessThanOrEqual(2.5 * snap + 1e-6);
+                const env = { ...vars, "--snap-chrome": `${snap}px` };
+                const size = evaluate("var(--mark-size)", env);
+                const gap = evaluate("var(--mark-gap)", env);
+                const [bar, left, upper, lower] = rects.map((r) => ({
+                    x: evaluate(r.x, env),
+                    y: evaluate(r.y, env),
+                    w: evaluate(r.width, env),
+                    h: evaluate(r.height, env),
+                }));
+                // The mark is what it was: 20px, rounded to whole device pixels (never over 2.5 device pixels off).
+                expect(whole(size, snap), at).toBe(true);
+                expect(Math.abs(size - 20), at).toBeLessThanOrEqual(2.5 * snap + 1e-6);
+                // Every edge of every block is on a whole device pixel, and no block is empty.
+                for (const r of [bar, left, upper, lower]) {
+                    for (const v of [r.x, r.y, r.x + r.w, r.y + r.h]) expect(whole(v, snap), at).toBe(true);
+                    expect(r.w, at).toBeGreaterThan(0);
+                    expect(r.h, at).toBeGreaterThan(0);
+                }
+                // One gap, a whole number of device pixels and at least one, between the bar and the blocks under it, the left
+                // and right blocks, and the two right blocks.
+                expect(whole(gap, snap) && gap >= snap - 1e-6, at).toBe(true);
+                expect(left.y - (bar.y + bar.h), at).toBeCloseTo(gap, 6);
+                expect(upper.y - (bar.y + bar.h), at).toBeCloseTo(gap, 6);
+                expect(upper.x - (left.x + left.w), at).toBeCloseTo(gap, 6);
+                expect(lower.y - (upper.y + upper.h), at).toBeCloseTo(gap, 6);
+                // They tile the mark's square: the bar spans it, the left block and the lower right block reach its foot and
+                // its right edge.
+                expect(bar.w, at).toBeCloseTo(size, 6);
+                expect(left.y + left.h, at).toBeCloseTo(size, 6);
+                expect(lower.y + lower.h, at).toBeCloseTo(size, 6);
+                expect(upper.x + upper.w, at).toBeCloseTo(size, 6);
+                // Each is within a device pixel and a half of the 20 x 20 grid's shape at that size.
+                const unit = size / 20;
+                for (const [r, shape] of [
+                    [bar, [0, 0, 20, 6]],
+                    [left, [0, 7, 10, 13]],
+                    [upper, [11, 7, 9, 6]],
+                    [lower, [11, 14, 9, 6]],
+                ] as const) {
+                    const got = [r.x, r.y, r.w, r.h];
+                    shape.forEach((s, i) => expect(Math.abs(got[i] - s * unit), `${at} ${shape}`).toBeLessThanOrEqual(1.5 * snap + gap));
+                }
             }
         }
     });
@@ -715,7 +752,7 @@ describe("the menu button's glyph", () => {
         const scss = readFileSync(join(process.cwd(), "frontend/app/window/logo-menu.scss"), "utf8");
         // The anchor is the mark plus twice a whole number of device pixels (round(down, ..., --snap-chrome)).
         expect(scss).toMatch(
-            /\.logo-menu-anchor \{[^}]*height: calc\(\s*20 \* var\(--mark-unit\) \+ 2 \* round\(down, calc\(\(100% \+ var\(--space-1-5\) - var\(--snap-chrome\) - 20 \* var\(--mark-unit\)\) \/ 2\), var\(--snap-chrome\)\)\s*\);/,
+            /\.logo-menu-anchor \{[^}]*height: calc\(\s*5 \* var\(--mark-cell\) \+ 2 \* round\(down, calc\(\(100% \+ var\(--space-1-5\) - var\(--snap-chrome\) - 5 \* var\(--mark-cell\)\) \/ 2\), var\(--snap-chrome\)\)\s*\);/,
         );
     });
 

@@ -10,7 +10,7 @@ refreshWorkspaceList
 <div>
   <div data-stand="FlyoutMenu" data-anchor="logo-menu-anchor" data-placement="bottom-start" data-mirrored="false">
     <button class="logo-menu-btn" title="Menu" data-drag-region="false">
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+      <svg width="20" height="20" fill="currentColor" aria-hidden="true">
         <rect x="0" y="0" width="20" height="6">
         <rect x="0" y="7" width="10" height="13">
         <rect x="11" y="7" width="9" height="6">
@@ -62,7 +62,7 @@ devModeOn
 <div>
   <div data-stand="FlyoutMenu" data-anchor="logo-menu-anchor" data-placement="bottom-start" data-mirrored="false">
     <button class="logo-menu-btn" title="Menu" data-drag-region="false">
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+      <svg width="20" height="20" fill="currentColor" aria-hidden="true">
         <rect x="0" y="0" width="20" height="6">
         <rect x="0" y="7" width="10" height="13">
         <rect x="11" y="7" width="9" height="6">
