@@ -36,6 +36,7 @@ import { hideDragImageOnNativeWayland } from "@/app/drag/wayland-drag-image";
 import { Key } from "@/util/keyed";
 import { debounce } from "throttle-debounce";
 import { describeRejection } from "@/util/describe-rejection";
+import { CONTROL_MARK_OPACITY } from "./layoutControlMark";
 import { LayoutModel } from "./layoutModel";
 import { containerRectOf } from "./containerRect";
 import { useNodeModel, useTileLayout } from "./layoutModelHooks";
@@ -627,6 +628,9 @@ function useTileStyle(props: DisplayNodeProps, nodeModel: NodeModelOf) {
     // The pane's own exit (a close that has passed its guards): it fades from the click's frame, on opacity alone,
     // and the layout change that takes it out of the tree follows once that frame is drawn (layoutClosing.ts).
     const leaves = () => nodeModel.isLeaving?.() ?? false;
+    // A Minimize or Maximize that has been clicked and not yet made: the tile dims in the click's frame, on opacity alone,
+    // and the layout change follows the frame that draws it (layoutControlMark.ts).
+    const marked = () => nodeModel.isMarked?.() ?? false;
     const tileStyle = createMemo<JSX.CSSProperties>(() => {
         const entry = reflow();
         const reduce = shouldReduceMotion("transition");
@@ -636,16 +640,18 @@ function useTileStyle(props: DisplayNodeProps, nodeModel: NodeModelOf) {
             ...(tileTransform() as JSX.CSSProperties),
             ...(shown && reflowEdges(shown)),
             visibility: isRevealGated() ? "hidden" : undefined,
-            opacity: leaves() || waiting() ? 0 : reduce ? undefined : isRevealGated() ? 0 : 1,
+            opacity: leaves() || waiting() ? 0 : marked() ? CONTROL_MARK_OPACITY : reduce ? undefined : isRevealGated() ? 0 : 1,
             // No transition out of the wait: the fade is the animation's, and the two would both run.
             // `ease-out` on the way out, because the ghost that takes over plays the fade-in backwards with `ease-in`,
             // and the browser eases after reversing: opacity = ease-in(1 - t), which is 1 - ease-out(t) (tilelayout.scss
             // `.tile-ghost`). The two curves are one curve, so the hand-over has no step.
             transition: leaves()
                 ? `opacity var(${reduce ? "--duration-fast" : "--duration-base"}) ease-out`
-                : reduce || enters()
-                  ? undefined
-                  : `opacity var(--duration-quick) ${EASE_OUT}`,
+                : marked()
+                  ? `opacity var(${reduce ? "--duration-fast" : "--duration-quick"}) ${EASE_OUT}`
+                  : reduce || enters()
+                    ? undefined
+                    : `opacity var(--duration-quick) ${EASE_OUT}`,
             "animation-duration": entering() && reduce ? "var(--duration-fast)" : undefined,
         };
         if (!entry) return style;

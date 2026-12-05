@@ -155,6 +155,12 @@ A pane's view model is disposed through `afterControlPaint` (`block.tsx`'s unmou
 
 Not moved: the cleanups a view's own components register with Solid (they still run in the click's task), and a closing pane's subscriptions, which can still write for the one frame before its dispose.
 
+### 5.3 What step 4 built: Minimize and Maximize answer in the click's frame
+
+A Close starts its own exit in the click's frame since step 2's follow-up. Minimize and Maximize did not: the click's task made the layout change, which gives every pane its new size, and the next frame paid for all of it. Reading the code gives the frames from the click (frame N) to the first visible change: a Minimize with 24 panes or fewer glides, but the glide waits in `whenFramesFlow` for two animation frames and, after a late frame, up to `SEED_WAIT_MAX_MS` (400 ms), so its style starts in frame N+2 at best and its first changed paint is N+3 (three frames, about 50 ms at 60 Hz, idle); with more than `REFLOW_MAX_PANES` (24) panes, and for every Maximize, nothing glides, and the first visible change is the frame that lays out the whole change, as long as that layout takes. One run of the click lab on a development build with 25 panes agrees: the click's handler took 0 ms, and the click-to-paint median was 132 ms for a chip and about 1 s for a merge, with seconds of long tasks around it.
+
+Built, with tests: the header's Minimize and Maximize (not the Restore from a maximized pane, whose tile is not on screen, nor a pane that is not in the tree) mark the pane's tile in the click, `layoutControlMark.ts`: its opacity goes to `CONTROL_MARK_OPACITY` on a transition, a compositor-only change that does not wait for the main thread. The layout change (`minimizeNodeToggle`, `magnifyNodeToggle`) is an after-paint step (`afterControlPaint`) and runs after the frame that draws the dim, in a task of its own; the dim ends right after it, so a ghost that takes the place of a pane that merged away carries on from the dim (`markedForMs`), as a closing pane's does. A second click on the same control before the frame replaces the first, so a double click maximizes once. The cost, as with Close: when the page is idle, the change itself arrives one frame later.
+
 ## 6. What the operator decides, with a recommendation
 
 - **D1. Build step 1 (the timing line) first, and decide on the numbers.** Recommend **yes**: the code says the path is mostly clear, so the cause of the operator's click may be the busy page, and only the line shows that on their build.

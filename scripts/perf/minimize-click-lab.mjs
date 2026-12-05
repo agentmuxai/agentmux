@@ -6,7 +6,7 @@
 // the result, in a window of many agent panes, with and without agents streaming, before and after a change.
 //
 //   node scripts/perf/minimize-click-lab.mjs --home .dev-home/5302 [--patch <change.patch>] [--agents 12]
-//        [--repeat 4] [--merge-repeat 2] [--streaming 4] [--lines 1500] [--out DIR]
+//        [--repeat 4] [--merge-repeat 2] [--max-repeat 4] [--close-repeat 2] [--streaming 4] [--lines 1500] [--out DIR]
 //
 // Drives a `task dev` build on its own isolated home over CDP (never the machine's own instance), as tab-switch-lab.mjs
 // does: one window tab of --agents scripted agents, each given a transcript of --lines lines. A measurement is one real
@@ -15,6 +15,9 @@
 //     presentation: from the handler's end to the next paint),
 //   - the first animation frame in which the pane has changed on screen (its element gone for a merge, its height cut
 //     for a header chip),
+//   - for every control: the first transition or animation the page starts on a tile or a ghost after the press
+//     (`moveAfter`, the `transitionrun` / `animationstart` event) and the first frame after it (`movedFrameAfter`): when the
+//     pane's motion visibly begins, with no style read of the page's own to find it,
 //   - the long tasks and the slowest frame gap in the 3 s after, and
 //   - a CPU profile of the same 3 s, reduced to the functions with the most self time.
 // Cases: `chip` (Shift + click: the pane becomes a header chip, restored by the next click) and `merge` (a plain click:
@@ -81,6 +84,17 @@ export const PROBE = `(() => {
       opacityAtDown = tile ? parseFloat(getComputedStyle(tile).opacity) : 1;
     };
     window.addEventListener("pointerdown", onDown, true);
+    // The first motion the page starts on a tile or a ghost after the press (a glide, a fade, a ghost's fade): an event, so
+    // nothing is read from the page to find it. A close's own fade and a minimize's glide both show here; so does a maximize
+    // that animates. Whatever the layout starts first is the motion the person sees first.
+    let moveAt = null;
+    const onMove = (e) => {
+      if (downAt === null || moveAt !== null || e.timeStamp < downAt) return;
+      const t = e.target;
+      if (t && t.closest && (t.closest(".tile-node") || t.closest(".tile-ghost"))) moveAt = e.timeStamp;
+    };
+    window.addEventListener("transitionrun", onMove, true);
+    window.addEventListener("animationstart", onMove, true);
     let changedAt = null;
     const ro = paneEl && typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => {
       if (downAt !== null && changedAt === null && before !== null && Math.abs(paneEl.getBoundingClientRect().height - before) > 40) changedAt = performance.now();
@@ -109,12 +123,19 @@ export const PROBE = `(() => {
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
-    lab.stop = () => { live = false; obs.disconnect(); if (ro) ro.disconnect(); window.removeEventListener("pointerdown", onDown, true); };
-    lab.read = () => { lab.stop(); return { events, longTasks, frames, downAt, changedAt, animAt, before, after: paneEl && paneEl.isConnected ? paneEl.getBoundingClientRect().height : null }; };
+    lab.stop = () => { live = false; obs.disconnect(); if (ro) ro.disconnect(); window.removeEventListener("pointerdown", onDown, true); window.removeEventListener("transitionrun", onMove, true); window.removeEventListener("animationstart", onMove, true); };
+    lab.read = () => { lab.stop(); return { events, longTasks, frames, downAt, changedAt, animAt, moveAt, before, after: paneEl && paneEl.isConnected ? paneEl.getBoundingClientRect().height : null }; };
     return before !== null;
   };
   return true;
 })()`;
+
+/** The first frame that starts after the motion's event, in ms from the press; null when no motion was seen or no frame followed. */
+function movedFrame(raw, t0) {
+  if (raw.moveAt == null || t0 == null) return null;
+  const next = (raw.frames ?? []).find((f) => f > raw.moveAt);
+  return next == null ? null : Math.round(next - t0);
+}
 
 /** Reduces what the probe read to the numbers a click is judged by (all in ms; null when not seen). */
 export function summarizeClick(raw) {
@@ -132,6 +153,10 @@ export function summarizeClick(raw) {
     changedAfter: raw.changedAt != null && t0 != null ? Math.round(raw.changedAt - t0) : null,
     // From the press to the first frame in which the pane is visibly leaving (a close's fade, or its ghost).
     animAfter: raw.animAt != null && t0 != null ? Math.round(raw.animAt - t0) : null,
+    // From the press to the first transition or animation the page starts on a tile or a ghost (any control), and to the
+    // first frame after it, in which the motion has taken its first step: the answer to "does it move in the next frame".
+    moveAfter: raw.moveAt != null && t0 != null ? Math.round(raw.moveAt - t0) : null,
+    movedFrameAfter: movedFrame(raw, t0),
     // From the press to its release (the click event): how much of the wait is the person's own finger.
     pressMs: click && raw.downAt != null ? Math.round(click.start - raw.downAt) : null,
     longTaskCount: tasks.length,
@@ -235,6 +260,8 @@ export function tableOf(results) {
         clickMs: per("clickMs"),
         changedAfter: per("changedAfter"),
         animAfter: per("animAfter"),
+        moveAfter: per("moveAfter"),
+        movedFrameAfter: per("movedFrameAfter"),
         pressMs: per("pressMs"),
         longTaskMs: per("longTaskMs"),
         worstFrameMs: per("worstFrameMs"),
@@ -263,9 +290,10 @@ function parseArgs(argv) {
     restMs: Number(get("--rest-ms", 0)),
     rounds: Number(get("--rounds", 1)),
     // Maximize (the pane's Magnify button; restored by a second click, which is not counted) and Close (a pane of its own
-    // each, as for a merge). 0 leaves them out.
-    maxRepeat: Number(get("--max-repeat", 0)),
-    closeRepeat: Number(get("--close-repeat", 0)),
+    // each, as for a merge). 0 leaves them out; by default all four controls are measured (a run with the defaults once
+    // left Maximize and Close out and answered nothing about them).
+    maxRepeat: Number(get("--max-repeat", 4)),
+    closeRepeat: Number(get("--close-repeat", 2)),
   };
 }
 

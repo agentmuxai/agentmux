@@ -502,6 +502,8 @@ export interface NodeModel {
     isClosing?: Accessor<boolean>;
     /** The pane's close has passed its guards and its own exit (a fade) is under way (`layoutClosing.ts` `beginLeaving`). */
     isLeaving?: Accessor<boolean>;
+    /** A Minimize or Maximize was clicked and its layout change has not been made: the tile is dimmed (`layoutControlMark.ts`). */
+    isMarked?: Accessor<boolean>;
     /** How many tabs the closing pane holds (0 when it is not closing); the header says "Closing 5 tabs…". */
     closingTabs?: Accessor<number>;
     /**
