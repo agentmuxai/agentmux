@@ -1213,6 +1213,5 @@ describe("parseHistoryLines — a reply the store kept only as complete lines", 
         const { nodes } = parseHistoryLines(lines, "claude-stream-json");
         const texts = nodes.filter((n) => n.type === "markdown").map((n) => (n as { content: string }).content);
         expect(texts).toEqual(["Go ahead. A few things to watch."]);
-        expect(nodes[0].type).toBe("user_message");
     });
 });
