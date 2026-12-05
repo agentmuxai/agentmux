@@ -250,7 +250,6 @@
 118 crates/srv/src/server/muxspect_handlers.rs::handle_muxspect_find
 105 crates/srv/src/server/reactive.rs::try_cloud_relay
 110 crates/srv/src/server/remote_ops/receive.rs::receive
-130 crates/srv/src/server/service/host_ipc.rs::handle_register
 115 crates/srv/src/server/service/session_other_builds.rs::restore
 118 crates/srv/src/server/service/tab_move.rs::handle_move_block_to_tab
 122 crates/srv/src/server/service/tab_move.rs::handle_promote_block_to_tab
