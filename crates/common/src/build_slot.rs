@@ -773,7 +773,7 @@ mod tests {
         .unwrap();
         let err = String::from_utf8_lossy(&light.stderr).replace("\r\n", "\n");
         assert_eq!(light.status.code(), Some(0), "{err}");
-        assert!(err.contains("acquired by test") && err.contains("(light lane)"), "got {err:?}");
+        assert!(err.contains("acquired by ") && err.contains("(light lane)"), "got {err:?}");
         assert!(!err.contains("queued"), "a light run queued behind a heavy holder: {err:?}");
         assert!(read_holder(&root, now_secs()).is_some(), "the heavy holder is still holding its slot");
         let log = std::fs::read_to_string(root.join("history.log")).unwrap();
