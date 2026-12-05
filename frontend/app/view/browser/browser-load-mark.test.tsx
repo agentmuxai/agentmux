@@ -51,6 +51,13 @@ describe("the mark's style", () => {
         expect(base).not.toMatch(/box-shadow|border|background-color|filter/);
     });
 
+    it("gives its slot up in a bar too narrow to hold it, where it would wrap the first row", () => {
+        const m = scss.match(/@container browser-nav \(max-width: (\d+)px\) \{\s*\.browser-load-mark \{\s*display: none;/);
+        expect(m, "a narrow-bar rule hiding the mark").not.toBeNull();
+        // The bar's buttons alone fit in one row down to about 210px; with the mark, about 230px.
+        expect(Number(m![1])).toBeGreaterThanOrEqual(232);
+    });
+
     it("is not drawn over the page any more: no corner badge, and the page's overlays are the first-load cover alone", () => {
         expect(scss).not.toContain(".browser-loading-badge");
         const view = readFileSync(join(dir, "browser-view.tsx"), "utf8");

@@ -884,6 +884,14 @@ $browser-nav-stack-below: 388px;
     }
 }
 
+// A bar too narrow for its buttons plus the mark would wrap its first row (the Home button on a line of its own, 40px
+// more height), so below that width the slot is not kept: the Stop button already says a page is loading.
+@container browser-nav (max-width: 240px) {
+    .browser-load-mark {
+        display: none;
+    }
+}
+
 .browser-pane-unavailable {
     align-items: center;
     justify-content: center;
