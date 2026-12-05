@@ -8,7 +8,9 @@
 
 import { compactionThreshold } from "@/app/store/agent-pane-state/context-window";
 import type { AutoCompactPoint } from "@/app/store/agent-pane-state/auto-compact";
+import { t } from "@/app/i18n/i18n";
 import { formatCompactNumber, formatExactNumber } from "@/util/format-count";
+import { compactionHistoryLines, type CompactionHistory } from "./compaction-hover";
 
 export type CtxBand = "low" | "mid" | "high" | "critical";
 
@@ -34,8 +36,11 @@ export function contextTitle(
     contextWindow: number | undefined,
     note: string | undefined,
     point?: AutoCompactPoint | null,
+    history?: CompactionHistory,
 ): string {
-    const tail = note ? `\n${note}` : "";
+    // The compactions that happened or are running, before the note. Left out when the caller has no document to read them from.
+    const past = history ? compactionHistoryLines(history).map((line) => `\n${line}`).join("") : "";
+    const tail = `${past}${note ? `\n${note}` : ""}`;
     if (contextWindow == null) {
         return `Context: ${formatExactNumber(tokens)} tokens${tail}`;
     }
@@ -43,11 +48,11 @@ export function contextTitle(
     const p = pointFor(contextWindow, point);
     const compactLine =
         p.kind === "off"
-            ? `Auto-compaction is off for this session; a manual /compact still works.`
-            : `Auto-compacts ${p.source === "reported" ? "at" : "around"} ${formatExactNumber(p.tokens)} tokens ` +
-              `(≈${formatExactNumber(Math.max(0, p.tokens - tokens))} tokens left)` +
-              `${p.source === "reported" ? ", as the CLI reports it" : ""}.\n` +
-              `Applies to auto-compaction only — a manual /compact can happen at any fill level.`;
+            ? t("composerStrip.ctxCompactOff")
+            : `${t(p.source === "reported" ? "composerStrip.ctxCompactReported" : "composerStrip.ctxCompactAssumed", {
+                  tokens: formatExactNumber(p.tokens),
+                  left: formatExactNumber(Math.max(0, p.tokens - tokens)),
+              })}\n${t("composerStrip.countdownTip")}`;
     return (
         `Context window: ${formatExactNumber(tokens)} / ${formatExactNumber(contextWindow)} tokens (${pct}%)\n` +
         `This is the conversation sent to the model on its latest call.\n` +
