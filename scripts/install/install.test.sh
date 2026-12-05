@@ -494,6 +494,8 @@ mk_un() { # <name> -> a portable folder at the installer's location, as install.
     echo precious > "$R/home/.agentmux/keep.txt"
     env HOME="$R/home" "$R/home/.local/bin/agentmux" start > /dev/null 2>&1
     printf '[Default Applications]\nx-scheme-handler/agentmux=agentmux-links.desktop\ntext/plain=other.desktop\n[Added Associations]\nx-scheme-handler/agentmux=agentmux-links.desktop;other.desktop;\n' > "$R/home/.config/mimeapps.list"
+    mkdir -p "$R/home/.config/autostart"
+    printf '[Desktop Entry]\nType=Application\nExec="%s" --background\n' "$F/agentmux.sh" > "$R/home/.config/autostart/agentmux.desktop"
     echo "$R"
 }
 UN="$(mk_un un1)"; UNH="$UN/home"; UNA="$UNH/.local/share/applications"; UNF="$UNH/.local/share/agentmux/AgentMux"
@@ -511,6 +513,7 @@ un_out="$(env HOME="$UNH" "$UNH/.local/bin/agentmux" --uninstall 2>&1)"; un_rc=$
 [ -f "$UNH/.local/share/icons/hicolor/256x256/apps/agentmux.png" ] && printf '%s' "$un_out" | grep -qF "kept the icons" && pass "the icons stay while another AgentMux entry needs them, and it says so" || fail "icons: $un_out"
 grep -q 'x-scheme-handler/agentmux=agentmux-links' "$UNH/.config/mimeapps.list" && fail "the link handler still names the removed entry: $(cat "$UNH/.config/mimeapps.list")" || pass "the agentmux:// handler no longer names the removed entry"
 grep -qx 'text/plain=other.desktop' "$UNH/.config/mimeapps.list" && grep -qx 'x-scheme-handler/agentmux=other.desktop;' "$UNH/.config/mimeapps.list" && pass "other handlers in mimeapps.list stay" || fail "mimeapps.list: $(cat "$UNH/.config/mimeapps.list")"
+[ ! -e "$UNH/.config/autostart/agentmux.desktop" ] && pass "the start-at-login entry that runs this install is removed" || fail "the start-at-login entry is still there"
 [ ! -e "$UNH/.local/bin/agentmux" ] && [ ! -L "$UNH/.local/bin/agentmux" ] && pass "the ~/.local/bin/agentmux link is removed" || fail "the link is still there"
 [ ! -e "$UNF" ] && pass "the program folder at the installer's location is removed" || fail "the program folder is still there"
 [ "$(cat "$UNH/.agentmux/keep.txt" 2> /dev/null)" = precious ] && printf '%s' "$un_out" | grep -qF "Kept: your data in $UNH/.agentmux" && pass "the data stays and the output says so" || fail "data/keep message: $un_out"
@@ -536,6 +539,11 @@ UN="$(mk_un un3)"; UNH="$UN/home"; UNF="$UNH/.local/share/agentmux/AgentMux"
 rm -f "$UNH/.local/bin/agentmux"; ln -s /somewhere/else/agentmux.sh "$UNH/.local/bin/agentmux"
 mv "$UNF" "$UN/unpacked"
 un_out="$(env HOME="$UNH" "$UN/unpacked/agentmux.sh" --uninstall 2>&1)"
+printf '[Desktop Entry]\nExec="/elsewhere/agentmux.sh" --background\n' > "$UNH/.config/autostart/agentmux.desktop"
+printf '[Default Applications]\nx-scheme-handler/agentmux=foo-agentmux-links.desktop\n' > "$UNH/.config/mimeapps.list"
+un_out="$(env HOME="$UNH" "$UN/unpacked/agentmux.sh" --uninstall 2>&1)"
+[ -f "$UNH/.config/autostart/agentmux.desktop" ] && pass "a start-at-login entry that runs another install stays" || fail "the other install's start-at-login entry was removed"
+grep -qx 'x-scheme-handler/agentmux=foo-agentmux-links.desktop' "$UNH/.config/mimeapps.list" && ! printf '%s' "$un_out" | grep -qF "dropped agentmux-links" && pass "a handler that only ends like the links entry is not touched" || fail "similar handler: $(cat "$UNH/.config/mimeapps.list") / $un_out"
 [ -L "$UNH/.local/bin/agentmux" ] && pass "a ~/.local/bin/agentmux that links to another file stays" || fail "the other link was removed"
 [ -d "$UN/unpacked" ] && printf '%s' "$un_out" | grep -qF "rm -rf '$UN/unpacked'" && pass "a folder unpacked by hand is kept, with the command to delete it" || fail "unpacked folder: $un_out"
 

@@ -97,11 +97,26 @@ if [ "${1:-}" = "--uninstall" ]; then
             u_left=$((u_left + 1))
         fi
     done
+    # The start-at-login entry the app writes (one file, whichever install turned it on): removed when it starts one of
+    # these files, so it does not run a program that is gone at every login. The launcher's own
+    # --remove-autostart-for-this-install is not used: it matches files under usr/bin, and the entry runs agentmux.sh.
+    as="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/agentmux.desktop"
+    if [ -f "$as" ]; then
+        line="$(grep -m1 '^Exec=' "$as" 2> /dev/null || true)"
+        for e in "$@"; do
+            q="$(escape_for_desktop_exec "$e")"
+            case "$line" in
+                "Exec=$q "*)
+                    if [ "$U_DRY" = 1 ]; then echo "would remove $as"; else rm -f "$as" && echo "removed $as"; fi
+                    break ;;
+            esac
+        done
+    fi
     [ -e "$U_APPS/agentmux-links.desktop" ] || u_links_gone=1
     if [ "$u_links_gone" = 1 ]; then
         for ml in "${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list" "$U_APPS/mimeapps.list"; do
             [ -f "$ml" ] || continue
-            grep -q '^x-scheme-handler/agentmux=.*agentmux-links\.desktop' "$ml" 2> /dev/null || continue
+            grep -qE '^x-scheme-handler/agentmux=(.*;)?agentmux-links\.desktop(;|$)' "$ml" 2> /dev/null || continue
             if [ "$U_DRY" = 1 ]; then echo "would drop agentmux-links.desktop from the agentmux:// handler in $ml"; continue; fi
             tmp="$(mktemp)"
             awk -v key='x-scheme-handler/agentmux' -v desk='agentmux-links.desktop' '

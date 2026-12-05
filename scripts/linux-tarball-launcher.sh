@@ -111,7 +111,9 @@ uninstall_agentmux() {
         echo "Kept: your data in $data (agents, workspaces, settings) and AgentMux's entries in the system keyring. Run with --purge to delete those too."
     fi
     if [ "$DIR" = "$standard" ]; then
-        if [ "$dry" = 1 ]; then echo "would remove $DIR"; else rm -rf "$DIR" && rmdir "$(dirname "$DIR")" 2> /dev/null; echo "removed $DIR"; fi
+        if [ "$dry" = 1 ]; then echo "would remove $DIR"
+        elif rm -rf "$DIR"; then rmdir "$(dirname "$DIR")" 2> /dev/null; echo "removed $DIR"
+        else echo "could not remove $DIR: delete it yourself (rm -rf '$DIR')" >&2; fi
     else
         echo "Kept: the program folder $DIR (it was not put there by the installer). Delete it with:  rm -rf '$DIR'"
     fi
