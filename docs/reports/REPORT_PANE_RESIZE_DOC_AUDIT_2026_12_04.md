@@ -1,7 +1,7 @@
 # Pane resize: audit of what the docs say against what the code and the record show
 
-Status: audit and correction list (Jory@narko, 2026-12-04). The corrections are not made yet; each row says what to
-change. Companion to `SPEC_PANE_RESIZE_LIVE_CONTENT_2026_12_04.md` (the RCA, which this audit came from).
+**Status:** analysis — audit and correction list (Jory@narko, 2026-12-04, task 49226). Rows 1 to 4 are corrected in the PR that carries
+this file (`pane-body-hold.ts`); rows 8 to 24 in the doc-corrections PR; each row says what to change. Companion to `SPEC_PANE_RESIZE_LIVE_CONTENT_2026_12_04.md` (the RCA, which this audit came from).
 Method: two read-only research passes over `docs/` (window resize; layout, reflow and splitter drag), each statement
 below then checked by me in the file named (the "Checked" column says how). Code read at origin/main 28dcc6f; the clone's
 git history is grafted, so a PR number is cited from GitHub, not from `git log`.
