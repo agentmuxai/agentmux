@@ -857,7 +857,7 @@ describe("freezing", () => {
 describe("the loading overlay", () => {
     const overlay = (v: ReturnType<typeof mount>) => markup(v.container.querySelector(".browser-placeholder"));
 
-    it("holds the first load's overlay through its fade, then shows a corner badge on later loads", async () => {
+    it("holds the first load's overlay through its fade, then draws nothing over the page on later loads (their mark is in the nav bar)", async () => {
         const v = mount({ visible: true });
         const lines: string[] = [];
         const frame = (label: string) => lines.push(`## ${label}\n${overlay(v)}`);

@@ -300,8 +300,8 @@ impl AgentMuxHandler {
             return;
         }
         let Some(b) = browser.as_deref() else { return };
-        let Some(block_id) =
-            crate::browser_pane::callbacks::resolve_pane_block_id(&self.state, b)
+        let Some((label, block_id)) =
+            crate::browser_pane::callbacks::resolve_pane_label_and_block(&self.state, b)
         else {
             return;
         };
@@ -347,6 +347,12 @@ impl AgentMuxHandler {
             .main_frame()
             .map(|f| CefString::from(&ImplFrame::url(&f)).to_string())
             .unwrap_or_default();
+        // Kept for a view that attaches to this page later (see `AppState::browser_pane_favicons`), whether or not this
+        // list is new to the page.
+        self.state
+            .browser_pane_favicons
+            .lock()
+            .insert(block_id.clone(), (label, page_url.clone(), urls.clone()));
         let sent = (page_url, urls.clone());
         if self.sent_favicons.get(&b.identifier()) == Some(&sent) {
             return;

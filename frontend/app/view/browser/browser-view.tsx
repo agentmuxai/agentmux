@@ -360,7 +360,9 @@ function BrowserPageOverlays(props: {
                 (is-fading), not only on BrainSpinner: the clip reads the tagged element's computed
                 opacity, so the hole lifts as it fades. Layer 2
                 (SPEC_BROWSER_PANE_LOADING_INDICATOR_FLICKER_2026_08_17.md): full-pane coverage only
-                for the first load; once the pane has painted, a later load gets a small corner badge. */}
+                for the first load; once the pane has painted, a later load shows its mark in the nav bar
+                (`BrowserLoadMark`), never over the page: a mark over a native page needs a hole cut in the page, and the
+                hole is a square of the pane's own colour. */}
             <Show when={sleepCard()}>
                 {(s) => (
                     <BrowserSleepCard
@@ -370,23 +372,10 @@ function BrowserPageOverlays(props: {
                     />
                 )}
             </Show>
-            <Show when={loadingOverlay.spinnerMounted() && !sleepCard()}>
-                <Show
-                    when={!loadingOverlay.hasPaintedOnce()}
-                    fallback={
-                        <div
-                            class="browser-loading-badge"
-                            classList={{ "is-fading": loadingOverlay.spinnerFading() }}
-                            data-pane-overlay
-                        >
-                            <BrainSpinner class="browser-loading-badge-spinner" />
-                        </div>
-                    }
-                >
-                    <div class="browser-loading-overlay" classList={{ "is-fading": loadingOverlay.spinnerFading() }} data-pane-overlay>
-                        <BrainSpinner />
-                    </div>
-                </Show>
+            <Show when={loadingOverlay.spinnerMounted() && !loadingOverlay.hasPaintedOnce() && !sleepCard()}>
+                <div class="browser-loading-overlay" classList={{ "is-fading": loadingOverlay.spinnerFading() }} data-pane-overlay>
+                    <BrainSpinner />
+                </div>
             </Show>
             <Show when={isAnyUnderway(ELEMENT_DRAG_KINDS)}>
                 <BrowserDragCatcher takeSnapshot={props.takeSnapshot} pageRect={props.pageRect} />
