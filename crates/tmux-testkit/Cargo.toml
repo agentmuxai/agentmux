@@ -1,0 +1,17 @@
+[package]
+name = "agentmux-tmux-testkit"
+version.workspace = true
+edition = "2021"
+description = "Test-only harness for AgentMux's tmux support: scripted sessions and control-mode clients on a private tmux server"
+license = "Apache-2.0"
+# Test-only: no release build links it. SPEC_TMUX_SUPPORT_2026_12_05.md §12.1.
+publish = false
+
+[dependencies]
+# The private TMUX_TMPDIR each test server gets, removed when the server guard drops.
+tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+# `tmux -CC` refuses a pipe for its stdin: it wants a terminal, so the harness allocates a pty for it.
+# Already in the workspace through agentmux-srv-core, so this adds no new supply-chain surface.
+portable-pty = "0.9"

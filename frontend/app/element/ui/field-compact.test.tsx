@@ -51,9 +51,27 @@ describe("a compact Field with a text control", () => {
         ));
         const input = screen.getByLabelText("Scrollback");
         expect(screen.queryByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeNull();
+        fireEvent.keyDown(document.body, { key: "Tab" });
         fireEvent.focusIn(input);
         expect(await screen.findByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeTruthy();
         fireEvent.focusOut(input, { relatedTarget: document.body });
+        expect(screen.queryByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeNull();
+    });
+
+    it("does not hold the explanation open for focus it was given by a click or on its own (a dialog's first box)", () => {
+        render(() => (
+            <Field label="Scrollback" description="Lines kept per terminal" layout="compact">
+                <TextInput value="" />
+            </Field>
+        ));
+        const input = screen.getByLabelText("Scrollback");
+        fireEvent.keyDown(document.body, { key: "Enter" });
+        fireEvent.focusIn(input);
+        expect(screen.queryByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeNull();
+        fireEvent.focusOut(input, { relatedTarget: document.body });
+        fireEvent.keyDown(document.body, { key: "Tab" });
+        fireEvent(input, new Event("pointerdown", { bubbles: true }));
+        fireEvent.focusIn(input);
         expect(screen.queryByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeNull();
     });
 
@@ -120,6 +138,7 @@ describe("a compact Field with a text control", () => {
             </Field>
         ));
         const input = screen.getByLabelText("Scrollback");
+        fireEvent.keyDown(document.body, { key: "Tab" });
         fireEvent.focusIn(input);
         fireEvent.click(document.querySelector("button.ui-field-info")!);
         const link = (await screen.findByText("Remotes", { selector: ".ui-field-tip-text a" })) as HTMLElement;
@@ -127,6 +146,27 @@ describe("a compact Field with a text control", () => {
         expect(screen.queryByText("Remotes", { selector: ".ui-field-tip-text a" })).not.toBeNull();
         fireEvent.focusOut(input, { relatedTarget: document.body });
         expect(screen.queryByText("Remotes", { selector: ".ui-field-tip-text a" })).toBeNull();
+    });
+
+    it("does not count another field's open explanation as its own", async () => {
+        render(() => (
+            <>
+                <Field label="Scrollback" description={<a href="#a">Alpha</a>} layout="compact">
+                    <TextInput value="" />
+                </Field>
+                <Field label="Lines" description={<a href="#b">Beta</a>} layout="compact">
+                    <TextInput value="" />
+                </Field>
+            </>
+        ));
+        const first = screen.getByLabelText("Scrollback");
+        fireEvent.focusIn(first);
+        fireEvent.click(document.querySelectorAll<HTMLButtonElement>("button.ui-field-info")[1]);
+        const other = (await screen.findByText("Beta", { selector: ".ui-field-tip-text a" })) as HTMLElement;
+        expect(await screen.findByText("Alpha", { selector: ".ui-field-tip-text a" })).toBeTruthy();
+        // Focus leaving the first field for a link in the second field's panel is leaving it.
+        fireEvent.focusOut(first, { relatedTarget: other });
+        expect(screen.queryByText("Alpha", { selector: ".ui-field-tip-text a" })).toBeNull();
     });
 
     it("keeps a link in the screen-reader description out of the tab order", async () => {
@@ -147,6 +187,7 @@ describe("a compact Field with a text control", () => {
             </Field>
         ));
         const input = screen.getByLabelText("Scrollback") as HTMLInputElement;
+        fireEvent.keyDown(document.body, { key: "Tab" });
         fireEvent.focusIn(input);
         expect(await screen.findByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeTruthy();
         expect(document.querySelector(".ui-field-tip-title")).toBeNull();

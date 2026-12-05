@@ -46,7 +46,7 @@ impl LanDiscoveryController {
         self.find_agent_lan_pubkey_again_from(&self.peers_to_ask(), agent_id, http).await
     }
 
-    fn peers_to_ask(&self) -> Vec<LanInstance> {
+    pub(super) fn peers_to_ask(&self) -> Vec<LanInstance> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(seeded) = Some(self.peers_for_test.lock().unwrap().clone()).filter(|p| !p.is_empty()) {
             return seeded;

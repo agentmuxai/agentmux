@@ -244,10 +244,12 @@ jobs:
           # when Ubuntu's own mirrors could not be refreshed, after the retries
           # in scripts/ci-apt.sh (the error AND the quiet warning form of it).
           bash scripts/ci-apt.sh update --strict
-          bash scripts/ci-apt.sh install -y ninja-build cmake libwayland-dev libxkbcommon-dev libgtk-3-dev
+          # tmux: the tmux harness's real-tmux tests run in this workspace-wide run
+          # (SPEC_TMUX_SUPPORT_2026_12_05.md §12.1); the pinned versions are in .github/workflows/tmux-tests.yml.
+          bash scripts/ci-apt.sh install -y ninja-build cmake libwayland-dev libxkbcommon-dev libgtk-3-dev tmux
       - name: Install build deps (macOS)
         if: matrix.os == 'macos-latest'
-        run: brew install ninja cmake
+        run: brew install ninja cmake tmux
 
       # A package manager can answer an error and still exit 0 (0.60.34's Chocolatey 504): say so here, not in the build.
       - name: Check the build tools are on PATH

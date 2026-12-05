@@ -366,6 +366,14 @@ fn login_outcome(staged: Result<String, StageRefusal>, optional: bool) -> Result
     }
 }
 
+/// The `agent:container_image` the pane `block_id` has now, or `captured` when the pane cannot be read.
+fn image_the_pane_says(mstore: &crate::backend::storage::store::Store, block_id: &str, captured: &str) -> String {
+    match mstore.get::<crate::backend::obj::Block>(block_id) {
+        Ok(Some(block)) => crate::backend::obj::meta_get_string(&block.meta, "agent:container_image", captured),
+        _ => captured.to_string(),
+    }
+}
+
 impl ContainerStartup {
     /// Start the container, then make sure the provider CLI is in it. The pane
     /// shows each step that takes time (frames persisted, so they survive a
@@ -384,7 +392,7 @@ impl ContainerStartup {
         crate::server::app_api::container_update::update_if_idle(
             &self.cm,
             &self.container_name,
-            &self.image,
+            &self.current_image(),
             &self.provider_id,
             &self.block_id,
             &self.broker,
@@ -393,6 +401,12 @@ impl ContainerStartup {
         )
         .await;
         self.run_reporting(false).await
+    }
+
+    /// The image the pane says now: a message queued behind a turn captured its image when it was sent, and the image
+    /// may have been changed since (`Agents update_container` with `container_image`), so the pane's record is read again.
+    fn current_image(&self) -> String {
+        image_the_pane_says(&self.mstore, &self.block_id, &self.image)
     }
 
     async fn run_reporting(&self, report_failure: bool) -> Result<(), String> {
@@ -412,7 +426,7 @@ impl ContainerStartup {
                 }
             }
         }
-        let image = resolve_container_image(&self.image);
+        let image = resolve_container_image(&self.current_image());
         let began = Instant::now();
         let start_id = uuid::Uuid::new_v4().to_string();
         // Whether anything was shown: a container that was already up says
@@ -453,7 +467,7 @@ impl ContainerStartup {
             start_row(ContainerStartState::Ready, None, &image, None);
         } else {
             let (cm, name) = (&self.cm, &self.container_name);
-            crate::server::app_api::container_update::note_outdated(cm, name, &self.image, &self.provider_id, &self.block_id, &self.broker, &self.filestore, &self.mstore).await;
+            crate::server::app_api::container_update::note_outdated(cm, name, &self.current_image(), &self.provider_id, &self.block_id, &self.broker, &self.filestore, &self.mstore).await;
         }
         row_open.disarm();
 
@@ -647,6 +661,21 @@ mod tests {
         // Nothing set: the defaults the turn uses.
         let bare = ContainerSpec::of(&crate::backend::obj::MetaMapType::new(), &mut env, "");
         assert_eq!((bare.provider_id.as_str(), bare.container_command.as_str(), bare.image.as_str()), ("claude", "claude", ""));
+    }
+
+    /// A message queued behind a turn captured its image when it was sent; the image changed during that turn is what it starts.
+    #[tokio::test]
+    async fn a_queued_message_starts_the_image_the_pane_says_now_not_the_one_it_captured() {
+        let state = crate::server::tests::test_state();
+        let mut block = crate::backend::obj::Block { oid: "block-image-now".to_string(), ..Default::default() };
+        block.meta.insert("agent:container_image".to_string(), json!("example/agent:new"));
+        state.mstore.insert(&mut block).unwrap();
+        assert_eq!(image_the_pane_says(&state.mstore, "block-image-now", "example/agent:captured"), "example/agent:new");
+        // Nothing stored on the pane, or no such pane: what was captured stands.
+        let mut bare = crate::backend::obj::Block { oid: "block-image-bare".to_string(), ..Default::default() };
+        state.mstore.insert(&mut bare).unwrap();
+        assert_eq!(image_the_pane_says(&state.mstore, "block-image-bare", "example/agent:captured"), "example/agent:captured");
+        assert_eq!(image_the_pane_says(&state.mstore, "block-never-made", "example/agent:captured"), "example/agent:captured");
     }
 
     #[test]

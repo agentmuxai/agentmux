@@ -59,6 +59,9 @@ const btn = (name: string) => screen.getByRole("button", { name });
 const vaultField = () => screen.queryByTestId("vault-field");
 const hintOf = (label: string) =>
     field(label).closest(".ui-field")!.querySelector(".ui-field-hint")?.textContent ?? null;
+/** The example a row gives: its explanation (a hover, read here from the copy kept for a screen reader). */
+const exampleOf = (label: string) =>
+    field(label).closest(".ui-field")!.querySelector(".ui-field-description--sr")?.textContent ?? null;
 const rows = () => Array.from(dialog().querySelectorAll(".ui-field-label")).map((l) => l.textContent);
 const selectOf = (label: string) => screen.getByLabelText(label) as unknown as HTMLSelectElement;
 const optionsOf = (s: HTMLSelectElement) => Array.from(s.options).map((o) => [o.value, o.textContent]);
@@ -202,7 +205,7 @@ describe("the kind", () => {
     it("starts on the section's first kind", () => {
         mountNew("personal");
         expect(rows()).toContain("Number");
-        expect(field("Number").placeholder).toBe("123-45-6789");
+        expect(exampleOf("Number")).toBe("123-45-6789");
     });
 
     it("offers the section's kinds in a Kind choice", () => {
@@ -396,7 +399,7 @@ describe("the secret parts", () => {
 
     it("shows the kind's placeholder on a new entry", () => {
         mountNew("cards");
-        expect(field("Card number").placeholder).toBe("1234 5678 9012 3456");
+        expect(exampleOf("Card number")).toBe("1234 5678 9012 3456");
     });
 
     it("says a part that is set is kept until a new value is typed, and masks it", () => {
@@ -410,13 +413,13 @@ describe("the secret parts", () => {
     it("says the main part is required when changing an entry whose main part is not set", () => {
         mountEdit({ kind: "card", section: "cards", parts_set: ["cvc"], fields: {} });
         expect(hintOf("Card number")).toBe("Required.");
-        expect(field("Card number").placeholder).toBe("1234 5678 9012 3456");
+        expect(exampleOf("Card number")).toBe("1234 5678 9012 3456");
     });
 
     it("says nothing about a part that is not set and not the main one", () => {
         mountEdit({ kind: "card", section: "cards", parts_set: ["number"], fields: {} });
         expect(hintOf("Security code (CVC, 3 digits)")).toBeNull();
-        expect(field("Security code (CVC, 3 digits)").placeholder).toBe("");
+        expect(field("Security code (CVC, 3 digits)").placeholder).toBe("Security code (CVC, 3 digits)");
     });
 
     it("offers Clear on a set part that is not the main one", () => {
@@ -459,7 +462,7 @@ describe("the secret parts", () => {
         expect(ta.rows).toBe(4);
         expect(ta.getAttribute("spellcheck")).toBe("false");
         expect(ta.getAttribute("autocomplete")).toBe("off");
-        expect(ta.placeholder).toBe("");
+        expect(ta.placeholder).toBe("Text");
         expect(hintOf("Text")).toBe("Required.");
     });
 
@@ -474,8 +477,8 @@ describe("the secret parts", () => {
 describe("the plain fields", () => {
     it("shows each field with its placeholder, and the multiline one as an open text area", () => {
         mountNew("api-keys");
-        expect(field("Service").placeholder).toBe("e.g. Stripe");
-        expect(field("Environment variable").placeholder).toBe("e.g. STRIPE_API_KEY");
+        expect(exampleOf("Service")).toBe("e.g. Stripe");
+        expect(exampleOf("Environment variable")).toBe("e.g. STRIPE_API_KEY");
         const notes = field("Notes") as unknown as HTMLTextAreaElement;
         expect(notes.tagName).toBe("TEXTAREA");
         expect(notes.classList.contains("vault-secret-text")).toBe(false);
@@ -529,7 +532,8 @@ describe("the browser profile choice", () => {
         expect(sel.value).toBe("personal");
         expect(dialog().textContent).toContain("Only this profile's tabs are offered it.");
         expect(dialog().textContent!.split("Only this profile's tabs are offered it.")).toHaveLength(2);
-        expect(field("Site").closest(".ui-field")!.querySelector(".ui-field-description")).toBeNull();
+        // The Site row's explanation is its own example, not the profile help.
+        expect(exampleOf("Site")).toBe("https://example.com");
     });
 
     it("keeps a deleted profile on the list while the entry names it", () => {
