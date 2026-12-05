@@ -8,6 +8,10 @@
 //! A sender on this host that reached srv by an address other than IPv4 loopback (the host's own LAN address, `::1`) cannot be
 //! placed in a tree, and is refused: the agent's own tools connect over IPv4 loopback.
 //!
+//! Where agent processes are tracked by their ancestry (macOS, and Linux without a delegated cgroup), a process whose parent has
+//! exited and been replaced by init is no longer in the agent's tree and is refused: run the call from the agent's shell, or keep
+//! the process's parent running.
+//!
 //! A sender whose process cannot be determined is counted (`m4.token_origin_undetermined`), once per connection.
 //!
 //! The answer is kept per connection for [`TTL`], so a connection that keeps its socket open is looked up once.
@@ -57,7 +61,7 @@ pub(crate) fn decide(token_uid: &str, located: &Located) -> Verdict {
 }
 
 /// What a refused request is told.
-pub(crate) const REFUSED_TEXT: &str = "this credential is honoured only from the agent's own process tree: run the command from the agent's own shell";
+pub(crate) const REFUSED_TEXT: &str = "this credential is honoured only from the agent's own process tree: this process is not in it (or left it when its parent exited): run the call from the agent's shell, or keep the process's parent running";
 
 struct Kept {
     at: Instant,
