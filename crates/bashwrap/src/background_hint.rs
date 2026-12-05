@@ -20,31 +20,61 @@ pub fn for_call(command: &str, declared_background: bool) -> &'static str {
     }
 }
 
-/// Words whose presence means the command deals with its job itself, so a hint would be wrong or noise: `wait`
-/// ends the job before the call does; `nohup`, `setsid` and `disown` are the model's own attempt to keep it.
+/// Commands that deal with the job themselves, so a hint would be wrong or noise: `wait` ends the job before the
+/// call does; `nohup`, `setsid` and `disown` are the model's own attempt to keep it. Only as a command that is run:
+/// a file or an argument that is called `wait` is not one.
 const OWN_HANDLING: &[&str] = &["wait", "nohup", "setsid", "disown"];
 
-/// Whether `command` starts a job with `&`: a lone `&` that is not part of `&&`, `&>`, `>&`, `<&`, `|&` or
-/// `2>&1`, outside quotes and comments. A command that waits for its jobs, or says how to keep them, is not one.
+/// The word being read, and where the command stands.
+#[derive(Default)]
+struct Scan {
+    word: String,
+    /// The word has a quote or an escape in it.
+    quoted: bool,
+    /// The next word is the one that is run (the start, or after `;`, `|`, `&`, `(`, a new line).
+    command_position: bool,
+    found: bool,
+    handled: bool,
+}
+
+impl Scan {
+    fn end_word(&mut self) {
+        let word = std::mem::take(&mut self.word);
+        let quoted = std::mem::take(&mut self.quoted);
+        if word.is_empty() && !quoted {
+            return;
+        }
+        let assignment = word
+            .split_once('=')
+            .is_some_and(|(name, _)| !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_'));
+        if self.command_position && !quoted && OWN_HANDLING.contains(&word.as_str()) {
+            self.handled = true;
+        }
+        // `NAME=value cmd`: the assignment is not the command.
+        if !(self.command_position && assignment) {
+            self.command_position = false;
+        }
+    }
+
+    fn separator(&mut self) {
+        self.end_word();
+        self.command_position = true;
+    }
+}
+
+/// Whether `command` starts a job with `&`: an unquoted `&` that is not part of `&&`, `&>`, `>&`, `<&`, `|&` or
+/// `2>&1`, outside comments, here-documents and `$(( ))`. A command that waits for its jobs, or says how to keep
+/// them, is not one.
 pub fn starts_background_job(command: &str) -> bool {
     let chars: Vec<char> = command.chars().collect();
-    let mut found = false;
-    let mut word = String::new();
-    let mut handled = false;
+    let mut scan = Scan { command_position: true, ..Scan::default() };
     let (mut single, mut double, mut comment) = (false, false, false);
+    let mut heredoc: Option<(String, bool)> = None;
     let mut i = 0;
-    let end_word = |word: &mut String, handled: &mut bool| {
-        if OWN_HANDLING.contains(&word.as_str()) {
-            *handled = true;
-        }
-        word.clear();
-    };
     while i < chars.len() {
         let c = chars[i];
         if comment {
-            if c == '\n' {
-                comment = false;
-            }
+            comment = c != '\n';
             i += 1;
             continue;
         }
@@ -62,37 +92,109 @@ pub fn starts_background_job(command: &str) -> bool {
             i += 1;
             continue;
         }
+        let after = chars.get(i + 1).copied().unwrap_or(' ');
         match c {
             '\\' => {
-                end_word(&mut word, &mut handled);
+                scan.quoted = true;
                 i += 1;
             }
             '\'' => {
-                end_word(&mut word, &mut handled);
+                scan.quoted = true;
                 single = true;
             }
             '"' => {
-                end_word(&mut word, &mut handled);
+                scan.quoted = true;
                 double = true;
             }
-            '#' if word.is_empty() => comment = true,
-            '&' => {
-                end_word(&mut word, &mut handled);
-                let before = if i > 0 { chars[i - 1] } else { ' ' };
-                let after = chars.get(i + 1).copied().unwrap_or(' ');
-                let operator = matches!(before, '&' | '>' | '<' | '|') || matches!(after, '&' | '>');
-                let ends_job = after.is_whitespace() || matches!(after, ';' | ')' | '}');
-                if !operator && ends_job {
-                    found = true;
+            '#' if scan.word.is_empty() => comment = true,
+            '$' if after == '(' && chars.get(i + 2) == Some(&'(') => {
+                i = skip_arithmetic(&chars, i + 3);
+                continue;
+            }
+            '<' if after == '<' && chars.get(i + 2) != Some(&'<') => {
+                scan.end_word();
+                let (delimiter, dash, next) = read_heredoc_delimiter(&chars, i + 2);
+                heredoc = Some((delimiter, dash));
+                i = next;
+                continue;
+            }
+            '\n' => {
+                scan.separator();
+                if let Some((delimiter, dash)) = heredoc.take() {
+                    i = skip_heredoc_body(&chars, i + 1, &delimiter, dash);
+                    continue;
                 }
             }
-            c if c.is_alphanumeric() || c == '_' || c == '-' => word.push(c),
-            _ => end_word(&mut word, &mut handled),
+            '&' => {
+                let before = if i > 0 { chars[i - 1] } else { ' ' };
+                let operator = matches!(before, '&' | '>' | '<' | '|') || matches!(after, '&' | '>');
+                if !operator {
+                    scan.found = true;
+                }
+                scan.separator();
+            }
+            ';' | '|' | '(' | ')' | '{' | '}' => scan.separator(),
+            c if c.is_whitespace() => scan.end_word(),
+            c => scan.word.push(c),
         }
         i += 1;
     }
-    end_word(&mut word, &mut handled);
-    found && !handled
+    scan.end_word();
+    scan.found && !scan.handled
+}
+
+/// The index after the `))` that closes an arithmetic expansion whose `$((` ended before `from`.
+fn skip_arithmetic(chars: &[char], from: usize) -> usize {
+    let mut depth = 0usize;
+    let mut i = from;
+    while i < chars.len() {
+        match chars[i] {
+            '(' => depth += 1,
+            ')' if depth > 0 => depth -= 1,
+            ')' if chars.get(i + 1) == Some(&')') => return i + 2,
+            _ => {}
+        }
+        i += 1;
+    }
+    chars.len()
+}
+
+/// The delimiter after `<<` (with `-`, tabs may precede the closing line), and the index after it.
+fn read_heredoc_delimiter(chars: &[char], from: usize) -> (String, bool, usize) {
+    let mut i = from;
+    let dash = chars.get(i) == Some(&'-');
+    if dash {
+        i += 1;
+    }
+    while chars.get(i).is_some_and(|c| *c == ' ' || *c == '\t') {
+        i += 1;
+    }
+    let mut delimiter = String::new();
+    while let Some(&c) = chars.get(i) {
+        if c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '<' | '>') {
+            break;
+        }
+        if !matches!(c, '\'' | '"' | '\\') {
+            delimiter.push(c);
+        }
+        i += 1;
+    }
+    (delimiter, dash, i)
+}
+
+/// The index of the line after the one that closes a here-document, or the end of the command.
+fn skip_heredoc_body(chars: &[char], from: usize, delimiter: &str, dash: bool) -> usize {
+    let mut start = from;
+    while start < chars.len() {
+        let end = chars[start..].iter().position(|c| *c == '\n').map_or(chars.len(), |p| start + p);
+        let line: String = chars[start..end].iter().collect();
+        let line = if dash { line.trim_start_matches('\t') } else { line.as_str() };
+        if line == delimiter {
+            return (end + 1).min(chars.len());
+        }
+        start = end + 1;
+    }
+    chars.len()
 }
 
 #[cfg(test)]
@@ -111,6 +213,13 @@ mod tests {
         ] {
             assert!(starts_background_job(command), "{command}");
         }
+    }
+
+    #[test]
+    fn an_ampersand_needs_no_space_after_it() {
+        assert!(starts_background_job("sleep 10&echo started"));
+        assert!(starts_background_job("a &b"));
+        assert!(starts_background_job("echo done && ./server &"));
     }
 
     #[test]
@@ -137,11 +246,26 @@ mod tests {
 
     #[test]
     fn a_command_that_waits_for_or_keeps_its_jobs_is_not() {
-        for command in ["a & b & wait", "nohup ./server &", "setsid ./server &", "./server & disown"] {
+        for command in ["a & b & wait", "nohup ./server &", "setsid ./server &", "./server & disown", "FOO=1 nohup ./server &", "if true; then job & wait; fi"] {
             assert!(!starts_background_job(command), "{command}");
         }
-        // The word, not any word that holds it.
+    }
+
+    #[test]
+    fn a_file_or_an_argument_called_wait_is_not_a_command_that_waits() {
         assert!(starts_background_job("rewait-service &"));
+        assert!(starts_background_job("./server > /tmp/wait.log 2>&1 &"));
+        assert!(starts_background_job("./server & echo wait"));
+    }
+
+    #[test]
+    fn here_documents_and_arithmetic_are_skipped() {
+        assert!(!starts_background_job("cat <<EOF\nfish & chips\n<p>a &amp; b</p>\nEOF\necho done"));
+        assert!(!starts_background_job("cat <<'EOF' > page.html\nR&D & more\nEOF"));
+        assert!(!starts_background_job("cat <<-EOF\n\tx & y\n\tEOF\n"));
+        assert!(!starts_background_job("echo $(( flags & 4 ))"));
+        // A job after the here-document counts.
+        assert!(starts_background_job("cat <<EOF\nx\nEOF\n./server &"));
     }
 
     #[test]
