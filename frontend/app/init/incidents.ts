@@ -44,20 +44,38 @@ export function incidentMessage(i: Incident): string {
     return parts.join(" ");
 }
 
-export function incidentNotification(i: Incident): NotificationType {
+/** `i`'s toast. `earlier` is the ids of the same notice's earlier records: the title says how many times it
+ *  happened, and closing the toast acknowledges them all. */
+export function incidentNotification(i: Incident, earlier: readonly string[] = []): NotificationType {
+    const times = earlier.length + 1;
     return {
         id: incidentToastId(i.id),
         persistent: true,
         type: "warning",
         icon: "triangle-exclamation",
-        title: i.what,
+        title: times > 1 ? `${i.what} (${times} times)` : i.what,
         message: incidentMessage(i),
         timestamp: new Date(i.at_ms).toLocaleString(),
         onClose: () => {
-            void getApi().acknowledgeIncident?.(i.id);
+            for (const id of [...earlier, i.id]) void getApi().acknowledgeIncident?.(id);
         },
     };
 }
+
+/** Recoveries that were already done when they were recorded: a restart says nothing about the app that is
+ *  running now once it has been up a day. */
+const RECOVERED_KINDS = new Set(["host_restarted", "host_restarted_safe_mode", "srv_restarted"]);
+
+/** How long a notice of a `RECOVERED_KINDS` kind stays unread before it is closed for the user. */
+export const RECOVERED_NOTICE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** What a notice says, so a repeat of it is the same notice: two crashes of the window are one notice seen twice. */
+function noticeKey(i: Incident): string {
+    return `${i.kind}\u0000${i.what}`;
+}
+
+/** The notices open in this window: each one's newest record and the ids of its earlier records. */
+const open = new Map<string, { latest: Incident; earlier: string[] }>();
 
 /** How many incidents the status bar's history keeps (§4.3). */
 export const HISTORY_MAX = 20;
@@ -79,9 +97,33 @@ function acknowledged(id: string): void {
     setHistory((h) => h.map((x) => (x.id === id && !x.acknowledged_at_ms ? { ...x, acknowledged_at_ms: Date.now() } : x)));
 }
 
+/** Show `i`; a record of a notice that is already open joins it (one toast with a count, the newest words). */
 function show(i: Incident): void {
     if (!i?.id || i.acknowledged_at_ms) return;
-    pushNotification(incidentNotification(i));
+    const key = noticeKey(i);
+    const shown = open.get(key);
+    if (shown && (shown.latest.id === i.id || shown.earlier.includes(i.id))) return;
+    let earlier: string[] = [];
+    let latest = i;
+    if (shown) {
+        // A record older than the one on show (a list read after the event) joins as an earlier one.
+        const newer = shown.latest.at_ms >= i.at_ms;
+        latest = newer ? shown.latest : i;
+        earlier = [...shown.earlier, newer ? i.id : shown.latest.id];
+        removeNotificationById(incidentToastId(shown.latest.id));
+    }
+    open.set(key, { latest, earlier });
+    pushNotification(incidentNotification(latest, earlier));
+}
+
+/** The notice `id` belongs to is closed (here or in another window): drop it and its toast. */
+function close(id: string): void {
+    for (const [key, n] of open) {
+        if (n.latest.id === id || n.earlier.includes(id)) {
+            open.delete(key);
+            removeNotificationById(incidentToastId(n.latest.id));
+        }
+    }
 }
 
 /** An incident as text for a bug report: everything the record says. */
@@ -118,10 +160,15 @@ export async function surfaceIncidents(): Promise<void> {
         void api.listen<{ id: string }>("incident-acknowledged", (p) => {
             if (!p?.id) return;
             acknowledged(p.id);
-            removeNotificationById(incidentToastId(p.id));
+            close(p.id);
         });
         const listed = (await api.listIncidents?.()) as { incidents?: Incident[] } | null | undefined;
-        const incidents = (listed?.incidents ?? []).filter((i) => i?.id);
+        const all = (listed?.incidents ?? []).filter((i) => i?.id);
+        // A restart from a day ago was dealt with long ago: close it, so a start that is clean shows nothing of it.
+        const now = Date.now();
+        const stale = (i: Incident) => !i.acknowledged_at_ms && RECOVERED_KINDS.has(i.kind) && now - i.at_ms > RECOVERED_NOTICE_MAX_AGE_MS;
+        for (const i of all.filter(stale)) void api.acknowledgeIncident?.(i.id);
+        const incidents = all.map((i) => (stale(i) ? { ...i, acknowledged_at_ms: now } : i));
         // Keep what the events brought while the list was on its way.
         setHistory((live) => {
             const ids = new Set(live.map((i) => i.id));

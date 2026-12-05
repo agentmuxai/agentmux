@@ -10,7 +10,7 @@ const removed: string[] = [];
 const handlers = new Map<string, (p: unknown) => void>();
 const api = {
     listIncidents: vi.fn(),
-    acknowledgeIncident: vi.fn(async () => true),
+    acknowledgeIncident: vi.fn(async (_id: string) => true),
     listen: vi.fn(async (event: string, fn: (p: unknown) => void) => {
         handlers.set(event, fn);
         return () => {};
@@ -88,6 +88,52 @@ describe("recovery notices", () => {
         expect(hasOpenIncident()).toBe(true);
         for (const id of ["0-z", "3-c"]) handlers.get("incident-acknowledged")?.({ id });
         expect(hasOpenIncident()).toBe(false);
+    });
+
+    it("shows a notice that happened again once, with its count, and closing it closes every record", async () => {
+        vi.resetModules();
+        const { surfaceIncidents } = await import("./incidents");
+        const restart = { id: "r1", at_ms: Date.now() - 3_000, kind: "host_restarted", what: "AgentMux restarted its window after it stopped unexpectedly" };
+        api.listIncidents.mockResolvedValue({ incidents: [{ ...restart, id: "r3", at_ms: restart.at_ms + 2_000 }, { ...restart, id: "r2", at_ms: restart.at_ms + 1_000 }, restart] });
+        await surfaceIncidents();
+        // Oldest first as always, but each later record replaces the toast of the one before it.
+        expect(pushed.map((n) => n.id)).toEqual(["incident-r1", "incident-r2", "incident-r3"]);
+        expect(removed).toEqual(["incident-r1", "incident-r2"]);
+        expect(pushed.at(-1)?.title).toBe("AgentMux restarted its window after it stopped unexpectedly (3 times)");
+        // A fourth one while the window is open joins the same toast.
+        handlers.get("incident-recorded")?.({ ...restart, id: "r4", at_ms: restart.at_ms + 3_000 });
+        expect(pushed.at(-1)?.id).toBe("incident-r4");
+        expect(pushed.at(-1)?.title).toContain("(4 times)");
+        // The same record arriving twice (the event and the list) is not a second time.
+        handlers.get("incident-recorded")?.({ ...restart, id: "r4", at_ms: restart.at_ms + 3_000 });
+        expect(pushed.at(-1)?.title).toContain("(4 times)");
+        api.acknowledgeIncident.mockClear();
+        pushed.at(-1)?.onClose?.();
+        expect(api.acknowledgeIncident.mock.calls.map((c) => c[0] as string).sort()).toEqual(["r1", "r2", "r3", "r4"]);
+        // Closed (here or in another window): the toast goes, and a later one starts a new count.
+        removed.length = 0;
+        handlers.get("incident-acknowledged")?.({ id: "r2" });
+        expect(removed).toEqual(["incident-r4"]);
+        handlers.get("incident-recorded")?.({ ...restart, id: "r5", at_ms: restart.at_ms + 9_000 });
+        expect(pushed.at(-1)?.title).toBe("AgentMux restarted its window after it stopped unexpectedly");
+        handlers.get("incident-acknowledged")?.({ id: "r5" });
+    });
+
+    it("closes a restart notice that is over a day old instead of showing it at the next start", async () => {
+        vi.resetModules();
+        const { surfaceIncidents, recentIncidents, hasOpenIncident } = await import("./incidents");
+        api.acknowledgeIncident.mockClear();
+        const day = 86_400_000;
+        const old = { id: "o1", at_ms: Date.now() - day - 60_000, kind: "host_restarted", what: "AgentMux restarted its window after it stopped unexpectedly" };
+        const gaveUp = { ...old, id: "o2", kind: "host_give_up", what: "AgentMux stopped: its window process kept crashing" };
+        const fresh = { ...old, id: "o3", at_ms: Date.now() - 60_000, what: "AgentMux restarted its window after it stopped unexpectedly" };
+        api.listIncidents.mockResolvedValue({ incidents: [fresh, gaveUp, old] });
+        await surfaceIncidents();
+        // The day-old restart is closed; the same age of a give-up (the app is not running) and the fresh restart stay.
+        expect(api.acknowledgeIncident.mock.calls.map((c) => c[0])).toEqual(["o1"]);
+        expect(pushed.map((n) => n.id)).toEqual(["incident-o2", "incident-o3"]);
+        expect(recentIncidents().find((i) => i.id === "o1")?.acknowledged_at_ms).toBeGreaterThan(0);
+        expect(hasOpenIncident()).toBe(true);
     });
 
     it("copy as a report with everything the record says", () => {
