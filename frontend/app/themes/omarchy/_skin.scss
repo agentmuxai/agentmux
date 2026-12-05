@@ -9,10 +9,10 @@
 
 // `:root[...]` outranks the `:root` that defines these tokens and the light polarity's block, whatever the file order.
 :root[data-skin="omarchy"] {
-    // Chrome in monospace, as the agent pane is: JetBrainsMono Nerd Font where it is installed (it is Omarchy's own),
-    // then the stack the app already has.
-    --font-sans: "JetBrainsMono Nerd Font", "JetBrains Mono", "Hack", Consolas, Menlo, monospace;
-    --font-mono: "JetBrainsMono Nerd Font", "JetBrains Mono", "Hack", Consolas, Menlo, monospace;
+    // Chrome in monospace, as the agent pane is: the app's own mono stack (Hack, bundled). No ligature font is named here
+    // (scripts/check-ligature-fonts.sh): on CEF 152 their blank-glyph ligatures eat repeated punctuation.
+    --font-sans: "Hack", Consolas, Menlo, monospace;
+    --font-mono: "Hack", Consolas, Menlo, monospace;
     // Omarchy's 12 px, one step looser for reading (the spec's choice; 12 px is the other).
     --font-sans-size: 13px;
 

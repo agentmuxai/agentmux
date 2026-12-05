@@ -50,7 +50,7 @@ The 24 themes at the pinned commit: 19 dark (anduril-bluechip, catppuccin, ether
 
 | Token | Skin value | Why |
 |---|---|---|
-| `--font-sans` | the `--font-mono` stack (JetBrainsMono Nerd Font first, when installed) | chrome in monospace, as the agent pane is |
+| `--font-sans` | the `--font-mono` stack (Hack, which is bundled) | chrome in monospace, as the agent pane is |
 | `--font-sans-size` | 13px (a 12px option) | Omarchy's 12px, one step looser for readability |
 | `--shadow-sm` to `--shadow-modal` | `none` | Omarchy's shadows are off; a hairline carries the edge |
 | `--space-2` to `--space-4` | 5px, 10px, 14px | Omarchy's 5 and 10 gaps |
@@ -117,7 +117,7 @@ Palettes: **tokyo-night** (dark; the most widely used, and one AgentMux already 
 ## Not in this spec
 
 - Window management, the Hyprland layout, wallpapers, the Omarchy bar and launcher: AgentMux is an application, not the desktop.
-- Omarchy's terminal fonts: the skin uses JetBrainsMono Nerd Font when installed and falls back to the existing mono stack. Bundling the font is a separate decision (its licence is SIL OFL).
+- Omarchy's terminal fonts: the themes use the app's own mono stack (Hack, bundled). Omarchy's JetBrainsMono Nerd Font is a ligature font and CI forbids naming one in a font stack (CEF 152 draws repeated punctuation as blank cells), so it is not used.
 - Changing the default look.
 
 ## Build (#49218), after approval
