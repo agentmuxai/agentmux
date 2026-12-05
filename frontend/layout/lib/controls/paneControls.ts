@@ -9,15 +9,41 @@
  */
 
 import { getObjectValue, makeORef } from "@/app/store/mos";
+import { beginControlMark, endControlMark } from "../layoutControlMark";
 import { findNode } from "../layoutNode";
 import type { LayoutModel } from "../layoutModel";
-import { runControl } from "./controlPath";
+import { afterControlPaint, runControl } from "./controlPath";
 
 /** The kind of pane for the timing line, from the store. */
 export function paneKindOf(model: LayoutModel, nodeid: string): string {
     const data = findNode(model.treeState.rootNode, nodeid)?.data;
     const blockId = data?.activeBlockId || data?.blockId;
     return (blockId && getObjectValue<Block>(makeORef("block", blockId))?.meta?.view) || "unknown";
+}
+
+/**
+ * The pane's tile dims in this click's frame (opacity only: no read of the page), and `change`, the layout change the
+ * click asks for, is made after the frame that draws the dim, in a task of its own, as a close's tree change is. That
+ * change gives every pane its new size, which is what makes the frame after a click slow; without the dim the page shows
+ * nothing until that frame is drawn. A second click on the same control before the frame replaces the first.
+ * A pane that is not in the tree (a floating one) has no tile to dim: its change is made at once. So is a chip's restore:
+ * its tile is not the pane the person sees, and dimming it would only dip the pane that then opens in its place.
+ */
+function markThenChange(model: LayoutModel, nodeid: string, action: string, change: () => void): void {
+    const node = findNode(model.treeState.rootNode, nodeid);
+    if (!node || node.minimized) {
+        change();
+        return;
+    }
+    beginControlMark(model, nodeid);
+    afterControlPaint(model, `${action}:${nodeid}`, () => {
+        // The mark ends after the change, so a ghost that takes the pane's place carries on from the dim (tilelayout-shared.tsx).
+        try {
+            change();
+        } finally {
+            endControlMark(model, nodeid);
+        }
+    });
 }
 
 export interface PaneControlHandlers {
@@ -39,16 +65,20 @@ export function paneControlHandlers(model: LayoutModel, nodeid: string): PaneCon
                 },
             }),
         // While maximized the header's button reads "Restore": back to the pane's tile, expanded,
-        // even for a chip that was maximized (its Minimize, below, keeps it a chip).
+        // even for a chip that was maximized (its Minimize, below, keeps it a chip). A maximized pane's tile is not on
+        // screen, so there is nothing to dim: that change is made in the click. Maximizing dims the tile first.
         toggleMagnify: () =>
             runControl({
                 action: "maximize",
                 kind,
                 apply: () =>
-                    model.localTreeStateAtom().magnifiedNodeId === nodeid ? model.restoreMaximizedNode(nodeid) : model.magnifyNodeToggle(nodeid),
+                    model.localTreeStateAtom().magnifiedNodeId === nodeid
+                        ? model.restoreMaximizedNode(nodeid)
+                        : markThenChange(model, nodeid, "maximize", () => model.magnifyNodeToggle(nodeid)),
             }),
         // While maximized the header's button reads "Minimize" even for a chip that was
-        // maximized, so it must not restore it; every other caller toggles.
+        // maximized, so it must not restore it; every other caller toggles. Out of the maximized pane the change is
+        // made in the click (no tile to dim); on a tile it follows the dim.
         toggleMinimize: (opts) =>
             runControl({
                 action: "minimize",
@@ -56,7 +86,7 @@ export function paneControlHandlers(model: LayoutModel, nodeid: string): PaneCon
                 apply: () =>
                     model.localTreeStateAtom().magnifiedNodeId === nodeid
                         ? model.collapseMaximizedNode(nodeid, opts)
-                        : model.minimizeNodeToggle(nodeid, opts),
+                        : markThenChange(model, nodeid, "minimize", () => model.minimizeNodeToggle(nodeid, opts)),
             }),
     };
 }

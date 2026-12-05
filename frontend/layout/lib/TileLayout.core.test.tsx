@@ -161,11 +161,13 @@ function makeNodeModel() {
     const [ephemeral, setEphemeral] = createSignal(false);
     const [magnified, setMagnified] = createSignal(false);
     const [minimized, setMinimized] = createSignal(false);
+    const [marked, setMarked] = createSignal(false);
     const [props, setProps] = createSignal<Record<string, unknown> | undefined>({ transform: { transform: "translate(1px, 2px)", width: "10px", height: "10px" } });
     return {
         isEphemeral: ephemeral,
         isMagnified: magnified,
         isMinimized: minimized,
+        isMarked: marked,
         additionalProps: props,
         content: () => {
             const el = document.createElement("div");
@@ -173,7 +175,7 @@ function makeNodeModel() {
             el.innerHTML = '<div data-role="block-header"><div class="gap"></div><div class="pane-tab"></div></div>';
             return el;
         },
-        set: { setEphemeral, setMagnified, setMinimized, setProps },
+        set: { setEphemeral, setMagnified, setMinimized, setMarked, setProps },
     };
 }
 
@@ -450,6 +452,17 @@ describe("createTileLayout: a tile", () => {
         const { el } = mountWithTile(makePlatform());
         expect(el.style.visibility).toBe("hidden");
         expect(el.style.opacity).toBe("0");
+    });
+
+    it("dims a pane whose Minimize or Maximize was clicked, on opacity alone, and shows it whole again when the mark ends", () => {
+        const { el, node } = mountWithTile(makePlatform());
+        node.set.setMarked(true);
+        expect(el.style.opacity).toBe("0.6");
+        expect(el.style.transition).toContain("opacity var(--duration-quick)");
+        // Nothing but opacity moves: no size, no position, no layout.
+        expect(el.style.transition).not.toContain("width");
+        node.set.setMarked(false);
+        expect(el.style.opacity).toBe("1");
     });
 
     it("shows a leaf that is not mid-remount at full opacity", () => {

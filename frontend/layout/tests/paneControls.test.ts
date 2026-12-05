@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The pane header's Maximize and Close on a real layout model: the visible state is written in the click, and the
- * send to srv and the caret move follow the frame (docs/specs/SPEC_INSTANT_CONTROL_PATH_MINIMIZE_MAXIMIZE_CLOSE_2026_11_27.md
+ * The pane header's Maximize, Minimize and Close on a real layout model: the click says it was heard in its own frame
+ * (Maximize and Minimize dim the pane's tile, Close starts its exit), and the layout change, the send to srv and the
+ * caret move follow the frame (docs/specs/SPEC_INSTANT_CONTROL_PATH_MINIMIZE_MAXIMIZE_CLOSE_2026_11_27.md
  * §2, §3(b)).
  */
 
@@ -14,6 +15,7 @@ import { LayoutModel } from "@/layout/lib/layoutModel";
 import { findNode, newLayoutNode } from "@/layout/lib/layoutNode";
 import { paneControlHandlers } from "@/layout/lib/controls/paneControls";
 import { isLeaving } from "@/layout/lib/layoutClosing";
+import { CONTROL_MARK_OPACITY, beginControlMark, endControlMark, isControlMarked, markedGhostCarryMs } from "@/layout/lib/layoutControlMark";
 import { LayoutTreeActionType, LayoutTreeInsertNodeAction } from "@/layout/lib/types";
 import type { SignalAtom } from "@/util/util";
 
@@ -139,7 +141,7 @@ describe("pane controls: the click paints first", () => {
         vi.restoreAllMocks();
     });
 
-    it("Maximize shows the pane maximized in the click; the send and the caret move come after the frame", async () => {
+    it("Maximize dims the pane in the click and makes the change after the frame; the send and the caret move follow it", async () => {
         const model = createLayoutModel();
         const { a: nodeId } = twoPanes(model);
         await afterTheFrame();
@@ -150,17 +152,22 @@ describe("pane controls: the click paints first", () => {
         paneControlHandlers(model, nodeId).toggleMagnify();
         watch.stop();
 
-        expect(model.localTreeStateAtom().magnifiedNodeId).toBe(nodeId); // drawn state is written in the click
-        expect(watch.reads.count).toBe(0); // and the click read no layout from the page
+        // The click's own task: the pane has heard it (the dim), nothing was read from the page, and the layout change that
+        // would make the next frame slow has not been made.
+        expect(isControlMarked(model, nodeId)).toBe(true);
+        expect(model.localTreeStateAtom().magnifiedNodeId).toBeUndefined();
+        expect(watch.reads.count).toBe(0);
         expect(intentCall).not.toHaveBeenCalled();
         expect(requestNodeFocus).not.toHaveBeenCalled();
 
         await afterTheFrame();
+        expect(model.localTreeStateAtom().magnifiedNodeId).toBe(nodeId);
+        expect(isControlMarked(model, nodeId)).toBe(false);
         expect(intentCall).toHaveBeenCalledTimes(1);
         expect(requestNodeFocus).toHaveBeenCalledTimes(1);
     });
 
-    it("Minimize shows the pane as a chip in the click; the send and the caret move come after the frame", async () => {
+    it("Minimize dims the pane in the click and makes the chip after the frame; the send follows it", async () => {
         const model = createLayoutModel();
         const { a: nodeId } = twoPanes(model);
         await afterTheFrame();
@@ -168,19 +175,37 @@ describe("pane controls: the click paints first", () => {
         requestNodeFocus.mockClear();
 
         const watch = watchLayoutReads();
-        paneControlHandlers(model, nodeId).toggleMinimize();
+        paneControlHandlers(model, nodeId).toggleMinimize({ chip: true });
         watch.stop();
 
-        expect(findNode(model.treeState.rootNode, nodeId)?.minimized).toBe(true);
-        expect(model.minimizedNodeIds().has(nodeId)).toBe(true);
+        expect(isControlMarked(model, nodeId)).toBe(true);
+        expect(findNode(model.treeState.rootNode, nodeId)?.minimized).toBeFalsy();
+        expect(model.minimizedNodeIds().has(nodeId)).toBe(false);
         expect(watch.reads.count).toBe(0);
         expect(intentCall).not.toHaveBeenCalled();
 
         await afterTheFrame();
+        expect(findNode(model.treeState.rootNode, nodeId)?.minimized).toBe(true);
+        expect(model.minimizedNodeIds().has(nodeId)).toBe(true);
+        expect(isControlMarked(model, nodeId)).toBe(false);
         expect(intentCall).toHaveBeenCalledTimes(1);
     });
 
-    it("two clicks before the frame send once and move the caret once", async () => {
+    it("Restore from the maximized pane is made in the click: its tile is not on screen, so there is nothing to dim", async () => {
+        const model = createLayoutModel();
+        const { a: nodeId } = twoPanes(model);
+        await afterTheFrame();
+        paneControlHandlers(model, nodeId).toggleMagnify();
+        await afterTheFrame();
+        expect(model.localTreeStateAtom().magnifiedNodeId).toBe(nodeId);
+
+        paneControlHandlers(model, nodeId).toggleMagnify();
+        expect(model.localTreeStateAtom().magnifiedNodeId).toBeUndefined();
+        expect(isControlMarked(model, nodeId)).toBe(false);
+        await afterTheFrame();
+    });
+
+    it("two clicks before the frame make the change once and move the caret once", async () => {
         const model = createLayoutModel();
         const { a: nodeId } = twoPanes(model);
         await afterTheFrame();
@@ -190,11 +215,100 @@ describe("pane controls: the click paints first", () => {
         const handlers = paneControlHandlers(model, nodeId);
         handlers.toggleMagnify();
         handlers.toggleMagnify();
-        expect(model.localTreeStateAtom().magnifiedNodeId).toBeUndefined(); // each click applied its own state at once
+        expect(model.localTreeStateAtom().magnifiedNodeId).toBeUndefined(); // neither has made its change yet
         await afterTheFrame();
+        // The second click replaced the first, so the pane is maximized once, not maximized and restored.
+        expect(model.localTreeStateAtom().magnifiedNodeId).toBe(nodeId);
         expect(requestNodeFocus).toHaveBeenCalledTimes(1);
-        // Both clicks' state reached srv, through the one flush the frame ran.
         expect(intentCall.mock.calls.length).toBeGreaterThanOrEqual(1);
+        expect(isControlMarked(model, nodeId)).toBe(false);
+    });
+
+    it("a change that throws still takes the dim off, and does not stop the controls after it", async () => {
+        const model = createLayoutModel();
+        const { a: first, b: second } = twoPanes(model);
+        await afterTheFrame();
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const real = model.magnifyNodeToggle.bind(model);
+        model.magnifyNodeToggle = () => {
+            throw new Error("the layout refused");
+        };
+        paneControlHandlers(model, first).toggleMagnify();
+        expect(isControlMarked(model, first)).toBe(true);
+        await afterTheFrame();
+        expect(isControlMarked(model, first)).toBe(false);
+        expect(warn.mock.calls.some((c) => String(c[0]).includes("after-paint control step"))).toBe(true);
+
+        model.magnifyNodeToggle = real;
+        paneControlHandlers(model, second).toggleMagnify();
+        await afterTheFrame();
+        expect(model.localTreeStateAtom().magnifiedNodeId).toBe(second);
+    });
+
+    it("a ghost carries on from the opacity the dim has reached, not from the dim's elapsed time", () => {
+        const model = createLayoutModel();
+        const now = vi.spyOn(performance, "now");
+        now.mockReturnValue(1000);
+        expect(markedGhostCarryMs(model, "p", false)).toBe(0);
+        beginControlMark(model, "p");
+        const lostWhenDimmed = 1 - CONTROL_MARK_OPACITY;
+        // Not yet dimmed at all: the ghost starts whole.
+        expect(markedGhostCarryMs(model, "p", false)).toBe(0);
+        // Part way (60 of the dim's 120 ms): half the opacity the dim loses, of the ghost's 160 ms.
+        now.mockReturnValue(1060);
+        expect(markedGhostCarryMs(model, "p", false)).toBeCloseTo(lostWhenDimmed * 0.5 * 160);
+        // A change that waited far longer than the ghost's whole fade: still only the dim's loss, never a gone ghost.
+        now.mockReturnValue(1000 + 5000);
+        expect(markedGhostCarryMs(model, "p", false)).toBeCloseTo(lostWhenDimmed * 160);
+        expect(markedGhostCarryMs(model, "p", false)).toBeLessThan(160);
+        endControlMark(model, "p");
+        expect(markedGhostCarryMs(model, "p", false)).toBe(0);
+    });
+
+    it("a pane that is not in the tree has no tile to dim: its change is made in the click", async () => {
+        const model = createLayoutModel();
+        twoPanes(model);
+        await afterTheFrame();
+        const toggle = vi.fn();
+        model.magnifyNodeToggle = toggle;
+        paneControlHandlers(model, "a-floating-pane").toggleMagnify();
+        expect(toggle).toHaveBeenCalledWith("a-floating-pane");
+        expect(isControlMarked(model, "a-floating-pane")).toBe(false);
+        await afterTheFrame();
+    });
+
+    it("with 26 panes (past the glide's limit) every control still dims the pane in the click, and Shift+Minimize too", async () => {
+        const model = createLayoutModel();
+        const ids = Array.from({ length: 26 }, (_, i) => insertBlock(model, `many-${i}`));
+        await afterTheFrame();
+        const [chip, maximize, merge] = [ids[25], ids[24], ids[23]];
+
+        const watch = watchLayoutReads();
+        paneControlHandlers(model, chip).toggleMinimize({ chip: true });
+        paneControlHandlers(model, maximize).toggleMagnify();
+        paneControlHandlers(model, merge).toggleMinimize();
+        watch.stop();
+
+        expect([chip, maximize, merge].map((id) => isControlMarked(model, id))).toEqual([true, true, true]);
+        expect(watch.reads.count).toBe(0);
+        expect(findNode(model.treeState.rootNode, chip)?.minimized).toBeFalsy();
+        await afterTheFrame();
+        expect(findNode(model.treeState.rootNode, chip)?.minimized).toBe(true);
+        expect([chip, maximize, merge].map((id) => isControlMarked(model, id))).toEqual([false, false, false]);
+    });
+
+    it("restoring a minimized pane makes its change in the click: its tile is not dimmed", async () => {
+        const model = createLayoutModel();
+        const { a: nodeId } = twoPanes(model);
+        await afterTheFrame();
+        paneControlHandlers(model, nodeId).toggleMinimize();
+        await afterTheFrame();
+        expect(findNode(model.treeState.rootNode, nodeId)?.minimized).toBe(true);
+
+        paneControlHandlers(model, nodeId).toggleMinimize();
+        expect(isControlMarked(model, nodeId)).toBe(false);
+        expect(findNode(model.treeState.rootNode, nodeId)?.minimized).toBeFalsy();
+        await afterTheFrame();
     });
 
     it("Close starts the pane's own exit in the click; the layout change follows the frame, and srv after it, after the layout's own send", async () => {
