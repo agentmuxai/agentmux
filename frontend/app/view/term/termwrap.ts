@@ -27,6 +27,7 @@ import { FilePathLinkProvider, makeFilePathHandler } from "./filelinkprovider";
 import { FitAddon } from "@xterm/addon-fit";
 import { registeredAgentsByBlock, unregisterAgent } from "./termagent";
 import { handleOsc7Command, handleOsc16162Command, handleOscTitleCommand, handleOscMuxCommand } from "./termosc";
+import { handleOsc52Command } from "./term-osc52";
 import { markStart, markEnd } from "@/perf";
 import * as wedge from "./parser-wedge";
 import { PredictiveEcho } from "./predictive-echo";
@@ -238,6 +239,17 @@ export class TermWrap {
         });
         this.terminal.parser.registerOscHandler(2, (data: string) => {
             return handleOscTitleCommand(data, this.blockId, this.loaded);
+        });
+        // OSC 52: a program asks for the clipboard to be written (tmux's copy mode does). Write only, live output only, from
+        // the pane the person is typing in (term-osc52.ts). xterm.js does not handle it itself.
+        this.terminal.parser.registerOscHandler(52, (data: string) => {
+            return handleOsc52Command(
+                data,
+                this.loaded,
+                this.terminal.textarea != null && this.terminal.textarea === document.activeElement,
+                clipboardWriteText,
+                (message) => console.log(message)
+            );
         });
         this.terminal.attachCustomKeyEventHandler(muxOptions.keydownHandler);
 
