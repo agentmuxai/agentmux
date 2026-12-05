@@ -10,11 +10,11 @@ refreshWorkspaceList
 <div>
   <div data-stand="FlyoutMenu" data-anchor="logo-menu-anchor logo-menu-anchor--right" data-placement="bottom-end" data-mirrored="true">
     <button class="logo-menu-btn" title="Menu" data-drag-region="false">
-      <svg width="20" height="20" viewBox="0 0 5 5" fill="currentColor" aria-hidden="true">
-        <rect x="0" y="0" width="5" height="1">
-        <rect x="0" y="2" width="2" height="3">
-        <rect x="3" y="2" width="2" height="1">
-        <rect x="3" y="4" width="2" height="1">
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+        <rect x="0" y="0" width="20" height="6">
+        <rect x="0" y="7" width="10" height="13">
+        <rect x="11" y="7" width="9" height="6">
+        <rect x="11" y="14" width="9" height="6">
     <div data-item="0" data-label="New Tab" data-icon="plus" data-shortcut="<tab:new>" data-checked="undefined" data-keepopen="undefined" data-divider="false">
     <div data-item="1" data-label="" data-checked="undefined" data-keepopen="undefined" data-divider="true">
     <div data-item="2" data-label="New Window" data-icon="window-restore" data-shortcut="<window:new>" data-checked="undefined" data-keepopen="undefined" data-divider="false">

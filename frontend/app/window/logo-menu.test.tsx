@@ -609,19 +609,19 @@ describe("the menu button's glyph", () => {
         expect(svg.getAttribute("fill")).toBe("currentColor");
     });
 
-    it("is the app icon's four blocks on a 5 x 5 grid of 4 px cells: 20 px, so every edge is on a whole pixel", () => {
+    it("is the app icon's four blocks on a 20 x 20 grid of 1 px units: 20 px, so every edge is on a whole pixel", () => {
         const svg = button().querySelector("svg")!;
-        expect([svg.getAttribute("width"), svg.getAttribute("height"), svg.getAttribute("viewBox")]).toEqual(["20", "20", "0 0 5 5"]);
+        expect([svg.getAttribute("width"), svg.getAttribute("height"), svg.getAttribute("viewBox")]).toEqual(["20", "20", "0 0 20 20"]);
         const drawn = [...svg.querySelectorAll("rect")].map((r) => ["x", "y", "width", "height"].map((a) => Number(r.getAttribute(a))));
         expect(drawn).toHaveLength(4);
         for (const rect of drawn) for (const v of rect) expect(Number.isInteger(v)).toBe(true);
-        // The icon's shape on 5 cells (frontend/app/asset/logo-mark.svg is the same four blocks on 512 units): the bar, the
-        // two right-hand blocks and every gap are one cell thick, as in the icon, where the bar and the right blocks are one thickness.
+        // The icon's shape (frontend/app/asset/logo-mark.svg is the same four blocks on 512 units, a 14 x 14 grid of 32): a bar
+        // 4 of 14 tall, a left block 7 wide and 9 tall, two right blocks 6 wide and 4 tall, one unit between each.
         expect(drawn).toEqual([
-            [0, 0, 5, 1],
-            [0, 2, 2, 3],
-            [3, 2, 2, 1],
-            [3, 4, 2, 1],
+            [0, 0, 20, 6],
+            [0, 7, 10, 13],
+            [11, 7, 9, 6],
+            [11, 14, 9, 6],
         ]);
     });
 
