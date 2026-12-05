@@ -625,18 +625,18 @@ describe("the menu button's glyph", () => {
         ]);
     });
 
-    it("sizes its cell in whole device pixels at any chrome zoom, so no edge of the mark drifts against another", () => {
+    it("sizes its unit in whole device pixels at any chrome zoom, so no edge of the mark drifts against another", () => {
         const scss = readFileSync(join(process.cwd(), "frontend/app/window/logo-menu.scss"), "utf8");
-        expect(scss).toMatch(/--mark-cell: max\(var\(--snap-chrome\), round\(nearest, 4px, var\(--snap-chrome\)\)\);/);
-        expect(scss).toMatch(/width: calc\(5 \* var\(--mark-cell\)\);/);
-        expect(scss).toMatch(/height: calc\(5 \* var\(--mark-cell\)\);/);
+        expect(scss).toMatch(/--mark-unit: max\(var\(--snap-chrome\), round\(nearest, 1px, var\(--snap-chrome\)\)\);/);
+        expect(scss).toMatch(/width: calc\(20 \* var\(--mark-unit\)\);/);
+        expect(scss).toMatch(/height: calc\(20 \* var\(--mark-unit\)\);/);
     });
 
     it("leaves an even number of device pixels around the mark, so centring it never lands on half a pixel (1x at 150%)", () => {
         const scss = readFileSync(join(process.cwd(), "frontend/app/window/logo-menu.scss"), "utf8");
         // The anchor is the mark plus twice a whole number of device pixels (round(down, ..., --snap-chrome)).
         expect(scss).toMatch(
-            /\.logo-menu-anchor \{[^}]*height: calc\(\s*5 \* var\(--mark-cell\) \+ 2 \* round\(down, calc\(\(100% \+ var\(--space-1-5\) - var\(--snap-chrome\) - 5 \* var\(--mark-cell\)\) \/ 2\), var\(--snap-chrome\)\)\s*\);/,
+            /\.logo-menu-anchor \{[^}]*height: calc\(\s*20 \* var\(--mark-unit\) \+ 2 \* round\(down, calc\(\(100% \+ var\(--space-1-5\) - var\(--snap-chrome\) - 20 \* var\(--mark-unit\)\) \/ 2\), var\(--snap-chrome\)\)\s*\);/,
         );
     });
 

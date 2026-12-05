@@ -23,13 +23,14 @@
     align-self: flex-start;
     margin: calc(-1 * var(--space-1-5)) 4px 0;
     width: 28px;
-    // The mark's cell, in whole device pixels (see the svg below); the anchor's height is built from it.
-    --mark-cell: max(var(--snap-chrome), round(nearest, 4px, var(--snap-chrome)));
+    // The mark's unit, in whole device pixels (see the svg below): the mark is 20 of them each way, and the anchor's
+    // height is built from it.
+    --mark-unit: max(var(--snap-chrome), round(nearest, 1px, var(--snap-chrome)));
     // The band's height less the line, shrunk so that what is left over around the mark is an even number of
     // device pixels: the band is a fractional number of them at some zooms (150% on a 1x screen is 48.5), and
     // centring a mark in an odd leftover puts its top on half a pixel and half-covers its bottom row.
     height: calc(
-        5 * var(--mark-cell) + 2 * round(down, calc((100% + var(--space-1-5) - var(--snap-chrome) - 5 * var(--mark-cell)) / 2), var(--snap-chrome))
+        20 * var(--mark-unit) + 2 * round(down, calc((100% + var(--space-1-5) - var(--snap-chrome) - 20 * var(--mark-unit)) / 2), var(--snap-chrome))
     );
     -webkit-app-region: no-drag;
     cursor: default;
@@ -68,14 +69,16 @@
     // with parent zoom.
     //
     // Sized in whole device pixels. The header is CSS-zoomed (chrome zoom) on a screen with its own pixel
-    // ratio, so a fixed 4px cell is a fractional number of device pixels at most zoom levels, and each edge
-    // of the four blocks rounds on its own: parts of the mark drift a pixel against each other as the zoom
-    // changes. `--snap-chrome` is one device pixel in this header's CSS px, so a cell rounded to it is a
-    // whole number of them (never less than one), and every edge lands on a device pixel at every zoom.
+    // ratio, so a fixed 1px unit is a fractional number of device pixels at most zoom levels (1.5 at 150% on a
+    // 1x screen), and the one-unit gaps between the blocks are then a device pixel and a half-covered one:
+    // some edges of the four blocks are hard and some soft. `--snap-chrome` is one device pixel in this
+    // header's CSS px, so a unit rounded to it is a whole number of them (never less than one), and every edge
+    // and every gap lands on whole device pixels at every zoom. The mark's size steps with the zoom for it
+    // (20 device px at 100% to 133% on a 1x screen, 40 from 150%).
     svg {
         display: block;
-        width: calc(5 * var(--mark-cell));
-        height: calc(5 * var(--mark-cell));
+        width: calc(20 * var(--mark-unit));
+        height: calc(20 * var(--mark-unit));
         // Lower than the band's centre, by whole device pixels so no edge lands on a half pixel.
         transform: translateY(calc(2 * var(--snap-chrome)));
     }
