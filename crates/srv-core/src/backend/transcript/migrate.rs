@@ -23,6 +23,10 @@
 //! the file is edited in place, but never in place of a generation: a reader sees the old file or
 //! the new one, and the writer is held for the appends since the last pass, not the file.
 //!
+//! The boundary can only move by rewriting everything after it in the same transaction, so one
+//! pass rewrites at most [`Options::max_compacted_bytes`] of appends: a larger gap (passes skipped
+//! for days) is built whole, as the first pass always is, and the next pass is in place again.
+//!
 //! What is written to `output.consol` is counts, hashes and the line map, never conversation text:
 //! the map is the dropped runs, so that a position in the old file translates exactly to the new one.
 //!
@@ -61,6 +65,11 @@ pub struct Options {
     pub quiet_after_bytes: i64,
     /// The most the swap copies across from the end of the old file, as it is.
     pub max_tail: i64,
+    /// The most bytes of appends one in-place pass rewrites. The boundary can only advance by
+    /// rewriting everything after it in one transaction (the bytes past the new boundary travel in
+    /// the same append), so a gap larger than this is built whole instead, as every pass did before
+    /// design 2; the next pass is in place again. It also bounds the in-place build's buffer.
+    pub max_compacted_bytes: i64,
     /// Read, plan and check everything; write nothing. The report has the counts.
     pub dry_run: bool,
     /// Between windows, so the pass is polite to what else uses the store.
@@ -87,6 +96,7 @@ impl Default for Options {
             max_window_bytes: 256 << 20,
             quiet_after_bytes: 64 << 20,
             max_tail: 8 << 20,
+            max_compacted_bytes: 16 << 20,
             dry_run: false,
             pause: Duration::from_millis(50),
             swap_attempts: 5,
@@ -679,6 +689,20 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
     // the done record names (SPEC_TRANSCRIPT_STORE_COMPACT_PASS_HOLD_2026_12_03.md §4). The first
     // pass, and a file rewritten since, builds the whole file as before.
     if let Some((covered, covered_lines, stamps_at)) = compact_boundary(fs, zone, &gen, size0) {
+        // A gap larger than one in-place rewrite is built whole instead. Advancing the boundary
+        // means truncating at it and appending the compacted turns *and* everything still after
+        // them, so a capped rewrite would carry the rest of the gap through the same transaction:
+        // the only way to keep one transaction small is not to take it, and the whole-file build
+        // (which streams `output.next` and swaps it in) absorbs the gap once, as before design 2.
+        if size0 - covered > opts.max_compacted_bytes {
+            tracing::info!(
+                zone = %zone,
+                bytes = size0 - covered,
+                cap = opts.max_compacted_bytes,
+                "history migrate: the appends since the boundary are over the in-place cap; building the whole file"
+            );
+            return run_full(fs, zone, opts, stop, report, gen);
+        }
         // An in-place plan the file's counter disagrees with is not a race: the boundary record is
         // wrong for this file, so building the whole file once re-counts the prefix and writes a
         // fresh boundary. Retrying in place would answer the same way every hour.
