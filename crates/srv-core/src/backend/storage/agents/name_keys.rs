@@ -566,6 +566,14 @@ fn current_title(d: &AgentDefinition) -> &str {
     }
 }
 
+impl Store {
+    /// The title agent `uid` goes by now (a fork's current `branch_label`, else its `name`), or `None` for an agent
+    /// with no record. The identity check of a delivery reads it as the pane's own record of its name.
+    pub fn current_title_of(&self, uid: &str) -> Option<String> {
+        self.agent_def_get(uid).ok().flatten().map(|d| current_title(&d).to_string())
+    }
+}
+
 #[cfg(test)]
 #[path = "unique_slugs_tests.rs"]
 mod unique_slugs_tests;
