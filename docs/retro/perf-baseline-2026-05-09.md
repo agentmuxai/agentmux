@@ -89,7 +89,7 @@ This pattern argues for the App API automation surface in `SPEC_APP_API_AUTOMATI
 ### Pane resize (splitter drag)
 
 > [!NOTE]
-> **Correction, 2026-12-04** (audit `REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04` (docs/reports)). "Not driven" is the 2026-05-09 state. A splitter drag is now measured: the `[perf] border-drag` and `[perf] border-content` lines, and the lab in `SPEC_PANE_RESIZE_LIVE_CONTENT_2026_12_04` (docs/specs) (sections 3 and 3.1).
+> **Correction, 2026-12-04** (audit REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04 (docs/reports)). "Not driven" is the 2026-05-09 state. A splitter drag is now measured: the `[perf] border-drag` and `[perf] border-content` lines, and the lab in SPEC_PANE_RESIZE_LIVE_CONTENT_2026_12_04 (docs/specs) (sections 3 and 3.1).
 
 > Not driven this run — the service API doesn't expose `pane.resize` today (proposed in `SPEC_APP_API_AUTOMATION_SURFACE.md`). Manual capture would be subject to the same Finding 1/2 blockers.
 

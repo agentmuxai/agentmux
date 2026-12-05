@@ -43,7 +43,7 @@ The loop (2026-11-10 16:53:20 to 17:06:00) is shown apart. "Forced" is the layou
 | | the rest (about 60 rows) | | under 2.5 s each | | | |
 
 > [!NOTE]
-> **Correction, 2026-12-04** (audit `REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04` (docs/reports)). Row 12 and the "expected" reading of it are the state before PR #8159: a splitter `pointermove` no longer lays the tree out again and holds the bodies (`pane-body-hold.ts`; PR #7023 and #8686 changed the path). The 47 calls and 4.9 s are not a current figure.
+> **Correction, 2026-12-04** (audit REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04 (docs/reports)). Row 12 and the "expected" reading of it are the state before PR #8159: a splitter `pointermove` no longer lays the tree out again and holds the bodies (`pane-body-hold.ts`; PR #7023 and #8686 changed the path). The 47 calls and 4.9 s are not a current figure.
 
 Delegated Solid events (`onclick`, `onfocusin`, `onpointermove`) all show as the framework's one dispatcher function, so the log cannot name the handler that ran. That is the largest remaining blind spot (§5).
 

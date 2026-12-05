@@ -47,7 +47,7 @@ This is the airspace problem `frontend/app/platform/pane-overlay.ts:4-14` descri
 Both are deliberate. The catcher exists for drop targets, which splitter drags don't have, and keeping the page live while it is resized is the point of the perf work.
 
 > [!NOTE]
-> **Correction, 2026-12-04** (audit `REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04` (docs/reports)). Since PR #8159 the page does not stay fully live during a splitter drag: a growing pane's page is held at its starting size and catches up on the drag clock, and the page stops 32 px short of the pane's bottom for the badge (`frontend/app/view/browser/use-pane-rect-sync.ts`: `createDragHold`, `SIZE_BADGE_STRIP_CSS`). The reasoning for "keeping it live" above is the 2026-10-12 state.
+> **Correction, 2026-12-04** (audit REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04 (docs/reports)). Since PR #8159 the page does not stay fully live during a splitter drag: a growing pane's page is held at its starting size and catches up on the drag clock, and the page stops 32 px short of the pane's bottom for the badge (`frontend/app/view/browser/use-pane-rect-sync.ts`: `createDragHold`, `SIZE_BADGE_STRIP_CSS`). The reasoning for "keeping it live" above is the 2026-10-12 state.
 
 ## 4. Not a regression
 

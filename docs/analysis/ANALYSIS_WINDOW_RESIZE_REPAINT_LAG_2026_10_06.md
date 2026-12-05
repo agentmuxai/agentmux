@@ -121,7 +121,7 @@ These are covered by `SPEC_WINDOW_RESIZE_NO_PAINT_DELAY_2026_09_24.md`; §4 belo
 ### 3.6 Not causes, checked
 
 > [!NOTE]
-> **Correction, 2026-12-04** (audit `REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04` (docs/reports)). "No `WM_SIZE` ... handling" is the 2026-10-06 build. `crates/cef/src/client/wndproc.rs` now handles `WM_SIZE` for child-window browser panes (`follow_window_size`) and `WM_SIZING` for the Shift window-edge resize.
+> **Correction, 2026-12-04** (audit REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04 (docs/reports)). "No `WM_SIZE` ... handling" is the 2026-10-06 build. `crates/cef/src/client/wndproc.rs` now handles `WM_SIZE` for child-window browser panes (`follow_window_size`) and `WM_SIZING` for the Shift window-edge resize.
 
 - **Transparency.** Off in the installed app's settings and in all the dev channels I checked (`window:transparent: false`, `window:opacity: 1.0`). So the layered-window (`WS_EX_LAYERED`) and transparent-background paths aren't in play. The installed app's default background colour of `0xFF000000` would fill black, not grey.
 - **GPU.** Hardware compositing is active, and GPU and Viz threads stay under 10 ms per task.
@@ -130,7 +130,7 @@ These are covered by `SPEC_WINDOW_RESIZE_NO_PAINT_DELAY_2026_09_24.md`; §4 belo
 ## 4. The debounces you asked about
 
 > [!NOTE]
-> **Correction, 2026-12-04** (audit `REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04` (docs/reports)). Historical: the frozen-grid and 50 ms statements in this section are the 2026-10-06 state; terminals now refit live on a per-frame budget (`frontend/app/view/term/term-resize-policy.ts`).
+> **Correction, 2026-12-04** (audit REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04 (docs/reports)). Historical: the frozen-grid and 50 ms statements in this section are the 2026-10-06 state; terminals now refit live on a per-frame budget (`frontend/app/view/term/term-resize-policy.ts`).
 
 | Delay | Where | State |
 |---|---|---|

@@ -51,7 +51,7 @@ to add a shift+resize to the edge panes that make pane size change on it's own
 ### 1.2 Window resize — proportional by construction, no code involved
 
 > [!NOTE]
-> **Correction, 2026-12-04** (audit `REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04` (docs/reports)). Historical: "no `WM_SIZING`/`WM_ENTERSIZEMOVE` handlers" is the state before this spec's §3 was built. `crates/cef/src/client/wndproc.rs` now handles `WM_SIZING` (the Shift window-edge resize) and `WM_SIZE`. §2's flip was reversed on 2026-10-31 (the header says so).
+> **Correction, 2026-12-04** (audit REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04 (docs/reports)). Historical: "no `WM_SIZING`/`WM_ENTERSIZEMOVE` handlers" is the state before this spec's §3 was built. `crates/cef/src/client/wndproc.rs` now handles `WM_SIZING` (the Shift window-edge resize) and `WM_SIZE`. §2's flip was reversed on 2026-10-31 (the header says so).
 
 Pane sizes are flex weights (`LayoutNode.size`) relative to their parent's
 children; pixels are derived per-parent as `containerPx × weight/Σweights`
@@ -124,7 +124,7 @@ action, which is what a modifier is for.
 
 
 > [!NOTE]
-> **Correction, 2026-12-04** (audit `REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04` (docs/reports)). The line numbers into `layoutResize.ts` in this document are of the 2026-08 file. In the current file `onResizeMove` is at `:372`, the held set (`splitterHeldNodeIds`) at `:428`, and the release at `:531-549`; look up by name.
+> **Correction, 2026-12-04** (audit REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04 (docs/reports)). The line numbers into `layoutResize.ts` in this document are of the 2026-08 file. In the current file `onResizeMove` is at `:372`, the held set (`splitterHeldNodeIds`) at `:428`, and the release at `:531-549`; look up by name.
 
 ## 3. Change 2 — Shift + OS-window resize feeds only the edge panes
 
