@@ -20,8 +20,10 @@ on:
     - cron: '17 4 * * 1' # Mondays 04:17 UTC, off the hour so it does not queue with the nightlies
   workflow_dispatch: {}
 
+# A newer push to a pull request replaces its running scan. A push to main does not: each main commit keeps its own
+# group, so every merge ends with a finished scan instead of a cancelled (red) check left on the commit before it.
 concurrency:
-  group: codeql-${{ github.ref }}
+  group: codeql-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 permissions:
