@@ -62,6 +62,12 @@ start_server() { # expected version
     wait_version "$1" 120
 }
 
+# A server keeps the release it last checked (by tag) until it restarts, so each case that publishes a release starts a fresh server.
+fresh_server() { # version
+    ag stop --force >/dev/null 2>&1
+    start_server "$1"
+}
+
 # The state a refused upgrade must leave: the old version answering, `current` unchanged, no half-unpacked folder.
 untouched() { # version
     [ "$(version_now)" = "$1" ] && current_is "$1" && ! ls "$B" | grep -q '\.new$'
@@ -116,15 +122,17 @@ built() {
     publish "$rel" "$pkgx" "$dir/key" || { fail "make the $x release"; return; }
     printf 'x' >>"$(find "$rel" -name "agentmux-headless-$x-linux-x64.tar.gz" | head -n 1)"
     ag update --yes --now >"$T/tampered.log" 2>&1; local code=$?
-    [ "$code" -ne 0 ] && grep -qiE "size|hash|sha" "$T/tampered.log" && untouched "$v" && pass "a package changed after it was signed is refused" || { fail "a changed package was not refused as one"; cat "$T/tampered.log"; }
+    [ "$code" -ne 0 ] && grep -qiE "larger than|size|hash|sha" "$T/tampered.log" && untouched "$v" && pass "a package changed after it was signed is refused" || { fail "a changed package was not refused as one"; cat "$T/tampered.log"; }
 
     # 2. A release signed by another key is refused.
+    fresh_server "$v" || { fail "$v did not start again"; return; }
     rm -rf "$rel" && mkdir -p "$rel"
     publish "$rel" "$pkgx" "$dir/other-key" || { fail "make the $x release with the other key"; return; }
     ag update --yes --now >"$T/otherkey.log" 2>&1; code=$?
     [ "$code" -ne 0 ] && grep -qi "signature" "$T/otherkey.log" && untouched "$v" && pass "a release signed by another key is refused" || { fail "another key's release was not refused as one"; cat "$T/otherkey.log"; }
 
     # 3. A program that will not start is refused at the start test, before anything stops.
+    fresh_server "$v" || { fail "$v did not start again"; return; }
     local top="agentmux-headless-$x-linux-x64"
     rm -rf "$T/nostart" && mkdir -p "$T/nostart" && tar -xzf "$pkgx" -C "$T/nostart"
     printf '#!/bin/sh\nexit 1\n' >"$T/nostart/$top/bin/agentmux" && chmod +x "$T/nostart/$top/bin/agentmux"
@@ -132,9 +140,10 @@ built() {
     rm -rf "$rel" && mkdir -p "$rel"
     publish "$rel" "$T/nostart-out/$top.tar.gz" "$dir/key" || { fail "make the release with a program that will not start"; return; }
     ag update --yes --now >"$T/nostart.log" 2>&1; code=$?
-    [ "$code" -ne 0 ] && untouched "$v" && pass "a program that will not start is refused and $v keeps running" || { fail "a program that will not start was not refused"; cat "$T/nostart.log"; }
+    [ "$code" -ne 0 ] && grep -qi "will not start" "$T/nostart.log" && untouched "$v" && pass "a program that will not start is refused and $v keeps running" || { fail "a program that will not start was not refused"; cat "$T/nostart.log"; }
 
     # 4. A new version whose server never answers is rolled back to $v (the helper waits several minutes).
+    fresh_server "$v" || { fail "$v did not start again"; return; }
     rm -rf "$T/hang" && mkdir -p "$T/hang" && tar -xzf "$dir/agentmux-headless-$w-linux-x64.tar.gz" -C "$T/hang"
     printf '#!/bin/sh\nexec /bin/sleep 100000\n' >"$T/hang/agentmux-headless-$w-linux-x64/bin/agentmux-srv" && chmod +x "$T/hang/agentmux-headless-$w-linux-x64/bin/agentmux-srv"
     mkdir -p "$T/hang-out" && tar -czf "$T/hang-out/agentmux-headless-$w-linux-x64.tar.gz" -C "$T/hang" "agentmux-headless-$w-linux-x64"
@@ -147,6 +156,7 @@ built() {
     # 5. The upgrade itself passes. The rolled-back folder stays on disk and a staged folder is used as it is, so clear the one case 4
     #    staged with its stand-in server: the good package has to be downloaded and unpacked.
     rm -rf "$B/$w" "$B/$w.new"
+    fresh_server "$v" || { fail "$v did not start again"; return; }
     rm -rf "$rel" && mkdir -p "$rel"
     publish "$rel" "$dir/agentmux-headless-$w-linux-x64.tar.gz" "$dir/key" || { fail "make the $w release"; return; }
     ag update --yes --now >"$T/pass.log" 2>&1; code=$?
