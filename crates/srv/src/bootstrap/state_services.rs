@@ -563,11 +563,17 @@ pub fn spawn_serving_loops(
 const SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(agentmux_common::process::SRV_APP_EXIT_CAP.as_secs() + 4);
 
 /// End the process when the shutdown has not finished in [`SHUTDOWN_DEADLINE`]. A thread of its own, not a task: what hangs may
-/// be the runtime itself.
+/// be the runtime itself. The process gives up its place among the writers of the shared folder only here, at the instant it
+/// ends (a srv that is still shutting down can still write, and keeps its place); the log line goes from another thread, so a
+/// blocked stderr cannot hold the exit.
 fn arm_shutdown_deadline() {
     let _ = std::thread::Builder::new().name("shutdown-deadline".into()).spawn(|| {
         std::thread::sleep(SHUTDOWN_DEADLINE);
-        tracing::error!(seconds = SHUTDOWN_DEADLINE.as_secs(), "shutdown: did not finish in time; ending the process");
+        let _ = std::thread::Builder::new().name("shutdown-deadline-log".into()).spawn(|| {
+            tracing::error!(seconds = SHUTDOWN_DEADLINE.as_secs(), "shutdown: did not finish in time; ending the process");
+        });
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        super::shared_guard::release_this_process();
         std::process::exit(0);
     });
 }
@@ -597,9 +603,6 @@ pub async fn shut_down(
         crate::muxbus::wan_presence::goodbye_on_shutdown(),
     );
     tracing::info!(agents = closed, "shutdown: agents closed");
-    // Nothing writes the shared stores after the agents: a srv of another version that waits for the folder need not wait for
-    // the rest of this shutdown.
-    super::shared_guard::release_this_process();
     // The helper container of Docker Desktop's gateway forwarder ends with this srv: its secret was made for this launch.
     if let Some(cm) = state.container_manager.get().await {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(3), backend::container::gateway_fwd::remove(&cm)).await;

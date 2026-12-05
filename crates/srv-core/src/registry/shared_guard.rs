@@ -342,15 +342,13 @@ pub fn claim_at_boot(version: &str) {
     }
 }
 
-/// This srv has written the shared stores for the last time (its agents are closed, at exit): give up its place among the
-/// writers at once, so a srv of another version that waits for the folder does not wait on a process that is only finishing
-/// its shutdown (or hangs in it). A srv that is still writing keeps its place.
-pub fn release_this_process() {
-    let Some(root) = crate::registry::resolve_global_shared_root() else { return };
-    let released = release_in(&writers_dir(&root), std::process::id());
-    if released > 0 {
-        tracing::info!(released, "shared guard: this srv gave up its place among the writers of the shared folder");
-    }
+/// Give up this process's place among the writers of the shared folder; how many places went. Only for a process that is
+/// about to end at once (a shutdown that did not finish in time): while it can still write, it keeps its place, because the
+/// place is what keeps a srv of another version from writing the same stores. It does not log: a caller that cannot afford to
+/// block on the log does that apart.
+pub fn release_this_process() -> usize {
+    let Some(root) = crate::registry::resolve_global_shared_root() else { return 0 };
+    release_in(&writers_dir(&root), std::process::id())
 }
 
 /// Remove the places in `dir` that process `pid` holds; how many were removed.
