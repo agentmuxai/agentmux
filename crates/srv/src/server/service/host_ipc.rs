@@ -67,98 +67,25 @@ pub(super) fn secret_matches(known: &str, supplied: &str) -> bool {
 }
 
 async fn handle_register(state: &AppState, call: &WebCallType) -> WebReturnType {
-    let port = match call.args.first().and_then(|v| v.as_u64()) {
-        Some(p) if p <= u16::MAX as u64 => p as u16,
-        _ => return WebReturnType::error("host_ipc.Register: args[0] must be a valid port number"),
+    let (port, token) = match registration_args(&call.args) {
+        Ok(registration) => registration,
+        Err(refusal) => return refusal,
     };
-    let token = match call.args.get(1).and_then(|v| v.as_str()) {
-        Some(t) if !t.is_empty() => t.to_string(),
-        _ => return WebReturnType::error("host_ipc.Register: args[1] must be a non-empty token string"),
-    };
-
-    // `/agentmux/service` shares ONE instance-wide `X-AuthKey` across every
-    // caller, including agent-spawned processes (an agent can read that key
-    // from its own environment via a shell command — it's injected there for
-    // other legitimate purposes). host_ipc.Register is different from every
-    // other method on this route: it's meant to be a host-only bootstrap
-    // call, and a spoofed re-registration would silently redirect every
-    // agent's UIScreenshot/UIClick/UIQuery to an attacker-controlled
-    // endpoint for the rest of the session (reagent P0, PR #2662,
-    // 2026-08-19).
-    //
-    // First line of defense: `AGENTMUX_HOST_REG_SECRET`, a credential known
-    // only to srv and the paired host (launcher-mediated in launcher-managed
-    // mode, self-generated-and-passed-at-spawn in host-owned-spawn/dev mode
-    // — see `Config::host_reg_secret`'s doc comment) — never given to any
-    // agent. This is checked BEFORE the `state.host_ipc` None/Some branching
-    // below, so it closes the race reagent found in the same P0 re-review:
-    // when `state.host_ipc` is `None` (every srv startup, and the window
-    // after any `restart_backend` before the host re-registers), there is no
-    // existing registration to probe liveness against, so ANY caller used to
-    // win outright. An agent has no way to learn this secret, so it can never
-    // win that race regardless of `state.host_ipc`'s current value.
-    let supplied_secret = call.args.get(2).and_then(|v| v.as_str()).unwrap_or("");
-    match state.host_reg_secret.as_deref() {
-        None => {
-            tracing::error!(
-                "[host_ipc] REJECTED a Register call — this srv instance has no \
-                 AGENTMUX_HOST_REG_SECRET configured, so it cannot verify the caller \
-                 is really the paired host. This should never happen in a normal \
-                 launcher-managed or host-owned-spawn boot; check that whichever \
-                 process spawned this srv instance set that env var."
-            );
-            return WebReturnType::error(
-                "host_ipc.Register: srv has no host-registration secret configured — \
-                 refusing to accept any registration",
-            );
-        }
-        Some(known) if secret_matches(known, supplied_secret) => {}
-        Some(_) => {
-            tracing::error!(
-                "[host_ipc] REJECTED a Register call — args[2] did not match this srv \
-                 instance's AGENTMUX_HOST_REG_SECRET. Either a caller without this \
-                 credential (never an agent — always never given one) is attempting to \
-                 spoof the host, or the caller is a genuine host that's out of sync with \
-                 srv's current secret (e.g. after a srv recycle, which mints a fresh one)."
-            );
-            return WebReturnType::error(
-                "host_ipc.Register: args[2] does not match this srv instance's \
-                 host-registration secret",
-            );
-        }
+    if let Err(refusal) = check_host_secret(state, call.args.get(2).and_then(|v| v.as_str()).unwrap_or("")) {
+        return refusal;
     }
 
-    // A conflicting re-registration (different port/token than what's
-    // stored) is NOT rejected outright, though — an earlier version of this
-    // fix did that unconditionally, which broke a real, already-supported
-    // recovery path (reagent P1, same PR, re-review): srv survives a CEF
-    // host crash as a Job Object sibling, and the launcher's crash-budget
-    // relaunch restarts just the host — which legitimately gets a fresh
-    // ipc_port/ipc_token and needs to overwrite the dead registration.
-    // Instead: probe whether the CURRENTLY-registered host is still alive
-    // (its own `/health` route, unauthenticated, same as `/agentmux/browser/*`'s
-    // sibling routes). Still alive → reject (a live legitimate host is not
-    // something a conflicting claim should ever override — this is the
-    // actual hijack case). Unreachable → accept the new registration (the
-    // old host is provably gone; this is crash-restart recovery, not an
-    // attack). An IDENTICAL re-registration (same port/token) is always
-    // accepted as a harmless no-op without needing a liveness probe.
+    // A conflicting re-registration is not rejected outright: srv survives a CEF host crash, and the relaunched
+    // host legitimately gets a fresh ipc_port/ipc_token that must overwrite the dead registration. So the
+    // registered host is probed on its own `/health`: alive, the claim is rejected (the hijack case);
+    // unreachable, it is accepted (crash-restart recovery). An identical one is a no-op, with no probe.
     let mut guard = state.host_ipc.lock().await;
     if let Some(existing) = guard.as_ref() {
         if existing.port == port && secret_eq(existing.token.as_bytes(), token.as_bytes()) {
             return WebReturnType::success_empty();
         }
 
-        let still_alive = state
-            .http_client
-            .get(format!("http://127.0.0.1:{}/health", existing.port))
-            .timeout(std::time::Duration::from_millis(750))
-            .send()
-            .await
-            .map(|r| r.status().is_success())
-            .unwrap_or(false);
-
-        if still_alive {
+        if registered_host_is_alive(state, existing.port).await {
             tracing::error!(
                 existing_port = existing.port,
                 attempted_port = port,
@@ -183,10 +110,81 @@ async fn handle_register(state: &AppState, call: &WebCallType) -> WebReturnType 
     *guard = Some(HostIpc { port, token });
     tracing::info!(port, "[host_ipc] registered CEF host CDP-automation credentials");
     drop(guard);
-    // A new (or restarted) host knows nothing of which panes agents own: send
-    // it the whole set; and the popup windows srv knew of are gone or
-    // unknown, so their records and strips go
-    // (SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §3–§4).
+    reset_host_state(state);
+    WebReturnType::success_empty()
+}
+
+/// The port and token a Register call carries.
+fn registration_args(args: &[serde_json::Value]) -> Result<(u16, String), WebReturnType> {
+    let port = match args.first().and_then(|v| v.as_u64()) {
+        Some(p) if p <= u16::MAX as u64 => p as u16,
+        _ => return Err(WebReturnType::error("host_ipc.Register: args[0] must be a valid port number")),
+    };
+    let token = match args.get(1).and_then(|v| v.as_str()) {
+        Some(t) if !t.is_empty() => t.to_string(),
+        _ => return Err(WebReturnType::error("host_ipc.Register: args[1] must be a non-empty token string")),
+    };
+    Ok((port, token))
+}
+
+/// Whether the caller knows `AGENTMUX_HOST_REG_SECRET`, a credential known only to srv and the paired
+/// host (never given to any agent).
+///
+/// `/agentmux/service` shares ONE instance-wide `X-AuthKey` across every caller, including agent-spawned
+/// processes, and a spoofed re-registration would silently redirect every agent's
+/// UIScreenshot/UIClick/UIQuery to an attacker-controlled endpoint for the rest of the session (#2662).
+/// This is checked before the `state.host_ipc` None/Some branching in the caller: when it is `None` (every
+/// srv startup, and after any `restart_backend` until the host re-registers) there is no existing
+/// registration to probe liveness against, so without it ANY caller would win outright.
+fn check_host_secret(state: &AppState, supplied_secret: &str) -> Result<(), WebReturnType> {
+    match state.host_reg_secret.as_deref() {
+        None => {
+            tracing::error!(
+                "[host_ipc] REJECTED a Register call — this srv instance has no \
+                 AGENTMUX_HOST_REG_SECRET configured, so it cannot verify the caller \
+                 is really the paired host. This should never happen in a normal \
+                 launcher-managed or host-owned-spawn boot; check that whichever \
+                 process spawned this srv instance set that env var."
+            );
+            Err(WebReturnType::error(
+                "host_ipc.Register: srv has no host-registration secret configured — \
+                 refusing to accept any registration",
+            ))
+        }
+        Some(known) if secret_matches(known, supplied_secret) => Ok(()),
+        Some(_) => {
+            tracing::error!(
+                "[host_ipc] REJECTED a Register call — args[2] did not match this srv \
+                 instance's AGENTMUX_HOST_REG_SECRET. Either a caller without this \
+                 credential (never an agent — always never given one) is attempting to \
+                 spoof the host, or the caller is a genuine host that's out of sync with \
+                 srv's current secret (e.g. after a srv recycle, which mints a fresh one)."
+            );
+            Err(WebReturnType::error(
+                "host_ipc.Register: args[2] does not match this srv instance's \
+                 host-registration secret",
+            ))
+        }
+    }
+}
+
+/// Whether the host registered on `port` still answers its own `/health`.
+async fn registered_host_is_alive(state: &AppState, port: u16) -> bool {
+    state
+        .http_client
+        .get(format!("http://127.0.0.1:{}/health", port))
+        .timeout(std::time::Duration::from_millis(750))
+        .send()
+        .await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false)
+}
+
+/// A new (or restarted) host knows nothing of which panes agents own: send
+/// it the whole set; and the popup windows srv knew of are gone or
+/// unknown, so their records and strips go
+/// (SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §3–§4).
+fn reset_host_state(state: &AppState) {
     crate::server::browser_owner::changed().notify_one();
     crate::server::ui_handlers::reset_popup_windows(state);
     // A bypass never outlives srv: clear a strip saved with a pane from before.
@@ -194,7 +192,6 @@ async fn handle_register(state: &AppState, call: &WebCallType) -> WebReturnType 
     // Nor does an action log or a pause: clear ones saved with a pane.
     crate::server::browser_actions::reset_strips(state);
     reset_signins(state);
-    WebReturnType::success_empty()
 }
 
 /// Nor does a held sign-in, a page's list of saved ones, a strong password it
@@ -207,3 +204,7 @@ fn reset_signins(state: &AppState) {
     crate::server::browser_signin::reset_notices(state);
     crate::server::vault_agent_grant::migrate_signin_names(state);
 }
+
+#[cfg(test)]
+#[path = "host_ipc_tests.rs"]
+mod tests;
