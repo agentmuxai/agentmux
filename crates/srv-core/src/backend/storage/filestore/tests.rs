@@ -877,3 +877,31 @@ fn a_slow_write_names_the_phase_that_took_longest() {
     assert_eq!(slowest_phase(ms(1), ms(700), ms(20)), "body", "the work inside the transaction");
     assert_eq!(slowest_phase(ms(0), ms(0), ms(0)), "begin", "a tie goes to the earlier phase");
 }
+
+/// A store write is one `srv memory` site, named for `core.rs` — not one site per caller of
+/// `write_txn`. `write_txn`/`read_conn` are `#[track_caller]`, and a `#[track_caller]` function
+/// propagates its caller's location into an `enter()` inside it, so the census used to name the
+/// line of every call site that wrote or read (hundreds), fill its 32-slot table, and count every
+/// later site as untagged: in a whole-workspace test run that made
+/// `mem_census::sites::tests::a_scope_names_its_own_line_and_nests` fail. `enter_write_site` stops
+/// the propagation at its own line.
+#[test]
+fn a_store_write_and_read_name_core_rs_not_their_caller() {
+    use crate::backend::mem_census::sites::registered;
+    let store = make_store();
+    store.make_file("zone-site", "f", FileMeta::new(), FileOpts::default()).unwrap();
+    let before = registered();
+    store.write_file("zone-site", "f", b"hello").unwrap();
+    let _ = store.read_file("zone-site", "f").unwrap();
+    let after = registered();
+    let added: Vec<&str> = after.iter().filter(|s| !before.contains(s)).map(String::as_str).collect();
+    assert!(!added.is_empty(), "no site was registered for a write and a read: {after:?}");
+    assert!(
+        added.iter().any(|s| s.starts_with("core.rs:")),
+        "the write and read named no core.rs site: {added:?}"
+    );
+    assert!(
+        !added.iter().any(|s| s.starts_with("tests")),
+        "the write or read is named for its caller's line, not core.rs: {added:?}"
+    );
+}
