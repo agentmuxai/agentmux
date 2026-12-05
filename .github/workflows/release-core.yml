@@ -172,7 +172,7 @@ jobs:
         run: |
           sudo rm -f /etc/apt/sources.list.d/google-chrome*
           bash scripts/ci-apt.sh update
-          # tmux: the suite runs the tmux harness's real-tmux tests (SPEC_TMUX_SUPPORT_2026_12_05.md §12.1).
+          # tmux: the suite runs the tmux harness's real-tmux tests (the tmux support spec, #49260 §12.1).
           bash scripts/ci-apt.sh install -y libwayland-dev libxkbcommon-dev libdbus-1-dev pkg-config libxcb1-dev tmux
       # A release run reads the cache main's pushes saved and writes none: its key would be this tag's alone.
       - uses: Swatinem/rust-cache@v2
