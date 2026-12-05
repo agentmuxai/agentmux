@@ -306,6 +306,11 @@ function FormFields({ s }: { s: FormState }) {
     );
 }
 
+/** A part's example, shown as its explanation (a hover) while the part is not set; a set part shows its mask instead. */
+function partExample(s: FormState, p: VaultInput): string | undefined {
+    return s.editing && s.isSet(p.name) ? undefined : p.placeholder;
+}
+
 function partHint(s: FormState, p: VaultInput): string | undefined {
     if (s.editing && s.isSet(p.name)) return s.clear[p.name] ? t("vault.form.willClear") : t("vault.form.partSet");
     return p.name === s.main() ? t("vault.form.required") : undefined;
@@ -320,14 +325,14 @@ function cardBrandOf(s: FormState): string {
 function CardNumberRow({ s, p }: { s: FormState; p: VaultInput }) {
     const digits = () => cardDigits(s.parts.number ?? "");
     return (
-        <Field label={p.label} layout="compact" hint={partHint(s, p)}>
+        <Field label={p.label} layout="compact" hint={partHint(s, p)} description={partExample(s, p)}>
             <div class="vault-part vault-card-number">
                 <TextInput
                     inputmode="numeric"
                     autocomplete="off"
                     spellcheck={false}
                     value={s.parts.number ?? ""}
-                    placeholder={s.editing && s.isSet(p.name) ? "•••• •••• •••• ••••" : p.placeholder}
+                    placeholder={s.editing && s.isSet(p.name) ? "•••• •••• •••• ••••" : undefined}
                     autofocus={!!s.request}
                     onInput={(e) => s.setParts("number", cardGroup(e.currentTarget.value))}
                 />
@@ -351,6 +356,7 @@ function CardCodeRow({ s, p }: { s: FormState; p: VaultInput }) {
             label={length() === 4 ? t("vault.form.cid") : t("vault.form.cvc")}
             layout="compact"
             hint={partHint(s, p)}
+            description={partExample(s, p)}
         >
             <div class="vault-part">
                 <PartControl s={s} p={p} maxLength={length()} numeric />
@@ -417,7 +423,7 @@ function PartRow({ s, p }: { s: FormState; p: VaultInput }) {
         if (p.name === "cvc") return <CardCodeRow s={s} p={p} />;
     }
     return (
-        <Field label={p.label} layout="compact" hint={partHint(s, p)}>
+        <Field label={p.label} layout="compact" hint={partHint(s, p)} description={partExample(s, p)}>
             <div class="vault-part">
                 <PartControl s={s} p={p} />
                 <Show when={s.editing && s.isSet(p.name) && p.name !== s.main()}>
@@ -449,7 +455,7 @@ function PartControl(props: { s: FormState; p: VaultInput; maxLength?: number; n
                     maxLength={props.maxLength}
                     inputmode={props.numeric ? "numeric" : undefined}
                     value={s.parts[p.name] ?? ""}
-                    placeholder={s.editing && s.isSet(p.name) ? "••••••••" : p.placeholder}
+                    placeholder={s.editing && s.isSet(p.name) ? "••••••••" : undefined}
                     disabled={s.clear[p.name]}
                     autofocus={!!s.request && p.name === s.main()}
                     onInput={(e) => s.setParts(p.name, e.currentTarget.value)}
@@ -461,7 +467,7 @@ function PartControl(props: { s: FormState; p: VaultInput; maxLength?: number; n
                 label={p.label}
                 value={s.parts[p.name] ?? ""}
                 onInput={(v) => s.setParts(p.name, v)}
-                placeholder={s.editing && s.isSet(p.name) ? t("vault.form.partSet") : p.placeholder}
+                placeholder={s.editing && s.isSet(p.name) ? t("vault.form.partSet") : undefined}
             />
         </Show>
     );
@@ -478,7 +484,7 @@ function FieldRow({ s, f }: { s: FormState; f: VaultInput }) {
                     ? t("vault.form.profileHelp")
                     : f.toggle
                       ? t("vault.form.defaultCardHelp")
-                      : undefined
+                      : f.placeholder
             }
         >
             <Show
@@ -505,7 +511,6 @@ function FieldRow({ s, f }: { s: FormState; f: VaultInput }) {
                         fallback={
                             <TextInput
                                 value={s.fields[f.name] ?? ""}
-                                placeholder={f.placeholder}
                                 onInput={(e) => s.setFields(f.name, e.currentTarget.value)}
                             />
                         }
