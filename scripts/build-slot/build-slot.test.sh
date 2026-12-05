@@ -154,6 +154,12 @@ for args in "test" "nextest run" "build --release" "test -- --help" "install car
   shim_goes_to_slot $args && ok || bad "cargo $args skipped the slot"
 done
 
+# 7b. The slot's own clock reads must not write into the wrapped command's stdout: a direct clock
+#     call sets state without printing, so captured output stays the command's own.
+newroot o
+out=$(bash "$SUT" -- bash -c 'printf "payload\n"')
+[ "$out" = "payload" ] && ok || bad "the build slot wrote extra lines into the command's stdout: [$out]"
+
 # 8. A light run does not wait behind a heavy holder: the two lanes overlap.
 newroot h
 export BUSY="$TMP/b8" OVERLAPS="$TMP/o8" DONE="$TMP/d8"; rm -f "$BUSY" "$OVERLAPS" "$DONE"

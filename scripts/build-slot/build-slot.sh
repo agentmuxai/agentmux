@@ -93,7 +93,9 @@ fi
 unset _amt
 NOW=0
 NOW_LAST=0
-now() {
+# The clock as a statement: sets NOW (and keeps the last good value) and prints nothing, so a direct
+# call never writes an epoch into the wrapped command's output. `now` prints it, for $(now).
+now_set() {
   local t=""
   if [ "$HAVE_PRINTF_TIME" = 1 ]; then printf -v t '%(%s)T' -1 2>/dev/null; fi
   case "$t" in ''|*[!0-9]*) t=$(date +%s 2>/dev/null) ;; esac
@@ -102,7 +104,10 @@ now() {
   if [ "$t" -lt 0 ] 2>/dev/null; then t="$NOW_LAST"; [ -n "$t" ] || t=0; fi
   NOW_LAST="$t"
   NOW="$t"
-  printf '%s\n' "$t"
+}
+now() {
+  now_set
+  printf '%s\n' "$NOW"
 }
 
 # Seconds between two readings, each a wall-clock epoch and the shell's own SECONDS counter beside
@@ -338,10 +343,10 @@ if ! { mkdir -p "$QUEUE" 2>/dev/null && [ -w "$ROOT" ] && [ -w "$QUEUE" ]; }; th
   exec "$@"
 fi
 START_SECONDS=$SECONDS
-now; QUEUED_AT=$NOW
+now_set; QUEUED_AT=$NOW
 TICKET="$QUEUE/$QUEUED_AT-$$"
 CMDLINE="$*"
-now; TOKEN="$$-$NOW-${RANDOM:-0}"   # tells our slot from one a later holder created
+now_set; TOKEN="$$-$NOW-${RANDOM:-0}"   # tells our slot from one a later holder created
 # The ticket is written whole and moved into place, so nobody reads it half written (the glob
 # skips the dot-file). Written again, under the same name and so in the same place in the line,
 # if another waiter's cleanup ever removed it.
@@ -368,7 +373,7 @@ release() {
     if [ "$LOGGED" -eq 0 ]; then
       LOGGED=1
       local w h
-      now
+      now_set
       w=$(elapsed "$QUEUED_AT" "$START_SECONDS" "$ACQUIRED_AT" "$ACQUIRED_SECONDS")
       h=$(elapsed "$ACQUIRED_AT" "$ACQUIRED_SECONDS" "$NOW" "$SECONDS")
       log_history "$w" "$h" "${rc:-130}"
@@ -480,7 +485,7 @@ waiting_line() { # waited-seconds
 waited=0; next_note=0; unusable=0
 while :; do
   refresh_ticket
-  now
+  now_set
   waited=$(elapsed "$QUEUED_AT" "$START_SECONDS" "$NOW" "$SECONDS")
   if first_in_line; then
     try_slots; got=$?
@@ -518,7 +523,7 @@ done
 # winpid: this process's Windows pid, which Git Bash does not report as $$. srv needs it to find
 # the holder's process tree (empty on Linux and macOS, where pid is the real one).
 WINPID=$(cat "/proc/$$/winpid" 2>/dev/null | tr -dc '0-9')
-now
+now_set
 { echo "agent=$ME"; echo "pid=$$"; [ -n "$WINPID" ] && echo "winpid=$WINPID"; echo "token=$TOKEN"; echo "start=$NOW"; echo "cwd=$PWD"; echo "cmd=$CMDLINE";
   [ -n "$REASON" ] && echo "reason=$REASON"; } > "$SLOT/owner"
 touch "$SLOT/heartbeat"
@@ -536,7 +541,7 @@ BUILD_SLOT_HELD=1 "$@"
 rc=$?
 # Still holding the slot here, so a rotation cannot overlap another holder's.
 LOGGED=1
-now
+now_set
 WAITED_FOR=$(elapsed "$QUEUED_AT" "$START_SECONDS" "$ACQUIRED_AT" "$ACQUIRED_SECONDS")
 HELD_FOR=$(elapsed "$ACQUIRED_AT" "$ACQUIRED_SECONDS" "$NOW" "$SECONDS")
 log_history "$WAITED_FOR" "$HELD_FOR" "$rc"
