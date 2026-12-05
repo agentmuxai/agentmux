@@ -93,14 +93,18 @@ fn plan_lines(plan: &UpdatePlan) -> Vec<String> {
     for line in &plan.stopping {
         lines.push(format!("  The restart stops: {line}"));
     }
-    if let Some(first) = plan.behind.first() {
-        let channel = first.split(' ').next().unwrap_or_default();
-        lines.push(format!(
-            "  Other instances on this install stay on their old version until they restart: {}. `agentmux --channel {channel} restart` moves one.",
-            plan.behind.join(", ")
-        ));
-    }
+    lines.extend(behind_line(plan));
     lines
+}
+
+/// The other instances of this install still on an older version, and the command that moves one; nothing when there are none. Said
+/// for a plan that upgrades and for one that is up to date alike: after one channel upgrades, the others are what is left to do.
+pub(crate) fn behind_line(plan: &UpdatePlan) -> Option<String> {
+    let channel = plan.behind.first()?.split(' ').next().unwrap_or_default();
+    Some(format!(
+        "  Other instances on this install stay on their old version until they restart: {}. `agentmux --channel {channel} restart` moves one.",
+        plan.behind.join(", ")
+    ))
 }
 
 pub(crate) async fn run<S: UpdateServer, T: Terminal, P: Pace>(server: &S, terminal: &mut T, pace: &mut P, options: &Options) -> i32 {
@@ -116,6 +120,11 @@ pub(crate) async fn run<S: UpdateServer, T: Terminal, P: Pace>(server: &S, termi
     };
     if let Some((code, line)) = settled_by_plan(&plan) {
         terminal.say(&line);
+        if plan.state == "up-to-date" {
+            if let Some(behind) = behind_line(&plan) {
+                terminal.say(&behind);
+            }
+        }
         return code;
     }
     for line in plan_lines(&plan) {
