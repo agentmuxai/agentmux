@@ -415,3 +415,38 @@ async fn ctrl_c_while_a_rollback_waits_for_agents_cancels_it() {
     assert!(server.cancelled.get());
     assert!(screen.said_has("Cancelled. The server keeps running"));
 }
+
+// ---- Following the server's record after an upgrade ----
+
+fn record(dir: &std::path::Path, key_file: &str, port: u64) -> std::path::PathBuf {
+    let path = dir.join("server.json");
+    std::fs::write(&path, serde_json::json!({ "pid": 9, "version": "0.60.58", "key_file": key_file, "web_port": port }).to_string()).unwrap();
+    path
+}
+
+#[test]
+fn the_next_ask_uses_the_key_file_and_port_in_the_servers_record_not_the_ones_the_client_started_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = record(dir.path(), "/data/0.60.58/srv-auth-key", 7391);
+    let old = Some(std::path::PathBuf::from("/data/0.60.57/srv-auth-key"));
+    assert_eq!(follow_record(Some(&state), Some(7390), old), (Some(7391), Some(std::path::PathBuf::from("/data/0.60.58/srv-auth-key"))));
+}
+
+#[test]
+fn what_the_client_was_given_stands_without_a_usable_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let given = (Some(7390u16), Some(std::path::PathBuf::from("/data/0.60.57/srv-auth-key")));
+    assert_eq!(follow_record(None, given.0, given.1.clone()), given, "no variable");
+    assert_eq!(follow_record(Some(&dir.path().join("server.json")), given.0, given.1.clone()), given, "no file");
+    std::fs::write(dir.path().join("server.json"), "{ not json").unwrap();
+    assert_eq!(follow_record(Some(&dir.path().join("server.json")), given.0, given.1.clone()), given, "not json");
+    assert_eq!(follow_record(Some(&record(dir.path(), "", 7391)), given.0, given.1.clone()), given, "no key file");
+    assert_eq!(follow_record(Some(&record(dir.path(), "/k", 0)), given.0, given.1.clone()), given, "no port");
+    assert_eq!(follow_record(Some(&record(dir.path(), "/k", 70000)), given.0, given.1.clone()), given, "a port that is not one");
+}
+
+#[test]
+fn the_agentmux_command_sets_the_variable_the_client_reads() {
+    let main = include_str!("agentmux_cli/main.rs");
+    assert!(main.contains(&format!("\"{STATE_FILE_ENV}\"")), "run_client must set {STATE_FILE_ENV} for the client it runs");
+}
