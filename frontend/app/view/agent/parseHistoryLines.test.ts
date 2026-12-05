@@ -1198,3 +1198,20 @@ describe("a replayed message carries its own time", () => {
         expect(timeOf(nodes as never, "user_message")).toEqual([stamp(0), stamp(4)]);
     });
 });
+
+describe("parseHistoryLines — a reply the store kept only as complete lines", () => {
+    // The compact form drops a finished reply's fragments, so a replay (the lines after the pane's saved snapshot,
+    // such as the last reply before a quit) must draw it from its `assistant` lines.
+    it("draws the reply between a user message and the next turn", () => {
+        const lines = [
+            JSON.stringify({ type: "user", message: { role: "user", content: "ok i am upgrading now" } }),
+            JSON.stringify({ type: "assistant", message: { id: "msg_1", role: "assistant", content: [{ type: "thinking", thinking: "", signature: "x" }] } }),
+            JSON.stringify({ type: "assistant", message: { id: "msg_1", role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "Go ahead. A few things to watch." }] } }),
+            JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Go ahead. A few things to watch." }),
+            JSON.stringify({ type: "user", message: { role: "user", content: "[AgentMux] Your agent Tansy stopped with an error: Agent failed." } }),
+        ];
+        const { nodes } = parseHistoryLines(lines, "claude-stream-json");
+        const texts = nodes.filter((n) => n.type === "markdown").map((n) => (n as { content: string }).content);
+        expect(texts).toEqual(["Go ahead. A few things to watch."]);
+    });
+});
