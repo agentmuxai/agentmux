@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import clsx from "clsx";
-import { createContext, createSignal, createUniqueId, type JSX, onCleanup, Show, useContext } from "solid-js";
+import { createContext, createSignal, createUniqueId, type JSX, onCleanup, onMount, Show, useContext } from "solid-js";
 import { Tooltip } from "@/app/element/tooltip";
 
 import "./ui.scss";
@@ -141,6 +141,30 @@ function InfoMark(props: { onToggle: () => void }): JSX.Element {
 }
 
 /**
+ * The explanation for a screen reader (`aria-describedby`), hidden from the eye. A link in it (a place link in a Settings
+ * description) would still be a tab stop, with no visible focus; the visible copy in the hover has the working links.
+ */
+function HiddenDescription(props: { id: string; children: JSX.Element }): JSX.Element {
+    let el: HTMLDivElement | undefined;
+    const untab = () =>
+        el?.querySelectorAll("a, button, input, select, textarea, [tabindex]").forEach((n) =>
+            n.setAttribute("tabindex", "-1")
+        );
+    onMount(() => {
+        untab();
+        // A description that changes while the Field lives brings new links.
+        const watch = new MutationObserver(untab);
+        watch.observe(el!, { childList: true, subtree: true });
+        onCleanup(() => watch.disconnect());
+    });
+    return (
+        <div ref={el} class="ui-field-description ui-field-description--sr" id={props.id}>
+            {props.children}
+        </div>
+    );
+}
+
+/**
  * The `compact` layout. The explanation (and, once the ghost text is gone, the heading) shows in a hover with no delay,
  * on the row, on keyboard focus inside it, and while the info mark is pinned open by a tap.
  */
@@ -213,9 +237,7 @@ function CompactRow(props: { parts: FieldParts; ghosted: () => boolean }): JSX.E
                 </div>
             </Tooltip>
             <Show when={field().description != null}>
-                <div class="ui-field-description ui-field-description--sr" id={descriptionId}>
-                    {field().description}
-                </div>
+                <HiddenDescription id={descriptionId}>{field().description}</HiddenDescription>
             </Show>
             <FieldNotes parts={props.parts} />
         </div>

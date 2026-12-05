@@ -83,6 +83,17 @@ describe("a compact Field with a text control", () => {
         expect(screen.queryByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeNull();
     });
 
+    it("keeps a link in the screen-reader description out of the tab order", async () => {
+        render(() => (
+            <Field label="Scrollback" description={<a href="#place">Remotes</a>} layout="compact">
+                <TextInput value="" />
+            </Field>
+        ));
+        await Promise.resolve();
+        const link = document.querySelector<HTMLAnchorElement>(".ui-field-description--sr a")!;
+        expect(link.getAttribute("tabindex")).toBe("-1");
+    });
+
     it("names the field in the hover once it has a value and the ghost text is gone", async () => {
         render(() => (
             <Field label="Scrollback" description="Lines kept per terminal" layout="compact">
