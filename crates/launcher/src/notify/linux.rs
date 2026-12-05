@@ -102,15 +102,41 @@ fn file_uri(path: &Path) -> String {
 /// (Omarchy's) shows a letter tile for the name until the shell restarts, while the file is read as it is. A server that
 /// cannot take a path falls back to the desktop entry's own icon, as it did with an unknown name.
 pub fn app_icon(roots: &[PathBuf]) -> String {
+    installed_icon(roots).map_or_else(|| "agentmux".to_string(), |png| file_uri(&png))
+}
+
+/// The installed AgentMux PNG: the first size of `ICON_SIZES` found under the first root that has it.
+fn installed_icon(roots: &[PathBuf]) -> Option<PathBuf> {
     for size in ICON_SIZES {
         for root in roots {
             let png = root.join("icons/hicolor").join(size).join("apps/agentmux.png");
             if png.is_file() {
-                return file_uri(&png);
+                return Some(png);
             }
         }
     }
-    "agentmux".to_string()
+    None
+}
+
+/// The `image-path` hint: the installed PNG as a plain absolute path, when there is one. A shell whose toast takes its
+/// picture from the notification's image (Omarchy's Quickshell one reads the image, then a theme name, then the desktop
+/// entry's icon) shows the logo from this, where it shows a letter tile for a `file://` `app_icon` and for a themed name
+/// its icon cache predates.
+pub fn image_path(roots: &[PathBuf]) -> Option<String> {
+    installed_icon(roots).map(|png| png.to_string_lossy().into_owned())
+}
+
+/// The hints that name the app: its desktop entry, and the installed logo as the image when one is on disk.
+fn add_app_hints(hints: &mut HashMap<&str, Value<'_>>) {
+    hints.insert("desktop-entry", Value::from("agentmux"));
+    let roots = data_roots(
+        std::env::var("XDG_DATA_HOME").ok().as_deref(),
+        std::env::var("HOME").ok().as_deref(),
+        std::env::var("XDG_DATA_DIRS").ok().as_deref(),
+    );
+    if let Some(path) = image_path(&roots) {
+        hints.insert("image-path", Value::from(path));
+    }
 }
 
 /// `app_icon` for this process's environment.
@@ -239,7 +265,7 @@ async fn run(mut rx: mpsc::UnboundedReceiver<Cmd>, actions: mpsc::UnboundedSende
                         let replaces = by_tag.get(&n.tag).map(|(sid, _)| *sid).unwrap_or(0);
                         let (summary, body) = texts(&n, body_markup);
                         let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
-                        hints.insert("desktop-entry", Value::from("agentmux"));
+                        add_app_hints(&mut hints);
                         let (urgency, timeout, resident) = delivery(&n);
                         hints.insert("urgency", Value::from(urgency));
                         if resident {
@@ -391,6 +417,19 @@ mod tests {
 
     /// The first install on a desktop whose shell started earlier: the icon is on disk, so the toast carries its path
     /// and does not depend on the shell's icon cache; with none on disk the themed name is sent as before.
+    #[test]
+    fn the_image_hint_is_the_installed_pngs_plain_path() {
+        let user = tempfile::tempdir().unwrap();
+        let roots = vec![user.path().to_path_buf()];
+        assert_eq!(image_path(&roots), None, "no icon on disk: no hint, the themed name stands");
+        icon_at(user.path(), "64x64");
+        icon_at(user.path(), "256x256");
+        // The plain path, not a URI, and the same file `app_icon` names.
+        let want = format!("{}/icons/hicolor/256x256/apps/agentmux.png", user.path().display());
+        assert_eq!(image_path(&roots), Some(want.clone()));
+        assert_eq!(app_icon(&roots), format!("file://{want}"));
+    }
+
     #[test]
     fn the_icon_is_the_installed_png_when_there_is_one() {
         let user = tempfile::tempdir().unwrap();
