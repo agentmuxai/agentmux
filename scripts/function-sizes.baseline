@@ -248,8 +248,6 @@
 105 crates/srv/src/server/reactive.rs::try_cloud_relay
 110 crates/srv/src/server/remote_ops/receive.rs::receive
 115 crates/srv/src/server/service/session_other_builds.rs::restore
-118 crates/srv/src/server/service/tab_move.rs::handle_move_block_to_tab
-122 crates/srv/src/server/service/tab_move.rs::handle_promote_block_to_tab
 111 crates/srv/src/server/service/tear_off.rs::handle_tear_off_block
 107 crates/srv/src/server/ui_handlers.rs::handle_host_browser_popup
 120 crates/srv/src/server/vault_rotate.rs::handle_vault_rotate
