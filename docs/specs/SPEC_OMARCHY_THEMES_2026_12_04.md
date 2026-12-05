@@ -126,6 +126,6 @@ Palettes: **tokyo-night** (dark; the most widely used, and one AgentMux already 
 2. The shape layer and the 24 palettes, with the contrast moves, and the picker.
 3. The Settings row, and on Linux the follow switch with the srv watch.
 4. The weekly upstream check.
-5. Look checks on macOS (starpower) and Linux (charlie) per the rule for visual changes, and the follow switch tested on the omarchy VM on gamerlove.
+5. Look checks on macOS and Linux per the rule for visual changes, and the follow switch tested on a Linux machine running Omarchy.
 
 Open choices for the operator: all 24 palettes at once or the first ten (section 3); the chrome type at 13px or 12px (section 2); whether the Omarchy skin should apply to the Kanban and Swarm densities now or in a second step (it needs only tokens, so the recommendation is now).

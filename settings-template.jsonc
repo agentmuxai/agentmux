@@ -165,8 +165,10 @@
     // "window:dimensions": "",
     // "window:zoom": 1,
     // UI color theme: one of the 24 Omarchy palettes, shown in the order Omarchy lists them.
-    // The first, omarchy-anduril-bluechip, is the default; a name that is not in the list is
-    // the default too. The look (flat, monospace, sharp corners) is Omarchy's in every palette.
+    // The first, omarchy-anduril-bluechip, is the default; an earlier theme name (default,
+    // midnight, dracula and the rest, listed last) is still accepted when settings are read and
+    // shows as the default. The look (flat, monospace, sharp corners) is Omarchy's in every
+    // palette.
     // "window:theme": "omarchy-anduril-bluechip",
 
     // The agent's name, large and faint in the agent's own colour, repeated behind each agent

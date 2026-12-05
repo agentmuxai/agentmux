@@ -118,12 +118,18 @@ describe("the palette layer", () => {
     });
 });
 
-describe("where the skin is wired in", () => {
+describe("where the Omarchy theme layer is wired in", () => {
     it("every palette id is a value of the window:theme setting (the schema is enforced when settings are read)", () => {
         const enumIds = findThemeEnum(JSON.parse(read("schema/settings.json")));
         for (const n of names) expect(enumIds).toContain(themeId(n));
-        // Nothing else: the palettes are the only themes.
-        expect([...enumIds].sort()).toEqual(names.map(themeId).sort());
+        // The palettes come first, in Omarchy's order. After them only the earlier theme names, kept so that a settings.json
+        // written before the Omarchy themes is still read (the reader drops a value outside the enum and reports an error)
+        // and opens as the default.
+        expect(enumIds.slice(0, names.length)).toEqual(names.map(themeId));
+        expect(enumIds.slice(names.length)).toEqual([
+            "default", "midnight", "high-contrast", "monokai", "nord", "dracula", "catppuccin", "tokyo-night",
+            "gruvbox", "light", "catppuccin-latte", "solarized-light", "gruvbox-light",
+        ]);
     });
 
     it("the shape layer is one block under data-skin=omarchy, and the barrel imports it with the palettes", () => {
