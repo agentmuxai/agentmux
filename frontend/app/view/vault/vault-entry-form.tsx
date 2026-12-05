@@ -296,6 +296,9 @@ function FormFields({ s }: { s: FormState }) {
             <For each={(s.kind()?.fields ?? []).filter((f) => !f.kept && (!f.profile || !!s.fields.site?.trim()))}>
                 {(f) => <FieldRow s={s} f={f} />}
             </For>
+            <Show when={s.kind()?.name === "login"}>
+                <AdvancedLoginFields s={s} />
+            </Show>
             <Show when={offersSource(s.kind()?.section, s.fields)}>
                 <MachineCopyFields fields={s.fields} setFields={s.setFields} />
                 <LinkedFields fields={s.fields} setFields={s.setFields} isNew={!s.editing && !s.request} />
@@ -303,6 +306,44 @@ function FormFields({ s }: { s: FormState }) {
             {/* Enter in a field saves. */}
             <input type="submit" hidden />
         </form>
+    );
+}
+
+/**
+ * A login's realm, kept out of the form's main rows: AgentMux records it itself the first time a site's sign-in box
+ * accepts the login, so a person has no reason to type one. It is here for the two cases that can't be decided for
+ * them: several logins for one site that name no realm, and a login that is also used on the site's forms.
+ * A realm that is already set starts open, so it is not hidden from the person who has to change it.
+ */
+function AdvancedLoginFields({ s }: { s: FormState }) {
+    const [open, setOpen] = createSignal(!!s.fields.realm?.trim());
+    return (
+        <>
+            <div class="vault-advanced-toggle">
+                <Button
+                    density="compact"
+                    tone="quiet"
+                    aria-expanded={open()}
+                    aria-controls="vault-advanced-login"
+                    onClick={() => setOpen(!open())}
+                >
+                    {t("vault.form.advanced")}
+                </Button>
+            </div>
+            <Show when={open()}>
+                <div id="vault-advanced-login" class="vault-advanced">
+                    <Field label={t("vault.form.realm")} layout="compact" description={t("vault.form.realmHelp")}>
+                        <TextInput
+                            value={s.fields.realm ?? ""}
+                            spellcheck={false}
+                            autocomplete="off"
+                            maxLength={200}
+                            onInput={(e) => s.setFields("realm", e.currentTarget.value)}
+                        />
+                    </Field>
+                </div>
+            </Show>
+        </>
     );
 }
 

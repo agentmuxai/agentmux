@@ -19,7 +19,8 @@ export interface VaultInput {
     placeholder?: string;
     /** A longer text: a textarea. */
     multiline?: boolean;
-    /** Set by srv (an HTTP sign-in's realm): shown with the entry, kept on save, not typed. */
+    /** Set by srv (an HTTP sign-in's proxy; a login's realm is filled in at first use): shown with the entry, kept on
+     *  save, and not among the form's main rows (the realm has its own, under Advanced). */
     kept?: boolean;
     /** A browser profile, chosen from a list: whose tabs may use a login. */
     profile?: boolean;
