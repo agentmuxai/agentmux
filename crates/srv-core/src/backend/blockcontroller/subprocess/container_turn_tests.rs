@@ -567,6 +567,114 @@ async fn an_exec_that_outlives_its_result_hands_the_container_to_each_waiting_me
     assert!(inner.pending_messages.is_empty() && inner.held_after_stop.is_empty(), "nothing is left to run twice");
 }
 
+/// What a leader's answer to a container agent runs into: the CLI answered, a command the model sent to the background
+/// keeps the exec alive, and the message waits for as long as that command runs. After a short wait behind a pass that
+/// is over, the exec is ended the way a stop ends it and the message runs, with a note that the command was ended.
+#[tokio::test]
+async fn a_message_waiting_behind_a_command_in_the_background_is_delivered_after_a_short_wait() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT, RESULT_OK], 0) }, Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    ctrl.inner.lock().unwrap().pass.grace = Duration::from_millis(100);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("start the build")).unwrap();
+    wait_for("the CLI to answer", || ctrl.session_id().as_deref() == Some("sid-one") && ctrl.inner.lock().unwrap().pass.over).await;
+    ctrl.spawn_container_turn(cm, name, cli(), config("the answer you waited for")).unwrap();
+
+    wait_for("the waiting message to run", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    assert_eq!(fake.execs(Kind::Interrupt)[0].0, ["pkill", "-TERM", "-f", "claude"], "ended like a stop, not killed");
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts[0], "start the build");
+    assert!(texts[1].starts_with("the answer you waited for"), "{texts:?}");
+    assert!(texts[1].contains("AgentMux ended it so that this message could reach you"), "the agent is told its command was ended: {texts:?}");
+    assert_eq!(wait_done(&ctrl).await, (STATUS_DONE.to_string(), 0));
+    let inner = ctrl.inner.lock().unwrap();
+    assert!(inner.pending_messages.is_empty() && inner.held_after_stop.is_empty());
+}
+
+/// The first turn's answer was complete when its exec was ended for the waiting message: it is not reported as an
+/// interrupted turn.
+#[tokio::test]
+async fn the_turn_ended_for_a_waiting_message_counts_as_completed_not_interrupted() {
+    let fake = FakeDocker::start().await;
+    let broker = Arc::new(Broker::new());
+    let seen = watch(&broker);
+    fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT, RESULT_OK], 0) }, Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), Some(broker));
+    ctrl.inner.lock().unwrap().pass.grace = Duration::from_millis(100);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("start the build")).unwrap();
+    wait_for("the CLI to answer", || ctrl.inner.lock().unwrap().pass.over).await;
+    ctrl.spawn_container_turn(cm, name, cli(), config("second")).unwrap();
+    wait_for("both turns to run", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    wait_done(&ctrl).await;
+    assert!(failures(&seen).is_empty(), "no failure is published for the ended exec: {:?}", failures(&seen));
+}
+
+/// A turn that is still working has not answered yet: a message waiting behind it is not a reason to end it.
+#[tokio::test]
+async fn a_turn_that_has_not_answered_yet_is_never_ended_for_a_waiting_message() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT], 0) }]);
+    let ctrl = controller(&unique("blk"), None);
+    ctrl.inner.lock().unwrap().pass.grace = Duration::from_millis(50);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("a long job")).unwrap();
+    wait_for("the CLI to be started", || ctrl.session_id().as_deref() == Some("sid-one")).await;
+    ctrl.spawn_container_turn(cm, name, cli(), config("waits for the job")).unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(fake.execs(Kind::Interrupt).is_empty(), "the job is working, not waiting on the background");
+    assert_eq!(ctrl.inner.lock().unwrap().pending_messages.len(), 1);
+    Controller::stop(ctrl.as_ref(), true, STATUS_DONE).expect("the stop is accepted");
+    wait_done(&ctrl).await;
+}
+
+/// The next turn resumes the same session, so it starts only once the ended exec is gone. When it does not exit (not even on
+/// a KILL, after the bounded wait), the session stays held: a message sent now queues behind it, and nothing runs on it.
+#[tokio::test]
+async fn nothing_runs_on_the_session_while_the_ended_exec_is_still_alive() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn { hold_open: true, still_running: true, ..Turn::says(&[INIT, RESULT_OK], 0) }, Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    {
+        let mut inner = ctrl.inner.lock().unwrap();
+        inner.pass.grace = Duration::from_millis(50);
+        inner.pass.exit_waits = [Duration::from_millis(300), Duration::from_millis(300)];
+    }
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("start the build")).unwrap();
+    wait_for("the CLI to answer", || ctrl.inner.lock().unwrap().pass.over).await;
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("waits")).unwrap();
+
+    wait_for("the KILL", || fake.execs(Kind::Interrupt).len() == 2).await;
+    let kinds: Vec<Vec<String>> = fake.execs(Kind::Interrupt).into_iter().map(|e| e.0).collect();
+    assert_eq!(kinds, [["pkill", "-TERM", "-f", "claude"], ["pkill", "-KILL", "-f", "claude"]], "TERM first, then KILL");
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert!(ctrl.turn_in_flight(), "the session is still held");
+    ctrl.spawn_container_turn(cm, name, cli(), config("sent meanwhile")).unwrap();
+    assert_eq!(fake.execs(Kind::Turn).len(), 1, "no second process on the session");
+    assert_eq!(queued_messages(&ctrl).len(), 2, "both messages wait");
+}
+
+/// An AgentMux compaction at the front of the queue takes no note: the note stays for the first message that can carry it.
+#[tokio::test]
+async fn the_note_goes_with_the_first_message_that_is_not_a_compaction() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT, RESULT_OK], 0) }, Turn::says(&[RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    ctrl.inner.lock().unwrap().pass.grace = Duration::from_millis(100);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("start the build")).unwrap();
+    wait_for("the CLI to answer", || ctrl.inner.lock().unwrap().pass.over).await;
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("a person's message")).unwrap();
+    ctrl.spawn_container_turn(cm, name, cli(), compaction("/compact")).unwrap();
+
+    wait_for("both to run", || fake.execs(Kind::Turn).len() == 3 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts[1], "/compact", "the compaction runs first and carries no note");
+    assert!(texts[2].contains("AgentMux ended it so that this message could reach you"), "{texts:?}");
+}
+
 #[tokio::test]
 async fn a_turn_in_flight_is_reported_while_it_runs_and_not_after_it_ends() {
     let fake = FakeDocker::start().await;

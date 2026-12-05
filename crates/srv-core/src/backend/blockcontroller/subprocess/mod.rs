@@ -63,6 +63,7 @@ pub mod codex_fresh;
 pub mod gemini_mcp;
 pub mod container_spawn;
 mod first_turn_hold;
+mod yield_to_queue;
 pub mod host_spawn;
 pub(crate) mod replace;
 pub use replace::forget_left_for_replacement;
@@ -194,6 +195,8 @@ struct SubprocessControllerInner {
     retired_sessions: Vec<String>,
     /// A fresh container agent waiting for its Session Context block before its first turn (first_turn_hold.rs).
     session_context_gate: first_turn_hold::SessionContextGate,
+    /// Whether the container turn's pass is over while its exec lives on (yield_to_queue.rs).
+    pass: yield_to_queue::Pass,
 }
 
 /// SubprocessController manages per-turn subprocess lifecycle for agent blocks.
@@ -306,6 +309,7 @@ impl SubprocessController {
                 queued_for_replacement: VecDeque::new(),
                 retired_sessions: Vec::new(),
                 session_context_gate: Default::default(),
+                pass: Default::default(),
             })),
             broker,
             event_bus,
@@ -411,6 +415,7 @@ impl SubprocessController {
             self.insert_queued(&mut inner, config, what)
         };
         self.emit_message_queued(message_id.as_deref(), ahead);
+        yield_to_queue::watch(&self.inner, &self.block_id);
     }
 
     /// Put `config` in the queue, under the lock the caller already holds: where it went (`ahead` messages in front of
@@ -504,6 +509,8 @@ impl SubprocessController {
         let kill_tx = {
             let mut inner = self.inner.lock().unwrap();
             let kill_tx = inner.kill_tx.take();
+            // A stop that lands first keeps the turn a stopped one.
+            inner.pass.yield_requested = false;
             // No process to kill yet: a message that waits for the Session Context block is what the interrupt is for.
             if kill_tx.is_none() {
                 first_turn_hold::cancel_wait(&mut inner, &self.block_id);
