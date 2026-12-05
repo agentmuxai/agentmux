@@ -276,24 +276,7 @@ async fn set_image(
         .agent_def_update(&mut changed)
         .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, format!("container image: {e}")))?;
 
-    // The agent's pane keeps its own record of the image, which each turn reads. Every pane of the agent gets
-    // it, found by the agent and not by its live registration: a pane with no registration (stopped, or
-    // registered under another name) kept the old image, and its next start made the container from that (#47725).
-    let registration = crate::backend::reactive::handler::get_global_handler().get_agent(&def.slug);
-    let mut panes: Vec<String> = crate::server::app_api::agent_block::agent_blocks_by_uid(&state.mstore, uid)
-        .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, format!("container image: {e}")))?
-        .into_iter()
-        .map(|b| b.block.oid)
-        .collect();
-    if let Some(r) = registration.as_ref().filter(|r| !panes.contains(&r.block_id)) {
-        panes.push(r.block_id.clone());
-    }
-    let mut meta = crate::backend::obj::MetaMapType::new();
-    meta.insert("agent:container_image".to_string(), serde_json::json!(&image));
-    for block_id in &panes {
-        crate::server::service::object_helpers::update_object_meta(&state.mstore, &format!("block:{block_id}"), &meta)
-            .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, format!("container image: the pane could not be updated: {e}")))?;
-    }
+    let registered_pane = set_panes_image(state, uid, &def.slug, &image)?;
 
     // The definition has changed, whatever happens to the container: say so now.
     told().retain(|k| !k.starts_with(&format!("{container_name}@")));
@@ -305,17 +288,12 @@ async fn set_image(
         // queued behind the turn starts (waiting for the gate would never find it free: that message takes it the moment the turn ends).
         if let Some(cm) = state.container_manager.get().await {
             queued = true;
-            let (name, state2, block_id) = (container_name.clone(), state.clone(), registration.as_ref().map(|r| r.block_id.clone()));
+            let (name, state2, block_id) = (container_name.clone(), state.clone(), registered_pane.clone());
             defer_removal(&container_name, move || async move {
                 match cm.update_container(&name).await {
                     Ok(()) => {
                         if let Some(block_id) = block_id {
-                            let provider = match state2.mstore.get::<crate::backend::obj::Block>(&block_id) {
-                                Ok(Some(block)) => crate::backend::obj::meta_get_string(&block.meta, "agentProvider", "claude"),
-                                _ => "claude".to_string(),
-                            };
-                            let frame = cli_notice::container_image_frame(&provider, &block_id, "updated", "", CURRENT);
-                            cli_notice::append_to_pane(&state2.broker, &state2.filestore, &state2.mstore, &block_id, &frame);
+                            say_container_updated(&state2, &block_id);
                         }
                         tracing::info!(container = %name, "container removed at the end of the turn; the next message starts it from the new image");
                     }
@@ -339,13 +317,8 @@ async fn set_image(
         }
     }
     // The pane's notice says the container was updated, so it is added only when one was removed.
-    if let Some(registration) = registration.filter(|_| removed) {
-        let provider = match state.mstore.get::<crate::backend::obj::Block>(&registration.block_id) {
-            Ok(Some(block)) => crate::backend::obj::meta_get_string(&block.meta, "agentProvider", "claude"),
-            _ => "claude".to_string(),
-        };
-        let frame = cli_notice::container_image_frame(&provider, &registration.block_id, "updated", "", CURRENT);
-        cli_notice::append_to_pane(&state.broker, &state.filestore, &state.mstore, &registration.block_id, &frame);
+    if let Some(block_id) = registered_pane.filter(|_| removed) {
+        say_container_updated(state, &block_id);
     }
     tracing::info!(agent = %def.slug, %by, from = %was, to = %image, container_removed = removed, queued, "container image changed");
     Ok(serde_json::json!({
@@ -362,6 +335,39 @@ async fn set_image(
             "no container was removed (Docker is not available here, or there was none); the agent's next start uses this image"
         },
     }))
+}
+
+/// The agent's pane keeps its own record of the image, which each turn reads. Every pane of the agent gets it, found by the
+/// agent and not by its live registration: a pane with no registration (stopped, or registered under another name) kept the old
+/// image, and its next start made the container from that (#47725). Returns the live registration's pane, if there is one.
+fn set_panes_image(state: &AppState, uid: &str, slug: &str, image: &str) -> Result<Option<String>, crate::server::app_api::container_limits::Refusal> {
+    let fail = |message: String| (StatusCode::INTERNAL_SERVER_ERROR, message);
+    let registered = crate::backend::reactive::handler::get_global_handler().get_agent(slug).map(|r| r.block_id);
+    let mut panes: Vec<String> = crate::server::app_api::agent_block::agent_blocks_by_uid(&state.mstore, uid)
+        .map_err(|e| fail(format!("container image: {e}")))?
+        .into_iter()
+        .map(|b| b.block.oid)
+        .collect();
+    if let Some(r) = registered.as_ref().filter(|r| !panes.contains(r)) {
+        panes.push(r.clone());
+    }
+    let mut meta = crate::backend::obj::MetaMapType::new();
+    meta.insert("agent:container_image".to_string(), serde_json::json!(image));
+    for block_id in &panes {
+        crate::server::service::object_helpers::update_object_meta(&state.mstore, &format!("block:{block_id}"), &meta)
+            .map_err(|e| fail(format!("container image: the pane could not be updated: {e}")))?;
+    }
+    Ok(registered)
+}
+
+/// The pane's notice that its container was updated: the next message starts it from the current image.
+fn say_container_updated(state: &AppState, block_id: &str) {
+    let provider = match state.mstore.get::<crate::backend::obj::Block>(block_id) {
+        Ok(Some(block)) => crate::backend::obj::meta_get_string(&block.meta, "agentProvider", "claude"),
+        _ => "claude".to_string(),
+    };
+    let frame = cli_notice::container_image_frame(&provider, block_id, "updated", "", CURRENT);
+    cli_notice::append_to_pane(&state.broker, &state.filestore, &state.mstore, block_id, &frame);
 }
 
 /// Docker answers 404 when the container to remove does not exist.
