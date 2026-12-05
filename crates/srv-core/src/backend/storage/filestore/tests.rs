@@ -885,23 +885,27 @@ fn a_slow_write_names_the_phase_that_took_longest() {
 /// later site as untagged: in a whole-workspace test run that made
 /// `mem_census::sites::tests::a_scope_names_its_own_line_and_nests` fail. `enter_write_site` stops
 /// the propagation at its own line.
+///
+/// The registered table is the process's, and a shared process (a whole-workspace `cargo test`, not
+/// one process per test) has already used the store, so this asserts on the NAMES registered, not on
+/// what this call added: no site may be named for a caller line, and the store may not have more
+/// than its one write and one read site however many distinct call sites drive it.
 #[test]
 fn a_store_write_and_read_name_core_rs_not_their_caller() {
     use crate::backend::mem_census::sites::registered;
     let store = make_store();
     store.make_file("zone-site", "f", FileMeta::new(), FileOpts::default()).unwrap();
-    let before = registered();
+    // Two writes and a read, each from its own line: before the fix each line was a new site.
     store.write_file("zone-site", "f", b"hello").unwrap();
+    store.write_file("zone-site", "f", b"hello again").unwrap();
     let _ = store.read_file("zone-site", "f").unwrap();
-    let after = registered();
-    let added: Vec<&str> = after.iter().filter(|s| !before.contains(s)).map(String::as_str).collect();
-    assert!(!added.is_empty(), "no site was registered for a write and a read: {after:?}");
+    let sites = registered();
+    let callers: Vec<&str> = sites.iter().filter(|s| s.starts_with("tests")).map(String::as_str).collect();
+    assert!(callers.is_empty(), "a store call is named for its caller's line, not core.rs: {callers:?}");
+    let store_sites: Vec<&str> = sites.iter().filter(|s| s.starts_with("core.rs:")).map(String::as_str).collect();
+    assert!(!store_sites.is_empty(), "the store's write and read registered no core.rs site: {sites:?}");
     assert!(
-        added.iter().any(|s| s.starts_with("core.rs:")),
-        "the write and read named no core.rs site: {added:?}"
-    );
-    assert!(
-        !added.iter().any(|s| s.starts_with("tests")),
-        "the write or read is named for its caller's line, not core.rs: {added:?}"
+        store_sites.len() <= 2,
+        "the store has one site per caller, not one for its write and one for its read: {store_sites:?}"
     );
 }
