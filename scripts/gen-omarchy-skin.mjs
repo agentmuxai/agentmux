@@ -406,7 +406,7 @@ export function render(snapshot) {
         "",
     ].join("\n");
     const licence = [
-        `Omarchy theme palettes (the Omarchy skin; ${snapshot.source} at commit ${snapshot.commit})`,
+        `Omarchy theme palettes (the Omarchy theme; ${snapshot.source} at commit ${snapshot.commit})`,
         `https://github.com/${snapshot.source}`,
         "",
         snapshot.license,

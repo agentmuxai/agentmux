@@ -1,4 +1,4 @@
-Omarchy theme palettes (the Omarchy skin; omacom/omarchy at commit 2898423976d596c49128a8038b9e8131fa60964e)
+Omarchy theme palettes (the Omarchy theme; omacom/omarchy at commit 2898423976d596c49128a8038b9e8131fa60964e)
 https://github.com/omacom/omarchy
 
 Copyright (c) David Heinemeier Hansson
