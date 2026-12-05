@@ -123,4 +123,7 @@ export const RUST_PACKAGES = [
     "agentmux-mcp",
     "agentmux-remote",
     "agentmux-procstats",
+    // Test-only (the tmux harness); cargo checks it with the rest so a break in its Unix code shows
+    // on a PR, not in the nightly. SPEC_TMUX_SUPPORT_2026_12_05.md §12.1.
+    "agentmux-tmux-testkit",
 ];
