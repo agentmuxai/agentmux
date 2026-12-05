@@ -293,8 +293,8 @@ jobs:
       # 25 leave 45 minutes of the 240 for the upload (about 10) and the rest of the job. A cold leg gets further each night.
       # scripts/workflow-nightly-cache-save.test.mjs keeps the sum under the job's limit.
       - name: cargo test --workspace
-        if: matrix.mode == 'test'
-        timeout-minutes: ${{ matrix.os == 'macos-latest' && 170 || 100 }}
+        if: matrix.mode == 'test' && matrix.os != 'macos-latest'
+        timeout-minutes: 100
         shell: bash
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
@@ -310,6 +310,42 @@ jobs:
           cargo test --no-run -p agentmux-srv-core --lib
           cargo test --no-run -p agentmux-srv --bin agentmux-srv
           cargo test --workspace --no-fail-fast -- --test-threads=1
+
+      # macOS: the compile and the run are two steps, and the run is nextest (as the PR lane's is), not `cargo test`.
+      # 12-04's leg was cut at 170 minutes inside the one `cargo test --workspace` step: the log shows it still compiling (the
+      # server core's test binary 36 minutes, the server binary's 17, then the workspace's 90 and more, on the 3-core,
+      # 7 GB hosted runner with no cache restored), and no test had started: cargo builds every test binary before it runs
+      # one. A leg that is cut there says so by name: "the compile timed out" is a cold cache (the next night starts from
+      # the cache this one saves, even cut), a failure of the run step is a test. The run is parallel, one process per test,
+      # with .config/nextest.toml's per-test limits (slow after 60 s, killed after 5 minutes) and the `ci` profile's one
+      # retry, so one hung test ends alone and is named; it replaced `--test-threads=1`, which nextest's process
+      # isolation makes unnecessary. nextest does not run doctests: the three crates that have them run here too.
+      # The compile steps' limits and the agentmux-cef step's sum to 30 minutes under the job's
+      # (scripts/workflow-nightly-cache-save.test.mjs).
+      - name: Install cargo-nextest (macOS)
+        if: matrix.mode == 'test' && matrix.os == 'macos-latest'
+        uses: taiki-e/install-action@nextest
+
+      # The server core's tests are built one binary after the other, as on the other legs (two rustc of it at once is what
+      # runs a runner out of memory), then the rest of the workspace. Nothing runs here.
+      - name: cargo nextest compile (macOS; a timeout here is a cold cache)
+        if: matrix.mode == 'test' && matrix.os == 'macos-latest'
+        timeout-minutes: 150
+        shell: bash
+        run: |
+          cargo nextest run --no-run -p agentmux-srv-core --lib
+          cargo nextest run --no-run -p agentmux-srv --bin agentmux-srv
+          cargo nextest run --no-run --workspace
+
+      - name: cargo nextest run (macOS)
+        if: matrix.mode == 'test' && matrix.os == 'macos-latest'
+        timeout-minutes: 35
+        shell: bash
+        run: |
+          status=0
+          cargo nextest run --workspace --no-fail-fast --profile ci || status=$?
+          cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats || status=$?
+          exit $status
 
       # agentmux-cef's `test-authfile` feature gates the authfile tests that
       # touch the real OS data dir. Nothing built them: PR CI deliberately
