@@ -20,6 +20,15 @@ const DCS_START: &[u8] = b"\x1bP1000p";
 const DCS_END: &[u8] = b"\x1b\\";
 /// How much of a line that was too long is kept to show.
 const START_KEPT: usize = 64;
+/// How much of the end of every line is kept: room for `%error`, a 20 digit time, a 20 digit
+/// command number and the flags.
+const TAIL_KEPT: usize = 64;
+
+/// What is known of a line that went over the limit: its full length and its last bytes.
+struct Cut {
+    len: usize,
+    tail: Vec<u8>,
+}
 
 /// Default most bytes of one line. A pane's output is split by tmux into lines far below this.
 pub const DEFAULT_MAX_LINE: usize = 4 << 20;
@@ -33,6 +42,8 @@ pub struct Parser {
     line: Vec<u8>,
     /// Bytes of the current line seen in all, counting those dropped over the limit.
     line_len: usize,
+    /// The last [`TAIL_KEPT`] bytes of the current line, kept when the middle is dropped.
+    tail: Vec<u8>,
     block: Option<Block>,
     max_line: usize,
     max_body: usize,
@@ -68,6 +79,7 @@ impl Parser {
         Self {
             line: Vec::new(),
             line_len: 0,
+            tail: Vec::new(),
             block: None,
             max_line,
             max_body,
@@ -104,30 +116,48 @@ impl Parser {
         self.line_len += part.len();
         let room = self.max_line.saturating_sub(self.line.len());
         self.line.extend_from_slice(&part[..part.len().min(room)]);
+        // The end of the line is kept too, whatever the limit: a closing guard that follows
+        // the last body line directly sits there.
+        self.tail
+            .extend_from_slice(&part[part.len().saturating_sub(TAIL_KEPT)..]);
+        if self.tail.len() > TAIL_KEPT {
+            self.tail.drain(..self.tail.len() - TAIL_KEPT);
+        }
     }
 
     fn end_line(&mut self, out: &mut Vec<Event>) {
         let mut line = std::mem::take(&mut self.line);
+        let mut tail = std::mem::take(&mut self.tail);
         let full_len = std::mem::take(&mut self.line_len);
         let too_long = full_len > line.len();
         if line.last() == Some(&b'\r') && !too_long {
             line.pop();
         }
-        self.handle(line, too_long.then_some(full_len), out);
+        if tail.last() == Some(&b'\r') {
+            tail.pop();
+        }
+        let cut = too_long.then_some(Cut {
+            len: full_len,
+            tail,
+        });
+        self.handle(line, cut, out);
     }
 
-    fn handle(&mut self, mut line: Vec<u8>, cut_from: Option<usize>, out: &mut Vec<Event>) {
+    fn handle(&mut self, mut line: Vec<u8>, cut: Option<Cut>, out: &mut Vec<Event>) {
         if let Some(mut block) = self.block.take() {
-            if cut_from.is_none() {
-                if let Some((status, before)) = closes(&line, &block) {
-                    if before > 0 {
-                        block.add_line(&line[..before], false, self.max_body);
-                    }
-                    out.push(Event::Reply(block.into_reply(status)));
-                    return;
+            // A line over the limit is closed by the guard at the end of its tail: the text
+            // before it is gone (the reply says it was cut).
+            let seen = cut.as_ref().map_or(&line, |c| &c.tail);
+            if let Some((status, before)) = closes(seen, &block) {
+                if cut.is_some() {
+                    block.add_line(&line, true, self.max_body);
+                } else if before > 0 {
+                    block.add_line(&line[..before], false, self.max_body);
                 }
+                out.push(Event::Reply(block.into_reply(status)));
+                return;
             }
-            block.add_line(&line, cut_from.is_some(), self.max_body);
+            block.add_line(&line, cut.is_some(), self.max_body);
             self.block = Some(block);
             return;
         }
@@ -138,10 +168,10 @@ impl Parser {
         if line == DCS_END {
             return;
         }
-        if let Some(len) = cut_from {
+        if let Some(cut) = cut {
             let start = line[..line.len().min(START_KEPT)].to_vec();
             out.push(Event::Notification(Notification::LineTooLong {
-                len,
+                len: cut.len,
                 start,
             }));
             return;
