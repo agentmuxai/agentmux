@@ -61,14 +61,25 @@ describe("the palette layer", () => {
         expect(themeLabel("tokyo-night")).toBe("Tokyo Night");
     });
 
+    it("dims a search miss to the lowest 0.05 step that keeps 4.5:1, and gives a green accent its own Mem colour", () => {
+        const dark = Object.fromEntries(tokensFor("tokyo-night", snapshot.themes["tokyo-night"]).tokens);
+        expect(Number(dark["--search-dim-opacity"])).toBeGreaterThanOrEqual(0.5);
+        expect(Number(dark["--search-dim-opacity"])).toBeLessThanOrEqual(1);
+        expect(dark["--sysinfo-mem-color"]).toBeUndefined();
+        const green = Object.fromEntries(tokensFor("hackerman", snapshot.themes.hackerman).tokens);
+        expect(green["--sysinfo-mem-color"]).toBe(snapshot.themes.hackerman.cyan);
+    });
+
     it("maps Omarchy's keys onto AgentMux's tokens as the spec says", () => {
         const p = snapshot.themes["tokyo-night"];
         const t = Object.fromEntries(tokensFor("tokyo-night", p).tokens);
         expect(t["--main-bg-color"]).toBe("rgba(26, 27, 38, var(--window-opacity))");
         expect(t["--block-bg-solid-color"]).toBe(p.darker_background);
         expect(t["--modal-bg-color"]).toBe(p.lighter_background);
-        expect(t["--main-text-color"]).toBe(p.bright_foreground);
-        expect(t["--secondary-text-color"]).toBe(p.foreground);
+        // The bright foreground, brightened a little where it has to read on the selected row and on a search match.
+        expect(contrast(hexToRgb(t["--main-text-color"]), hexToRgb(p.bright_foreground))).toBeLessThan(1.25);
+        // The foreground, nudged at most a little so it also reads on the selected row.
+        expect(contrast(hexToRgb(t["--secondary-text-color"]), hexToRgb(p.foreground))).toBeLessThan(1.1);
         expect(t["--accent-color"]).toBe(p.accent);
         expect(t["--accent-color-rgb"]).toBe("122, 162, 247");
         expect(t["--term-black"]).toBe(p.background);

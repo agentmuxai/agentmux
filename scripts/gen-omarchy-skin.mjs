@@ -195,27 +195,44 @@ export function tokensFor(name, p) {
     };
     const menu = rgbToHex(over(hexToRgb(p.bright_foreground), hexToRgb(p.lighter_background), 0.07));
     // The text colours read on the menu's lifted surface too, not only on the three surfaces of the palette.
-    const textOnAll = (token, hex) => {
-        const r = readable(hex, [...surfaces, hexToRgb(menu)], light);
+    // The main and secondary text also read on the selected row (the selection colour at its 90% over the background).
+    const selectedRow = over(hexToRgb(p.selection), hexToRgb(p.background), 0.9);
+    const textOnAll = (token, hex, extra = []) => {
+        const r = readable(hex, [...surfaces, hexToRgb(menu), ...extra], light);
         if (r.moved) moves.push(`${token} ${hex} -> ${r.hex}`);
         return r.hex;
     };
-    const mainText = textOnAll("--main-text-color", p.bright_foreground);
+    // It also reads on a search match's wash over the current row (the accent at 12%, then at 28%, over the background).
+    const accentRgb = hexToRgb(p.accent);
+    const currentMatch = over(accentRgb, over(accentRgb, hexToRgb(p.background), 0.12), 0.28);
+    const mainText = textOnAll("--main-text-color", p.bright_foreground, [selectedRow, currentMatch]);
     // The secondary text is a step quieter than the main text: a palette whose two foregrounds are the same colour gets its
     // secondary from the main text laid 70% over the background, as far as it still reads.
     const secondaryBase = contrast(hexToRgb(p.bright_foreground), hexToRgb(p.foreground)) < 1.6
         ? rgbToHex(over(hexToRgb(p.bright_foreground), hexToRgb(p.background), 0.7))
         : p.foreground;
-    const secondaryText = textOnAll("--secondary-text-color", secondaryBase);
+    const secondaryText = textOnAll("--secondary-text-color", secondaryBase, [selectedRow]);
     const greyText = textOnAll("--grey-text-color", p.dark_foreground);
     const errorText = text("--error-text-color", p.red);
     const link = text("--link-color", p.cyan);
     const accentFg = text("--accent-fg-color", p.accent);
     const onAccent = bestOn(hexToRgb(p.accent), [p.background, "#ffffff", "#000000"]);
     const onError = bestOn(hexToRgb(p.red), [p.background, "#ffffff", "#000000"]);
+    // A row the search does not match is drawn at this opacity: the lowest 0.05 step, not below 0.5, at which the main text
+    // keeps 4.5:1 on the window (SPEC_AGENT_PANE_SEARCH_AND_DIM_MODE_2026_11_06 section 4.4).
+    let searchDim = 1;
+    for (let o = 50; o <= 100; o += 5) {
+        if (contrast(over(hexToRgb(mainText), hexToRgb(p.background), o / 100), hexToRgb(p.background)) >= 4.5) {
+            searchDim = o / 100;
+            break;
+        }
+    }
+    // CPU is the theme's accent; a green accent would put Mem's green beside it, so Mem takes the palette's cyan instead.
+    const [ar, ag, ab] = hexToRgb(p.accent);
+    const greenAccent = ag > ar + 20 && ag > ab + 40;
     const fg = p.foreground;
     const t = [
-        ["--search-dim-opacity", light ? "0.75" : "0.6"],
+        ["--search-dim-opacity", searchDim],
         ["--main-bg-color", `rgba(${hexToRgb(p.background).join(", ")}, var(--window-opacity))`],
         ["--panel-bg-color", rgba(p.dark_background, 0.6)],
         ["--block-bg-color", rgba(p.darker_background, 0.7)],
@@ -227,6 +244,7 @@ export function tokensFor(name, p) {
         ["--secondary-text-color", secondaryText],
         ["--grey-text-color", greyText],
         ["--accent-color", p.accent],
+        ...(greenAccent ? [["--sysinfo-mem-color", p.cyan]] : []),
         ["--accent-fg-color", accentFg],
         ["--accent-color-rgb", hexToRgb(p.accent).join(", ")],
         ["--accent-text-color", onAccent],
