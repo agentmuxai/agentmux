@@ -37,6 +37,19 @@ interface FieldContextValue {
 
 const FieldContext = createContext<FieldContextValue>();
 
+/**
+ * Whether the last thing the person did was press Tab. A control that takes focus on its own (a dialog's first box) or
+ * from a click does not hold its explanation open: it opens on hover, or when Tab arrives at it.
+ */
+let arrivedByTab = false;
+let watchingModality = false;
+function watchModality(): void {
+    if (watchingModality || typeof document === "undefined") return;
+    watchingModality = true;
+    document.addEventListener("keydown", (e) => (arrivedByTab = e.key === "Tab"), true);
+    document.addEventListener("pointerdown", () => (arrivedByTab = false), true);
+}
+
 /** For controls: the enclosing `Field`'s wiring, if there is one. */
 export function useField(): FieldContextValue | undefined {
     return useContext(FieldContext);
@@ -181,6 +194,7 @@ function HiddenDescription(props: { id: string; children: JSX.Element }): JSX.El
 function CompactRow(props: { parts: FieldParts; ghosted: () => boolean }): JSX.Element {
     const { labelId, descriptionId } = props.parts; // fixed for the Field's life
     const field = () => props.parts.field;
+    watchModality();
     let root: HTMLDivElement | undefined;
     const [focused, setFocused] = createSignal(false);
     const [pinned, setPinned] = createSignal(false);
@@ -221,7 +235,7 @@ function CompactRow(props: { parts: FieldParts; ghosted: () => boolean }): JSX.E
             class={clsx("ui-field", "ui-field--compact", props.ghosted() && "ui-field--ghosted", field().class)}
             onFocusIn={() => {
                 refreshFilled();
-                setFocused(true);
+                if (arrivedByTab) setFocused(true);
             }}
             onFocusOut={(e) => {
                 if (inside(e.relatedTarget)) return;
