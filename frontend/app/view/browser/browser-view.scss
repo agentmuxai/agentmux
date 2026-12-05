@@ -877,16 +877,11 @@ $browser-nav-stack-below: 388px;
         width: 18px;
         height: 18px;
         opacity: 1;
-        animation: browser-load-mark-pulse var(--duration-breathe) var(--ease-in-out) infinite;
+        animation: am-breathe var(--duration-breathe) var(--ease-in-out) infinite;
         @include mixins.when-motion-reduced(status) {
             animation: none;
         }
     }
-}
-
-@keyframes browser-load-mark-pulse {
-    0%, 100% { transform: scale(1) translateZ(0); }
-    50%      { transform: scale(0.92) translateZ(0); }
 }
 
 .browser-pane-unavailable {

@@ -70,3 +70,9 @@
     to   { stroke-dashoffset: 0; }
 }
 
+// Size from full to `--breathe-min` (default 0.92) of itself and back, for a mark
+// that is held at one opacity while it works (the Browser's page-loading mark).
+@keyframes am-breathe {
+    0%, 100% { transform: scale(1) translateZ(0); }
+    50%      { transform: scale(var(--breathe-min, 0.92)) translateZ(0); }
+}
