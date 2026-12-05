@@ -26,6 +26,8 @@ pub(crate) mod layout_intents;
 mod layout_intents_tests;
 #[cfg(test)]
 mod pane_tab_command_tests;
+#[cfg(test)]
+mod tab_lifecycle_tests;
 mod misc;
 pub(crate) mod pane_share;
 mod object;
