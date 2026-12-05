@@ -139,8 +139,9 @@ pub fn starts_background_job(command: &str) -> bool {
                 }
                 scan.separator();
             }
-            // `(( flags & 4 ))`: an arithmetic command, where `&` is a bitwise operator.
-            '(' if scan.command_position && after == '(' => {
+            // `(( flags & 4 ))`: an arithmetic command, where `&` is a bitwise operator. `((sleep 30) &)` is two
+            // subshells, one inside the other.
+            '(' if scan.command_position && after == '(' && is_arithmetic_command(&chars, i + 2) => {
                 i = skip_arithmetic(&chars, i + 2);
                 scan.command_position = false;
                 continue;
@@ -153,6 +154,21 @@ pub fn starts_background_job(command: &str) -> bool {
     }
     scan.end_word();
     scan.found && !scan.handled
+}
+
+/// Whether the `((` that ended before `from` opens an arithmetic command: its first `)` outside any inner
+/// parentheses is followed by another `)`. Otherwise it is a subshell inside a subshell.
+fn is_arithmetic_command(chars: &[char], from: usize) -> bool {
+    let mut depth = 0usize;
+    for i in from..chars.len() {
+        match chars[i] {
+            '(' => depth += 1,
+            ')' if depth > 0 => depth -= 1,
+            ')' => return chars.get(i + 1) == Some(&')'),
+            _ => {}
+        }
+    }
+    true
 }
 
 /// The index after the `))` that closes an arithmetic expansion whose `$((` ended before `from`.
@@ -296,6 +312,10 @@ mod tests {
         assert!(starts_background_job("(( n++ )); ./server &"));
         // A subshell is not arithmetic.
         assert!(starts_background_job("( ./server & )"));
+        // Nor are two subshells, one inside the other.
+        assert!(starts_background_job("((sleep 30) &)"));
+        assert!(starts_background_job("((./server &); echo up)"));
+        assert!(!starts_background_job("(( (a + 1) & 1 ))"));
     }
 
     #[test]
