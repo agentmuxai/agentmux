@@ -123,6 +123,19 @@ impl Pace for Script {
     }
 }
 
+#[tokio::test]
+async fn check_names_the_other_instances_that_stay_on_the_old_version() {
+    let mut with = plan("0.60.54", "available");
+    with.behind = vec!["play runs 0.60.54".into(), "work runs 0.60.54".into()];
+    let mut screen = Screen::default();
+    assert_eq!(run(&Fake::new(with), &mut screen, &mut Script::default(), &Options { check: true, ..Options::default() }).await, 0);
+    assert!(screen.said_has("play runs 0.60.54, work runs 0.60.54"));
+    assert!(screen.said_has("`agentmux --channel play restart`"));
+    let mut alone = Screen::default();
+    assert_eq!(run(&Fake::new(plan("0.60.54", "available")), &mut alone, &mut Script::default(), &Options { check: true, ..Options::default() }).await, 0);
+    assert!(!alone.said_has("stay on their old version"));
+}
+
 fn yes() -> Options {
     Options { yes: true, ..Options::default() }
 }
