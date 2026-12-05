@@ -65,6 +65,76 @@ pub struct Facts {
     pub service_names_exe: Option<bool>,
     /// The Windows service of this channel, when one is installed (`agentmux service install`; `None` elsewhere).
     pub windows_service: Option<WindowsService>,
+    /// The version folders of the install this program is in (`<base>/<version>/bin/agentmux` beside a `current` link), when it is one.
+    pub install_folders: Option<InstallFolders>,
+}
+
+/// What `doctor` says of the install's version folders (spec 6.5 and 8.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallFolders {
+    pub base: PathBuf,
+    pub bytes: u64,
+    pub versions: Vec<String>,
+    /// The version the last upgrade came from, which `agentmux update --rollback` goes back to.
+    pub previous: Option<String>,
+    /// Other instances (channels) on this install that run another version than this program: (channel, version).
+    pub behind: Vec<(String, String)>,
+}
+
+/// The size of `dir` and everything in it, links not followed.
+fn folder_bytes(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    entries
+        .flatten()
+        .map(|e| match e.metadata() {
+            Ok(m) if m.file_type().is_symlink() => 0,
+            Ok(m) if m.is_dir() => folder_bytes(&e.path()),
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
+/// The install this program is in, as the package lays it out, with its folders and the other instances that run from it.
+/// `None` for a program anywhere else (a build tree, a package manager's copy).
+pub fn install_folders(exe: Option<&Path>, instance_dir: &Path, installed_version: &str) -> Option<InstallFolders> {
+    let base = exe?.parent()?.parent()?.parent()?.to_path_buf();
+    base.join("current").symlink_metadata().ok()?;
+    let mut versions: Vec<String> = std::fs::read_dir(&base)
+        .ok()?
+        .flatten()
+        .filter(|e| e.path().join("bin").is_dir() && e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .collect();
+    versions.sort();
+    let previous = std::fs::read_to_string(base.join("upgrade").join("previous")).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    let own = instance_dir.file_name().map(|n| n.to_os_string());
+    let mut behind: Vec<(String, String)> = std::fs::read_dir(instance_dir.parent()?)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| Some(e.file_name()) != own)
+        .filter_map(|e| crate::state::read(&e.path()).filter(|s| crate::process::is_server(s.pid)).map(|s| (e.file_name().to_string_lossy().into_owned(), s.version)))
+        .filter(|(_, version)| version != installed_version)
+        .collect();
+    behind.sort();
+    Some(InstallFolders { bytes: folder_bytes(&base), base, versions, previous, behind })
+}
+
+/// The install's version folders: how much room they take and which version a rollback goes back to; a warning for another
+/// instance still on an older version, with the command that moves it.
+fn install_folders_check(f: &InstallFolders, installed_version: &str) -> Check {
+    let size = if f.bytes >= 1024 * MIB { format!("{:.1} GiB", f.bytes as f64 / (1024.0 * MIB as f64)) } else { format!("{} MiB", f.bytes / MIB) };
+    let previous = f.previous.as_deref().map_or("none yet".to_string(), str::to_string);
+    let mut detail = format!("{} version folder{} ({size}) in {}; the previous version is {previous}", f.versions.len(), if f.versions.len() == 1 { "" } else { "s" }, f.base.display());
+    match f.behind.first() {
+        None => check("versions", Level::Ok, detail, None),
+        Some((channel, _)) => {
+            let who: Vec<String> = f.behind.iter().map(|(c, v)| format!("{c} runs {v}")).collect();
+            detail.push_str(&format!(". Not on {installed_version} yet: {}", who.join(", ")));
+            check("versions", Level::Warn, detail, Some(&format!("`agentmux --channel {channel} restart` runs the installed version")))
+        }
+    }
 }
 
 /// What `doctor` asks a Windows service about itself (spec E: its state, its account, the program path and the last start).
@@ -199,6 +269,9 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
         if s.version != f.installed_version {
             out.push(check("version", Level::Warn, format!("running {}, installed {}", s.version, f.installed_version), Some("`agentmux restart` runs the installed version")));
         }
+    }
+    if let Some(folders) = &f.install_folders {
+        out.push(install_folders_check(folders, f.installed_version));
     }
     if let Some(w) = &f.windows_service {
         out.push(windows_service_check(w, f.installed_version));
@@ -384,11 +457,57 @@ mod tests {
             service_installed: false,
             service_names_exe: None,
             windows_service: None,
+            install_folders: None,
         }
     }
 
     fn level_of(checks: &[Check], name: &str) -> Vec<Level> {
         checks.iter().filter(|c| c.name == name).map(|c| c.level).collect()
+    }
+
+    #[test]
+    fn the_versions_line_says_the_size_the_count_and_the_previous_version() {
+        let folders = InstallFolders { base: "/h/.agentmux/headless".into(), bytes: 412 * MIB, versions: vec!["0.60.56".into(), "0.60.57".into()], previous: Some("0.60.56".into()), behind: vec![] };
+        let line = install_folders_check(&folders, "0.60.57");
+        assert_eq!(line.level, Level::Ok);
+        assert!(line.detail.contains("2 version folders (412 MiB)") && line.detail.contains("previous version is 0.60.56"), "{}", line.detail);
+        let none = InstallFolders { previous: None, versions: vec!["0.60.57".into()], bytes: 3 * 1024 * MIB, ..folders.clone() };
+        let line = install_folders_check(&none, "0.60.57");
+        assert!(line.detail.contains("1 version folder (3.0 GiB)") && line.detail.contains("none yet"), "{}", line.detail);
+    }
+
+    #[test]
+    fn another_instance_on_an_older_version_is_a_warning_with_the_command_that_moves_it() {
+        let folders = InstallFolders { base: "/h/.agentmux/headless".into(), bytes: MIB, versions: vec!["0.60.54".into(), "0.60.57".into()], previous: Some("0.60.54".into()), behind: vec![("work".into(), "0.60.54".into())] };
+        let line = install_folders_check(&folders, "0.60.57");
+        assert_eq!(line.level, Level::Warn);
+        assert!(line.detail.contains("work runs 0.60.54") && line.fix.as_deref().is_some_and(|f| f.contains("--channel work restart")), "{line:?}");
+        let facts = Facts { install_folders: Some(folders), ..good() };
+        assert_eq!(level_of(&evaluate(&facts), "versions"), [Level::Warn]);
+        assert!(level_of(&evaluate(&good()), "versions").is_empty(), "a program that is not an install says nothing about versions");
+    }
+
+    #[test]
+    fn the_install_is_found_from_where_the_program_is_and_its_folders_are_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("headless");
+        for v in ["0.60.56", "0.60.57"] {
+            std::fs::create_dir_all(base.join(v).join("bin")).unwrap();
+            std::fs::write(base.join(v).join("bin").join("agentmux"), vec![0u8; 1000]).unwrap();
+        }
+        std::fs::create_dir_all(base.join("upgrade")).unwrap();
+        std::fs::write(base.join("upgrade").join("previous"), "0.60.56\n").unwrap();
+        let channels = dir.path().join("channels");
+        std::fs::create_dir_all(channels.join("headless")).unwrap();
+        let exe = base.join("0.60.57").join("bin").join("agentmux");
+        assert!(install_folders(Some(&exe), &channels.join("headless"), "0.60.57").is_none(), "no `current` link: not an install this knows");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(base.join("0.60.57"), base.join("current")).unwrap();
+            let found = install_folders(Some(&exe), &channels.join("headless"), "0.60.57").unwrap();
+            assert_eq!((found.versions.as_slice(), found.previous.as_deref(), found.bytes >= 2000), (&["0.60.56".to_string(), "0.60.57".to_string()][..], Some("0.60.56"), true));
+        }
+        assert!(install_folders(None, &channels.join("headless"), "0.60.57").is_none());
     }
 
     fn running(version: &str) -> ServerState {
