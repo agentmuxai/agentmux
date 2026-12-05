@@ -215,13 +215,7 @@ export class ClaudeTranslator implements OutputTranslator {
 
     translate(rawEvent: any): StreamEvent[] {
         if (!rawEvent || typeof rawEvent !== "object") return [];
-
-        // A turn boundary: fragments of an interrupted reply kept from an earlier turn must not hide the next reply.
-        if (rawEvent.type === "result" || (rawEvent.type === "user" && typeof rawEvent.message?.content === "string")) {
-            this.fragmentsPending = false;
-            this.streamingMessageId = null;
-        }
-
+        this.noteTurnBoundary(rawEvent);
         // Case 1: Already a StreamEvent (type is text/thinking/tool_call/tool_result/etc.)
         if (this.isStreamEvent(rawEvent)) {
             return [rawEvent as StreamEvent];
@@ -369,6 +363,14 @@ export class ClaudeTranslator implements OutputTranslator {
      */
     parsePermissionRequest(_raw: unknown): PermissionRequestEvent | null {
         return null;
+    }
+
+    /** A turn boundary: fragments of an interrupted reply kept from an earlier turn must not hide the next reply. */
+    private noteTurnBoundary(rawEvent: any): void {
+        if (rawEvent.type === "result" || (rawEvent.type === "user" && typeof rawEvent.message?.content === "string")) {
+            this.fragmentsPending = false;
+            this.streamingMessageId = null;
+        }
     }
 
     private isStreamEvent(event: any): boolean {
