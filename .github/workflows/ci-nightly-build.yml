@@ -319,7 +319,7 @@ jobs:
       # the cache this one saves, even cut), a failure of the run step is a test. The run is parallel, one process per test,
       # with .config/nextest.toml's per-test limits (slow after 60 s, killed after 5 minutes) and the `ci` profile's one
       # retry, so one hung test ends alone and is named; it replaced `--test-threads=1`, which nextest's process
-      # isolation makes unnecessary. nextest does not run doctests: the three crates that have them run here too.
+      # isolation makes unnecessary. nextest does not run doctests: the four crates that have them run here too (the server core has one, in backend/docsite.rs).
       # The compile steps' limits and the agentmux-cef step's sum to 30 minutes under the job's
       # (scripts/workflow-nightly-cache-save.test.mjs).
       - name: Install cargo-nextest (macOS)
@@ -344,7 +344,7 @@ jobs:
         run: |
           status=0
           cargo nextest run --workspace --no-fail-fast --profile ci || status=$?
-          cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats || status=$?
+          cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats -p agentmux-srv-core || status=$?
           exit $status
 
       # agentmux-cef's `test-authfile` feature gates the authfile tests that
