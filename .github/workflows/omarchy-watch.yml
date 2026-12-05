@@ -5,7 +5,7 @@
 # snapshot) through scripts/update-omarchy-skin.mjs --check, and keeps ONE issue up to date naming the themes that differ. When
 # nothing differs it closes the issue by itself. It only reads, holds no secret and changes nothing in the repository: a person
 # or agent runs `node scripts/update-omarchy-skin.mjs <commit>` and `node scripts/gen-omarchy-skin.mjs` and opens one PR.
-# docs/specs/SPEC_OMARCHY_SKIN_2026_12_04.md section 4.
+# docs/specs/SPEC_OMARCHY_THEMES_2026_12_04.md section 4.
 name: Omarchy watch
 
 on:

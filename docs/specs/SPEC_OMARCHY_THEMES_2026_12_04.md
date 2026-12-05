@@ -1,4 +1,4 @@
-# SPEC: An Omarchy skin for AgentMux (2026-12-04)
+# SPEC: The Omarchy themes for AgentMux (2026-12-04)
 
 Status: draft for approval. Owner of the spec: Rafe@narko. Build: #49218 (waits for approval). Task: #49217.
 

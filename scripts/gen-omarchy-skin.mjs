@@ -8,7 +8,7 @@
 //   node scripts/gen-omarchy-skin.mjs --check   # fail if a committed file is not what the snapshot generates
 //
 // One block per palette, `[data-theme="omarchy-<name>"]`, written token by token from the map in
-// docs/specs/SPEC_OMARCHY_SKIN_2026_12_04.md section 2(b). The shape layer (type, shadows, spacing) is the same for every
+// docs/specs/SPEC_OMARCHY_THEMES_2026_12_04.md section 2(b). The shape layer (type, shadows, spacing) is the same for every
 // palette and is written by hand in frontend/app/themes/omarchy/_skin.scss.
 //
 // Omarchy's palettes were not made for AgentMux's contrast rule (every status colour reads at 4.6:1 on the surfaces it

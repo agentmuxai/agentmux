@@ -4,7 +4,7 @@
 // The Omarchy skin's shape layer: what is the same in every Omarchy palette. app.tsx sets `data-skin="omarchy"` on <html>
 // whenever the window's theme is one of the Omarchy palettes (themes/omarchy/_generated.scss, one block per palette).
 // Components read tokens only, so this block is the whole difference in shape; nothing else in the app knows about it.
-// See docs/specs/SPEC_OMARCHY_SKIN_2026_12_04.md section 2(a). Omarchy's own values, from its Hyprland and shell
+// See docs/specs/SPEC_OMARCHY_THEMES_2026_12_04.md section 2(a). Omarchy's own values, from its Hyprland and shell
 // configuration: rounding 0, shadow and blur off, gaps of 5 and 10, a 2 px border on the focused window, monospace type.
 
 // `:root[...]` outranks the `:root` that defines these tokens and the light polarity's block, whatever the file order.
