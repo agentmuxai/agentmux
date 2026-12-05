@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it, vi } from "vitest";
-import { handleOsc52Command, OSC52_MAX_BASE64, parseOsc52 } from "./term-osc52";
+import { handleOsc52Command, OSC52_MAX_BASE64, parseOsc52, terminalHasKeyboard } from "./term-osc52";
 
 const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64");
 
@@ -75,5 +75,24 @@ describe("handleOsc52Command", () => {
         await Promise.resolve();
         await Promise.resolve();
         expect(log).toHaveBeenCalledWith(expect.stringContaining("clipboard write failed"));
+    });
+});
+
+describe("terminalHasKeyboard", () => {
+    const textarea = { name: "this terminal" } as unknown as Element;
+    const other = { name: "another element" } as unknown as Element;
+
+    it("is true only for the active element in a page that has focus", () => {
+        expect(terminalHasKeyboard(textarea, { activeElement: textarea, hasFocus: () => true })).toBe(true);
+    });
+
+    it("is false when the person has switched to another window or application, although the element is still active", () => {
+        expect(terminalHasKeyboard(textarea, { activeElement: textarea, hasFocus: () => false })).toBe(false);
+    });
+
+    it("is false for another element and for a terminal that has no input element yet", () => {
+        expect(terminalHasKeyboard(textarea, { activeElement: other, hasFocus: () => true })).toBe(false);
+        expect(terminalHasKeyboard(undefined, { activeElement: other, hasFocus: () => true })).toBe(false);
+        expect(terminalHasKeyboard(null, { activeElement: null, hasFocus: () => true })).toBe(false);
     });
 });

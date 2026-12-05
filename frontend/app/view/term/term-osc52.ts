@@ -10,8 +10,9 @@
 //     copied elsewhere;
 //   - the sequence is obeyed only as it arrives live, never when the pane replays its saved output on reopening (the
 //     caller's `loaded`), so a saved copy request does not overwrite the clipboard each time the pane is shown;
-//   - and only from the pane the person is typing in (the caller's `focused`), so a pane running in the background does not
-//     replace what they copied;
+//   - and only from the pane the person is typing in, in a window that has the keyboard (the caller's `focused`, see
+//     terminalHasKeyboard), so a pane running in the background, or in a window they have left, does not replace what they
+//     copied;
 //   - text larger than OSC52_MAX_BASE64 is dropped.
 // No import, so it is tested without the app around it.
 
@@ -53,6 +54,15 @@ export function parseOsc52(data: string): Osc52 {
     }
     const text = new TextDecoder("utf-8").decode(bytes);
     return text === "" ? { kind: "ignore", why: "nothing to copy" } : { kind: "write", text };
+}
+
+/**
+ * Whether this terminal has the keyboard: its input element is the page's active element AND the page itself has focus.
+ * When the person switches to another window or application the active element stays where it was, so the element alone
+ * would still let a background terminal replace what they copied elsewhere.
+ */
+export function terminalHasKeyboard(textarea: Element | null | undefined, doc: Pick<Document, "activeElement" | "hasFocus">): boolean {
+    return textarea != null && doc.activeElement === textarea && doc.hasFocus();
 }
 
 /**
