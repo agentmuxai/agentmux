@@ -164,6 +164,17 @@ own `build-linux.yml` / `task package:linux:deb` / `task package:linux:tarball`
 | `.rpm` | `task package:linux:rpm` | `sudo rpm -i AgentMux-<version>-1.x86_64.rpm` (or `sudo dnf install ./AgentMux-<version>-1.x86_64.rpm`) | Same `/opt/agentmux` install layout as the `.deb`. Built via `fpm`; also requires `rpmbuild` (`apt-get install rpm` on Debian/Ubuntu, or `dnf install rpm-build` on Fedora) |
 | `.tar.xz` | `task package:linux:tarball` | Extract, run `./AgentMux/agentmux.sh` | No install step, no packaging tool dependency — closest Linux equivalent to the Windows portable .7z. `install.sh` and the first start of each version write the app-launcher entry and icons (`~/.local/share/applications/agentmux-<channel>-<version>.desktop`, `Exec` = `~/.local/bin/agentmux` when that links to this `agentmux.sh`), and remove the older versions' entries of the same file |
 
+### Uninstalling the portable install
+
+A portable install has no package to remove, so the launcher has an uninstaller: `agentmux --uninstall` (or `./AgentMux/agentmux.sh --uninstall` from an unpacked folder). It removes only what installing put in your folders:
+
+- the app-launcher entries (`agentmux-<channel>-<version>.desktop`, `agentmux-links.desktop`) that start this install, and the `agentmux://` default handler in `mimeapps.list` when it names the removed links entry. An entry that starts another file (a dev build, another install, an AppImage) stays;
+- the icons in `~/.local/share/icons/hicolor` (`agentmux.png` in each size, `scalable/apps/agentmux.svg`), unless another AgentMux entry is still there and needs them;
+- `~/.local/bin/agentmux`, when it links to this folder;
+- the program folder, when it is where the installer unpacks it (`~/.local/share/agentmux/AgentMux`). A folder you unpacked yourself is left, and the command to delete it is printed.
+
+It **keeps** `~/.agentmux` (your agents, workspaces and settings) and the entries AgentMux keeps in the system keyring, and says so. `--purge` deletes those two as well, after asking you to type `yes` in a terminal (`--yes` skips the question); it clears the keyring entries with `secret-tool` when that is installed and otherwise tells you to remove the entries named `agentmux` in your keyring app. `--dry-run` lists what would be removed and changes nothing. It refuses to run while AgentMux is running from that folder. The lines `install.sh` added to your shell's startup file to put `~/.local/bin` on the `PATH` (between `# >>> agentmux PATH >>>` and `# <<< agentmux PATH <<<`) are left: delete them if you do not want them.
+
 All four formats are built from the identical staged runtime
 ([`scripts/stage-linux-runtime.sh`](../scripts/stage-linux-runtime.sh)) — same binaries, same CEF runtime, same
 BeginWindowDrag release gate — only the final packaging step differs. See
