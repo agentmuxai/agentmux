@@ -277,6 +277,26 @@ describe("pane controls: the click paints first", () => {
         await afterTheFrame();
     });
 
+    it("with 26 panes (past the glide's limit) every control still dims the pane in the click, and Shift+Minimize too", async () => {
+        const model = createLayoutModel();
+        const ids = Array.from({ length: 26 }, (_, i) => insertBlock(model, `many-${i}`));
+        await afterTheFrame();
+        const [chip, maximize, merge] = [ids[25], ids[24], ids[23]];
+
+        const watch = watchLayoutReads();
+        paneControlHandlers(model, chip).toggleMinimize({ chip: true });
+        paneControlHandlers(model, maximize).toggleMagnify();
+        paneControlHandlers(model, merge).toggleMinimize();
+        watch.stop();
+
+        expect([chip, maximize, merge].map((id) => isControlMarked(model, id))).toEqual([true, true, true]);
+        expect(watch.reads.count).toBe(0);
+        expect(findNode(model.treeState.rootNode, chip)?.minimized).toBeFalsy();
+        await afterTheFrame();
+        expect(findNode(model.treeState.rootNode, chip)?.minimized).toBe(true);
+        expect([chip, maximize, merge].map((id) => isControlMarked(model, id))).toEqual([false, false, false]);
+    });
+
     it("restoring a minimized pane makes its change in the click: its tile is not dimmed", async () => {
         const model = createLayoutModel();
         const { a: nodeId } = twoPanes(model);
