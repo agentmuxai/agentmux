@@ -4,7 +4,6 @@
 //! The steps of one container turn (`spawn_container_turn`): ready the container, upload the prompt, start the
 //! exec, read its output, and settle the turn from the exit code, then hand the container to the next message.
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use futures_util::StreamExt as _;
@@ -379,16 +378,11 @@ impl Turn {
     /// The exec never started: tell the pane, end the turn as failed and hand the container to the next message.
     async fn fail_exec(&self, e: Option<ContainerError>) {
         let inner_arc = &self.inner_arc;
-        let run_lock = &self.run_lock;
         let broker = &self.broker;
         let mstore = &self.mstore;
         let filestore = &self.filestore;
         let health_monitor = &self.health_monitor;
         let block_id = &self.block_id;
-        let self_ref_done = &self.self_ref_done;
-        let cm_for_drain = &self.cm_for_drain;
-        let container_name_for_drain = &self.container_name_for_drain;
-        let base_cmd_for_drain = &self.base_cmd_for_drain;
         // `None`: the start-up step failed and already told the pane.
         if let Some(e) = &e {
             tracing::warn!(block_id = %block_id, error = %e, "container exec failed");
@@ -435,31 +429,7 @@ impl Turn {
             };
             publish_controller_status(b, &status);
         }
-        run_lock.store(false, Ordering::SeqCst);
-        let next_config = {
-            let mut inner = inner_arc.lock().unwrap();
-            inner.pending_messages.pop_front()
-        };
-        if let Some(cfg) = next_config {
-            if let Some(ctrl) = self_ref_done.upgrade() {
-                tracing::info!(block_id = %block_id, "draining queued container message after exec failure");
-                if let Err(e) = ctrl.spawn_container_turn(
-                    cm_for_drain.clone(),
-                    container_name_for_drain.clone(),
-                    base_cmd_for_drain.clone(),
-                    cfg,
-                ) {
-                    tracing::warn!(error = %e, "failed to spawn queued container turn");
-                    SubprocessController::publish_queued_spawn_error(
-                        block_id,
-                        &e,
-                        broker,
-                        filestore,
-                        mstore,
-                    );
-                }
-            }
-        }
+        self.release_and_drain();
     }
 
     /// Read the exec's output until it ends, errors or is interrupted, publishing each line.
@@ -863,18 +833,62 @@ impl Turn {
         }
     }
 
-    /// Free the run lock and start the message queued behind this turn, if any.
+    /// The boundary of a turn, a normal end or a failed exec: free the run lock and start the message queued behind it, if any.
+    /// An update of the container asked for while this turn ran (`drift::defer_update_to_turn_end`) comes first: the run lock
+    /// stays held (a message sent meanwhile queues behind it, as behind a turn), the update takes the container's gate once this
+    /// turn's hold on it is gone, and only then is the queue's first message started, so it starts the new container.
     fn release_and_drain(&self) {
-        let inner_arc = &self.inner_arc;
-        let run_lock = &self.run_lock;
-        let broker = &self.broker;
-        let mstore = &self.mstore;
-        let filestore = &self.filestore;
-        let block_id = &self.block_id;
-        let self_ref_done = &self.self_ref_done;
-        let cm_for_drain = &self.cm_for_drain;
-        let container_name_for_drain = &self.container_name_for_drain;
-        let base_cmd_for_drain = &self.base_cmd_for_drain;
+        let drain = QueueDrain {
+            inner_arc: Arc::clone(&self.inner_arc),
+            run_lock: Arc::clone(&self.run_lock),
+            broker: self.broker.clone(),
+            mstore: self.mstore.clone(),
+            filestore: self.filestore.clone(),
+            block_id: self.block_id.clone(),
+            self_ref_done: self.self_ref_done.clone(),
+            cm: self.cm_for_drain.clone(),
+            container_name: self.container_name_for_drain.clone(),
+            base_cmd: self.base_cmd_for_drain.clone(),
+        };
+        if let Some(action) = crate::backend::container::drift::take_deferred_update(&drain.container_name) {
+            tracing::info!(block_id = %drain.block_id, container = %drain.container_name, "updating the container at the end of the turn, before the next queued message");
+            tokio::spawn(async move {
+                let gate = crate::backend::container::drift::update_gate(&drain.container_name);
+                // Waits for this turn's own hold, released as its task returns; a turn that tries to start meanwhile is turned away,
+                // and a message that arrives meanwhile finds the run lock held and queues.
+                let updating = gate.write_owned().await;
+                action().await;
+                drop(updating);
+                drain.run();
+            });
+            return;
+        }
+        drain.run();
+    }
+}
+
+/// What starting the message queued behind a finished turn needs, owned, so it can wait for an update of the container first.
+struct QueueDrain {
+    inner_arc: Arc<std::sync::Mutex<SubprocessControllerInner>>,
+    run_lock: Arc<std::sync::atomic::AtomicBool>,
+    broker: Option<Arc<super::super::mps::Broker>>,
+    mstore: Option<Arc<super::super::Store>>,
+    filestore: Option<Arc<super::super::FileStore>>,
+    block_id: String,
+    self_ref_done: std::sync::Weak<SubprocessController>,
+    cm: ContainerManager,
+    container_name: String,
+    base_cmd: Vec<String>,
+}
+
+impl QueueDrain {
+    /// Frees the run lock and starts the message queued behind the finished turn, if any.
+    fn run(self) {
+        let QueueDrain { inner_arc, run_lock, broker, mstore, filestore, block_id, self_ref_done, cm, container_name, base_cmd } = self;
+        let (broker, mstore, filestore, block_id) = (&broker, &mstore, &filestore, &block_id);
+        let cm_for_drain = &cm;
+        let container_name_for_drain = &container_name;
+        let base_cmd_for_drain = &base_cmd;
         run_lock.store(false, std::sync::atomic::Ordering::SeqCst);
 
         // Drain queued messages via spawn_container_turn so the container

@@ -51,9 +51,27 @@ describe("a compact Field with a text control", () => {
         ));
         const input = screen.getByLabelText("Scrollback");
         expect(screen.queryByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeNull();
+        fireEvent.keyDown(document.body, { key: "Tab" });
         fireEvent.focusIn(input);
         expect(await screen.findByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeTruthy();
         fireEvent.focusOut(input, { relatedTarget: document.body });
+        expect(screen.queryByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeNull();
+    });
+
+    it("does not hold the explanation open for focus it was given by a click or on its own (a dialog's first box)", () => {
+        render(() => (
+            <Field label="Scrollback" description="Lines kept per terminal" layout="compact">
+                <TextInput value="" />
+            </Field>
+        ));
+        const input = screen.getByLabelText("Scrollback");
+        fireEvent.keyDown(document.body, { key: "Enter" });
+        fireEvent.focusIn(input);
+        expect(screen.queryByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeNull();
+        fireEvent.focusOut(input, { relatedTarget: document.body });
+        fireEvent.keyDown(document.body, { key: "Tab" });
+        fireEvent(input, new Event("pointerdown", { bubbles: true }));
+        fireEvent.focusIn(input);
         expect(screen.queryByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeNull();
     });
 
@@ -120,6 +138,7 @@ describe("a compact Field with a text control", () => {
             </Field>
         ));
         const input = screen.getByLabelText("Scrollback");
+        fireEvent.keyDown(document.body, { key: "Tab" });
         fireEvent.focusIn(input);
         fireEvent.click(document.querySelector("button.ui-field-info")!);
         const link = (await screen.findByText("Remotes", { selector: ".ui-field-tip-text a" })) as HTMLElement;
@@ -168,6 +187,7 @@ describe("a compact Field with a text control", () => {
             </Field>
         ));
         const input = screen.getByLabelText("Scrollback") as HTMLInputElement;
+        fireEvent.keyDown(document.body, { key: "Tab" });
         fireEvent.focusIn(input);
         expect(await screen.findByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeTruthy();
         expect(document.querySelector(".ui-field-tip-title")).toBeNull();
