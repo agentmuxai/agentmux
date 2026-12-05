@@ -41,6 +41,12 @@ export function commandProblems(text) {
 
 const SCANNED = /\.(ya?ml|sh|bash|ps1|cmd|bat|mjs|js|py|toml|json)$|(^|\/)Dockerfile[^/]*$/;
 const SKIPPED = /(^|\/)(check-test-support-off(\.test)?\.mjs|[^/]*\.test\.[mc]?[jt]s|node_modules|fixtures?)(\/|$)/;
+/**
+ * The one script that builds test-only programs on purpose: the Headless upgrade harness's throwaway builds, packaged only in the
+ * runner's temporary folder, run against a local release server, never uploaded or published (scripts/headless-upgrade-harness/).
+ * Nothing else is allowed: a workflow, a packaging script or any other file naming the feature still fails.
+ */
+export const TEST_BUILD_SCRIPTS = ["scripts/headless-upgrade-harness/build-test-packages.sh"];
 
 /** The files that can carry a build or packaging command, as paths under `root`. */
 export function commandFiles(root) {
@@ -48,7 +54,7 @@ export function commandFiles(root) {
     const walk = (p) => {
         if (!existsSync(p)) return;
         const rel = relative(root, p).replaceAll("\\", "/");
-        if (SKIPPED.test(rel)) return;
+        if (SKIPPED.test(rel) || TEST_BUILD_SCRIPTS.includes(rel)) return;
         if (statSync(p).isDirectory()) {
             for (const name of readdirSync(p)) walk(join(p, name));
         } else if (SCANNED.test(rel) || rel === "Taskfile.yml") {
