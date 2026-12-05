@@ -50,5 +50,5 @@ baseline, not a finding (run 1 on Area54: 712 short frames of 999, 712 tag frame
 - Clean run 2 at 100% and 150% (`holeFrames` 0, `missingTag` only outside the drag, `shortFrames` not above run 1's):
   the hole is sound, and the change is the tag's rect alone.
 
-Run 1 needs no 150% run. Stop at the first run 2 that shows H1 or H2 in frames, at a clean null, at 30 minutes of run
+Add `--shot` to a run to save one picture of the window at the far end of the drag (`<out>/<label>-peak.png`). Run 1 needs no 150% run. Stop at the first run 2 that shows H1 or H2 in frames, at a clean null, at 30 minutes of run
 time, or if C: falls under 20 GB free. Send Jory one message with the result lines.
