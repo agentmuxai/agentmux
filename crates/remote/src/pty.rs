@@ -10,6 +10,11 @@ use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
 
+/// What the login shell is told about its terminal. AgentMux's terminal is xterm.js, which draws 24-bit colour, so a program in
+/// the shell (tmux above all, which asks only the environment, not the terminal) is told truecolor works. `COLORTERM` does not
+/// reach this shell any other way: ssh passes `TERM` with the PTY request, not `COLORTERM`.
+pub const SHELL_TERMINAL_ENV: &[(&str, &str)] = &[("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "agentmux")];
+
 pub struct Pty {
     /// The terminal's controlling side: read output, write input.
     pub master: File,
@@ -60,8 +65,9 @@ pub fn spawn_login_shell(cols: u16, rows: u16) -> io::Result<Pty> {
     let mut cmd = Command::new(&shell);
     // A leading '-' in argv[0] is how every shell knows it is a login shell.
     cmd.arg0(format!("-{name}"));
-    cmd.env("TERM", "xterm-256color")
-        .env("TERM_PROGRAM", "agentmux");
+    for (key, value) in SHELL_TERMINAL_ENV {
+        cmd.env(key, value);
+    }
     if let Some(home) = std::env::var_os("HOME") {
         cmd.current_dir(home);
     }
@@ -187,5 +193,18 @@ fn set_cloexec(fd: libc::c_int) {
         if flags >= 0 {
             libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shell_is_told_its_terminal_draws_256_colours_and_truecolor() {
+        let env: std::collections::HashMap<_, _> = SHELL_TERMINAL_ENV.iter().copied().collect();
+        assert_eq!(env["TERM"], "xterm-256color");
+        assert_eq!(env["COLORTERM"], "truecolor");
+        assert_eq!(env["TERM_PROGRAM"], "agentmux");
     }
 }
