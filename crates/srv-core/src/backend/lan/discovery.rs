@@ -24,6 +24,7 @@ use tokio::sync::oneshot;
 
 use crate::backend::eventbus::EventBus;
 
+pub mod agent_lookup;
 pub mod agent_names;
 pub mod events;
 pub mod facts;
@@ -1627,49 +1628,7 @@ impl LanDiscoveryController {
             }
         }
 
-        // Slow path: fan out to every peer CONCURRENTLY and take the first
-        // 2xx. Use reqwest's .query() for safe percent-encoding of the
-        // agent_id (handles spaces, &, =, #, etc.) — see
-        // `query_peers_concurrently`, which also explains why this is a stream
-        // rather than a first-success-wins helper.
-        let peers = self.get_all_instances();
-        {
-            use futures_util::StreamExt as _;
-            let mut inflight = query_peers_concurrently(&peers, agent_id, http);
-            while let Some((peer_url, auth_key, result)) = inflight.next().await {
-                if matches!(result, Ok(ref r) if r.status().is_success()) {
-                    tracing::debug!(agent_id, peer_url = %peer_url, "LAN agent found on peer");
-                    if let Ok(mut cache) = self.agent_cache.write() {
-                        cache.insert(
-                            agent_id.to_string(),
-                            LanCacheEntry {
-                                peer_url: Some(peer_url.clone()),
-                                auth_key: auth_key.clone(),
-                                expires: std::time::Instant::now()
-                                    + std::time::Duration::from_secs(LAN_AGENT_CACHE_TTL_SECS),
-                            },
-                        );
-                    }
-                    // Dropping `inflight` here cancels the remaining requests.
-                    return Some((peer_url, auth_key));
-                }
-            }
-        }
-
-        // No peer has this agent — write a negative cache entry so future
-        // injects for cloud-only agents skip the full peer fan-out.
-        if let Ok(mut cache) = self.agent_cache.write() {
-            cache.insert(
-                agent_id.to_string(),
-                LanCacheEntry {
-                    peer_url: None,
-                    auth_key: String::new(),
-                    expires: std::time::Instant::now()
-                        + std::time::Duration::from_secs(LAN_AGENT_CACHE_TTL_SECS),
-                },
-            );
-        }
-        None
+        self.find_agent_on_peers(agent_id, http).await
     }
 
     /// Look up a claimed LAN sender's Ed25519 public key by fanning out to

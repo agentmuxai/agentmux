@@ -349,3 +349,62 @@ async fn a_test_controller_never_opens_a_daemon() {
     assert!(!c.restart_if_wanted() && !c.rebuild(), "a restart or rebuild cannot start one either");
     assert!(c.health().is_none());
 }
+
+
+/// The cache's time left for `name`, if it has an entry.
+fn agent_cache_left(c: &LanDiscoveryController, name: &str) -> Option<std::time::Duration> {
+    c.agent_cache.read().unwrap().get(name).map(|e| e.expires.saturating_duration_since(std::time::Instant::now()))
+}
+
+/// A peer that gave no answer says nothing about where the agent is: the miss is remembered for seconds, not a minute, so the
+/// next message asks again instead of going to the relay for the whole minute. A peer that said "no such agent" is an answer.
+#[tokio::test]
+async fn a_peer_that_gave_no_answer_is_not_remembered_as_the_agent_being_elsewhere() {
+    let http = reqwest::Client::new();
+    let c = controller();
+    *c.peers_for_test.lock().unwrap() = vec![peer_at("127.0.0.1:1")];
+    assert!(c.find_agent("charlie-agent", &http).await.is_none());
+    let left = agent_cache_left(&c, "charlie-agent").expect("the miss is remembered");
+    assert!(left <= std::time::Duration::from_secs(3), "an unheard peer: a short memory, not {left:?}");
+
+    let (said_no, _) = routed_peer(vec![]).await;
+    let c = controller();
+    *c.peers_for_test.lock().unwrap() = vec![peer_at(&said_no)];
+    assert!(c.find_agent("charlie-agent", &http).await.is_none());
+    let left = agent_cache_left(&c, "charlie-agent").unwrap();
+    assert!(left > std::time::Duration::from_secs(30), "every peer said no: the full memory, not {left:?}");
+}
+
+/// One fan-out that left a peer unheard is repeated at once, so a peer that failed once and answers the second time still
+/// gets the message over the LAN.
+#[tokio::test]
+async fn a_peer_that_failed_once_is_asked_again_before_the_message_goes_to_the_relay() {
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let counter = hits.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else { return };
+            let nth = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            tokio::spawn(async move {
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf).await;
+                let (status, body) = if nth == 0 { ("503 Service Unavailable", "{}") } else { ("200 OK", "{}") };
+                let resp = format!("HTTP/1.1 {status}
+Content-Type: application/json
+Content-Length: {}
+Connection: close
+
+{body}", body.len());
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    let http = reqwest::Client::new();
+    let c = controller();
+    *c.peers_for_test.lock().unwrap() = vec![peer_at(&format!("127.0.0.1:{}", addr.port()))];
+    let found = c.find_agent("charlie-agent", &http).await;
+    assert!(found.is_some(), "the second ask finds it");
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
