@@ -203,11 +203,11 @@ pub struct AppState {
     /// See `docs/specs/SPEC_BROWSER_PANE_LOADING_INDICATOR_FLICKER_2026_08_17.md`
     /// layer 1 for the full diagnosis and design.
     pub browser_pane_main_frame_loading: Mutex<std::collections::HashMap<String, String>>,
-    /// The icon URLs the page of each browser pane declares, and the page they belong to, by block id: the last list
-    /// CEF reported (`on_favicon_urlchange`). CEF reports a list when it changes, not when a window's view of the pane is
+    /// The icon URLs the page of each browser pane declares, and the page they belong to, by block id, with the label of the browser that reported them (its
+    /// close drops them): the last list CEF reported (`on_favicon_urlchange`). CEF reports a list when it changes, not when a window's view of the pane is
     /// rebuilt, so a pane re-attached without a load (`create-already-live`) tells its new view this list again with
     /// the page's address, or the view would show the stale `/favicon.ico` it derives from the address.
-    pub browser_pane_favicons: Mutex<std::collections::HashMap<String, (String, Vec<String>)>>,
+    pub browser_pane_favicons: Mutex<std::collections::HashMap<String, (String, String, Vec<String>)>>,
 
     /// Phase B.5e — host's projection of the launcher's
     /// authoritative `state.instance_registry`. Fed by
