@@ -188,28 +188,38 @@ impl ControlClient {
     ///
     /// `%error` is an error. Notifications that arrive while the command is in flight are kept in
     /// [`Self::all_output`] for later assertions; the reply is pipelined without waiting for
-    /// anything else, as §5.6 asks.
+    /// anything else, as §5.6 asks. A reply line that only looks like a terminator (the command
+    /// printed `%end …`) is payload: the terminator is matched by the frame's timestamp and number.
     pub fn command(&mut self, command: &str) -> Result<String, ControlError> {
         self.send_command(command)?;
+        self.read_frame(command)
+    }
+
+    /// Read one `%begin`…`%end`/`%error` frame, returning its payload lines.
+    fn read_frame(&mut self, command: &str) -> Result<String, ControlError> {
         let deadline = Instant::now() + Duration::from_secs(10);
+        let mut frame: Option<FrameId> = None;
         let mut reply = Vec::new();
-        let mut in_reply = false;
         loop {
             let line = self
                 .next_line(deadline)
                 .map_err(|error| with_what(error, &format!("a reply to {command:?}")))?;
-            if line.starts_with("%begin ") {
-                in_reply = true;
-            } else if in_reply && line.starts_with("%end ") {
+            if frame.is_none() {
+                // Before the frame opens, a line is a notification (`%output`, `%session-changed`):
+                // it is kept in `seen` and the frame begins at the first `%begin`.
+                frame = frame_id(&line, "%begin");
+                continue;
+            }
+            if frame == frame_id(&line, "%end") {
                 return Ok(reply.join("\n"));
-            } else if in_reply && line.starts_with("%error ") {
+            }
+            if frame == frame_id(&line, "%error") {
                 return Err(ControlError::TmuxReply {
                     command: command.to_string(),
                     reply: reply.join("\n"),
                 });
-            } else if in_reply {
-                reply.push(line);
             }
+            reply.push(line);
         }
     }
 
@@ -305,23 +315,7 @@ impl ControlClient {
 
     /// Consume the attach handshake: the first `%begin`…`%end` block (spec §5.4 step 1).
     fn await_handshake(&mut self) -> Result<(), ControlError> {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut in_block = false;
-        loop {
-            let line = self
-                .next_line(deadline)
-                .map_err(|error| with_what(error, "the attach handshake"))?;
-            if line.starts_with("%begin ") {
-                in_block = true;
-            } else if in_block && line.starts_with("%end ") {
-                return Ok(());
-            } else if in_block && line.starts_with("%error ") {
-                return Err(ControlError::TmuxReply {
-                    command: "attach-session".to_string(),
-                    reply: line,
-                });
-            }
-        }
+        self.read_frame("attach-session").map(|_| ())
     }
 
     /// The next complete line from the client, kept in `seen` for assertions.
@@ -544,6 +538,27 @@ fn strip_dcs_prefix(line: String) -> String {
         Some(end) => rest[end + 1..].to_string(),
         None => line,
     }
+}
+
+/// The timestamp and command number that identify one control-mode reply frame.
+///
+/// `%begin 1796493128 265 0` and `%end 1796493128 265 0` are one frame; matching on both is what
+/// keeps a command's output line that starts with `%end ` from ending the frame early.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FrameId {
+    timestamp: String,
+    number: String,
+}
+
+/// The frame `line` opens or terminates (`"%begin"`, `"%end"`, `"%error"`), if it is that marker.
+fn frame_id(line: &str, marker: &str) -> Option<FrameId> {
+    let mut parts = line.split_whitespace();
+    if parts.next()? != marker {
+        return None;
+    }
+    let timestamp = parts.next()?.to_string();
+    let number = parts.next()?.to_string();
+    Some(FrameId { timestamp, number })
 }
 
 fn with_what(error: ControlError, what: &str) -> ControlError {

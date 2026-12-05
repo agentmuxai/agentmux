@@ -70,20 +70,23 @@ package_args=""
 for package in $packages; do
     package_args="$package_args -p $package"
 done
-filter=""
-if [ -n "${AGENTMUX_TMUX_TEST_FILTER:-}" ]; then
-    filter="-E ${AGENTMUX_TMUX_TEST_FILTER}"
+profile_flag=""
+if [ -n "${CI:-}" ]; then
+    # (`--profile ci` only where CI sets it: an empty array expansion is a `set -u` error on the
+    # bash 3.2 macOS still ships.)
+    profile_flag="--profile ci"
 fi
 
 if command -v cargo-nextest >/dev/null 2>&1; then
     # --success-output final prints each passing test's output, which is where a version skip says
-    # why it skipped. (`--profile ci` is passed only where CI sets it: an empty array expansion is a
-    # `set -u` error on the bash 3.2 macOS still ships.)
-    # shellcheck disable=SC2086 # package_args and filter are argument lists built above
-    if [ -n "${CI:-}" ]; then
-        cargo nextest run $package_args $filter --success-output final --profile ci
+    # why it skipped. The filter expression is passed as its own quoted argument: a nextest
+    # expression may contain spaces (`test(a) | test(b)`), and word splitting would corrupt it.
+    if [ -n "${AGENTMUX_TMUX_TEST_FILTER:-}" ]; then
+        # shellcheck disable=SC2086 # package_args is a list of argument pairs built above
+        cargo nextest run $package_args -E "$AGENTMUX_TMUX_TEST_FILTER" --success-output final $profile_flag
     else
-        cargo nextest run $package_args $filter --success-output final
+        # shellcheck disable=SC2086 # package_args is a list of argument pairs built above
+        cargo nextest run $package_args --success-output final $profile_flag
     fi
 else
     # `cargo test` has no filter expression; it runs the named packages' tests whole.

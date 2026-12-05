@@ -194,6 +194,33 @@ mod on_a_real_tmux {
     }
 
     #[test]
+    fn reply_frames_ignore_output_that_looks_like_a_terminator() {
+        let _tmux = require_tmux_version!(3, 2);
+        let server = TmuxServer::start();
+        server.new_session_running("work", "exec /bin/cat");
+        let mut client = ControlClient::attach(&server, "work");
+
+        // A command's own output may begin with `%end ` or `%error `. Only the frame's matching
+        // terminator ends it; anything else is payload. (`%%` is a literal percent in a tmux format,
+        // so the command prints the marker instead of letting tmux expand `%e` as a date.)
+        let end = client
+            .command("display-message -p '%%end not-a-frame'")
+            .expect("a reply that starts with %end");
+        assert_eq!(end, "%end not-a-frame");
+
+        let error = client
+            .command("display-message -p '%%error not-a-frame'")
+            .expect("a reply that starts with %error");
+        assert_eq!(error, "%error not-a-frame");
+
+        // The real terminator was not left unread: the channel is in step for the next command.
+        let after = client
+            .command("display-message -p 'after'")
+            .expect("the next reply");
+        assert_eq!(after, "after");
+    }
+
+    #[test]
     fn control_mode_over_a_pty_carries_the_dcs_wrapper() {
         let _tmux = require_tmux_version!(3, 2);
         let server = TmuxServer::start();
