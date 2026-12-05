@@ -73,7 +73,7 @@ The layout's own rects (`additionalProps().rect`) are untouched, so they stay th
 - One style write per tile, and one layout of each pane whose laid-out size changes. That is the same work as **one frame of a window resize or a splitter drag**, which the app already does at the display's rate with the same panes.
 
 > [!NOTE]
-> **Correction, 2026-12-04** (audit `docs/reports/REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04.md`). "At the display's rate" holds for a window resize, not for a splitter drag: a splitter drag holds each body and lays it out on a clock of an 80 ms pause or a 500 ms pace (`pane-body-hold.ts`; a pane whose catch-up is cheap follows every frame since PR 9084). The point of the comparison, that a move-drag frame costs one layout, stands.
+> **Correction, 2026-12-04** (audit `REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04` (docs/reports)). "At the display's rate" holds for a window resize, not for a splitter drag: a splitter drag holds each body and lays it out on a clock of an 80 ms pause or a 500 ms pace (`pane-body-hold.ts`; a pane whose catch-up is cheap follows every frame since PR 9084). The point of the comparison, that a move-drag frame costs one layout, stands.
 
 - A second, later layout only for panes that shrink on an axis, at settle. A candidate that is replaced inside the glide never reaches settle, so a sweep across several candidates costs the shrinking panes nothing.
 

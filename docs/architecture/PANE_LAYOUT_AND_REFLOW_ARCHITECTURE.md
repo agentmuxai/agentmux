@@ -97,12 +97,12 @@ Files: `frontend/layout/lib/{layoutModel,layoutTree,layoutGeometry,layoutNodeMod
 - The pane **body size** comes from `block.tsx` → `useDebouncedNodeInnerRect(nodeModel)` → `.block-content { width/height }`.
 
 > [!NOTE]
-> **Correction, 2026-12-04** (audit `docs/reports/REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04.md`). During a splitter drag the body is also held by `usePaneBodyHold` (`frontend/app/block/block.tsx`, `pane-body-hold.ts`), which keeps the size the body had when the drag began and lays it out again on its own clock; `useDebouncedNodeInnerRect` no longer debounces. See `docs/specs/SPEC_PANE_RESIZE_LIVE_CONTENT_2026_12_04.md`.
+> **Correction, 2026-12-04** (audit `REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04` (docs/reports)). During a splitter drag the body is also held by `usePaneBodyHold` (`frontend/app/block/block.tsx`, `pane-body-hold.ts`), which keeps the size the body had when the drag began and lays it out again on its own clock; `useDebouncedNodeInnerRect` no longer debounces. See `SPEC_PANE_RESIZE_LIVE_CONTENT_2026_12_04` (docs/specs).
 
 ### 2.3 Resize (splitter) drag — distinct path
 
 > [!NOTE]
-> **Correction, 2026-12-04** (audit `docs/reports/REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04.md`). The drag path no longer calls `updateTree(false)` after the pending action: `onResizeMove` (`frontend/layout/lib/layoutResize.ts`) is one layout pass per pointer move (PR #8686), and `updateTree` is called only by the window-resize path (`onContainerResize`). The held set is `splitterHeldNodeIds` (the panes the drag resizes; all siblings with Shift).
+> **Correction, 2026-12-04** (audit `REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04` (docs/reports)). The drag path no longer calls `updateTree(false)` after the pending action: `onResizeMove` (`frontend/layout/lib/layoutResize.ts`) is one layout pass per pointer move (PR #8686), and `updateTree` is called only by the window-resize path (`onContainerResize`). The held set is `splitterHeldNodeIds` (the panes the drag resizes; all siblings with Shift).
 
 `layoutResize.ts`: pointer-move (throttled 10ms) → `SetPendingAction(ResizeNode)` + `updateTree(false)` (no balance) → rects update **instantly**. `isResizing()` = `isContainerResizing() || isSplitterDragging()` is **true** during a drag, which **removes the `.animate` class** so the drag tracks the cursor with no transition. On release: `CommitPendingAction` → balance + a `resize` intent.
 
