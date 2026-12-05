@@ -184,10 +184,27 @@ pub fn sanitize_pty_command(c: &mut portable_pty::CommandBuilder) {
         c.env_remove(&key);
     }
     apply_launch_env_pty(c);
+    if let Some(locale) = utf8_locale_default(|key| c.get_env(key).is_some_and(|v| !v.is_empty())) {
+        c.env("LC_CTYPE", locale);
+    }
     c.env(NESTING_SENTINEL_KEY, "1");
     for (key, value) in build_info() {
         c.env(key, value);
     }
+}
+
+/// The character set a pane's programs are told when nothing tells them one. An app started from the macOS Dock or a desktop
+/// launcher has no `LANG`, so a pane's shell has none, and a program that decides from the locale takes the terminal for
+/// plain ASCII: tmux then draws every non-ASCII character as `_`. AgentMux's terminal is UTF-8, so when none of `LC_ALL`,
+/// `LC_CTYPE` and `LANG` is set (`is_set` says whether one is, and not empty), the pane gets `LC_CTYPE` for UTF-8: only the
+/// character set, never the language or the formats. `None` when the person or the launcher already chose one, whatever it
+/// is, and on Windows, whose panes take no locale from the environment.
+pub fn utf8_locale_default(is_set: impl Fn(&str) -> bool) -> Option<&'static str> {
+    if !cfg!(unix) || ["LC_ALL", "LC_CTYPE", "LANG"].iter().any(|key| is_set(key)) {
+        return None;
+    }
+    // macOS ships en_US.UTF-8 and no C.UTF-8 in older releases; the others have C.UTF-8 built in.
+    Some(if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" })
 }
 
 /// Which AgentMux a pane runs in, set on every process a pane starts so an
@@ -968,6 +985,28 @@ mod tests {
         assert!(!stripped.iter().any(|k| k == NESTING_SENTINEL_KEY),
             "the sentinel carries no identity and must survive");
         std::env::remove_var("AGENTMUX_LOCAL_URL");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pane_with_no_locale_is_told_its_characters_are_utf8_and_one_with_a_locale_is_left_alone() {
+        let none = |_: &str| false;
+        let chosen = utf8_locale_default(none).expect("nothing chosen: UTF-8 by default");
+        assert!(chosen.ends_with(".UTF-8"), "{chosen}");
+        for var in ["LC_ALL", "LC_CTYPE", "LANG"] {
+            assert_eq!(utf8_locale_default(|key| key == var), None, "{var} is the person's or the launcher's choice");
+        }
+        // On the command a pane starts: the default lands once, and a LANG the pane already has is not overridden.
+        let mut bare = portable_pty::CommandBuilder::new("sh");
+        bare.env_clear();
+        sanitize_pty_command(&mut bare);
+        assert_eq!(bare.get_env("LC_CTYPE").and_then(|v| v.to_str()), Some(chosen));
+        let mut chosen_lang = portable_pty::CommandBuilder::new("sh");
+        chosen_lang.env_clear();
+        chosen_lang.env("LANG", "fr_FR.UTF-8");
+        sanitize_pty_command(&mut chosen_lang);
+        assert!(chosen_lang.get_env("LC_CTYPE").is_none());
+        assert_eq!(chosen_lang.get_env("LANG").and_then(|v| v.to_str()), Some("fr_FR.UTF-8"));
     }
 
     /// An agent asked "which AgentMux are you in?" reads it from its env.
