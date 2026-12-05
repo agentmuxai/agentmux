@@ -10,6 +10,14 @@ while [ -L "$SRC" ]; do
     case "$SRC" in /*) ;; *) SRC="$LINK_DIR/$SRC" ;; esac
 done
 DIR="$(cd -P "$(dirname "$SRC")" && pwd)"
+# Whether ~/.local/bin/agentmux (the command the one-command installer makes) is a link to this folder's agentmux.sh.
+link_is_ours() {
+    local link="$HOME/.local/bin/agentmux" target
+    [ -L "$link" ] || return 1
+    target="$(readlink "$link")"
+    case "$target" in /*) ;; *) target="$(dirname "$link")/$target" ;; esac
+    [ "$target" = "$DIR/agentmux.sh" ]
+}
 # The app-menu entry and icons (so the desktop's launcher lists AgentMux, and its dock shows the logo). Written when this
 # version has none yet: a fresh install, a new version, a folder that was unpacked by hand. The command people type is
 # ~/.local/bin/agentmux when it is a link to this script (it keeps working across updates); else this file. The
@@ -18,12 +26,8 @@ DIR="$(cd -P "$(dirname "$SRC")" && pwd)"
 register_desktop_entry() {
     [ -x "$DIR/install-linux-desktop.sh" ] || return 0
     [ -n "${HOME:-}" ] || return 0
-    local exec_path="$DIR/agentmux.sh" link="$HOME/.local/bin/agentmux" target channel version app_id
-    if [ -L "$link" ]; then
-        target="$(readlink "$link")"
-        case "$target" in /*) ;; *) target="$(dirname "$link")/$target" ;; esac
-        [ "$target" = "$DIR/agentmux.sh" ] && exec_path="$link"
-    fi
+    local exec_path="$DIR/agentmux.sh" link="$HOME/.local/bin/agentmux" channel version app_id
+    link_is_ours && exec_path="$link"
     version="$(cat "$DIR/usr/share/agentmux/VERSION" 2>/dev/null)" || return 0
     # The channel the window will advertise: AGENTMUX_CHANNEL, else the one an upgrade recorded in this folder
     # (agentmux-channel, first line; a value with anything outside letters, digits, . _ - is ignored, it names a file
@@ -39,6 +43,81 @@ register_desktop_entry() {
     grep -qxF "Exec=\"$exec_path\" %F" "$HOME/.local/share/applications/$app_id.desktop" 2> /dev/null && return 0
     AGENTMUX_REGISTER_LINKS=1 AGENTMUX_PRUNE_OLD_ENTRIES=1 bash "$DIR/install-linux-desktop.sh" "$exec_path" "$app_id" > /dev/null 2>&1 || true
 }
+# agentmux.sh --uninstall [--purge] [--yes] [--dry-run]: takes out what installing put in the user's folders, and says what it
+# kept. Removed: the app-menu entries and icons (install-linux-desktop.sh --uninstall; an entry that starts another file stays),
+# the agentmux:// link handler when it is this install's, ~/.local/bin/agentmux when it links to this folder, and this folder
+# itself when it is where the installer unpacks it (~/.local/share/agentmux/AgentMux; a folder unpacked by hand is left, with
+# the command to delete it). Kept: ~/.agentmux (agents, workspaces, settings) and the entries AgentMux keeps in the system
+# keyring; --purge deletes those too, after asking (or with --yes). The PATH lines that install.sh added to a shell startup
+# file stay: they only put ~/.local/bin on the PATH.
+uninstall_agentmux() {
+    local purge=0 yes=0 dry=0 a execs data="$HOME/.agentmux" standard="$HOME/.local/share/agentmux/AgentMux" link="$HOME/.local/bin/agentmux" ans=""
+    [ -n "${HOME:-}" ] || { echo "agentmux --uninstall: HOME is not set" >&2; return 1; }
+    for a in "$@"; do
+        case "$a" in
+            --purge) purge=1 ;;
+            --yes|-y) yes=1 ;;
+            --dry-run) dry=1 ;;
+            -h|--help)
+                echo "Usage: agentmux --uninstall [--purge] [--yes] [--dry-run]"
+                echo "  Removes the app-menu entries, icons, link handler and ~/.local/bin/agentmux that installing AgentMux made."
+                echo "  Keeps your data in ~/.agentmux and the keyring entries. --purge deletes those too (asks first; --yes skips the question)."
+                echo "  --dry-run lists what would be removed and changes nothing."
+                return 0 ;;
+            *) echo "agentmux --uninstall: unknown option $a (see --uninstall --help)" >&2; return 2 ;;
+        esac
+    done
+    if [ "$purge" = 1 ] && [ "$yes" = 0 ] && [ "$dry" = 0 ]; then
+        if [ -t 0 ]; then
+            printf 'This deletes %s (your agents, workspaces and settings) and the AgentMux entries in the system keyring. Type yes to go on: ' "$data" >&2
+            read -r ans || ans=""
+            [ "$ans" = yes ] || { echo "Nothing was removed." >&2; return 1; }
+        else
+            echo "agentmux --uninstall --purge deletes your data: run it in a terminal to be asked, or add --yes." >&2
+            return 1
+        fi
+    fi
+    # Not while it runs: the folder holds the running program, and a window left open would lose its files.
+    if [ "$dry" = 0 ]; then
+        local exe running=0
+        for exe in /proc/[0-9]*/exe; do
+            case "$(readlink "$exe" 2> /dev/null)" in "$DIR"/usr/bin/*) running=1; break ;; esac
+        done
+        if [ "$running" = 1 ]; then echo "AgentMux is running from $DIR: quit it (every window), then run --uninstall again. Nothing was removed." >&2; return 1; fi
+    fi
+    execs=("$DIR/agentmux.sh")
+    link_is_ours && execs+=("$link")
+    echo "Uninstalling AgentMux ($DIR)$([ "$dry" = 1 ] && echo ' (dry run: nothing is changed)')"
+    if [ -x "$DIR/install-linux-desktop.sh" ]; then
+        AGENTMUX_DRY_RUN="$([ "$dry" = 1 ] && echo 1)" bash "$DIR/install-linux-desktop.sh" --uninstall "${execs[@]}" || echo "could not remove the app-menu entries" >&2
+    else
+        echo "this folder has no install-linux-desktop.sh (an older build): the app-menu entries in ~/.local/share/applications were not touched" >&2
+    fi
+    if link_is_ours; then
+        if [ "$dry" = 1 ]; then echo "would remove $link"; else rm -f "$link" && echo "removed $link"; fi
+    fi
+    if [ "$purge" = 1 ]; then
+        if [ -d "$data" ]; then
+            if [ "$dry" = 1 ]; then echo "would remove $data"; else rm -rf "$data" && echo "removed $data"; fi
+        fi
+        if command -v secret-tool > /dev/null 2>&1; then
+            if [ "$dry" = 1 ]; then echo "would clear the AgentMux entries in the system keyring (secret-tool clear service agentmux)"
+            elif secret-tool clear service agentmux > /dev/null 2>&1; then echo "cleared the AgentMux entries in the system keyring"
+            else echo "could not clear the keyring entries: remove the ones named agentmux in your keyring app (Passwords and Keys, KWalletManager)" >&2; fi
+        else
+            echo "secret-tool is not installed, so the keyring entries were not touched: remove the ones named agentmux in your keyring app"
+        fi
+    else
+        echo "Kept: your data in $data (agents, workspaces, settings) and AgentMux's entries in the system keyring. Run with --purge to delete those too."
+    fi
+    if [ "$DIR" = "$standard" ]; then
+        if [ "$dry" = 1 ]; then echo "would remove $DIR"; else rm -rf "$DIR" && rmdir "$(dirname "$DIR")" 2> /dev/null; echo "removed $DIR"; fi
+    else
+        echo "Kept: the program folder $DIR (it was not put there by the installer). Delete it with:  rm -rf '$DIR'"
+    fi
+    echo "The PATH lines install.sh added to your shell's startup file (between \"# >>> agentmux PATH >>>\" and \"# <<< agentmux PATH <<<\") are left: delete them if you do not want ~/.local/bin on your PATH."
+}
+case "${1:-}" in --uninstall) shift; uninstall_agentmux "$@"; exit $? ;; esac
 case "${1:-}" in --version|-V) ;; *) register_desktop_entry ;; esac
 export LD_LIBRARY_PATH="$DIR/usr/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 # A start-at-login entry must run this script, not the raw launcher.

@@ -529,6 +529,7 @@ install_linux_portable() {
     [ -x "$dest/AgentMux/agentmux.sh" ] || die "the tarball has no AgentMux/agentmux.sh"
     ln -sf "$dest/AgentMux/agentmux.sh" "$HOME/.local/bin/agentmux"
     register_linux_desktop_entry "$dest/AgentMux"
+    say "to remove it later (it keeps your data unless you add --purge):  agentmux --uninstall"
     path_hint agentmux
 }
 

@@ -478,6 +478,66 @@ expect "a tarball without the entry writer still starts" 0 "launched: d" env HOM
 [ ! -e "$DAPPS" ] && pass "and writes no entry" || fail "and writes no entry"
 expect "--version writes nothing" 0 "launched: --version" env HOME="$DE/home" "$DE/AgentMux/agentmux.sh" --version
 
+# agentmux.sh --uninstall: takes out the entries, icons, link handler, ~/.local/bin/agentmux link and (at the installer's own
+# location) the folder; keeps the other AgentMux's entries, the data and the keyring unless --purge.
+mk_un() { # <name> -> a portable folder at the installer's location, as install.sh leaves it, with home and a start done
+    local R="$W/$1"; rm -rf "$R"
+    mkdir -p "$R/home/.local/share/agentmux/AgentMux/usr/bin" "$R/home/.local/share/agentmux/AgentMux/usr/share/agentmux" "$R/home/.local/share/agentmux/AgentMux/assets" "$R/home/.local/bin" "$R/home/.agentmux" "$R/home/.config"
+    local F="$R/home/.local/share/agentmux/AgentMux"
+    cp "$LAUNCHER" "$F/agentmux.sh"; cp "$REPO_ROOT/scripts/install-linux-desktop.sh" "$F/install-linux-desktop.sh"
+    cp -R "$REPO_ROOT/assets/linux" "$F/assets/linux"
+    printf '#!/bin/sh\necho "launched: $*"\n' > "$F/usr/bin/agentmux-launcher"
+    chmod +x "$F/agentmux.sh" "$F/install-linux-desktop.sh" "$F/usr/bin/agentmux-launcher"
+    echo 3.4.5 > "$F/usr/share/agentmux/VERSION"; echo stable > "$F/usr/share/agentmux/CHANNEL"
+    ln -s "$F/agentmux.sh" "$R/home/.local/bin/agentmux"
+    echo precious > "$R/home/.agentmux/keep.txt"
+    env HOME="$R/home" "$R/home/.local/bin/agentmux" start > /dev/null 2>&1
+    printf '[Default Applications]\nx-scheme-handler/agentmux=agentmux-links.desktop\ntext/plain=other.desktop\n[Added Associations]\nx-scheme-handler/agentmux=agentmux-links.desktop;other.desktop;\n' > "$R/home/.config/mimeapps.list"
+    echo "$R"
+}
+UN="$(mk_un un1)"; UNH="$UN/home"; UNA="$UNH/.local/share/applications"; UNF="$UNH/.local/share/agentmux/AgentMux"
+[ -f "$UNA/agentmux-stable-3.4.5.desktop" ] && [ -f "$UNA/agentmux-links.desktop" ] && pass "uninstall fixture: a start wrote the entry and the links entry" || fail "uninstall fixture: $(ls "$UNA" 2> /dev/null)"
+printf '[Desktop Entry]\nExec="/somewhere/else" %%F\n' > "$UNA/agentmux-dev-x.desktop"
+expect "--uninstall --dry-run lists what it would remove" 0 "would remove $UNA/agentmux-stable-3.4.5.desktop" env HOME="$UNH" "$UNH/.local/bin/agentmux" --uninstall --dry-run
+[ -f "$UNA/agentmux-stable-3.4.5.desktop" ] && [ -f "$UNA/agentmux-links.desktop" ] && [ -L "$UNH/.local/bin/agentmux" ] && [ -d "$UNF" ] && grep -q 'agentmux-links' "$UNH/.config/mimeapps.list" && pass "a dry run changes nothing" || fail "a dry run changes nothing"
+expect "--uninstall with an unknown option is refused" 2 "unknown option" env HOME="$UNH" "$UNH/.local/bin/agentmux" --uninstall --nope
+expect "--purge with no terminal and no --yes is refused" 1 "run it in a terminal to be asked, or add --yes" env HOME="$UNH" "$UNH/.local/bin/agentmux" --uninstall --purge < /dev/null
+[ -d "$UNH/.agentmux" ] && [ -L "$UNH/.local/bin/agentmux" ] && [ -f "$UNA/agentmux-stable-3.4.5.desktop" ] && pass "and removes nothing" || fail "a refused --purge removed something"
+un_out="$(env HOME="$UNH" "$UNH/.local/bin/agentmux" --uninstall 2>&1)"; un_rc=$?
+[ "$un_rc" = 0 ] && pass "--uninstall succeeds" || fail "--uninstall exit $un_rc: $un_out"
+[ ! -e "$UNA/agentmux-stable-3.4.5.desktop" ] && [ ! -e "$UNA/agentmux-links.desktop" ] && pass "it removes this install's entry and the links entry" || fail "entries left: $(ls "$UNA")"
+[ -f "$UNA/agentmux-dev-x.desktop" ] && pass "an entry that starts another file stays" || fail "the other entry was removed"
+[ -f "$UNH/.local/share/icons/hicolor/256x256/apps/agentmux.png" ] && printf '%s' "$un_out" | grep -qF "kept the icons" && pass "the icons stay while another AgentMux entry needs them, and it says so" || fail "icons: $un_out"
+grep -q 'x-scheme-handler/agentmux=agentmux-links' "$UNH/.config/mimeapps.list" && fail "the link handler still names the removed entry: $(cat "$UNH/.config/mimeapps.list")" || pass "the agentmux:// handler no longer names the removed entry"
+grep -qx 'text/plain=other.desktop' "$UNH/.config/mimeapps.list" && grep -qx 'x-scheme-handler/agentmux=other.desktop;' "$UNH/.config/mimeapps.list" && pass "other handlers in mimeapps.list stay" || fail "mimeapps.list: $(cat "$UNH/.config/mimeapps.list")"
+[ ! -e "$UNH/.local/bin/agentmux" ] && [ ! -L "$UNH/.local/bin/agentmux" ] && pass "the ~/.local/bin/agentmux link is removed" || fail "the link is still there"
+[ ! -e "$UNF" ] && pass "the program folder at the installer's location is removed" || fail "the program folder is still there"
+[ "$(cat "$UNH/.agentmux/keep.txt" 2> /dev/null)" = precious ] && printf '%s' "$un_out" | grep -qF "Kept: your data in $UNH/.agentmux" && pass "the data stays and the output says so" || fail "data/keep message: $un_out"
+# A running AgentMux (a process started from the folder's usr/bin) stops the uninstall before it removes anything.
+if [ -d /proc/self ]; then
+    UN="$(mk_un un4)"; UNH="$UN/home"; UNF="$UNH/.local/share/agentmux/AgentMux"
+    cp "$(command -v bash)" "$UNF/usr/bin/agentmux-running"; "$UNF/usr/bin/agentmux-running" -c 'read -r x' < <(sleep 60) & un_pid=$!
+    sleep 1
+    expect "--uninstall refuses while AgentMux runs from the folder" 1 "AgentMux is running" env HOME="$UNH" "$UNH/.local/bin/agentmux" --uninstall
+    [ -d "$UNF" ] && [ -L "$UNH/.local/bin/agentmux" ] && pass "and removes nothing" || fail "a refused uninstall removed something"
+    expect "--uninstall --dry-run still lists it" 0 "would remove $UNF" env HOME="$UNH" "$UNH/.local/bin/agentmux" --uninstall --dry-run
+    kill "$un_pid" 2> /dev/null; wait "$un_pid" 2> /dev/null
+fi
+# With no other AgentMux entry left the icons go too; --purge --yes deletes the data and asks the keyring tool to clear.
+UN="$(mk_un un2)"; UNH="$UN/home"; UNA="$UNH/.local/share/applications"
+mkdir -p "$UN/bin"; printf '#!/bin/sh\necho "$*" > "%s/secret-tool.args"\n' "$UN" > "$UN/bin/secret-tool"; chmod +x "$UN/bin/secret-tool"
+un_out="$(env HOME="$UNH" PATH="$UN/bin:$PATH" "$UNH/.local/bin/agentmux" --uninstall --purge --yes 2>&1)"
+[ ! -e "$UNH/.local/share/icons/hicolor/256x256/apps/agentmux.png" ] && [ ! -e "$UNH/.local/share/icons/hicolor/scalable/apps/agentmux.svg" ] && pass "the icons are removed when no other entry needs them" || fail "icons left: $un_out"
+[ ! -e "$UNH/.agentmux" ] && pass "--purge --yes deletes the data folder" || fail "--purge left the data: $un_out"
+[ "$(cat "$UN/secret-tool.args" 2> /dev/null)" = "clear service agentmux" ] && pass "--purge asks the keyring tool to clear the AgentMux entries" || fail "keyring call: $(cat "$UN/secret-tool.args" 2> /dev/null)"
+# A link to another file, and a folder unpacked by hand, are left alone.
+UN="$(mk_un un3)"; UNH="$UN/home"; UNF="$UNH/.local/share/agentmux/AgentMux"
+rm -f "$UNH/.local/bin/agentmux"; ln -s /somewhere/else/agentmux.sh "$UNH/.local/bin/agentmux"
+mv "$UNF" "$UN/unpacked"
+un_out="$(env HOME="$UNH" "$UN/unpacked/agentmux.sh" --uninstall 2>&1)"
+[ -L "$UNH/.local/bin/agentmux" ] && pass "a ~/.local/bin/agentmux that links to another file stays" || fail "the other link was removed"
+[ -d "$UN/unpacked" ] && printf '%s' "$un_out" | grep -qF "rm -rf '$UN/unpacked'" && pass "a folder unpacked by hand is kept, with the command to delete it" || fail "unpacked folder: $un_out"
+
 # The installer's own step after unpacking the portable tarball: the entry is written for the version in the tarball and
 # points at ~/.local/bin/agentmux; a tarball without the writer adds nothing and does not fail.
 reg_out="$( HOME="$DE/home2"; mkdir -p "$HOME/.local/bin"; say() { echo "$*"; }
