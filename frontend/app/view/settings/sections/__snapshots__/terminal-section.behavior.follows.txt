@@ -120,7 +120,7 @@
             <button type="button" class="ui-field-info" aria-hidden="true">
               "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "In a terminal on macOS: the Option key works as Meta (Option+B sends Esc b, as tmux, readline and Emacs expect) instead of typing a symbol. Keys that need Option to type a character, such as accents, then do not type it"
+          "In a terminal on macOS: turn this on for word moves (Option+B, Option+F) in tmux, the shell's line editor and Emacs. Off, Option types a symbol instead. On, keys that need Option to type a character, such as accents, no longer type it"
     <div class="setting-row" id="setting-terminal.durable_ssh">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -396,7 +396,7 @@
             <button type="button" class="ui-field-info" aria-hidden="true">
               "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "In a terminal on macOS: the Option key works as Meta (Option+B sends Esc b, as tmux, readline and Emacs expect) instead of typing a symbol. Keys that need Option to type a character, such as accents, then do not type it"
+          "In a terminal on macOS: turn this on for word moves (Option+B, Option+F) in tmux, the shell's line editor and Emacs. Off, Option types a symbol instead. On, keys that need Option to type a character, such as accents, no longer type it"
     <div class="setting-row" id="setting-terminal.durable_ssh">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -666,7 +666,7 @@
             <button type="button" class="ui-field-info" aria-hidden="true">
               "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "In a terminal on macOS: the Option key works as Meta (Option+B sends Esc b, as tmux, readline and Emacs expect) instead of typing a symbol. Keys that need Option to type a character, such as accents, then do not type it"
+          "In a terminal on macOS: turn this on for word moves (Option+B, Option+F) in tmux, the shell's line editor and Emacs. Off, Option types a symbol instead. On, keys that need Option to type a character, such as accents, no longer type it"
     <div class="setting-row" id="setting-terminal.durable_ssh">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
