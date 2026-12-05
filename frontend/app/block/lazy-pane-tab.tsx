@@ -124,11 +124,10 @@ function createStandIn(
                 )!;
                 setReal(() => instance);
                 if (progressEl) instance.progressMount?.(progressEl);
-                // The host's `focus()` for a tab that showed in a focused pane
-                // reached the stand-in, which had nothing to focus yet. Claimed
-                // as a pane that just mounted does: only if it is still the
-                // selection, with no modal or menu over it and the caret not
-                // already placed by the user (focusManager.claimFocusOnMount).
+                // The host's `focus()` for a tab shown in a focused pane reached the
+                // stand-in, with nothing to focus yet. Claimed as a pane that just
+                // mounted does: still the selection, no modal or menu over it, no
+                // caret placed by the user (focusManager.claimFocusOnMount).
                 if (instance.focus && untrack(() => ctx.visibility?.() === "active")) {
                     queueMicrotask(() => {
                         if (!disposed) focusManager.claimFocusOnMount(ctx.blockId, () => instance.focus!());
