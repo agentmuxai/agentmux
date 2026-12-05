@@ -45,10 +45,7 @@ function mountSelectedAgent(data: Record<string, unknown> = {}) {
     model.updateNodeData(node.id, data);
     model.setSelected(node.id);
     const result = render(() => <DroneView model={model!} />);
-    const field = () => {
-        const label = [...result.container.querySelectorAll(".drone-node-field-label")].find((l) => l.textContent === "Reply fields");
-        return label?.parentElement?.querySelector("textarea") as HTMLTextAreaElement;
-    };
+    const field = () => result.getByLabelText("Reply fields") as HTMLTextAreaElement;
     const dataOf = () => model!.draftAtom().graph.nodes.find((n) => n.id === node.id)!.data;
     const type = (text: string) => {
         const el = field();
