@@ -18,6 +18,7 @@
 //! %exit
 //! ```
 
+mod channel;
 mod client;
 mod commands;
 mod escape;
@@ -27,6 +28,8 @@ mod layout;
 mod notify;
 mod parser;
 
+#[cfg(test)]
+mod channel_tests;
 #[cfg(test)]
 mod client_tests;
 #[cfg(test)]
@@ -38,6 +41,7 @@ mod layout_tests;
 #[cfg(test)]
 mod parser_tests;
 
+pub use channel::{start as start_channel, Channel, ChannelConfig, ChannelError, ChannelEvent, CloseReason, MAX_IN_FLIGHT, REPLY_TIMEOUT};
 pub use client::{Client, ClientEvent, CommandId, SendError, DETACH_LINE, MAX_PENDING};
 pub use commands::{
     capture_pane, continue_pane, detach, display_message, kill_pane, kill_window, list_panes,
