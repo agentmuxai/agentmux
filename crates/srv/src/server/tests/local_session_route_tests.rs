@@ -108,7 +108,7 @@ impl Open {
         crate::server::confirm_peer::hook::set(how);
         let (mut req, seq) = self.command(path, body);
         let (peer, local) = ("127.0.0.1:50123".parse().unwrap(), HOST.parse().unwrap());
-        req.extensions_mut().insert(ConnectInfo(crate::server::confirm_peer::Conn { peer, local: Some(local) }));
+        req.extensions_mut().insert(ConnectInfo(crate::server::confirm_peer::Conn { id: 0, peer, local: Some(local) }));
         let (status, hs, answer) = call(router, req).await;
         assert_eq!(status, 200, "{path}: {answer}");
         let proof = hs.get(local_proof::PROOF_HEADER).expect("the answer carries a proof").to_str().unwrap();
@@ -387,7 +387,7 @@ async fn a_confirm_that_came_through_a_proxy_is_refused_whatever_the_lookup_find
         req.headers_mut().insert(header, "203.0.113.9".parse().unwrap());
         // The peer is the proxy, an ordinary process outside every agent's tree: that alone must not carry the confirm.
         let (peer, local) = ("127.0.0.1:50124".parse().unwrap(), HOST.parse().unwrap());
-        req.extensions_mut().insert(ConnectInfo(crate::server::confirm_peer::Conn { peer, local: Some(local) }));
+        req.extensions_mut().insert(ConnectInfo(crate::server::confirm_peer::Conn { id: 0, peer, local: Some(local) }));
         let (status, _, answer) = call(&router, req).await;
         assert_eq!(status, 200, "{header}: {answer}");
         assert_eq!(field(&answer, "found"), "false", "{header}");

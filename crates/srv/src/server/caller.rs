@@ -23,7 +23,7 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::Request;
 use axum::middleware::Next;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 
 use super::{AppState, ReactiveAuthVia};
 
@@ -133,6 +133,18 @@ pub(crate) async fn caller_middleware(
         Some(index) => Lookup::Index(index.uid_for(t)),
         None => Lookup::NoIndex,
     });
+    // A token is honoured only from the process tree of the agent it was issued to. A container's token is its own grant
+    // (`pinned`), carried by its own credential, and is not read from here.
+    if let (Caller::Agent { uid }, None) = (&caller, &pinned) {
+        let conn = req.extensions().get::<axum::extract::ConnectInfo<super::confirm_peer::Conn>>().map(|c| c.0);
+        if super::token_origin::check(&state, conn, uid).await == super::token_origin::Verdict::Refuse {
+            return (
+                axum::http::StatusCode::FORBIDDEN,
+                axum::Json(serde_json::json!({ "error": format!("FORBIDDEN: {}", super::token_origin::REFUSED_TEXT) })),
+            )
+                .into_response();
+        }
+    }
     req.extensions_mut().insert(caller);
     next.run(req).await
 }

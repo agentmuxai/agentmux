@@ -19,6 +19,8 @@ use super::AppState;
 /// server's own end is whichever listener took the connection, not always the web port.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Conn {
+    /// Told apart from every other connection this srv accepted: what a per-connection answer is kept under.
+    pub id: u64,
     pub peer: SocketAddr,
     /// The listener's address for this connection; `None` when the system did not say.
     pub local: Option<SocketAddr>,
@@ -26,7 +28,8 @@ pub(crate) struct Conn {
 
 impl Connected<IncomingStream<'_>> for Conn {
     fn connect_info(stream: IncomingStream<'_>) -> Self {
-        Conn { peer: stream.remote_addr(), local: stream.local_addr().ok() }
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Conn { id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed), peer: stream.remote_addr(), local: stream.local_addr().ok() }
     }
 }
 
@@ -92,8 +95,13 @@ fn classify_now(state: &AppState, conn: Conn) -> ConfirmHow {
 /// `pid` and its parents, nearest first, as the process table records them (a parent that started after its child is a
 /// reused id and ends the chain).
 pub(crate) fn with_ancestors(pid: u32) -> Vec<u32> {
+    ancestors_of(pid).unwrap_or_else(|| vec![pid])
+}
+
+/// [`with_ancestors`], or `None` when the process table could not be read (the chain is then not known, not just short).
+pub(crate) fn ancestors_of(pid: u32) -> Option<Vec<u32>> {
     let mut chain = vec![pid];
-    let Ok(all) = agentmux_procstats::snapshot() else { return chain };
+    let all = agentmux_procstats::snapshot().ok()?;
     let mut current = all.iter().find(|p| p.pid == pid);
     while let Some(p) = current {
         let Some(parent) = p.ppid.and_then(|pp| all.iter().find(|q| q.pid == pp)) else { break };
@@ -103,7 +111,7 @@ pub(crate) fn with_ancestors(pid: u32) -> Vec<u32> {
         chain.push(parent.pid);
         current = Some(parent);
     }
-    chain
+    Some(chain)
 }
 
 /// What a test makes the next confirm's classification: no process lookup, no tracker.
