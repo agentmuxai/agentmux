@@ -1,4 +1,4 @@
-# owner: product (Loap's seat, the Omarchy themes)
+# owner: product (AgentX's seat)
 # Omarchy watch: has omacom/omarchy changed a palette since the commit the Omarchy themes were generated from?
 #
 # Once a week this compares the palettes at the head of Omarchy's `quattro` branch with schema/omarchy-themes.json (the pinned

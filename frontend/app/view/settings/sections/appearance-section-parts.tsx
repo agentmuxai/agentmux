@@ -16,9 +16,9 @@ import { MagnifiedSizeRow } from "./magnified-size-row";
 type Rows = { s: () => any; rows: typeof AppearanceSettings };
 
 /** The theme: one list of the Omarchy palettes, in Omarchy's order, the first being the default. */
-function ThemeControl(props: { theme: () => string }): JSX.Element {
+function ThemeControl(props: { theme: () => string; label: string }): JSX.Element {
     return (
-        <Select class="setting-select" ariaLabel="Theme" value={props.theme()} onChange={(id) => set("window:theme", id)}>
+        <Select class="setting-select" ariaLabel={props.label} value={props.theme()} onChange={(id) => set("window:theme", id)}>
             <For each={THEME_OPTIONS}>{(t) => <option value={t.id}>{t.label}</option>}</For>
         </Select>
     );
@@ -34,7 +34,7 @@ export function ThemeRows(props: Rows): JSX.Element {
                 id={rows.theme.id}
                 label={rows.theme.label}
                 description={rows.theme.description}
-                control={<ThemeControl theme={() => (isKnownTheme(s()["window:theme"]) ? (s()["window:theme"] as string) : DEFAULT_THEME_ID)} />}
+                control={<ThemeControl label={rows.theme.label} theme={() => (isKnownTheme(s()["window:theme"]) ? (s()["window:theme"] as string) : DEFAULT_THEME_ID)} />}
             />
             <LanguageRow />
             <SettingRow
