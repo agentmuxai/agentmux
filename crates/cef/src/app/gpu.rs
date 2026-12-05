@@ -55,8 +55,8 @@ pub(crate) fn detect_gpu_tier() -> GpuTier {
     }
     let tier = if has_hardware_vulkan() {
         GpuTier::HwVulkan
-    } else if has_drm_render_node() && super::gl_probe::hardware_gl_confirmed() {
-        GpuTier::HwGl
+    } else if has_drm_render_node() {
+        gl_tier(super::gl_probe::hardware_gl_renderer(), std::env::var("WAYLAND_DISPLAY").is_ok_and(|v| !v.is_empty()))
     } else {
         GpuTier::Software
     };
@@ -64,6 +64,21 @@ pub(crate) fn detect_gpu_tier() -> GpuTier {
     std::env::set_var("AGENTMUX_GPU_TIER", tier.as_str());
     tracing::info!(tier = tier.as_str(), "resolved GPU tier for ANGLE selection");
     tier
+}
+
+/// The tier for a machine with a render node and no hardware Vulkan, from the GL probe's hardware renderer (`None`: no
+/// hardware GL). A virtual GPU that cannot scan out under Wayland starts in software on a Wayland session, so the
+/// window process does not crash on its first start; `AGENTMUX_GPU_TIER=hw-gl` still forces the hardware path.
+#[cfg(target_os = "linux")]
+fn gl_tier(renderer: Option<String>, wayland_session: bool) -> GpuTier {
+    match renderer {
+        Some(r) if wayland_session && super::gl_probe::fails_under_wayland(&r) => {
+            tracing::info!(renderer = r, "this virtual GPU cannot scan out under Wayland; using the software tier");
+            GpuTier::Software
+        }
+        Some(_) => GpuTier::HwGl,
+        None => GpuTier::Software,
+    }
 }
 
 /// True if a *hardware* Vulkan device is present. Enumerates Vulkan physical
@@ -108,4 +123,23 @@ fn has_drm_render_node() -> bool {
                 .any(|e| e.file_name().to_string_lossy().starts_with("renderD"))
         })
         .unwrap_or(false)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::{gl_tier, GpuTier};
+
+    const SVGA: &str = "SVGA3D; build: RELEASE;  LLVM;";
+
+    #[test]
+    fn a_virtual_gpu_starts_in_software_on_a_wayland_session_only() {
+        assert!(gl_tier(Some(SVGA.into()), true) == GpuTier::Software);
+        assert!(gl_tier(Some(SVGA.into()), false) == GpuTier::HwGl, "an X11 session keeps the hardware path");
+    }
+
+    #[test]
+    fn other_gpus_and_no_hardware_gl_are_unchanged() {
+        assert!(gl_tier(Some("Mesa Intel(R) UHD Graphics 630 (CFL GT2)".into()), true) == GpuTier::HwGl);
+        assert!(gl_tier(None, true) == GpuTier::Software);
+    }
 }
