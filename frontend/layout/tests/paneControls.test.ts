@@ -15,7 +15,7 @@ import { LayoutModel } from "@/layout/lib/layoutModel";
 import { findNode, newLayoutNode } from "@/layout/lib/layoutNode";
 import { paneControlHandlers } from "@/layout/lib/controls/paneControls";
 import { isLeaving } from "@/layout/lib/layoutClosing";
-import { isControlMarked } from "@/layout/lib/layoutControlMark";
+import { CONTROL_MARK_OPACITY, beginControlMark, endControlMark, isControlMarked, markedGhostCarryMs } from "@/layout/lib/layoutControlMark";
 import { LayoutTreeActionType, LayoutTreeInsertNodeAction } from "@/layout/lib/types";
 import type { SignalAtom } from "@/util/util";
 
@@ -243,6 +243,26 @@ describe("pane controls: the click paints first", () => {
         paneControlHandlers(model, second).toggleMagnify();
         await afterTheFrame();
         expect(model.localTreeStateAtom().magnifiedNodeId).toBe(second);
+    });
+
+    it("a ghost carries on from the opacity the dim has reached, not from the dim's elapsed time", () => {
+        const model = createLayoutModel();
+        const now = vi.spyOn(performance, "now");
+        now.mockReturnValue(1000);
+        expect(markedGhostCarryMs(model, "p", false)).toBe(0);
+        beginControlMark(model, "p");
+        const lostWhenDimmed = 1 - CONTROL_MARK_OPACITY;
+        // Not yet dimmed at all: the ghost starts whole.
+        expect(markedGhostCarryMs(model, "p", false)).toBe(0);
+        // Part way (60 of the dim's 120 ms): half the opacity the dim loses, of the ghost's 160 ms.
+        now.mockReturnValue(1060);
+        expect(markedGhostCarryMs(model, "p", false)).toBeCloseTo(lostWhenDimmed * 0.5 * 160);
+        // A change that waited far longer than the ghost's whole fade: still only the dim's loss, never a gone ghost.
+        now.mockReturnValue(1000 + 5000);
+        expect(markedGhostCarryMs(model, "p", false)).toBeCloseTo(lostWhenDimmed * 160);
+        expect(markedGhostCarryMs(model, "p", false)).toBeLessThan(160);
+        endControlMark(model, "p");
+        expect(markedGhostCarryMs(model, "p", false)).toBe(0);
     });
 
     it("a pane that is not in the tree has no tile to dim: its change is made in the click", async () => {

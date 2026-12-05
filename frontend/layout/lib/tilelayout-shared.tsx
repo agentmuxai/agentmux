@@ -25,7 +25,7 @@ import { Key } from "@/util/keyed";
 import { debounce, throttle } from "throttle-debounce";
 import { LayoutModel } from "./layoutModel";
 import { leavingForMs } from "./layoutClosing";
-import { markedForMs } from "./layoutControlMark";
+import { markedGhostCarryMs } from "./layoutControlMark";
 import { containerRectOf } from "./containerRect";
 import { computeMoveNode } from "./layoutTree";
 import { useNodeModel } from "./layoutModelHooks";
@@ -127,7 +127,7 @@ export function ClosedPaneGhosts(props: { layoutModel: LayoutModel }) {
                     // A pane that began its exit in its click carries on from where that fade has got to; so does one that
                     // merged away after its Minimize dimmed it (layoutControlMark.ts). Read once, when the ghost appears:
                     // a running animation's delay must not move when the close ends or another pane's begins.
-                    const carriedOn = `-${Math.round(untrack(() => Math.max(leavingForMs(props.layoutModel, ghost().id), markedForMs(props.layoutModel, ghost().id))))}ms`;
+                    const carriedOn = `-${Math.round(untrack(() => Math.max(leavingForMs(props.layoutModel, ghost().id), markedGhostCarryMs(props.layoutModel, ghost().id, shouldReduceMotion("transition")))))}ms`;
                     return (
                         <div
                             class="tile-ghost"

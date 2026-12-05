@@ -91,7 +91,8 @@ export const PROBE = `(() => {
     const onMove = (e) => {
       if (downAt === null || moveAt !== null || e.timeStamp < downAt) return;
       const t = e.target;
-      if (t && t.closest && (t.closest(".tile-node") || t.closest(".tile-ghost"))) moveAt = e.timeStamp;
+      // The tile's or ghost's own motion only: not a descendant's (a status flash, a spinner) or a pseudo-element's.
+      if (t && t.classList && (t.classList.contains("tile-node") || t.classList.contains("tile-ghost")) && !e.pseudoElement) moveAt = e.timeStamp;
     };
     window.addEventListener("transitionrun", onMove, true);
     window.addEventListener("animationstart", onMove, true);

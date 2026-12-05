@@ -10,7 +10,8 @@
  * Kept beside the model like the closing state, created on first use. A signal, so the tile's style follows it.
  */
 
-import { EASE_OUT } from "@/app/motion/tokens";
+import { scaledMs } from "@/app/motion/motion";
+import { DURATION_BASE_MS, DURATION_FAST_MS, DURATION_QUICK_MS, EASE_OUT } from "@/app/motion/tokens";
 import { createSignal, type Accessor } from "solid-js";
 import type { LayoutModel } from "./layoutModel";
 
@@ -65,10 +66,16 @@ export function isControlMarked(model: LayoutModel, nodeId: string): boolean {
 }
 
 /**
- * How long the pane has been marked, in ms, or 0 when it is not. Not reactive. A ghost that takes the place of a pane that
- * merged away reads it, to carry on from where the dim has got to (tilelayout-shared.tsx), as for a pane leaving by a close.
+ * How far into a ghost's fade (ms) the pane's dim has got, or 0 when it is not marked. Not reactive. A ghost that takes the
+ * place of a pane that merged away carries on from there (tilelayout-shared.tsx), as for a pane leaving by a close. The dim
+ * only goes to `CONTROL_MARK_OPACITY` and takes its own time, the ghost's fade goes to 0 over another, so the elapsed time is
+ * mapped to the opacity already lost, not copied (a change that waits 160 ms must not start a ghost that is already gone).
  */
-export function markedForMs(model: LayoutModel, nodeId: string): number {
+export function markedGhostCarryMs(model: LayoutModel, nodeId: string, reduce: boolean): number {
     const since = states.get(model)?.marks().get(nodeId);
-    return since == null ? 0 : Math.max(0, performance.now() - since);
+    if (since == null) return 0;
+    const markMs = scaledMs(reduce ? DURATION_FAST_MS : DURATION_QUICK_MS);
+    const ghostMs = scaledMs(reduce ? DURATION_FAST_MS : DURATION_BASE_MS);
+    const dimmed = markMs > 0 ? Math.min(1, Math.max(0, performance.now() - since) / markMs) : 1;
+    return (1 - CONTROL_MARK_OPACITY) * dimmed * ghostMs;
 }
