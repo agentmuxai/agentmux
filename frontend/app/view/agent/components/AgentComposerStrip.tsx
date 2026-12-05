@@ -43,6 +43,7 @@
 import type { AutoCompactPoint } from "@/app/store/agent-pane-state/auto-compact";
 import type { CompactionState } from "@/app/store/agent-pane-state/types";
 import type { ContextCompactedNode } from "../../../agent-model/types";
+import { compactionOnlyTitle, type CompactionHistory } from "./compaction-hover";
 import { formatCompactNumber } from "@/util/format-count";
 import clsx from "clsx";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, type Accessor, type JSX } from "solid-js";
@@ -212,6 +213,11 @@ interface StripRefs {
     // after the DOM it describes has committed — no other reactive
     // consumer needs it directly.
     measureRefs: Record<string, HTMLElement | undefined>;
+}
+
+/** What the reading's hover says about compactions; undefined when the strip is not given the history. */
+function compactionHistoryOf(props: AgentComposerStripProps): CompactionHistory | undefined {
+    return props.lastCompaction === undefined ? undefined : { last: props.lastCompaction, running: props.compacting };
 }
 
 function createStripDerived(props: AgentComposerStripProps): StripDerived {
@@ -480,11 +486,11 @@ function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
                                       props.contextWindow,
                                       props.contextNote,
                                       props.autoCompact,
-                                      props.lastCompaction === undefined ? undefined : { last: props.lastCompaction, running: props.compacting },
+                                      compactionHistoryOf(props),
                                   ) +
                                   // The countdown is not drawn when tight: the tooltip has it.
                                   (compact() && d.ctxCountdownText() ? ` ${d.ctxCountdownText()}` : "")
-                                : undefined
+                                : compactionOnlyTitle(compactionHistoryOf(props))
                         }
                         label={compact() ? shortContextText(d.ctxText() ?? t("composerStrip.session")) : (d.ctxText() ?? t("composerStrip.session"))}
                     />

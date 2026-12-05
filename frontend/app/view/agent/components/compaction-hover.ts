@@ -57,3 +57,8 @@ export function compactionHistoryLines(history: CompactionHistory): string[] {
     }
     return lines;
 }
+
+/** The hover when there is no context reading to describe (the reading is cleared by a compaction until the next call): the compaction lines alone, or undefined without the history. */
+export function compactionOnlyTitle(history: CompactionHistory | undefined): string | undefined {
+    return history ? compactionHistoryLines(history).join("\n") : undefined;
+}

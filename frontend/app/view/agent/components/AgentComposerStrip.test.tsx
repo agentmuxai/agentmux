@@ -774,3 +774,27 @@ describe("AgentComposerStrip — the reading's hover reports compactions", () =>
         expect(title.endsWith("Window reported by the CLI.")).toBe(true);
     });
 });
+
+describe("AgentComposerStrip — the hover with no context reading (a compaction clears it until the next call)", () => {
+    it("still reports the compaction that just happened", () => {
+        render(() => (
+            <AgentComposerStrip
+                {...baseProps}
+                contextTokens={null}
+                sessionTotals={{ input_tokens: 90_000, output_tokens: 3_000 }}
+                lastCompaction={
+                    { type: "context_compacted", id: "c1", tokensBefore: 267_000, tokensAfter: 5_000, timestamp: Date.now(), source: "real", trigger: "manual" } as never
+                }
+            />
+        ));
+        const title = screen.getByRole("button", { name: "session" }).getAttribute("title") ?? "";
+        expect(title).toContain("Last compaction: ");
+        expect(title).toContain("you ran /compact");
+        expect(title).toContain("the summary that replaced it is 5,000 tokens");
+    });
+
+    it("has no hover when the strip is not given the history", () => {
+        render(() => <AgentComposerStrip {...baseProps} contextTokens={null} sessionTotals={{ input_tokens: 90_000, output_tokens: 3_000 }} />);
+        expect(screen.getByRole("button", { name: "session" }).hasAttribute("title")).toBe(false);
+    });
+});
