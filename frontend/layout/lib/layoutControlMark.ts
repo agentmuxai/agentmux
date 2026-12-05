@@ -10,11 +10,20 @@
  * Kept beside the model like the closing state, created on first use. A signal, so the tile's style follows it.
  */
 
+import { EASE_OUT } from "@/app/motion/tokens";
 import { createSignal, type Accessor } from "solid-js";
 import type { LayoutModel } from "./layoutModel";
 
-/** The tile's opacity while it is marked: clearly answered, still readable. */
+/** How the mark looks, in one place: the tile's opacity while it is marked (clearly answered, still readable)... */
 export const CONTROL_MARK_OPACITY = 0.6;
+/** ...and how long it takes to get there (a motion token; the shorter one under reduced motion). */
+const CONTROL_MARK_DURATION = "--duration-quick";
+const CONTROL_MARK_DURATION_REDUCED = "--duration-fast";
+
+/** The tile's transition while it is marked. */
+export function controlMarkTransition(reduce: boolean): string {
+    return `opacity var(${reduce ? CONTROL_MARK_DURATION_REDUCED : CONTROL_MARK_DURATION}) ${EASE_OUT}`;
+}
 
 interface MarkState {
     /** Node id → when its mark began (`performance.now()`). */

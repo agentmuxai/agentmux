@@ -36,7 +36,7 @@ import { hideDragImageOnNativeWayland } from "@/app/drag/wayland-drag-image";
 import { Key } from "@/util/keyed";
 import { debounce } from "throttle-debounce";
 import { describeRejection } from "@/util/describe-rejection";
-import { CONTROL_MARK_OPACITY } from "./layoutControlMark";
+import { CONTROL_MARK_OPACITY, controlMarkTransition } from "./layoutControlMark";
 import { LayoutModel } from "./layoutModel";
 import { containerRectOf } from "./containerRect";
 import { useNodeModel, useTileLayout } from "./layoutModelHooks";
@@ -648,7 +648,7 @@ function useTileStyle(props: DisplayNodeProps, nodeModel: NodeModelOf) {
             transition: leaves()
                 ? `opacity var(${reduce ? "--duration-fast" : "--duration-base"}) ease-out`
                 : marked()
-                  ? `opacity var(${reduce ? "--duration-fast" : "--duration-quick"}) ${EASE_OUT}`
+                  ? controlMarkTransition(reduce)
                   : reduce || enters()
                     ? undefined
                     : `opacity var(--duration-quick) ${EASE_OUT}`,
