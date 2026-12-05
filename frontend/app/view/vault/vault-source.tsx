@@ -173,7 +173,7 @@ export function MachineCopyFields(props: { fields: Record<string, string>; setFi
                     {input("source_key")}
                 </Field>
                 <Show when={kind() === AWS}>
-                    <Field label={t("vault.machineCopy.region")} layout="compact" description="e.g. us-east-1; empty for this computer's default">
+                    <Field label={t("vault.machineCopy.region")} layout="compact" description={t("vault.machineCopy.regionExample")}>
                         {input("source_region")}
                     </Field>
                     <Field label={t("vault.machineCopy.profile")} layout="compact" description={t("vault.machineCopy.profileDescription")}>
