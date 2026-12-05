@@ -264,6 +264,33 @@ fn a_guard_with_other_numbers_is_body_and_the_right_one_closes() {
 }
 
 #[test]
+fn the_closing_guard_may_follow_the_last_body_line_directly() {
+    // tmux ends a `capture-pane -p` body without a line break when the pane's bottom row has
+    // text, and writes the guard right after it.
+    let events = parse(b"%begin 5 6 1\nfirst\nlast line%end 5 6 1\n%window-add @1\n");
+    let [Event::Reply(r), Event::Notification(Notification::WindowAdd { .. })] = events.as_slice()
+    else {
+        panic!("{events:?}")
+    };
+    assert_eq!(r.status, ReplyStatus::Ok);
+    assert_eq!(r.body_text(), "first\nlast line");
+    let events = parse(b"%begin 5 6 1\noops%error 5 6 1\n");
+    let [Event::Reply(r)] = events.as_slice() else {
+        panic!("{events:?}")
+    };
+    assert_eq!(
+        (r.status, r.body_text().as_str()),
+        (ReplyStatus::Error, "oops")
+    );
+    // Only this block's own numbers close it, whatever comes before them on the line.
+    let events = parse(b"%begin 5 6 1\nx%end 5 7 1\ny%end 5 6 11\nz%end 5 6 1\n");
+    let [Event::Reply(r)] = events.as_slice() else {
+        panic!("{events:?}")
+    };
+    assert_eq!(r.body_text(), "x%end 5 7 1\ny%end 5 6 11\nz");
+}
+
+#[test]
 fn a_new_begin_inside_a_reply_is_body() {
     let events = parse(b"%begin 1 1 1\n%begin 2 2 1\n%end 1 1 1\n");
     let [Event::Reply(r)] = events.as_slice() else {

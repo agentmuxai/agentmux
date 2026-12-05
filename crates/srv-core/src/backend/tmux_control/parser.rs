@@ -3,8 +3,9 @@
 //! The protocol is line based. A command's answer is a block: `%begin time number flags`, the
 //! lines of the answer, then `%end time number flags` or `%error time number flags`. Inside a
 //! block every line is the answer's text, even one that reads like `%exit`, until a line that
-//! closes it with the same three numbers as the `%begin`. Outside a block a line starting with
-//! `%` is a notification.
+//! ends with the closing guard carrying the same three numbers as the `%begin` (usually a line
+//! of its own; after a last body line that has no line break, tmux writes it on that line).
+//! Outside a block a line starting with `%` is a notification.
 //!
 //! `tmux -CC` wraps the stream in a terminal control string: `ESC P 1000 p` before the first line
 //! and `ESC \` after the last. The parser drops both. Lines end with `\n`, or `\r\n` on a pty.
@@ -42,6 +43,9 @@ struct Block {
     time: u64,
     number: u64,
     flags: u32,
+    /// The bytes that end the block, `%end time number flags`, and `%error ...` likewise.
+    end_tail: Vec<u8>,
+    error_tail: Vec<u8>,
     body: Vec<u8>,
     lines: usize,
     truncated: bool,
@@ -115,7 +119,10 @@ impl Parser {
     fn handle(&mut self, mut line: Vec<u8>, cut_from: Option<usize>, out: &mut Vec<Event>) {
         if let Some(mut block) = self.block.take() {
             if cut_from.is_none() {
-                if let Some(status) = closes(&line, &block) {
+                if let Some((status, before)) = closes(&line, &block) {
+                    if before > 0 {
+                        block.add_line(&line[..before], false, self.max_body);
+                    }
                     out.push(Event::Reply(block.into_reply(status)));
                     return;
                 }
@@ -178,26 +185,40 @@ impl Block {
 /// `%begin time number flags` and nothing else on the line.
 fn open_block(line: &[u8]) -> Option<Block> {
     let (time, number, flags) = guard(line.strip_prefix(b"%begin ")?)?;
+    let flags = u32::try_from(flags).ok()?;
     Some(Block {
         time,
         number,
-        flags: u32::try_from(flags).ok()?,
+        flags,
+        end_tail: tail("%end", time, number, flags),
+        error_tail: tail("%error", time, number, flags),
         body: Vec::new(),
         lines: 0,
         truncated: false,
     })
 }
 
-/// `%end` or `%error` with the numbers of the open block.
-fn closes(line: &[u8], block: &Block) -> Option<ReplyStatus> {
-    let (status, rest) = if let Some(rest) = line.strip_prefix(b"%end ") {
-        (ReplyStatus::Ok, rest)
-    } else {
-        (ReplyStatus::Error, line.strip_prefix(b"%error ")?)
-    };
-    let (time, number, flags) = guard(rest)?;
-    let same = time == block.time && number == block.number && flags == u64::from(block.flags);
-    same.then_some(status)
+/// `%end` or `%error` with the numbers of the open block, and how many bytes of the line come
+/// before it. That is 0 for a line of its own. It is more when the body's last line has no line
+/// break of its own: `capture-pane -p` of a pane whose bottom row holds text ends its text
+/// without one, and tmux writes the guard right after it (recorded in
+/// `fixtures/builders-C.raw`). The guard has to be the end of the line and carry the block's
+/// own time, number and flags.
+fn closes(line: &[u8], block: &Block) -> Option<(ReplyStatus, usize)> {
+    for (status, tail) in [
+        (ReplyStatus::Ok, &block.end_tail),
+        (ReplyStatus::Error, &block.error_tail),
+    ] {
+        if let Some(before) = line.strip_suffix(tail.as_slice()) {
+            return Some((status, before.len()));
+        }
+    }
+    None
+}
+
+/// `%end 1796491965 283 1`, the line that closes a block opened with those numbers.
+fn tail(word: &str, time: u64, number: u64, flags: u32) -> Vec<u8> {
+    format!("{word} {time} {number} {flags}").into_bytes()
 }
 
 /// `time number flags`: three decimal numbers.

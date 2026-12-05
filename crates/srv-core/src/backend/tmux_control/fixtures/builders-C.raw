@@ -1,120 +1,166 @@
-%begin 1796492625 259 0
-%end 1796492625 259 0
+%begin 1796496333 259 0
+%end 1796496333 259 0
 %window-add @0
 %sessions-changed
 %session-changed $0 fx
-%begin 1796492625 265 1
-%end 1796492625 265 1
+%begin 1796496333 265 1
+%end 1796496333 265 1
 %output %0 echo "hi" $HOME\015\012
-%output %0 \033[?2004hroot@938d66137873:/# 
-%output %0 echo "hi" $HOME\015\012\033[?2004l\015
-%output %0 hi /root\015\012\033[?2004hroot@938d66137873:/# 
-%begin 1796492625 266 1
-%end 1796492625 266 1
-%output %0 echo hex\015\012\033[?2004l\015hex\015\012\033[?2004hroot@938d66137873:/# 
-%begin 1796492626 267 1
-%end 1796492626 267 1
-%output %0 \033[H\033[Jroot@938d66137873:/# \015\012\033[?2004l\015
-%output %0 \033[?2004hroot@938d66137873:/# 
-%begin 1796492626 268 1
-%end 1796492626 268 1
+%output %0 \033[?2004h
+%output %0 root@ebe4aecb6987:/# 
+%output %0 echo "hi" $HOME\015\012
+%output %0 \033[?2004l\015
+%output %0 hi /root\015\012\033[?2004hroot@ebe4aecb6987:/# 
+%begin 1796496333 266 1
+%end 1796496333 266 1
+%output %0 echo hex\015\012\033[?2004l\015hex\015\012
+%output %0 \033[?2004hroot@ebe4aecb6987:/# 
+%begin 1796496333 267 1
+%end 1796496333 267 1
+%output %0 \033[H\033[Jroot@ebe4aecb6987:/# \015\012\033[?2004l\015\033[?2004hroot@ebe4aecb6987:/# 
+%begin 1796496334 268 1
+%end 1796496334 268 1
 %session-window-changed $0 @1
 %window-add @1
-%output %1 \033[?2004hroot@938d66137873:/tmp# 
-%begin 1796492626 271 1
-%end 1796492626 271 1
+%output %1 \033[?2004hroot@ebe4aecb6987:/tmp# 
+%begin 1796496334 271 1
+%end 1796496334 271 1
 %window-pane-changed @1 %2
 %layout-change @1 020a,80x24,0,0{40x24,0,0,1,39x24,41,0,2} 020a,80x24,0,0{40x24,0,0,1,39x24,41,0,2} *
-%output %1 \015\033[K\015root@938d66137873:/tmp# 
-%output %2 \033[?2004hroot@938d66137873:/tmp# 
-%begin 1796492627 274 1
-%end 1796492627 274 1
+%output %1 \015\033[K\015root@ebe4aecb6987:/tmp# 
+%output %2 \033[?2004hroot@ebe4aecb6987:/tmp# 
+%begin 1796496335 274 1
+%end 1796496335 274 1
 %layout-change @1 fd19,80x24,0,0{30x24,0,0,1,49x24,31,0,2} fd19,80x24,0,0{30x24,0,0,1,49x24,31,0,2} *
-%output %1 \015\033[K\015root@938d66137873:/tmp# 
-%output %2 \015\033[K\015root@938d66137873:/tmp# 
-%begin 1796492627 276 1
-%end 1796492627 276 1
+%output %1 \015\033[K\015root@ebe4aecb6987:/tmp# 
+%output %2 \015\033[K\015root@ebe4aecb6987:/tmp# 
+%begin 1796496335 276 1
+%end 1796496335 276 1
 %window-pane-changed @1 %1
 %layout-change @1 fd19,80x24,0,0{30x24,0,0,1,49x24,31,0,2} b25e,80x24,0,0,1 *Z
-%output %1 \015\033[K\015root@938d66137873:/tmp# 
-%begin 1796492628 279 1
-%end 1796492628 279 1
+%output %1 \015\033[K\015root@ebe4aecb6987:/tmp# 
+%begin 1796496335 279 1
+%end 1796496335 279 1
 %layout-change @1 fd19,80x24,0,0{30x24,0,0,1,49x24,31,0,2} fd19,80x24,0,0{30x24,0,0,1,49x24,31,0,2} *
-%output %1 \015\033[K\015root@938d66137873:/tmp# 
-%begin 1796492628 281 1
-%end 1796492628 281 1
+%output %1 \015\033[K\015root@ebe4aecb6987:/tmp# 
+%begin 1796496336 281 1
+%end 1796496336 281 1
 %layout-change @0 a87d,100x30,0,0,0 a87d,100x30,0,0,0 -
 %layout-change @1 e69f,100x30,0,0{40x30,0,0,1,59x30,41,0,2} e69f,100x30,0,0{40x30,0,0,1,59x30,41,0,2} *
-%output %0 \015\033[K\015root@938d66137873:/# 
-%output %2 \015\033[K\015root@938d66137873:/tmp# 
-%output %1 \015\033[K\015root@938d66137873:/tmp# 
-%begin 1796492628 286 1
-%end 1796492628 286 1
+%output %0 \015\033[K\015root@ebe4aecb6987:/# 
+%output %2 \015\033[K\015root@ebe4aecb6987:/tmp# 
+%output %1 \015\033[K\015root@ebe4aecb6987:/tmp# 
+%begin 1796496336 286 1
+%end 1796496336 286 1
 %layout-change @0 a29d,90x20,0,0,0 a29d,90x20,0,0,0 -
 %layout-change @1 e69f,100x30,0,0{40x30,0,0,1,59x30,41,0,2} e69f,100x30,0,0{40x30,0,0,1,59x30,41,0,2} *
-%output %0 \015\033[K\015root@938d66137873:/# 
-%begin 1796492629 291 1
-%end 1796492629 291 1
-%begin 1796492629 292 1
+%output %0 \015\033[K\015root@ebe4aecb6987:/# 
+%begin 1796496337 291 1
+%end 1796496337 291 1
+%begin 1796496337 292 1
 %pause %0
-%end 1796492629 292 1
-%begin 1796492630 293 1
+%end 1796496337 292 1
+%begin 1796496337 293 1
 %continue %0
-%end 1796492630 293 1
-%begin 1796492630 294 1
-%end 1796492630 294 1
-%begin 1796492630 295 1
-%end 1796492630 295 1
-%begin 1796492631 296 1
-%end 1796492631 296 1
+%end 1796496337 293 1
+%begin 1796496338 294 1
+%end 1796496338 294 1
+%begin 1796496338 295 1
+%end 1796496338 295 1
+%begin 1796496339 296 1
+%end 1796496339 296 1
 %subscription-changed sub1 $0 @0 0 %0 : 90
 %subscription-changed sub2 $0 - - - : fx
 %subscription-changed sub3 $0 @0 0 - : bash
 %subscription-changed sub3 $0 @1 1 - : a#b
-%begin 1796492631 297 1
-%end 1796492631 297 1
-%begin 1796492632 298 1
+%begin 1796496339 297 1
+%end 1796496339 297 1
+%begin 1796496339 298 1
 @0 bash
 @1 a#b
-%end 1796492632 298 1
-%begin 1796492632 299 1
+%end 1796496339 298 1
+%begin 1796496340 299 1
 %0 90x20
 %1 40x30
 %2 59x30
-%end 1796492632 299 1
-%begin 1796492632 300 1
+%end 1796496340 299 1
+%begin 1796496340 300 1
 $0 fx
-%end 1796492632 300 1
-%begin 1796492633 301 1
+%end 1796496340 300 1
+%begin 1796496341 301 1
 echo "hi" $HOME
-root@938d66137873:/# echo "hi" $HOME
+root@ebe4aecb6987:/# echo "hi" $HOME
 hi /root
-root@938d66137873:/# echo hex
+root@ebe4aecb6987:/# echo hex
 hex
-root@938d66137873:/# 
-%end 1796492633 301 1
-%begin 1796492633 302 1
+root@ebe4aecb6987:/# 
+%end 1796496341 301 1
+%begin 1796496341 302 1
 %0 90
-%end 1796492633 302 1
-%begin 1796492634 303 1
-%end 1796492634 303 1
-%begin 1796492634 304 1
-%end 1796492634 304 1
+%end 1796496341 302 1
+%begin 1796496341 303 1
+%end 1796496341 303 1
+%begin 1796496342 304 1
+%end 1796496342 304 1
 %session-window-changed $0 @0
-%begin 1796492634 306 1
-%end 1796492634 306 1
+%begin 1796496342 306 1
+%end 1796496342 306 1
 %window-renamed @1 x #y "q" \$z
-%begin 1796492635 308 1
-%end 1796492635 308 1
+%begin 1796496343 308 1
+%end 1796496343 308 1
 %layout-change @1 a87e,100x30,0,0,1 a87e,100x30,0,0,1 -
-%extended-output %1 0 : \015\033[K\015root@938d66137873:/tmp# 
+%extended-output %1 0 : \015\033[K\015root@ebe4aecb6987:/tmp# 
 %subscription-changed sub3 $0 @1 1 - : x #y "q" \$z
-%begin 1796492635 310 1
-%end 1796492635 310 1
+%begin 1796496343 310 1
+%end 1796496343 310 1
 %unlinked-window-close @1
-%begin 1796492636 312 1
-%end 1796492636 312 1
+%begin 1796496343 312 1
+%end 1796496343 312 1
 %session-changed $0 fx
-%begin 1796492636 314 1
-%end 1796492636 314 1
+%begin 1796496344 314 1
+%end 1796496344 314 1
+%extended-output %0 0 : -t%9 -la --help
+%begin 1796496344 315 1
+%end 1796496344 315 1
+%extended-output %0 0 : -t%9
+%begin 1796496345 316 1
+root@ebe4aecb6987:/#
+root@ebe4aecb6987:/# -t%9 -la --help-t%9
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+%end 1796496345 316 1
+%begin 1796496345 317 1
+%end 1796496345 317 1
+%window-renamed @0 -x
+%begin 1796496345 319 1
+-la
+%end 1796496345 319 1
+%subscription-changed sub3 $0 @0 0 - : -x
+%begin 1796496346 320 1
+%end 1796496346 320 1
+%session-window-changed $0 @2
+%window-add @2
+%extended-output %3 0 : \033[?2004hroot@ebe4aecb6987:/tmp# 
+%begin 1796496346 323 1
+-x @0 -x
+-x @2 -x
+%end 1796496346 323 1
+%begin 1796496347 324 1
+%end 1796496347 324 1
 %exit

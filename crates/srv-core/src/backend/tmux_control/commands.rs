@@ -64,9 +64,13 @@ fn built(line: String) -> Command {
     Command(line)
 }
 
-/// `send-keys -t %N -l "text"`: the text typed as it is, no key names read.
+/// `send-keys -t %N -l -- "text"`: the text typed as it is, no key names read.
+///
+/// Every builder that ends in free text (or key names) puts `--` before it. tmux reads the
+/// arguments after its own parsing, which has dropped the quotes, so a quoted `"-t%9"` would
+/// still be taken for a flag and could aim the command at another pane.
 pub fn send_keys_literal(pane: PaneId, text: &str) -> Command {
-    built(format!("send-keys -t {pane} -l {}", quote_arg(text)))
+    built(format!("send-keys -t {pane} -l -- {}", quote_arg(text)))
 }
 
 /// `send-keys -t %N -H 68 65 ...`: raw bytes, in commands of at most [`HEX_CHUNK`] bytes
@@ -85,7 +89,7 @@ pub fn send_keys_hex(pane: PaneId, bytes: &[u8]) -> Vec<Command> {
 /// another argument; tmux types a name it does not know as text.
 pub fn send_keys_named(pane: PaneId, keys: &[&str]) -> Command {
     let keys: Vec<String> = keys.iter().map(|k| quote_arg(k)).collect();
-    built(format!("send-keys -t {pane} {}", keys.join(" ")))
+    built(format!("send-keys -t {pane} -- {}", keys.join(" ")))
 }
 
 /// `resize-pane -t %N -x W -y H`, whichever are given.
@@ -251,10 +255,13 @@ pub fn capture_pane(pane: PaneId, options: CaptureOptions) -> Command {
     built(line)
 }
 
-/// `display-message -p [-t target] "format"`: the expanded format comes back as the body.
+/// `display-message -p [-t target] -- "format"`: the expanded format comes back as the body.
 pub fn display_message(pane: Option<PaneId>, format: &str) -> Command {
     let target = pane.map(|p| format!(" -t {p}")).unwrap_or_default();
-    built(format!("display-message -p{target} {}", quote_arg(format)))
+    built(format!(
+        "display-message -p{target} -- {}",
+        quote_arg(format)
+    ))
 }
 
 pub fn select_pane(pane: PaneId) -> Command {
@@ -297,10 +304,10 @@ pub fn kill_window(window: WindowId) -> Command {
     built(format!("kill-window -t {window}"))
 }
 
-/// `rename-window -t @N "name"`; `#` in the name is kept as typed.
+/// `rename-window -t @N -- "name"`; `#` in the name is kept as typed.
 pub fn rename_window(window: WindowId, name: &str) -> Command {
     built(format!(
-        "rename-window -t {window} {}",
+        "rename-window -t {window} -- {}",
         quote_arg(&escape_format(name))
     ))
 }

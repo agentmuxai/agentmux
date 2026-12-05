@@ -16,6 +16,8 @@ const TWO_CLIENTS: &[u8] = include_bytes!("fixtures/two-clients-C.raw");
 const EXIT_KILL_SERVER: &[u8] = include_bytes!("fixtures/exit-kill-server.raw");
 const EXIT_KILL_SESSION: &[u8] = include_bytes!("fixtures/exit-kill-session.raw");
 const CONFIG_ERROR: &[u8] = include_bytes!("fixtures/config-error-C.raw");
+const BUILDERS: &[u8] = include_bytes!("fixtures/builders-C.raw");
+const LEADING_DASH: &[u8] = include_bytes!("fixtures/leading-dash-C.raw");
 
 const ALL: &[(&str, &[u8])] = &[
     ("basic-C", BASIC),
@@ -28,6 +30,8 @@ const ALL: &[(&str, &[u8])] = &[
     ("exit-kill-server", EXIT_KILL_SERVER),
     ("exit-kill-session", EXIT_KILL_SESSION),
     ("config-error-C", CONFIG_ERROR),
+    ("builders-C", BUILDERS),
+    ("leading-dash-C", LEADING_DASH),
 ];
 
 /// Everything in `bytes`, fed in pieces of `piece` bytes, then the end of the stream.

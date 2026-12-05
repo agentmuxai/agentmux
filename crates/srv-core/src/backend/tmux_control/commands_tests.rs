@@ -19,7 +19,7 @@ fn built() -> Vec<(Command, &'static str)> {
     let mut v = vec![
         (
             send_keys_literal(P0, "echo \"hi\" $HOME\n"),
-            r#"send-keys -t %0 -l "echo \"hi\" \$HOME\012""#,
+            r#"send-keys -t %0 -l -- "echo \"hi\" \$HOME\012""#,
         ),
         (
             send_keys_hex(P0, b"echo hex\r").remove(0),
@@ -27,7 +27,7 @@ fn built() -> Vec<(Command, &'static str)> {
         ),
         (
             send_keys_named(P0, &["C-l", "Enter"]),
-            r#"send-keys -t %0 "C-l" "Enter""#,
+            r#"send-keys -t %0 -- "C-l" "Enter""#,
         ),
         (
             new_window(Some("a#b"), Some("/tmp")),
@@ -95,18 +95,56 @@ fn more() -> Vec<(Command, &'static str)> {
         ),
         (
             display_message(Some(P0), "#{pane_id} #{pane_width}"),
-            r##"display-message -p -t %0 "#{pane_id} #{pane_width}""##,
+            r##"display-message -p -t %0 -- "#{pane_id} #{pane_width}""##,
         ),
         (select_pane(P0), "select-pane -t %0"),
         (select_window(WindowId(0)), "select-window -t @0"),
         (
             rename_window(WindowId(1), "x #y \"q\" $z"),
-            r#"rename-window -t @1 "x ##y \"q\" \$z""#,
+            r#"rename-window -t @1 -- "x ##y \"q\" \$z""#,
         ),
         (kill_pane(PaneId(2)), "kill-pane -t %2"),
         (kill_window(WindowId(1)), "kill-window -t @1"),
         (switch_session(SessionId(0)), "switch-client -t $0"),
-        (detach(), "detach-client"),
+    ]
+    .into_iter()
+    .chain(leading_dash())
+    .chain([(detach(), "detach-client")])
+    .collect()
+}
+
+/// Free text that starts with `-`, which tmux would read as flags without the `--`.
+fn leading_dash() -> Vec<(Command, &'static str)> {
+    vec![
+        (
+            send_keys_literal(P0, "-t%9 -la --help"),
+            r#"send-keys -t %0 -l -- "-t%9 -la --help""#,
+        ),
+        (
+            send_keys_named(P0, &["-t%9"]),
+            r#"send-keys -t %0 -- "-t%9""#,
+        ),
+        (
+            capture_pane(P0, CaptureOptions::default()),
+            "capture-pane -p -t %0",
+        ),
+        (
+            rename_window(WindowId(0), "-x"),
+            r#"rename-window -t @0 -- "-x""#,
+        ),
+        (
+            display_message(Some(P0), "-la"),
+            r#"display-message -p -t %0 -- "-la""#,
+        ),
+        // The value of a flag is the next argument whatever it starts with.
+        (
+            new_window(Some("-x"), Some("/tmp")),
+            r#"new-window -n "-x" -c "/tmp""#,
+        ),
+        (
+            list_windows(false, Some("-x #{window_id} #{window_name}")),
+            r##"list-windows -F "-x #{window_id} #{window_name}""##,
+        ),
     ]
 }
 
@@ -135,12 +173,30 @@ fn tmux_accepted_every_recorded_line() {
             _ => None,
         })
         .collect();
-    // One reply per line sent (record-4.sh sends 28; the table here is one short of the lines
-    // that have no builder).
-    assert!(replies.len() >= 28, "{}", replies.len());
+    // One reply per command the script sends in its first run (`detach-client` gets an empty
+    // one before `%exit`).
+    let sent = RECORD
+        .lines()
+        .take_while(|l| !l.starts_with(") | tmux"))
+        .filter(|l| l.trim_start().starts_with('\''))
+        .count();
+    assert_eq!(replies.len(), sent, "one reply per command sent");
+    // Every line of that run is one a builder makes (the script repeats `resize-pane -Z`).
+    for line in RECORD
+        .lines()
+        .take_while(|l| !l.starts_with(") | tmux"))
+        .filter(|l| l.trim_start().starts_with('\''))
+    {
+        let line = line.trim().trim_end_matches('\\').trim();
+        let line = line.trim_matches('\'');
+        assert!(built().iter().any(|(_, want)| *want == line), "{line}");
+    }
     assert!(replies.iter().all(|r| r.status == ReplyStatus::Ok));
     // And they did what they say: the typed text reached the pane, the rename took, the size too.
     let text = String::from_utf8_lossy(ANSWERS).into_owned();
+    // Free text that starts with `-` arrived as text, in the pane and in the names.
+    assert!(text.contains("-t%9 -la --help-t%9"));
+    assert!(text.contains("%window-renamed @0 -x"));
     assert!(text.contains("hi /root"));
     assert!(text.contains("%window-renamed @1 x #y"));
     assert!(text.contains("%layout-change @0 a29d,90x20,0,0,0"));
@@ -168,6 +224,56 @@ fn text_from_outside_cannot_end_the_command() {
     }
     // The quoted form has no bare quote, backslash or dollar inside.
     assert_eq!(quote_arg("a\"b\\c$d\ne"), r#""a\"b\\c\$d\012e""#);
+}
+
+#[test]
+fn free_text_follows_a_double_dash_so_it_is_never_a_flag() {
+    for text in ["-t%9", "-la", "--help", "-", "--", "-x", "", "a -b"] {
+        let commands = [
+            send_keys_literal(P0, text),
+            send_keys_named(P0, &[text]),
+            display_message(Some(P0), text),
+            display_message(None, text),
+            rename_window(WindowId(0), text),
+        ];
+        for command in commands {
+            let (flags, free) = command
+                .as_str()
+                .split_once(" -- ")
+                .unwrap_or_else(|| panic!("no `--` in {command}"));
+            assert!(free.starts_with(&quote_arg(text)), "{command}");
+            assert!(!flags.contains(&quote_arg(text)), "{command}");
+        }
+    }
+}
+
+#[test]
+fn without_the_double_dash_tmux_reads_the_text_as_flags() {
+    // The recorded proof: the same text, sent bare, retargeted the keys (no pane %9) and
+    // failed as unknown flags; after `--` it was typed.
+    let mut events = Vec::new();
+    let mut parser = Parser::new();
+    parser.feed(include_bytes!("fixtures/leading-dash-C.raw"), &mut events);
+    let replies: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Reply(r) if r.is_client_command() => Some(r),
+            _ => None,
+        })
+        .collect();
+    let statuses: Vec<ReplyStatus> = replies.iter().map(|r| r.status).collect();
+    let (bad, good) = (ReplyStatus::Error, ReplyStatus::Ok);
+    // The last is `detach-client`, answered with an empty reply before `%exit`.
+    assert_eq!(statuses, [bad, bad, bad, good, good]);
+    assert_eq!(replies[0].body_text(), "can't find pane: %9");
+    assert_eq!(
+        replies[1].body_text(),
+        "parse error: command send-keys: unknown flag -a"
+    );
+    assert_eq!(
+        replies[2].body_text(),
+        "parse error: command rename-window: unknown flag -x"
+    );
 }
 
 #[test]
