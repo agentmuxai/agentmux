@@ -191,6 +191,74 @@ describe("usePaneBodyHold during a drag", () => {
                 restore();
             });
 
+            it("share a frame when they cost it nothing: six light panes are not six frames behind", () => {
+                const frs = [0, 1, 2, 3, 4, 5].map((i) => frame({ w: 200 + i * 10, h: 300 }));
+                const [dragging, setDragging] = createSignal(true);
+                const ms = frs.map((fr) => mount(dragging, fr.el));
+                let worst = 0;
+                for (let i = 1; i <= 40; i++) {
+                    frs.forEach((fr, k) => (fr.size.w = 200 + k * 10 + i * 10));
+                    move();
+                    frames(1);
+                    if (i > 12) {
+                        const behind = Math.max(...ms.map((m, k) => (200 + k * 10 + i * 10 - m.hold()!.width) / 10));
+                        worst = Math.max(worst, behind);
+                    }
+                }
+                // Once each has been tried (one a frame), the bodies are at most two frames behind, not six.
+                expect(worst).toBeLessThanOrEqual(2);
+                setDragging(false);
+                ms.forEach((m) => m.dispose());
+            });
+
+            it("share fewer when the shared frame is late, down to one, and none is called heavy for it", () => {
+                const restore = slowFrames();
+                const frs = [0, 1, 2, 3].map((i) => frame({ w: 200 + i * 10, h: 300 }));
+                const [dragging, setDragging] = createSignal(true);
+                const ms = frs.map((fr) => mount(dragging, fr.el));
+                for (let i = 1; i <= 30; i++) {
+                    frs.forEach((fr, k) => (fr.size.w = 200 + k * 10 + i * 10));
+                    move();
+                    vi.advanceTimersByTime(26);
+                }
+                // Each frame costs more than a frame, so each catch-up runs alone, on the pace: nobody runs every frame.
+                expect(ms.some((m, k) => 200 + k * 10 + 30 * 10 - m.hold()!.width >= 50)).toBe(true);
+                setDragging(false);
+                ms.forEach((m) => m.dispose());
+                restore();
+            });
+
+            it("is cheap again after one late frame, once a quiet catch-up shows it is (a body is not heavy for the rest of the drag)", () => {
+                const delays = [16, 40]; // the frame after its first catch-up begins late: the body is called heavy
+                const spy = vi
+                    .spyOn(window, "requestAnimationFrame")
+                    .mockImplementation((cb) => window.setTimeout(() => cb(performance.now()), delays.shift() ?? 16) as unknown as number);
+                const cancel = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => window.clearTimeout(id));
+                const f = frame({ w: 400, h: 300 });
+                const [dragging, setDragging] = createSignal(true);
+                const { hold, dispose } = mount(dragging, f.el);
+                f.size.w = 410;
+                vi.advanceTimersByTime(16 + 40); // caught up in frame 1, found heavy in frame 2
+                f.size.w = 500;
+                for (let i = 0; i < 6; i++) {
+                    move();
+                    vi.advanceTimersByTime(16);
+                }
+                expect(hold()!.width).toBe(410); // heavy: it waits for a pause
+                vi.advanceTimersByTime(DRAG_PAUSE_MS + 48); // the pause: it catches up, and the frame after it is quiet
+                expect(hold()!.width).toBe(500);
+                for (let i = 1; i <= 8; i++) {
+                    f.size.w = 500 + i * 10;
+                    move();
+                    vi.advanceTimersByTime(16);
+                }
+                expect(hold()!.width).toBeGreaterThanOrEqual(500 + 6 * 10); // cheap again: within a frame or two
+                setDragging(false);
+                dispose();
+                spy.mockRestore();
+                cancel.mockRestore();
+            });
+
             it("is not made to wait by a heavy body, and a heavy body is not made to run by it", () => {
                 const agent = frame({ w: 400, h: 300 });
                 const term = frame({ w: 200, h: 300 });
@@ -211,7 +279,7 @@ describe("usePaneBodyHold during a drag", () => {
             });
         });
 
-        it("lays out one body in a frame, not all of them in one", () => {
+        it("lays out a body in the first frame alone, then a few at a time, not all of them in one", () => {
             const a = frame({ w: 400, h: 300 });
             const b = frame({ w: 200, h: 300 });
             const c = frame({ w: 300, h: 300 });
@@ -225,7 +293,8 @@ describe("usePaneBodyHold during a drag", () => {
                 frames(1);
                 most = Math.max(most, changed() - before);
             }
-            expect(most).toBe(1);
+            // The first catch-up is alone in its frame (its cost is not known); sharing starts once it cost nothing.
+            expect(most).toBeLessThan(3);
             expect(changed()).toBe(3);
             setDragging(false);
             holds.forEach((m) => m.dispose());
