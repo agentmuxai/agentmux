@@ -20,7 +20,7 @@ vi.mock("@/util/app-api", () => ({
     getApi: () => ({ browserPanes: { create: async () => {}, close: async () => {} } }),
 }));
 vi.mock("@/app/workspace/floater-resize", () => ({ FLOATER_BROWSER_EDGE_INSET: 4 }));
-vi.mock("@/app/platform/pane-backend", () => ({ isViewsPanesOnWindows: () => false }));
+vi.mock("@/app/platform/pane-backend", () => ({ isViewsPanesOnWindows: () => false, panePanelMode: () => "strip" }));
 vi.mock("@/app/store/focusManager", () => ({ focusManager: { claimFocusOnMount: () => {} } }));
 const [visibility, setVisibility] = createSignal<"active" | "dormant">("active");
 vi.mock("@/app/block/pane-tab-visibility", () => ({ usePaneTabVisibility: () => visibility }));
