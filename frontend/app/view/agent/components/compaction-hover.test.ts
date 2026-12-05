@@ -47,10 +47,10 @@ describe("a compaction the agent scheduled itself", () => {
         expect(lines[0]).toContain("the agent chose to compact (Agents compact)");
     });
 
-    it("is still the person's /compact when none was sent, or the agent's was sent after it, or long before it", () => {
-        expect(compactionHistoryLines({ last: manual(at + 1_000), agentSentAt: null })[0]).toContain("you ran /compact");
-        expect(compactionHistoryLines({ last: manual(at - 1_000), agentSentAt: at })[0]).toContain("you ran /compact");
-        expect(compactionHistoryLines({ last: manual(at + AGENT_COMPACT_WINDOW_MS + 1), agentSentAt: at })[0]).toContain("you ran /compact");
+    it("is still an unattributed /compact when none was sent, or the agent's was sent after it, or long before it", () => {
+        expect(compactionHistoryLines({ last: manual(at + 1_000), agentSentAt: null })[0]).toContain("a /compact, and the CLI does not say who ran it");
+        expect(compactionHistoryLines({ last: manual(at - 1_000), agentSentAt: at })[0]).toContain("a /compact, and the CLI does not say who ran it");
+        expect(compactionHistoryLines({ last: manual(at + AGENT_COMPACT_WINDOW_MS + 1), agentSentAt: at })[0]).toContain("a /compact, and the CLI does not say who ran it");
     });
 
     it("never turns an automatic compaction into the agent's", () => {
