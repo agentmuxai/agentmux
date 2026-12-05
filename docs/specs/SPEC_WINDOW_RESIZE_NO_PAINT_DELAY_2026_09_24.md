@@ -44,6 +44,9 @@ concern is real, but it belongs on the PTY resize, not on the on-screen grid.
 
 ### 2.2 Delays that hold pane content back
 
+> [!NOTE]
+> **Correction, 2026-12-04** (audit `docs/reports/REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04.md`). Historical: this table is the 2026-09-24 state. A terminal's refit is no longer a 50 ms trailing debounce: it refits live, at most `LIVE_REFITS_PER_FRAME` (2) a frame on a time credit (`frontend/app/view/term/term-resize-policy.ts`).
+
 | # | Where | Delay | What is held back | Visible mid-drag |
 |---|---|---|---|---|
 | D1 | [`frontend/app/view/term/termwrap.ts:132`](../../frontend/app/view/term/termwrap.ts) `handleResize_debounced = debounce(50, …)`, called by the ResizeObserver at `term.tsx:213-216` | 50 ms, **trailing** | xterm grid refit (`customFit` → `terminal.resize`) **and** the PTY size (`sendTermSize`) | **Yes, the main symptom.** The grid is frozen for the whole drag. |
@@ -127,6 +130,9 @@ bug #1735 found and removed for the tile layout ("updateTree() only ran once —
 
 ### 4.1 Terminal (D1, D2): split the visual refit from the PTY resize
 
+> [!NOTE]
+> **Correction, 2026-12-04** (audit `docs/reports/REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04.md`). "Every frame, no timer" is as built: up to two refits a frame, on a time credit (`term-resize-policy.ts`), not unbounded.
+
 Replace the single trailing debounce with two separate policies:
 
 1. **Visual refit: every frame, no timer.** The ResizeObserver callback calls
@@ -181,6 +187,9 @@ should be coalesced. No change, apart from confirming it flushes on unmount.
 - Delete the stale `content-visibility: auto` claim in `_document.scss:133`.
 
 ### 4.5 Rule for future work
+
+> [!NOTE]
+> **Correction, 2026-12-04** (audit `docs/reports/REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04.md`). This rule was written for window resize and was not applied to the splitter drag, whose held bodies repaint on a clock (`frontend/app/block/pane-body-hold.ts`). The splitter drag is under the same rule; see `docs/specs/SPEC_PANE_RESIZE_LIVE_CONTENT_2026_12_04.md` for the history, the measurements and the change.
 
 > A resize handler must never gate **painting** behind a trailing debounce.
 > Paint-side work runs on every ResizeObserver tick; coalesce to one per frame

@@ -3,6 +3,10 @@
 **Date:** 2026-10-06
 **Status:** analysis. Measurements in §2, how it works today in §3, causes in §4, options in §5, recommendation and plan in §6. §5.1 is implemented in the PR that adds this doc; results in §8.
 **Author:** Agent4
+
+> [!NOTE]
+> **Correction, 2026-12-04** (audit `docs/reports/REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04.md`). Scope: "fast drag" in this analysis is a window grow, not a splitter drag; its numbers say nothing about the splitter drag's held bodies (`docs/specs/SPEC_PANE_RESIZE_LIVE_CONTENT_2026_12_04.md`).
+
 **Trigger:** Repo owner, 2026-10-06: *"when resizing a window tab full of browser panes, there is heavy latency. The DOM on each pane appears as a slow moving ghost lagging behind the resize. So the browser pane is actually quite touchy, and it may need a rethink. There are a lot of edge case patches like panels that expand over the DOM. Take a serious look at the current structure. Write a report that puts performance above all else."*
 **Related:** `ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md` (the DOM side of resize, now at or near 60 fps), `SPEC_NATIVE_BROWSER_PANE_2026_04_17.md` and `reports/BROWSER_PANE_DEFINITIVE_2026_04_17.md` (why panes are native), `ANALYSIS_BROWSER_PANE_AIRSPACE_ARCHITECTURE_2026_05_30.md`, `SPEC_PANE_OVERLAY_AUTO_CLIP_2026_05_11.md`, `architecture/PANE_LAYOUT_AND_REFLOW_ARCHITECTURE.md`.
 

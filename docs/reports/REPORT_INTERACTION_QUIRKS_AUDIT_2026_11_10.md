@@ -42,6 +42,9 @@ The loop (2026-11-10 16:53:20 to 17:06:00) is shown apart. "Forced" is the layou
 | 15 | `DOMWindow.ondrop` | 10 | 2.5 s | 206 / 816 ms | 1.1 s | pragmatic-dnd drop |
 | | the rest (about 60 rows) | | under 2.5 s each | | | |
 
+> [!NOTE]
+> **Correction, 2026-12-04** (audit `docs/reports/REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04.md`). Row 12 and the "expected" reading of it are the state before PR #8159: a splitter `pointermove` no longer lays the tree out again and holds the bodies (`pane-body-hold.ts`; PR #7023 and #8686 changed the path). The 47 calls and 4.9 s are not a current figure.
+
 Delegated Solid events (`onclick`, `onfocusin`, `onpointermove`) all show as the framework's one dispatcher function, so the log cannot name the handler that ran. That is the largest remaining blind spot (§5).
 
 ### 2.2 0.60.22 (745 frames, 93 s; the operator's instance from the upgrade to 04:24 UTC on 11-11)

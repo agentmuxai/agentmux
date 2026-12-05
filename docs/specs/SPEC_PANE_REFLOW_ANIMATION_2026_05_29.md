@@ -44,6 +44,10 @@ This same signal/loop coordinates both the DOM-content sizing (§3.2) and the na
 
 ### 3.2 DOM panes — content animates with the wrapper
 - Enable the wrapper transition (`animationTimeS > 0`; the `.animate .tile-node` rule already transitions `width,height,transform`).
+
+> [!NOTE]
+> **Correction, 2026-12-04** (audit `docs/reports/REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04.md`). The next line's "keep the debounce only for the resize-drag path" (and §3.5's "content stays debounced/instant as today") no longer describes the code: there is no debounce here. The inner rect is applied at once in every case (`frontend/layout/lib/layoutModelHooks.ts`). What delays a splitter drag's content is the body hold in `frontend/app/block/pane-body-hold.ts`, which lays a held body out again on its own clock; see `docs/specs/SPEC_PANE_RESIZE_LIVE_CONTENT_2026_12_04.md`.
+
 - Fix the **content** so it animates instead of snapping: on **open/close/split/rebalance** (i.e. *not* a resize drag), apply the new inner rect **immediately** and let the content size transition with the wrapper (add a CSS `transition: width,height` on the block content matching `--animation-time-s`). Keep the **debounce only for the resize-drag path** (`isResizing` already branches at `layoutModelHooks.ts:113`) so dragging a splitter doesn't reflow heavy content every frame.
 - Net: terminal/agent/editor content glides with its wrapper.
 

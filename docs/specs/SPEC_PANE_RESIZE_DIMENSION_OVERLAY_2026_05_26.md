@@ -25,6 +25,9 @@ hit-testing, focus, or pane content.
 
 ### 2.1 Visibility
 
+> [!NOTE]
+> **Correction, 2026-12-04** (audit `docs/reports/REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04.md`). "Every other pane in the same row/column also shifts" (below) holds only with Shift held (`frontend/layout/lib/layoutResize.ts`, the group resize); a plain drag moves the border between the two panes beside it (reversed on 2026-10-31).
+
 The badge mounts on **every visible pane** while `layoutModel.isSplitterDragging()`
 is `true`. It unmounts when the signal flips back to `false` (drag end /
 splitter release / ESC cancel).

@@ -120,11 +120,17 @@ These are covered by `SPEC_WINDOW_RESIZE_NO_PAINT_DELAY_2026_09_24.md`; §4 belo
 
 ### 3.6 Not causes, checked
 
+> [!NOTE]
+> **Correction, 2026-12-04** (audit `docs/reports/REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04.md`). "No `WM_SIZE` ... handling" is the 2026-10-06 build. `crates/cef/src/client/wndproc.rs` now handles `WM_SIZE` for child-window browser panes (`follow_window_size`) and `WM_SIZING` for the Shift window-edge resize.
+
 - **Transparency.** Off in the installed app's settings and in all the dev channels I checked (`window:transparent: false`, `window:opacity: 1.0`). So the layered-window (`WS_EX_LAYERED`) and transparent-background paths aren't in play. The installed app's default background colour of `0xFF000000` would fill black, not grey.
 - **GPU.** Hardware compositing is active, and GPU and Viz threads stay under 10 ms per task.
 - **Native message handling.** No `WM_SIZE` or `WM_ERASEBKGND` handling and no `SetWindowPos` on the main window's resize path. `SetWindowPos` returned in 2–5 ms in every run.
 
 ## 4. The debounces you asked about
+
+> [!NOTE]
+> **Correction, 2026-12-04** (audit `docs/reports/REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04.md`). Historical: the frozen-grid and 50 ms statements in this section are the 2026-10-06 state; terminals now refit live on a per-frame budget (`frontend/app/view/term/term-resize-policy.ts`).
 
 | Delay | Where | State |
 |---|---|---|

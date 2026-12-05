@@ -82,6 +82,9 @@ Workspace.pins: [{ block_id, edge: "left" | "right" | "top" | "bottom", size: fr
 
 ### 5.3 What each tab shows
 
+> [!NOTE]
+> **Correction, 2026-12-04** (audit `docs/reports/REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04.md`). "Follows live while the border is dragged" (below, and in §6 g) is not what a held body does: the showing tab's panes are held at their starting size and catch up on the drag clock (`frontend/app/block/pane-body-hold.ts`; `docs/specs/SPEC_PANE_RESIZE_LIVE_CONTENT_2026_12_04.md`). No document named "pane-border-drag" exists; the behaviour is in that spec.
+
 - A tab is shown already laid out around the pin band. The workspace wraps the whole tab stack in one container whose insets are the pin bands; a pin, an unpin or a pin-border drag changes that one container's insets. No tab's tree is written. Hidden, laid-out tabs resize with the container and settle once; the showing tab follows live while the border is dragged (the held-body repaint from the pane-border-drag work applies to its panes).
 - There is no "moving out of the way" animation on a tab switch. The area was already that size.
 - **A tab with no panes** (b, c): its area shows the empty-tab identity panel (`EmptyTabIdentity`) in the area that is left. The tab is not closed, and an emptied origin tab stays.

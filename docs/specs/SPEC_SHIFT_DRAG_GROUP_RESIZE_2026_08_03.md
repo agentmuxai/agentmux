@@ -22,6 +22,10 @@ changes, no new persisted state beyond what a normal resize already writes.
 
 ---
 
+
+> [!NOTE]
+> **Correction, 2026-12-04** (audit `docs/reports/REPORT_PANE_RESIZE_DOC_AUDIT_2026_12_04.md`). The line numbers into `layoutResize.ts` in this document are of the 2026-08 file. In the current file `onResizeMove` is at `:372`, the held set (`splitterHeldNodeIds`) at `:428`, and the release at `:531-549`; look up by name.
+
 ## 2. Current behavior (baseline, verified by reading the code)
 
 Source: `frontend/layout/lib/TileLayout.{win32,darwin,linux}.tsx` (`ResizeHandle`,
