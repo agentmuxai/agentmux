@@ -39,6 +39,7 @@ mod login_recheck;
 mod fresh;
 mod key_account;
 mod machine;
+mod merge;
 mod moves;
 mod resume;
 mod switch;
@@ -224,6 +225,7 @@ fn refresh() {
         apply(&rt.state, effect);
     }
     switch::apply_pending(&rt.state);
+    merge::run(&rt.state);
     failover::run(&rt.state, &panes);
     login_expiry::run(&rt.state, &panes);
     login_recheck::run(&rt.state, &panes);
