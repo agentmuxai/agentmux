@@ -19,7 +19,7 @@ written. **Scope**: true, but reads as if it covered more.
 | 4 | `HEAVY_VIEWS = {agent}` (`:30`) with its comment | **Wrong scope.** A cost is attributed to a view kind; the comment says "a transcript". Empty and short agent panes share it. | Changes with S2 of the spec; until then, say so in the comment. |
 | 5 | the choice of 500 ms (`DEFAULT_DRAG_REFRESH_MS`) | **Gap.** PR #8386 lists the cost of 500 ms as "Not checked". The 150 and 250 ms lab results of 2026-11-25 (`drag-perf-pace150.json`, `-pace250.json`) were never written down. | Recorded now in the spec, section 2. |
 | 6 | Kanban #48711 closing note ("no evidence of lag since 8411") | **Gap in the evidence.** It read a 0.60.47 log with no `[perf] border-*` lines. The line is written once per drag of five moves or more; the operator's 0.60.56 log has `border-content` lines showing content 423 to 455 ms behind. | Add a note to #48711 and #48765 pointing at the spec. |
-| 7 | `docs/specs/INDEX.md` | **Not a gap.** The index is generated (`scripts/gen-docs-index.mjs`); a spec needs a `**Status:**` line with an enum word, which the new spec has. | None. (Found on building the PR; the first draft of this row was wrong.) |
+| 7 | `docs/specs/INDEX.md` | **Gap.** The 2026-12-04 spec is not listed; the index is generated (`scripts/gen-docs-index.mjs`) and its check fails until the row is committed. (A first draft of this row said no row was needed; the CI check showed otherwise.) | Done in the PR that carries the spec: `bash scripts/gen-docs-index.sh`. The audit report is not a spec and has no row. |
 
 ## 2. Stale or wrong statements in older docs
 
