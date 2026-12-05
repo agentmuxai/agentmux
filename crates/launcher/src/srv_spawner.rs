@@ -533,9 +533,6 @@ async fn spawn_srv_once(
     let (failure_tx, failure_rx) = mpsc::channel::<String>(1);
     // srv's data needs `migrate --prepare`; srv exits right after the line.
     let (prepare_tx, prepare_rx) = mpsc::channel::<String>(1);
-    // Who holds the shared folder, when srv says so just before it exits `SHARED_FOLDER_HELD_EXIT`.
-    let held_owner = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-    let held_owner_for_reader = std::sync::Arc::clone(&held_owner);
     let auth_key_for_estart = auth_key.clone();
     let host_reg_secret_for_estart = host_reg_secret.clone();
     let started_at_for_estart = started_at.clone();
@@ -572,20 +569,13 @@ async fn spawn_srv_once(
             {
                 crate::log(&format!("[srv {} MIGRATION FAILED] {}", pid_for_log, reason));
                 let _ = failure_tx.send(reason).await;
-            } else if let Some((owner, reason)) = agentmux_common::srv_stderr::parse_shared_folder_held_line(&line) {
-                crate::log(&format!("[srv {} shared folder held] by {}: {}", pid_for_log, owner, reason));
-                if let Ok(mut held) = held_owner_for_reader.lock() {
-                    *held = owner;
-                }
+            } else if note_shared_folder_held(&line, pid_for_log) {
             } else if agentmux_common::srv_stderr::is_migrating_line(&line) {
                 crate::log(&format!("[srv {} migrating] {}", pid_for_log, line));
                 let _ = migration_tx.send(()).await;
             } else if forward_progress_line(&line, "backend", &sink_for_migrations) {
-                // A migration, or a copy-forward / snapshot / lock wait / backup
-                // step: a sub-row of the already-open "backend" stage, not a
-                // stage of its own. See
-                // docs/reports/REPORT_SPLASH_SCREEN_ARCHITECTURE_RETHINK_2026_09_14.md
-                // §2.1/§4 Phase 3.1.
+                // A migration or copy-forward / snapshot / lock-wait / backup step: a sub-row of the open
+                // "backend" stage (docs/reports/REPORT_SPLASH_SCREEN_ARCHITECTURE_RETHINK_2026_09_14.md §2.1/§4).
             } else if let Some(req) = agentmux_common::srv_stderr::parse_upgrade_line(&line) {
                 crate::log(&format!("[srv {} upgrade] {}", pid_for_log, line));
                 crate::upgrade_restart::forward(req);
@@ -652,7 +642,7 @@ async fn spawn_srv_once(
             );
             Err(SrvSpawnError::NeedsPrepare(reason))
         }
-        EstartWait::Ready(None) => Err(closed_before_ready(&mut child, &sink, srv_t.elapsed(), &held_owner).await),
+        EstartWait::Ready(None) => Err(closed_before_ready(&mut child, &sink, srv_t.elapsed()).await),
         EstartWait::Ready(Some(result)) => {
             sink.stage_end(
                 "backend",
@@ -663,6 +653,25 @@ async fn spawn_srv_once(
             Ok((result, child))
         }
     }
+}
+
+/// Who holds the shared folder, as srv's last stderr line said just before it exited `SHARED_FOLDER_HELD_EXIT`. The launcher
+/// starts one srv at a time, and the reader of its stderr and the one that reaps it are in different tasks.
+static SHARED_FOLDER_HOLDER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Log and remember srv's "shared folder held" line; `false` for any other line.
+fn note_shared_folder_held(line: &str, pid: u32) -> bool {
+    let Some((owner, reason)) = agentmux_common::srv_stderr::parse_shared_folder_held_line(line) else { return false };
+    crate::log(&format!("[srv {pid} shared folder held] by {owner}: {reason}"));
+    if let Ok(mut held) = SHARED_FOLDER_HOLDER.lock() {
+        *held = owner;
+    }
+    true
+}
+
+/// The holder recorded by [`note_shared_folder_held`], once: the next refusal starts from nothing.
+fn take_shared_folder_holder() -> String {
+    SHARED_FOLDER_HOLDER.lock().map(|mut held| std::mem::take(&mut *held)).unwrap_or_default()
 }
 
 /// The error for an srv that exited before ESTART: another server holding this data folder, and another version
@@ -683,7 +692,6 @@ async fn closed_before_ready(
     child: &mut tokio::process::Child,
     sink: &crate::startup_events::StartupEventSink,
     elapsed: std::time::Duration,
-    held_by: &std::sync::Mutex<String>,
 ) -> SrvSpawnError {
     let code = match tokio::time::timeout(std::time::Duration::from_secs(2), child.wait()).await {
         Ok(Ok(status)) => status.code(),
@@ -693,8 +701,7 @@ async fn closed_before_ready(
             None
         }
     };
-    let owner = held_by.lock().map(|o| o.clone()).unwrap_or_default();
-    let error = failure_before_ready(code, &owner);
+    let error = failure_before_ready(code, &take_shared_folder_holder());
     let why = match error {
         SrvSpawnError::DataDirHeld => "another server holds this data folder",
         SrvSpawnError::SharedFolderHeld(_) => "another version holds the shared folder",
