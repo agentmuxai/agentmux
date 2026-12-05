@@ -64,6 +64,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 mod askpass;
+mod background_hint;
 mod container_verbs;
 mod bash_wrap;
 mod cwd_state;
