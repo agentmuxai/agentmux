@@ -4,7 +4,7 @@ version.workspace = true
 edition = "2021"
 description = "Test-only harness for AgentMux's tmux support: scripted sessions and control-mode clients on a private tmux server"
 license = "Apache-2.0"
-# Test-only: no release build links it. SPEC_TMUX_SUPPORT_2026_12_05.md §12.1.
+# Test-only: no release build links it. The tmux support spec (#49260) §12.1.
 publish = false
 
 [dependencies]
