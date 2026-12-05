@@ -44,19 +44,65 @@ export function incidentMessage(i: Incident): string {
     return parts.join(" ");
 }
 
-export function incidentNotification(i: Incident): NotificationType {
+/** `i`'s toast. `earlier` is the ids of the same notice's earlier records: the title says how many times it
+ *  happened, and closing the toast acknowledges them all. */
+export function incidentNotification(i: Incident, earlier: readonly string[] = []): NotificationType {
+    const times = earlier.length + 1;
     return {
         id: incidentToastId(i.id),
         persistent: true,
         type: "warning",
         icon: "triangle-exclamation",
-        title: i.what,
+        title: times > 1 ? `${i.what} (${times} times)` : i.what,
         message: incidentMessage(i),
         timestamp: new Date(i.at_ms).toLocaleString(),
         onClose: () => {
-            void getApi().acknowledgeIncident?.(i.id);
+            for (const id of [...earlier, i.id]) void getApi().acknowledgeIncident?.(id);
         },
     };
+}
+
+/** Recoveries that were already done when they were recorded: a restart says nothing about the app that is
+ *  running now once it has been up a day. */
+const RECOVERED_KINDS = new Set(["host_restarted", "host_restarted_safe_mode", "srv_restarted"]);
+
+/** How long a notice of a `RECOVERED_KINDS` kind stays unread before it is closed for the user. */
+export const RECOVERED_NOTICE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** Everything a notice says, so a repeat of it is the same notice: two crashes of the window are one notice seen
+ *  twice, while records that differ in what was kept or may be lost (a service restart that stopped one agent, another
+ *  that stopped three) are two, and neither's words are hidden behind the other's. */
+function noticeKey(i: Incident): string {
+    return [i.kind, i.what, i.cause ?? "", ...(i.did ?? []), "\u0001", ...(i.lost ?? [])].join("\u0000");
+}
+
+/** The notices open in this window: each one's records, and the id of the toast on show for it. */
+const open = new Map<string, { records: Incident[]; toastId: string }>();
+
+/** (Re)draw the toast of the notice `key`: the newest record's words, the count of its records; no records, no toast. */
+function render(key: string): void {
+    const n = open.get(key);
+    if (!n) return;
+    if (!n.records.length) {
+        open.delete(key);
+        removeNotificationById(n.toastId);
+        return;
+    }
+    const latest = n.records.reduce((a, b) => (b.at_ms >= a.at_ms ? b : a));
+    // The toast is keyed by its newest record, so a newer one replaces it (a toast with the same id is updated).
+    if (n.toastId && n.toastId !== incidentToastId(latest.id)) removeNotificationById(n.toastId);
+    n.toastId = incidentToastId(latest.id);
+    const toast = incidentNotification(
+        latest,
+        n.records.filter((r) => r !== latest).map((r) => r.id)
+    );
+    const acknowledgeAll = toast.onClose;
+    // Closed by the user here: the whole notice is closed, so the acknowledgements coming back do not draw it again.
+    toast.onClose = () => {
+        open.delete(key);
+        acknowledgeAll?.();
+    };
+    pushNotification(toast);
 }
 
 /** How many incidents the status bar's history keeps (§4.3). */
@@ -79,9 +125,31 @@ function acknowledged(id: string): void {
     setHistory((h) => h.map((x) => (x.id === id && !x.acknowledged_at_ms ? { ...x, acknowledged_at_ms: Date.now() } : x)));
 }
 
+/** Add `i` to its notice, opening it if need be; the notice's key, or nothing for a record that is closed or known. */
+function add(i: Incident): string | undefined {
+    if (!i?.id || i.acknowledged_at_ms) return undefined;
+    const key = noticeKey(i);
+    const n = open.get(key);
+    if (n?.records.some((r) => r.id === i.id)) return undefined;
+    if (n) n.records.push(i);
+    else open.set(key, { records: [i], toastId: "" });
+    return key;
+}
+
+/** Show `i`; a record of a notice that is already open joins it (one toast with a count, the newest words). */
 function show(i: Incident): void {
-    if (!i?.id || i.acknowledged_at_ms) return;
-    pushNotification(incidentNotification(i));
+    const key = add(i);
+    if (key !== undefined) render(key);
+}
+
+/** Record `id` is acknowledged (here or in another window): it leaves its notice, which stays open for the records
+ *  that are not. */
+function close(id: string): void {
+    for (const [key, n] of open) {
+        if (!n.records.some((r) => r.id === id)) continue;
+        n.records = n.records.filter((r) => r.id !== id);
+        render(key);
+    }
 }
 
 /** An incident as text for a bug report: everything the record says. */
@@ -118,17 +186,27 @@ export async function surfaceIncidents(): Promise<void> {
         void api.listen<{ id: string }>("incident-acknowledged", (p) => {
             if (!p?.id) return;
             acknowledged(p.id);
-            removeNotificationById(incidentToastId(p.id));
+            close(p.id);
         });
         const listed = (await api.listIncidents?.()) as { incidents?: Incident[] } | null | undefined;
-        const incidents = (listed?.incidents ?? []).filter((i) => i?.id);
+        const all = (listed?.incidents ?? []).filter((i) => i?.id);
+        // A restart from a day ago was dealt with long ago: close it, so a start that is clean shows nothing of it.
+        const now = Date.now();
+        const stale = (i: Incident) => !i.acknowledged_at_ms && RECOVERED_KINDS.has(i.kind) && now - i.at_ms > RECOVERED_NOTICE_MAX_AGE_MS;
+        for (const i of all.filter(stale)) void api.acknowledgeIncident?.(i.id);
+        const incidents = all.map((i) => (stale(i) ? { ...i, acknowledged_at_ms: now } : i));
         // Keep what the events brought while the list was on its way.
         setHistory((live) => {
             const ids = new Set(live.map((i) => i.id));
             return [...live, ...incidents.filter((i) => !ids.has(i.id))].sort((a, b) => b.at_ms - a.at_ms).slice(0, HISTORY_MAX);
         });
-        // Oldest first, so the newest ends up on top.
-        for (const i of [...incidents].reverse()) show(i);
+        // Oldest first, so the newest ends up on top; a notice of several records is drawn once, not once per record.
+        const keys = new Set<string>();
+        for (const i of [...incidents].reverse()) {
+            const key = add(i);
+            if (key !== undefined) keys.add(key);
+        }
+        for (const key of keys) render(key);
     } catch {
         // An older host, or no record: nothing to tell.
     }

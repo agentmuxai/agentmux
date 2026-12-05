@@ -155,8 +155,11 @@ pub fn read(path: &Path, max: usize) -> Vec<Incident> {
 }
 
 fn write_line(path: &Path, line: &Line) -> std::io::Result<()> {
-    let json = serde_json::to_string(line).map_err(std::io::Error::other)?;
-    std::fs::OpenOptions::new().create(true).append(true).open(path).and_then(|mut f| writeln!(f, "{json}"))?;
+    let mut json = serde_json::to_string(line).map_err(std::io::Error::other)?;
+    json.push('\n');
+    // One write, newline included: `writeln!` makes two, and acknowledgements written at the same moment (closing a
+    // notice that stands for several records) landed on one line, which then read as none of them.
+    std::fs::OpenOptions::new().create(true).append(true).open(path).and_then(|mut f| f.write_all(json.as_bytes()))?;
     compact(path);
     Ok(())
 }
@@ -257,6 +260,29 @@ mod tests {
         let path3 = dir.path().join("three.jsonl");
         append(&path3, &restart).unwrap();
         assert_eq!(read(&path3, 10)[0].lost, vec!["An agent's turn that was under way may have been cut off.".to_string()]);
+    }
+
+    #[test]
+    fn acknowledgements_written_at_once_are_each_a_line_of_their_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let incidents: Vec<Incident> = (0..8).map(|n| Incident::new("host_restarted", format!("restart {n}"), "launcher")).collect();
+        for i in &incidents {
+            append(&path, i).unwrap();
+        }
+        std::thread::scope(|s| {
+            for i in &incidents {
+                let path = &path;
+                s.spawn(move || {
+                    for _ in 0..20 {
+                        append_ack(path, &i.id, 7).unwrap();
+                    }
+                });
+            }
+        });
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.lines().all(|l| serde_json::from_str::<Line>(l).is_ok()), "every line is whole");
+        assert!(read(&path, 50).iter().all(|i| i.acknowledged_at_ms == Some(7)), "every acknowledgement counts");
     }
 
     #[test]
