@@ -25,7 +25,9 @@
 //!
 //! The boundary can only move by rewriting everything after it in the same transaction, so one
 //! pass rewrites at most [`Options::max_compacted_bytes`] of appends: a larger gap (passes skipped
-//! for days) is built whole, as the first pass always is, and the next pass is in place again.
+//! for days) is built whole, as the first pass always is, and the next pass is in place again. The
+//! cap is rechecked as the build consumes turns appended while the pass runs, so a transcript that
+//! grows past it mid-pass is built whole too, not carried through one transaction larger than it.
 //!
 //! What is written to `output.consol` is counts, hashes and the line map, never conversation text:
 //! the map is the dropped runs, so that a position in the old file translates exactly to the new one.
@@ -124,6 +126,11 @@ pub enum Outcome {
     /// The in-place plan disagreed with the file's own line counter (the boundary record no longer
     /// describes it): the whole file is built again in the same pass instead of retrying the plan.
     PlanMismatch,
+    /// The appends an in-place rewrite would carry grew past [`Options::max_compacted_bytes`] while
+    /// the pass ran (turns were appended during the build): the boundary cannot move in one
+    /// transaction that small, so the whole file is built again in the same pass, as a gap that was
+    /// too large when the pass started is.
+    OverCap,
     /// A check failed or the file could not be read; nothing changed. Counts and positions only.
     Failed(String),
     /// Asked to stop; the half-built file was thrown away.
@@ -705,9 +712,11 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
         }
         // An in-place plan the file's counter disagrees with is not a race: the boundary record is
         // wrong for this file, so building the whole file once re-counts the prefix and writes a
-        // fresh boundary. Retrying in place would answer the same way every hour.
+        // fresh boundary. Retrying in place would answer the same way every hour. A build that grew
+        // past the cap while it ran needs the same whole-file build: its appends are read again
+        // from zero, and the next pass is in place.
         let out = run_in_place(fs, zone, opts, stop, report, gen.clone(), covered, covered_lines, stamps_at)?;
-        if matches!(out, Outcome::PlanMismatch) {
+        if matches!(out, Outcome::PlanMismatch | Outcome::OverCap) {
             if !opts.dry_run {
                 discard(fs, zone);
                 report.created_next = false;
@@ -782,7 +791,7 @@ fn run_full(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
         let base = SwapBase { gen: b.gen.clone(), size: b.pos };
         swap_with_record(fs, zone, &base, b, old_size, opts)
     };
-    let out = build_windows(fs, zone, opts, stop, &mut b, &mut swap, false)?;
+    let out = build_windows(fs, zone, opts, stop, &mut b, &mut swap, None)?;
     Ok(finish(report, &b, out))
 }
 
@@ -804,17 +813,18 @@ fn run_in_place(
     }
     let mut b = new_build(fs, zone, opts, report, gen, covered, covered_lines, stamps_at);
     let mut swap = |b: &mut Build<'_>, old_size: i64| in_place_with_record(fs, zone, b, old_size, covered, covered_lines, stamps_at, opts);
-    let out = build_windows(fs, zone, opts, stop, &mut b, &mut swap, true)?;
+    let out = build_windows(fs, zone, opts, stop, &mut b, &mut swap, Some(covered))?;
     // A pass that wrote nothing has no counts to report: the work it planned was thrown away.
-    if matches!(out, Outcome::AlreadyCompact | Outcome::Stopped | Outcome::Stale | Outcome::PlanMismatch) {
+    if matches!(out, Outcome::AlreadyCompact | Outcome::Stopped | Outcome::Stale | Outcome::PlanMismatch | Outcome::OverCap) {
         return Ok(out);
     }
     Ok(finish(report, &b, out))
 }
 
 /// Read windows until nothing that holds a settled turn is left, then hand the live window to
-/// `swap`. `skip_if_nothing`: an in-place build that compacted no window has nothing to rewrite,
-/// so the zone is already compact as far as this pass can take it.
+/// `swap`. `in_place_covered`: the boundary an in-place build rewrites from (`Some`), or `None` for
+/// a whole-file build. An in-place build that compacted no window has nothing to rewrite, so the
+/// zone is already compact as far as this pass can take it.
 #[allow(clippy::too_many_arguments)]
 fn build_windows(
     fs: &FileStore,
@@ -823,7 +833,7 @@ fn build_windows(
     stop: &AtomicBool,
     b: &mut Build<'_>,
     swap: &mut dyn FnMut(&mut Build<'_>, i64) -> Result<SwapOutcome, String>,
-    skip_if_nothing: bool,
+    in_place_covered: Option<i64>,
 ) -> Result<Outcome, String> {
     let mut swaps = 0;
     loop {
@@ -834,6 +844,21 @@ fn build_windows(
         if now_gen != b.gen || size < b.pos {
             return Ok(Outcome::Stale);
         }
+        // An in-place rewrite truncates at the boundary and appends everything the build consumed
+        // after it, so turns appended while the pass runs travel through the transaction too. The
+        // cap that let the pass start is rechecked here, on every stat: past it, the caller builds
+        // the whole file rather than take one transaction larger than the cap allows.
+        if let Some(covered) = in_place_covered {
+            if size - covered > opts.max_compacted_bytes {
+                tracing::info!(
+                    zone = %zone,
+                    bytes = size - covered,
+                    cap = opts.max_compacted_bytes,
+                    "history migrate: the appends grew past the in-place cap while the pass ran; building the whole file"
+                );
+                return Ok(Outcome::OverCap);
+            }
+        }
         let remaining = size - b.pos;
         let (chunk, has_boundary) = next_window(fs, zone, &b.gen, b.pos, remaining, opts)?;
         if !has_boundary && remaining <= opts.max_tail {
@@ -841,7 +866,7 @@ fn build_windows(
             // An in-place pass that dropped nothing has nothing to rewrite (a reply still in
             // progress is left where it is; the next pass takes it once its turn settles).
             let drops_nothing = b.report.stats.dropped_fragments == 0 && b.report.stats.interrupted_lines == 0;
-            if skip_if_nothing && drops_nothing {
+            if in_place_covered.is_some() && drops_nothing {
                 return Ok(Outcome::AlreadyCompact);
             }
             if opts.dry_run {
@@ -872,7 +897,7 @@ fn build_windows(
             // The end of the file, longer than the live window the pass may copy. A reply there
             // may still continue, so the in-place pass must not advance its boundary past it; the
             // whole-file pass compacts it as Open, as it always did.
-            if skip_if_nothing {
+            if in_place_covered.is_some() {
                 return Ok(Outcome::AlreadyCompact);
             }
             b.window(&chunk, WindowEnd::Open)?;

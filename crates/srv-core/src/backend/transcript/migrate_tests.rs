@@ -3,6 +3,7 @@
 
 use super::*;
 use serde_json::json;
+use std::time::Instant;
 
 const ZONE: &str = "agent:def-m:current";
 
@@ -815,6 +816,60 @@ fn a_gap_larger_than_the_in_place_cap_builds_the_whole_file_and_the_next_pass_is
     assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
     assert_eq!(done(&fs)["scope"], "window");
     assert!(!text(&fs, "output").contains("\"stream_event\""));
+}
+
+#[test]
+fn appends_that_grow_past_the_cap_while_the_pass_runs_build_the_whole_file() {
+    let fs = store(&old_transcript(2));
+    // The first pass makes the zone compact, so the next one starts in place.
+    assert!(matches!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::Swapped { .. }));
+    let prefix = text(&fs, "output");
+    assert!(fs.stat(ZONE, NEXT).unwrap().is_none());
+    // A settled turn well under the cap: the pass takes the in-place branch.
+    let start = old_turn(100);
+    fs.append_lines(ZONE, "output", join(&start).as_bytes()).unwrap();
+    let opts = Options { max_compacted_bytes: 64 << 10, pause: Duration::from_millis(25), ..Options::default() };
+    // Turns appended while the pass runs, over the cap by themselves. The writer waits for
+    // `output.next` (made only after the pass commits to the in-place rewrite and passed the cap
+    // check at its start), so the growth lands while the build is still reading windows: the
+    // boundary cannot move through one transaction that small, and the pass builds the whole file.
+    let gap: Vec<String> = (200..260).flat_map(old_turn).collect();
+    assert!(join(&gap).len() as i64 > opts.max_compacted_bytes, "the appends outgrow the cap");
+    let writer = {
+        let fs = Arc::clone(&fs);
+        let appended = gap.clone();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < deadline && fs.stat(ZONE, NEXT).unwrap().is_none() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(fs.stat(ZONE, NEXT).unwrap().is_some(), "the pass never started an in-place build");
+            fs.append_lines(ZONE, "output", join(&appended).as_bytes()).unwrap();
+        })
+    };
+    let report = migrate_zone(&fs, ZONE, &opts, &never());
+    writer.join().unwrap();
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    assert!(report.swap_hold_ms <= opts.hold_budget_ms, "one transaction held the writer {} ms", report.swap_hold_ms);
+    let d = done(&fs);
+    assert!(d.get("covered_before").is_none(), "the whole file was built, not only its end: {d}");
+    assert_eq!(d["pending_fragments"], 0);
+    let after = text(&fs, "output");
+    assert!(after.starts_with(&prefix), "the compact prefix is kept");
+    assert!(!after.contains("\"stream_event\""), "the appends that arrived mid-pass are compacted");
+    // The whole file, including the appends that arrived while the pass ran: a single pass over
+    // the same lines gives the same bytes.
+    let mut all = old_transcript(2);
+    all.extend(start);
+    all.extend(gap);
+    let twin = store(&all);
+    migrate_zone(&twin, ZONE, &quick(), &never());
+    assert_eq!(after, text(&twin, "output"));
+    // The next pass is in place again.
+    fs.append_lines(ZONE, "output", join(&old_turn(7)).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    assert_eq!(done(&fs)["scope"], "window");
 }
 
 /// One pass over a store whose boundary record was written before `stamps_at` existed: the pass has
