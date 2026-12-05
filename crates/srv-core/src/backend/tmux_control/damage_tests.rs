@@ -432,6 +432,70 @@ fn a_body_line_over_the_line_limit_marks_the_reply_cut() {
     assert_eq!(r.lines()[1].len(), 16);
 }
 
+/// A reply whose last body line is over the limit and has its closing guard right after it,
+/// then a whole reply and a notification.
+fn oversized_last_line_then_more(guard: &str, eol: &str) -> Vec<u8> {
+    let mut input = format!("%begin 1 1 1{eol}early{eol}").into_bytes();
+    input.extend_from_slice(&[b'y'; 40]);
+    input.extend_from_slice(format!("{guard}{eol}").as_bytes());
+    input.extend_from_slice(
+        format!("%begin 2 2 1{eol}ok{eol}%end 2 2 1{eol}%window-add @1{eol}").as_bytes(),
+    );
+    input
+}
+
+#[test]
+fn a_guard_after_an_oversized_last_line_still_closes_the_reply() {
+    let input = oversized_last_line_then_more("%end 1 1 1", "\n");
+    for piece in [input.len(), 1, 3, 7, 33, 64] {
+        let mut parser = Parser::with_limits(32, 1024);
+        let mut events = Vec::new();
+        for chunk in input.chunks(piece) {
+            parser.feed(chunk, &mut events);
+        }
+        parser.finish(&mut events);
+        let [Event::Reply(first), Event::Reply(second), Event::Notification(Notification::WindowAdd { .. })] =
+            events.as_slice()
+        else {
+            panic!("pieces of {piece}: {events:?}")
+        };
+        assert_eq!(first.status, ReplyStatus::Ok, "pieces of {piece}");
+        assert!(first.truncated);
+        assert!(first.body_text().starts_with("early\nyyyy"));
+        assert_eq!(second.body_text(), "ok");
+        assert!(!second.truncated);
+    }
+}
+
+#[test]
+fn an_oversized_last_line_closes_on_error_and_with_a_carriage_return() {
+    let mut parser = Parser::with_limits(32, 1024);
+    let events = run(
+        &mut parser,
+        &oversized_last_line_then_more("%error 1 1 1", "\r\n"),
+    );
+    let [Event::Reply(first), Event::Reply(second), _] = events.as_slice() else {
+        panic!("{events:?}")
+    };
+    assert_eq!(first.status, ReplyStatus::Error);
+    assert!(first.truncated);
+    assert_eq!(second.body_text(), "ok");
+}
+
+#[test]
+fn an_oversized_line_ending_in_another_blocks_numbers_does_not_close() {
+    let mut parser = Parser::with_limits(32, 1024);
+    let mut input = b"%begin 1 1 1\n".to_vec();
+    input.extend_from_slice(&[b'y'; 40]);
+    input.extend_from_slice(b"%end 9 9 9\nstill body\n%end 1 1 1\n");
+    let events = run(&mut parser, &input);
+    let [Event::Reply(r)] = events.as_slice() else {
+        panic!("{events:?}")
+    };
+    assert!(r.truncated);
+    assert!(r.body_text().ends_with("\nstill body"));
+}
+
 #[test]
 fn many_small_replies_do_not_pile_up_state() {
     let mut parser = Parser::new();
