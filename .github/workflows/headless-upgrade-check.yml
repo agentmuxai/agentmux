@@ -1,0 +1,163 @@
+name: Headless upgrade check
+
+# AgentMux Headless upgrades itself with `agentmux update --yes` (docs/specs/SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md section 9).
+# Two jobs, both in scripts/headless-upgrade-harness/, both with a direct start (a container has no `systemd --user`):
+#   published: the previous release's Headless package upgrades to the release just published, through the real signed manifest.
+#   built:     test-only builds (the `test-release-source` feature, never published) against a local release server: the upgrade
+#              passes, a package changed after it was signed is refused, a release signed by another key is refused, a program that
+#              will not start is refused, and a new version that never answers is rolled back.
+#
+# It can be called after a release publishes (`report-only: true`) and run by hand for any pair of published releases. A pull request
+# that changes the harness or this file runs it too, on the latest published release against the one before it.
+#
+# Report-only (an explicit input, not the event: a called workflow sees its caller's event): every step that can fail ends green, and
+# a failure leaves an error annotation and the failed cases in the job summary, so a flaky registry never marks a Release red. Without
+# it (a pull request, a manual run) a failed case fails the check.
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/headless-upgrade-check.yml'
+      - 'scripts/headless-upgrade-harness/**'
+      - 'scripts/test-release/**'
+  workflow_call:
+    inputs:
+      to-version:
+        description: 'The release to upgrade to, like 0.60.8 (no leading v)'
+        required: true
+        type: string
+      report-only:
+        description: 'Report a failure as an annotation and never fail the run (set by the release workflow)'
+        required: false
+        default: false
+        type: boolean
+  workflow_dispatch:
+    inputs:
+      to-version:
+        description: 'The release to upgrade to (no leading v; blank or the latest published release: the update only goes to the latest)'
+        required: false
+        default: ''
+        type: string
+      from-version:
+        description: 'The release to upgrade from (blank: the latest published release before it)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  published:
+    name: previous Headless release to this release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TO: ${{ inputs.to-version }}
+    steps:
+      - uses: actions/checkout@v4
+        continue-on-error: ${{ inputs.report-only == true }}
+
+      - name: Pick the releases
+        id: pick
+        continue-on-error: ${{ inputs.report-only == true }}
+        shell: bash
+        env:
+          FROM_IN: ${{ inputs.from-version }}
+        run: |
+          set -euo pipefail
+          published() { # published releases, newest last
+            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+              --jq '.[] | select((.draft | not) and (.prerelease | not)) | .tag_name | ltrimstr("v")' \
+              | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -uV
+          }
+          TO="${TO#v}"
+          [ -n "$TO" ] || TO=$(published | tail -n 1)
+          [[ "$TO" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$TO' is not a release version"; exit 1; }
+          # `agentmux update` only goes to the latest release, so a release that is no longer the latest cannot be checked.
+          LATEST=$(published | tail -n 1)
+          if [ "$TO" != "$LATEST" ]; then
+            echo "from=" >> "$GITHUB_OUTPUT"; echo "to=$TO" >> "$GITHUB_OUTPUT"; echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing to check: $TO is not the latest release ($LATEST), and the update only goes to the latest." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          FROM="${FROM_IN#v}"
+          [ -n "$FROM" ] || FROM=$(published | awk -v to="$TO" '$0 == to { seen = 1 } !seen { last = $0 } END { print last }')
+          if [ -n "$FROM" ] && ! [[ "$FROM" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::'$FROM' is not a release version"; exit 1; fi
+          echo "from=$FROM" >> "$GITHUB_OUTPUT"
+          echo "to=$TO" >> "$GITHUB_OUTPUT"
+          # 0.60.58 is the first release whose `agentmux update` follows the new server after an upgrade (0.60.57's waits out its limit
+          # on the old server's key), so it is the first release to upgrade from.
+          if [ -z "$FROM" ] || [ "$(printf '%s\n%s\n' 0.60.58 "$FROM" | sort -V | head -n 1)" != 0.60.58 ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing to check: the previous release is '${FROM:-none}', older than 0.60.58." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Upgrading $FROM to $TO." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Run the harness
+        id: harness
+        if: ${{ steps.pick.outputs.run == 'true' }}
+        continue-on-error: ${{ inputs.report-only == true }}
+        shell: bash
+        env:
+          FROM_VERSION: ${{ steps.pick.outputs.from }}
+          TO_VERSION: ${{ steps.pick.outputs.to }}
+        run: |
+          set -o pipefail
+          scripts/headless-upgrade-harness/run.sh real "$FROM_VERSION" "$TO_VERSION" 2>&1 | tee "$RUNNER_TEMP/published.log"
+
+      - name: Summary
+        if: ${{ always() && steps.pick.outputs.run == 'true' }}
+        shell: bash
+        run: |
+          { echo '```'; grep -E '^(==|  PASS|  FAIL)|cases? .*FAILED|all cases passed' "$RUNNER_TEMP/published.log" | cut -c1-300 || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report a failure
+        if: ${{ inputs.report-only == true && (steps.pick.outcome == 'failure' || steps.harness.outcome == 'failure') }}
+        run: echo "::error::The Headless upgrade check from the previous release to this one failed or could not run after the release published; see the job summary and the failed step."
+
+  built:
+    name: test builds, refusals and rollback
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        continue-on-error: ${{ inputs.report-only == true }}
+      - uses: dtolnay/rust-toolchain@1.99.1
+        continue-on-error: ${{ inputs.report-only == true }}
+        with:
+          components: clippy, rustfmt
+      - uses: rui314/setup-mold@v1
+        continue-on-error: ${{ inputs.report-only == true }}
+      # Its own cache key: the harness's builds share no build output with the release's.
+      - uses: Swatinem/rust-cache@v2
+        continue-on-error: ${{ inputs.report-only == true }}
+        with:
+          key: headless-upgrade-harness
+      - name: Build the test-only packages
+        id: build
+        continue-on-error: ${{ inputs.report-only == true }}
+        shell: bash
+        run: scripts/headless-upgrade-harness/build-test-packages.sh "$RUNNER_TEMP/packages"
+      - name: Run the harness
+        id: harness
+        if: ${{ steps.build.outcome == 'success' }}
+        continue-on-error: ${{ inputs.report-only == true }}
+        shell: bash
+        run: |
+          set -o pipefail
+          scripts/headless-upgrade-harness/run.sh built "$RUNNER_TEMP/packages" 2>&1 | tee "$RUNNER_TEMP/built.log"
+      - name: Summary
+        if: ${{ always() && steps.harness.outcome != 'skipped' }}
+        shell: bash
+        run: |
+          { echo '```'; grep -E '^(==|  PASS|  FAIL)|cases? .*FAILED|all cases passed' "$RUNNER_TEMP/built.log" | cut -c1-300 || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Report a failure
+        if: ${{ inputs.report-only == true && (steps.build.outcome == 'failure' || steps.harness.outcome == 'failure') }}
+        run: echo "::error::The Headless upgrade check with test builds failed or could not run after the release published; see the job summary and the failed step."
