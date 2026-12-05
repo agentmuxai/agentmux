@@ -240,6 +240,34 @@ describe("usePaneBodyHold during a drag", () => {
                 [ma, mb, mc].forEach((m) => m.dispose());
             });
 
+            it("do not grow again at once after a late shared frame: bodies that are cheap alone and dear together stall the border rarely", () => {
+                const frs = [0, 1, 2, 3].map((i) => frame({ w: 200 + i * 10, h: 300 }));
+                const [dragging, setDragging] = createSignal(true);
+                const ms = frs.map((fr) => mount(dragging, fr.el));
+                // A frame in which two or more bodies caught up makes the next frame begin 40 ms late; one body, or none, 16 ms.
+                let seen = ms.map((m) => m.hold()!.width);
+                let late = 0;
+                const spy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+                    const now = ms.map((m) => m.hold()!.width);
+                    const caught = now.filter((w, i) => w !== seen[i]).length;
+                    seen = now;
+                    if (caught >= 2) late++;
+                    return window.setTimeout(() => cb(performance.now()), caught >= 2 ? 40 : 16) as unknown as number;
+                });
+                const cancel = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => window.clearTimeout(id));
+                for (let i = 1; i <= 60; i++) {
+                    frs.forEach((fr, k) => (fr.size.w = 200 + k * 10 + i * 10));
+                    move();
+                    vi.advanceTimersByTime(16);
+                }
+                // Over about a second: a late frame when it grows again, once a pace (500 ms), not every other frame.
+                expect(late).toBeLessThanOrEqual(4);
+                setDragging(false);
+                ms.forEach((m) => m.dispose());
+                spy.mockRestore();
+                cancel.mockRestore();
+            });
+
             it("share fewer when the shared frame is late, down to one, and none is called heavy for it", () => {
                 const restore = slowFrames();
                 const frs = [0, 1, 2, 3].map((i) => frame({ w: 200 + i * 10, h: 300 }));
