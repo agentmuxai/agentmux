@@ -491,14 +491,14 @@ describe("the plain fields", () => {
         expect((field("Notes") as unknown as HTMLTextAreaElement).value).toBe("live");
     });
 
-    it("hides the fields srv keeps, but sends them back on a change", async () => {
+    it("hides the proxy srv keeps, shows a set realm under Advanced, and sends both back on a change", async () => {
         mountEdit({
             kind: "login",
             section: "logins",
             parts_set: ["password"],
             fields: { site: "https://a.test", realm: "Staff", proxy: "p1" },
         });
-        expect(maybeField("Realm")).toBeNull();
+        expect(maybeField("Realm")!.value).toBe("Staff");
         expect(maybeField("Proxy")).toBeNull();
         fireEvent.click(btn("Save changes"));
         await waitFor(() => expect(h.updateEntry).toHaveBeenCalled());

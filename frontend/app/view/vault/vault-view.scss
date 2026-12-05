@@ -711,6 +711,15 @@
     gap: var(--space-2);
 }
 
+// A login's Advanced rows: one quiet button under the main rows, and what it opens sits in the same column.
+.vault-advanced-toggle {
+    align-self: flex-start;
+}
+
+.vault-advanced {
+    display: contents;
+}
+
 .vault-part {
     display: flex;
     align-items: center;
