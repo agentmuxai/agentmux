@@ -389,14 +389,18 @@ impl Handler {
                 .stable_agent_identity_confirmer
                 .as_ref()
                 .and_then(|c| c(block_id));
+            // The display name the pane's own agent record has now (by the UID the pane carries): a renamed
+            // agent whose pane respawned and has had no turn since still answers its old slug above, and
+            // refusing a message to its current name would keep it from ever running the turn that refreshes it.
+            let display_agent_id = self.display_identity_confirmer.as_ref().and_then(|c| c(block_id));
             // Both `None` is "unverifiable" (see above) — only proceed to
             // the check below if at least one source reported an identity.
-            if live_agent_id.is_some() || stable_agent_id.is_some() {
+            if live_agent_id.is_some() || stable_agent_id.is_some() || display_agent_id.is_some() {
                 let target_lower = req.target_agent.to_lowercase();
                 let matches = |id: &Option<String>| {
                     id.as_deref().is_some_and(|id| id.to_lowercase() == target_lower)
                 };
-                if !matches(&live_agent_id) && !matches(&stable_agent_id) {
+                if !matches(&live_agent_id) && !matches(&stable_agent_id) && !matches(&display_agent_id) {
                     let err = format!(
                         "identity mismatch: block {} resolved for target '{}' but its own identity is '{}'",
                         block_id,

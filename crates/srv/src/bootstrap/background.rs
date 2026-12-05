@@ -385,6 +385,15 @@ fn set_up_reactive_handler(mstore: &Arc<Store>) -> (&'static reactive::ReactiveH
     reactive_handler.set_stable_agent_identity_confirmer(Arc::new(|block_id: &str| {
         backend::blockcontroller::get_controller(block_id).and_then(|c| c.stable_agent_id())
     }));
+    // The display name the pane's agent has now, from its record by the pane's UID: the controller's live id
+    // is the spawn env's slug until a registration or a turn refreshes it, so a renamed agent that respawned
+    // and sits idle would refuse a message to its current name, and that refusal starts no turn to refresh it.
+    let display_identity_store = Arc::clone(mstore);
+    reactive_handler.set_display_identity_confirmer(Arc::new(move |block_id: &str| {
+        let uid = backend::blockcontroller::get_controller(block_id).and_then(|c| c.stable_agent_uid())?;
+        let def = display_identity_store.agent_def_get(&uid).ok().flatten()?;
+        backend::reactive::sanitize::route_name(&def.name)
+    }));
     // Identity M2: the UID confirmer, consulted only for targets that
     // resolved by UID — see `Handler::uid_identity_confirmer` for why it is
     // a separate check and why `None` must mean "unverifiable".

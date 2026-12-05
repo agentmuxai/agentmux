@@ -61,6 +61,12 @@ pub struct Handler {
     /// otherwise always fail once the display binding has moved on
     /// post-rename. See `NameBindings::stable`.
     stable_agent_identity_confirmer: Option<AgentIdentityConfirmer>,
+    /// The route form of the display name the block's own agent record has NOW (looked up by the UID the pane
+    /// carries), a third source for the same check. The controller's live id is captured from the spawn env, which
+    /// carries the stable slug, and is refreshed only by a registration or a turn: a renamed agent whose pane was
+    /// respawned and is idle (so no turn has refreshed it) answers its old slug there, and a message to its
+    /// current name was refused as an identity mismatch, which never starts the turn that would have refreshed it.
+    display_identity_confirmer: Option<AgentIdentityConfirmer>,
     /// Identity M2: backed by `Controller::stable_agent_uid()`. Consulted
     /// ONLY when the target resolved by UID, and `None` is "unverifiable"
     /// (delivery proceeds) — never combined with the two name confirmers
@@ -171,6 +177,7 @@ impl Handler {
             message_sender: None,
             agent_identity_confirmer: None,
             stable_agent_identity_confirmer: None,
+            display_identity_confirmer: None,
             uid_identity_confirmer: None,
             block_liveness: None,
             alias_resolvers: Default::default(),
@@ -209,6 +216,11 @@ impl Handler {
     /// See `stable_agent_identity_confirmer`'s field doc comment.
     pub fn set_stable_agent_identity_confirmer(&mut self, confirmer: AgentIdentityConfirmer) {
         self.stable_agent_identity_confirmer = Some(confirmer);
+    }
+
+    /// See `display_identity_confirmer`'s field doc comment.
+    pub fn set_display_identity_confirmer(&mut self, confirmer: AgentIdentityConfirmer) {
+        self.display_identity_confirmer = Some(confirmer);
     }
 
     /// See `uid_identity_confirmer`'s field doc comment (identity M2).
@@ -1108,6 +1120,13 @@ impl ReactiveHandler {
         self.inner
             .lock()
             .set_stable_agent_identity_confirmer(confirmer);
+    }
+
+    /// See the inner [`Handler::set_display_identity_confirmer`].
+    pub fn set_display_identity_confirmer(&self, confirmer: AgentIdentityConfirmer) {
+        self.inner
+            .lock()
+            .set_display_identity_confirmer(confirmer);
     }
 
     /// See the inner [`Handler::set_uid_identity_confirmer`] (identity M2).
