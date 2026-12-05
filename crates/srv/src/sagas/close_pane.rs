@@ -152,8 +152,6 @@ async fn run_inner(
     // shows them, so they get a frontend `delete` too.
     gone: Vec<String>,
 ) -> Result<Value, String> {
-    let mut failures = Vec::new();
-    let mut failed_ids: Vec<&String> = Vec::new();
     // An agent's block outlives its pane when `agents:always_available` is on: parked, not stopped
     // or deleted. Its pane leaves the layout below like any other member's.
     let parked = super::park_agents::park_agent_blocks(&ctx, &block_ids, opts.park_agents).await;
@@ -166,10 +164,50 @@ async fn run_inner(
     }
     let closing = super::park_agents::not_parked(&block_ids, &parked);
     super::agent_teardown::run_many(ctx.state, &closing, super::agent_teardown::Policy::close()).await;
-    for block_id in &closing {
+    let failed = delete_members(&ctx, &tab_id, &closing).await;
+
+    // A member whose delete failed still exists; removing the leaf now would
+    // leave it in the tab with no pane — the orphan this saga exists to
+    // prevent. Return before touching the layout (as `delete_block` does);
+    // the pane stays, and closing it again finishes the job.
+    if !failed.is_empty() {
+        return Err(report_failed_close(ctx.state, &tab_id, &block_ids, &gone, &failed, opts.frontend_waits).await);
+    }
+
+    let leaf_removed = leaf_to_delete.is_some();
+    // A kept pane loses just these tabs in srv's own tree too, before any
+    // frontend is told: the frontend shows srv's stored tree whenever its own
+    // differs (#4946), so a member left here came back as a "(No View)" tab.
+    // Removing a member no pane holds any more (the frontend's own
+    // `pane.removeTab` got there first) changes nothing.
+    if !leaf_removed {
+        delete_members_from_layout(&ctx, &tab_id, block_ids.iter().chain(gone.iter())).await;
+    }
+    // srv's tree loses the pane BEFORE any frontend is told to (what `delete_block` does too): the
+    // frontend shows srv's stored tree whenever its own differs, and reads it at the moment the queued
+    // action reaches it. Queued first, the row it read was the one with the pane still in it, and when
+    // the row that followed didn't reach it, it showed the pane again with nothing behind it: an empty
+    // spot in the layout, now and then, for as long as the tab stayed open. Queued after, every row
+    // that holds the `delete` also holds the tree without the pane.
+    if let Some((node_id, _)) = &leaf_to_delete {
+        delete_leaf(&ctx, &tab_id, node_id).await;
+    }
+    tell_frontend(ctx.state, &tab_id, &block_ids, &gone, leaf_to_delete.as_ref(), opts.frontend_waits).await;
+
+    Ok(json!({
+        "tab_id": tab_id,
+        "block_ids": block_ids,
+        "leaf_removed": leaf_removed,
+    }))
+}
+
+/// `DeleteBlock` for each block of `closing`. Returns the ones that failed, each with its reason.
+async fn delete_members(ctx: &SagaCtx<'_>, tab_id: &str, closing: &[String]) -> Vec<(String, String)> {
+    let mut failed = Vec::new();
+    for block_id in closing {
         if let Err(reason) = ctx
             .dispatch(Command::DeleteBlock {
-                tab_id: tab_id.clone(),
+                tab_id: tab_id.to_string(),
                 block_id: block_id.clone(),
             })
             .await
@@ -180,90 +218,80 @@ async fn run_inner(
                 "[saga] ClosePane: DeleteBlock dispatch failed (process already stopped): {}",
                 reason
             );
-            failures.push(format!("{block_id}: {reason}"));
-            failed_ids.push(block_id);
+            failed.push((block_id.clone(), reason));
         }
     }
+    failed
+}
 
-    // A member whose delete failed still exists; removing the leaf now would
-    // leave it in the tab with no pane — the orphan this saga exists to
-    // prevent. Return before touching the layout (as `delete_block` does);
-    // the pane stays, and closing it again finishes the job.
-    if !failures.is_empty() {
-        // A waiting frontend still shows every member, including the ones
-        // that DID close — tell it to drop those, or they'd stay on screen
-        // with nothing behind them (ReAgent P1 on #3784). The failed ones stay
-        // and show the error.
-        if opts.frontend_waits {
-            let mut closed: Vec<String> = block_ids.iter().filter(|id| !failed_ids.contains(id)).cloned().collect();
-            closed.extend(gone.iter().cloned());
-            queue_member_deletes(ctx.state, &tab_id, &closed).await;
-        }
-        // Only the members that failed show the error; the ones that closed
-        // are on their way out (ReAgent P2 on #3784).
-        let reason = format!("ClosePane: {}", failures.join("; "));
-        for id in &failed_ids {
-            publish_shutdown_error(ctx.state, id, &reason);
-        }
-        return Err(reason);
+/// Some member's delete failed: tell a waiting frontend what did close, show the error on the ones
+/// that did not, and return the saga's error.
+async fn report_failed_close(
+    state: &AppState,
+    tab_id: &str,
+    block_ids: &[String],
+    gone: &[String],
+    failed: &[(String, String)],
+    frontend_waits: bool,
+) -> String {
+    // A waiting frontend still shows every member, including the ones
+    // that DID close — tell it to drop those, or they'd stay on screen
+    // with nothing behind them (ReAgent P1 on #3784). The failed ones stay
+    // and show the error.
+    if frontend_waits {
+        let mut closed: Vec<String> =
+            block_ids.iter().filter(|id| !failed.iter().any(|(f, _)| &f == id)).cloned().collect();
+        closed.extend(gone.iter().cloned());
+        queue_member_deletes(state, tab_id, &closed).await;
     }
+    // Only the members that failed show the error; the ones that closed
+    // are on their way out (ReAgent P2 on #3784).
+    let reasons: Vec<String> = failed.iter().map(|(id, reason)| format!("{id}: {reason}")).collect();
+    let reason = format!("ClosePane: {}", reasons.join("; "));
+    for (id, _) in failed {
+        publish_shutdown_error(state, id, &reason);
+    }
+    reason
+}
 
-    let leaf_removed = leaf_to_delete.is_some();
-    // A kept pane loses just these tabs in srv's own tree too, before any
-    // frontend is told: the frontend shows srv's stored tree whenever its own
-    // differs (#4946), so a member left here came back as a "(No View)" tab.
-    // Removing a member no pane holds any more (the frontend's own
-    // `pane.removeTab` got there first) changes nothing.
-    if !leaf_removed {
-        for block_id in block_ids.iter().chain(gone.iter()) {
-            if let Err(reason) = ctx
-                .dispatch(Command::LayoutDeleteNodeByBlock {
-                    tab_id: tab_id.clone(),
-                    block_id: block_id.clone(),
-                    correlation_id: String::new(),
-                })
-                .await
-            {
-                tracing::warn!(
-                    tab_id = %tab_id,
-                    block_id = %block_id,
-                    "[saga] ClosePane: LayoutDeleteNodeByBlock failed (best-effort): {}",
-                    reason
-                );
-            }
-        }
-    }
-    // srv's tree loses the pane BEFORE any frontend is told to (what `delete_block` does too): the
-    // frontend shows srv's stored tree whenever its own differs, and reads it at the moment the queued
-    // action reaches it. Queued first, the row it read was the one with the pane still in it, and when
-    // the row that followed didn't reach it, it showed the pane again with nothing behind it: an empty
-    // spot in the layout, now and then, for as long as the tab stayed open. Queued after, every row
-    // that holds the `delete` also holds the tree without the pane.
-    if let Some((node_id, _)) = &leaf_to_delete {
-        // Best-effort, as in `delete_block`: the blocks are already gone.
+/// Remove each block from srv's layout tree (best-effort: a failure is logged and the close goes on).
+async fn delete_members_from_layout(ctx: &SagaCtx<'_>, tab_id: &str, block_ids: impl Iterator<Item = &String>) {
+    for block_id in block_ids {
         if let Err(reason) = ctx
-            .dispatch(Command::LayoutDeleteNode {
-                tab_id: tab_id.clone(),
-                node_id: node_id.clone(),
+            .dispatch(Command::LayoutDeleteNodeByBlock {
+                tab_id: tab_id.to_string(),
+                block_id: block_id.clone(),
                 correlation_id: String::new(),
             })
             .await
         {
             tracing::warn!(
                 tab_id = %tab_id,
-                node_id = %node_id,
-                "[saga] ClosePane: LayoutDeleteNode failed (best-effort): {}",
+                block_id = %block_id,
+                "[saga] ClosePane: LayoutDeleteNodeByBlock failed (best-effort): {}",
                 reason
             );
         }
     }
-    tell_frontend(ctx.state, &tab_id, &block_ids, &gone, leaf_to_delete.as_ref(), opts.frontend_waits).await;
+}
 
-    Ok(json!({
-        "tab_id": tab_id,
-        "block_ids": block_ids,
-        "leaf_removed": leaf_removed,
-    }))
+/// Remove a pane's leaf from srv's tree. Best-effort, as in `delete_block`: the blocks are already gone.
+async fn delete_leaf(ctx: &SagaCtx<'_>, tab_id: &str, node_id: &str) {
+    if let Err(reason) = ctx
+        .dispatch(Command::LayoutDeleteNode {
+            tab_id: tab_id.to_string(),
+            node_id: node_id.to_string(),
+            correlation_id: String::new(),
+        })
+        .await
+    {
+        tracing::warn!(
+            tab_id = %tab_id,
+            node_id = %node_id,
+            "[saga] ClosePane: LayoutDeleteNode failed (best-effort): {}",
+            reason
+        );
+    }
 }
 
 /// Tell the window the pane is gone, after srv's own tree already lost it. A window that still shows
