@@ -81,14 +81,17 @@ PARENT_VISIBLE=0
 if [ "$PARENT" -gt 1 ] 2>/dev/null && kill -0 "$PARENT" 2>/dev/null; then PARENT_VISIBLE=1; fi
 
 # Time, without a fork where bash can do it (4.2 and later). A failed source (a fork the host could
-# not give, an empty `date`) must never become a negative wait or hold: fall back to the last good
-# value this process saw, else 0. BUILD_SLOT_NO_PRINTF_TIME=1 forces the `date` path, for the test
+# not give, an empty `date`) must never become a negative wait or hold: it falls back to the last
+# good value this shell saw, else 0. `now` sets NOW as well as printing it, so the main shell keeps
+# the last good value (a `$(now)` in a subshell cannot carry it back; the functions that compute an
+# age from it only need a number). BUILD_SLOT_NO_PRINTF_TIME=1 forces the `date` path, for the test
 # that checks a failing source cannot write a negative number.
 HAVE_PRINTF_TIME=0
 if [ -z "${BUILD_SLOT_NO_PRINTF_TIME:-}" ] && printf -v _amt '%(%s)T' -1 2>/dev/null && [ -n "${_amt:-}" ]; then
   HAVE_PRINTF_TIME=1
 fi
 unset _amt
+NOW=0
 NOW_LAST=0
 now() {
   local t=""
@@ -98,17 +101,34 @@ now() {
   [ -n "$t" ] || t=0
   if [ "$t" -lt 0 ] 2>/dev/null; then t="$NOW_LAST"; [ -n "$t" ] || t=0; fi
   NOW_LAST="$t"
+  NOW="$t"
   printf '%s\n' "$t"
+}
+
+# Seconds between two readings, each a wall-clock epoch and the shell's own SECONDS counter beside
+# it. The wall clock is used when both readings are usable and did not go backwards; otherwise the
+# monotonic SECONDS counter keeps the wait and its give-up progressing when the clock fails after
+# the queue started (the wall-clock-only version stopped both for the rest of the wait).
+elapsed() { # from-epoch from-seconds to-epoch to-seconds
+  local d
+  if [ "$1" -gt 0 ] && [ "$3" -gt 0 ] && [ "$3" -ge "$1" ]; then
+    d=$(( $3 - $1 ))
+  else
+    d=$(( $4 - $2 ))
+  fi
+  [ "$d" -ge 0 ] 2>/dev/null || d=0
+  echo "$d"
 }
 
 # The "waiting" line always goes to stderr, so a caller that captures its output into a file, a pipe
 # or a background job still sees it. When stderr is not a terminal and one exists, it also goes to
 # /dev/tty: an agent's Bash wrapper stops a command that prints nothing for 10 minutes, and a wait
 # behind a long build prints nothing else. With no terminal (cron, CI) stderr alone is all there is.
+# `[ -t 2 ]` must be read outside any redirection of fd 2, or it always tests /dev/null.
 wait_note() {
   local line="$*"
   echo "$line" >&2
-  { [ -t 2 ] || echo "$line" > /dev/tty; } 2>/dev/null
+  [ -t 2 ] || echo "$line" > /dev/tty 2>/dev/null
 }
 
 mtime() { # file -> epoch seconds of last change, 0 if missing
@@ -263,7 +283,7 @@ log_history() { # waited-secs held-secs exit-code
   h=$(safe_secs "${2:-}")
   e="${3:-}"
   case "$e" in ''|*[!0-9]*) e=0 ;; esac
-  t=$(safe_secs "$(now)")
+  t=$(safe_secs "$NOW")
   reason=$(printf '%s' "$reason" | tr '\t\n' '  ' | cut -c1-120)
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$t" "$ME" "$reason" "$w" "$h" "$e" "$LANE" >> "$HISTORY" 2>/dev/null || true
 }
@@ -317,10 +337,11 @@ if ! { mkdir -p "$QUEUE" 2>/dev/null && [ -w "$ROOT" ] && [ -w "$QUEUE" ]; }; th
   echo "build-slot: can't use the lock folder $ROOT; running without the build slot" >&2
   exec "$@"
 fi
-QUEUED_AT=$(now)
+START_SECONDS=$SECONDS
+now; QUEUED_AT=$NOW
 TICKET="$QUEUE/$QUEUED_AT-$$"
 CMDLINE="$*"
-TOKEN="$$-$(now)-${RANDOM:-0}"   # tells our slot from one a later holder created
+now; TOKEN="$$-$NOW-${RANDOM:-0}"   # tells our slot from one a later holder created
 # The ticket is written whole and moved into place, so nobody reads it half written (the glob
 # skips the dot-file). Written again, under the same name and so in the same place in the line,
 # if another waiter's cleanup ever removed it.
@@ -333,6 +354,7 @@ write_ticket
 HOLDING=0
 LOGGED=0
 ACQUIRED_AT=0
+ACQUIRED_SECONDS=0
 ACQ_WAIT=0
 HB_PID=""
 release() {
@@ -346,8 +368,9 @@ release() {
     if [ "$LOGGED" -eq 0 ]; then
       LOGGED=1
       local w h
-      w=$(( ACQUIRED_AT - QUEUED_AT )); [ "$w" -ge 0 ] 2>/dev/null || w=0
-      h=$(( $(now) - ACQUIRED_AT )); [ "$h" -ge 0 ] 2>/dev/null || h=0
+      now
+      w=$(elapsed "$QUEUED_AT" "$START_SECONDS" "$ACQUIRED_AT" "$ACQUIRED_SECONDS")
+      h=$(elapsed "$ACQUIRED_AT" "$ACQUIRED_SECONDS" "$NOW" "$SECONDS")
       log_history "$w" "$h" "${rc:-130}"
     fi
     [ "$(field token)" = "$TOKEN" ] && rm -rf "$SLOT"
@@ -457,10 +480,11 @@ waiting_line() { # waited-seconds
 waited=0; next_note=0; unusable=0
 while :; do
   refresh_ticket
-  waited=$(( $(now) - QUEUED_AT )); [ "$waited" -ge 0 ] 2>/dev/null || waited=0
+  now
+  waited=$(elapsed "$QUEUED_AT" "$START_SECONDS" "$NOW" "$SECONDS")
   if first_in_line; then
     try_slots; got=$?
-    if [ "$got" -eq 0 ]; then HOLDING=1; ACQUIRED_AT=$(now); ACQ_WAIT=$(( ACQUIRED_AT - QUEUED_AT )); [ "$ACQ_WAIT" -ge 0 ] 2>/dev/null || ACQ_WAIT=0; break; fi
+    if [ "$got" -eq 0 ]; then HOLDING=1; ACQUIRED_AT=$NOW; ACQUIRED_SECONDS=$SECONDS; ACQ_WAIT=$waited; break; fi
     # A slot that can't be created three polls running means the folder is unusable (a single
     # failure is a holder releasing at that instant): run without the slot instead of waiting.
     if [ "$got" -eq 3 ]; then unusable=$((unusable + 1)); else unusable=0; fi
@@ -494,7 +518,8 @@ done
 # winpid: this process's Windows pid, which Git Bash does not report as $$. srv needs it to find
 # the holder's process tree (empty on Linux and macOS, where pid is the real one).
 WINPID=$(cat "/proc/$$/winpid" 2>/dev/null | tr -dc '0-9')
-{ echo "agent=$ME"; echo "pid=$$"; [ -n "$WINPID" ] && echo "winpid=$WINPID"; echo "token=$TOKEN"; echo "start=$(now)"; echo "cwd=$PWD"; echo "cmd=$CMDLINE";
+now
+{ echo "agent=$ME"; echo "pid=$$"; [ -n "$WINPID" ] && echo "winpid=$WINPID"; echo "token=$TOKEN"; echo "start=$NOW"; echo "cwd=$PWD"; echo "cmd=$CMDLINE";
   [ -n "$REASON" ] && echo "reason=$REASON"; } > "$SLOT/owner"
 touch "$SLOT/heartbeat"
 rm -f "$TICKET"
@@ -511,8 +536,9 @@ BUILD_SLOT_HELD=1 "$@"
 rc=$?
 # Still holding the slot here, so a rotation cannot overlap another holder's.
 LOGGED=1
-WAITED_FOR=$(( ACQUIRED_AT - QUEUED_AT )); [ "$WAITED_FOR" -ge 0 ] 2>/dev/null || WAITED_FOR=0
-HELD_FOR=$(( $(now) - ACQUIRED_AT )); [ "$HELD_FOR" -ge 0 ] 2>/dev/null || HELD_FOR=0
+now
+WAITED_FOR=$(elapsed "$QUEUED_AT" "$START_SECONDS" "$ACQUIRED_AT" "$ACQUIRED_SECONDS")
+HELD_FOR=$(elapsed "$ACQUIRED_AT" "$ACQUIRED_SECONDS" "$NOW" "$SECONDS")
 log_history "$WAITED_FOR" "$HELD_FOR" "$rc"
 rotate_history
 echo "build-slot: lane=${LANE} waited=${WAITED_FOR}s held=${HELD_FOR}s exit=${rc}" >&2

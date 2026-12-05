@@ -37,7 +37,13 @@ chmod +x "$FAKE/mkdir"
 cat >"$TMP/job.sh" <<'JOB'
 #!/usr/bin/env bash
 ( set -C; : >"$BUSY" ) 2>/dev/null || echo overlap >>"$OVERLAPS"
-sleep "${HOLD:-0.4}"
+# HOLD_UNTIL releases on a marker file, so a holder can be stopped at once: a TERM sent to the
+# wrapper is deferred until its synchronous child ends (a long sleep would block the test's wait).
+if [ -n "${HOLD_UNTIL:-}" ]; then
+  while [ ! -e "$HOLD_UNTIL" ]; do sleep 0.1; done
+else
+  sleep "${HOLD:-0.4}"
+fi
 rm -f "$BUSY"
 echo done >>"$DONE"
 JOB
@@ -74,12 +80,13 @@ newroot b; run_many 8 "$FAKE"
 
 # 2. A held slot is refused to a second run, which gives up (exit 75) instead of sharing it.
 newroot c
-BUSY="$TMP/b2" OVERLAPS="$TMP/o2" DONE="$TMP/d2" HOLD=120 bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 &
+MARK2="$TMP/rel2"; rm -f "$MARK2"
+BUSY="$TMP/b2" OVERLAPS="$TMP/o2" DONE="$TMP/d2" HOLD_UNTIL="$MARK2" bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 &
 HOLDER=$!
 for _ in $(seq 1 300); do [ -f "$AGENTMUX_BUILD_SLOT_DIR/slot/owner" ] && break; sleep 0.1; done
 PATH="$FAKE:$PATH" BUILD_SLOT_MAX_WAIT=3 bash "$SUT" -- true >/dev/null 2>&1; st=$?
 [ "$st" = 75 ] && ok || bad "a second run on a held slot exited $st, wanted 75 (gave up)"
-kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null
+: > "$MARK2"; wait "$HOLDER" 2>/dev/null
 [ ! -d "$AGENTMUX_BUILD_SLOT_DIR/slot" ] && ok || bad "the slot was not removed when its holder finished"
 
 # 3. A slot an older build-slot made (a folder with an owner and a fresh heartbeat, no lock file) is respected.
@@ -109,13 +116,14 @@ bash "$SUT" -- true >/dev/null 2>&1; st=$?
 # 6. With room for two (BUILD_SLOT_MAX=2) two runs hold a slot each, a third waits.
 newroot g
 export BUSY="$TMP/b6" OVERLAPS="$TMP/o6" DONE="$TMP/d6"; rm -f "$BUSY" "$OVERLAPS" "$DONE"
-HOLD=120 BUILD_SLOT_MAX=2 BUSY="$TMP/b6-1" bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & P6A=$!
-HOLD=120 BUILD_SLOT_MAX=2 BUSY="$TMP/b6-2" bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & P6B=$!
+MARK6="$TMP/rel6"; rm -f "$MARK6"
+HOLD_UNTIL="$MARK6" BUILD_SLOT_MAX=2 BUSY="$TMP/b6-1" bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & P6A=$!
+HOLD_UNTIL="$MARK6" BUILD_SLOT_MAX=2 BUSY="$TMP/b6-2" bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & P6B=$!
 for _ in $(seq 1 300); do [ -f "$AGENTMUX_BUILD_SLOT_DIR/slot/owner" ] && [ -f "$AGENTMUX_BUILD_SLOT_DIR/slot-2/owner" ] && break; sleep 0.1; done
 if [ -f "$AGENTMUX_BUILD_SLOT_DIR/slot/owner" ] && [ -f "$AGENTMUX_BUILD_SLOT_DIR/slot-2/owner" ]; then ok; else bad "two runs did not each get a slot with BUILD_SLOT_MAX=2"; fi
 BUILD_SLOT_MAX=2 BUILD_SLOT_MAX_WAIT=2 bash "$SUT" -- true >/dev/null 2>&1; st=$?
 [ "$st" = 75 ] && ok || bad "a third run with both slots held exited $st, wanted 75"
-kill "$P6A" "$P6B" 2>/dev/null; wait "$P6A" "$P6B" 2>/dev/null
+: > "$MARK6"; wait "$P6A" "$P6B" 2>/dev/null
 
 # 7. The cargo shim: a call that only asks the tool to describe itself (--version, --help, help) runs the
 #    real tool at once and never reaches the slot; a build, a test with --help after `--`, and
@@ -149,14 +157,15 @@ done
 # 8. A light run does not wait behind a heavy holder: the two lanes overlap.
 newroot h
 export BUSY="$TMP/b8" OVERLAPS="$TMP/o8" DONE="$TMP/d8"; rm -f "$BUSY" "$OVERLAPS" "$DONE"
-HOLD=120 bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & HEAVY=$!
+MARK8="$TMP/rel8"; rm -f "$MARK8"
+HOLD_UNTIL="$MARK8" bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & HEAVY=$!
 if wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot/owner"; then ok; else bad "the heavy holder never took the slot"; fi
 BUILD_SLOT_LANE=light BUILD_SLOT_MAX_WAIT=30 bash "$SUT" -- true >/dev/null 2>"$TMP/light8.err"; st=$?
 [ "$st" = 0 ] && ok || bad "a light run beside a heavy holder exited $st"
 if grep -q "queued" "$TMP/light8.err"; then bad "a light run queued behind a heavy holder: $(cat "$TMP/light8.err")"; else ok; fi
 grep -q "acquired by test" "$TMP/light8.err" && ok || bad "the light run did not say it acquired"
 [ -f "$AGENTMUX_BUILD_SLOT_DIR/slot/owner" ] && ok || bad "the heavy slot was not still held when the light run finished"
-kill "$HEAVY" 2>/dev/null; wait "$HEAVY" 2>/dev/null
+: > "$MARK8"; wait "$HEAVY" 2>/dev/null
 
 # 9. Two light runs serialize at limit-light 1, and two hold a slot each at limit-light 2.
 newroot i
@@ -165,28 +174,31 @@ run_lane light 4
 [ "$(lines "$DONE")" = 4 ] && ok || bad "light runs with limit-light 1: only $(lines "$DONE") of 4 finished"
 newroot i2
 printf '2\n' > "$AGENTMUX_BUILD_SLOT_DIR/limit-light"
-HOLD=120 BUSY="$TMP/b9-1" BUILD_SLOT_LANE=light bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & P9A=$!
-HOLD=120 BUSY="$TMP/b9-2" BUILD_SLOT_LANE=light bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & P9B=$!
+MARK9="$TMP/rel9"; rm -f "$MARK9"
+HOLD_UNTIL="$MARK9" BUSY="$TMP/b9-1" BUILD_SLOT_LANE=light bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & P9A=$!
+HOLD_UNTIL="$MARK9" BUSY="$TMP/b9-2" BUILD_SLOT_LANE=light bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & P9B=$!
 wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot-light/owner" && ok || bad "no light holder at limit-light 2"
 wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot-light-2/owner" && ok || bad "two light runs did not each get a slot at limit-light 2"
 BUILD_SLOT_LANE=light BUILD_SLOT_MAX_WAIT=2 bash "$SUT" -- true >/dev/null 2>&1; st=$?
 [ "$st" = 75 ] && ok || bad "a third light run with both light slots held exited $st, wanted 75"
-kill "$P9A" "$P9B" 2>/dev/null; wait "$P9A" "$P9B" 2>/dev/null
+: > "$MARK9"; wait "$P9A" "$P9B" 2>/dev/null
 
 # 10. limit-light 0 switches the light lane off: a light command waits on the heavy lane again.
 newroot j
 printf '0\n' > "$AGENTMUX_BUILD_SLOT_DIR/limit-light"
-BUSY="$TMP/b10" HOLD=120 bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & H10=$!
+MARK10="$TMP/rel10"; rm -f "$MARK10"
+BUSY="$TMP/b10" HOLD_UNTIL="$MARK10" bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & H10=$!
 if wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot/owner"; then ok; else bad "the heavy holder never took the slot"; fi
 BUILD_SLOT_LANE=light BUILD_SLOT_MAX_WAIT=2 bash "$SUT" -- true >/dev/null 2>&1; st=$?
 [ "$st" = 75 ] && ok || bad "with limit-light 0 a light run exited $st, wanted 75 on the heavy lane"
 bash "$SUT" status | grep -q "light lane: off" && ok || bad "status did not say the light lane is off"
-kill "$H10" 2>/dev/null; wait "$H10" 2>/dev/null
+: > "$MARK10"; wait "$H10" 2>/dev/null
 
 # 11. A waiting run says so: the line reaches a redirected stderr file with no terminal, at once and
 #     again after BUILD_SLOT_NOTE_EVERY, with its place and the holder; a give-up is exit 75.
 newroot k
-BUSY="$TMP/b11" HOLD=25 bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & H11=$!
+MARK11="$TMP/rel11"; rm -f "$MARK11"
+BUSY="$TMP/b11" HOLD_UNTIL="$MARK11" bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & H11=$!
 if wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot/owner"; then ok; else bad "the holder never took the slot"; fi
 : >"$TMP/wait11.err"
 BUILD_SLOT_NOTE_EVERY=1 BUILD_SLOT_MAX_WAIT=20 bash "$SUT" -- true >/dev/null 2>"$TMP/wait11.err" & W11=$!
@@ -206,7 +218,7 @@ if grep -q "place " "$TMP/wait11.err" && grep -q " of " "$TMP/wait11.err" && gre
 grep -q "nothing ran, run it again" "$TMP/wait11.err" && ok || bad "the give-up did not say nothing ran"
 awk -F'\t' '$6==75 && $7=="heavy"' "$AGENTMUX_BUILD_SLOT_DIR/history.log" | grep -q . && ok || bad "no heavy give-up row in the history"
 [ -z "$(ls -A "$AGENTMUX_BUILD_SLOT_DIR/queue" 2>/dev/null)" ] && ok || bad "the gave-up waiter left its ticket behind"
-kill "$H11" 2>/dev/null; wait "$H11" 2>/dev/null
+: > "$MARK11"; wait "$H11" 2>/dev/null
 
 # 12. A failing time source cannot put an empty or negative wait or hold in a history row (the
 #     2026-11-21 row with a hold of -1,795,270,956 s came from an empty `date` read as 0).
@@ -230,24 +242,26 @@ if printf '%s\n' "$row" | awk -F'\t' '$1 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ && $5 ~
 
 # 13. A command inside a held slot runs at once on either lane, even while both lanes are busy.
 newroot u
-BUSY="$TMP/b13h" HOLD=120 bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & H13=$!
-BUSY="$TMP/b13l" HOLD=120 BUILD_SLOT_LANE=light bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & L13=$!
+MARK13="$TMP/rel13"; rm -f "$MARK13"
+BUSY="$TMP/b13h" HOLD_UNTIL="$MARK13" bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & H13=$!
+BUSY="$TMP/b13l" HOLD_UNTIL="$MARK13" BUILD_SLOT_LANE=light bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & L13=$!
 wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot/owner"; wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot-light/owner"
 out=$(BUILD_SLOT_HELD=1 BUILD_SLOT_LANE=light bash "$SUT" -- bash -c 'echo light-ran')
 [ "$out" = "light-ran" ] && ok || bad "a nested light-lane call did not run at once (got ${out:-nothing})"
 out=$(BUILD_SLOT_HELD=1 BUILD_SLOT_LANE=heavy bash "$SUT" -- bash -c 'echo heavy-ran')
 [ "$out" = "heavy-ran" ] && ok || bad "a nested heavy-lane call did not run at once (got ${out:-nothing})"
-kill "$H13" "$L13" 2>/dev/null; wait "$H13" "$L13" 2>/dev/null
+: > "$MARK13"; wait "$H13" "$L13" 2>/dev/null
 
 # 14. No BUILD_SLOT_LANE (an old shim) runs everything heavy; a stub slot script that ignores the
 #     variable still runs the command, so mixed channels are safe.
 newroot v
-BUSY="$TMP/b14" HOLD=120 bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & H14=$!
+MARK14="$TMP/rel14"; rm -f "$MARK14"
+BUSY="$TMP/b14" HOLD_UNTIL="$MARK14" bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & H14=$!
 if wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot/owner"; then ok; else bad "the holder never took the slot"; fi
 unset BUILD_SLOT_LANE
 BUILD_SLOT_MAX_WAIT=2 bash "$SUT" -- true >/dev/null 2>&1; st=$?
 [ "$st" = 75 ] && ok || bad "a run with no BUILD_SLOT_LANE exited $st, wanted 75 (heavy lane)"
-kill "$H14" 2>/dev/null; wait "$H14" 2>/dev/null
+: > "$MARK14"; wait "$H14" 2>/dev/null
 
 SHIM14="$TMP/shim14"; mkdir -p "$SHIM14/bin" "$SHIM14/real" "$TMP/proj14"
 for t in npx cargo; do cp "$HERE/shim" "$SHIM14/bin/$t"; chmod +x "$SHIM14/bin/$t"; printf '#!/bin/sh\necho "real %s $*" >> "$SHIMLOG"\n' "$t" >"$SHIM14/real/$t"; chmod +x "$SHIM14/real/$t"; done
@@ -281,17 +295,19 @@ h=$(bash "$SUT" history)
 printf '%s\n' "$h" | grep -q "^heavy" && ok || bad "history did not print the heavy lane: $h"
 printf '%s\n' "$h" | grep -q "^light" && ok || bad "history did not print the light lane: $h"
 printf '%s\n' "$h" | grep -q "old cargo" && ok || bad "a six-column row's reason was not counted: $h"
-BUSY="$TMP/b15h" HOLD=120 bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & H15=$!
-BUSY="$TMP/b15l" HOLD=120 BUILD_SLOT_LANE=light bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & L15=$!
+MARK15="$TMP/rel15"; rm -f "$MARK15"
+BUSY="$TMP/b15h" HOLD_UNTIL="$MARK15" bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & H15=$!
+BUSY="$TMP/b15l" HOLD_UNTIL="$MARK15" BUILD_SLOT_LANE=light bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & L15=$!
 wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot/owner"; wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot-light/owner"
 s=$(bash "$SUT" status)
 printf '%s\n' "$s" | grep -q "slot: HELD" && ok || bad "status did not show the heavy holder: $s"
 printf '%s\n' "$s" | grep -q "slot-light: HELD" && ok || bad "status did not show the light holder: $s"
-kill "$H15" "$L15" 2>/dev/null; wait "$H15" "$L15" 2>/dev/null
+: > "$MARK15"; wait "$H15" "$L15" 2>/dev/null
 
 # 16. A waiter killed with -9 leaves a stale ticket that is dropped, so it never wedges the lane.
 newroot x
-BUSY="$TMP/b16" HOLD=8 bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & H16=$!
+MARK16="$TMP/rel16"; rm -f "$MARK16"
+BUSY="$TMP/b16" HOLD_UNTIL="$MARK16" bash "$SUT" -- bash "$TMP/job.sh" >/dev/null 2>&1 & H16=$!
 if wait_owner "$AGENTMUX_BUILD_SLOT_DIR/slot/owner"; then ok; else bad "the holder never took the slot"; fi
 # The holder removes its own ticket just after writing the owner file; wait for the queue to be clear.
 for _ in $(seq 1 100); do [ -z "$(ls "$AGENTMUX_BUILD_SLOT_DIR/queue" 2>/dev/null)" ] && break; sleep 0.1; done
@@ -300,11 +316,12 @@ killed_ticket=""
 for _ in $(seq 1 300); do killed_ticket=$(ls "$AGENTMUX_BUILD_SLOT_DIR/queue" 2>/dev/null | head -1); [ -n "$killed_ticket" ] && break; sleep 0.1; done
 [ -n "$killed_ticket" ] && ok || bad "the waiter never wrote a ticket"
 kill -9 "$W16" 2>/dev/null; wait "$W16" 2>/dev/null
+: > "$MARK16"   # let the holder go, so the next run can take the slot
 BUILD_SLOT_TICKET_STALE_SECS=1 BUILD_SLOT_MAX_WAIT=60 bash "$SUT" -- bash -c 'echo second-ran' >"$TMP/second16.out" 2>&1; st=$?
 [ "$st" = 0 ] && ok || bad "a run behind a killed waiter exited $st"
 grep -q "second-ran" "$TMP/second16.out" && ok || bad "the run behind a killed waiter never ran"
 [ ! -e "$AGENTMUX_BUILD_SLOT_DIR/queue/$killed_ticket" ] && ok || bad "the killed waiter's ticket stayed in the queue"
-kill "$H16" 2>/dev/null; wait "$H16" 2>/dev/null
+wait "$H16" 2>/dev/null
 
 echo "build-slot.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
