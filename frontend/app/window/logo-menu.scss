@@ -22,10 +22,17 @@
     // sit on (`--snap-chrome`): 32 of the band's 33px, which a 20px mark centres in on whole pixels.
     align-self: flex-start;
     margin: calc(-1 * var(--space-1-5)) 4px 0;
-    width: 28px;
-    // The mark's unit, in whole device pixels (see the svg below): the mark is 20 of them each way, and the anchor's
-    // height is built from it.
-    --mark-unit: max(var(--snap-chrome), round(nearest, 1px, var(--snap-chrome)));
+    // At least the mark's side (below), which at 150% on a 1x screen is 26.67px.
+    width: max(28px, calc(20 * var(--mark-unit)));
+    // The mark's unit: 20 of them make the mark's side (see the svg below), and the anchor's height is built from it.
+    // A whole number of device pixels where the unit can be one without the mark outgrowing its box (a device pixel
+    // of at most 1.3px, so the mark is at most 26.67px); where a device pixel is bigger (a 1x screen at chrome
+    // zoom under about 77%), the old cell rule: the mark is as before, 20px rounded to whole device pixels.
+    --mark-unit-whole: max(var(--snap-chrome), round(nearest, 1px, var(--snap-chrome)));
+    --mark-unit-small: calc(max(var(--snap-chrome), round(nearest, 4px, var(--snap-chrome))) / 4);
+    --mark-unit: calc(
+        var(--mark-unit-small) + (var(--mark-unit-whole) - var(--mark-unit-small)) * max(0, sign(calc(1.3px - var(--snap-chrome))))
+    );
     // The band's height less the line, shrunk so that what is left over around the mark is an even number of
     // device pixels: the band is a fractional number of them at some zooms (150% on a 1x screen is 48.5), and
     // centring a mark in an odd leftover puts its top on half a pixel and half-covers its bottom row.
@@ -40,7 +47,7 @@
 // room each side, and the tabs sit that much nearer the window's edge. (The menu button was three bars, wide
 // and short; its 28px cell and 4px margins were cut for that.)
 .logo-menu-anchor:not(.logo-menu-anchor--right) {
-    width: 26px;
+    width: max(26px, calc(20 * var(--mark-unit)));
     margin-left: 1px;
     margin-right: 3px;
 }

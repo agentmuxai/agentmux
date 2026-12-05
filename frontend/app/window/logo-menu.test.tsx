@@ -625,11 +625,90 @@ describe("the menu button's glyph", () => {
         ]);
     });
 
-    it("sizes its unit in whole device pixels at any chrome zoom, so no edge of the mark drifts against another", () => {
+    /** The value of a custom property declared in the stylesheet, with the line breaks and comments of the source gone. */
+    function declared(scss: string, name: string): string {
+        const m = scss.match(new RegExp(`${name}:\\s*([^;]+);`));
+        expect(m, name).not.toBeNull();
+        return m![1].replace(/\s+/g, " ").trim();
+    }
+
+    /** Evaluates the CSS math the stylesheet writes (calc, max, min, round(nearest|down), sign, var, + - * /), in px. */
+    function evaluate(expr: string, vars: Record<string, string>): number {
+        const tokens = expr.match(/var\(--[a-z-]+\)|[a-z]+\(|\d*\.?\d+(?:px)?|[-+*/(),]|[a-z]+/g)!;
+        let at = 0;
+        const next = () => tokens[at++];
+        const peek = () => tokens[at];
+        const list = (): number[] => {
+            const values = [sum()];
+            while (peek() === ",") (next(), values.push(sum()));
+            expect(next()).toBe(")");
+            return values;
+        };
+        const atom = (): number => {
+            const token = next();
+            if (token === "(") return list()[0];
+            if (token.startsWith("var(")) return evaluate(vars[token.slice(4, -1)], vars);
+            if (/^[a-z]+\($/.test(token)) {
+                const name = token.slice(0, -1);
+                if (name === "calc") return list()[0];
+                if (name === "round") {
+                    const strategy = next();
+                    expect(next()).toBe(",");
+                    const [value, step] = list();
+                    const q = value / step;
+                    return (strategy === "down" ? Math.floor(q + 1e-9) : Math.floor(q + 0.5 + 1e-9)) * step;
+                }
+                const args = list();
+                if (name === "max") return Math.max(...args);
+                if (name === "min") return Math.min(...args);
+                if (name === "sign") return Math.sign(args[0]);
+                throw new Error(`unknown function ${name}`);
+            }
+            return parseFloat(token);
+        };
+        const product = (): number => {
+            let value = atom();
+            while (peek() === "*" || peek() === "/") value = next() === "*" ? value * atom() : value / atom();
+            return value;
+        };
+        function sum(): number {
+            let value = product();
+            while (peek() === "+" || peek() === "-") value = next() === "+" ? value + product() : value - product();
+            return value;
+        }
+        return sum();
+    }
+
+    it("sizes its unit in whole device pixels, and its mark from it", () => {
         const scss = readFileSync(join(process.cwd(), "frontend/app/window/logo-menu.scss"), "utf8");
-        expect(scss).toMatch(/--mark-unit: max\(var\(--snap-chrome\), round\(nearest, 1px, var\(--snap-chrome\)\)\);/);
+        expect(scss).toMatch(/--mark-unit-whole: max\(var\(--snap-chrome\), round\(nearest, 1px, var\(--snap-chrome\)\)\);/);
         expect(scss).toMatch(/width: calc\(20 \* var\(--mark-unit\)\);/);
         expect(scss).toMatch(/height: calc\(20 \* var\(--mark-unit\)\);/);
+    });
+
+    it("at every chrome zoom and pixel ratio: whole device pixels where the unit can be one, and a mark that fits its box", () => {
+        const scss = readFileSync(join(process.cwd(), "frontend/app/window/logo-menu.scss"), "utf8");
+        const vars: Record<string, string> = {
+            "--mark-unit-whole": declared(scss, "--mark-unit-whole"),
+            "--mark-unit-small": declared(scss, "--mark-unit-small"),
+            "--mark-unit": declared(scss, "--mark-unit"),
+        };
+        const whole = (v: number) => Math.abs(v - Math.round(v)) < 1e-6;
+        for (const dpr of [1, 1.25, 1.5, 2, 3]) {
+            for (const zoom of [0.5, 0.6, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.33, 1.5, 1.75, 2]) {
+                const snap = 1 / (dpr * zoom);
+                const at = `dpr ${dpr}, zoom ${zoom}`;
+                const unit = evaluate("var(--mark-unit)", { ...vars, "--snap-chrome": `${snap}px` });
+                // 20 units is the mark's side: at most 26.67px (the anchor is at least as wide, see the width rules) ...
+                expect(20 * unit, at).toBeLessThanOrEqual(26.67);
+                // ... and is a whole number of device pixels, so the box and the mark centre on whole pixels.
+                expect(whole((20 * unit) / snap), at).toBe(true);
+                // Where a device pixel is small enough, so is the unit: every edge and every gap is whole.
+                if (snap <= 1.3) expect(whole(unit / snap) && unit / snap >= 1 - 1e-6, at).toBe(true);
+                // Where it is not, the mark is what it was: 20px, its five cells each rounded to whole device pixels.
+                else expect(Math.abs(20 * unit - 20), at).toBeLessThanOrEqual(2.5 * snap + 1e-6);
+            }
+        }
     });
 
     it("leaves an even number of device pixels around the mark, so centring it never lands on half a pixel (1x at 150%)", () => {
