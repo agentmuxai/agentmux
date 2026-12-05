@@ -147,10 +147,10 @@ const KEY: Record<string, { label: string; placeholder: string }> = {
 /** The form's inputs for the link: the kind of place, then what that kind needs. */
 export function MachineCopyFields(props: { fields: Record<string, string>; setFields: SetStoreFunction<Record<string, string>> }): JSX.Element {
     const kind = () => props.fields.source_kind ?? "";
-    const input = (name: string, placeholder: string) => (
+    // The example is the row's explanation (a hover with an "i"), so the box shows the heading as its ghost text.
+    const input = (name: string) => (
         <TextInput
             value={props.fields[name] ?? ""}
-            placeholder={placeholder}
             spellcheck={false}
             autocomplete="off"
             onInput={(e) => props.setFields(name, e.currentTarget.value)}
@@ -166,18 +166,18 @@ export function MachineCopyFields(props: { fields: Record<string, string>; setFi
                 <Select value={kind()} onChange={(v) => props.setFields("source_kind", v)} options={KIND_OPTIONS} />
             </Field>
             <Show when={kind()}>
-                <Field label={(LOCATION[kind()] ?? LOCATION.other).label} layout="compact">
-                    {input("source_location", (LOCATION[kind()] ?? LOCATION.other).placeholder)}
+                <Field label={(LOCATION[kind()] ?? LOCATION.other).label} layout="compact" description={(LOCATION[kind()] ?? LOCATION.other).placeholder}>
+                    {input("source_location")}
                 </Field>
-                <Field label={(KEY[kind()] ?? KEY.other).label} layout="compact">
-                    {input("source_key", (KEY[kind()] ?? KEY.other).placeholder)}
+                <Field label={(KEY[kind()] ?? KEY.other).label} layout="compact" description={(KEY[kind()] ?? KEY.other).placeholder}>
+                    {input("source_key")}
                 </Field>
                 <Show when={kind() === AWS}>
-                    <Field label={t("vault.machineCopy.region")} layout="compact">
-                        {input("source_region", "e.g. us-east-1; empty for this computer's default")}
+                    <Field label={t("vault.machineCopy.region")} layout="compact" description="e.g. us-east-1; empty for this computer's default">
+                        {input("source_region")}
                     </Field>
                     <Field label={t("vault.machineCopy.profile")} layout="compact" description={t("vault.machineCopy.profileDescription")}>
-                        {input("source_profile", "optional")}
+                        {input("source_profile")}
                     </Field>
                 </Show>
             </Show>
