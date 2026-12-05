@@ -39,7 +39,7 @@ use crate::backend::update::install::InstallKind;
 use crate::backend::update::signature::file_names;
 
 /// Release files come only from here (`browser_download_url`).
-pub(crate) const RELEASE_DOWNLOAD_PREFIX: &str = "https://github.com/agentmuxai/agentmux/releases/download/";
+pub(crate) const RELEASE_DOWNLOAD_PREFIX: &str = crate::backend::update::release_urls::DOWNLOAD;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// No answer, or no bytes, for this long ends the download.
 const STALL_TIMEOUT: Duration = Duration::from_secs(60);

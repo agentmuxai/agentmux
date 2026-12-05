@@ -95,6 +95,7 @@ const DOCS_INDEX_PATTERNS = [
     // only there must show on the PR, not on main.
     /^scripts\/(check-rust-pin|check-shared-paths|check-test-support-off|check-release-binary-strings|release-gate|release-subject-patterns|release-manifest|release-publish-needs|release-sshsig|ci-main-stalled|ci-main-range|branch-changes|preflight)\./,
     /^scripts\/lib\//,
+    /^scripts\/test-release\//,
     // Read by release-subject-patterns.test.mjs: the tag detector's pattern and the stable-build guard's.
     /^scripts\/guard-stable-build\.sh$/,
     /^\.github\/workflows\/nightly-release\.yml$/,

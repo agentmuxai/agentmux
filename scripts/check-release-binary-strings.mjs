@@ -17,7 +17,13 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 /** The variables only a test run of a debug build reads. */
-export const TEST_ONLY_NAMES = ["AGENTMUX_TEST_SKIP_ABOVE_CHECK", "AGENTMUX_TEST_SKIP_SIGNATURE_CHECK"];
+export const TEST_ONLY_NAMES = [
+    "AGENTMUX_TEST_SKIP_ABOVE_CHECK",
+    "AGENTMUX_TEST_SKIP_SIGNATURE_CHECK",
+    // A test-only release source (the `test-release-source` feature): its addresses carry the first, and its programs expect the second.
+    "agentmux-test-release-source",
+    "AgentMux Test Only",
+];
 
 /** The names of `names` that `bytes` contains, as UTF-8 (ASCII) or as UTF-16LE text. */
 export function foundIn(bytes, names = TEST_ONLY_NAMES) {

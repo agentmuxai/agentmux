@@ -21,6 +21,11 @@ path = "src/agentmux_cli/main.rs"
 name = "agentmuxw"
 path = "src/agentmuxw.rs"
 
+[features]
+# Test only, refused by every release build (scripts/check-test-support-off.mjs): the programs read a local signed release, signed by a test
+# key and a test publisher, instead of GitHub's (agentmux-common's test-release-source).
+test-release-source = ["agentmux-common/test-release-source", "agentmux-srv-core/test-release-source"]
+
 [dependencies]
 # The server's core: storage, registry, identity, agents, the event bus (crates/srv-core).
 agentmux-srv-core = { path = "../srv-core" }

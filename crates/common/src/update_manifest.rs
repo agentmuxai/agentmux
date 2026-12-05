@@ -53,12 +53,17 @@ pub struct UpdateKey {
 ///
 /// `update-keys.json` (beside `src/`) lists the same keys in base64 for the
 /// release workflow, and a test keeps the two equal.
+#[cfg(not(feature = "test-release-source"))]
 pub const UPDATE_KEYS: &[UpdateKey] = &[UpdateKey {
     id: "k1",
     public: [
         0x9b, 0xd1, 0xd1, 0x67, 0x85, 0x0e, 0x88, 0x15, 0x36, 0xbf, 0x2a, 0xe3, 0x94, 0x75, 0xe3, 0xd4, 0x3d, 0x02, 0x8d, 0xf8, 0x40, 0x6b, 0x32, 0x36, 0x0c, 0x67, 0x48, 0x23, 0xd2, 0x52, 0x24, 0xb1,
     ],
 }];
+
+/// A test-only build trusts the key of its test run and no other (`test_release_source`).
+#[cfg(feature = "test-release-source")]
+pub const UPDATE_KEYS: &[UpdateKey] = &[UpdateKey { id: "k1", public: crate::test_release_source::PUBLIC_KEY }];
 
 /// What is signed: a release's tag and the hash of its manifest.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -780,6 +785,7 @@ mod tests {
 
     // The release workflow reads `update-keys.json` to check what it signed; the app
     // pins `UPDATE_KEYS`. They are the same keys or the workflow checks the wrong thing.
+    #[cfg(not(feature = "test-release-source"))]
     #[test]
     fn the_keys_file_the_workflow_reads_is_the_keys_the_app_pins() {
         #[derive(Deserialize)]

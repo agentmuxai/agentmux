@@ -36,6 +36,8 @@ mod launcher_ipc;
 // below — this module deliberately mixes OS-agnostic pure logic (unit tested on
 // any host) with target_os = "linux"-gated OS interaction (gated within the file). See its own doc comment.
 mod linux_sandbox;
+#[cfg(target_os = "linux")]
+mod startup_error;
 mod logging;
 mod parent_process;
 mod srv_event_bridge;
@@ -1215,20 +1217,7 @@ pub fn run(windows_sandbox_info: *mut std::ffi::c_void) -> i32 {
                          Details were written to:\n    ~/.agentmux/logs/cef-debug.log\n\n\
                          If this mentions a sandbox/userns/AppArmor error, see docs/linux.md."
                     );
-                    let title = "AgentMux — startup failed";
-                    let shown = std::process::Command::new("zenity")
-                        .args(["--error", "--title", title, "--text", &body])
-                        .status()
-                        .map(|s| s.success() || s.code() == Some(1)) // zenity --error exits 1 on plain dismiss
-                        .unwrap_or(false)
-                        || std::process::Command::new("kdialog")
-                            .args(["--title", title, "--error", &body])
-                            .status()
-                            .map(|s| s.success())
-                            .unwrap_or(false);
-                    if !shown {
-                        eprintln!("{title}\n\n{body}");
-                    }
+                    startup_error::show("AgentMux — startup failed", &body);
                 }
                 std::process::exit(exit_code);
             }

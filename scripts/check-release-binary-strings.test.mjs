@@ -16,5 +16,7 @@ describe("check-release-binary-strings", () => {
     it("names the variables a debug build reads", () => {
         expect(TEST_ONLY_NAMES).toContain("AGENTMUX_TEST_SKIP_ABOVE_CHECK");
         expect(TEST_ONLY_NAMES).toContain("AGENTMUX_TEST_SKIP_SIGNATURE_CHECK");
+        expect(TEST_ONLY_NAMES).toContain("agentmux-test-release-source");
+        expect(TEST_ONLY_NAMES).toContain("AgentMux Test Only");
     });
 });

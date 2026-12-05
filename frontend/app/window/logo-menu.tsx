@@ -38,15 +38,15 @@ export function LogoMenu(props: LogoMenuProps): JSX.Element {
                 {/*
                  * The AgentMux mark (frontend/app/asset/logo-mark.svg, the app icon's four blocks) as inline
                  * rects, not an image or an icon font: they scale evenly with chrome zoom. The mark is the
-                 * icon's shape snapped to a 5 x 5 grid of 4 px cells (20 px), so every edge lands on a whole
-                 * pixel and the bar, the gaps and the small blocks are all one cell. Colour comes from
-                 * `--accent-color` (logo-menu.scss).
+                 * icon's shape snapped to a 20 x 20 grid of 1 px units (20 px at 100%), so every edge lands on a
+                 * whole pixel there: a bar 6 tall, gaps of 1, a left block 10 wide, right blocks 9 wide and 6 tall.
+                 * Colour comes from `--accent-color` (logo-menu.scss).
                  */}
-                <svg width="20" height="20" viewBox="0 0 5 5" fill="currentColor" aria-hidden="true">
-                    <rect x="0" y="0" width="5" height="1" />
-                    <rect x="0" y="2" width="2" height="3" />
-                    <rect x="3" y="2" width="2" height="1" />
-                    <rect x="3" y="4" width="2" height="1" />
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                    <rect x="0" y="0" width="20" height="6" />
+                    <rect x="0" y="7" width="10" height="13" />
+                    <rect x="11" y="7" width="9" height="6" />
+                    <rect x="11" y="14" width="9" height="6" />
                 </svg>
             </button>
         </FlyoutMenu>

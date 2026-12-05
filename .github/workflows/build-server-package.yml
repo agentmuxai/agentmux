@@ -307,7 +307,8 @@ jobs:
         if: matrix.os == 'windows'
         run: cargo build --profile fast-release --locked -p agentmux-srv -p agentmux-mcp -p agentmux-bashwrap
 
-      # A shipped program carries no switch that only a test run of a debug build reads (scripts/check-release-binary-strings.mjs).
+      # A shipped program carries no switch that only a test run of a debug build reads, and nothing of a test-only release source
+      # (scripts/check-release-binary-strings.mjs).
       - name: Check the programs carry no test-only switch
         shell: bash
         run: |

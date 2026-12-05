@@ -36,6 +36,12 @@ pub mod lan_install_binding;
 pub mod layout_intent;
 pub mod layout_types;
 pub mod pin;
+// A build that ships never has the test-only release source. Test builds are made in the dev profile, which keeps debug assertions on;
+// a release-profile build with the feature on does not compile.
+#[cfg(all(feature = "test-release-source", not(test), not(debug_assertions)))]
+compile_error!("the `test-release-source` feature is for test builds only; a release build must not enable it");
+#[cfg(feature = "test-release-source")]
+pub mod test_release_source;
 pub mod server_kind;
 pub mod log_retention;
 pub mod muxbus_reconnect;

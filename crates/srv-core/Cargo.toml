@@ -9,6 +9,8 @@ description = "AgentMux server core: storage, registry, identity, agents, the ev
 # Test-only items of the core that the server layer's tests (the agentmux-srv package) also use: fixtures,
 # seeds, test keys. Switched on by that package's dev-dependency on this one; never in a normal build.
 test-support = ["dep:ctor"]
+# Test only, refused by every release build: a build that reads a local signed release (agentmux-common's test-release-source).
+test-release-source = ["agentmux-common/test-release-source"]
 
 [dependencies]
 # Only for the `test-support` feature (the TLS provider every test binary installs once).

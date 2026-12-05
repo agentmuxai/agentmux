@@ -182,7 +182,7 @@ fn unpack_zip(package: &Path, into: &Path) -> Result<(), String> {
 }
 
 /// Every `.exe` under `dir`, a link refused.
-fn programs_under(dir: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn programs_under(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let (mut out, mut todo) = (Vec::new(), vec![dir.to_path_buf()]);
     while let Some(folder) = todo.pop() {
         for item in std::fs::read_dir(&folder).map_err(|e| format!("cannot read {}: {e}", folder.display()))? {

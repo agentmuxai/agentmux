@@ -289,7 +289,6 @@ pub mod sensitive_ops;
 /// The requests for those operations and what became of them.
 pub mod sensitive_requests;
 pub mod shutdown_events;
-pub mod startup_mode;
 pub mod sweep_stats;
 pub mod teardown_hooks;
 pub mod work_claims;

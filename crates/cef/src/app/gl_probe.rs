@@ -34,14 +34,25 @@ pub(crate) fn is_hardware_gl_renderer(renderer: &str) -> bool {
     !r.is_empty() && !SOFTWARE_RENDERER_MARKERS.iter().any(|m| r.contains(m))
 }
 
-/// Run the probe in a child process and classify its answer. Any failure
-/// (spawn error, timeout, non-zero exit, no output) means "not confirmed", so
+/// Renderer substrings of a virtual GPU whose GL works but whose buffers a Wayland compositor cannot scan out:
+/// Chromium's GPU process dies at start (`gbm_pixmap_wayland.cc: Cannot create bo`, then `wl_surface.attach` fails), and
+/// so does Xwayland when asked to render with it. VMware's SVGA3D (`vmwgfx`) is the one seen (Hyprland, 2026-12).
+const WAYLAND_SCANOUT_BROKEN_MARKERS: &[&str] = &["svga3d"];
+
+/// Whether this hardware renderer cannot be used under a Wayland session (see [`WAYLAND_SCANOUT_BROKEN_MARKERS`]).
+pub(crate) fn fails_under_wayland(renderer: &str) -> bool {
+    let r = renderer.to_ascii_lowercase();
+    WAYLAND_SCANOUT_BROKEN_MARKERS.iter().any(|m| r.contains(m))
+}
+
+/// Run the probe in a child process and classify its answer: the renderer when it is hardware. Any failure
+/// (spawn error, timeout, non-zero exit, no output) means "not confirmed" (`None`), so
 /// the caller falls back to the Software tier and Chromium's own fallback.
-pub(crate) fn hardware_gl_confirmed() -> bool {
+pub(crate) fn hardware_gl_renderer() -> Option<String> {
     use std::io::Read;
     use std::process::{Command, Stdio};
 
-    let Ok(exe) = std::env::current_exe() else { return false };
+    let Ok(exe) = std::env::current_exe() else { return None };
     let Ok(mut child) = Command::new(exe)
         .arg(INTERNAL_PROBE_GL_FLAG)
         .stdin(Stdio::null())
@@ -49,7 +60,7 @@ pub(crate) fn hardware_gl_confirmed() -> bool {
         .stderr(Stdio::null())
         .spawn()
     else {
-        return false;
+        return None;
     };
     let deadline = std::time::Instant::now() + GL_PROBE_TIMEOUT;
     let status = loop {
@@ -76,7 +87,7 @@ pub(crate) fn hardware_gl_confirmed() -> bool {
         hardware,
         "GL renderer probe for the hw-gl GPU tier"
     );
-    hardware
+    hardware.then(|| renderer.trim().to_string())
 }
 
 /// Probe-mode entry point: called first thing in `run()` when the process was
@@ -193,7 +204,15 @@ mod egl {
 
 #[cfg(test)]
 mod tests {
-    use super::is_hardware_gl_renderer;
+    use super::{fails_under_wayland, is_hardware_gl_renderer};
+
+    #[test]
+    fn a_virtual_gpu_that_cannot_scan_out_under_wayland_is_named() {
+        assert!(fails_under_wayland("SVGA3D; build: RELEASE;  LLVM;"));
+        for r in ["Mesa Intel(R) UHD Graphics 630 (CFL GT2)", "AMD Radeon RX 7800 XT (radeonsi, navi32, LLVM 19.1.7, DRM 3.59)", "NVIDIA GeForce RTX 3060/PCIe/SSE2"] {
+            assert!(!fails_under_wayland(r), "{r:?} works under Wayland");
+        }
+    }
 
     #[test]
     fn software_renderers_never_count_as_hardware_gl() {

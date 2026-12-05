@@ -54,12 +54,12 @@ pub const EVENT_APP_UPDATE_STATUS: &str = "app:updatestatus";
 /// GitHub's latest-release endpoint for the public repo. Unauthenticated:
 /// 60 requests an hour per address, shared with everything else on the
 /// computer; see the module doc for how little this asks of it.
-const LATEST_RELEASE_URL: &str = "https://api.github.com/repos/agentmuxai/agentmux/releases/latest";
+const LATEST_RELEASE_URL: &str = crate::backend::update::release_urls::API;
 /// The page GitHub redirects to the latest release's own page: the tag is in
 /// the redirect, and it isn't part of the API's anonymous quota.
-const LATEST_PAGE_URL: &str = "https://github.com/agentmuxai/agentmux/releases/latest";
+const LATEST_PAGE_URL: &str = crate::backend::update::release_urls::LATEST_PAGE;
 /// A release's page; the latest page redirects to one of these.
-const RELEASE_PAGE_PREFIX: &str = "https://github.com/agentmuxai/agentmux/releases/tag/";
+const RELEASE_PAGE_PREFIX: &str = crate::backend::update::release_urls::TAG_PAGE;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// The shortest gap between two checks the user or an agent asks for: GitHub
 /// allows 60 unauthenticated requests an hour per address.
