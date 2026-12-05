@@ -519,7 +519,7 @@ fn env_request(action: &str, args: &Value) -> Result<Value> {
 
 /// `update_container`: srv removes the named container agent's container, so its next message
 /// starts it from the current agent image. With `container_image` it first changes which of the two shipped
-/// images the agent runs. Refused while that agent has a turn running.
+/// images the agent runs. While that agent has a turn running the container is removed when the turn ends (the answer says `queued`).
 async fn update_container(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
     require_agent_env(cx.local_url, cx.auth_key, cx.block_id)?;
     let Some(agent) = str_arg(args, "agent") else {

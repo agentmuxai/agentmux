@@ -1341,3 +1341,101 @@ async fn a_message_for_a_session_that_already_exists_does_not_wait() {
     assert!(ctrl.run_lock.load(Ordering::SeqCst));
     wait_done(&ctrl).await;
 }
+
+/// An update of the container asked for while a turn runs (`Agents update_container`): it runs at the turn's end, once, BEFORE
+/// the message queued behind that turn starts (which would otherwise start the moment the turn ends, so the update's gate would
+/// never be free), and a message sent while it runs queues behind it.
+#[tokio::test]
+async fn an_update_asked_for_during_a_turn_runs_at_its_end_before_the_message_queued_behind_it() {
+    let fake = Arc::new(FakeDocker::start().await);
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), Turn::says(&[RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    let ran = Arc::new(AtomicUsize::new(0));
+    startup_counting(&ctrl, &ran, 200);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("first")).unwrap();
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("second")).unwrap();
+    assert_eq!(ctrl.inner.lock().unwrap().pending_messages.len(), 1);
+
+    // Asked for while the first turn runs.
+    let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (seen, turns_then) = (log.clone(), Arc::new(AtomicUsize::new(99)));
+    let (in_action, started_turns) = (turns_then.clone(), fake.clone());
+    crate::backend::container::drift::defer_update_to_turn_end(
+        &name,
+        Box::new(move || {
+            Box::pin(async move {
+                in_action.store(started_turns.execs(Kind::Turn).len(), Ordering::SeqCst);
+                seen.lock().unwrap().push("update begins".into());
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                seen.lock().unwrap().push("update ends".into());
+            })
+        }),
+    );
+
+    // A message sent while the update runs finds the run lock held and queues behind it.
+    wait_for("the update to begin", || log.lock().unwrap().iter().any(|l| l == "update begins")).await;
+    ctrl.spawn_container_turn(cm, name.clone(), cli(), config("third")).expect("a message sent during the update queues");
+    wait_for("all three turns", || fake.execs(Kind::Turn).len() == 3 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+
+    assert_eq!(turns_then.load(Ordering::SeqCst), 1, "only the first turn had started when the update began: the queued message waited for it");
+    assert_eq!(*log.lock().unwrap(), ["update begins", "update ends"], "once");
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts, ["first", "second", "third"], "the message queued behind the turn still runs, after the update, and so does the later one");
+    assert!(crate::backend::container::drift::take_deferred_update(&name).is_none(), "nothing is left asked for");
+    assert!(crate::backend::container::drift::update_gate(&name).try_write_owned().is_ok(), "the gate is free again");
+}
+
+/// With nothing queued, the update still runs when the turn ends, and the agent is free for its next message after it.
+#[tokio::test]
+async fn an_update_asked_for_during_a_turn_runs_when_it_ends_even_with_nothing_queued() {
+    let fake = Arc::new(FakeDocker::start().await);
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    let ran = Arc::new(AtomicUsize::new(0));
+    startup_counting(&ctrl, &ran, 200);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("only")).unwrap();
+    let updated = Arc::new(AtomicUsize::new(0));
+    let count = updated.clone();
+    crate::backend::container::drift::defer_update_to_turn_end(
+        &name,
+        Box::new(move || {
+            Box::pin(async move {
+                count.fetch_add(1, Ordering::SeqCst);
+            })
+        }),
+    );
+    wait_for("the update", || updated.load(Ordering::SeqCst) == 1 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    assert_eq!(wait_done(&ctrl).await, (STATUS_DONE.to_string(), 0));
+    ctrl.spawn_container_turn(cm, name, cli(), config("next")).expect("the agent takes its next message");
+    wait_for("the next turn", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    assert_eq!(updated.load(Ordering::SeqCst), 1, "the update ran once, not again at the next turn's end");
+}
+
+/// A turn whose exec failed ends at the same boundary: the update asked for runs, then the queued message.
+#[tokio::test]
+async fn an_update_asked_for_during_a_turn_that_fails_still_runs_before_the_queued_message() {
+    let fake = Arc::new(FakeDocker::start().await);
+    fake.script(vec![Turn { refuse: true, ..Default::default() }, Turn::says(&[INIT, RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    let ran = Arc::new(AtomicUsize::new(0));
+    startup_counting(&ctrl, &ran, 200);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("first")).unwrap();
+    ctrl.spawn_container_turn(cm, name.clone(), cli(), config("second")).unwrap();
+    let turns_then = Arc::new(AtomicUsize::new(99));
+    let (in_action, started_turns) = (turns_then.clone(), fake.clone());
+    crate::backend::container::drift::defer_update_to_turn_end(
+        &name,
+        Box::new(move || {
+            Box::pin(async move {
+                in_action.store(started_turns.execs(Kind::Turn).len(), Ordering::SeqCst);
+            })
+        }),
+    );
+    wait_for("the queued turn to run", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    assert!(turns_then.load(Ordering::SeqCst) <= 1, "the update ran before the queued message's exec");
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts, ["first", "second"]);
+}

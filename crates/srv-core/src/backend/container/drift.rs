@@ -18,6 +18,27 @@ pub fn update_gate(container_name: &str) -> std::sync::Arc<tokio::sync::RwLock<(
     GATES.get_or_init(Default::default).lock().unwrap().entry(container_name.to_string()).or_default().clone()
 }
 
+/// What an update of a container asked for while one of its turns was running does once that turn has ended (see
+/// [`defer_update_to_turn_end`]): an async step that removes the container and tells the pane.
+pub type TurnEndAction = Box<dyn FnOnce() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send>;
+
+fn deferred() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, TurnEndAction>> {
+    static DEFERRED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, TurnEndAction>>> = std::sync::OnceLock::new();
+    DEFERRED.get_or_init(Default::default).lock().unwrap()
+}
+
+/// Asks for `action` to run at the end of the running turn of `container_name`, before the next message queued behind it
+/// starts: a message queued behind a turn starts the moment the turn ends, so an update that waited for the gate to be free
+/// would never find it free. A second ask replaces the first (both remove the same container). Returns whether it did.
+pub fn defer_update_to_turn_end(container_name: &str, action: TurnEndAction) -> bool {
+    deferred().insert(container_name.to_string(), action).is_some()
+}
+
+/// Takes the update asked for at the end of the running turn, if one was: the turn's end calls this, once.
+pub fn take_deferred_update(container_name: &str) -> Option<TurnEndAction> {
+    deferred().remove(container_name)
+}
+
 /// The label the release workflow's metadata step puts the version in.
 const VERSION_LABEL: &str = "org.opencontainers.image.version";
 
