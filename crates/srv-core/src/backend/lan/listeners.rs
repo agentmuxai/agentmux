@@ -680,8 +680,7 @@ mod tests {
     use std::net::TcpListener;
 
     #[test]
-    fn the_firewall_gate_limits_listeners_and_fails_closed() {
-        use std::net::{IpAddr, Ipv4Addr};
+    fn the_firewall_gate_limits_listeners_and_fails_closed() {        use std::net::{IpAddr, Ipv4Addr};
         let lan: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 26));
         let other: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 1, 2, 3));
         let v6: IpAddr = "2001:db8::1".parse().unwrap();
@@ -703,6 +702,20 @@ mod tests {
         );
         gate.set(Default::default());
         assert!(gate_bind_addresses(vec![lan], Some(&gate)).is_empty(), "an empty verdict binds nothing");
+    }
+
+    #[test]
+    fn enabling_lan_drops_a_stale_firewall_verdict() {
+        let s = LanListenerSupervisor::new(0, 0);
+        let gate = std::sync::Arc::new(super::super::firewall::FirewallGate::new());
+        gate.set([std::net::Ipv4Addr::new(203, 0, 113, 9)].into_iter().collect());
+        s.set_firewall_gate(gate.clone());
+        s.apply(true);
+        assert_eq!(
+            gate.covered(),
+            None,
+            "a new enable waits for a fresh verdict instead of binding on one read before the network may have changed"
+        );
     }
 
     /// **The one assumption the LAN-listener design rests on:** a specific
