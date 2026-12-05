@@ -67,6 +67,22 @@ describe("a compact Field with a text control", () => {
         expect(await screen.findByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeTruthy();
     });
 
+    it("closes it on the second tap of the info mark, and a press does not move focus onto the mark", async () => {
+        render(() => (
+            <Field label="Scrollback" description="Lines kept per terminal" layout="compact">
+                <TextInput value="" />
+            </Field>
+        ));
+        const info = document.querySelector<HTMLButtonElement>("button.ui-field-info")!;
+        // fireEvent returns false when the handler called preventDefault, which is what stops the press focusing the mark.
+        expect(fireEvent.mouseDown(info)).toBe(false);
+        fireEvent.click(info);
+        expect(await screen.findByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeTruthy();
+        fireEvent.mouseDown(info);
+        fireEvent.click(info);
+        expect(screen.queryByText("Lines kept per terminal", { selector: ".ui-field-tip-text" })).toBeNull();
+    });
+
     it("names the field in the hover once it has a value and the ghost text is gone", async () => {
         render(() => (
             <Field label="Scrollback" description="Lines kept per terminal" layout="compact">

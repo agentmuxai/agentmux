@@ -205,6 +205,9 @@ export function Field(props: FieldProps): JSX.Element {
                                 class="ui-field-info"
                                 tabindex="-1"
                                 aria-hidden="true"
+                                // A press must not move focus onto the mark: the row would count that as keyboard
+                                // focus and keep the explanation open after the second tap un-pins it.
+                                onMouseDown={(e) => e.preventDefault()}
                                 onClick={() => setPinned((v) => !v)}
                             >
                                 i
