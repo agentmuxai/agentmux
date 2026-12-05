@@ -269,14 +269,8 @@ async fn run_session(
 ) -> Result<(), String> {
     let mut old: Option<WsHalf> = None;
     let mut cutover_pending = false;
-
-    let mut cutover_connect: std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<WsHalf, String>> + Send>,
-    > = Box::pin(std::future::pending());
-
-    let mut dead_conn_sleep = Box::pin(tokio::time::sleep(Duration::from_secs(
-        DEAD_CONN_TIMEOUT_SECS,
-    )));
+    let mut cutover_connect: CutoverConnect = Box::pin(std::future::pending());
+    let mut dead_conn_sleep = dead_connection_timer();
 
     loop {
         tokio::select! {
@@ -291,22 +285,8 @@ async fn run_session(
             result = &mut cutover_connect, if cutover_pending => {
                 cutover_pending = false;
                 cutover_connect = Box::pin(std::future::pending());
-                match result {
-                    Ok(new_half) => {
-                        tracing::info!("slack_bridge: cutover connection ready (hello received) — promoting to primary");
-                        let retiring = std::mem::replace(primary, new_half);
-                        old = Some(retiring);
-                        dead_conn_sleep = Box::pin(tokio::time::sleep(Duration::from_secs(DEAD_CONN_TIMEOUT_SECS)));
-                        let mut h = health.lock().unwrap();
-                        h.last_event_at = Some(unix_secs());
-                    }
-                    Err(e) => {
-                        // Stay on the current primary — it may still get
-                        // force-closed by Slack at the end of the warning
-                        // period, at which point the plain unexpected-close
-                        // path (primary.read.next() below) takes over.
-                        tracing::warn!("slack_bridge: cutover connect failed: {e} — staying on current primary until it closes");
-                    }
+                if promote_cutover(result, primary, &mut old, health) {
+                    dead_conn_sleep = dead_connection_timer();
                 }
             }
 
@@ -316,31 +296,17 @@ async fn run_session(
                     None => return Ok(()),
                     Some(Err(e)) => return Err(format!("ws recv (primary): {e}")),
                     Some(Ok(msg)) => {
-                        dead_conn_sleep = Box::pin(tokio::time::sleep(Duration::from_secs(DEAD_CONN_TIMEOUT_SECS)));
+                        dead_conn_sleep = dead_connection_timer();
                         let outcome = handle_frame(msg, &mut primary.write, channel_id, target_agent, health).await?;
                         match outcome {
                             FrameOutcome::Continue => {}
                             FrameOutcome::Closed => return Ok(()),
                             FrameOutcome::WarningReceived => {
-                                // Guard on `old.is_some()` too, not just
-                                // `cutover_pending`: a warning arriving on the
-                                // newly-promoted primary before the previous
-                                // retiring connection (`old`) has finished
-                                // draining must not start a second cutover —
-                                // its success arm below unconditionally
-                                // overwrites `old`, which would silently drop
-                                // the still-open first retiring connection
-                                // instead of finishing its drain, violating
-                                // "at most two live socket halves." Worst case
-                                // of ignoring it: Slack force-closes this
-                                // primary at the end of its warning window,
-                                // which falls through to the plain
-                                // unexpected-close error path below and
-                                // reconnects via the outer session retry loop
-                                // — the same degraded-but-safe fallback this
-                                // module already accepts when a cutover
-                                // connect attempt itself fails (see the `Err`
-                                // arm above).
+                                // Not while another cutover is in flight or still draining (`old`): a second
+                                // one would overwrite `old` and drop the first retiring connection undrained,
+                                // breaking "at most two live socket halves". Ignoring the warning is safe:
+                                // Slack force-closes this primary at the end of its warning window and the
+                                // plain unexpected-close path reconnects.
                                 if cutover_pending || old.is_some() {
                                     tracing::debug!(
                                         "slack_bridge: disconnect warning while a cutover is already in flight or draining — ignoring"
@@ -348,9 +314,7 @@ async fn run_session(
                                 } else {
                                     tracing::info!("slack_bridge: disconnect warning received — starting make-before-break reconnect");
                                     cutover_pending = true;
-                                    let app_token = app_token.to_string();
-                                    let http = http.clone();
-                                    cutover_connect = Box::pin(async move { open_and_await_hello(&app_token, &http).await });
+                                    cutover_connect = begin_cutover(app_token, http);
                                 }
                             }
                         }
@@ -361,28 +325,77 @@ async fn run_session(
             // Frame on the retiring (old) socket — only polled once a
             // cutover has actually promoted a new primary.
             frame = next_frame(&mut old), if old.is_some() => {
-                match frame {
-                    None | Some(Err(_)) => {
-                        tracing::debug!("slack_bridge: old socket closed/errored after cutover — discarding");
-                        old = None;
+                drain_old_frame(frame, &mut old, channel_id, target_agent, health).await;
+            }
+        }
+    }
+}
+
+/// The connect of a make-before-break replacement socket, until its hello arrives.
+type CutoverConnect = std::pin::Pin<Box<dyn std::future::Future<Output = Result<WsHalf, String>> + Send>>;
+
+fn begin_cutover(app_token: &str, http: &reqwest::Client) -> CutoverConnect {
+    let app_token = app_token.to_string();
+    let http = http.clone();
+    Box::pin(async move { open_and_await_hello(&app_token, &http).await })
+}
+
+/// The timer that ends a session when no frame has arrived for `DEAD_CONN_TIMEOUT_SECS`.
+fn dead_connection_timer() -> std::pin::Pin<Box<tokio::time::Sleep>> {
+    Box::pin(tokio::time::sleep(Duration::from_secs(DEAD_CONN_TIMEOUT_SECS)))
+}
+
+/// A finished cutover connect: on success the new socket becomes `primary` and the retiring one `old`; on
+/// failure the current primary stays. Says whether it was promoted.
+fn promote_cutover(
+    result: Result<WsHalf, String>,
+    primary: &mut WsHalf,
+    old: &mut Option<WsHalf>,
+    health: &Arc<Mutex<BridgeHealth>>,
+) -> bool {
+    match result {
+        Ok(new_half) => {
+            tracing::info!("slack_bridge: cutover connection ready (hello received) — promoting to primary");
+            let retiring = std::mem::replace(primary, new_half);
+            *old = Some(retiring);
+            let mut h = health.lock().unwrap();
+            h.last_event_at = Some(unix_secs());
+            true
+        }
+        Err(e) => {
+            // The primary may still be force-closed by Slack at the end of the warning period, and then the
+            // plain unexpected-close path takes over.
+            tracing::warn!("slack_bridge: cutover connect failed: {e} — staying on current primary until it closes");
+            false
+        }
+    }
+}
+
+/// A frame on the retiring socket: ACKed and drained best-effort, so its errors never tear down the
+/// (already-promoted) primary session.
+async fn drain_old_frame(
+    frame: Option<Result<Message, tokio_tungstenite::tungstenite::Error>>,
+    old: &mut Option<WsHalf>,
+    channel_id: &str,
+    target_agent: &Option<String>,
+    health: &Arc<Mutex<BridgeHealth>>,
+) {
+    match frame {
+        None | Some(Err(_)) => {
+            tracing::debug!("slack_bridge: old socket closed/errored after cutover — discarding");
+            *old = None;
+        }
+        Some(Ok(msg)) => {
+            if let Some(half) = old.as_mut() {
+                match handle_frame(msg, &mut half.write, channel_id, target_agent, health).await {
+                    Ok(FrameOutcome::Closed) => {
+                        tracing::info!("slack_bridge: old socket closed cleanly after cutover");
+                        *old = None;
                     }
-                    Some(Ok(msg)) => {
-                        // Best-effort: ACK/drain the old socket, but don't
-                        // let its errors tear down the (already-promoted)
-                        // primary session.
-                        if let Some(half) = old.as_mut() {
-                            match handle_frame(msg, &mut half.write, channel_id, target_agent, health).await {
-                                Ok(FrameOutcome::Closed) => {
-                                    tracing::info!("slack_bridge: old socket closed cleanly after cutover");
-                                    old = None;
-                                }
-                                Ok(_) => {}
-                                Err(e) => {
-                                    tracing::debug!("slack_bridge: old socket error after cutover (harmless — draining): {e}");
-                                    old = None;
-                                }
-                            }
-                        }
+                    Ok(_) => {}
+                    Err(e) => {
+                        tracing::debug!("slack_bridge: old socket error after cutover (harmless — draining): {e}");
+                        *old = None;
                     }
                 }
             }
@@ -756,5 +769,149 @@ mod tests {
         let cutover_pending = false;
         let should_start_new_cutover = !cutover_pending;
         assert!(should_start_new_cutover);
+    }
+
+    /// A one-connection WebSocket server standing for Slack: `script` drives it, and the text frames it
+    /// received (the client's ACKs) come back with the session's result.
+    async fn run_against<F, Fut>(script: F) -> (Result<(), String>, Vec<String>)
+    where
+        F: FnOnce(tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Vec<String>> + Send + 'static,
+    {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            script(ws).await
+        });
+        let (ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}")).await.unwrap();
+        let (write, read) = ws.split();
+        let mut primary = WsHalf { write, read };
+        let health = Arc::new(Mutex::new(BridgeHealth {
+            platform: "slack".to_string(),
+            status: BridgeStatus::Connected,
+            latency_ms: None,
+            last_event_at: None,
+            reconnect_count: 0,
+            error: None,
+        }));
+        let result = run_session("xapp-test", "C1", &None, &reqwest::Client::new(), &health, &mut primary).await;
+        // The server reads until the client's side is gone.
+        drop(primary);
+        let received = server.await.unwrap();
+        (result, received)
+    }
+
+    async fn texts_until_closed(mut ws: tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>) -> Vec<String> {
+        let mut texts = Vec::new();
+        while let Some(Ok(msg)) = ws.next().await {
+            if let Message::Text(t) = msg {
+                texts.push(t.to_string());
+            }
+        }
+        texts
+    }
+
+    #[tokio::test]
+    async fn a_close_frame_ends_the_session_cleanly() {
+        let (result, received) = run_against(|mut ws| async move {
+            ws.send(Message::Close(None)).await.unwrap();
+            texts_until_closed(ws).await
+        })
+        .await;
+        assert_eq!(result, Ok(()));
+        assert!(received.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_events_envelope_is_acknowledged_on_the_socket_it_came_on() {
+        let (result, received) = run_against(|mut ws| async move {
+            let envelope = r#"{"type":"events_api","envelope_id":"env-1","payload":{"event":{"type":"reaction_added"}}}"#;
+            ws.send(Message::Text(envelope.into())).await.unwrap();
+            let ack = loop {
+                if let Some(Ok(Message::Text(t))) = ws.next().await {
+                    break t.to_string();
+                }
+            };
+            ws.send(Message::Close(None)).await.unwrap();
+            let mut all = vec![ack];
+            all.extend(texts_until_closed(ws).await);
+            all
+        })
+        .await;
+        assert_eq!(result, Ok(()));
+        assert_eq!(received, vec![r#"{"envelope_id":"env-1"}"#.to_string()]);
+    }
+
+    #[tokio::test]
+    async fn a_slash_command_envelope_is_acknowledged_too() {
+        let (result, received) = run_against(|mut ws| async move {
+            ws.send(Message::Text(r#"{"type":"slash_commands","envelope_id":"env-2"}"#.into())).await.unwrap();
+            let ack = loop {
+                if let Some(Ok(Message::Text(t))) = ws.next().await {
+                    break t.to_string();
+                }
+            };
+            ws.send(Message::Close(None)).await.unwrap();
+            let mut all = vec![ack];
+            all.extend(texts_until_closed(ws).await);
+            all
+        })
+        .await;
+        assert_eq!(result, Ok(()));
+        assert_eq!(received, vec![r#"{"envelope_id":"env-2"}"#.to_string()]);
+    }
+
+    #[tokio::test]
+    async fn a_ping_is_answered_with_a_pong_and_the_session_goes_on() {
+        let (result, received) = run_against(|mut ws| async move {
+            ws.send(Message::Ping(vec![7].into())).await.unwrap();
+            let pong = loop {
+                if let Some(Ok(msg)) = ws.next().await {
+                    if let Message::Pong(data) = msg {
+                        break data.to_vec();
+                    }
+                }
+            };
+            ws.send(Message::Close(None)).await.unwrap();
+            let mut all = vec![format!("pong {pong:?}")];
+            all.extend(texts_until_closed(ws).await);
+            all
+        })
+        .await;
+        assert_eq!(result, Ok(()));
+        assert_eq!(received, vec!["pong [7]".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn a_disconnect_that_is_not_a_warning_ends_the_session_cleanly() {
+        let (result, _) = run_against(|mut ws| async move {
+            ws.send(Message::Text(r#"{"type":"disconnect","reason":"refresh_requested"}"#.into())).await.unwrap();
+            texts_until_closed(ws).await
+        })
+        .await;
+        assert_eq!(result, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn a_connection_dropped_without_a_close_is_an_error_to_reconnect_on() {
+        let (result, _) = run_against(|ws| async move {
+            drop(ws);
+            Vec::new()
+        })
+        .await;
+        let error = result.unwrap_err();
+        assert!(error.starts_with("ws recv (primary): "), "{error}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_sends_nothing_is_treated_as_dead_after_the_timeout() {
+        let (result, _) = run_against(|mut ws| async move {
+            while ws.next().await.is_some() {}
+            Vec::new()
+        })
+        .await;
+        assert_eq!(result, Err("no frames received for 300s — treating connection as dead".to_string()));
     }
 }
