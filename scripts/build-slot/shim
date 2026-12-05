@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# agentmux-build-slot-shim v5: written by AgentMux; edits here are overwritten.
+# agentmux-build-slot-shim v6: written by AgentMux; edits here are overwritten.
 #
 # The same file is installed as `cargo`, `task`, `npm`, `npx` and `docker`; it acts for the
 # tool whose name it carries. A heavy subcommand (`cargo test`, `task package`, `npm run build`,
 # `docker build`, ...) waits for the host-wide build slot first, so only one heavy build runs at
 # a time (build-slot.sh, spec docs/specs/SPEC_BUILD_SLOT_ENFORCEMENT_2026_10_20.md). Everything
-# else runs the real tool directly. It fails open: if the slot script is not where it should be,
-# the tool still runs. Opt out for one command with AGENTMUX_BUILD_SLOT_OFF=1.
+# else runs the real tool directly. A short one-shot frontend run (`npx vitest`, `npx vite build`,
+# `npm test`, `npm run test`) is slotted on the light lane (BUILD_SLOT_LANE=light) so it does not
+# wait behind a cargo build. It fails open: if the slot script is not where it should be, the tool
+# still runs. Opt out for one command with AGENTMUX_BUILD_SLOT_OFF=1.
 
 self_path="${BASH_SOURCE[0]}"
 self_dir="$(cd "$(dirname "$self_path")" 2>/dev/null && pwd)"
@@ -105,8 +107,10 @@ once_or_headless() {
   ! has_tty || has_word --run "$@"
 }
 
-# True when this invocation is heavy for the tool; $reason is then set for the queue.
+# True when this invocation is heavy for the tool; $reason is then set for the queue, and $lane
+# says which lane it waits on: light for a short one-shot frontend run, heavy for everything else.
 heavy=0
+lane=heavy
 reason="$tool"
 case "$tool" in
   cargo)
@@ -163,16 +167,16 @@ case "$tool" in
           done
           case "$script" in
             build|build:*|package|package:*|coverage|test:e2e) heavy=1; reason="npm run $script" ;;
-            test) once_or_headless "$@" && { heavy=1; reason="npm run test"; } ;;
+            test) once_or_headless "$@" && { heavy=1; lane=light; reason="npm run test"; } ;;
           esac ;;
-        test|t|tst) once_or_headless "$@" && { heavy=1; reason="npm test"; } ;;
+        test|t|tst) once_or_headless "$@" && { heavy=1; lane=light; reason="npm test"; } ;;
       esac
     else
       case "$sub" in
-        vite) has_word build "$@" && { heavy=1; reason="npx vite build"; } ;;
+        vite) has_word build "$@" && { heavy=1; lane=light; reason="npx vite build"; } ;;
         vitest)
           if has_word run "$@" || once_or_headless "$@"; then
-            heavy=1; reason="npx vitest"
+            heavy=1; lane=light; reason="npx vitest"
           fi ;;
       esac
     fi
@@ -228,6 +232,8 @@ export PATH
 
 slot="${AGENTMUX_BUILD_SLOT_SCRIPT:-$HOME/.agentmux/shared/locks/build-slot.sh}"
 if [ "$heavy" = 1 ] && [ -z "${AGENTMUX_BUILD_SLOT_OFF:-}" ] && [ -f "$slot" ]; then
+  # An old script ignores BUILD_SLOT_LANE and runs everything on the heavy lane: safe mixed channels.
+  export BUILD_SLOT_LANE="$lane"
   exec bash "$slot" --reason "$reason" -- "$real" "$@"
 fi
 exec "$real" "$@"

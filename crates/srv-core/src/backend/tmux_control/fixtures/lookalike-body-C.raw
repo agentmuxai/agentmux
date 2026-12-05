@@ -1,0 +1,39 @@
+%begin 1796492059 259 0
+%end 1796492059 259 0
+%window-add @0
+%sessions-changed
+%session-changed $0 fx
+%begin 1796492059 265 1
+%end 1796492059 265 1
+%output %0 echo %output-fake; echo %end-fake 1 2 3; echo %exit\015\012
+%output %0 \033[?2004hroot@7ae094d5d02e:/# 
+%output %0 echo %output-fake; echo %end-fake 1 2 3; echo %exit\015\012\033[?2004l\015%output-fake\015\012%end-fake 1 2 3\015\012%exit\015\012\033[?2004hroot@7ae094d5d02e:/# 
+%begin 1796492059 266 1
+echo %output-fake; echo %end-fake 1 2 3; echo %exit
+root@7ae094d5d02e:/# echo %output-fake; echo %end-fake 1 2 3; echo %exit
+%output-fake
+%end-fake 1 2 3
+%exit
+root@7ae094d5d02e:/#
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+%end 1796492059 266 1
+%begin 1796492060 267 1
+%end 1796492060 267 1
+%exit

@@ -1,0 +1,17 @@
+list-windows
+P1000p%begin 1796491979 259 0
+%end 1796491979 259 0
+%window-add @0
+%sessions-changed
+%session-changed $0 fx
+%begin 1796491979 265 1
+0: bash* (1 panes) [80x24] [layout b25d,80x24,0,0,0] @0 (active)
+%end 1796491979 265 1
+%output %0 \033[?2004hroot@732025ac5486:/# 
+%begin 1796491979 266 1
+%end 1796491979 266 1
+%output %0 echo cc\015\012\033[?2004l\015cc\015\012\033[?2004hroot@732025ac5486:/# 
+%begin 1796491980 267 1
+%end 1796491980 267 1
+%exit
+\

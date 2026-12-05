@@ -463,6 +463,59 @@ async fn test_handler_inject_rejects_when_neither_confirmer_matches() {
     assert!(resp.error.as_deref().unwrap().contains("identity mismatch"));
 }
 
+/// A renamed agent whose pane respawned and has had no turn since: the controller still answers the slug
+/// from its spawn env for both its live and its stable identity, and a message to its current display name
+/// was refused as an identity mismatch (which started no turn, so nothing ever refreshed it). The display
+/// name from the agent's own record is a third source that vouches for it.
+#[tokio::test]
+async fn test_handler_inject_proceeds_when_the_agents_record_names_the_target() {
+    let sent = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sink = sent.clone();
+    let mut handler = Handler::new();
+    handler.set_input_sender(Arc::new(move |block_id: &str, _data: &[u8]| {
+        sink.lock().unwrap().push(block_id.to_string());
+        Ok(())
+    }));
+    handler.register_agent_with_nonce("lolly", "block-lolly", None, 0, Some("fenna")).unwrap();
+    handler.set_agent_identity_confirmer(Arc::new(|_: &str| Some("fenna".to_string())));
+    handler.set_stable_agent_identity_confirmer(Arc::new(|_: &str| Some("fenna".to_string())));
+    let send = |h: &mut Handler| {
+        h.inject_message(InjectionRequest {
+            target_agent: "lolly".to_string(),
+            message: "hello".to_string(),
+            request_id: Some("req-display-confirm".to_string()),
+            ..Default::default()
+        })
+    };
+    // Without the record's word the check refuses, as it does for any stale identity.
+    let refused = send(&mut handler);
+    assert!(!refused.success);
+    assert!(refused.error.as_deref().unwrap().contains("identity mismatch"), "{:?}", refused.error);
+    handler.set_display_identity_confirmer(Arc::new(|_: &str| Some("lolly".to_string())));
+    let resp = send(&mut handler);
+    assert!(resp.success, "{:?}", resp.error);
+    assert_eq!(sent.lock().unwrap().first().map(String::as_str), Some("block-lolly"));
+}
+
+/// The record's display name vouches only for itself: a target it does not name is still refused.
+#[tokio::test]
+async fn test_handler_inject_still_rejects_a_target_the_agents_record_does_not_name() {
+    let mut handler = Handler::new();
+    handler.set_input_sender(Arc::new(|_: &str, _: &[u8]| Ok(())));
+    handler.register_agent_with_nonce("lolly", "block-lolly", None, 0, Some("fenna")).unwrap();
+    handler.set_agent_identity_confirmer(Arc::new(|_: &str| Some("fenna".to_string())));
+    handler.set_stable_agent_identity_confirmer(Arc::new(|_: &str| Some("fenna".to_string())));
+    handler.set_display_identity_confirmer(Arc::new(|_: &str| Some("someone-else".to_string())));
+    let resp = handler.inject_message(InjectionRequest {
+        target_agent: "lolly".to_string(),
+        message: "hello".to_string(),
+        request_id: Some("req-display-reject".to_string()),
+        ..Default::default()
+    });
+    assert!(!resp.success);
+    assert!(resp.error.as_deref().unwrap().contains("identity mismatch"), "{:?}", resp.error);
+}
+
 #[test]
 fn test_handler_register_audits_registration_event() {
     let mut handler = Handler::new();

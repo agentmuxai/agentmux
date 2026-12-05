@@ -216,6 +216,8 @@ pub mod posix_shell;
 pub mod shellintegration;
 pub mod shellintegration_prune;
 pub mod shells;
+/// tmux control mode: the protocol parser, the commands and a client without I/O.
+pub mod tmux_control;
 pub mod swarm_cloud;
 pub mod swarm_remote;
 pub mod sampler;

@@ -321,15 +321,7 @@ pub(super) async fn inject(
         ));
     }
     let agent = agent_of(state, wanted_caller, agent_block_id, auth, "a Vault secret")?;
-    let mut targets: Vec<(Delivery, FillTarget)> = Vec::new();
-    for (delivery, entry) in wanted {
-        let (store, who) = (state.identity_store.clone(), agent.clone());
-        let target = tokio::task::spawn_blocking(move || vault::command_target(&store, &entry, Some(&who)))
-            .await
-            .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-            .map_err(|e| refuse(StatusCode::BAD_REQUEST, e))?;
-        targets.push((delivery, target));
-    }
+    let targets = command_targets(state, &agent, wanted).await?;
     // Only a rotation's own command, approved with it, gets its pending value.
     if !preapproved && targets.iter().any(|(_, t)| t.version == Some("pending")) {
         return Err(refuse(StatusCode::BAD_REQUEST, "@pending is a rotation's new value: only that rotation's own commands get it"));
@@ -343,22 +335,55 @@ pub(super) async fn inject(
         super::vault_handlers::publish(state);
     };
 
-    // One question per entry, covering the parts of it the agent hasn't been allowed
-    // to use in commands: a grant is for one part (a card's expiry is not its number).
-    // They are asked at once, each with its own deadline (spec §7), so nobody
-    // answering several waits 30 s for them together, within the Terminal tool's wait.
+    let (questions, standing_used) = if preapproved { (Vec::new(), Vec::new()) } else { questions_for(state, &agent, &targets, (cmd, cwd), &reason).await };
+    let went_ahead = match ask_all(state, agent_block_id, &agent, questions).await {
+        Ok(w) => w,
+        Err((first, ended)) => {
+            record(first, ended.outcome());
+            return Err(refused(ended));
+        }
+    };
+
+    let values = read_values(state, &targets, &record).await?;
+    record_uses(state, &targets, &standing_used, &record).await;
+    Ok(Some(Injected { env: values.env, stdin: values.stdin, files: values.files, scrubber: Scrubber::new(&values.known), went_ahead }))
+}
+
+/// The entry each wanted secret names, resolved for `agent`.
+async fn command_targets(state: &AppState, agent: &str, wanted: Vec<(Delivery, String)>) -> Result<Vec<(Delivery, FillTarget)>, Refusal> {
+    let mut targets: Vec<(Delivery, FillTarget)> = Vec::new();
+    for (delivery, entry) in wanted {
+        let (store, who) = (state.identity_store.clone(), agent.to_string());
+        let target = tokio::task::spawn_blocking(move || vault::command_target(&store, &entry, Some(&who)))
+            .await
+            .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+            .map_err(|e| refuse(StatusCode::BAD_REQUEST, e))?;
+        targets.push((delivery, target));
+    }
+    Ok(targets)
+}
+
+/// One question per entry, covering the parts of it the agent hasn't been allowed
+/// to use in commands: a grant is for one part (a card's expiry is not its number).
+/// They are asked at once, each with its own deadline (spec §7), so nobody
+/// answering several waits 30 s for them together, within the Terminal tool's wait.
+/// Also the entries that went ahead on the agent's own standing grant.
+async fn questions_for<'a>(
+    state: &AppState,
+    agent: &str,
+    targets: &'a [(Delivery, FillTarget)],
+    command: (&str, &str),
+    reason: &str,
+) -> (Vec<Question<'a>>, Vec<String>) {
     let mut asked: Vec<&str> = Vec::new();
     let mut questions = Vec::new();
-    let mut standing_used: Vec<String> = Vec::new(); // the entries that went ahead on the agent's own standing grant
-    for (_, first) in &targets {
-        if preapproved {
-            break;
-        }
+    let mut standing_used: Vec<String> = Vec::new();
+    for (_, first) in targets {
         if asked.contains(&first.id.as_str()) {
             continue;
         }
         asked.push(&first.id);
-        let (waiting_on, uid, by_standing) = parts_waiting(state, &agent, first, &targets).await;
+        let (waiting_on, uid, by_standing) = parts_waiting(state, agent, first, targets).await;
         if waiting_on.is_empty() {
             if by_standing {
                 standing_used.push(first.id.clone());
@@ -368,26 +393,28 @@ pub(super) async fn inject(
         let mut whats: Vec<&str> = waiting_on.iter().map(|(_, t)| t.what.as_str()).collect();
         whats.dedup();
         let what = whats.join(" and ");
-        let mut request = command_request(&agent, first, &waiting_on, (cmd, cwd), &reason);
+        let mut request = command_request(agent, first, &waiting_on, command, reason);
         // An ID or a card keeps its grant by the agent's name; any other entry's is the agent's own, by its uid.
         request.offer_always = uid.is_some() || !vault::agent_grants::allowed_kind(first.kind);
         request.agent_grant = uid.is_some();
         questions.push((first, waiting_on, request, format!("{agent} wants to run a command with your {what}")));
     }
-    let went_ahead = match ask_all(state, agent_block_id, &agent, questions).await {
-        Ok(w) => w,
-        Err((first, ended)) => {
-            record(first, ended.outcome());
-            return Err(refused(ended));
-        }
-    };
+    (questions, standing_used)
+}
 
-    // Allowed: the values leave their sealed rows now, into this process only.
-    let mut env = Vec::new();
-    let mut stdin = None;
-    let mut files = Vec::new();
-    let mut known: Vec<(String, String)> = Vec::new();
-    for (delivery, target) in &targets {
+/// What the command is given, read from the sealed rows.
+struct Values {
+    env: Vec<(String, String)>,
+    stdin: Option<zeroize::Zeroizing<String>>,
+    files: Vec<(String, zeroize::Zeroizing<String>)>,
+    /// `(entry id, value)`, for cleaning the command's output.
+    known: Vec<(String, String)>,
+}
+
+/// Allowed: the values leave their sealed rows now, into this process only.
+async fn read_values(state: &AppState, targets: &[(Delivery, FillTarget)], record: &impl Fn(&FillTarget, &str)) -> Result<Values, Refusal> {
+    let mut values = Values { env: Vec::new(), stdin: None, files: Vec::new(), known: Vec::new() };
+    for (delivery, target) in targets {
         let (store, t) = (state.identity_store.clone(), target.clone());
         let value = match tokio::task::spawn_blocking(move || vault::value_for_command(&store, &t)).await {
             Ok(Ok(v)) => v,
@@ -404,19 +431,23 @@ pub(super) async fn inject(
                 format!("{} is too short to hand to a command: its output couldn't be cleaned of it", target.label),
             ));
         }
-        known.push(known_value(&target.id, &value));
+        values.known.push(known_value(&target.id, &value));
         match delivery {
-            Delivery::Env(name) => env.push((name.clone(), value.to_string())),
-            Delivery::Stdin => stdin = Some(value),
-            Delivery::File(name) => files.push((name.clone(), value)),
+            Delivery::Env(name) => values.env.push((name.clone(), value.to_string())),
+            Delivery::Stdin => values.stdin = Some(value),
+            Delivery::File(name) => values.files.push((name.clone(), value)),
         }
     }
-    for (_, target) in &targets {
+    Ok(values)
+}
+
+/// Records each entry's use in the Vault's history and stamps it as used.
+async fn record_uses(state: &AppState, targets: &[(Delivery, FillTarget)], standing_used: &[String], record: &impl Fn(&FillTarget, &str)) {
+    for (_, target) in targets {
         record(target, if standing_used.contains(&target.id) { vault_agent_grant::USED } else { "done" });
         let (store, id) = (state.identity_store.clone(), target.id.clone());
         let _ = tokio::task::spawn_blocking(move || store.vault_touch(&id, agentmux_common::time::now_ms())).await;
     }
-    Ok(Some(Injected { env, stdin, files, scrubber: Scrubber::new(&known), went_ahead }))
 }
 
 /// A value handed to a command, to be cleaned out of its output. It is never written into a transcript either.

@@ -1,0 +1,10 @@
+%begin 1796491982 259 0
+%end 1796491982 259 0
+%window-add @0
+%sessions-changed
+%session-changed $0 fx
+%output %0 \033[?2004hroot@732025ac5486:/# 
+%begin 1796491982 265 1
+%end 1796491982 265 1
+%sessions-changed
+%exit

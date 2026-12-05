@@ -477,7 +477,7 @@ jobs:
           # of installing libgtk-3-dev (a CEF-only need, dropped with this
           # split; GTK pulls in the X11/xcb stack transitively), not because
           # anything here actually needs GTK itself.
-          # tmux: the tmux tests (SPEC_TMUX_SUPPORT_2026_12_05.md §12.1); ubuntu-latest ships 3.4, and
+          # tmux: the tmux tests (the tmux support spec, #49260 §12.1); ubuntu-latest ships 3.4, and
           # the install is explicit so an image change cannot silently drop it. The harness's own job
           # (.github/workflows/tmux-tests.yml) covers macOS and the pinned versions.
           bash scripts/ci-apt.sh install -y libwayland-dev libxkbcommon-dev libdbus-1-dev pkg-config libxcb1-dev tmux
