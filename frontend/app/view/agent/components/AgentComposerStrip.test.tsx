@@ -798,3 +798,28 @@ describe("AgentComposerStrip — the hover with no context reading (a compaction
         expect(screen.getByRole("button", { name: "session" }).hasAttribute("title")).toBe(false);
     });
 });
+
+describe("AgentComposerStrip — the hover names the agent as the cause of a compaction it scheduled itself", () => {
+    const sentAt = Date.now() - 60_000;
+    const manual = { type: "context_compacted", id: "c1", tokensBefore: 267_000, tokensAfter: 5_000, contextAfter: 44_000, timestamp: Date.now(), source: "real", trigger: "manual" } as never;
+    const hover = (meta: Record<string, unknown>) => {
+        render(() => (
+            <AgentComposerStrip
+                {...baseProps}
+                contextTokens={210_000}
+                contextWindow={1_000_000}
+                lastCompaction={manual}
+                blockAtom={(() => ({ meta })) as never}
+            />
+        ));
+        return screen.getByRole("button", { name: "210k / 1.0m" }).getAttribute("title") ?? "";
+    };
+
+    it("says the agent chose it when srv marked the pane", () => {
+        expect(hover({ "agent:compact_by_agent": { at: sentAt } })).toContain("the agent chose to compact (Agents compact)");
+    });
+
+    it("says the person ran it when the pane carries no mark", () => {
+        expect(hover({})).toContain("you ran /compact");
+    });
+});
