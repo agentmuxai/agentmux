@@ -21,6 +21,7 @@
 //! markup per the spec.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc as std_mpsc;
 
 use futures_util::StreamExt;
@@ -64,6 +65,61 @@ impl Presenter for LinuxPresenter {
             let _ = done_rx.recv_timeout(std::time::Duration::from_secs(2));
         }
     }
+}
+
+/// Icon sizes tried for the toast, largest useful first: a 256 px PNG is sharp on a HiDPI panel and small to hand over.
+const ICON_SIZES: [&str; 6] = ["256x256", "128x128", "512x512", "64x64", "48x48", "32x32"];
+
+/// The data folders an icon theme lives under, in lookup order: the user's own (`$XDG_DATA_HOME`, else `~/.local/share`),
+/// then the system's (`$XDG_DATA_DIRS`, else `/usr/local/share:/usr/share`). Pure, so the lookup is testable.
+pub fn data_roots(xdg_data_home: Option<&str>, home: Option<&str>, xdg_data_dirs: Option<&str>) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    match (xdg_data_home.filter(|s| !s.is_empty()), home.filter(|s| !s.is_empty())) {
+        (Some(d), _) => roots.push(PathBuf::from(d)),
+        (None, Some(h)) => roots.push(Path::new(h).join(".local/share")),
+        (None, None) => {}
+    }
+    let dirs = xdg_data_dirs.filter(|s| !s.is_empty()).unwrap_or("/usr/local/share:/usr/share");
+    roots.extend(dirs.split(':').filter(|d| !d.is_empty()).map(PathBuf::from));
+    roots
+}
+
+/// `file://` URI for an absolute path, percent-encoding everything but the characters a URI path keeps as they are.
+fn file_uri(path: &Path) -> String {
+    let mut out = String::from("file://");
+    for b in path.to_string_lossy().bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// The `app_icon` argument of `Notify`: the installed AgentMux PNG as a `file://` URI when one is on disk, else the themed
+/// name `agentmux`. The name is what the spec prefers, but a server resolves it through an icon-theme cache it filled when
+/// it started: a desktop whose shell was already running before the first install put `~/.local/share/icons` there
+/// (Omarchy's) shows a letter tile for the name until the shell restarts, while the file is read as it is. A server that
+/// cannot take a path falls back to the desktop entry's own icon, as it did with an unknown name.
+pub fn app_icon(roots: &[PathBuf]) -> String {
+    for size in ICON_SIZES {
+        for root in roots {
+            let png = root.join("icons/hicolor").join(size).join("apps/agentmux.png");
+            if png.is_file() {
+                return file_uri(&png);
+            }
+        }
+    }
+    "agentmux".to_string()
+}
+
+/// `app_icon` for this process's environment.
+fn current_app_icon() -> String {
+    app_icon(&data_roots(
+        std::env::var("XDG_DATA_HOME").ok().as_deref(),
+        std::env::var("HOME").ok().as_deref(),
+        std::env::var("XDG_DATA_DIRS").ok().as_deref(),
+    ))
 }
 
 /// Escape for servers that parse the body as (a subset of) markup.
@@ -189,11 +245,11 @@ async fn run(mut rx: mpsc::UnboundedReceiver<Cmd>, actions: mpsc::UnboundedSende
                         if resident {
                             hints.insert("resident", Value::from(true));
                         }
-                        let action_list = action_args(&n, has_actions);
+                        let (action_list, icon) = (action_args(&n, has_actions), current_app_icon());
                         let args = (
                             "AgentMux",
                             replaces,
-                            "agentmux",
+                            icon.as_str(),
                             summary.as_str(),
                             body.as_str(),
                             action_list.clone(),
@@ -311,6 +367,55 @@ mod tests {
         let mut normal = n(None);
         normal.priority = "normal".into();
         assert_eq!(delivery(&normal), (1, -1, false));
+    }
+
+    #[test]
+    fn data_roots_are_the_users_then_the_systems() {
+        assert_eq!(
+            data_roots(None, Some("/home/u"), None),
+            vec![PathBuf::from("/home/u/.local/share"), PathBuf::from("/usr/local/share"), PathBuf::from("/usr/share")]
+        );
+        assert_eq!(
+            data_roots(Some("/data"), Some("/home/u"), Some("/opt/share::/usr/share")),
+            vec![PathBuf::from("/data"), PathBuf::from("/opt/share"), PathBuf::from("/usr/share")],
+            "XDG_DATA_HOME wins over HOME, empty entries are dropped"
+        );
+        assert_eq!(data_roots(Some(""), None, Some("")), vec![PathBuf::from("/usr/local/share"), PathBuf::from("/usr/share")]);
+    }
+
+    fn icon_at(root: &Path, size: &str) {
+        let dir = root.join("icons/hicolor").join(size).join("apps");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("agentmux.png"), b"png").unwrap();
+    }
+
+    /// The first install on a desktop whose shell started earlier: the icon is on disk, so the toast carries its path
+    /// and does not depend on the shell's icon cache; with none on disk the themed name is sent as before.
+    #[test]
+    fn the_icon_is_the_installed_png_when_there_is_one() {
+        let user = tempfile::tempdir().unwrap();
+        let system = tempfile::tempdir().unwrap();
+        let roots = vec![user.path().to_path_buf(), system.path().to_path_buf()];
+        assert_eq!(app_icon(&roots), "agentmux", "no icon on disk: the themed name");
+        icon_at(system.path(), "128x128");
+        assert_eq!(app_icon(&roots), format!("file://{}/icons/hicolor/128x128/apps/agentmux.png", system.path().display()));
+        icon_at(user.path(), "256x256");
+        assert_eq!(
+            app_icon(&roots),
+            format!("file://{}/icons/hicolor/256x256/apps/agentmux.png", user.path().display()),
+            "the larger size wins, and the user's folder is read first"
+        );
+    }
+
+    #[test]
+    fn the_icon_uri_is_percent_encoded() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("My Apps #1");
+        icon_at(&root, "256x256");
+        let uri = app_icon(&[root]);
+        assert!(uri.starts_with("file://"), "{uri}");
+        assert!(uri.contains("/My%20Apps%20%231/icons/hicolor/256x256/apps/agentmux.png"), "{uri}");
+        assert!(!uri.contains(' ') && !uri.contains('#'), "{uri}");
     }
 
     #[test]
