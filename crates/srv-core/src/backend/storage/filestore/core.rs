@@ -39,6 +39,24 @@ pub const MAX_CACHE_BYTES: usize = 128 * 1024 * 1024;
 /// with the call site (`FileStore::lock_conn`).
 const SLOW_CONN: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// The `srv memory` site for a store write.
+///
+/// [`FileStore::write_txn`] is `#[track_caller]`, and a `#[track_caller]` function *propagates* its
+/// caller's location into an `enter()` called inside it: calling `enter()` there directly names
+/// each caller of `write_txn` (one site per call site, hundreds of them) instead of this file's
+/// line, which fills the census's 32-slot table and leaves every later site untagged
+/// (`mem_census/sites.rs`). A function that is *not* `#[track_caller]` stops the propagation at its
+/// own line, so the store's write is one site.
+fn enter_write_site() -> crate::backend::mem_census::sites::Scope {
+    crate::backend::mem_census::sites::enter()
+}
+
+/// The `srv memory` site for a store read: see [`enter_write_site`] (`read_conn` is
+/// `#[track_caller]` too).
+fn enter_read_site() -> crate::backend::mem_census::sites::Scope {
+    crate::backend::mem_census::sites::enter()
+}
+
 /// The store's connection, held: logs on drop when it was held for
 /// `SLOW_CONN` or longer, naming where it was taken. Every store operation in
 /// the process waits for this one lock — on the global transcript store, every
@@ -436,8 +454,9 @@ impl FileStore {
         let site = std::panic::Location::caller();
         super::off_worker::off_worker(|| {
             // Inside the closure: `off_worker` may run it on another thread, and the allocator's
-            // site is per thread. Names this write's large buffers in the `srv memory` line.
-            let _site = crate::backend::mem_census::sites::enter();
+            // site is per thread. Names this write's large buffers in the `srv memory` line; the
+            // helper keeps it this file's line rather than each caller's (see it for why).
+            let _site = enter_write_site();
             let mut conn = self.lock_conn_at(site);
             // Each phase is timed whether or not it succeeds: a write that gives up after
             // `busy_timeout` waiting for another srv's lock is the stall this exists to show.
@@ -507,7 +526,7 @@ impl FileStore {
     #[track_caller]
     pub(super) fn read_conn<T>(&self, f: impl FnOnce(&Connection) -> Result<T, StoreError>) -> Result<T, StoreError> {
         // A read is where a whole file's bytes or one part's come back; name its large buffers.
-        let _site = crate::backend::mem_census::sites::enter();
+        let _site = enter_read_site();
         if let Some(pool) = &self.readers {
             let conn = pool.take()?;
             let out = f(&conn)?;
