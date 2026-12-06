@@ -13,9 +13,14 @@ parseDiskVolumes 2
       "|"
     <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
       "Mem"
-      "0M"
-      "/"
-      "0M"
+      <span class="stat-long">
+        "0M"
+        "/"
+        "0M"
+      <span class="stat-short">
+        "0M"
+        "/"
+        "0M"
     <span class="stat-separator">
       "|"
     <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-label="Free disk space, click for per-drive breakdown" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="2 volumes" aria-expanded="false">
@@ -32,10 +37,10 @@ parseDiskVolumes 2
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "R"
       "0K"
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "W"
       "0K"
 -- CPU panel closed by the button
@@ -49,9 +54,14 @@ parseDiskVolumes 2
       "|"
     <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
       "Mem"
-      "0M"
-      "/"
-      "0M"
+      <span class="stat-long">
+        "0M"
+        "/"
+        "0M"
+      <span class="stat-short">
+        "0M"
+        "/"
+        "0M"
     <span class="stat-separator">
       "|"
     <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-label="Free disk space, click for per-drive breakdown" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="2 volumes" aria-expanded="false">
@@ -68,10 +78,10 @@ parseDiskVolumes 2
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "R"
       "0K"
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "W"
       "0K"
 CpuCoresPopover onClose
@@ -86,9 +96,14 @@ CpuCoresPopover onClose
       "|"
     <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
       "Mem"
-      "0M"
-      "/"
-      "0M"
+      <span class="stat-long">
+        "0M"
+        "/"
+        "0M"
+      <span class="stat-short">
+        "0M"
+        "/"
+        "0M"
     <span class="stat-separator">
       "|"
     <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-label="Free disk space, click for per-drive breakdown" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="2 volumes" aria-expanded="false">
@@ -105,10 +120,10 @@ CpuCoresPopover onClose
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "R"
       "0K"
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "W"
       "0K"
 -- Disk panel open
@@ -122,9 +137,14 @@ CpuCoresPopover onClose
       "|"
     <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
       "Mem"
-      "0M"
-      "/"
-      "0M"
+      <span class="stat-long">
+        "0M"
+        "/"
+        "0M"
+      <span class="stat-short">
+        "0M"
+        "/"
+        "0M"
     <span class="stat-separator">
       "|"
     <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-label="Free disk space, click for per-drive breakdown" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="2 volumes" aria-expanded="true">
@@ -142,10 +162,10 @@ CpuCoresPopover onClose
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "R"
       "0K"
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "W"
       "0K"
 sysinfo a second volume
@@ -161,9 +181,14 @@ parseDiskVolumes 4
       "|"
     <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
       "Mem"
-      "0M"
-      "/"
-      "0M"
+      <span class="stat-long">
+        "0M"
+        "/"
+        "0M"
+      <span class="stat-short">
+        "0M"
+        "/"
+        "0M"
     <span class="stat-separator">
       "|"
     <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-label="Free disk space, click for per-drive breakdown" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="4 volumes" aria-expanded="true">
@@ -181,10 +206,10 @@ parseDiskVolumes 4
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "R"
       "0K"
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "W"
       "0K"
 -- both panels open
@@ -199,9 +224,14 @@ parseDiskVolumes 4
       "|"
     <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
       "Mem"
-      "0M"
-      "/"
-      "0M"
+      <span class="stat-long">
+        "0M"
+        "/"
+        "0M"
+      <span class="stat-short">
+        "0M"
+        "/"
+        "0M"
     <span class="stat-separator">
       "|"
     <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-label="Free disk space, click for per-drive breakdown" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="4 volumes" aria-expanded="true">
@@ -219,10 +249,10 @@ parseDiskVolumes 4
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "R"
       "0K"
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "W"
       "0K"
 DiskVolumesPopover onClose
@@ -238,9 +268,14 @@ DiskVolumesPopover onClose
       "|"
     <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
       "Mem"
-      "0M"
-      "/"
-      "0M"
+      <span class="stat-long">
+        "0M"
+        "/"
+        "0M"
+      <span class="stat-short">
+        "0M"
+        "/"
+        "0M"
     <span class="stat-separator">
       "|"
     <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-label="Free disk space, click for per-drive breakdown" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="4 volumes" aria-expanded="false">
@@ -257,10 +292,10 @@ DiskVolumesPopover onClose
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "R"
       "0K"
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "W"
       "0K"
 -- Disk panel toggled shut
@@ -275,9 +310,14 @@ DiskVolumesPopover onClose
       "|"
     <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
       "Mem"
-      "0M"
-      "/"
-      "0M"
+      <span class="stat-long">
+        "0M"
+        "/"
+        "0M"
+      <span class="stat-short">
+        "0M"
+        "/"
+        "0M"
     <span class="stat-separator">
       "|"
     <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-label="Free disk space, click for per-drive breakdown" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="4 volumes" aria-expanded="false">
@@ -294,10 +334,10 @@ DiskVolumesPopover onClose
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "R"
       "0K"
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "W"
       "0K"
 sysinfo the free share goes away
@@ -314,9 +354,14 @@ parseDiskVolumes 0
       "|"
     <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
       "Mem"
-      "0M"
-      "/"
-      "0M"
+      <span class="stat-long">
+        "0M"
+        "/"
+        "0M"
+      <span class="stat-short">
+        "0M"
+        "/"
+        "0M"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-net stat-idle" data-tip="Network upload and download" aria-label="Network traffic">
@@ -329,9 +374,9 @@ parseDiskVolumes 0
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "R"
       "0K"
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "W"
       "0K"

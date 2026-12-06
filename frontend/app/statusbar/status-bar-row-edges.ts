@@ -9,6 +9,7 @@
  */
 
 import { onCleanup, onMount } from "solid-js";
+import { ROW_TIERS } from "./status-bar-fit";
 
 /** One thing laid out in the bar's flow: where its row is (its vertical centre), how wide, and whether it is a separator. */
 export interface FlowItem {
@@ -56,7 +57,7 @@ function flowElements(parent: Element, out: HTMLElement[] = []): HTMLElement[] {
 export function markRowEdges(bar: HTMLElement): void {
     const flow = bar.querySelector<HTMLElement>(".status-bar-flow");
     if (!flow) return;
-    const elements = bar.hasAttribute("data-fit") ? flowElements(flow) : [];
+    const elements = ROW_TIERS.includes(bar.getAttribute("data-fit") ?? "") ? flowElements(flow) : [];
     const items = elements.map((el): FlowItem => {
         const box = el.getBoundingClientRect();
         return { centre: box.top + box.height / 2, width: box.width, separator: el.classList.contains("stat-separator") };

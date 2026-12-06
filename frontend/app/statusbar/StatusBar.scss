@@ -85,13 +85,46 @@
         display: contents;
     }
 
-    // Rows: any `data-fit` is the "rows" tier or a shed one after it. The left items and the right group are laid
+    // Short forms (the first step of status-bar-fit.ts's FIT_ORDER): any `data-fit` has them. A figure that has a short
+    // form is two spans; the long one goes, the short one shows, and the readout's fixed width is the short form's.
+    .stat-short {
+        display: none;
+    }
+
+    &[data-fit] {
+        .stat-long {
+            display: none;
+        }
+
+        .stat-short {
+            display: inline;
+        }
+
+        .stat-label {
+            display: none;
+        }
+
+        .stat-mem {
+            min-width: 10ch; // fits "Mem 99G/99G"
+        }
+
+        .stat-commit {
+            min-width: 9ch; // fits "PF 99G/99G"
+        }
+
+        .stat-disk,
+        .stat-net {
+            min-width: 9ch; // fits "999M 999M"; the net rates keep their arrows
+        }
+    }
+
+    // Rows: the "rows" step of FIT_ORDER and every shed one after it. The left items and the right group are laid
     // out in ONE wrapping flow, so the bar takes the fewest rows its items need: the right group (one unit, pushed to
     // the right edge) sits on the last row of the left items whenever it fits there, and takes a row of its own only
     // when it does not. Each item stays on one line (`white-space: nowrap` above and on `.status-bar-item`), and the
     // bar's height is capped at three rows: more is `barOverrun`. The flow is a box here, so its height reaching the
     // observer says a row was added (width-fit.ts watches it).
-    &[data-fit] {
+    &:is([data-fit="rows"], [data-fit="1"], [data-fit="2"], [data-fit="3"], [data-fit="4"]) {
         max-height: calc(3 * 22px + 4px);
 
         .status-bar-flow {
@@ -148,7 +181,15 @@
     // Fit tiers: each one hides everything the lower ones do. A slot says its tier in `data-drop-at`
     // (StatusBar.tsx); system-stats drops its readouts, lowest value first, with the separator before each (the whole
     // item goes at the last tier, through its slot).
-    @for $tier from 0 through 4 {
+    // The steps `low` and `rows` hide what drops at 0; the shed ones hide what drops at their own tier or lower.
+    &[data-fit="low"],
+    &[data-fit="rows"] {
+        .status-bar-slot[data-drop-at="0"] {
+            display: none;
+        }
+    }
+
+    @for $tier from 1 through 4 {
         &[data-fit="#{$tier}"] {
             @for $at from 0 through $tier {
                 .status-bar-slot[data-drop-at="#{$at}"] {

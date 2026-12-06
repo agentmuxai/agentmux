@@ -12,16 +12,26 @@ parseDiskVolumes 0
       "|"
     <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
       "Mem"
-      "14.4G"
-      "/"
-      "16.0G"
+      <span class="stat-long">
+        "14.4G"
+        "/"
+        "16.0G"
+      <span class="stat-short">
+        "14G"
+        "/"
+        "16G"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-commit" data-tip="Commit charge used and total (RAM + page file budget)." aria-label="Commit charge" style="color: var(--secondary-text-color);">
       "PF"
-      "85.0G"
-      "/"
-      "100.0G"
+      <span class="stat-long">
+        "85.0G"
+        "/"
+        "100.0G"
+      <span class="stat-short">
+        "85G"
+        "/"
+        "100G"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-net stat-idle" data-tip="Network upload and download" aria-label="Network traffic">
@@ -34,10 +44,10 @@ parseDiskVolumes 0
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "R"
       "0K"
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "W"
       "0K"
 sysinfo memory over the line
@@ -53,16 +63,26 @@ parseDiskVolumes 0
       "|"
     <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--warning-text-color);">
       "Mem"
-      "14.5G"
-      "/"
-      "16.0G"
+      <span class="stat-long">
+        "14.5G"
+        "/"
+        "16.0G"
+      <span class="stat-short">
+        "15G"
+        "/"
+        "16G"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-commit" data-tip="Commit charge used and total (RAM + page file budget)." aria-label="Commit charge" style="color: var(--warning-text-color);">
       "PF"
-      "85.5G"
-      "/"
-      "100.0G"
+      <span class="stat-long">
+        "85.5G"
+        "/"
+        "100.0G"
+      <span class="stat-short">
+        "86G"
+        "/"
+        "100G"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-net stat-idle" data-tip="Network upload and download" aria-label="Network traffic">
@@ -75,10 +95,10 @@ parseDiskVolumes 0
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "R"
       "0K"
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "W"
       "0K"
 sysinfo page file over 95%
@@ -94,16 +114,26 @@ parseDiskVolumes 0
       "|"
     <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
       "Mem"
-      "512M"
-      "/"
-      "768M"
+      <span class="stat-long">
+        "512M"
+        "/"
+        "768M"
+      <span class="stat-short">
+        "512M"
+        "/"
+        "768M"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-commit" data-tip="Commit charge used and total (RAM + page file budget)." aria-label="Commit charge" style="color: var(--error-text-color);">
       "PF"
-      "96.0G"
-      "/"
-      "100.0G"
+      <span class="stat-long">
+        "96.0G"
+        "/"
+        "100.0G"
+      <span class="stat-short">
+        "96G"
+        "/"
+        "100G"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-net stat-idle" data-tip="Network upload and download" aria-label="Network traffic">
@@ -116,10 +146,10 @@ parseDiskVolumes 0
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "R"
       "0K"
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "W"
       "0K"
 sysinfo rates
@@ -135,9 +165,14 @@ parseDiskVolumes 0
       "|"
     <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
       "Mem"
-      "0M"
-      "/"
-      "0M"
+      <span class="stat-long">
+        "0M"
+        "/"
+        "0M"
+      <span class="stat-short">
+        "0M"
+        "/"
+        "0M"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-net" data-tip="Network upload and download" aria-label="Network traffic">
@@ -150,10 +185,10 @@ parseDiskVolumes 0
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "R"
       "1.0G"
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "W"
       "2.0G"
 sysinfo one way only
@@ -169,9 +204,14 @@ parseDiskVolumes 0
       "|"
     <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
       "Mem"
-      "0M"
-      "/"
-      "0M"
+      <span class="stat-long">
+        "0M"
+        "/"
+        "0M"
+      <span class="stat-short">
+        "0M"
+        "/"
+        "0M"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-net" data-tip="Network upload and download" aria-label="Network traffic">
@@ -184,10 +224,10 @@ parseDiskVolumes 0
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "R"
       "0K"
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "W"
       "0K"
 sysinfo no memory total
@@ -203,9 +243,14 @@ parseDiskVolumes 0
       "|"
     <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
       "Mem"
-      "3.0G"
-      "/"
-      "0M"
+      <span class="stat-long">
+        "3.0G"
+        "/"
+        "0M"
+      <span class="stat-short">
+        "3G"
+        "/"
+        "0M"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-net stat-idle" data-tip="Network upload and download" aria-label="Network traffic">
@@ -218,9 +263,9 @@ parseDiskVolumes 0
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "R"
       "0K"
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "W"
       "0K"
