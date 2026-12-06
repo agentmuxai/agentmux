@@ -34,6 +34,9 @@ use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 use crate::backend::tmux::{self, SessionName, Version};
 
+/// Shows the pane done. `begin` takes it when a refused login stops the probe.
+type Stopped = Box<dyn FnOnce(Done) + Send>;
+
 /// One pane's tmux run: what the durable controller has and the tmux path needs.
 pub(super) struct TmuxClient {
     pub block_id: String,
@@ -63,9 +66,9 @@ impl TmuxClient {
         mut self,
         mut input_rx: mpsc::UnboundedReceiver<Frame>,
         mut leave_rx: watch::Receiver<Leave>,
-        stopped: Box<dyn FnOnce(Done) + Send>,
+        stopped: Stopped,
     ) -> Option<Done> {
-        let Some((path, name, version)) = self.begin(&mut leave_rx).await else {
+        let Some((path, name, version, stopped)) = self.begin(&mut leave_rx, stopped).await else {
             return None;
         };
         let mut attempt = 0u32;
@@ -166,7 +169,8 @@ impl TmuxClient {
     async fn begin(
         &mut self,
         leave_rx: &mut watch::Receiver<Leave>,
-    ) -> Option<(String, SessionName, Version)> {
+        stopped: Stopped,
+    ) -> Option<(String, SessionName, Version, Stopped)> {
         let mut attempt = 0u32;
         let mut noted = false;
         let found = loop {
@@ -198,6 +202,12 @@ impl TmuxClient {
                 Err(error) if error.is_definite_missing() => {
                     tmux::note_missing(&self.conn);
                     break None;
+                }
+                // A refused or cancelled login would only open the password dialog again.
+                // Say why once and wait, as a dropped client already does.
+                Err(error) if probe_refused(&error) => {
+                    self.hold_for_login(&error, leave_rx, stopped).await;
+                    return None;
                 }
                 // The host could not be asked (a timeout, a dropped link, no ssh here). The
                 // session may well be there, so say so once and wait, as the helper path
@@ -252,7 +262,38 @@ impl TmuxClient {
             self.conn
         ))
         .await;
-        Some((path, name, version))
+        Some((path, name, version, stopped))
+    }
+
+    /// A probe that cannot log in. One line, the pane shown done with the session kept, and no
+    /// further probe until the pane leaves. Closing it leaves at once, without another ssh.
+    async fn hold_for_login(
+        &mut self,
+        error: &tmux::ProbeError,
+        leave_rx: &mut watch::Receiver<Leave>,
+        stopped: Stopped,
+    ) {
+        let why = match error {
+            tmux::ProbeError::Connection { detail, .. } => detail.as_str(),
+            _ => "",
+        };
+        self.note(&format!(
+            "Could not log in to {} ({why}). Press to try again.",
+            self.conn
+        ))
+        .await;
+        stopped(Done {
+            code: EXIT_SSH_FAILED,
+            session_over: false,
+        });
+        loop {
+            if *leave_rx.borrow() != Leave::Stay {
+                return;
+            }
+            if leave_rx.changed().await.is_err() {
+                return;
+            }
+        }
     }
 
     /// Why the pane should stop trying on its own after a dropped client (`Some(line)` to show
@@ -620,6 +661,14 @@ impl TmuxClient {
     /// A line from AgentMux in the pane (`pane_note`).
     async fn note(&self, text: &str) {
         let _ = self.append(super::pane_note(text)).await;
+    }
+}
+
+/// The probe's ssh refused the login or the person cancelled it, so another probe would ask again.
+fn probe_refused(error: &tmux::ProbeError) -> bool {
+    match error {
+        tmux::ProbeError::Connection { detail, .. } => login_refused(detail),
+        _ => false,
     }
 }
 

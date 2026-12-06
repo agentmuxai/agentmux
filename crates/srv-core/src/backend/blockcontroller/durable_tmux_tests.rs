@@ -124,7 +124,7 @@ async fn a_transient_probe_failure_keeps_the_pane_on_tmux() {
     );
     let plain = client.plain.clone();
     let (leave_tx, mut leave_rx) = tokio::sync::watch::channel(Leave::Stay);
-    let began = tokio::spawn(async move { client.begin(&mut leave_rx).await });
+    let began = tokio::spawn(async move { client.begin(&mut leave_rx, Box::new(|_| {})).await });
     let started = std::time::Instant::now();
     let noted = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
@@ -158,6 +158,7 @@ async fn a_transient_probe_failure_keeps_the_pane_on_tmux() {
     );
 }
 
+/// What the pane's `term` file holds so far.
 fn term_of(state: &crate::test_support::CoreParts, block: &str) -> String {
     state
         .filestore
@@ -166,6 +167,91 @@ fn term_of(state: &crate::test_support::CoreParts, block: &str) -> String {
         .flatten()
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         .unwrap_or_default()
+}
+
+/// Cancelling the password, or exhausting authentication, is one probe and then a wait. The next
+/// backoff must not open the dialog again. Closing the pane during the wait leaves at once.
+#[tokio::test]
+async fn a_cancelled_password_is_not_asked_again() {
+    let conn = "amx-cancelled-password.invalid";
+    struct Clear(&'static str);
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            crate::backend::tmux::clear_scripted_probe(self.0);
+        }
+    }
+    let _clear = Clear(conn);
+    let calls = crate::backend::tmux::script_probe_failure(
+        conn,
+        crate::backend::tmux::ProbeError::Connection {
+            connection: conn.to_string(),
+            detail: "user@amx-cancelled-password.invalid: Permission denied (publickey,password)."
+                .to_string(),
+        },
+    );
+    let state = crate::test_support::core_parts();
+    let mut client = test_client();
+    client.block_id = "tmux-cancelled-password".to_string();
+    client.conn = conn.to_string();
+    client.session = "amx-cancelled".to_string();
+    client.allowed = true;
+    client.broker = Some(state.broker.clone());
+    client.filestore = Some(state.filestore.clone());
+    let plain = client.plain.clone();
+    let block = client.block_id.clone();
+    let (leave_tx, leave_rx) = tokio::sync::watch::channel(Leave::Stay);
+    let (stopped_tx, stopped_rx) = tokio::sync::oneshot::channel();
+    let (_input_tx, input_rx) = tokio::sync::mpsc::unbounded_channel();
+    let task = tokio::spawn(async move {
+        client
+            .run(input_rx, leave_rx, Box::new(move |done| {
+                let _ = stopped_tx.send(done);
+            }))
+            .await
+    });
+    let stopped = tokio::time::timeout(Duration::from_secs(10), stopped_rx)
+        .await
+        .expect("the pane is shown done")
+        .expect("the callback ran");
+    assert_eq!(
+        stopped,
+        super::Done {
+            code: super::EXIT_SSH_FAILED,
+            session_over: false
+        }
+    );
+    let line = format!("Could not log in to {conn} (user@amx-cancelled-password.invalid: Permission denied (publickey,password).). Press to try again.");
+    let noted = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if term_of(&state, &block).contains(&line) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(noted.is_ok(), "the pane says why, once: {:?}", term_of(&state, &block));
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // The first retry wait is 1s. Stay past it. A second probe would ask for the password again.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "a cancelled login is not probed again"
+    );
+    assert_eq!(
+        term_of(&state, &block).matches(line.as_str()).count(),
+        1,
+        "the reason is said once"
+    );
+    assert!(!plain.load(Ordering::SeqCst), "a refused login is not a plain terminal");
+    leave_tx.send(Leave::End).unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("closing the pane leaves at once")
+        .expect("the task ends");
+    assert!(ended.is_none(), "the pane left");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
 /// The tmux transport end to end (§4.4): the controller's own reconnect loop and End, against a

@@ -66,6 +66,9 @@ pub use probe::{
     cached as cached_probe, forget_all, forget_connection, known_missing, note_missing, probe,
     probe_cached, probe_cached_with, Probe, ProbeError,
 };
+pub(crate) use probe::refused_login;
+#[cfg(test)]
+pub(crate) use probe::{clear_scripted_probe, script_probe_failure};
 pub use quote::quote_argv;
 pub use run::{run, Output, RunError, DEFAULT_TIMEOUT, MAX_OUTPUT, PROBE_TIMEOUT};
 pub use session::{

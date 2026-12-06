@@ -157,7 +157,7 @@ The pane's pty runs the ssh command above, so the pane shows tmux's client scree
 - Pane close ends the session (`kill-session -t amx-<id>` over a short ssh command), the same as the helper's End; AgentMux quitting detaches only.
 - A tmux session with no client for 7 days is not reaped by AgentMux (tmux has no such timer); the session list shows tmux sessions with their last-attached time, and "End" works.
 
-Before the first client, a host that cannot be asked yet (a timeout, a dropped link, no ssh) does not turn the pane into a plain terminal. The pane says once, "Waiting for <connection> to answer before reattaching the tmux session…", then waits on the same backoff, and a later wait adds no second line. Closing the pane during a wait leaves at once.
+Before the first client, a host that cannot be asked yet (a timeout, a dropped link, no ssh) does not turn the pane into a plain terminal. The pane says once, "Waiting for <connection> to answer before reattaching the tmux session…", then waits on the same backoff, and a later wait adds no second line. Closing the pane during a wait leaves at once. A probe whose login was refused or cancelled (the password dialog dismissed, or authentication exhausted) does not ask again: the pane says once why, with the same line a dropped client uses ("Could not log in to <connection> (…). Press to try again."), shows the pane done, and keeps the session for a restart to reattach. Closing the pane during that wait leaves at once.
 
 ### 4.5 Which backend, and when
 
