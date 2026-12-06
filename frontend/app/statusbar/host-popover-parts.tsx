@@ -96,7 +96,7 @@ export function ProcessRows(props: StateProps): JSX.Element {
 /** The LAN discovery switch, then what is wrong (the error, the firewall, being undiscoverable), then the peers. */
 export function LanRows(props: Props): JSX.Element {
     const p = props.p;
-    const setup = createLanFirewallSetup();
+    const setup = createLanFirewallSetup(() => p.lanFirewall()?.status);
     return (
         <>
             {/* Network — LAN discovery toggle.

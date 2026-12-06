@@ -33,6 +33,9 @@ export function createLanFirewallSetup(status?: () => string | null | undefined)
     const [busy, setBusy] = createSignal(false);
     const [answer, setAnswer] = createSignal<string | null>(null);
     let watchdog: ReturnType<typeof setTimeout> | undefined;
+    // One click's identity: an answer for a click the watchdog or the ok effect already ended must not
+    // overwrite a later click's answer, and its finally must not clear that click's busy state.
+    let click = 0;
     // Longer than the call's own 330 s, so a legitimately open Windows prompt is not cut off, but
     // finite: a transport that never settles must not leave the button spinning forever.
     const STOP_AFTER_MS = 6 * 60 * 1000;
@@ -41,28 +44,33 @@ export function createLanFirewallSetup(status?: () => string | null | undefined)
         watchdog = undefined;
         setBusy(false);
     };
+    const settle = (id: number, text: string) => {
+        if (id !== click) return;
+        stop();
+        setAnswer(text);
+    };
+    const end = (id: number, text: string) => {
+        if (id !== click) return;
+        click += 1;
+        stop();
+        setAnswer(text);
+    };
     const run = () => {
         if (busy()) return;
+        const id = ++click;
         setBusy(true);
         setAnswer(null);
-        watchdog = setTimeout(() => {
-            watchdog = undefined;
-            setAnswer(t("lan.firewall.noAnswer"));
-            setBusy(false);
-        }, STOP_AFTER_MS);
-        RpcApi.LanFirewallSetupCommand(TabRpcClient, {})
-            .then(
-                (r) => setAnswer(r.message),
-                (e) => setAnswer(failure(e)),
-            )
-            .finally(stop);
+        watchdog = setTimeout(() => end(id, t("lan.firewall.noAnswer")), STOP_AFTER_MS);
+        RpcApi.LanFirewallSetupCommand(TabRpcClient, {}).then(
+            (r) => settle(id, r.message),
+            (e) => settle(id, failure(e)),
+        );
     };
     // The watcher can prove LAN works while the helper is still open (another window ran it, or the
     // person answered Windows late): the click ends on the outcome, it does not keep spinning.
     createEffect(() => {
         if (status?.() === "ok" && busy()) {
-            setAnswer(t("lan.firewall.on"));
-            stop();
+            end(click, t("lan.firewall.on"));
         }
     });
     return { busy, answer, run };

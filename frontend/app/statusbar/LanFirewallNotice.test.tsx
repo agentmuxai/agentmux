@@ -129,4 +129,28 @@ describe("LanFirewallNotice", () => {
         verdict("ok");
         await waitFor(() => expect((screen.getByTestId("probe") as HTMLButtonElement).disabled).toBe(false));
     });
+
+    it("a call that settles after its click ended does not overwrite a later answer", async () => {
+        let first!: (v: { outcome: string; message: string }) => void;
+        rpc.LanFirewallSetupCommand.mockReturnValueOnce(new Promise((r) => (first = r)));
+        const Harness = () => {
+            const status = () => (lanFirewallAtom() as { status: string } | null)?.status;
+            const setup = createLanFirewallSetup(status);
+            return (
+                <>
+                    <button data-testid="probe" disabled={setup.busy()} onClick={setup.run}>
+                        probe
+                    </button>
+                    <span data-testid="answer">{setup.answer()}</span>
+                </>
+            );
+        };
+        render(() => <Harness />);
+        verdict("needs-setup");
+        fireEvent.click(screen.getByTestId("probe"));
+        verdict("ok");
+        await waitFor(() => expect(screen.getByTestId("answer").textContent).toMatch(/LAN is on/));
+        first({ outcome: "done", message: "the stale first answer" });
+        await waitFor(() => expect(screen.getByTestId("answer").textContent).toMatch(/LAN is on/));
+    });
 });
