@@ -279,6 +279,9 @@ pub fn publish_instance_record(state: &AppState) {
 }
 
 pub fn spawn_state_services(state: &AppState) {
+    // The per-user local endpoint `agentmux jekt` sends to without a token (SPEC_TMUX_SUPPORT §7.2): it serves
+    // only an unproven send and the inbox of a presented token.
+    crate::server::jekt_endpoint::spawn(state.clone());
     // Keeps the host's copy of which panes agents own current (for its popup
     // decisions; docs/specs/SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §3).
     crate::server::browser_host_sync::spawn(state.clone());

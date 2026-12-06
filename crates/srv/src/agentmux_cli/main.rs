@@ -86,15 +86,17 @@ pub(crate) fn say_as(text: &str) -> String {
 
 /// A line to the person on stderr, led by the program's name.
 macro_rules! warn {
-    ($($arg:tt)*) => { eprintln!("{}: {}", invoked_name(), say_as(&format!($($arg)*))) };
+    ($($arg:tt)*) => { eprintln!("{}: {}", $crate::invoked_name(), $crate::say_as(&format!($($arg)*))) };
 }
 
 /// A line to the person on stdout, with the commands it names under the name they ran.
 macro_rules! tell {
-    ($($arg:tt)*) => { println!("{}", say_as(&format!($($arg)*))) };
+    ($($arg:tt)*) => { println!("{}", $crate::say_as(&format!($($arg)*))) };
 }
 mod setup_run;
 mod update_cmd;
+// Declared after the `warn!`/`tell!` macros above, so it can use them.
+mod jekt;
 const DEFAULT_CHANNEL: &str = "headless";
 /// The environment variable that moves the whole data root (`channels/` and `shared/`) off `~/.agentmux`.
 const HOME_VAR: &str = "AGENTMUX_HOME_OVERRIDE";
@@ -240,6 +242,8 @@ enum Cmd {
         #[command(subcommand)]
         command: ServiceCmd,
     },
+    /// Send a message to another agent, or read the messages waiting for you, through this instance.
+    Jekt(jekt::JektArgs),
 }
 
 fn main() {
@@ -260,6 +264,10 @@ fn dispatch(cli: Cli) -> i32 {
     }
     // Read before `context` takes the terminal's AgentMux variables out of the environment: an agent's terminal carries its id.
     let in_an_agents_terminal = std::env::var_os("AGENTMUX_AGENT_ID").is_some_and(|v| !v.is_empty());
+    // `jekt` never takes an identity from the environment; say so before `context` removes them.
+    if matches!(&cli.command, Cmd::Jekt(_)) {
+        jekt::warn_ignored_env();
+    }
     let paths = match context(&cli.channel, cli.home.as_deref()) {
         Ok(p) => p,
         Err(e) => return fail(&e),
@@ -297,6 +305,7 @@ fn dispatch(cli: Cli) -> i32 {
         Cmd::Uninstall { remove_data, yes } => cmd_uninstall(&paths, remove_data, yes),
         Cmd::Version { .. } => unreachable!("answered above"),
         Cmd::Service { command } => winsvc_cli::dispatch(command, &paths),
+        Cmd::Jekt(args) => jekt::cmd_jekt(&paths, args),
     }
 }
 

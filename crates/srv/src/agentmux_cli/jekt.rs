@@ -1,0 +1,379 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! `agentmux jekt`: send a message to another agent, or read the messages waiting for you, through the
+//! running instance's per-user local endpoint (the tmux support spec §7.2 and §11).
+//!
+//! Identity is explicit: `--token-file` or `--token-fd` holds this agent's own token, and with it the
+//! message carries the agent's real identity. With neither the message goes as unproven, labelled by
+//! AgentMux (`TRUST=self-declared`, `TIER=info`, never sensitive). This command never reads an identity
+//! from the environment: `AGENTMUX_*` is ignored, and said so when one is set.
+//!
+//! The tool finds the endpoint from the data home (`--channel`/`--home`), never from `AGENTMUX_*`. It
+//! needs no instance key and gets no other MuxAPI access.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+
+use agentmux_common::jekt_local;
+use agentmux_common::DataPaths;
+use clap::{Args, Subcommand};
+
+/// A message file is read whole; anything larger is refused before it is read.
+const MAX_MESSAGE_FILE: u64 = 1024 * 1024;
+/// A token is small; a larger file is not one.
+const MAX_TOKEN_BYTES: u64 = 64 * 1024;
+
+#[derive(Args, Debug)]
+pub(super) struct JektArgs {
+    #[command(subcommand)]
+    pub(super) command: JektCmd,
+}
+
+#[derive(Subcommand, Debug)]
+pub(super) enum JektCmd {
+    /// Send a message to one agent.
+    Send {
+        /// The agent's name (its AGENTMUX_AGENT_ID).
+        #[arg(long)]
+        to: String,
+        /// The text to send.
+        #[arg(long, conflicts_with = "file")]
+        message: Option<String>,
+        /// A file whose text is the message.
+        #[arg(long, value_name = "FILE", conflicts_with = "message")]
+        file: Option<PathBuf>,
+        /// A file holding this agent's token. Without one the message is unproven.
+        #[arg(long, value_name = "FILE", conflicts_with = "token_fd")]
+        token_file: Option<PathBuf>,
+        /// A descriptor (Unix) or pipe handle (Windows; 0 is stdin) holding this agent's token.
+        #[arg(long, value_name = "N", conflicts_with = "token_file")]
+        token_fd: Option<i64>,
+    },
+    /// Read the messages waiting for you.
+    Inbox {
+        /// A file holding this agent's token; the inbox cannot be read without one.
+        #[arg(long, value_name = "FILE", conflicts_with = "token_fd")]
+        token_file: Option<PathBuf>,
+        /// A descriptor (Unix) or pipe handle (Windows; 0 is stdin) holding this agent's token.
+        #[arg(long, value_name = "N", conflicts_with = "token_file")]
+        token_fd: Option<i64>,
+        /// Show the waiting messages without marking them read.
+        #[arg(long)]
+        peek: bool,
+    },
+}
+
+pub(super) fn cmd_jekt(paths: &DataPaths, args: JektArgs) -> i32 {
+    let endpoint = jekt_local::endpoint(&paths.instance_runtime_dir);
+    match args.command {
+        JektCmd::Send { to, message, file, token_file, token_fd } => {
+            let text = match message_text(message, file) {
+                Ok(text) => text,
+                Err(why) => {
+                    warn!("{why}");
+                    return 2;
+                }
+            };
+            let token = match read_token(token_file.as_deref(), token_fd) {
+                Ok(token) => token,
+                Err(why) => {
+                    warn!("{why}");
+                    return 2;
+                }
+            };
+            let request = serde_json::json!({ "op": "send", "to": to, "message": text, "token": token });
+            match ask(&endpoint, &request) {
+                Ok(answer) => {
+                    if answer.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                        match answer.get("result").and_then(|v| v.as_str()) {
+                            Some(result) => tell!("{result}"),
+                            None => tell!("sent"),
+                        }
+                        0
+                    } else {
+                        warn!("{}", answer.get("error").and_then(|v| v.as_str()).unwrap_or("the message was not sent"));
+                        1
+                    }
+                }
+                Err(why) => {
+                    warn!("cannot reach AgentMux on this channel: {why}. Is it running?");
+                    3
+                }
+            }
+        }
+        JektCmd::Inbox { token_file, token_fd, peek } => {
+            let token = match read_token(token_file.as_deref(), token_fd) {
+                Ok(Some(token)) => token,
+                Ok(None) => {
+                    warn!("the inbox needs this agent's token: pass --token-file or --token-fd. Without one there is no agent to read for.");
+                    return 2;
+                }
+                Err(why) => {
+                    warn!("{why}");
+                    return 2;
+                }
+            };
+            let request = serde_json::json!({ "op": "inbox", "token": token, "peek": peek });
+            match ask(&endpoint, &request) {
+                Ok(answer) if answer.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
+                    let messages = answer.get("messages").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                    if messages.is_empty() {
+                        tell!("No messages waiting.");
+                        return 0;
+                    }
+                    for message in &messages {
+                        if let Some(marker) = message.get("marker").and_then(|v| v.as_str()) {
+                            tell!("{marker}");
+                        }
+                        if message.get("status").and_then(|v| v.as_str()) == Some("waiting for the person") {
+                            tell!("Status: waiting for the person — the body is withheld until the person decides; nothing here releases it.");
+                        }
+                        tell!("");
+                    }
+                    if !peek {
+                        tell!("(Read: these messages are marked read and will not be delivered again. Use --peek to look without marking.)");
+                    }
+                    0
+                }
+                Ok(answer) => {
+                    warn!("{}", answer.get("error").and_then(|v| v.as_str()).unwrap_or("the inbox was not read"));
+                    1
+                }
+                Err(why) => {
+                    warn!("cannot reach AgentMux on this channel: {why}. Is it running?");
+                    3
+                }
+            }
+        }
+    }
+}
+
+/// Say, once, that the environment is not an identity. Called before the CLI takes `AGENTMUX_*` out of
+/// the environment, so it sees what the shell carried.
+pub(super) fn warn_ignored_env() {
+    let mut names: Vec<String> = std::env::vars_os()
+        .map(|(name, _)| name.to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("AGENTMUX_") && name != "AGENTMUX_HOME_OVERRIDE")
+        .collect();
+    if names.is_empty() {
+        return;
+    }
+    names.sort();
+    names.dedup();
+    warn!(
+        "jekt does not take an identity from the environment; ignored {}. Pass --token-file or --token-fd to send as an agent.",
+        names.join(", ")
+    );
+}
+
+/// The message from `--message` or `--file`; exactly one is accepted.
+fn message_text(message: Option<String>, file: Option<PathBuf>) -> Result<String, String> {
+    match (message, file) {
+        (Some(message), None) => {
+            if message.trim().is_empty() {
+                return Err("--message is empty; there is nothing to send".to_string());
+            }
+            Ok(message)
+        }
+        (None, Some(path)) => {
+            let file = std::fs::File::open(&path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+            let mut text = String::new();
+            let mut limited = file.take(MAX_MESSAGE_FILE + 1);
+            limited
+                .read_to_string(&mut text)
+                .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            if text.len() as u64 > MAX_MESSAGE_FILE {
+                return Err(format!("{} is larger than {} bytes; that is not a message", path.display(), MAX_MESSAGE_FILE));
+            }
+            if text.trim().is_empty() {
+                return Err(format!("{} is empty; there is nothing to send", path.display()));
+            }
+            Ok(text)
+        }
+        (Some(_), Some(_)) => Err("give one of --message and --file, not both".to_string()),
+        (None, None) => Err("give the message with --message <text> or --file <path>".to_string()),
+    }
+}
+
+/// The agent's token, from the file or descriptor it was given in; `None` when neither was given.
+fn read_token(file: Option<&Path>, fd: Option<i64>) -> Result<Option<String>, String> {
+    let token = match (file, fd) {
+        (Some(path), None) => read_token_file(path)?,
+        (None, Some(fd)) => read_token_fd(fd)?,
+        (Some(_), Some(_)) => return Err("give one of --token-file and --token-fd, not both".to_string()),
+        (None, None) => return Ok(None),
+    };
+    let token = token.trim().to_string();
+    if token.is_empty() {
+        return Err("the token is empty".to_string());
+    }
+    if token.len() as u64 > MAX_TOKEN_BYTES {
+        return Err("the token is larger than any token this AgentMux issues".to_string());
+    }
+    Ok(Some(token))
+}
+
+fn read_token_file(path: &Path) -> Result<String, String> {
+    let file = std::fs::File::open(path).map_err(|e| format!("cannot open the token file {}: {e}", path.display()))?;
+    let mut text = String::new();
+    let mut limited = file.take(MAX_TOKEN_BYTES + 1);
+    limited
+        .read_to_string(&mut text)
+        .map_err(|e| format!("cannot read the token file {}: {e}", path.display()))?;
+    Ok(text)
+}
+
+#[cfg(unix)]
+fn read_token_fd(fd: i64) -> Result<String, String> {
+    use std::os::unix::io::FromRawFd;
+    let fd = i32::try_from(fd).map_err(|_| format!("--token-fd {fd} is not a file descriptor"))?;
+    if fd < 0 {
+        return Err(format!("--token-fd {fd} is not a file descriptor"));
+    }
+    // SAFETY: the descriptor is the caller's, and `ManuallyDrop` means this process never closes it.
+    let file = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(fd) });
+    let reader: &std::fs::File = &file;
+    let mut limited = reader.take(MAX_TOKEN_BYTES + 1);
+    limited
+        .read_to_string(&mut text)
+        .map_err(|e| format!("cannot read the token from descriptor {fd}: {e}"))?;
+    Ok(text)
+}
+
+#[cfg(windows)]
+fn read_token_fd(fd: i64) -> Result<String, String> {
+    use std::os::windows::io::FromRawHandle;
+    let mut text = String::new();
+    match fd {
+        // A standard stream, as a script that feeds the token through stdin does.
+        0 => {
+            std::io::stdin()
+                .lock()
+                .take(MAX_TOKEN_BYTES + 1)
+                .read_to_string(&mut text)
+                .map_err(|e| format!("cannot read the token from stdin: {e}"))?;
+        }
+        1 | 2 => return Err("--token-fd 1 and 2 are for output, not a token".to_string()),
+        // Any other number is a pipe handle the caller inherited (a decimal handle number).
+        _ => {
+            let handle = parse_handle(fd)?;
+            // SAFETY: the handle is the caller's, and `ManuallyDrop` means this process never closes it.
+            let file = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_handle(handle) });
+            let reader: &std::fs::File = &file;
+            let mut limited = reader.take(MAX_TOKEN_BYTES + 1);
+            limited
+                .read_to_string(&mut text)
+                .map_err(|e| format!("cannot read the token from handle {fd}: {e}"))?;
+        }
+    }
+    Ok(text)
+}
+
+#[cfg(windows)]
+fn parse_handle(fd: i64) -> Result<*mut std::ffi::c_void, String> {
+    if fd < 0 {
+        return Err(format!("--token-fd {fd} is not a pipe handle"));
+    }
+    Ok(fd as usize as *mut std::ffi::c_void)
+}
+
+/// One request line, one answer line, over the endpoint's own transport. No instance key is sent.
+fn ask(endpoint: &jekt_local::Endpoint, request: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let line = round_trip(endpoint, &request.to_string())?;
+    serde_json::from_str(&line).map_err(|e| format!("the answer from AgentMux could not be read: {e}"))
+}
+
+#[cfg(unix)]
+fn round_trip(endpoint: &jekt_local::Endpoint, request: &str) -> Result<String, String> {
+    use std::time::Duration;
+    let mut stream = std::os::unix::net::UnixStream::connect(endpoint.socket_path()).map_err(|e| format!("{e}"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(300)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    writeln!(stream, "{request}").map_err(|e| format!("{e}"))?;
+    stream.flush().map_err(|e| format!("{e}"))?;
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).map_err(|e| format!("{e}"))?;
+    Ok(line)
+}
+
+#[cfg(windows)]
+fn round_trip(endpoint: &jekt_local::Endpoint, request: &str) -> Result<String, String> {
+    use std::time::{Duration, Instant};
+    let name = endpoint.pipe_name();
+    let started = Instant::now();
+    let mut stream = loop {
+        match std::fs::OpenOptions::new().read(true).write(true).open(name) {
+            Ok(stream) => break stream,
+            // ERROR_PIPE_BUSY: the server is between instances; retry briefly as any client does.
+            Err(e) if e.raw_os_error() == Some(231) && started.elapsed() < Duration::from_secs(2) => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => return Err(format!("{e}")),
+        }
+    };
+    writeln!(stream, "{request}").map_err(|e| format!("{e}"))?;
+    stream.flush().map_err(|e| format!("{e}"))?;
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).map_err(|e| format!("{e}"))?;
+    Ok(line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exactly_one_message_source_is_accepted() {
+        assert_eq!(message_text(Some("hello".into()), None).unwrap(), "hello");
+        assert!(message_text(None, None).is_err());
+        assert!(message_text(Some(" ".into()), None).is_err());
+        let dir = std::env::temp_dir().join(format!("amx-jekt-cli-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("message.txt");
+        std::fs::write(&file, "from a file\n").unwrap();
+        assert_eq!(message_text(None, Some(file.clone())).unwrap(), "from a file\n");
+        std::fs::write(dir.join("empty.txt"), "  \n").unwrap();
+        assert!(message_text(None, Some(dir.join("empty.txt"))).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_token_file_is_trimmed_and_an_empty_one_is_refused() {
+        let dir = std::env::temp_dir().join(format!("amx-jekt-token-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let token = dir.join("token");
+        std::fs::write(&token, "  tok-1\n").unwrap();
+        assert_eq!(read_token(Some(&token), None).unwrap(), Some("tok-1".to_string()));
+        std::fs::write(&token, "\n").unwrap();
+        assert!(read_token(Some(&token), None).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A descriptor is read as it is, and is never closed by this process.
+    #[cfg(unix)]
+    #[test]
+    fn a_token_from_a_descriptor_is_read() {
+        use std::os::unix::io::IntoRawFd;
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(b"tok-fd\n").unwrap();
+        file.flush().unwrap();
+        let fd = file.into_raw_fd();
+        let token = read_token(None, Some(fd as i64)).unwrap();
+        assert_eq!(token, Some("tok-fd".to_string()));
+        // The reader left the descriptor open, so closing it here is safe (a double close could hit another's number).
+        unsafe { libc::close(fd) };
+    }
+
+    #[test]
+    fn only_an_agentmux_variable_is_a_warning_and_the_home_override_is_not() {
+        // The filter itself, not `warn_ignored_env` (which reads this process's environment).
+        let names = ["AGENTMUX_AGENT_TOKEN", "AGENTMUX_HOME_OVERRIDE", "PATH"];
+        let mut ignored: Vec<&str> = names
+            .into_iter()
+            .filter(|name| name.starts_with("AGENTMUX_") && *name != "AGENTMUX_HOME_OVERRIDE")
+            .collect();
+        ignored.sort();
+        assert_eq!(ignored, ["AGENTMUX_AGENT_TOKEN"]);
+    }
+}
