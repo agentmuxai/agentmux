@@ -67,7 +67,8 @@ const GpuStatus = (): JSX.Element => {
                 aria-expanded={ref != null && gpuPanelAnchor() === ref}
                 onClick={() => ref && toggleGpuPanel(ref)}
             >
-                GFX {gpuClassBadge(info.classification)}
+                <span class="stat-label">GFX </span>
+                {gpuClassBadge(info.classification)}
             </Button>
             <Show when={ref != null && gpuPanelAnchor() === ref}>
                 <GpuPanel anchor={ref} uiBusy={busy()} onClose={closeGpuPanel} />

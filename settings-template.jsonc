@@ -1190,6 +1190,9 @@
     // Unset (auto) lets AgentMux decide. On a host without the helper the first terminal asks
     // before installing it, and is a plain terminal if it is not installed. Connectors >
     // Remotes can set it per host.
+    // tmux:path: Where tmux is, when a connection's login shell does not find it (a program
+    // name or an absolute path). Unset: AgentMux asks the connection's login shell, then tries
+    // the usual Homebrew and system directories. A connection can set its own.
     // window:reducedmotion: Deprecated, ignored: motion follows the system
     // (SPEC_MOTION_TIERS_AND_STYLESHEET_DRY_2026_10_15).
     // window:magnifiedblockblurprimarypx: Backdrop blur, in pixels, applied to the magnified

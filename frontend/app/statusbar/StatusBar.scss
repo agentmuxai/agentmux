@@ -79,23 +79,73 @@
         margin-left: auto;
     }
 
-    // Rows: any `data-fit` is the "rows" tier or a shed one after it. The groups wrap between their items (each
-    // item stays on one line, `white-space: nowrap` above and on `.status-bar-item`), the right group goes under
-    // the left when they can't share a row, and the bar's height is capped at three rows: more is `barOverrun`.
-    &[data-fit] {
-        flex-wrap: wrap;
-        max-height: calc(3 * 22px + 4px);
+    // The one flow the left items and the right group share. On one row it has no box of its own (the bar lays the
+    // groups out); on rows (below) it is the single wrapping container both are packed in.
+    .status-bar-flow {
+        display: contents;
+    }
 
-        .status-bar-left,
-        .status-bar-right {
-            flex-wrap: wrap;
+    // Short forms (the first step of status-bar-fit.ts's FIT_ORDER): any `data-fit` has them. A figure that has a short
+    // form is two spans; the long one goes, the short one shows, and the readout's fixed width is the short form's.
+    .stat-short {
+        display: none;
+    }
+
+    &[data-fit] {
+        .stat-long {
+            display: none;
         }
 
-        // The right group is always the second row, whether or not it would fit beside the left one: that a value
-        // changes length does not decide the row count again (the latch holds the tier; this holds the layout).
+        .stat-short {
+            display: inline;
+        }
+
+        .stat-label {
+            display: none;
+        }
+
+        .stat-mem {
+            min-width: 10ch; // fits "Mem 99G/99G"
+        }
+
+        .stat-commit {
+            min-width: 9ch; // fits "PF 99G/99G"
+        }
+
+        .stat-disk,
+        .stat-net {
+            min-width: 9ch; // fits "999M 999M"; the net rates keep their arrows
+        }
+    }
+
+    // Rows: the "rows" step of FIT_ORDER and every shed one after it. The left items and the right group are laid
+    // out in ONE wrapping flow, so the bar takes the fewest rows its items need: the right group (one unit, pushed to
+    // the right edge) sits on the last row of the left items whenever it fits there, and takes a row of its own only
+    // when it does not. Each item stays on one line (`white-space: nowrap` above and on `.status-bar-item`), and the
+    // bar's height is capped at three rows: more is `barOverrun`. The flow is a box here, so its height reaching the
+    // observer says a row was added (width-fit.ts watches it).
+    &:is([data-fit="rows"], [data-fit="1"], [data-fit="2"], [data-fit="3"], [data-fit="4"]) {
+        max-height: calc(3 * 22px + 4px);
+
+        .status-bar-flow {
+            display: flex;
+            flex-flow: row wrap;
+            flex: 1 1 100%;
+            align-items: center;
+            align-content: flex-start;
+            column-gap: var(--space-1);
+            min-width: 0;
+        }
+
+        // The left group has no box: its items are items of the flow, each one a unit with the separator before it.
+        .status-bar-left {
+            display: contents;
+        }
+
         .status-bar-right {
-            flex-basis: 100%;
+            flex-wrap: wrap;
             justify-content: flex-end;
+            min-width: 0;
         }
 
         .status-bar-center {
@@ -115,6 +165,12 @@
                 opacity: 1;
             }
         }
+
+        // A separator that ended up first or last on a row is not drawn (status-bar-fit.ts marks it). It keeps its width,
+        // so hiding it moves nothing and cannot change the row count.
+        .stat-separator[data-row-edge] {
+            visibility: hidden;
+        }
     }
 
     // An item and the separator before it, shown or hidden together.
@@ -125,7 +181,15 @@
     // Fit tiers: each one hides everything the lower ones do. A slot says its tier in `data-drop-at`
     // (StatusBar.tsx); system-stats drops its readouts, lowest value first, with the separator before each (the whole
     // item goes at the last tier, through its slot).
-    @for $tier from 0 through 4 {
+    // The steps `low` and `rows` hide what drops at 0; the shed ones hide what drops at their own tier or lower.
+    &[data-fit="low"],
+    &[data-fit="rows"] {
+        .status-bar-slot[data-drop-at="0"] {
+            display: none;
+        }
+    }
+
+    @for $tier from 1 through 4 {
         &[data-fit="#{$tier}"] {
             @for $at from 0 through $tier {
                 .status-bar-slot[data-drop-at="#{$at}"] {
@@ -291,6 +355,8 @@
     // sans font, not a monospace one. Kept that look on purpose once it was
     // fixed to apply for real — pick a value here deliberately if changing.
     .stat-mono {
+        // Digits are all one width, so a value changing (CPU 7% to 27%) does not move what is beside it.
+        font-variant-numeric: tabular-nums;
         font-family: var(--font-sans);
         font-size: var(--text-xs);
         letter-spacing: -0.02em;

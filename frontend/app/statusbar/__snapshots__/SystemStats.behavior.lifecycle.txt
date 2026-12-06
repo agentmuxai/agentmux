@@ -14,9 +14,14 @@ parseDiskVolumes 0
       "|"
     <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
       "Mem"
-      "0M"
-      "/"
-      "0M"
+      <span class="stat-long">
+        "0M"
+        "/"
+        "0M"
+      <span class="stat-short">
+        "0M"
+        "/"
+        "0M"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-net stat-idle" data-tip="Network upload and download" aria-label="Network traffic">
@@ -29,10 +34,10 @@ parseDiskVolumes 0
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk stat-idle" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "R"
       "0K"
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "W"
       "0K"
 unsubscribe

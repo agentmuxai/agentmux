@@ -330,6 +330,7 @@ dependencies = [
  "agentmux-common",
  "agentmux-procstats",
  "agentmux-remote",
+ "agentmux-tmux-testkit",
  "apple-native-keyring-store",
  "async-stream",
  "axum 0.7.9",
