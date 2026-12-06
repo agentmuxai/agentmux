@@ -71,7 +71,7 @@ export function useRuntimeAgreement(s: DropupState) {
         const kind = driftOf().length > 0 ? s.shownAgreement().kind : "agrees";
         if (kind === "pending") return "Applies after the current turn.";
         if (kind === "differs") return "The agent is not running what is selected.";
-        return s.isHarness() ? "Changes apply to the running session." : "Changes apply on the next turn.";
+        return s.isHarness() ? "Applies right away." : "Changes apply on the next turn.";
     };
     const differs = () => driftOf().length > 0 && s.shownAgreement().kind === "differs";
 

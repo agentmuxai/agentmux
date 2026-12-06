@@ -10,6 +10,7 @@ import { cleanup, render, screen } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { replaceProviderModels } from "../providers";
+import { _resetHarnessRefreshForTests } from "../harness-options";
 import { AgentRuntimeDropup } from "./AgentRuntimeDropup";
 
 const GROK_REPORTED = vi.hoisted(() => {
@@ -33,7 +34,8 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-vi.mock("../runtime-apply", () => ({ patchRuntime: vi.fn().mockResolvedValue({}), applyRuntimeChange: vi.fn() }));
+const patchRuntime = vi.fn();
+vi.mock("../runtime-apply", () => ({ patchRuntime: (...a: unknown[]) => patchRuntime(...a), applyRuntimeChange: vi.fn() }));
 
 const LEVELS = [
     { value: "xhigh", label: "Extra High" },
@@ -70,6 +72,8 @@ async function open() {
 }
 
 beforeEach(() => {
+    _resetHarnessRefreshForTests();
+    patchRuntime.mockReset().mockResolvedValue({});
     setMeta.mockReset().mockResolvedValue(undefined);
     switchOption.mockReset().mockResolvedValue(undefined);
     modelPanel.mockReset().mockResolvedValue({ harness: "grok", current: null, previous: null, routes: [] });
@@ -106,6 +110,8 @@ describe("AgentRuntimeDropup for an ACP harness", () => {
         expect(setMeta).toHaveBeenCalledWith({}, { oref: "block:block-1", meta: { "agent:harness-choice": { model: "grok-4.7-build-fast" } } });
         expect(switchOption).toHaveBeenCalledWith({}, { block_id: "block-1", kind: "model", value: "grok-4.7-build-fast" }, { timeout: 20000 });
         expect(screen.getByRole("listbox")).toBeInTheDocument();
+        // The pane's runtime names the model too, so a fork starts on it.
+        expect(patchRuntime).toHaveBeenCalledWith("block-1", expect.anything(), { model: "grok-4.7-build-fast" }, expect.any(Function));
     });
 
     it("moves the session to an effort pick the same way, keeping the model pick beside it", async () => {
@@ -114,6 +120,18 @@ describe("AgentRuntimeDropup for an ACP harness", () => {
         await userEvent.click(screen.getByRole("option", { name: "Low" }));
         expect(setMeta).toHaveBeenCalledWith({}, { oref: "block:block-1", meta: { "agent:harness-choice": { model: "grok-4.7", effort: "low" } } });
         expect(switchOption).toHaveBeenCalledWith({}, { block_id: "block-1", kind: "effort", value: "low" }, { timeout: 20000 });
+        expect(patchRuntime).not.toHaveBeenCalled();
+    });
+
+    it("writes quick picks in order, each on the choice before it, not on the pane's stale meta", async () => {
+        renderDropup(paneMeta("grok-4.7", "high"));
+        await open();
+        await Promise.all([
+            userEvent.click(screen.getByRole("option", { name: /Grok 4\.5/ })),
+            userEvent.click(screen.getByRole("option", { name: "Low" })),
+        ]);
+        const written = setMeta.mock.calls.map((c) => (c[1] as { meta: Record<string, unknown> }).meta["agent:harness-choice"]);
+        expect(written.at(-1)).toEqual({ model: "grok-4.5", effort: "low" });
     });
 
     it("says so when the harness refuses the switch", async () => {

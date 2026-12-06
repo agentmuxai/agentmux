@@ -716,6 +716,9 @@ impl AcpController {
     pub async fn switch_harness_option(&self, kind: &str, value: &str) -> Result<(), String> {
         let (rx, id) = {
             let mut inner = self.inner.lock().unwrap();
+            // Before the session opens the harness has listed nothing: that is a pick to apply later, not one it refused.
+            let session_id = inner.session_id.clone().ok_or(SESSION_NOT_OPEN)?;
+            let tx = inner.stdin_tx.clone().ok_or(SESSION_NOT_OPEN)?;
             let select = match kind {
                 "model" => inner.harness.model.as_ref(),
                 "effort" => inner.harness.effort.as_ref(),
@@ -726,8 +729,6 @@ impl AcpController {
                 return Err(format!("the harness does not list {value} as a {kind}"));
             }
             let config_id = select.config_id.clone();
-            let session_id = inner.session_id.clone().ok_or(SESSION_NOT_OPEN)?;
-            let tx = inner.stdin_tx.clone().ok_or(SESSION_NOT_OPEN)?;
             let id = self.next_id();
             let request = serde_json::json!({
                 "jsonrpc": "2.0", "id": id, "method": "session/set_config_option",

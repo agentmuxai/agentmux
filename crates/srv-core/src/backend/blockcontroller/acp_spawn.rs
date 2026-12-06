@@ -990,7 +990,10 @@ mod brake_tests {
         assert!(c.switch_harness_option("mode", "x").await.unwrap_err().contains("unknown setting"));
         assert!(rx.try_recv().is_err());
         let fresh = AcpController::new("tab".into(), "brake-none".into(), None, None, None, None);
-        assert!(fresh.switch_harness_option("model", "grok-4.6").await.unwrap_err().contains("lists no model"), "before the harness has said anything");
+        assert_eq!(fresh.switch_harness_option("model", "grok-4.6").await.unwrap_err(), SESSION_NOT_OPEN, "before a session opens the pick is only kept, not refused");
+        let (tx, _rx) = mpsc::channel(4);
+        fresh.set_session_for_test(tx, "s");
+        assert!(fresh.switch_harness_option("model", "grok-4.6").await.unwrap_err().contains("lists no model"), "an open session whose harness lists nothing");
     }
 
     #[test]

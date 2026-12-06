@@ -62,9 +62,9 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
     const sig = createDropupSignals();
     const runtime = (): AgentRuntimeConfig => getRuntimeConfig(props.blockAtom()?.meta);
 
-    const harness = createHarnessFacts(props, sig.setApplyError);
-    const { isHarness, pickHarness } = harness;
     const { updateRuntime, migrateModel } = createRuntimeWriters(props, sig.setApplyError);
+    const harness = createHarnessFacts(props, sig.setApplyError, updateRuntime);
+    const { isHarness, pickHarness } = harness;
 
     // Codex's model list comes from its account's cache, which a fresh sign-in
     // only gets on its first turn: fetch it again (throttled) as a Codex

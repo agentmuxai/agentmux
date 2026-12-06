@@ -5,9 +5,14 @@
 
 import { getProvider, type ProviderModel } from "../providers";
 import { harnessEffortLevels, harnessPaneOf, isHarnessProvider, pickHarnessOption, type HarnessLevel } from "../harness-options";
+import type { AgentRuntimeConfig } from "../../../agent-model/types";
 import type { AgentRuntimeDropupProps } from "./runtime-dropup-options";
 
-export function createHarnessFacts(props: AgentRuntimeDropupProps, setApplyError: (why: string | null) => void) {
+export function createHarnessFacts(
+    props: AgentRuntimeDropupProps,
+    setApplyError: (why: string | null) => void,
+    updateRuntime: (patch: Partial<AgentRuntimeConfig>) => Promise<void>,
+) {
     const isHarness = () => isHarnessProvider(props.providerId);
     const pane = () => harnessPaneOf(props.blockAtom()?.meta);
     const runningModel = (): string => pane()?.model?.current ?? "";
@@ -24,6 +29,8 @@ export function createHarnessFacts(props: AgentRuntimeDropupProps, setApplyError
         try {
             await pickHarnessOption(props.blockId, kind, value, props.blockAtom()?.meta);
             setApplyError(null);
+            // The pane's runtime names the model it was picked onto too: a fork starts from it, and the agent remembers it.
+            if (kind === "model") await updateRuntime({ model: value });
         } catch (err: any) {
             setApplyError(err?.message ?? String(err));
         }

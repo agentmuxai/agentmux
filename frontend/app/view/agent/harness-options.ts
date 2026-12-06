@@ -57,30 +57,45 @@ export function harnessEffortLevels(providerId: string | undefined, pane: Harnes
     return own.map((value) => ({ value, label: all.find((l) => l.value === value)?.label ?? value }));
 }
 
+/** How long after a pick a pane's own record of it is preferred over the pane's meta, which lags the write. */
+const META_CATCH_UP_MS = 3000;
+
+/** Each pane's picks run one at a time, each built on the choice the one before it wrote. */
+const pickQueues = new Map<string, { tail: Promise<unknown>; last?: { choice: Record<string, string>; at: number } }>();
+
 /**
  * Pick the harness's model or effort for a pane: remember it on the pane, then move the open session to it. The session may
  * not be open yet (the pick is then applied when it opens); a refusal by the harness rejects with its own reason.
  */
-export async function pickHarnessOption(
+export function pickHarnessOption(
     blockId: string,
     kind: "model" | "effort",
     value: string,
     meta: Record<string, unknown> | undefined,
 ): Promise<void> {
-    const previous = (meta?.[HARNESS_CHOICE_META_KEY] as Record<string, string> | undefined) ?? {};
-    await RpcApi.SetMetaCommand(TabRpcClient, {
-        oref: MOS.makeORef("block", blockId),
-        // `MetaType` is a closed list that doesn't name this key; other launch keys are written as plain records too.
-        meta: { [HARNESS_CHOICE_META_KEY]: { ...previous, [kind]: value } } as MetaType,
+    const queue = pickQueues.get(blockId) ?? { tail: Promise.resolve() };
+    pickQueues.set(blockId, queue);
+    const run = queue.tail.then(async () => {
+        const recent = queue.last && Date.now() - queue.last.at < META_CATCH_UP_MS ? queue.last.choice : undefined;
+        const previous = recent ?? (meta?.[HARNESS_CHOICE_META_KEY] as Record<string, string> | undefined) ?? {};
+        const choice = { ...previous, [kind]: value };
+        await RpcApi.SetMetaCommand(TabRpcClient, {
+            oref: MOS.makeORef("block", blockId),
+            // `MetaType` is a closed list that doesn't name this key; other launch keys are written as plain records too.
+            meta: { [HARNESS_CHOICE_META_KEY]: choice } as MetaType,
+        });
+        queue.last = { choice, at: Date.now() };
+        try {
+            await RpcApi.AgentHarnessSwitchCommand(TabRpcClient, { block_id: blockId, kind, value }, { timeout: 20_000 });
+        } catch (err: any) {
+            const why = String(err?.message ?? err);
+            // No open session yet: the pick waits on the pane and applies when the session opens.
+            if (/not open yet|no controller/i.test(why)) return;
+            throw err;
+        }
     });
-    try {
-        await RpcApi.AgentHarnessSwitchCommand(TabRpcClient, { block_id: blockId, kind, value }, { timeout: 20_000 });
-    } catch (err: any) {
-        const why = String(err?.message ?? err);
-        // No open session yet: the pick waits on the pane and applies when the session opens.
-        if (/not open yet|no controller/i.test(why)) return;
-        throw err;
-    }
+    queue.tail = run.catch(() => undefined);
+    return run;
 }
 
 export const MIN_REFRESH_INTERVAL_MS = 30_000;
@@ -108,7 +123,8 @@ export function refreshProviderModelLists(): void {
     for (const id of Object.keys(PROVIDERS)) refreshHarnessModels(id);
 }
 
-/** Forget the last refresh times (tests). */
+/** Forget the picks in flight and the last refresh times (tests). */
 export function _resetHarnessRefreshForTests(): void {
     lastRefresh.clear();
+    pickQueues.clear();
 }
