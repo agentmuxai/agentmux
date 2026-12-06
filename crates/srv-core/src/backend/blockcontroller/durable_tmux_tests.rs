@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Tests for `durable_tmux.rs`: the tmux client's cleanup, which must never wait on a reader the
-//! pane's own output has blocked (#49345).
+//! pane's own output has blocked, and the controller's reconnect loop and End end to end against a
+//! real tmux (tmux support spec §4.4).
 
 use std::io::Read as _;
 use std::path::PathBuf;
@@ -165,4 +166,257 @@ fn term_of(state: &crate::test_support::CoreParts, block: &str) -> String {
         .flatten()
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         .unwrap_or_default()
+}
+
+/// The tmux transport end to end (§4.4): the controller's own reconnect loop and End, against a
+/// real tmux on this machine, reached by a fake `ssh` that runs each remote command locally.
+mod controller_e2e {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use agentmux_remote::frame::Frame;
+    use agentmux_tmux_testkit::{require_tmux, tmux_bin};
+    use tokio::sync::{mpsc, watch};
+
+    use crate::backend::remote::conn::SshDest;
+    use crate::backend::remote::host::HostSsh;
+    use crate::backend::tmux::{self, Version};
+    use crate::test_support::{core_parts, CoreParts};
+
+    use super::super::super::durable_ssh::Done;
+    use super::{Leave, TmuxClient};
+
+    /// A stand-in for `ssh` on this machine: it drops ssh's own options and destination and runs
+    /// the remote command locally. The last argument is the quoted command `ssh` would hand the
+    /// login shell; Python splits it the way the shell would and the process becomes it, so killing
+    /// it kills the tmux client with its pty instead of leaving an orphan holding the pane's
+    /// terminal open. The first attach drops its client after `FAKE_TMUX_DROP_AFTER` seconds and
+    /// exits 255, as a lost link does.
+    const FAKE_SSH: &str = r#"
+import os, shlex, subprocess, sys, time
+argv = shlex.split(sys.argv[-1])
+with open(os.environ['FAKE_TMUX_LOG'], 'a') as log:
+    log.write(' '.join(argv) + '\n')
+if 'new-session' not in argv:
+    os.execvp(argv[0], argv)
+path = os.path.join(os.environ['FAKE_TMUX_STATE'], 'attaches')
+n = int(open(path).read()) if os.path.exists(path) else 0
+open(path, 'w').write(str(n + 1))
+drop_after = os.environ.get('FAKE_TMUX_DROP_AFTER')
+if n == 0 and drop_after:
+    client = subprocess.Popen(argv)
+    time.sleep(float(drop_after))
+    client.kill()
+    sys.exit(255)
+os.execvp(argv[0], argv)
+"#;
+
+    /// The fake `ssh` as a program, or `None` where there is no Python to write it in.
+    fn write_fake_ssh(dir: &Path) -> Option<PathBuf> {
+        let python = ["python3", "python"].iter().find_map(|n| which::which(n).ok())?;
+        let script = dir.join("fake_tmux_ssh.py");
+        std::fs::write(&script, FAKE_SSH).unwrap();
+        let sh = dir.join("fake_tmux_ssh");
+        std::fs::write(
+            &sh,
+            format!("#!/bin/sh\nexec \"{}\" \"{}\" \"$@\"\n", python.display(), script.display()),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Some(sh)
+    }
+
+    /// What the fake `ssh` and the real tmux under it are told: a private socket directory (so the
+    /// test never meets a person's own `agentmux` server), where to log, and (when set) when the
+    /// first attach drops.
+    fn fake_env(dir: &Path, socket_dir: &Path, drop_after: Option<&str>) -> Vec<(String, String)> {
+        let mut env = vec![
+            ("TMUX_TMPDIR".to_string(), socket_dir.display().to_string()),
+            ("FAKE_TMUX_STATE".to_string(), dir.display().to_string()),
+            ("FAKE_TMUX_LOG".to_string(), dir.join("fake-ssh.log").display().to_string()),
+        ];
+        if let Some(seconds) = drop_after {
+            env.push(("FAKE_TMUX_DROP_AFTER".to_string(), seconds.to_string()));
+        }
+        env
+    }
+
+    fn e2e_client(
+        state: &CoreParts,
+        block: &str,
+        conn: &str,
+        session: &str,
+        ssh: PathBuf,
+        env: Vec<(String, String)>,
+        tmux: (String, Version),
+    ) -> TmuxClient {
+        TmuxClient {
+            block_id: block.to_string(),
+            conn: conn.to_string(),
+            host: HostSsh {
+                dest: SshDest { destination: conn.to_string(), port: None },
+                ssh_path: ssh,
+                control_dir: None,
+                env,
+            },
+            session: session.to_string(),
+            size: (100, 30),
+            broker: Some(state.broker.clone()),
+            filestore: Some(state.filestore.clone()),
+            plain: Arc::new(AtomicBool::new(false)),
+            allowed: true,
+            path_override: None,
+            mstore: Some(state.mstore.clone()),
+            event_bus: Some(state.event_bus.clone()),
+            tmux: Some(tmux),
+        }
+    }
+
+    /// What the pane's `term` file holds so far.
+    fn term_text(state: &CoreParts, block: &str) -> String {
+        state
+            .filestore
+            .read_file(block, "term")
+            .ok()
+            .flatten()
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .unwrap_or_default()
+    }
+
+    /// Wait (up to 15 s) until the pane's output contains `needle`.
+    async fn until_term(state: &CoreParts, block: &str, needle: &str) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while !term_text(state, block).contains(needle) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the pane never said {needle:?}; it says:\n{}",
+                term_text(state, block)
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// One tmux command on the test's private socket.
+    fn run_tmux(socket_dir: &Path, bin: &Path, args: &[&str]) -> std::process::Output {
+        std::process::Command::new(bin)
+            .args(["-L", "agentmux", "-f", "/dev/null"])
+            .args(args)
+            .env("TMUX_TMPDIR", socket_dir)
+            .output()
+            .expect("run tmux")
+    }
+
+    fn sessions(socket_dir: &Path, bin: &Path) -> String {
+        String::from_utf8_lossy(&run_tmux(socket_dir, bin, &["list-sessions", "-F", "#{session_name}"]).stdout)
+            .into_owned()
+    }
+
+    /// Wait (up to 15 s) until tmux lists `session`.
+    async fn until_sessions(socket_dir: &Path, bin: &Path, session: &str) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while !sessions(socket_dir, bin).contains(session) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the session never appeared; tmux says {:?}",
+                sessions(socket_dir, bin)
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// A dropped link reattaches the same shell in the same session, says so once, appends each
+    /// chunk once, and closing the pane ends the session on the host.
+    #[tokio::test]
+    async fn a_dropped_client_reattaches_its_shell_and_closing_ends_the_session() {
+        let _ = require_tmux!();
+        let dir = tempfile::tempdir().unwrap();
+        let Some(ssh) = write_fake_ssh(dir.path()) else {
+            eprintln!("skipped: no python to stand in for ssh");
+            return;
+        };
+        let bin = tmux_bin();
+        let bin_text = bin.display().to_string();
+        let found = tmux::probe("local", Some(&bin_text)).await.expect("the tmux on this machine");
+        let socket_dir = dir.path().join("sockets");
+        std::fs::create_dir_all(&socket_dir).unwrap();
+        let state = core_parts();
+        let block = "tmux-e2e-reattach";
+        let conn = "amx-e2e-reattach-host";
+        let session = "amx-e2e";
+        let env = fake_env(dir.path(), &socket_dir, Some("3"));
+        let client = e2e_client(&state, block, conn, session, ssh, env, (bin_text, found.version()));
+        let (input_tx, input_rx) = mpsc::unbounded_channel();
+        let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+        let run = tokio::spawn(async move { client.run(input_rx, leave_rx, Box::new(|_| {})).await });
+
+        until_term(&state, block, "Keeping this session in tmux on amx-e2e-reattach-host").await;
+        input_tx
+            .send(Frame::Input(b"AMX_STATE=42; export AMX_STATE; printf 'MARK-%s\\n' SURVIVED\r".to_vec()))
+            .unwrap();
+        until_term(&state, block, "MARK-SURVIVED").await;
+        until_term(&state, block, "Disconnected from amx-e2e-reattach-host").await;
+        until_term(&state, block, "Reconnected to amx-e2e-reattach-host.").await;
+
+        // The same shell, in the same session: the variable set before the drop is still there.
+        input_tx.send(Frame::Input(b"echo \"AFTER=$AMX_STATE\"\r".to_vec())).unwrap();
+        until_term(&state, block, "AFTER=42").await;
+
+        let text = term_text(&state, block);
+        assert_eq!(text.matches("Disconnected from amx-e2e-reattach-host").count(), 1, "{text}");
+        assert_eq!(text.matches("Reconnected to amx-e2e-reattach-host.").count(), 1, "{text}");
+        assert_eq!(text.matches("AFTER=42").count(), 1, "each chunk is appended once: {text}");
+        let repaint = &text[text.find("Reconnected to amx-e2e-reattach-host.").expect("the reconnect note")..];
+        assert!(repaint.contains("MARK-SURVIVED"), "the session repainted its last screen: {repaint}");
+        assert!(sessions(&socket_dir, &bin).contains(session), "{}", sessions(&socket_dir, &bin));
+
+        let _ = leave_tx.send(Leave::End);
+        let ended = tokio::time::timeout(Duration::from_secs(20), run)
+            .await
+            .expect("the run ends")
+            .expect("the task joins");
+        assert_eq!(ended, Some(Done { code: -1, session_over: true }), "closing the pane ends the run");
+        assert!(!sessions(&socket_dir, &bin).contains(session), "closing the pane kills the session");
+        let log = std::fs::read_to_string(dir.path().join("fake-ssh.log")).unwrap();
+        assert!(log.contains("kill-session"), "the end went to the host through ssh: {log}");
+        run_tmux(&socket_dir, &bin, &["kill-server"]);
+    }
+
+    /// A quit (a detach) leaves the session running for the pane's next start.
+    #[tokio::test]
+    async fn a_detached_pane_leaves_its_session_for_the_next_start() {
+        let _ = require_tmux!();
+        let dir = tempfile::tempdir().unwrap();
+        let Some(ssh) = write_fake_ssh(dir.path()) else {
+            eprintln!("skipped: no python to stand in for ssh");
+            return;
+        };
+        let bin = tmux_bin();
+        let bin_text = bin.display().to_string();
+        let found = tmux::probe("local", Some(&bin_text)).await.expect("the tmux on this machine");
+        let socket_dir = dir.path().join("sockets");
+        std::fs::create_dir_all(&socket_dir).unwrap();
+        let state = core_parts();
+        let block = "tmux-e2e-quit";
+        let conn = "amx-e2e-quit-host";
+        let session = "amx-e2e-quit";
+        let env = fake_env(dir.path(), &socket_dir, None);
+        let client = e2e_client(&state, block, conn, session, ssh, env, (bin_text, found.version()));
+        let (_input_tx, input_rx) = mpsc::unbounded_channel();
+        let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+        let run = tokio::spawn(async move { client.run(input_rx, leave_rx, Box::new(|_| {})).await });
+
+        until_term(&state, block, "Keeping this session in tmux on amx-e2e-quit-host").await;
+        until_sessions(&socket_dir, &bin, session).await;
+        let _ = leave_tx.send(Leave::Detach);
+        let ended = tokio::time::timeout(Duration::from_secs(20), run)
+            .await
+            .expect("the run ends")
+            .expect("the task joins");
+        assert!(ended.is_none(), "a detach leaves without ending the session");
+        assert!(sessions(&socket_dir, &bin).contains(session), "the session is still there for the next start");
+        run_tmux(&socket_dir, &bin, &["kill-server"]);
+    }
 }
