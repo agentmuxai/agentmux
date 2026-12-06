@@ -8,7 +8,7 @@
 //! network failure returns an empty `models` list, and the frontend keeps its
 //! bundled static catalog. Claude's comes from the Anthropic Models API;
 //! Codex's from the list its CLI caches per account (`backend/codex_models.rs`);
-//! other providers return empty. See `backend/model_catalog.rs` and
+//! an ACP harness's from what it reported itself (`backend/harness_options.rs`); other providers return empty. See `backend/model_catalog.rs` and
 //! `docs/specs/SPEC_MODEL_CATALOG_REFRESH_2026_07_02.md`.
 
 use std::sync::Arc;
@@ -31,6 +31,16 @@ pub struct ProvidersModelsResult {
     /// `CatalogModel` serializes to `{ id, display_name }`, plus Codex's
     /// `efforts` and `default_effort` for each model.
     pub models: Vec<CatalogModel>,
+}
+
+#[derive(serde::Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct HarnessSwitchParams {
+    pub block_id: String,
+    /// `model` or `effort`.
+    pub kind: String,
+    /// One of the values the harness itself lists for it.
+    pub value: String,
 }
 
 fn empty_result() -> Result<ProvidersModelsResult, String> {
@@ -68,6 +78,10 @@ pub fn register_providers_handlers(engine: &Arc<WshRpcEngine>, _state: &AppState
                     .await
                     .unwrap_or_default();
                     return Ok(ProvidersModelsResult { models });
+                }
+                // An ACP harness: the models it reported the last time it ran (never a list of ours).
+                if provider.controller_type_str() == "acp" {
+                    return Ok(ProvidersModelsResult { models: crate::backend::harness_options::models_for(provider.id) });
                 }
                 if provider.id != "claude" {
                     return empty_result();
@@ -108,4 +122,13 @@ pub fn register_providers_handlers(engine: &Arc<WshRpcEngine>, _state: &AppState
                 Ok(ProvidersModelsResult { models })
         },
     );
+
+    // agent.harness.switch → move an ACP harness's open session to a model or effort it lists (`session/set_config_option`).
+    // Answers when the harness has; refuses with the harness's own reason.
+    engine.register_typed("agent.harness.switch", move |params: HarnessSwitchParams, _ctx| async move {
+        use crate::backend::blockcontroller::acp::AcpController;
+        let ctrl = crate::backend::blockcontroller::get_controller(&params.block_id).ok_or("no controller for the pane")?;
+        let acp = ctrl.as_any().downcast_ref::<AcpController>().ok_or("this agent's harness has no model to switch")?;
+        acp.switch_harness_option(&params.kind, &params.value).await
+    });
 }

@@ -16,6 +16,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "agent.account.switch",
     "agent.bring-back",
     "agent.define",
+    "agent.harness.switch",
     "agent.input-draft",
     "agent.input-history",
     "agent.input-history-append",

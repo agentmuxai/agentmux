@@ -5,6 +5,7 @@
 
 import { getProvider } from "../providers";
 import { refreshCodexModels } from "../providers/codex-models-refresh";
+import { refreshHarnessModels } from "../harness-options";
 import { dismissModelUndone } from "../model-undone";
 import { runningModelNote } from "../resolved-model";
 import { isPersistentLaunch } from "../launch-args";
@@ -120,8 +121,26 @@ function addRoutesSection(s: DropupState, rows: Row[], options: OptionRow[]) {
     }
 }
 
+/** An ACP harness's panel: its own models, then the effort levels the running model takes. No mode, and no model routes. */
+function buildHarnessRows(s: DropupState): { rows: Row[]; options: OptionRow[] } {
+    const rows: Row[] = [];
+    const options: OptionRow[] = [];
+    const add = adder(rows, options);
+    rows.push({ kind: "header", section: "model" });
+    const running = s.runningModel();
+    for (const o of s.modelOptions()) add({ section: "model", value: o.value, label: o.label, description: o.description, current: o.value === running });
+    const levels = s.harnessLevels();
+    if (levels.length > 0) {
+        rows.push({ kind: "header", section: "effort" });
+        const effort = s.runningEffort();
+        for (const l of levels) add({ section: "effort", value: l.value, label: l.label, current: l.value === effort });
+    }
+    return { rows, options };
+}
+
 /** Single pass builds both the render list (rows, incl. section headers) and the flat option list keyboard nav / selection walks. */
 export function buildRows(s: DropupState, a: DropupAgreement): { rows: Row[]; options: OptionRow[] } {
+    if (s.isHarness()) return buildHarnessRows(s);
     const r = s.shown();
     const rows: Row[] = [];
     const options: OptionRow[] = [];
@@ -259,7 +278,8 @@ export function createDropupActions(s: DropupState, a: DropupAgreement) {
             s.routes.setFresh(!s.routes.fresh());
             return;
         }
-        if (choice.section === "mode") await s.updateRuntime({ permissionMode: choice.value as PermissionMode });
+        if (s.isHarness()) await s.pickHarness(choice.section === "effort" ? "effort" : "model", choice.value);
+        else if (choice.section === "mode") await s.updateRuntime({ permissionMode: choice.value as PermissionMode });
         else if (choice.section === "model") await pickModel(choice.value);
         else await s.updateRuntime({ effort: choice.value as EffortLevel });
     };
@@ -272,14 +292,15 @@ export function createDropupActions(s: DropupState, a: DropupAgreement) {
         s.routes.collapseAll();
         s.routes.resetFresh();
         const { options } = build();
-        const idx = options.findIndex((o) => o.section === "mode" && o.current);
+        const idx = options.findIndex((o) => (s.isHarness() ? o.section === "model" : o.section === "mode") && o.current);
         s.setSelectedOptIndex(idx >= 0 ? idx : 0);
         // The computed width, not the on-screen rect: it is in the trigger's own
         // (possibly zoomed) CSS pixels, with fractions, so setting it back changes nothing.
         const w = s.referenceEl ? parseFloat(getComputedStyle(s.referenceEl).width) : NaN;
         s.setHeldWidth(Number.isFinite(w) && w > 0 ? w : null);
         if (s.isCodex()) refreshCodexModels();
-        void s.routes.refresh();
+        if (s.isHarness()) refreshHarnessModels(s.props.providerId);
+        else void s.routes.refresh();
         s.setOpen(true);
     };
 

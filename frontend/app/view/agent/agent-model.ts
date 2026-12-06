@@ -22,6 +22,7 @@ import { archiveThenReturnToPicker, newSessionArchives } from "./start-new-sessi
 import { leavePaneAgent } from "./leave-pane-agent";
 import type { LaunchOverrides } from "./launch-overrides";
 import { deriveSlug } from "./agent-slug";
+import { isHarnessProvider } from "./harness-options";
 import { checkNodejsForProvider, ensureProviderAuthDir, resolveCliBin, resolveEffectiveLaunchProvider, resolveLaunchRuntime, commitLaunch } from "./agent-launch-env";
 import { resolveForkSessionArgs } from "./fork-session-args";
 import { HISTORY_TAB_FOR_META_KEY, historyTabLabel } from "./open-history-tab";
@@ -504,7 +505,8 @@ export class AgentViewModel {
             agent.provider_flags,
             remembered,
             overrides?.carryOverRuntime,
-            provider.id !== "codex" || isAccountListed("codex"),
+            // An ACP harness's own default stays its own: no model is named for a pane nobody picked one for.
+            (provider.id !== "codex" || isAccountListed("codex")) && !isHarnessProvider(provider.id),
         );
         const cliArgs = buildPaneArgs(provider, agentMode, runtimeConfig, paneFlags);
         // `--fork-session` is Claude Code CLI syntax; every other provider falls back to a true fresh

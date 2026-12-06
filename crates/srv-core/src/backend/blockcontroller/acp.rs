@@ -247,6 +247,10 @@ struct AcpInner {
     /// The agent's `cmd:env`, which `.mcp.json`'s `${VAR}` placeholders expand from
     /// (then srv's own environment, which the agent inherits).
     mcp_env: HashMap<String, String>,
+    /// The model and effort selects the harness last reported (`harness_options`): what a switch is addressed to.
+    harness: crate::backend::harness_options::Options,
+    /// Switches of a setting sent to the harness and not yet answered, by request id: the answer ends the wait.
+    option_switches: HashMap<u64, tokio::sync::oneshot::Sender<Result<(), String>>>,
 }
 
 /// What `submit_input` says to a slash command that arrives while a turn is running: a harness takes `/compact` only
@@ -365,6 +369,8 @@ impl AcpController {
                 mcp_json: None,
                 mcp_servers: Vec::new(),
                 mcp_env: HashMap::new(),
+                harness: Default::default(),
+                option_switches: HashMap::new(),
             })),
             broker,
             event_bus,
@@ -703,6 +709,50 @@ impl AcpController {
         self.compaction_request().is_ok()
     }
 
+    /// Moves the running session to the model (`kind` "model") or reasoning effort ("effort") `value`, as the harness itself
+    /// lists it: `session/set_config_option` with the value as plain text. Answers when the harness has, with its own
+    /// reason when it refuses. Refused here, before anything is sent, when no session is open or the harness does not list
+    /// the value, so a pick the harness never offered is told as such.
+    pub async fn switch_harness_option(&self, kind: &str, value: &str) -> Result<(), String> {
+        let (rx, id) = {
+            let mut inner = self.inner.lock().unwrap();
+            // Before the session opens the harness has listed nothing: that is a pick to apply later, not one it refused.
+            let session_id = inner.session_id.clone().ok_or(SESSION_NOT_OPEN)?;
+            let tx = inner.stdin_tx.clone().ok_or(SESSION_NOT_OPEN)?;
+            let select = match kind {
+                "model" => inner.harness.model.as_ref(),
+                "effort" => inner.harness.effort.as_ref(),
+                _ => return Err(format!("unknown setting: {kind}")),
+            }
+            .ok_or_else(|| format!("this harness lists no {kind} to switch"))?;
+            if !select.offers(value) {
+                return Err(format!("the harness does not list {value} as a {kind}"));
+            }
+            let config_id = select.config_id.clone();
+            let id = self.next_id();
+            let request = serde_json::json!({
+                "jsonrpc": "2.0", "id": id, "method": "session/set_config_option",
+                "params": { "sessionId": session_id, "configId": config_id, "value": value },
+            })
+            .to_string();
+            let (answer_tx, rx) = tokio::sync::oneshot::channel();
+            inner.option_switches.insert(id, answer_tx);
+            if tx.try_send(request).is_err() {
+                inner.option_switches.remove(&id);
+                return Err("the agent's input is full or closed".to_string());
+            }
+            (rx, id)
+        };
+        match tokio::time::timeout(std::time::Duration::from_secs(15), rx).await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(_)) => Err("the agent stopped before it answered".to_string()),
+            Err(_) => {
+                self.inner.lock().unwrap().option_switches.remove(&id);
+                Err("the harness did not answer the switch within 15 seconds".to_string())
+            }
+        }
+    }
+
     /// A running agent with an open session, for tests of the paths above it.
     #[cfg(test)]
     pub(super) fn set_session_for_test(&self, stdin: mpsc::Sender<String>, session_id: &str) {
@@ -783,6 +833,7 @@ impl Controller for AcpController {
             let mut inner = self.inner.lock().unwrap();
             inner.resume_session_id = Some(resume).filter(|s| !s.is_empty());
             inner.session_id = None;
+            inner.option_switches.clear();
             inner.init_request_id = None;
             inner.session_request_id = None;
             inner.loading_session = None;

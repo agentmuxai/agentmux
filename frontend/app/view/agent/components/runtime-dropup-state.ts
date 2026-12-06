@@ -16,6 +16,8 @@ import { patchRuntime } from "../runtime-apply";
 import { PROVIDER_FLAGS_META_KEY } from "../launch-args";
 import { codexEffort, codexModeFor, effectiveRuntime, effortApplies } from "../runtime-capabilities";
 import type { AgentRuntimeConfig, PermissionMode } from "../../../agent-model/types";
+import { createHarnessFacts } from "./runtime-dropup-harness";
+import { createRuntimeWriters } from "./runtime-dropup-writes";
 import { createRoutePanel, routeModelOf } from "./runtime-dropup-routes";
 import {
     EFFORT_OPTIONS,
@@ -60,41 +62,22 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
     const sig = createDropupSignals();
     const runtime = (): AgentRuntimeConfig => getRuntimeConfig(props.blockAtom()?.meta);
 
-    // Goes through `patchRuntime`: changes to a pane are applied one at a time,
-    // each built on the last, so two quick selections (the panel stays open for
-    // exactly that) cannot undo each other.
-    const updateRuntime = async (patch: Partial<AgentRuntimeConfig>) => {
-        try {
-            await patchRuntime(props.blockId, getProvider(props.providerId), patch, () => props.blockAtom()?.meta);
-            sig.setApplyError(null);
-        } catch (err: any) {
-            sig.setApplyError(err?.message ?? String(err));
-        }
-    };
-
-    // A model id the catalog has replaced is corrected quietly: opening a menu
-    // must not restart the agent, nor count as the user's pick. The process
-    // keeps running until its next spawn; the drift notice covers the gap.
-    const migrateModel = async (model: string) => {
-        try {
-            await patchRuntime(props.blockId, getProvider(props.providerId), { model }, () => props.blockAtom()?.meta, {
-                migration: true,
-            });
-        } catch (err) {
-            console.warn("could not migrate the stored model id", err);
-        }
-    };
+    const { updateRuntime, migrateModel } = createRuntimeWriters(props, sig.setApplyError);
+    const harness = createHarnessFacts(props, sig.setApplyError, updateRuntime);
+    const { isHarness, pickHarness } = harness;
 
     // Codex's model list comes from its account's cache, which a fresh sign-in
     // only gets on its first turn: fetch it again (throttled) as a Codex
     // process starts, and when this menu opens.
     const isCodex = () => getProvider(props.providerId)?.id === "codex";
-    const modelOptions = (): ProviderModel[] => getProvider(props.providerId)?.models ?? FALLBACK_MODEL_OPTIONS;
+    const modelOptions = (): ProviderModel[] =>
+        isHarness() ? harness.models() : (getProvider(props.providerId)?.models ?? FALLBACK_MODEL_OPTIONS);
 
     // "" is no model named: the CLI picks (Codex before its account's list is known).
     const modelLabel = (value: string): string =>
         modelOptions().find((o) => o.value === value)?.label ?? (value === "" ? "CLI default" : value);
-    const effortLabel = (value: string): string => EFFORT_OPTIONS.find((o) => o.value === value)?.label ?? value;
+    const effortLabel = (value: string): string =>
+        isHarness() ? harness.effortLabel(value) : (EFFORT_OPTIONS.find((o) => o.value === value)?.label ?? value);
     const modeLabel = (value: string): string =>
         isCodex()
             ? codexModeFor(value as PermissionMode).label
@@ -107,11 +90,15 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
     // pane (`patchRuntime`), so the pick then holds.
     const shown = (): AgentRuntimeConfig =>
         effectiveRuntime(runtime(), props.blockAtom()?.meta?.[PROVIDER_FLAGS_META_KEY]);
-    const runningModel = (): string => shown().model;
+    const runningModel = (): string => (isHarness() ? harness.runningModel() : shown().model);
     // The effort the agent runs at. Codex: the selection when its model takes
     // it, otherwise that model's default (codexEffort).
     const runningEffort = (): string =>
-        isCodex() ? (codexEffort(runningModel(), shown().effort).effort ?? shown().effort) : shown().effort;
+        isHarness()
+            ? harness.runningEffort()
+            : isCodex()
+              ? (codexEffort(runningModel(), shown().effort).effort ?? shown().effort)
+              : shown().effort;
 
     // The model that really answers when the agent is on a model route (srv writes it on the pane at each launch).
     const routeModel = () => routeModelOf(props.blockAtom()?.meta);
@@ -119,6 +106,10 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
 
     const { replyModel, replyMismatchId } = createReplyFacts(props, sig, shown, routeModel);
     const compactSummary = (): string => {
+        if (isHarness()) {
+            const effort = runningEffort();
+            return [runningModel() ? modelLabel(runningModel()) : "Model", ...(effort ? [effortLabel(effort)] : [])].join(" · ");
+        }
         const r = shown();
         // Effort is left out when it does nothing for this pane: the label says
         // what the agent runs, and "Haiku · high" would claim an effort it never gets.
@@ -136,6 +127,9 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
         updateRuntime,
         migrateModel,
         isCodex,
+        isHarness,
+        harnessLevels: harness.levels,
+        pickHarness,
         modelOptions,
         routeModel,
         routes,
