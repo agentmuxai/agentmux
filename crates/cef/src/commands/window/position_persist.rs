@@ -84,3 +84,19 @@ pub(crate) fn report_position_for_label(state: &Arc<AppState>, label: &str, rect
         crate::client::backend_set_window_pos_and_size(&web_endpoint, &auth_key, &window_id, rect);
     });
 }
+
+/// macOS: the window's place is written when it moves (`on_window_bounds_changed`), but its row did
+/// not exist yet when it was placed. Write where it is now once it has registered, so a window that
+/// is never moved is still reopened there, and a recreated one keeps its place through a second crash.
+#[cfg(target_os = "macos")]
+pub(crate) fn report_initial_position(state: &Arc<AppState>, label: &str) {
+    let (state, label) = (state.clone(), label.to_string());
+    // A blocking read of the UI thread's view of the window: off this thread.
+    std::thread::spawn(move || {
+        if let Some((x, y, w, h)) = crate::ui_tasks::get_window_rect_blocking(&state, &label) {
+            if w > 0 && h > 0 {
+                report_position_for_label(&state, &label, agentmux_common::ipc::Rect { left: x, top: y, right: x + w, bottom: y + h });
+            }
+        }
+    });
+}

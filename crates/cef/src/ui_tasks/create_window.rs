@@ -33,7 +33,7 @@ pub fn post_create_restored_window(
     post_create_window_with(state, url, label, (x, y, w, h), frameless, true);
 }
 
-fn post_create_window_with(
+pub fn post_create_window_with(
     state: &Arc<AppState>,
     url: &str,
     label: &str,
@@ -52,4 +52,16 @@ fn post_create_window_with(
     );
     post_task(ThreadId::UI, Some(&mut task));
     tracing::info!(label = %label, "[create-window] post_create_window: post_task returned");
+}
+
+/// Where a new window opens. macOS: a window being restored whose saved place is on no display now
+/// (one was unplugged since) opens at the default place, not off screen. NSScreen is asked here, on
+/// the UI thread; a pool window is parked off screen on purpose, so only a restored one is checked.
+pub(super) fn bounds_for_new_window(rect: (i32, i32, i32, i32), keep_on_a_display: bool) -> (i32, i32, i32, i32) {
+    #[cfg(target_os = "macos")]
+    if keep_on_a_display {
+        return crate::commands::window::keep_on_a_display(rect, crate::app::display_work_area_at);
+    }
+    let _ = keep_on_a_display;
+    rect
 }

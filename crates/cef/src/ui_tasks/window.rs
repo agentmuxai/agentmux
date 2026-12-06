@@ -1128,8 +1128,9 @@ wrap_task! {
                 tracing::info!(label = %self.label, alpha = self.alpha, "[opacity] applied page fade (native Wayland)");
                 return;
             }
-            let window = get_window_on_ui(&self.state, &self.label)
-                .or_else(|| self.state.windows.lock().get(&self.label).cloned());
+            let window = get_window_on_ui(&self.state, &self.label);
+            #[cfg(not(target_os = "windows"))]
+            let window = window.or_else(|| self.state.windows.lock().get(&self.label).cloned());
             let Some(window) = window else {
                 tracing::warn!(label = %self.label, "[opacity] SetWindowAlphaTask: no window for label");
                 return;
@@ -1366,7 +1367,12 @@ wrap_task! {
 
     impl Task {
         fn execute(&self) {
-            let rect = get_window_on_ui(&self.state, &self.label).map(|w| {
+            // As `GetWindowPositionTask`: on Linux/macOS the BrowserView loses its Window reference
+            // after the page loads, so fall back to the `state.windows` registry.
+            let window = get_window_on_ui(&self.state, &self.label);
+            #[cfg(not(target_os = "windows"))]
+            let window = window.or_else(|| self.state.windows.lock().get(&self.label).cloned());
+            let rect = window.map(|w| {
                 let b = w.bounds();
                 (b.x, b.y, b.width, b.height)
             });
@@ -1715,23 +1721,9 @@ wrap_task! {
                 crate::client::creation_labels::tag_browser_view(view, &self.label);
             }
 
-            // macOS: a window saved on a display that is unplugged now opens at the default place,
-            // not off screen. NSScreen is asked here, on the UI thread.
-            // Only for a window being restored: a pool window is parked off screen on purpose.
-            #[cfg(target_os = "macos")]
-            let bounds = if self.keep_on_a_display {
-                crate::commands::window::keep_on_a_display(
-                    (self.x, self.y, self.w, self.h),
-                    crate::app::display_work_area_at,
-                )
-            } else {
-                (self.x, self.y, self.w, self.h)
-            };
-            #[cfg(not(target_os = "macos"))]
-            let bounds = (self.x, self.y, self.w, self.h);
             let mut wd = crate::app::AgentMuxWindowDelegate::new(
                 RefCell::new(browser_view),
-                Some(bounds),
+                Some(super::create_window::bounds_for_new_window((self.x, self.y, self.w, self.h), self.keep_on_a_display)),
                 self.frameless,
                 RuntimeStyle::ALLOY,
                 Some((self.state.clone(), self.label.clone())),
