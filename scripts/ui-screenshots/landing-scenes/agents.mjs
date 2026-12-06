@@ -52,6 +52,11 @@ const todos = (items) => ({
     result: "Todos have been modified successfully.",
 });
 
+export const TEST_OUTPUT =
+    "> acme-web@1.4.2 test\n> vitest --run\n\n RUN  v2.1.9 {ROOT}/acme-web\n\n ✓ tests/cart.test.ts (3 tests) 4ms\n\n Test Files  1 passed (1)\n      Tests  3 passed (3)\n   Duration  388ms";
+export const AUDIT_OUTPUT =
+    "# npm audit report\n\nlodash  <4.17.21\nSeverity: high\nPrototype pollution - https://example.test/advisory/1\nfix available via `npm audit fix`\n\nminimist  <1.2.6\nSeverity: critical\nPrototype pollution - https://example.test/advisory/2\n\n2 vulnerabilities (1 high, 1 critical)";
+
 /** One agent: the scene it belongs to, the prompt the runner sends it, and the steps of its turn. */
 export const AGENTS = [
     // ── Development: "a cart total in the header" (acme-web) ──────────────────────────────────────────
@@ -109,7 +114,7 @@ export const AGENTS = [
                 "test('an empty cart totals zero', () => {\n  expect(total([])).toBe(0);\n});\n\ntest('adds the prices', () => {",
                 ["+test('an empty cart totals zero', () => {", "+  expect(total([])).toBe(0);", "+});", "+", " test('adds the prices', () => {"],
             ),
-            bash("npm test -- --run", "Run the test suite", "> acme-web@1.4.2 test\n> vitest --run\n\n RUN  v2.1.9 {ROOT}/acme-web\n\n ✓ tests/cart.test.ts (3 tests) 4ms\n\n Test Files  1 passed (1)\n      Tests  3 passed (3)\n   Duration  388ms", 1800),
+            bash("npm test -- --run", "Run the test suite", TEST_OUTPUT, 1800),
             { text: "Three tests pass: the two prices, the empty cart, and the tax rounding. I'll add one for a cart with a single item next.", holdMs: HOLD },
         ],
     },
@@ -173,7 +178,7 @@ export const AGENTS = [
         prompt: "Run the dependency audit and list anything high or critical.",
         match: "dependency audit",
         steps: [
-            bash("npm audit --omit=dev", "Audit the dependencies", "# npm audit report\n\nlodash  <4.17.21\nSeverity: high\nPrototype pollution - https://example.test/advisory/1\nfix available via `npm audit fix`\n\nminimist  <1.2.6\nSeverity: critical\nPrototype pollution - https://example.test/advisory/2\n\n2 vulnerabilities (1 high, 1 critical)", 2400),
+            bash("npm audit --omit=dev", "Audit the dependencies", AUDIT_OUTPUT, 2400),
             { text: "Two findings: lodash (high) and minimist (critical), both with a fix. I've added them to the board and I'm checking whether either is reachable from the", holdMs: HOLD },
         ],
     },

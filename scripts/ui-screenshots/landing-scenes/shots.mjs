@@ -92,6 +92,12 @@ async function sendLine(session, blockId, line) {
     await session.evaluate(`RpcApi.ControllerInputCommand(TabRpcClient, { blockid: ${JSON.stringify(blockId)}, inputdata64: ${JSON.stringify(data)} })`);
 }
 
+/** Sends raw keystrokes to a terminal (no Enter): `\x0c` is Ctrl-L, which clears the screen in every shell. */
+async function sendRaw(session, blockId, text) {
+    const data = Buffer.from(text).toString("base64");
+    await session.evaluate(`RpcApi.ControllerInputCommand(TabRpcClient, { blockid: ${JSON.stringify(blockId)}, inputdata64: ${JSON.stringify(data)} })`);
+}
+
 /** The chrome zoom set for this page (the app reads it from the session on load), then the page reloaded so it applies. */
 async function setChromeZoom(session, factor) {
     await session.evaluate(`sessionStorage.setItem(${JSON.stringify(CHROME_ZOOM_KEY)}, ${JSON.stringify(String(factor))})`);
@@ -101,16 +107,22 @@ async function setChromeZoom(session, factor) {
     await session.wait(1000);
 }
 
-/** Cards for a scene's board, made through the app's own `kanban.act`; returns their ids for cleanup. */
+/**
+ * Cards for a scene's board, made through the app's own `kanban.act`: each is aimed at its agent, waits on hold when it is still
+ * open, and is started on its agent when it is in progress, so the board shows the stages the scene describes. Returns the ids
+ * for cleanup; a card the app refuses fails the shot, so a change to the board's API shows up here.
+ */
 async function seedBoard(session, scene) {
+    const act = (request) => session.evaluate(`RpcApi.KanbanActCommand(TabRpcClient, ${JSON.stringify(request)})`);
     const ids = [];
     for (const card of scene.kanban) {
         const payload = [card.severity ? `Severity: ${card.severity}.` : "", `Owner: ${card.agent}.`].filter(Boolean).join(" ");
-        const made = await session.evaluate(
-            `RpcApi.KanbanActCommand(TabRpcClient, ${JSON.stringify({ action: "create", title: card.title, payload, hold: card.state === "open", review: false })})`,
-        );
+        const live = card.state === "progress" || card.state === "fixing";
+        const made = await act({ action: "create", title: card.title, payload, agent: card.agent, hold: !live, review: false });
         const id = made?.id ?? made?.task?.id ?? made?.item?.id;
-        if (id !== undefined) ids.push(String(id));
+        if (id === undefined) throw new Error(`kanban.act create gave no id for "${card.title}"`);
+        ids.push(String(id));
+        if (live) await act({ action: "start", id: String(id), agent: card.agent });
     }
     return ids;
 }
@@ -164,7 +176,8 @@ function sceneShot(scene) {
             for (const [key, title] of Object.entries(DEFAULT_PANES)) {
                 if (scene.keep.includes(key)) continue;
                 const id = await session.evaluate(defaultPaneBlock(title));
-                if (id) await closePane(session, id);
+                if (!id) throw new Error(`the default "${title}" pane isn't on screen to close`);
+                await closePane(session, id);
             }
 
             // The panes beside them: `pane.open` where srv takes the view, each split against one already open, and the
@@ -189,7 +202,7 @@ function sceneShot(scene) {
             if (scene.picker) blocks.picker = await openWidgetPane(session, "picker");
             for (const t of terminals) {
                 await session.wait(2500);
-                await sendLine(session, t.id, "Clear-Host");
+                await sendRaw(session, t.id, "\x0c");
                 await sendLine(session, t.id, t.run);
             }
             seeded = await seedBoard(session, scene);
@@ -198,9 +211,11 @@ function sceneShot(scene) {
         verify: async (session) => {
             const visible = (await session.evaluate(VISIBLE_BLOCK_IDS)).split(",").filter(Boolean);
             const wanted = paneCount(scene);
-            if (visible.length < wanted) return `${visible.length} panes are visible; the scene has ${wanted}`;
-            const working = await session.evaluate(`document.body.innerText.includes("working")`);
-            if (!working) return "no agent shows as working";
+            if (visible.length !== wanted) return `${visible.length} panes are visible; the scene has ${wanted}`;
+            // The agents caught mid-turn show a live working row (not the "worked" summary of a finished turn).
+            const held = agentsOf(scene.id).filter((a) => a.steps.some((s) => s.holdMs)).length;
+            const rows = await session.evaluate(`document.querySelectorAll(".agent-working-row:not(.agent-working-row--worked)").length`);
+            if (rows < held) return `${rows} agents show as working; the scene has ${held} mid-turn`;
             return true;
         },
         selector: "body",

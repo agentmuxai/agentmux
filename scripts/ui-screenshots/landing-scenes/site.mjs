@@ -8,6 +8,7 @@
 import { createServer } from "node:http";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { AUDIT_OUTPUT, TEST_OUTPUT } from "./agents.mjs";
 import { SITE_PORT } from "./scenes.mjs";
 
 const page = (title, body) => `<!doctype html>
@@ -77,6 +78,10 @@ export const PROJECT_FILES = {
  }
 `,
     "acme-web/config/app.json": `{\n  "name": "acme-web",\n  "payments": { "apiKey": "demo-key-0000" }\n}\n`,
+    // What the scenes' terminals run: a fixed output, the same the agents beside them report, so no frame shows a real command's
+    // output (a package manager's errors, a registry call, this machine's paths).
+    "acme-web/tools/test-output.js": `console.log(${JSON.stringify(TEST_OUTPUT)});\n`,
+    "acme-web/tools/audit-output.js": `console.log(${JSON.stringify(AUDIT_OUTPUT)});\n`,
     "acme-orders/package.json": `{ "name": "acme-orders", "version": "0.3.0", "private": true }\n`,
     "acme-orders/notes.md": `# Queue comparison
 
@@ -116,7 +121,7 @@ export function writeSceneProjects(root) {
     for (const [rel, content] of Object.entries(PROJECT_FILES)) {
         const path = join(root, ...rel.split("/"));
         mkdirSync(dirname(path), { recursive: true });
-        writeFileSync(path, content);
+        writeFileSync(path, content.replaceAll("{ROOT}", root.replace(/\\/g, "/").replace(/\/+$/, "")));
         written.push(path);
     }
     return written;

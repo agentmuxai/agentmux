@@ -53,7 +53,7 @@ export const SCENES = [
         panes: [
             { key: "editor", view: "editor", open: { file: "{ROOT}/acme-web/src/components/Header.tsx" }, split: { of: "agents", dir: "right" } },
             { key: "browser", view: "browser", open: { url: siteUrl("shop.html") }, split: { of: "editor", dir: "right" } },
-            { key: "terminal", view: "term", open: { cwd: "{ROOT}/acme-web" }, split: { of: "editor", dir: "down" }, run: "npm test -- --run" },
+            { key: "terminal", view: "term", open: { cwd: "{ROOT}/acme-web" }, split: { of: "editor", dir: "down" }, run: "node tools/test-output.js" },
         ],
         layout: ["web-frontend | totals-service | editor | browser", "endpoint-tests | readme-writer | terminal | swarm"],
         kanban: [],
@@ -87,7 +87,7 @@ export const SCENES = [
         agents: ["dep-auditor", "authz-reviewer", "fix-writer"],
         keep: [],
         panes: [
-            { key: "terminal", view: "term", open: { cwd: "{ROOT}/acme-web" }, split: { of: "agents", dir: "down" }, run: "npm audit --omit=dev" },
+            { key: "terminal", view: "term", open: { cwd: "{ROOT}/acme-web" }, split: { of: "agents", dir: "down" }, run: "node tools/audit-output.js" },
             { key: "editor", view: "editor", open: { file: "{ROOT}/acme-web/fix-key.patch" }, split: { of: "terminal", dir: "right" } },
             { key: "kanban", view: "kanban" },
             { key: "audit", view: "audit" },

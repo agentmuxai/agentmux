@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { AGENTS, agentsOf, scenesScript } from "./agents.mjs";
+import { AGENTS, AUDIT_OUTPUT, TEST_OUTPUT, agentsOf, scenesScript } from "./agents.mjs";
 import { DEFAULT_PANES, PANE_OPEN_VIEWS, SCENES, SITE_PORT, WIDGETS, paneCount, siteUrl, withRoot } from "./scenes.mjs";
 import { PROJECT_FILES, SITE, serveSite, writeSceneProjects } from "./site.mjs";
 import { shots } from "./shots.mjs";
@@ -200,6 +200,27 @@ describe("nothing in the scenes can name anything real", () => {
 
     it("names its agents for their job, in lowercase words joined by hyphens", () => {
         for (const a of AGENTS) expect(a.name).toMatch(/^[a-z]+(-[a-z]+)+$/);
+    });
+});
+
+describe("the terminals", () => {
+    it("run only files the projects write, so no frame shows a real command's output", () => {
+        for (const s of SCENES) {
+            for (const p of s.panes.filter((x) => x.run)) {
+                const m = /^node (tools\/[a-z-]+\.js)$/.exec(p.run);
+                expect(m, `${s.id}/${p.key}: ${p.run}`).not.toBeNull();
+                const rel = `${s.project}/${m[1]}`;
+                expect(PROJECT_FILES[rel], `${rel} is written by the projects`).toBeDefined();
+            }
+        }
+    });
+
+    it("print what the agents beside them report", () => {
+        const bashOf = (name) => AGENTS.find((a) => a.name === name).steps.find((s) => s.tool === "Bash").result;
+        expect(bashOf("endpoint-tests")).toBe(TEST_OUTPUT);
+        expect(bashOf("dep-auditor")).toBe(AUDIT_OUTPUT);
+        expect(PROJECT_FILES["acme-web/tools/test-output.js"]).toBe(`console.log(${JSON.stringify(TEST_OUTPUT)});\n`);
+        expect(PROJECT_FILES["acme-web/tools/audit-output.js"]).toBe(`console.log(${JSON.stringify(AUDIT_OUTPUT)});\n`);
     });
 });
 
