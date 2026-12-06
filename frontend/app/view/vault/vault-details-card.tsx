@@ -96,8 +96,8 @@ export function createDetailsCard(entryId: string) {
     const handle: OpenTip = {
         close: () => {
             // A tooltip on a control inside the panel (a Stop button, a Check button) claims the one open slot: that must not
-            // close the panel under the pointer or the focus that is using it.
-            if (pointerInPanel || focus.inside()) return;
+            // close the panel under the pointer that is using it. Another row's panel still replaces this one.
+            if (pointerInPanel) return;
             setPinned(false);
             setHover(false);
             setFocused(false);
@@ -169,7 +169,7 @@ export function createDetailsCard(entryId: string) {
             setHover(false);
             setFocused(false);
             pointerInPanel = false;
-            if (reason === "escape" && stillThere) setDismissed(true);
+            if (reason === "escape" && (stillThere || hadFocus)) setDismissed(true);
             if (hadFocus) focus.giveBack();
         },
         setTrigger: focus.setTrigger,

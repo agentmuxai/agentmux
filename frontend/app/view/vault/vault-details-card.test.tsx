@@ -191,6 +191,17 @@ describe("the details panel", () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(panels().length).toBe(0);
         expect(document.activeElement).toBe(button("Alpha key"));
+        // Focus back on the button does not open it again.
+        expect(panels().length).toBe(0);
+    });
+
+    it("is replaced by another row's panel even while focus is inside it", async () => {
+        fireEvent.click(button("Alpha key"));
+        await vi.advanceTimersByTimeAsync(50);
+        expect(panels()[0].contains(document.activeElement)).toBe(true);
+        fireEvent.pointerEnter(zone("b"));
+        expect(panels().length).toBe(1);
+        expect(panels()[0].getAttribute("aria-label")).toBe("Details of Beta key");
     });
 
     it("is not closed by a tooltip opening on a control inside it, but is by one opening elsewhere", () => {
