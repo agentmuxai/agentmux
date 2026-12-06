@@ -226,7 +226,15 @@ async fn send(ctx: &EndpointCtx, request: Request) -> Answer {
     }
     let answer = super::reactive::deliver(&ctx.state, super::ReactiveAuthVia::FullAuthKey, &uid, request).await;
     let id = answer.get("request_id").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string);
-    Answer::reply(json!({ "ok": true, "id": id, "result": outcome_text(to, &answer) }))
+    let text = outcome_text(to, &answer);
+    // Delivered or held are the two outcomes that stand; a refusal or a delivery failure is
+    // `ok: false` with its reason, so the CLI exits 1 rather than reporting success.
+    let accepted = answer.get("success").and_then(Value::as_bool) == Some(true) || answer.get("held").and_then(Value::as_bool) == Some(true);
+    if accepted {
+        Answer::reply(json!({ "ok": true, "id": id, "result": text }))
+    } else {
+        Answer::reply(json!({ "ok": false, "id": id, "error": text, "result": text }))
+    }
 }
 
 async fn inbox(ctx: &EndpointCtx, request: Request) -> Answer {

@@ -117,8 +117,13 @@ async fn a_proven_send_is_not_counted_against_the_unproven_limit() {
     let token = with_agent(&c, "uid-proven", "proven");
     for i in 0..UNPROVEN_PER_MINUTE + 1 {
         let answer = call(&c, json!({ "op": "send", "to": format!("a@proven{i}"), "message": "hi", "token": token })).await;
-        assert_eq!(answer["ok"], true, "a proven send is never rate limited: {answer}");
+        // The target is irrelevant to the budget: whatever the delivery did, it was not the unproven
+        // limiter that answered.
+        let why = answer["error"].as_str().unwrap_or_default().to_string();
+        assert!(!why.contains("unproven sends"), "a proven send is never rate limited by the unproven budget: {answer}");
     }
+    // The handler's own limiter refills a second at a time; start the unproven part on a full bucket.
+    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
     // The unproven budget is untouched: ten still go, and the eleventh meets the limit.
     for i in 0..=UNPROVEN_PER_MINUTE {
         define_agent(&c, &format!("uid-budget{i}"), &format!("budget{i}"));
@@ -126,6 +131,9 @@ async fn a_proven_send_is_not_counted_against_the_unproven_limit() {
     for i in 0..UNPROVEN_PER_MINUTE {
         let answer = call(&c, json!({ "op": "send", "to": format!("budget{i}"), "message": "hi" })).await;
         assert_eq!(answer["ok"], true, "{answer}");
+        // The handler's own limiter is 10 deliveries a second; keep this test about the unproven
+        // budget by letting its bucket refill.
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
     }
     let answer = call(&c, json!({ "op": "send", "to": "budget10", "message": "hi" })).await;
     assert_eq!(answer["ok"], false, "{answer}");
@@ -195,6 +203,16 @@ async fn a_withheld_message_is_never_marked_by_the_inbox_answer() {
     assert_eq!(answer.reply["messages"][0]["status"], "waiting for the person", "{}", answer.reply);
     assert!(answer.mark_read.is_none(), "nothing in a withheld answer is marked: {answer:?}");
     assert_eq!(c.state.mstore.jekt_held_unread_for_target("uid-withheld", 10, agentmux_common::time::now_ms()).unwrap().len(), 1);
+}
+
+/// A send that is not delivered is `ok: false` with its reason, so a script sees the failure.
+#[tokio::test]
+async fn a_send_that_cannot_be_delivered_is_not_ok() {
+    let c = ctx();
+    let token = with_agent(&c, "uid-sender", "sender");
+    let answer = call(&c, json!({ "op": "send", "to": "no-such-agent", "message": "hi", "token": token })).await;
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert!(answer["error"].as_str().is_some_and(|e| !e.is_empty()), "{answer}");
 }
 
 /// An unproven send can only reach an agent of this channel: the far side of a forward would re-tier
