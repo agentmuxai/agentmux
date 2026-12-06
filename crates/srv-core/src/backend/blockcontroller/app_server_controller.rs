@@ -65,6 +65,7 @@ pub struct AppServerController {
     broker: Option<Arc<mps::Broker>>,
     event_bus: Option<Arc<EventBus>>,
     mstore: Option<Arc<Store>>,
+    identity_store: Option<Arc<Store>>,
     filestore: Option<Arc<FileStore>>,
     health_monitor: Arc<TurnActivityTracker>,
     self_ref: Mutex<Option<Weak<Self>>>,
@@ -92,10 +93,17 @@ impl AppServerController {
             broker,
             event_bus,
             mstore,
+            identity_store: None,
             filestore,
             health_monitor: Arc::new(TurnActivityTracker::for_block(block_id, broker_for_turns.as_ref())),
             self_ref: Mutex::new(None),
         }
+    }
+
+    /// The store the Vault is opened from, for a `vault:<entry id>` held by a credential variable.
+    pub fn with_identity_store(mut self, identity_store: Option<Arc<Store>>) -> Self {
+        self.identity_store = identity_store;
+        self
     }
 
     pub fn set_self_ref(self: &Arc<Self>) {
@@ -145,6 +153,13 @@ impl AppServerController {
         }
         let working_dir = crate::backend::obj::meta_get_string(block_meta, "cmd:cwd", "");
         let mut env_vars = super::cmd_env_of(block_meta);
+        crate::backend::spawn_env::vault_refs::resolve_for_launch(
+            &mut env_vars,
+            block_meta,
+            &self.block_id,
+            self.mstore.as_deref(),
+            self.identity_store.as_deref(),
+        );
         // Identity M4b-2 (spec §6.5.8): carry the block's row UID + token.
         // Buys no attribution today — no provider maps to App Server, and
         // codex is not given agentmux-mcp — but keeps the counters true.
@@ -713,6 +728,27 @@ mod tests {
             env.get("AGENTMUX_AGENT_TOKEN"),
             store.agent_token_load("uid-appsrv").unwrap().as_ref()
         );
+    }
+
+    #[test]
+    fn an_app_server_spawn_never_hands_the_process_a_vault_reference_as_a_credential() {
+        let mut meta = crate::backend::obj::MetaMapType::new();
+        meta.insert(
+            "cmd:env".to_string(),
+            serde_json::json!({
+                "GOOGLE_CLOUD_API_KEY": "vault:entry-1",
+                "GOOGLE_CLOUD_PROJECT": "a-project",
+            }),
+        );
+        let ctrl = AppServerController::new("block-appsrv-ref".to_string(), None, None, None, None);
+        let command = ctrl.command_from_meta(&meta).unwrap();
+        let env: std::collections::HashMap<String, String> = command
+            .as_std()
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_str()?.to_string(), v?.to_str()?.to_string())))
+            .collect();
+        assert_eq!(env.get("GOOGLE_CLOUD_API_KEY"), None);
+        assert_eq!(env.get("GOOGLE_CLOUD_PROJECT").map(String::as_str), Some("a-project"));
     }
 
     use super::*;

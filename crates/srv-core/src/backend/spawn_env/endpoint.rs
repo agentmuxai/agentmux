@@ -127,12 +127,12 @@ pub fn apply(env: &mut HashMap<String, String>, endpoint: &Endpoint, config_dir:
 }
 
 /// The agent a spawn is for, as the endpoint step needs it.
-struct Who {
-    id: String,
-    slug: String,
+pub(super) struct Who {
+    pub(super) id: String,
+    pub(super) slug: String,
 }
 
-fn who_of(mstore: &crate::backend::storage::store::Store, block_id: &str, env: &HashMap<String, String>) -> Option<Who> {
+pub(super) fn who_of(mstore: &crate::backend::storage::store::Store, block_id: &str, env: &HashMap<String, String>) -> Option<Who> {
     let instance = mstore.instance_get_active_for_block(block_id).ok().flatten()?;
     let def = mstore.agent_def_get(&instance.definition_id).ok().flatten()?;
     let slug = if def.slug.is_empty() { env.get("AGENTMUX_AGENT_SLUG").cloned().unwrap_or_default() } else { def.slug };
@@ -143,7 +143,7 @@ fn who_of(mstore: &crate::backend::storage::store::Store, block_id: &str, env: &
 /// be a legacy alias (`claude-code`, `claude_code`): it is resolved, as the model rule does, or a Claude agent on
 /// an alias would keep the person's sign-in on a custom server. Nothing written (or only blanks) is Claude, the
 /// default a launch assumes; any other provider is not.
-fn is_claude(block_meta: &crate::backend::obj::MetaMapType) -> bool {
+pub(super) fn is_claude(block_meta: &crate::backend::obj::MetaMapType) -> bool {
     let written = crate::backend::obj::meta_get_string(block_meta, "agentProvider", "");
     written.trim().is_empty() || crate::backend::providers::resolve_provider_alias(written.trim()) == "claude"
 }
@@ -185,6 +185,7 @@ pub(crate) async fn inject_identity(
     )
     .await?;
     guard(&mut env_vars, &own, block_meta, block_id, mstore_after.clone(), identity_store.clone()).await;
+    super::vault_refs::resolve(&mut env_vars, block_meta, block_id, mstore_after.clone(), identity_store.clone()).await;
     super::run_account::note_run_account(&mstore_after, &identity_store, block_id);
     Ok(env_vars)
 }
