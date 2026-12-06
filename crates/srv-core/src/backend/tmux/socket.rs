@@ -77,11 +77,13 @@ impl Socket {
     }
 
     /// The two arguments that name this socket to tmux, ready to go in an argument vector:
-    /// `-L <name>` or `-S <path>`, the value quoted by [`super::quote_argv`].
+    /// `-L <name>` or `-S <path>`. The value is passed unchanged: tmux reads `-L` and `-S` with
+    /// its option parser before it ever parses a command, so a backslash added here would stay in
+    /// the socket's name, and a `;` in an option value cannot start a second command.
     pub fn options(&self) -> Vec<String> {
         match self {
-            Socket::Name(name) => vec!["-L".to_string(), super::quote_argv(name)],
-            Socket::Path(path) => vec!["-S".to_string(), super::quote_argv(path)],
+            Socket::Name(name) => vec!["-L".to_string(), name.clone()],
+            Socket::Path(path) => vec!["-S".to_string(), path.clone()],
         }
     }
 

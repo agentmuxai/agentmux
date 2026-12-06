@@ -67,9 +67,14 @@ fn a_socket_path_is_absolute_and_one_line() {
 }
 
 #[test]
-fn the_argv_form_quotes_a_remote_path_that_ends_in_a_semicolon() {
-    // A path from a host's socket directory is untrusted text: a trailing `;` would otherwise end
-    // the tmux command (§3.4).
+fn a_socket_option_is_passed_through_unchanged() {
+    // tmux reads `-L`/`-S` with its option parser, not as command words, so the value must reach
+    // it exactly: a backslash added for the command parser would become part of the socket name.
+    // A `;` in an option value cannot start a second command there.
     let socket = Socket::at_path("/tmp/tmux-1000/x;").unwrap();
-    assert_eq!(socket.options(), ["-S", "/tmp/tmux-1000/x\\;"]);
+    assert_eq!(socket.options(), ["-S", "/tmp/tmux-1000/x;"]);
+    assert_eq!(
+        Socket::named("agentmux").unwrap().options(),
+        ["-L", "agentmux"]
+    );
 }
