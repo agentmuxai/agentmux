@@ -4,6 +4,10 @@
 //! How a tmux command reaches a connection (§3.2): as an argument vector on this machine and in
 //! WSL, and as one shell command whose every word is quoted for SSH.
 //!
+//! A fixed script of ours (the probe's search, §3.1) runs through the connection's own login shell
+//! when that shell can run it, and through `sh` otherwise ([`LOGIN_SHELL_WRAPPER`]); the script is
+//! always an argument, never text built into a command.
+//!
 //! The remote command for SSH is built by `remote::ssh::launch` from the program and its
 //! arguments, which quotes each with `remote::ssh::quote` (single-quoted, so `$`, backticks,
 //! quotes, newlines and `;` are literal); the argument vector already carries
@@ -24,6 +28,34 @@ pub(crate) struct Launch {
     pub program: PathBuf,
     pub args: Vec<String>,
 }
+
+/// The wrapper a fixed script of ours runs under: `sh -c <wrapper> tmux-probe <script>`.
+///
+/// It resolves the connection's login shell — `$SHELL`, else the account's passwd entry (`getent`,
+/// then `/etc/passwd` where there is no getent) — and runs the script through it with `-lc`. That is
+/// how a directory only a login profile adds (`~/.bash_profile` for bash) is on the path: `sh` as
+/// bash mimics historical sh startup and never reads it. A login shell that is not there, or that
+/// cannot run the script (fish and csh do not parse POSIX sh), ends in `sh -lc`, as before. The
+/// script reaches the shell as an argument, so no shell string is ever built from data.
+///
+/// Exit 0 (found) and 90 (the script ran and tmux is not there) are final: running `sh -lc` as well
+/// would load a second login profile only to ask the same question, inside the probe's one timeout.
+pub(crate) const LOGIN_SHELL_WRAPPER: &str = "\
+s=${SHELL:-}
+if [ -z \"$s\" ] || [ ! -x \"$s\" ]; then
+  s=$(getent passwd \"$(id -u)\" 2>/dev/null | cut -d: -f7)
+fi
+if [ -z \"$s\" ] || [ ! -x \"$s\" ]; then
+  s=$(awk -F: -v u=\"$(id -u)\" '$3 == u { print $7; exit }' /etc/passwd 2>/dev/null)
+fi
+case \"$s\" in
+  /*)
+    \"$s\" -lc \"$1\"; rc=$?
+    case \"$rc\" in 0|90) exit \"$rc\" ;; esac
+    ;;
+esac
+exec sh -lc \"$1\"
+";
 
 /// Where a connection's commands run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,12 +103,19 @@ impl Transport {
         self.command(PathBuf::from(tmux_path), &words)
     }
 
-    /// A POSIX shell command line on the connection: `sh -lc <script>`. The script is a constant
-    /// of ours (the probe's), never text from outside.
+    /// A fixed POSIX script on the connection, run through the connection's login shell when it
+    /// can run it and through `sh` otherwise ([`LOGIN_SHELL_WRAPPER`]). The script is a constant
+    /// of ours (the probe's search), never text from outside, and it reaches the shell as an
+    /// argument rather than inside a command line.
     pub(crate) fn shell(&self, script: &str) -> Result<Launch, RunError> {
         self.command(
             PathBuf::from("sh"),
-            &["-lc".to_string(), script.to_string()],
+            &[
+                "-c".to_string(),
+                LOGIN_SHELL_WRAPPER.to_string(),
+                "tmux-probe".to_string(),
+                script.to_string(),
+            ],
         )
     }
 
