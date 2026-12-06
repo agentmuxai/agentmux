@@ -1,0 +1,33 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// A proposed site in full, and the warnings under it (vault-origin.tsx). The address wraps wherever it must, so no part of it
+// is hidden; each warning starts with the word "Warning" and has a mark of its colour on its edge, which only backs the word up.
+
+.vault-origin {
+    font-family: var(--font-mono, monospace);
+    overflow-wrap: anywhere;
+    word-break: break-all;
+}
+
+.vault-origin-warnings {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin: var(--space-1) 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+
+    > li {
+        padding: var(--space-1) var(--space-2);
+        border-inline-start: 3px solid var(--warning-color);
+        background: var(--warning-bg);
+        color: var(--main-text-color);
+    }
+
+    strong {
+        color: var(--warning-text-color);
+    }
+}

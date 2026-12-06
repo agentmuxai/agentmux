@@ -13,6 +13,7 @@ import { t } from "@/app/i18n/i18n";
 import type { AgentChange } from "@/types/rpc/AgentChange";
 import { createAsyncAction } from "./vault-action";
 import { formatWhen } from "./vault-format";
+import { OriginWarnings } from "./vault-origin";
 import { acceptProposal, dismissProposal, markAllChangesSeen, markChangeSeen, undoChange, vaultChanges } from "./vault-store";
 
 /** How many waiting proposals the strip opens on; the rest are one press away (spec §4.4). */
@@ -85,6 +86,10 @@ function ChangeRow(props: { change: AgentChange; busy: boolean; run: (what: () =
                         <span class="vault-change__to">{p().value || t("vault.changes.nothing")}</span>
                     </div>
                 )}
+            </Show>
+            {/* What is wrong with a proposed site, in words: never aria-hidden like the diff above. */}
+            <Show when={c().proposal?.field === "site" ? c().proposal : undefined}>
+                {(p) => <OriginWarnings value={p().value} context={{ current: p().current, label: c().entry_label }} />}
             </Show>
             <div class="vault-change__when warden-manager-dim">{formatWhen(c().at)}</div>
             <Show when={c().reason}>

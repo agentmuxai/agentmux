@@ -156,6 +156,24 @@ describe("Changes by agents", () => {
         expect(rows[0].hasAttribute("data-first") && rows[1].hasAttribute("data-first") && !rows[2].hasAttribute("data-first")).toBe(true);
     });
 
+    it("says in words what is wrong with a proposed site, in the row, outside what is hidden from a screen reader", () => {
+        const odd = { ...proposal.proposal!, value: "http://xn--cme-bank-06g.example", current: "https://acme-bank.example" };
+        setChanges([change({ ...proposal, proposal: odd })]);
+        render(() => <VaultChangesStrip />);
+        const row = document.querySelector<HTMLElement>(".vault-change")!;
+        const said = row.querySelector<HTMLElement>("[data-testid='vault-origin-warnings']")!;
+        expect(said.closest("[aria-hidden='true']")).toBeNull();
+        expect(said.textContent).toContain("Warning: Not https");
+        expect(said.textContent).toContain("Warning: The name uses letters from another alphabet. In plain letters it is xn--cme-bank-06g.example");
+        expect(row.textContent).toContain("to http://xn--cme-bank-06g.example.");
+    });
+
+    it("has no warning for a proposed site that is fine, or for a field that is not a site", () => {
+        setChanges([proposal, change({ ...proposal, seq: 9, entry_id: "login-b", proposal: { ...proposal.proposal!, field: "realm", value: "http://x", current: "" } })]);
+        render(() => <VaultChangesStrip />);
+        expect(document.querySelector("[data-testid='vault-origin-warnings']")).toBeNull();
+    });
+
     it("gives a proposal Accept and Dismiss and no Undo, and the others Undo and Seen", async () => {
         setChanges([proposal, replaced]);
         render(() => <VaultChangesStrip />);

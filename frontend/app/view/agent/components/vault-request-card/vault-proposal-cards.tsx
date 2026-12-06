@@ -20,6 +20,7 @@ import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { paneRequests, type PaneRequestHandle, type PaneRequestProps } from "@/app/store/pane-requests";
 import { CLIP, clip } from "@/app/view/vault/vault-clip";
+import { OriginText, OriginWarnings } from "@/app/view/vault/vault-origin";
 import { acceptProposal, dismissProposal, followVault, refreshChanges, vaultAvailable, vaultChanges } from "@/app/view/vault/vault-store";
 import { Clipped } from "@/app/view/vault/vault-use-question";
 import type { AgentChange } from "@/types/rpc/AgentChange";
@@ -38,23 +39,36 @@ export function paneProposals(changes: AgentChange[] | null | undefined): AgentC
 /** What makes a proposal the same one: a newer proposal for the same field has a new time, and so a new card. */
 export const proposalKey = (c: AgentChange): string => `${c.entry_id}:${c.proposal?.field}:${c.proposal?.at}`;
 
+/** A place: a site is shown whole, as an address that wraps; the other fields are the agent's words, cut like any. */
+function Place(props: { text: string; whole: boolean }): JSX.Element {
+    return (
+        <Show when={props.whole} fallback={<Clipped text={props.text} max={CLIP.label} />}>
+            <OriginText value={props.text} />
+        </Show>
+    );
+}
+
 /** The question: who asks to change what, what the place is now and what it would be, and the two answers. */
 export function ProposalCard(props: ProposalCardProps): JSX.Element {
     const { busy, error, answer } = createCardAnswer(() => props.close());
     const c = () => props.change;
     const p = () => c().proposal!;
     const nothing = () => t("vault.changes.nothing");
+    const isSite = () => p().field === "site";
     const title = () => t("vault.proposalCard.title", { agent: clip(c().agent, CLIP.name), field: p().field, label: clip(c().entry_label, CLIP.label) });
     return (
         <section class="vault-request-card" aria-label={title()} data-testid="vault-proposal-card">
             <h3 class="vault-request-card-title">{title()}</h3>
             <div class="vault-request-card-body">
                 <p data-testid="vault-proposal-now">
-                    <strong>{t("vault.proposalCard.now")}:</strong> <Clipped text={p().current || nothing()} max={CLIP.label} />
+                    <strong>{t("vault.proposalCard.now")}:</strong> <Place text={p().current || nothing()} whole={isSite() && !!p().current} />
                 </p>
                 <p data-testid="vault-proposal-after">
-                    <strong>{t("vault.proposalCard.after")}:</strong> <Clipped text={p().value || nothing()} max={CLIP.label} />
+                    <strong>{t("vault.proposalCard.after")}:</strong> <Place text={p().value || nothing()} whole={isSite() && !!p().value} />
                 </p>
+                <Show when={isSite()}>
+                    <OriginWarnings value={p().value} context={{ current: p().current, label: c().entry_label }} />
+                </Show>
                 <Show when={c().reason}>
                     <p data-testid="vault-proposal-reason">
                         {t("vault.proposalCard.reason", { agent: clip(c().agent, CLIP.name) })} <Clipped text={c().reason} max={CLIP.agent_reason} />
