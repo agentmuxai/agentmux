@@ -98,3 +98,19 @@ fn the_payload_is_told_by_size_and_a_short_digest_so_two_payloads_are_two_reques
     let two = payload_fact(&json!({ "a": 2 }));
     assert!(one.starts_with("7 bytes, sha256 ") && one != two, "{one} / {two}");
 }
+
+#[test]
+fn the_banner_names_three_outside_calls_writes_first_and_counts_the_rest() {
+    let nodes: Vec<Value> = ["GET https://a.example/x", "POST https://b.example/y", "GET https://c.example/z", "GET https://d.example/q?k=1", "DELETE https://e.example/w"]
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let (m, u) = c.split_once(' ').unwrap();
+            json!({ "id": format!("n{i}"), "position": { "x": 0, "y": 0 }, "data": { "kind": "api", "method": m, "url": u } })
+        })
+        .collect();
+    let def: DroneDefinition = serde_json::from_value(json!({ "id": "d", "name": "n", "created_at": 0, "updated_at": 0, "graph": { "nodes": nodes, "edges": [] } })).unwrap();
+    let said = outside_calls(&def);
+    assert!(said.starts_with("; calls: POST https://b.example/y, DELETE https://e.example/w, GET "), "{said}");
+    assert!(said.ends_with("+2 more"), "{said}");
+}

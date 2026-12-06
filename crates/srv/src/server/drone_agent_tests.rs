@@ -348,3 +348,51 @@ fn a_run_that_reaches_outside_gets_a_longer_countdown() {
     assert!(spec.fallback_window_secs_for(&facts("outside AgentMux: it runs a command")) > 60);
     assert!(spec.fallback_window_secs_for(&facts("outside AgentMux: x")) <= crate::backend::sensitive_ops::MAX_WINDOW_SECS);
 }
+
+fn calls(callee: &str) -> Value {
+    node("c", json!({ "kind": "drone", "drone": callee }))
+}
+
+/// A graph that calls another drone runs steps that are not in it, so the person's say on the caller is never reused: every
+/// fire asks, and the countdown records no approval for it.
+#[tokio::test]
+async fn a_graph_that_calls_a_drone_asks_every_time_even_after_the_countdown() {
+    let state = crate::server::tests::test_state();
+    let callee = saved(&state, "callee", json!([node("v", json!({ "kind": "variables" }))]));
+    let caller = saved(&state, "caller", json!([calls(&callee.id)]));
+    state.id_store.access_set_owner(&caller.id, "korp", 1).unwrap();
+    let me = ("uid-caller", "korp");
+    let first = act(&state, me, "fire", &json!({ "drone_id": caller.id })).await.unwrap();
+    assert_eq!(first["asked"], true, "{first}");
+    crate::server::drone_fire::run_after_countdown(state.clone(), open_request(&first)).await.unwrap();
+    // The callee is changed after the person's countdown: the caller's own graph is the same, and it still asks.
+    let mut changed = state.id_store.drone_get(&callee.id).unwrap().unwrap();
+    changed.graph = serde_json::from_value(json!({ "nodes": [node("r", json!({ "kind": "run", "command": ["true"] }))], "edges": [] })).unwrap();
+    upsert_drone(&state, changed).unwrap();
+    let again = act(&state, me, "fire", &json!({ "drone_id": caller.id })).await.unwrap();
+    assert_eq!(again["asked"], true, "{again}");
+}
+
+/// A Vault key the agent could not use, read by a drone the graph calls, is refused as if the graph read it itself, at the fire
+/// and again when the countdown ends.
+#[tokio::test]
+async fn a_called_drones_vault_key_is_held_to_the_agent_that_starts_it() {
+    let state = crate::server::tests::test_state();
+    let keyed = json!([node("g", json!({ "kind": "api", "method": "GET", "url": "https://example.com/x", "auth": { "vault": "secret-entry-2", "as": "bearer" } }))]);
+    let callee = saved(&state, "keyed callee", keyed.clone());
+    let caller = saved(&state, "calls keyed", json!([calls(&callee.id)]));
+    state.id_store.access_set_owner(&caller.id, "korp", 1).unwrap();
+    let err = act(&state, ("uid-vault-1", "korp"), "fire", &json!({ "drone_id": caller.id })).await.unwrap_err();
+    assert!(err.starts_with("FORBIDDEN") && err.contains("Vault key") && !err.contains("secret-entry-2"), "{err}");
+    // Clean when asked, then the callee changes while the request waits: the runner refuses it.
+    let clean = saved(&state, "clean callee", json!([node("v", json!({ "kind": "variables" }))]));
+    let other = saved(&state, "calls clean", json!([calls(&clean.id)]));
+    state.id_store.access_set_owner(&other.id, "korp", 1).unwrap();
+    let asked = act(&state, ("uid-vault-2", "korp"), "fire", &json!({ "drone_id": other.id })).await.unwrap();
+    let mut changed = state.id_store.drone_get(&clean.id).unwrap().unwrap();
+    changed.graph = serde_json::from_value(json!({ "nodes": keyed, "edges": [] })).unwrap();
+    upsert_drone(&state, changed).unwrap();
+    let err = crate::server::drone_fire::run_after_countdown(state.clone(), open_request(&asked)).await.unwrap_err();
+    assert!(err.contains("Vault key"), "{err}");
+    assert!(state.mstore.drone_runs_for(&other.id, 10).unwrap().is_empty(), "nothing started");
+}

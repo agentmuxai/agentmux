@@ -229,3 +229,14 @@ async fn a_template_and_its_settings_make_a_drone_the_agent_owns() {
     assert!(create_with(&state, ("agent-uid-1", "opaz"), &named, Some(&svc)).is_ok());
     assert!(create_with(&state, ("agent-uid-1", "opaz"), &ask, None).unwrap_err().contains("aren't available"));
 }
+
+#[tokio::test]
+async fn a_graph_that_calls_a_drone_reading_a_key_the_agent_could_not_use_is_not_saved() {
+    let state = crate::server::tests::test_state();
+    let keyed = json!([node("g", json!({ "kind": "api", "method": "GET", "url": "https://example.com/x", "auth": { "vault": "secret-entry-3", "as": "bearer" } }))]);
+    let callee: DroneDefinition = serde_json::from_value(json!({ "id": "", "name": "keyed", "created_at": 0, "updated_at": 0, "graph": { "nodes": keyed, "edges": [] } })).unwrap();
+    let callee = upsert_drone(&state, callee).unwrap();
+    let g = json!({ "nodes": [node("c", json!({ "kind": "drone", "drone": callee.id }))], "edges": [] });
+    let err = call(&state, "create", json!({ "name": "Calls it", "graph": g })).await.unwrap_err();
+    assert!(err.starts_with("INVALID_ARG") && err.contains("Vault key") && !err.contains("secret-entry-3"), "{err}");
+}

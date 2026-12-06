@@ -121,25 +121,25 @@ fn payload_fact(input: &Value) -> String {
     format!("{} bytes, sha256 {}", text.len(), digest.iter().take(4).map(|b| format!("{b:02x}")).collect::<String>())
 }
 
-/// The calls the graph makes that change something outside, as the banner shows them: each API node that is not a read, by method and place.
+/// The calls the graph makes to an outside host, as the banner shows them: each API node by method and place, the ones that
+/// change something first (a read sends the request's own address and any key to that host too). Three are named; the rest are counted.
 fn outside_calls(drone: &DroneDefinition) -> String {
-    let calls: Vec<String> = drone
-        .graph
-        .nodes
-        .iter()
-        .filter(|n| n.data.get("kind").and_then(Value::as_str) == Some("api"))
-        .filter_map(|n| {
-            let method = n.data.get("method").and_then(Value::as_str).unwrap_or("GET").to_ascii_uppercase();
-            let url = n.data.get("url").and_then(Value::as_str).unwrap_or("");
-            (method != "GET" && method != "HEAD").then(|| format!("{method} {}", url.split('?').next().unwrap_or(url)))
-        })
-        .take(3)
-        .collect();
-    if calls.is_empty() {
-        String::new()
-    } else {
-        format!("; calls: {}", calls.join(", "))
+    let mut calls: Vec<(bool, String)> = Vec::new();
+    for n in drone.graph.nodes.iter().filter(|n| n.data.get("kind").and_then(Value::as_str) == Some("api")) {
+        let method = n.data.get("method").and_then(Value::as_str).unwrap_or("GET").to_ascii_uppercase();
+        let url = n.data.get("url").and_then(Value::as_str).unwrap_or("");
+        let call = (method != "GET" && method != "HEAD", format!("{method} {}", url.split('?').next().unwrap_or(url)));
+        if !calls.contains(&call) {
+            calls.push(call);
+        }
     }
+    calls.sort_by_key(|(writes, _)| !*writes);
+    if calls.is_empty() {
+        return String::new();
+    }
+    let shown: Vec<&str> = calls.iter().take(3).map(|(_, c)| c.as_str()).collect();
+    let more = calls.len().saturating_sub(3);
+    format!("; calls: {}{}", shown.join(", "), if more > 0 { format!(" +{more} more") } else { String::new() })
 }
 
 /// File the request for `slug` (whose uid is `uid`) to run `drone` with `input`, and keep the payload for it.
@@ -236,7 +236,9 @@ pub(crate) async fn run_after_countdown(state: AppState, request: Request) -> Re
     }
     let run_id = crate::server::drone_handlers::start_agent_drone_run(&state, &drone, entry.input, &request.requester_uid).await?;
     // The person's countdown let this agent run this graph: the same graph runs again without asking.
-    if let Err(e) = state.id_store.approval_set(&drone.id, &request.requester_slug, &entry.graph_hash, agentmux_common::time::now_ms()) {
+    if crate::server::drone_agent::calls_a_drone(&drone) {
+        // Its called drones are not in the graph the person saw: the next run asks again.
+    } else if let Err(e) = state.id_store.approval_set(&drone.id, &request.requester_slug, &entry.graph_hash, agentmux_common::time::now_ms()) {
         tracing::warn!(drone_id = %drone.id, error = %e, "drone run: the person's say was not kept, so the next run asks again");
     }
     crate::sagas::sensitive_window::tell_askers(&request, &format!("The person didn't stop it: {:?} is running as your fire (run {run_id}). Read it with Drone runs.", drone.name));
