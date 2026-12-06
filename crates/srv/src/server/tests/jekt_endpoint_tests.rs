@@ -339,8 +339,8 @@ fn round_trip(endpoint: &agentmux_common::jekt_local::Endpoint, request: &str) -
 /// The Unix peer check: our own connection passes, and the uid comparison refuses any other. (A
 /// second user's connection cannot be made in a test; the comparison is the part that decides.)
 #[cfg(unix)]
-#[test]
-fn the_peer_check_accepts_only_our_own_uid() {
+#[tokio::test]
+async fn the_peer_check_accepts_only_our_own_uid() {
     let (ours, _other) = tokio::net::UnixStream::pair().unwrap();
     assert!(peer_is_me(&ours), "a connection from this process is our own");
     // SAFETY: geteuid has no preconditions.
