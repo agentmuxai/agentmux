@@ -350,14 +350,29 @@ impl ShellController {
         if agent_shell.is_some()
             || !obj::meta_get_string(block_meta, crate::backend::host_grant::META_KEY_OPENED_BY_AGENT, "").is_empty()
         {
-            for (name, value) in agentmux_common::credential_prompt::VARS {
-                cmd.env(name, value);
-            }
+            apply_credential_prompt_values(cmd);
         }
         // Identity M4a: a terminal pane never carries a token. No counter —
         // most panes are not agents — but an agent CLI that registers from
         // this block shows in the live gauge.
         crate::backend::identity_spawn::record_spawn(&self.block_id, false, None);
+    }
+}
+
+/// The no-credential-prompt values ([`agentmux_common::credential_prompt`]) for an agent's shell,
+/// leaving AgentMux's own ssh askpass grant alone: an agent's SSH pane comes here with
+/// `SSH_ASKPASS` at `agentmux-bashwrap` and `SSH_ASKPASS_REQUIRE=force` from `ssh_pane::command`
+/// (which runs before `apply_pane_env`), and that one ssh's prompts go to the person's approval
+/// window, not to a terminal. Setting the failing askpass over them would leave ssh with nothing to
+/// ask through, so the grant keeps its two values; the other three are set either way.
+fn apply_credential_prompt_values(cmd: &mut CommandBuilder) {
+    let askpass_granted = cmd.get_env("SSH_ASKPASS_REQUIRE").and_then(|v| v.to_str()) == Some("force")
+        && cmd.get_env("SSH_ASKPASS").is_some();
+    for (name, value) in agentmux_common::credential_prompt::VARS {
+        if askpass_granted && (*name == "SSH_ASKPASS" || *name == "SSH_ASKPASS_REQUIRE") {
+            continue;
+        }
+        cmd.env(*name, *value);
     }
 }
 
@@ -430,5 +445,38 @@ mod tests {
     #[test]
     fn an_instance_with_no_log_folder_gets_none() {
         assert_eq!(log_dir_env(None), None);
+    }
+
+    fn get(cmd: &CommandBuilder, key: &str) -> String {
+        cmd.get_env(key).and_then(|v| v.to_str()).unwrap_or_default().to_string()
+    }
+
+    #[test]
+    fn an_agents_plain_shell_gets_the_no_credential_prompt_values() {
+        // What a host hands a shell, and a value an earlier tool chose: all replaced.
+        let mut cmd = CommandBuilder::new("bash");
+        cmd.env("SSH_ASKPASS", "C:/Program Files/Git/mingw64/bin/git-askpass.exe");
+        cmd.env("SSH_ASKPASS_REQUIRE", "always");
+        cmd.env("GIT_TERMINAL_PROMPT", "1");
+        apply_credential_prompt_values(&mut cmd);
+        for (name, value) in agentmux_common::credential_prompt::VARS {
+            assert_eq!(get(&cmd, name), *value, "{name}");
+        }
+    }
+
+    /// An agent's SSH pane: `ssh_pane::command` already set the askpass grant before
+    /// `apply_pane_env` runs, and that grant must survive — ssh would have nothing to ask through.
+    #[test]
+    fn an_agents_ssh_pane_keeps_the_askpass_grant() {
+        let mut cmd = CommandBuilder::new("ssh");
+        cmd.env("SSH_ASKPASS", "/opt/agentmux-bashwrap");
+        cmd.env("SSH_ASKPASS_REQUIRE", "force");
+        apply_credential_prompt_values(&mut cmd);
+        assert_eq!(get(&cmd, "SSH_ASKPASS"), "/opt/agentmux-bashwrap", "the grant's program stays");
+        assert_eq!(get(&cmd, "SSH_ASKPASS_REQUIRE"), "force", "and ssh still uses it");
+        // The rest are set, so a `git` in that ssh's session cannot ask either.
+        assert_eq!(get(&cmd, "GIT_TERMINAL_PROMPT"), "0");
+        assert_eq!(get(&cmd, "GIT_ASKPASS"), "false");
+        assert_eq!(get(&cmd, "GCM_INTERACTIVE"), "never");
     }
 }
