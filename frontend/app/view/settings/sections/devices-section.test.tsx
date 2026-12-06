@@ -177,7 +177,7 @@ describe("DevicesSection", () => {
         unmount();
         firewall = { status: "needs-setup" };
         render(() => <DevicesSection />);
-        expect(await screen.findByTestId("lan-firewall-notice")).toHaveTextContent("one-time setup");
+        expect(await screen.findByTestId("lan-firewall-notice")).toHaveTextContent("Not on the LAN");
         expect(screen.getByTestId("lan-firewall-setup")).toBeInTheDocument();
     });
     it("shows Cloud presence below the paired devices", async () => {
@@ -262,3 +262,4 @@ describe("DevicesSection", () => {
         expect(toggle).toHaveAttribute("aria-checked", "false");
     });
 });
+
