@@ -22,8 +22,9 @@ pub(super) static DSH: ProviderConfig = ProviderConfig {
     styled_output_format: "acp",
     // Moves ~/.dsh: profiles, sessions, credentials. The session-log upload
     // is turned off by a patch in it (blockcontroller/acp_prelaunch.rs).
-    // On Windows that pre-launch step also lifts the file sandbox: its
-    // restricted token makes Node refuse to spawn, so the AWS helper never starts.
+    // On Windows that pre-launch step fills an unset DSH_PERMISSION_MODE so
+    // the shell can spawn: the restricted token makes Node refuse. A mode
+    // already set is kept.
     auth_config_dir_env_var: "DSH_HOME",
     auth_dir_name: "dsh",
     history_native_subdir: None,
