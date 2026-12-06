@@ -13,4 +13,5 @@ pub mod endpoint;
 pub mod former_names;
 pub mod identity;
 pub mod run_account;
+pub mod vault_refs;
 pub mod workspaces;

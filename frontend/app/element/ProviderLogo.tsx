@@ -29,6 +29,10 @@ import bedrockColorSvg from "@lobehub/icons-static-svg/icons/bedrock-color.svg?r
 import xaiSvg from "@lobehub/icons-static-svg/icons/xai.svg?raw";
 import ollamaSvg from "@lobehub/icons-static-svg/icons/ollama.svg?raw";
 import metaColorSvg from "@lobehub/icons-static-svg/icons/meta-color.svg?raw";
+// Muse's own mark, the script-style "M" of Meta's Muse model, from @lobehub/icons-static-svg 1.107.0 (MIT):
+// icons/muse-color.svg, copied here because the installed package is older and has no Muse icon. The Muse Code
+// harness has no logo of its own and uses the model's.
+import museColorSvg from "@/app/element/icons/muse-color.svg?raw";
 import plandexUrl from "@/app/element/icons/plandex.png?url";
 import piUrl from "@/app/element/icons/pi.svg?url";
 import agentmuxIconUrl from "@/app/asset/agentmux-icon.png?url";
@@ -52,6 +56,8 @@ const MAKER_MARKS = new Map<string, string>([
     ["xai", xaiSvg],
     ["ollama", ollamaSvg],
     ["meta", metaColorSvg],
+    // The Muse Code harness (id "muse"): the Muse model's mark, not Meta's, which stays the vendor in DualProviderLogo.
+    ["muse", museColorSvg],
 ]);
 
 // At badge size (8-10 px) a dark colour mark is a blob on the dark theme: the

@@ -58,6 +58,8 @@ pub struct MspController {
     broker: Option<Arc<mps::Broker>>,
     event_bus: Option<Arc<EventBus>>,
     mstore: Option<Arc<Store>>,
+    /// The identity store, where the Vault is (see the ACP controller).
+    identity_store: Option<Arc<Store>>,
     filestore: Option<Arc<FileStore>>,
     health_monitor: Arc<TurnActivityTracker>,
     /// Serializes `ensure_started`, so two deliveries can't both start it.
@@ -186,6 +188,7 @@ impl MspController {
             broker,
             event_bus,
             mstore,
+            identity_store: None,
             filestore,
             health_monitor,
             start_lock: Mutex::new(()),
@@ -196,6 +199,12 @@ impl MspController {
     /// The server auth key `agentmux-mcp` needs to reach srv.
     pub fn with_auth_key(mut self, auth_key: String) -> Self {
         self.auth_key = auth_key;
+        self
+    }
+
+    /// The identity store, where the Vault is (see the ACP controller).
+    pub fn with_identity_store(mut self, identity_store: Option<Arc<Store>>) -> Self {
+        self.identity_store = identity_store;
         self
     }
 
@@ -490,7 +499,7 @@ impl Controller for MspController {
         let working_dir = meta_get_string(&block_meta, super::META_KEY_CMD_CWD, "");
         let args = super::acp::meta_string_list(&block_meta, super::META_KEY_CMD_ARGS);
         let resume = resume_id(&block_meta, &self.inner.lock().unwrap().retired_sessions);
-        let env_vars = super::acp::session_agent_env(&block_meta, &self.block_id, &self.mstore, &self.auth_key);
+        let env_vars = super::acp::session_agent_env(&block_meta, &self.block_id, &self.mstore, &self.identity_store, &self.auth_key);
         // AgentMux's MCP servers: the config the launch wrote for this agent, which is
         // outside the working directory when that is the user's own project (#3680),
         // passed in `session/start`.

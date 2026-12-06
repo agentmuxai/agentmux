@@ -296,6 +296,8 @@ pub struct AcpController {
     broker: Option<Arc<mps::Broker>>,
     event_bus: Option<Arc<EventBus>>,
     mstore: Option<Arc<Store>>,
+    /// The identity store, where the Vault is: for the `vault:` keys in the agent's own environment.
+    identity_store: Option<Arc<Store>>,
     filestore: Option<Arc<FileStore>>,
     health_monitor: Arc<TurnActivityTracker>,
     /// Monotonically increasing JSON-RPC request ID.
@@ -325,6 +327,13 @@ impl AcpController {
     /// `build_persistent_spawn_env` gives Claude's).
     pub fn with_auth_key(mut self, auth_key: String) -> Self {
         self.auth_key = auth_key;
+        self
+    }
+
+    /// The identity store, where the Vault is, so a `vault:<id>` key in the agent's own environment
+    /// is put in at launch (`spawn_env::vault_refs`).
+    pub fn with_identity_store(mut self, identity_store: Option<Arc<Store>>) -> Self {
+        self.identity_store = identity_store;
         self
     }
 
@@ -366,6 +375,7 @@ impl AcpController {
             broker,
             event_bus,
             mstore,
+            identity_store: None,
             filestore,
             health_monitor,
             next_rpc_id: Arc::new(AtomicU64::new(1)),
@@ -755,7 +765,7 @@ impl AcpController {
     /// M4b-2. agentmux-mcp, which ACP agents get in `session/new`
     /// (`acp_mcp`), runs as the agent's child and so carries it.
     fn spawn_env(&self, block_meta: &super::super::obj::MetaMapType) -> HashMap<String, String> {
-        session_agent_env(block_meta, &self.block_id, &self.mstore, &self.auth_key)
+        session_agent_env(block_meta, &self.block_id, &self.mstore, &self.identity_store, &self.auth_key)
     }
 }
 
@@ -765,9 +775,12 @@ pub(super) fn session_agent_env(
     block_meta: &super::super::obj::MetaMapType,
     block_id: &str,
     mstore: &Option<Arc<Store>>,
+    identity_store: &Option<Arc<Store>>,
     auth_key: &str,
 ) -> HashMap<String, String> {
     let mut env_vars = meta_string_map(block_meta, super::META_KEY_CMD_ENV);
+    // A `vault:<id>` key in the agent's own environment, for the variables that look like a credential.
+    crate::backend::spawn_env::vault_refs::resolve_for_launch(&mut env_vars, block_meta, block_id, mstore.as_deref(), identity_store.as_deref());
     if let Some(mstore) = mstore {
         crate::backend::spawn_env::block_identity::carry_block_identity_env(mstore, block_id, &mut env_vars);
     }
