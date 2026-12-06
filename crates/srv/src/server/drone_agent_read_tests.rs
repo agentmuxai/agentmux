@@ -1,0 +1,225 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use super::super::act;
+use super::*;
+use crate::drone::storage::DroneStore;
+use crate::server::drone_handlers::{insert_run_placeholder, upsert_drone};
+
+fn saved(state: &AppState, name: &str, nodes: Value) -> DroneDefinition {
+    let def: DroneDefinition = serde_json::from_value(json!({
+        "id": "", "name": name, "created_at": 0, "updated_at": 0,
+        "graph": { "nodes": nodes, "edges": [] },
+    }))
+    .unwrap();
+    upsert_drone(state, def).unwrap()
+}
+
+fn node(id: &str, data: Value) -> Value {
+    json!({ "id": id, "position": { "x": 0, "y": 0 }, "data": data })
+}
+
+async fn call(state: &AppState, action: &str, body: Value) -> Result<Value, String> {
+    act(state, ("agent-uid-1", "opaz"), action, &body).await
+}
+
+#[tokio::test]
+async fn schema_lists_every_kind_and_one_kind_gives_its_fields_as_json_schema() {
+    let state = crate::server::tests::test_state();
+    let all = call(&state, "schema", json!({})).await.unwrap();
+    assert_eq!(all["kinds"].as_array().unwrap().len(), crate::drone::kinds::KINDS.len());
+    assert!(all["graph"]["loops"].as_str().unwrap().contains("Condition"));
+
+    let api = call(&state, "schema", json!({ "kind": "api" })).await.unwrap();
+    assert_eq!(api["data"]["properties"]["url"]["type"], "string");
+    assert!(api["data"]["required"].as_array().unwrap().contains(&json!("url")));
+    assert!(api["example"]["kind"] == "api", "a worked example");
+
+    let err = call(&state, "schema", json!({ "kind": "agnet" })).await.unwrap_err();
+    assert!(err.starts_with("NOT_FOUND") && err.contains("did you mean \"agent\""), "{err}");
+}
+
+#[tokio::test]
+async fn validate_returns_every_problem_at_once_and_stores_nothing() {
+    let state = crate::server::tests::test_state();
+    let before = state.id_store.drone_list().unwrap().len();
+    let graph = json!({ "nodes": [
+        node("a", json!({ "kind": "api", "method": "FETCH", "url": "" })),
+        node("b", json!({ "kind": "agnet" })),
+    ], "edges": [{ "id": "e", "source": "a", "target": "zz" }] });
+    let r = call(&state, "validate", json!({ "graph": graph })).await.unwrap();
+    assert_eq!(r["ok"], false);
+    let codes: Vec<&str> = r["errors"].as_array().unwrap().iter().filter_map(|e| e["code"].as_str()).collect();
+    for want in ["bad_value", "missing_param", "unknown_kind", "dangling_edge"] {
+        assert!(codes.contains(&want), "{want} in {codes:?}");
+    }
+    assert_eq!(state.id_store.drone_list().unwrap().len(), before, "a dry run stores nothing");
+}
+
+#[tokio::test]
+async fn validate_a_stored_drone_by_name_reads_its_trigger_and_says_its_revision() {
+    let state = crate::server::tests::test_state();
+    let nodes = json!([
+        node("w", json!({ "kind": "api", "method": "POST", "url": "https://api.example.com/x", "body": "{{trigger.text}}" })),
+        node("r", json!({ "kind": "response", "template": "ok" })),
+    ]);
+    let d = saved(&state, "Posts the text", nodes);
+    let r = call(&state, "validate", json!({ "drone_id": "posts THE text" })).await.unwrap();
+    assert_eq!(r["findings"][0]["node"], "w", "a hand run's fields are outside text: {r:#}");
+    assert_eq!(r["revision"].as_str().unwrap().len(), 16);
+    // The caller may say the field is typed; then the write reads nothing from outside.
+    let typed = call(&state, "validate", json!({ "drone_id": d.id, "trigger_fields": [{ "path": "text", "clean": true }] })).await.unwrap();
+    assert_eq!(typed["findings"], json!([]), "{typed:#}");
+    assert_eq!(typed["ok"], true);
+}
+
+#[tokio::test]
+async fn validate_needs_a_graph_or_a_drone_and_a_graph_it_can_read() {
+    let state = crate::server::tests::test_state();
+    for (body, why) in [
+        (json!({}), "needs `graph`"),
+        (json!({ "graph": "nodes" }), "graph is"),
+        (json!({ "graph": { "nodes": [{ "data": {} }] } }), "graph is"),
+        (json!({ "graph": { "nodes": [] }, "trigger_fields": "text" }), "trigger_fields"),
+    ] {
+        let err = call(&state, "validate", body.clone()).await.unwrap_err();
+        assert!(err.starts_with("INVALID_ARG") && err.contains(why), "{body}: {err}");
+    }
+    let huge: Vec<Value> = (0..=MAX_NODES).map(|i| node(&format!("n{i}"), json!({ "kind": "variables" }))).collect();
+    let err = call(&state, "validate", json!({ "graph": { "nodes": huge, "edges": [] } })).await.unwrap_err();
+    assert!(err.contains("at most"), "{err}");
+}
+
+#[tokio::test]
+async fn the_revision_moves_with_what_an_author_wrote_and_not_otherwise() {
+    let state = crate::server::tests::test_state();
+    let one = saved(&state, "Rev", json!([node("v", json!({ "kind": "variables" }))]));
+    let same = saved(&state, "Rev2", json!([node("v", json!({ "kind": "variables" }))]));
+    let a = revision(&one.name, &one.description, &one.graph);
+    assert_eq!(a, revision("Rev", "", &same.graph), "the same content, the same revision");
+    assert_ne!(a, revision("Renamed", "", &one.graph), "a name is part of it");
+    assert_ne!(a, revision(&one.name, "now described", &one.graph), "so is the description");
+    let other = saved(&state, "Rev", json!([node("v", json!({ "kind": "variables", "entries": [] }))]));
+    assert_ne!(a, revision(&other.name, &other.description, &other.graph));
+}
+
+#[tokio::test]
+async fn versions_list_what_was_saved_and_give_back_one_graph() {
+    let state = crate::server::tests::test_state();
+    let d = saved(&state, "Versioned", json!([node("v", json!({ "kind": "variables" }))]));
+    let mut again = d.clone();
+    again.graph = serde_json::from_value(json!({ "nodes": [node("v", json!({ "kind": "variables" })), node("r", json!({ "kind": "response", "template": "x" }))], "edges": [] })).unwrap();
+    upsert_drone(&state, again).unwrap();
+
+    let list = call(&state, "versions", json!({ "drone_id": d.id })).await.unwrap();
+    let rows = list["versions"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{list:#}");
+    assert_eq!((rows[0]["version"].as_i64(), rows[0]["nodes"].as_i64()), (Some(2), Some(2)), "newest first");
+    assert_eq!(list["current_is_latest_version"], true);
+
+    let one = call(&state, "versions", json!({ "drone_id": d.id, "version": 1 })).await.unwrap();
+    assert_eq!(one["graph"]["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(one["saved_by"], "operator");
+    assert!(call(&state, "versions", json!({ "drone_id": d.id, "version": 9 })).await.unwrap_err().starts_with("NOT_FOUND"));
+    assert!(call(&state, "versions", json!({ "drone_id": d.id, "version": 0 })).await.unwrap_err().starts_with("INVALID_ARG"));
+}
+
+#[tokio::test]
+async fn list_and_get_carry_the_revision_the_owner_and_the_graph() {
+    let state = crate::server::tests::test_state();
+    let mine = saved(&state, "Mine", json!([node("v", json!({ "kind": "variables" }))]));
+    saved(&state, "Theirs", json!([node("v", json!({ "kind": "variables" }))]));
+    state.id_store.access_set_owner(&mine.id, "opaz", 1).unwrap();
+
+    let listed = call(&state, "list", json!({})).await.unwrap();
+    assert_eq!(listed["drones"].as_array().unwrap().len(), 2);
+    let only = call(&state, "list", json!({ "owned": true })).await.unwrap();
+    let names: Vec<&str> = only["drones"].as_array().unwrap().iter().filter_map(|d| d["name"].as_str()).collect();
+    assert_eq!(names, ["Mine"]);
+    assert_eq!(only["drones"][0]["owner"], "opaz");
+    assert_eq!(only["drones"][0]["enabled_jobs"], 0);
+
+    let got = call(&state, "get", json!({ "drone_id": mine.id })).await.unwrap();
+    assert_eq!(got["graph"]["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(got["revision"], only["drones"][0]["revision"]);
+    let small = call(&state, "get", json!({ "drone_id": mine.id, "graph": false })).await.unwrap();
+    assert!(small.get("graph").is_none());
+}
+
+#[tokio::test]
+async fn run_reads_one_run_step_by_step_and_withholds_what_an_agent_may_not_read() {
+    let state = crate::server::tests::test_state();
+    let drone = saved(&state, "Say hello", json!([node("v", json!({ "kind": "variables" }))]));
+    state.id_store.access_set_owner(&drone.id, "opaz", 1).unwrap();
+    let fired = call(&state, "fire", json!({ "drone_id": drone.id, "input": { "who": "world" } })).await.unwrap();
+    let run_id = fired["run_id"].as_str().unwrap().to_string();
+
+    let r = call(&state, "run", json!({ "run_id": run_id })).await.unwrap();
+    assert_eq!((r["run_id"].as_str(), r["drone"].as_str()), (Some(run_id.as_str()), Some("Say hello")));
+    assert!(r["steps"].is_array() && r.get("output_withheld").is_none(), "{r:#}");
+    assert!(r.get("checkpoint").is_some());
+
+    // A drone an agent may not fire: its step output and error are not the agent's to read.
+    let runs_cmd = saved(&state, "Runs a command", json!([node("c", json!({ "kind": "run", "command": ["true"] }))]));
+    insert_run_placeholder(&state, "run-withheld", &runs_cmd.id, 1).unwrap();
+    let w = call(&state, "run", json!({ "run_id": "run-withheld" })).await.unwrap();
+    assert!(w["output_withheld"].as_str().unwrap().contains("can't fire"), "{w:#}");
+    assert!(w.get("output").is_none() && w.get("error").is_none());
+
+    assert!(call(&state, "run", json!({})).await.unwrap_err().starts_with("INVALID_ARG"));
+    assert!(call(&state, "run", json!({ "run_id": "nope" })).await.unwrap_err().starts_with("NOT_FOUND"));
+}
+
+#[test]
+fn a_long_step_output_is_cut_and_says_so() {
+    let (v, cut) = bounded(&json!({ "a": "x".repeat(10) }));
+    assert!(!cut && v["a"] == "xxxxxxxxxx");
+    let (v, cut) = bounded(&json!("y".repeat(STEP_CHARS * 2)));
+    assert!(cut && v.as_str().unwrap().chars().count() == STEP_CHARS);
+}
+
+#[test]
+fn a_drone_template_is_a_card_with_its_settings_and_what_it_touches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let svc = jt::JobTemplates::new(tmp.path().join("job-templates"), &tmp.path().join("data"), &[]);
+    let dir = svc.templates_dir.join("acme.report");
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = json!({
+        "templateVersion": 1, "id": "acme.report", "name": "Report", "version": "1.0.0", "kind": "drone",
+        "description": "Tell an agent about a repository.",
+        "params": { "type": "object", "properties": { "repo": { "type": "string" } }, "required": ["repo"] },
+        "trigger": { "kind": "manual" }
+    });
+    let graph = json!({ "nodes": [{ "id": "tell", "position": { "x": 0, "y": 0 }, "data": { "kind": "message", "to": "loap", "body": "{{param.repo}}" } }], "edges": [] });
+    std::fs::write(dir.join("template.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+    std::fs::write(dir.join("graph.json"), serde_json::to_vec(&graph).unwrap()).unwrap();
+
+    let list = templates_from(&svc, &json!({})).unwrap();
+    let cards = list["templates"].as_array().unwrap();
+    assert_eq!(cards.len(), 1);
+    assert_eq!((cards[0]["id"].as_str(), cards[0]["trigger"].as_str(), cards[0]["state"].as_str()), (Some("acme.report"), Some("manual"), Some("needs_approval")));
+    assert_eq!(cards[0]["settings"]["required"], json!(["repo"]));
+    assert_eq!(cards[0]["touches"]["nodes"], 1);
+
+    let one = templates_from(&svc, &json!({ "template": "acme.report" })).unwrap();
+    assert_eq!(one["graph"]["nodes"][0]["id"], "tell");
+    assert!(templates_from(&svc, &json!({ "template": "acme.nothing" })).unwrap_err().starts_with("NOT_FOUND"));
+}
+
+/// The Vault's entry names are the Vault's to show: an agent that made the drone sees what it reads, any other does not.
+#[tokio::test]
+async fn the_vault_entry_a_graph_reads_is_shown_only_to_the_agent_that_owns_the_drone() {
+    let state = crate::server::tests::test_state();
+    let d = saved(&state, "Reads with a key", json!([node("g", json!({ "kind": "api", "url": "https://example.com/x", "auth": { "vault": "entry-1", "as": "bearer" } }))]));
+
+    for (action, body) in [("get", json!({ "drone_id": d.id })), ("versions", json!({ "drone_id": d.id, "version": 1 }))] {
+        let other = call(&state, action, body.clone()).await.unwrap();
+        assert!(!other.to_string().contains("entry-1"), "{action}: {other}");
+        assert_eq!(other["graph"]["nodes"][0]["data"]["auth"]["vault"], HIDDEN_ENTRY, "{action}: the place is shown, not the entry");
+    }
+    state.id_store.access_set_owner(&d.id, "opaz", 1).unwrap();
+    let mine = call(&state, "get", json!({ "drone_id": d.id })).await.unwrap();
+    assert_eq!(mine["graph"]["nodes"][0]["data"]["auth"]["vault"], "entry-1");
+    let v = call(&state, "versions", json!({ "drone_id": d.id, "version": 1 })).await.unwrap();
+    assert_eq!(v["graph"]["nodes"][0]["data"]["auth"]["vault"], "entry-1");
+}
