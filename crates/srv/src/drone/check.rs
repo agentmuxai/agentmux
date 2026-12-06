@@ -117,7 +117,7 @@ pub fn check(graph: &DroneGraph, fields: &[PayloadField], load: LoadDrone, own_i
         Ok(plan) => (Some(plan), Vec::new()),
         Err(issues) => (None, issues),
     };
-    let covered = |node: &str, field: &str| issues.iter().any(|i| i.node.as_deref() == Some(node) && i.message.contains(field));
+    let covered = |node: &str, field: &str| issues.iter().any(|i| i.node.as_deref() == Some(node) && names_field(&i.message, field));
 
     let variables = declared_variables(graph);
     for node in &graph.nodes {
@@ -135,6 +135,12 @@ pub fn check(graph: &DroneGraph, fields: &[PayloadField], load: LoadDrone, own_i
     report.effects = effects(graph);
     report.bounds = bounds(graph, plan.as_ref(), &report.effects);
     report
+}
+
+/// Whether a structure message is about `field`: it names it in backticks, or opens a clause with it. A bare
+/// substring would match a short name (`n`, `for`) in almost any message about the node, and hide a real problem.
+fn names_field(message: &str, field: &str) -> bool {
+    message.contains(&format!("`{field}`")) || message.contains(&format!(" {field} must")) || message.contains(&format!(": {field} must"))
 }
 
 /// The graph as a whole: it has nodes, each with its own id, and every edge joins two of them.
@@ -214,17 +220,18 @@ fn node_params(
         return;
     };
 
+    let needed = |param: &Param| param.required || conditionally_required(kind, data, param.name);
     for param in kind.params {
         let value = data.get(param.name).filter(|v| !v.is_null());
         match value {
-            None if param.required => report.errors.push(missing(id, kind, param)),
+            None if needed(param) => report.errors.push(missing(id, kind, param)),
             None => {}
             Some(v) => {
                 if let Some(problem) = value_problem(id, kind, param, v) {
                     if !covered(id, param.name) {
                         report.errors.push(problem);
                     }
-                } else if param.required && is_blank(param, v) {
+                } else if needed(param) && is_blank(param, v) {
                     report.errors.push(missing(id, kind, param));
                 }
                 if param.fixed && has_reference(v) {
@@ -257,6 +264,20 @@ fn node_params(
     if kind.kind == BlockKind::Drone {
         callee(node, own_id, load, report);
     }
+}
+
+/// What a kind needs only in one of its modes. A Task node files a task (and needs a `title`), or, with a `note_task`,
+/// adds a note to one (and needs the `note`); the executor reads only the fields of the mode it is in.
+fn conditionally_required(kind: &Kind, data: &serde_json::Map<String, Value>, field: &str) -> bool {
+    if kind.kind != BlockKind::Task {
+        return false;
+    }
+    let note_mode = match data.get("note_task") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(s)) => !s.trim().is_empty(),
+        Some(_) => true,
+    };
+    (note_mode && field == "note") || (!note_mode && field == "title")
 }
 
 fn missing(id: &str, kind: &Kind, param: &Param) -> Problem {
@@ -522,19 +543,24 @@ fn bounds(graph: &DroneGraph, plan: Option<&Plan>, effects: &[Value]) -> Value {
         let Some(group) = plan.cycle_of.get(id) else { return 1 };
         group.iter().filter_map(|n| plan.guards.get(n)).map(|g| u64::from(g.max_iterations)).max().unwrap_or(1)
     };
-    let per_item: BTreeMap<&str, u64> = graph
+    // A for-each's body has no edges of its own, so it is on no cycle: it runs as often as the for-each does, and
+    // that is as often as the loop the for-each sits in goes round, times its items.
+    let per_item: BTreeMap<&str, (&str, u64)> = graph
         .nodes
         .iter()
         .filter(|n| kind_name(n) == "foreach")
-        .filter_map(|n| schedule::foreach_config(n).ok())
-        .map(|c| (graph.nodes.iter().find(|n| n.id == c.body).map_or("", |n| n.id.as_str()), c.max_items as u64))
+        .filter_map(|n| schedule::foreach_config(n).ok().map(|cfg| (n, cfg)))
+        .filter_map(|(owner, cfg)| graph.nodes.iter().find(|b| b.id == cfg.body).map(|b| (b.id.as_str(), (owner.id.as_str(), cfg.max_items as u64))))
         .collect();
     let runs: Vec<Value> = effects
         .iter()
         .filter(|e| matches!(e["effect"].as_str(), Some("writes_outside" | "starts_agent" | "messages_agent" | "files_task")))
         .filter_map(|e| {
             let id = e["node"].as_str()?;
-            let up_to = loop_cap(id).saturating_mul(per_item.get(id).copied().unwrap_or(1));
+            let up_to = match per_item.get(id) {
+                Some((owner, items)) => loop_cap(owner).saturating_mul(*items),
+                None => loop_cap(id),
+            };
             (up_to > 1).then(|| json!({ "node": id, "up_to": up_to }))
         })
         .collect();

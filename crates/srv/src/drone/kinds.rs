@@ -159,12 +159,15 @@ const AGENT: &[Param] = &[
 const MESSAGE: &[Param] = &[
     p("to", Ty::Text, "To", "The agent's id. It is fixed in the graph: text from outside may not choose it.").req().fixed().default(r#""""#),
     p("body", Ty::Text, "Message", "What to say. Every {{reference}} is put in as quoted data.").req().default(r#""""#),
+    p("reply", Ty::Text, "Reply", "ok lets the agent answer; none (the default) does not: a drone's message is a status, and an answer would start a turn for nothing.").choices(&["none", "ok"]),
 ];
 const TASK: &[Param] = &[
-    p("title", Ty::Text, "Title", "The task's title.").req().default(r#""""#),
+    p("title", Ty::Text, "Title", "The task's title. Needed to file a task; not used when `note_task` is set.").default(r#""""#),
     p("body", Ty::Text, "Body", "The task's brief. Every {{reference}} is put in as quoted data.").default(r#""""#),
     p("target", Ty::Text, "For", "The agent it is for; empty means anyone. Fixed in the graph.").fixed().default(r#""""#),
     p("dedupe", Ty::Text, "Dedupe key", "A key: a task with the same key that is still open is not filed again.").default(r#""""#),
+    p("note_task", Ty::Any, "Note on task", "A task number (12 or #12) this drone filed: the node then adds `note` to that task instead of filing a new one. A task another drone or person filed is refused."),
+    p("note", Ty::Text, "Note", "With `note_task`: the text added to the task. Every {{reference}} is put in as quoted data."),
 ];
 const NOTIFY: &[Param] = &[
     p("title", Ty::Text, "Title", "The notification's title. Fixed text.").req().default(r#""""#),
@@ -190,8 +193,8 @@ const APP_QUERY: &[Param] = &[
 const SPAWN: &[Param] = &[
     p("leader", Ty::Text, "Leader", "The agent that leads the worker. Fixed in the graph.").req().fixed().default(r#""""#),
     p("brief", Ty::Text, "Brief", "What the worker is asked to do. Every {{reference}} is put in as quoted data.").req().default(r#""""#),
-    p("model", Ty::Text, "Model", "The model to use; the leader's own when empty.").default(r#""""#),
-    p("account", Ty::Text, "Account", "The account to run under; the leader's own when empty.").default(r#""""#),
+    p("model", Ty::Text, "Model", "The model to use; the leader's own when empty. Fixed in the graph.").default(r#""""#).fixed(),
+    p("account", Ty::Text, "Account", "The account to run under; the leader's own when empty. Fixed in the graph.").default(r#""""#).fixed(),
 ];
 const API: &[Param] = &[
     p("url", Ty::Text, "URL", "The address, https. {{references}} are filled in. Text from outside may not choose the scheme or host of a call that carries a credential or changes something.").req().default(r#""""#),
@@ -274,7 +277,7 @@ pub static KINDS: &[Kind] = &[
     kind(BlockKind::Variables, "variables", "Declare drone-scope variables, read as {{var.name}}.", Effect::Inside, OUT, VARIABLES, r#"{"kind":"variables","entries":[{"name":"repo","value":"agentmuxai/agentmux"}]}"#),
     kind(BlockKind::Agent, "agent", "Run an agent with a task prompt and take its answer.", Effect::StartsAgent, OUT, AGENT, r#"{"kind":"agent","task":"Summarise {{var.repo}}'s open pull requests in five lines.","max_turns":10}"#),
     kind(BlockKind::Message, "message", "Send an agent a note.", Effect::InsideAgentMux, OUT, MESSAGE, r#"{"kind":"message","to":"agenty","body":"Report: {{agent.output}}"}"#),
-    kind(BlockKind::Task, "task", "File a Kanban task.", Effect::InsideAgentMux, OUT, TASK, r#"{"kind":"task","title":"Look at the failing build","body":"{{trigger.kind}}","target":"fenn","dedupe":"build-red"}"#),
+    kind(BlockKind::Task, "task", "File a Kanban task, or add a note to a task this drone filed (note_task and note).", Effect::InsideAgentMux, OUT, TASK, r#"{"kind":"task","title":"Look at the failing build","body":"{{trigger.kind}}","target":"fenn","dedupe":"build-red"}"#),
     kind(BlockKind::Notify, "notify", "Tell the person, as a notification.", Effect::InsideAgentMux, OUT, NOTIFY, r#"{"kind":"notify","title":"Nightly report ready","body":"{{agent.output}}"}"#),
     kind(BlockKind::AppQuery, "app_query", "Read AgentMux's own state. Read only.", Effect::Inside, OUT, APP_QUERY, r#"{"kind":"app_query","query":"tasks","state":"blocked","limit":20}"#),
     kind(BlockKind::Spawn, "spawn", "Start a worker of an agent with a brief.", Effect::StartsAgent, OUT, SPAWN, r#"{"kind":"spawn","leader":"agenty","brief":"Check the release notes for {{var.repo}}."}"#),

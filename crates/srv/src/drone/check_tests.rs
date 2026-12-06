@@ -193,6 +193,72 @@ fn a_kind_s_defaults_are_a_node_the_schema_accepts_but_for_what_it_must_still_be
 }
 
 #[test]
+fn a_task_node_either_files_a_task_or_adds_a_note_and_needs_what_its_mode_reads() {
+    let one = |data: Value| run(&graph(json!([node("t", data), node("r", json!({ "kind": "response", "template": "ok" }))]), json!([])));
+    let note = one(json!({ "kind": "task", "note_task": "#12", "note": "still failing: {{trigger.kind}}" }));
+    assert!(note.errors.is_empty() && note.warnings.is_empty(), "a note node needs no title: {:#?}", note.to_json());
+    let no_note = one(json!({ "kind": "task", "note_task": 12 }));
+    assert_eq!(no_note.errors.iter().map(|p| (p.code, p.field.as_deref())).collect::<Vec<_>>(), [("missing_param", Some("note"))]);
+    let neither = one(json!({ "kind": "task", "body": "x" }));
+    assert_eq!(neither.errors.iter().map(|p| (p.code, p.field.as_deref())).collect::<Vec<_>>(), [("missing_param", Some("title"))]);
+    let blank_note_task = one(json!({ "kind": "task", "note_task": "  ", "title": "Look" }));
+    assert!(blank_note_task.errors.is_empty(), "an emptied note_task is a task to file: {:#?}", blank_note_task.to_json());
+}
+
+#[test]
+fn a_message_may_say_whether_it_wants_a_reply_and_a_spawn_s_model_is_the_graph_s_own_words() {
+    let one = |data: Value| run(&graph(json!([node("m", data), node("r", json!({ "kind": "response", "template": "ok" }))]), json!([])));
+    assert!(one(json!({ "kind": "message", "to": "loap", "body": "hi", "reply": "ok" })).errors.is_empty());
+    assert_eq!(one(json!({ "kind": "message", "to": "loap", "body": "hi", "reply": "maybe" })).errors[0].code, "bad_value");
+    let spawn = one(json!({ "kind": "spawn", "leader": "loap", "brief": "do it", "model": "{{trigger.model}}", "account": "{{var.a}}" }));
+    let fields: Vec<_> = spawn.errors.iter().filter(|p| p.code == "reference_not_allowed").filter_map(|p| p.field.as_deref()).collect();
+    assert_eq!(fields, ["model", "account"], "{:#?}", spawn.to_json());
+}
+
+#[test]
+fn a_real_value_error_is_not_hidden_by_an_unrelated_structure_message_about_the_same_node() {
+    // The timeout's structure message says "... from 1 to 86400": the word `to` is in it, and `to` is also this node's
+    // field, whose value is no text. A bare substring match would take the second for the first and drop it.
+    let g = graph(json!([node("m", json!({ "kind": "message", "to": 5, "body": "hi", "timeout_seconds": 0 })), node("r", json!({ "kind": "response", "template": "ok" }))]), json!([]));
+    let r = run(&g);
+    assert!(r.errors.iter().any(|p| p.code == "bad_timeout" && p.node.as_deref() == Some("m")), "{:#?}", r.to_json());
+    assert!(r.errors.iter().any(|p| p.code == "bad_type" && p.field.as_deref() == Some("to")), "{:#?}", r.to_json());
+    assert_eq!(r.errors.iter().filter(|p| p.field.as_deref() == Some("timeout_seconds") || p.code == "bad_timeout").count(), 1, "the timeout is said once: {:#?}", r.to_json());
+}
+
+#[test]
+fn a_for_each_inside_a_guarded_loop_runs_its_body_as_often_as_the_loop_goes_round_times_its_items() {
+    // start → guard → (false) → each → guard; the for-each's body `per_item` has no edges of its own.
+    let g = graph(
+        json!([
+            node("start", json!({ "kind": "variables" })),
+            node("guard", json!({ "kind": "condition", "expr": "1 == 2", "max_iterations": 5 })),
+            node("each", json!({ "kind": "foreach", "items": "{{trigger.items}}", "body": "per_item", "max_items": 100 })),
+            node("per_item", json!({ "kind": "notify", "title": "t", "body": "{{item}}" })),
+            node("done", json!({ "kind": "response", "template": "ok" })),
+        ]),
+        json!([edge("e1", "start", "guard", None), edge("e2", "guard", "done", Some("true")), edge("e3", "guard", "each", Some("false")), edge("e4", "each", "guard", None)]),
+    );
+    let r = run(&g);
+    assert!(r.errors.is_empty(), "{:#?}", r.to_json());
+    let notify = r.effects.iter().find(|e| e["node"] == "per_item").unwrap();
+    assert_eq!(notify["effect"], "notifies_person");
+    // A notification is not counted among the effects `bounds` measures, so look at a body that is: a task.
+    let g = graph(
+        json!([
+            node("start", json!({ "kind": "variables" })),
+            node("guard", json!({ "kind": "condition", "expr": "1 == 2", "max_iterations": 5 })),
+            node("each", json!({ "kind": "foreach", "items": "{{trigger.items}}", "body": "per_item", "max_items": 100 })),
+            node("per_item", json!({ "kind": "task", "title": "t", "body": "{{item}}" })),
+            node("done", json!({ "kind": "response", "template": "ok" })),
+        ]),
+        json!([edge("e1", "start", "guard", None), edge("e2", "guard", "done", Some("true")), edge("e3", "guard", "each", Some("false")), edge("e4", "each", "guard", None)]),
+    );
+    let r = run(&g);
+    assert_eq!(r.bounds["max_runs_of_effects"], json!([{ "node": "per_item", "up_to": 500 }]), "{:#?}", r.to_json());
+}
+
+#[test]
 fn the_drone_templates_agentmux_ships_pass_the_check() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/drones");
     let mut seen = 0;
