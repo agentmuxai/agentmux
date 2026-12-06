@@ -336,6 +336,8 @@ declared_routes! {
     POST "/api/v1/drone/:action", Always => drone_agent::handle_drone;
     // The Zoom tool: an agent reads and sets zoom in its own tab and window (SPEC_MUXAPI_ZOOM_2026_11_24.md).
     POST "/api/v1/ui/zoom/:action", Always => zoom::handle_zoom;
+    // The Notify tool: an agent sends a note to the person's phone, sealed to it (`muxbus::push_notify`).
+    POST "/agentmux/notify", Always => agent_notify::handle_notify;
     // Presence claims and posts to a repository's coordination channel
     // (SPEC_AGENT_COORDINATION_CHANNEL_2026_10_15.md); reading is open.
     POST "/api/v1/work-claims", Always => work_claims_handlers::handle_claim_work;

@@ -17,6 +17,7 @@ POST /agentmux/jobs	Always
 POST /agentmux/jobs/:id/run	Always
 POST /agentmux/jobs/runs/:run_id/report	Always
 POST /agentmux/jobs/stop-run	Always
+POST /agentmux/notify	Always
 POST /agentmux/old-versions	Always
 POST /agentmux/reactive/ensure-signing-key	Always
 POST /agentmux/reactive/inject	Handler

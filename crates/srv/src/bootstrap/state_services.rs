@@ -549,6 +549,8 @@ pub fn spawn_serving_loops(
     // `wan_publish::spawn` because the feed exists only once AppState does.
     // Whether this install publishes by default is `wan_presence::policy`'s: a headless srv follows the desktop's rule.
     crate::muxbus::cloud_installs::install(Arc::clone(&state.id_store), state.http_client.clone());
+    // Notes from agents to the person's phone (`muxbus::push_notify`), with the same sign-in.
+    crate::muxbus::push_notify::install(Arc::clone(&state.id_store), state.http_client.clone());
     crate::muxbus::wan_presence::spawn(
         Arc::clone(&state.fleet_feed),
         Arc::clone(&state.id_store),

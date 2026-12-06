@@ -751,6 +751,23 @@ pub(crate) const DRONE_TOOL: &str = r#"{
   }
 }"#;
 
+/// Notify: a note from the agent to the person's phone, sealed to it. Short: every agent is shown it.
+pub(crate) const NOTIFY_TOOL: &str = r#"{
+  "name": "Notify",
+  "description": "Send a short note to the person's phone (AgentMux Mobile), through AgentMux Cloud, when something needs them and they may be away from the desk: a PR waiting for their go, a deploy that needs their word. Every call takes an action. send: title (up to 60 characters) and optionally body (up to 500), priority and thread. The phone shows who sent it (you, as your name and this computer), never anything you write as the sender. The words are sealed to the person's own phones on this computer, so Apple, Google and AgentMux Cloud see only a generic line; still, never put a secret in a note (one that looks like a secret is refused). It never waits on the person and never fails your turn: the answer says delivered_to (how many phones got it) and, when none did, held and why: signed_out (not signed in to AgentMux Cloud), no_devices (no phone has the app signed in with notifications on), rate_limited (retry_after_seconds), or a choice the person made in the app (notifications off, this agent muted, quiet hours). Send sparingly: a note interrupts a person. Do not use it for progress; set your Presence status for that. Priority: normal (default), urgent (may break the person's quiet hours only if they allowed it) or info (kept in the app's history with no buzz). thread: a short name for the topic, so a later note on it replaces the earlier one.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "action":   { "type": "string", "enum": ["send"], "description": "What to do" },
+      "title":    { "type": "string", "description": "send: the headline, one line, up to 60 characters" },
+      "body":     { "type": "string", "description": "send: more detail, up to 500 characters" },
+      "priority": { "type": "string", "enum": ["info", "normal", "urgent"], "description": "send: default normal" },
+      "thread":   { "type": "string", "description": "send: a topic name (up to 64 characters); a later note with the same thread replaces the earlier one" }
+    },
+    "required": ["action", "title"]
+  }
+}"#;
+
 /// Zoom: read and set the zoom of the panes in the agent's own tab and of its own window's chrome
 /// (docs/specs/SPEC_MUXAPI_ZOOM_2026_11_24.md). Short: every agent is shown it.
 pub(crate) const ZOOM_TOOL: &str = r#"{
@@ -898,6 +915,7 @@ pub(crate) const ADVERTISED: &[&str] = &[
     DRONE_TOOL,
     GOOGLE_TOOL,
     ZOOM_TOOL,
+    NOTIFY_TOOL,
 ];
 
 /// [`ADVERTISED`] parsed for the `tools/list` answer.
