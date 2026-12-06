@@ -48,11 +48,16 @@ export function restoresOnPullRequest(step) {
 }
 
 /**
- * Workflows that a pull request starts and that no run on main ever runs: a cache restored from main would not exist, so a
- * restore-only step would build cold on every push of the pull request. They save on the pull request on purpose (the
- * clean-up removes a closed pull request's caches, and idle ones after three days). Name the reason when adding one.
+ * Workflows that a pull request starts and that no run on main (a push or a schedule) ever runs: a cache restored from main
+ * would not exist, so a restore-only step would build cold on every push of the pull request. They save on the pull request on
+ * purpose (the clean-up removes a closed pull request's caches, and idle ones after three days). Name the reason when adding
+ * one. A workflow not listed here must have a run on main that saves, or the test fails it.
  */
-const SAVES_ON_PULL_REQUEST_ON_PURPOSE = new Map([["windows-service-check.yml", "a pull request only: no run on main makes a cache to restore"]]);
+const SAVES_ON_PULL_REQUEST_ON_PURPOSE = new Map([
+    ["windows-service-check.yml", "a pull request only: no run on main makes a cache to restore"],
+    ["build-server-package.yml", "called by a release (a tag ref a pull request cannot read) or dispatched: no push or schedule on main saves it"],
+    ["headless-upgrade-check.yml", "called by a release (a tag ref a pull request cannot read) or dispatched: no push or schedule on main saves it"],
+]);
 
 const files = readdirSync(WORKFLOWS).filter((f) => f.endsWith(".yml"));
 
@@ -72,7 +77,8 @@ describe("a pull request run restores the Rust cache and does not save it", () =
             });
             continue;
         }
-        it(`${f}: ${steps.length} Rust cache step(s) save only off a pull request`, () => {
+        it(`${f}: ${steps.length} Rust cache step(s) save only off a pull request, and a run on main saves`, () => {
+            expect(/^\s+(push|schedule):/m.test(onBlock(text)), `${f} has no push or schedule run on main to save the cache a pull request restores: let the pull request save and list it above`).toBe(true);
             for (const s of steps) {
                 expect(restoresOnPullRequest(s.step), `${f}:${s.line} saves on a pull request; add save-if: \${{ github.event_name != 'pull_request' }} (or == 'push')`).toBe(true);
             }
