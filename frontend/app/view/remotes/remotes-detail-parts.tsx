@@ -159,8 +159,8 @@ function durableHereLine(r: RemoteRecord, tmuxFallback: boolean): string {
         options.push(t("remotes.detail.durableHere.tmux", { version: r.tmux }));
     }
     if (options.length === 0) return t("remotes.detail.durableHere.none");
-    if (options.length === 1) return t("remotes.detail.durableHere.one", { option: options[0] });
-    return t("remotes.detail.durableHere.two", { first: options[0], second: options[1] });
+    if (options.length === 1) return t("remotes.detail.durableHere.oneOption", { option: options[0] });
+    return t("remotes.detail.durableHere.twoOptions", { first: options[0], second: options[1] });
 }
 
 /** The ssh-only settings: keep sessions alive, the helper policy, and tmux as the fallback (§4.5). */

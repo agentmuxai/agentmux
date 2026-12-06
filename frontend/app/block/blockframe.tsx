@@ -577,9 +577,9 @@ function AnchoredTooltip(props: {
     );
 }
 
-/** The `tmux` chip a pane whose durable session tmux holds shows in its header, beside the
- *  connection button and whatever the pane-label setting says (tmux support spec §4.1). A drag
- *  preview does not carry it. */
+/** The `tmux` chip a pane whose durable session tmux holds shows first in its header, before the
+ *  pane's tabs or identity: a narrow pane then clips its tabs, not the chip (tmux support spec
+ *  §4.1). A drag preview does not carry it. */
 function BackendTag(props: { back?: string; preview?: boolean }): JSX.Element {
     return (
         <Show when={!props.preview && props.back === "tmux"}>
@@ -782,6 +782,7 @@ function BlockFrame_Header(
             <div class="block-frame-header-content">
             {preIconButtonElem()}
             {viewIconControlElem()}
+            <BackendTag back={blockData()?.meta?.["remote:backend"] as string | undefined} preview={props.preview} />
             <Show
                 when={!props.leadingTabStrip}
                 fallback={<div class="block-frame-default-header-tabstrip">{props.leadingTabStrip}</div>}
@@ -812,7 +813,6 @@ function BlockFrame_Header(
                     changeConnModalAtom={props.changeConnModalAtom}
                 />
             </Show>
-            <BackendTag back={blockData()?.meta?.["remote:backend"] as string | undefined} preview={props.preview} />
             <div class="block-frame-textelems-wrapper">
                 {inlineHeaderElems()}
                 <Show when={props.error != null}>

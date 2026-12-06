@@ -280,7 +280,7 @@ describe("the header", () => {
         expect(q(withHeader.view.container, '[data-testid="stats"]')!.getAttribute("data-noheader")).toBe("false");
     });
 
-    it("shows the tmux chip in the pane's own header, whatever the pane labels say, beside the connection button", () => {
+    it("shows the tmux chip first in the pane's own header, whatever the pane labels say, so a narrow pane clips its tabs instead", () => {
         setFullConfigAtom({ settings: { "pane-labels": { enabled: false } } } as never);
         const t = setup({
             noHeader: false,
@@ -292,7 +292,7 @@ describe("the header", () => {
         expect(chip).not.toBeNull();
         expect(chip.textContent).toBe("tmux");
         expect(chip.querySelector(".ui-tag")?.getAttribute("title")).toContain("tmux");
-        expect(chip.previousElementSibling?.classList.contains("connection-button")).toBe(true);
+        expect(chip.nextElementSibling?.classList.contains("block-frame-default-header-iconview")).toBe(true);
     });
 
     it("shows no tmux chip for a pane whose durable session the helper holds", () => {
