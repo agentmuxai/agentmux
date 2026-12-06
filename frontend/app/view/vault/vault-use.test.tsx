@@ -61,6 +61,7 @@ import { VaultUseItem as UsePrompt } from "./vault-requests-list";
 import { clipMiddle, clock, siteOf } from "./vault-clip";
 import { cardAnswerText } from "./vault-use-card";
 import { VaultEntries } from "./vault-entries";
+import { resetPinnedCard } from "./vault-details-card";
 import { refreshVault } from "./vault-store";
 
 const calls = (op: string) => vault.mock.calls.filter((c) => c[0] === op).map((c) => c[1] ?? {});
@@ -558,11 +559,22 @@ describe("the sites an entry may be filled into", () => {
         ];
         await refreshVault();
     });
-    afterEach(cleanup);
+    afterEach(() => {
+        resetPinnedCard();
+        cleanup();
+    });
+
+    /** Opens the entry's details panel (in document.body, outside its row): the grants and their revoke buttons are in it. */
+    const openPanel = async (): Promise<HTMLElement> => {
+        const line = (await screen.findByText("Alex")).closest("tr") as HTMLElement;
+        expect(line.querySelector(".vault-grant")).toBeNull();
+        fireEvent.click(within(line).getByRole("button", { name: "Details of Alex" }));
+        return document.querySelector<HTMLElement>(".vault-details")!;
+    };
 
     it("lists each site with a way to revoke it", async () => {
         render(() => <VaultEntries section="personal" />);
-        const row = (await screen.findByText("Alex")).closest("tr") as HTMLElement;
+        const row = await openPanel();
         expect(row.textContent).toContain("www.irs.gov");
         expect(row.textContent).toContain("ssa.gov");
         fireEvent.click(within(row).getByRole("button", { name: "Stop filling Alex on www.irs.gov without asking" }));
@@ -573,7 +585,7 @@ describe("the sites an entry may be filled into", () => {
         entries = [{ ...entries[0], grants: ["https://www.irs.gov", "command:Agent1:value"] }];
         await refreshVault();
         render(() => <VaultEntries section="personal" />);
-        const row = (await screen.findByText("Alex")).closest("tr") as HTMLElement;
+        const row = await openPanel();
         expect(row.textContent).toContain("Agents may run commands with it");
         expect(within(row).queryByRole("button", { name: /Stop filling Alex on command/ })).toBeNull();
         fireEvent.click(within(row).getByRole("button", { name: "Stop Agent1 (value) running commands with Alex without asking" }));
@@ -584,7 +596,7 @@ describe("the sites an entry may be filled into", () => {
         entries = [{ ...entries[0], kind: "login", grants: ["signin:Agent1|personal|https://accounts.example.com"] }];
         await refreshVault();
         render(() => <VaultEntries section="personal" />);
-        const row = (await screen.findByText("Alex")).closest("tr") as HTMLElement;
+        const row = await openPanel();
         expect(row.textContent).toContain("Agents may sign in with it");
         expect(row.textContent).not.toContain("Agents may fill it on");
         fireEvent.click(within(row).getByRole("button", { name: "Stop signing in with Alex without asking for Agent1 on accounts.example.com" }));
@@ -597,7 +609,7 @@ describe("the sites an entry may be filled into", () => {
         shareList = { shares: [{ agent: "uid-7", name: "Tester", uses: 0, last_used_ms: 0 }], agents: [{ uid: "uid-8", name: "Other" }] };
         await refreshVault();
         render(() => <VaultEntries section="personal" />);
-        const row = (await screen.findByText("Alex")).closest("tr") as HTMLElement;
+        const row = await openPanel();
         await waitFor(() => expect(row.textContent).toContain("Tester on example.com (sign-in prompt Staff area)"));
         expect(row.textContent).not.toContain("uid-7");
         // Taking it back still names the stored grant.
