@@ -201,14 +201,15 @@ export const PROVIDER_GUIDES: ProviderGuide[] = [
         pointers: [{ label: "Copilot plans", url: read2(COPILOT_PLANS, COPILOT_PLANS) }],
     },
     {
-        // xAI has no account to connect here: Grok Build asks for its own sign-in.
+        // xAI: Grok Build's own sign-in, run from here (ProviderLoginPanel) the way Codex's is.
         brand: "xai",
         options: [
             {
-                kind: "inside",
-                title: "Grok Build signs in inside the agent",
+                kind: "signin",
+                cli: "grok",
+                title: "Sign in with Grok",
                 what: read2(
-                    "Grok Build opens your browser to sign in the first time it runs, or shows a code to enter on a remote machine. Open a Grok agent and it asks you.",
+                    "Opens the Grok sign-in page in your browser and shows a code to confirm there. No key to copy.",
                     GROK_AUTH
                 ),
                 drives: ["Grok Build"],

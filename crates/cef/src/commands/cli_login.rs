@@ -1020,7 +1020,8 @@ fn capture_cred_baseline(
     config_dir_env_var: &str,
 ) -> Option<(std::path::PathBuf, Option<std::time::SystemTime>)> {
     let dir = auth_env.get(config_dir_env_var)?;
-    let file = if config_dir_env_var == "CODEX_HOME" { "auth.json" } else { ".credentials.json" };
+    // Codex and Grok Build keep their sign-in in `auth.json`; Claude and OpenClaw in `.credentials.json`.
+    let file = if matches!(config_dir_env_var, "CODEX_HOME" | "GROK_HOME") { "auth.json" } else { ".credentials.json" };
     let path = std::path::Path::new(dir).join(file);
     let mtime = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
     Some((path, mtime))
@@ -1377,7 +1378,7 @@ mod capture_cred_baseline_tests {
     #[test]
     fn reports_none_mtime_for_a_credential_file_that_does_not_exist_yet() {
         let dir = std::env::temp_dir().join(format!("cli-login-baseline-test-{}", std::process::id()));
-        for (var, file) in [("CLAUDE_CONFIG_DIR", ".credentials.json"), ("CODEX_HOME", "auth.json")] {
+        for (var, file) in [("CLAUDE_CONFIG_DIR", ".credentials.json"), ("CODEX_HOME", "auth.json"), ("GROK_HOME", "auth.json")] {
             let env = HashMap::from([(var.to_string(), dir.to_string_lossy().to_string())]);
             let (path, mtime) = capture_cred_baseline(&env, var).expect("config dir was set");
             assert!(path == dir.join(file) && mtime.is_none(), "{var}: {path:?}; fresh mint: no file yet");

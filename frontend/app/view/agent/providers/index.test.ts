@@ -169,8 +169,11 @@ describe("getProviderList", () => {
         for (const id of ["grok", "muse"] as const) {
             expect(PROVIDERS[id].authType).toBe("oauth");
             expect(PROVIDERS[id].authCheckCommand).toEqual([]);
-            expect(PROVIDERS[id].authLoginCommand).toEqual(["login"]);
+            expect(PROVIDERS[id].authLoginCommand).toEqual(id === "grok" ? ["login", "--device-auth"] : ["login"]);
             expect(PROVIDERS[id].authConfigDirEnvVar).toBe(expected[id]);
         }
+        // Grok's device-code login prints its sign-in URL, so the in-app sign-in captures it; Muse's prints none.
+        expect(PROVIDERS.grok.headlessLoginUrlUnsupported).toBeUndefined();
+        expect(PROVIDERS.muse.headlessLoginUrlUnsupported).toBe(true);
     });
 });

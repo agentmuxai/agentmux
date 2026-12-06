@@ -172,11 +172,11 @@ describe("ProviderGuideDetails", () => {
 });
 
 describe("the tiles that have no sign-in to run", () => {
-    it("gives xAI text only: a tile with no way to connect, and a guide with nothing to pick", () => {
+    it("gives xAI Grok Build's own sign-in and nothing to pick between: one browser sign-in, no key path", () => {
         const xai = SERVICE_CATALOG.find((t) => t.id === "xai");
-        expect(xai?.authModes).toEqual([]);
-        expect(xai?.signIn).toBeUndefined();
-        expect(guideFor("xai")?.options.map((o) => o.kind)).toEqual(["inside"]);
+        expect(xai?.authModes).toEqual(["oauth"]);
+        expect(xai?.signIn).toEqual({ provider: "grok", brand: "Grok" });
+        expect(guideFor("xai")?.options.map((o) => [o.kind, o.cli])).toEqual([["signin", "grok"]]);
     });
 
     it("puts Copilot under GitHub as text, with no sign-in of its own", () => {
@@ -185,7 +185,7 @@ describe("the tiles that have no sign-in to run", () => {
         expect(github?.options[0].plans?.value).toContain("Copilot Pro+");
         expect(SERVICE_CATALOG.find((t) => t.id === "github")?.signIn).toBeUndefined();
         const signIns = PROVIDER_GUIDES.flatMap((g) => g.options).filter((o) => o.kind === "signin");
-        expect(signIns.filter((o) => o.cli === "copilot" || o.cli === "grok")).toEqual([]);
+        expect(signIns.filter((o) => o.cli === "copilot")).toEqual([]);
     });
 });
 
@@ -256,12 +256,15 @@ describe("OtherAgentsSection", () => {
 });
 
 describe("the tile guides draw", () => {
-    it("Grok Build's sign-in in plain view, with its docs page", () => {
-        const { container } = render(() => <ProviderGuideInside guide={guideFor("xai")!} />);
-        expect(container.querySelector("details")).toBeNull();
-        expect(screen.getByText("Grok Build signs in inside the agent")).toBeTruthy();
-        screen.getByRole("button", { name: "Grok Build docs" }).click();
-        expect(openLink).toHaveBeenCalledWith("https://docs.x.ai/build/overview");
+    it("Grok Build's single sign-in has nothing to pick between, so neither guide draws it", () => {
+        const g = guideFor("xai")!;
+        const inside = render(() => <ProviderGuideInside guide={g} />);
+        expect(inside.container.querySelector(".accounts-guide")).toBeNull();
+        inside.unmount();
+        const details = render(() => <ProviderGuideDetails guide={g} />);
+        expect(details.container.querySelector(".accounts-guide")).toBeNull();
+        expect(screen.queryByText("Which one should I pick?")).toBeNull();
+        expect(g.pointers.map((p) => p.url.value)).toEqual(["https://docs.x.ai/build/overview"]);
     });
 
     it("Copilot's plans under GitHub, with nothing to pick between", () => {
