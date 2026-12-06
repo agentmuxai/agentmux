@@ -149,7 +149,9 @@ pub fn note_opener(meta: &mut crate::backend::obj::MetaMapType, opener: Option<&
     }
 }
 
-/// The grant for the agent with `agent_uid`, through the block it last launched in. `None` when it has none.
+/// The grant for the agent with `agent_uid`, through the block it last launched in. `None` when it has none, and when that
+/// block now runs a different agent: a block's grant is for the agent it runs, never for whoever opened a pane from it earlier.
+// The `lives_on` fallback scans every block on each spawn that needs it; use an index by agent id if spawn latency shows it.
 pub fn key_for_agent_uid(mstore: &crate::backend::storage::store::Store, agent_uid: &str) -> Option<String> {
     let agent_uid = agent_uid.trim();
     let launched = mstore.instance_get(agent_uid).ok().flatten().map(|i| i.block_id).filter(|b| !b.is_empty());
@@ -157,7 +159,9 @@ pub fn key_for_agent_uid(mstore: &crate::backend::storage::store::Store, agent_u
         let blocks = mstore.get_all::<crate::backend::obj::Block>().ok()?;
         blocks.into_iter().find(|b| crate::backend::obj::block_meta_agent_id(&b.meta) == Some(agent_uid)).map(|b| b.oid)
     };
-    key_for_agent_block(mstore, &launched.or_else(lives_on)?)
+    let block = launched.or_else(lives_on)?;
+    let runs_it = mstore.instance_get_active_for_block(&block).ok().flatten().is_some_and(|i| i.id == agent_uid);
+    runs_it.then(|| key_for_agent_block(mstore, &block)).flatten()
 }
 
 #[cfg(test)]

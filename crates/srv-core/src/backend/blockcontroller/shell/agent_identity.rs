@@ -118,5 +118,13 @@ mod tests {
         assert_eq!(controller_of(&store, "block-keyed-plain").pane_key(&unknown), "instance-key");
         // A person's terminal keeps the key.
         assert_eq!(controller_of(&store, "block-keyed-plain").pane_key(&Default::default()), "instance-key");
+        // A block that now runs another agent hands that agent's grant to nothing the first agent opened.
+        let mut other = crate::backend::storage::agents::test_agent_def("uid-other", "Other", "test-no-credentials", "host", 1, "");
+        other.slug = "other".to_string();
+        store.agent_def_insert(&mut other).unwrap();
+        let mut reused = store.get::<crate::backend::obj::Block>("block-keyed-agent").unwrap().unwrap();
+        reused.meta.insert("agentId".to_string(), serde_json::json!("uid-other"));
+        store.update(&mut reused).unwrap();
+        assert_eq!(controller_of(&store, "block-keyed-plain").pane_key(&opened), "instance-key");
     }
 }
