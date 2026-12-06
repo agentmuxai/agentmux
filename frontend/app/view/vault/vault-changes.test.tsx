@@ -26,7 +26,7 @@ vi.mock("./vault-store", () => ({
     dismissProposal: (id: string, field: string, at: number) => dismissProposal(id, field, at),
 }));
 
-import { markOf, stripText, VaultChangesStrip } from "./vault-changes";
+import { changesWords, markOf, needsWords, othersOf, proposalsOf, proposalWaiting, VaultChangesStrip } from "./vault-changes";
 
 const change = (over: Partial<AgentChange>): AgentChange => ({
     seq: 1,
@@ -72,13 +72,72 @@ describe("Changes by agents", () => {
     it("says how many changes wait, and opens the list behind Review, with no modal", async () => {
         setChanges([added]);
         render(() => <VaultChangesStrip />);
-        expect(screen.getByRole("status").textContent).toContain("1 change by an agent since you last looked");
+        expect(screen.getByRole("status").textContent).toContain("1 change by an agent");
         expect(document.querySelector(".vault-change")).toBeNull();
+        // Seen all is on the bar, not behind Review.
+        expect(screen.getByRole("button", { name: "Seen all" })).toBeTruthy();
         fireEvent.click(screen.getByRole("button", { name: "Review" }));
         const row = await waitFor(() => document.querySelector<HTMLElement>('[data-seq="1"]')!);
         expect(row.textContent).toContain("builder added Mail key");
         expect(document.querySelector('[role="dialog"], [aria-modal="true"]')).toBeNull();
-        expect(stripText(3)).toBe("3 changes by agents since you last looked.");
+        expect(changesWords(3)).toBe("changes by agents");
+        expect(needsWords(2)).toBe("proposals need your answer");
+    });
+
+    it("opens on the proposals waiting, apart from the other changes, with no click", () => {
+        setChanges([added, proposal, replaced]);
+        render(() => <VaultChangesStrip />);
+        const bar = screen.getByRole("status").textContent ?? "";
+        expect(bar).toContain("1 proposal needs your answer");
+        expect(bar).toContain("2 changes by agents");
+        expect(document.querySelector(".vault-changes")?.getAttribute("data-tone")).toBe("needs");
+        const rows = [...document.querySelectorAll<HTMLElement>(".vault-changes__proposals .vault-change")];
+        expect(rows.map((r) => r.dataset.seq)).toEqual(["3"]);
+        // The other changes wait behind Review.
+        expect(document.querySelector('[data-seq="1"]')).toBeNull();
+        // The before and after is shown for the eye and hidden from a screen reader, which has the sentence.
+        const diff = rows[0].querySelector(".vault-change__diff")!;
+        expect(diff.textContent).toBe("https://intranet.example.com→https://intranet2.example.com");
+        expect(diff.getAttribute("aria-hidden")).toBe("true");
+    });
+
+    it("is in the accent tone while only plain changes wait", () => {
+        setChanges([added]);
+        render(() => <VaultChangesStrip />);
+        expect(document.querySelector(".vault-changes")?.getAttribute("data-tone")).toBe("info");
+        expect(screen.getByRole("status").textContent).not.toContain("proposal");
+    });
+
+    it("lists the proposals oldest first, two open and the rest behind Show more", () => {
+        const at = (n: number) => proposal.proposal && { ...proposal.proposal, at: 1700000000000 + n };
+        const mk = (seq: number, n: number) => change({ ...proposal, seq, entry_id: `login-${seq}`, entry_label: `Login ${seq}`, proposal: at(n) });
+        setChanges([mk(10, 3), mk(11, 1), mk(12, 2), mk(13, 4)]);
+        render(() => <VaultChangesStrip />);
+        const seqs = () => [...document.querySelectorAll<HTMLElement>(".vault-changes__proposals .vault-change")].map((r) => r.dataset.seq);
+        expect(seqs()).toEqual(["11", "12"]);
+        expect(screen.getByRole("status").textContent).toContain("4 proposals need your answer");
+        fireEvent.click(screen.getByRole("button", { name: "Show 2 more" }));
+        expect(seqs()).toEqual(["11", "12", "10", "13"]);
+        fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+        expect(seqs()).toEqual(["11", "12"]);
+    });
+
+    it("says which entries have a proposal waiting, so their rows can", () => {
+        expect(proposalWaiting("login-intranet", [proposal, added])).toBe(true);
+        expect(proposalWaiting("api-key-mail", [proposal, added])).toBe(false);
+        expect(proposalsOf([added, proposal]).map((c) => c.seq)).toEqual([3]);
+        expect(othersOf([added, proposal]).map((c) => c.seq)).toEqual([1]);
+    });
+
+    it("takes the person to an entry's row from its change", async () => {
+        setChanges([proposal, added]);
+        const show = vi.fn();
+        render(() => <VaultChangesStrip onShowEntry={show} />);
+        fireEvent.click(screen.getByRole("button", { name: "Show entry: Intranet" }));
+        expect(show).toHaveBeenCalledWith("login-intranet");
+        fireEvent.click(screen.getByRole("button", { name: "Review" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Show entry: Mail key" }));
+        expect(show).toHaveBeenLastCalledWith("api-key-mail");
     });
 
     it("lists a proposal and a replaced value of an entry you made first, each saying what it would do", async () => {

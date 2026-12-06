@@ -92,8 +92,10 @@
     }
 }
 
-// What agents changed that the person has not looked at: one quiet line above the sections, and a list behind Review. It wraps at
-// any width, so it needs no sideways scroll; nothing in it is a modal.
+// What agents changed that the person has not looked at: a band above the sections. Proposals waiting for the person
+// come first and open, in the warning tone; other changes are a count with Review and Seen all on the bar, in the
+// accent tone. It wraps at any width, so it needs no sideways scroll; nothing in it is a modal. The count's badge is a
+// wash with the main text on it (as the kit's Pill is), so it reads on every theme; the tone is also in the words.
 .vault-changes {
     flex: 0 0 auto;
     margin-top: var(--space-2);
@@ -101,6 +103,17 @@
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
     background: var(--main-bg-color);
+
+    &[data-tone="needs"] {
+        border-color: var(--warning-line-heavy);
+        border-inline-start: 4px solid var(--warning-color);
+        background: linear-gradient(var(--warning-bg), var(--warning-bg)), var(--main-bg-color);
+    }
+
+    &[data-tone="info"] {
+        border-color: var(--accent-line-heavy);
+        background: linear-gradient(var(--accent-bg), var(--accent-bg)), var(--main-bg-color);
+    }
 }
 
 .vault-changes__bar {
@@ -108,12 +121,37 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
+    font-weight: 600;
+
+    // The buttons follow the counts, at the end of the line when there is room.
+    .ui-button:first-of-type {
+        margin-inline-start: auto;
+    }
 }
 
-.vault-changes__text {
-    flex: 1 1 12rem;
+.vault-changes__group {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
     min-width: 0;
     overflow-wrap: anywhere;
+}
+
+.vault-changes__count {
+    display: inline-grid;
+    place-items: center;
+    min-width: 1.5em;
+    padding: 0 var(--space-1);
+    border: 1px solid var(--accent-line-vivid);
+    border-radius: 999px;
+    background: var(--accent-bg-strong);
+    color: var(--main-text-color);
+    font-weight: 700;
+
+    .vault-changes__group[data-tone="needs"] > & {
+        border-color: var(--warning-line-vivid);
+        background: var(--warning-bg-strong);
+    }
 }
 
 .vault-changes__list {
@@ -125,6 +163,16 @@
     list-style: none;
 }
 
+// A pile of proposals scrolls inside the band, so the strip never takes the pane.
+.vault-changes__proposals {
+    max-height: min(40vh, 24rem);
+    overflow-y: auto;
+}
+
+.vault-changes__more {
+    margin-top: var(--space-1);
+}
+
 .vault-change {
     display: flex;
     flex-direction: column;
@@ -132,12 +180,32 @@
     padding: var(--space-2);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
+    background: var(--main-bg-color);
     overflow-wrap: anywhere;
 
     // A proposal, and a new value on an entry the person made, come first and say so by their edge.
     &[data-first] {
         border-inline-start: 3px solid var(--accent-color);
     }
+
+    &[data-kind="proposal"] {
+        border-inline-start-color: var(--warning-color);
+    }
+}
+
+// A proposal's before and after: the old value struck, the new one marked by the arrow and the words either side.
+.vault-change__diff {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-2);
+    font-family: var(--font-mono, monospace);
+    font-size: var(--text-sm);
+}
+
+.vault-change__from {
+    color: var(--secondary-text-color);
+    text-decoration: line-through;
 }
 
 .vault-change__reason {
