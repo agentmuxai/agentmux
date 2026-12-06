@@ -46,12 +46,14 @@ describe("the access data", () => {
     });
 
     it("gives every claim a source on https and a day that has already passed", () => {
+        // Later than CHECKED: a claim re-read after the 2026-10-29 snapshot is still in the past.
+        const today = new Date("2026-12-06T12:00:00Z");
         for (const a of PROVIDER_ACCESS) {
             for (const c of claimsOf(a)) {
                 expect(c.text.trim().length, a.provider).toBeGreaterThan(0);
                 expect(c.source.startsWith("https://"), `${a.provider}: ${c.source}`).toBe(true);
                 expect(c.verifiedOn, a.provider).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-                expect(daysSince(c.verifiedOn, CHECKED), `${a.provider}: ${c.verifiedOn}`).toBeGreaterThanOrEqual(0);
+                expect(daysSince(c.verifiedOn, today), `${a.provider}: ${c.verifiedOn}`).toBeGreaterThanOrEqual(0);
             }
         }
     });
@@ -79,8 +81,9 @@ describe("the access data", () => {
         expect(gemini).not.toMatch(/paid Gemini API key/);
         expect(gemini).toMatch(/free one/);
         const grok = getCliCatalogEntry("grok")!.popoverMarkdown;
-        expect(grok).not.toMatch(/SuperGrok or X Premium\+/);
+        expect(grok).toMatch(/SuperGrok or X Premium subscription/);
         expect(grok).toMatch(/free to try/);
+        expect(grok).not.toMatch(/aren't published|Grok 4\.6/);
         for (const provider of ["gemini", "grok"]) expect(getProviderAccess(provider)?.free).toBeDefined();
     });
 });
@@ -255,5 +258,19 @@ describe("the free sign-up guide", () => {
     it("is offered for exactly the three sign-in providers", () => {
         const offered = PROVIDER_ACCESS.map((a) => a.provider).filter((p) => freeGuideFor(p, CHECKED) !== null);
         expect(offered.sort()).toEqual(["copilot", "grok", "opencode"]);
+    });
+
+    it("leads Grok with the subscription, and still says it is free to try without one", () => {
+        const now = new Date("2026-12-06T12:00:00Z");
+        const g = freeGuideFor("grok", now)!;
+        expect(g.titleKey).toBe("account");
+        expect(g.lead).toBe("Sign in with your Grok or X account");
+        expect(g.limits).toBe(
+            "A SuperGrok or X Premium subscription on it is used; without one, Grok Build is free to try with limits."
+        );
+        expect(g.catches.join(" ")).not.toMatch(/4\.5|aren't published|launch announcement/);
+        expect(g.steps.join(" ")).toMatch(/device-code/);
+        expect(g.signupUrl).toBe("https://grok.com/pricing");
+        expect(g.checked).toEqual({ date: "2026-12-06", state: "fresh", text: "checked 2026-12-06" });
     });
 });
