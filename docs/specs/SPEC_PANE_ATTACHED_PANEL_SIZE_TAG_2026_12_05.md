@@ -1,6 +1,6 @@
 # A small panel over a browser page: the size tag, as a reusable "pane-attached panel"
 
-**Status:** active — approved 2026-12-05 (Jory@narko, task 49237). Phase 1 (geometry, registry, `PanePanel`, `panePanelMode`, tests; the tag unchanged on screen) is built in PR #9171 (task 49238); phase 0 (the pixel probe) is run on a testbed host; phases 2 and 3 (the host cuts the hole) are not built.
+**Status:** active — approved 2026-12-05 (Jory@narko, task 49237). Phase 0 (the pixel probe) ran on a Windows child-window build; phase 1 (geometry, registry, `PanePanel`, `panePanelMode`; tag unchanged) merged in PR #9171; phase 2 (the hole on Windows child windows, frontend only) is built in the PR that follows it (task 49238); phase 3 (macOS, Linux, Views; needs a probe on each first) is not built.
 **Area:** layout, browser panes
 **Code read at:** origin/main 1865407 (0.60.58).
 
@@ -199,6 +199,7 @@ not a second panel visual.
   Linux, which need only their custodians).** Build the pixel probe against current main and against the reverted hole
   attempt, on Windows child windows first. One run each, at two scales. Output: which of H1 to H5 is true, with frames.
   Gate: if H1 or H2 is true, section 6.3 is required, not optional; if only H3, the change is `panelRect` alone.
+- **Phase 0 result (2026-12-05, Windows child windows, a dev build, 100% and 150%).** Run 1 on main: the page is short for exactly the frames the tag shows (the 32 px strip), as designed. Run 2 with the earlier hole attempt: a picture at the far end of a drag shows the red page to the pane's edge and the tag in a clean hole; the tag is present in one unbroken run of frames and the page never short, at both scales. So H1 and H2 are not seen on this backend, and **section 6.3 (the host applies a pane's holes with its move) is not needed there**. At 150% there is a 1 device-pixel fringe on the tag's edges: the earlier attempt rounded the origin and ceiled the size, while the browser paints each edge rounded to the grid. Phase 2 therefore cuts the box the browser paints (`paintBox`: each edge rounded), not a box snapped outward. Not seen: 125% and 200%, a fast drag on a quick window (the dev window was slow), and every other backend.
 - **Phase 1.** `panelRect`, `PanePanel`, `panePanelMode`, the registry, the tests of sections 9.1 and 9.2, the strip as the
   fallback. Behaviour on screen unchanged on every backend (the strip is still used).
 - **Phase 2.** Host change (6.3), the tests of 9.4, `hole` mode on for the child-window backend, probe passes.

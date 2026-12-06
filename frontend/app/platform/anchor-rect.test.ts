@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { holeIn, intersect, panelRect, snapOut, stripCss, toDevice, toLocal, type DeviceRect, type PanelAnchor } from "./anchor-rect";
+import { holeIn, intersect, paintBox, panelRect, snapOut, stripCss, toDevice, toLocal, type DeviceRect, type PanelAnchor } from "./anchor-rect";
 
 const SCALES = [1, 1.25, 1.5, 1.75, 2, 3];
 const ANCHORS: PanelAnchor[] = ["bottom-left", "bottom-right", "top-left", "top-right"];
@@ -21,6 +21,24 @@ describe("toDevice and snapOut", () => {
 
     it("leaves a rectangle on the grid as it is", () => {
         expect(snapOut({ x: 3, y: 4, width: 5, height: 6 })).toEqual({ x: 3, y: 4, width: 5, height: 6 });
+    });
+});
+
+describe("paintBox", () => {
+    it("rounds each edge, not the size: the box the browser paints", () => {
+        // x 10.4 + w 96.3 = 106.7: edges 10 and 107, so 97 wide (a ceil of the width would say 97 too, but not always).
+        expect(paintBox({ x: 10.4, y: 5, width: 96.3, height: 20 }, 1)).toEqual({ x: 10, y: 5, width: 97, height: 20 });
+        // x 10.6 + w 96.3 = 106.9: edges 11 and 107, so 96 wide; a rounded x with a ceiled width would say 97 and over-cut.
+        expect(paintBox({ x: 10.6, y: 5, width: 96.3, height: 20 }, 1)).toEqual({ x: 11, y: 5, width: 96, height: 20 });
+    });
+
+    it("works in device px at a fractional scale", () => {
+        // 150%: x 8.3 CSS = 12.45 dev, right edge 8.3 + 60.1 = 68.4 CSS = 102.6 dev.
+        expect(paintBox({ x: 8.3, y: 100, width: 60.1, height: 21 }, 1.5)).toEqual({ x: 12, y: 150, width: 91, height: 32 });
+    });
+
+    it("is never negative in size for a flat rectangle", () => {
+        expect(paintBox({ x: 1, y: 1, width: 0, height: 0 }, 2)).toEqual({ x: 2, y: 2, width: 0, height: 0 });
     });
 });
 
