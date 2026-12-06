@@ -8,12 +8,21 @@
 // pull requests push out the nightly's warm macOS cache, which takes hours to rebuild. This removes what nobody will read again:
 //   - caches of a pull request that is closed or merged;
 //   - caches of a pull request or a merge queue group not used for three days (a queue group's ref is one-shot: one day);
-//   - caches of any other ref (main, tags) not used for eight days.
+//   - caches of any other ref (main, tags) not used for eight days;
+//   - on one ref, a cache superseded by a newer one of the same family (the same key but for its last eight hex digits, which
+//     follow the lockfile and the manifests: a release changes them, and every push after one saves a new copy) once it is
+//     six hours idle;
+//   - then, if the caches still pass the budget (8 GB, under GitHub's 10 GB cap), the least recently used, until they fit.
+//     GitHub evicts the least recently used at 10 GB, and that is the nightly's macOS cache, read once a day while main's
+//     caches are read on every push; the budget keeps room so that GitHub never has to.
 // It never removes a nightly build-and-test key (the macOS legs' caches), whatever its age.
 //
 // Usage: node scripts/actions-cache-cleanup.mjs [--dry-run]   (GH_TOKEN and GITHUB_REPOSITORY in the environment)
 
 const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+/** What the caches may total after a clean-up: under GitHub's 10 GB cap, with room for what one day's runs save. */
+export const BUDGET = 8e9;
 
 /** The nightly's build-and-test caches: never removed here. */
 export function isNightlyKey(key) {
@@ -38,6 +47,32 @@ export function choose(caches, pullState, now) {
         } else if (idle > 8 * DAY) {
             out.push({ cache, why: "unused for 8 days" });
         }
+    }
+    // Superseded: one ref, one family, a newer cache exists.
+    const gone = new Set(out.map((d) => d.cache.id));
+    const newest = new Map();
+    for (const cache of caches) {
+        const slot = `${cache.ref} ${cache.key.replace(/-[0-9a-f]{8}$/, "")}`;
+        const best = newest.get(slot);
+        if (!best || Date.parse(cache.created_at) > Date.parse(best.created_at)) newest.set(slot, cache);
+    }
+    for (const cache of caches) {
+        if (isNightlyKey(cache.key) || gone.has(cache.id)) continue;
+        const slot = `${cache.ref} ${cache.key.replace(/-[0-9a-f]{8}$/, "")}`;
+        if (newest.get(slot) !== cache && now - Date.parse(cache.last_accessed_at) > 6 * HOUR) {
+            out.push({ cache, why: "superseded by a newer cache of the same family" });
+            gone.add(cache.id);
+        }
+    }
+    // Over the budget: the least recently used first, never a nightly key.
+    let total = caches.filter((c) => !gone.has(c.id)).reduce((n, c) => n + c.size_in_bytes, 0);
+    const lru = caches
+        .filter((c) => !gone.has(c.id) && !isNightlyKey(c.key))
+        .sort((a, b) => Date.parse(a.last_accessed_at) - Date.parse(b.last_accessed_at));
+    for (const cache of lru) {
+        if (total <= BUDGET) break;
+        out.push({ cache, why: "over the 8 GB budget, least recently used" });
+        total -= cache.size_in_bytes;
     }
     return out;
 }
@@ -80,7 +115,7 @@ async function main() {
     }
     const left = caches.filter((c) => !doomed.some((d) => d.cache.id === c.id));
     console.log(`after${dryRun ? " (dry run)" : ""}: ${left.length} caches, ${gb(total(left))} GB; removed ${doomed.length}, ${gb(total(doomed.map((d) => d.cache)))} GB`);
-    if (total(left) > 9e9) console.log("::warning::the caches still total more than 9 GB after the clean-up: GitHub will evict the least recently used");
+    if (total(left) > BUDGET) console.log(`::warning::the caches still total more than ${gb(BUDGET)} GB after the clean-up (the nightly's keys are never removed): GitHub evicts the least recently used past 10 GB`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
