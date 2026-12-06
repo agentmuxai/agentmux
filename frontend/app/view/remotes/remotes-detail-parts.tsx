@@ -133,7 +133,10 @@ export function DetailSettings(props: DetailProps): JSX.Element {
     );
 }
 
-/** The connection's `term:tmuxfallback`, else the global one, else on. Same order as srv's `tmux_fallback_on`. */
+/**
+ * The connection's `term:tmuxfallback`, else the global one, else on. Same order as `tmux_fallback_on`
+ * in `crates/srv-core/src/backend/blockcontroller/durable_mode.rs`.
+ */
 function tmuxFallbackOn(connection: unknown): boolean {
     const global = settingsAtom()?.["term:tmuxfallback"];
     const chosen = connection === true || connection === false ? connection : global;
