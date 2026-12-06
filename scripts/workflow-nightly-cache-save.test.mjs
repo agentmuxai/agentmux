@@ -51,3 +51,28 @@ describe("ci-nightly-build.yml: the macOS leg saves its cache", () => {
         expect(source).toMatch(/save-if: \$\{\{ matrix\.os == 'macos-latest' \}\}/);
     });
 });
+
+describe("the macOS test leg's compile step, when it is cut", () => {
+    const text = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", ".github/workflows/ci-nightly-build.yml"), "utf8").replace(/\r\n/g, "\n");
+    const compile = text.indexOf("      - name: cargo nextest compile (macOS");
+    const end = text.indexOf("\n      - name: cargo nextest run (macOS)", compile);
+    const between = text.slice(compile, end);
+    const cef = text.slice(text.indexOf("      - name: cargo test -p agentmux-cef --features test-authfile"));
+
+    it("has an id the later steps read", () => {
+        expect(compile).toBeGreaterThan(0);
+        expect(between).toMatch(/^ {8}id: compile$/m);
+    });
+
+    it("is followed by a step that ends the cargo and rustc a cut leaves running, when the compile failed", () => {
+        expect(between).toMatch(/- name: End what the cut compile left running \(macOS\)/);
+        expect(between).toMatch(/steps\.compile\.outcome == 'failure'/);
+        expect(between).toMatch(/pkill -x cargo \|\| true/);
+        expect(between).toMatch(/pkill -x rustc \|\| true/);
+    });
+
+    it("keeps the agentmux-cef step from waiting on that lock", () => {
+        const condition = /^ {8}if: (.*)$/m.exec(cef)?.[1] ?? "";
+        expect(condition).toMatch(/matrix\.os == 'macos-latest' && steps\.compile\.outcome == 'failure'/);
+    });
+});
