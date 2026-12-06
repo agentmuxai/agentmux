@@ -2541,7 +2541,7 @@
     "connectors.line.aws": "Let agents use an AWS IAM role",
     "connectors.line.openai": "ChatGPT sign-in, or an API key",
     "connectors.line.anthropic": "Claude, by browser sign-in or an API key",
-    "connectors.line.xai": "Grok Build signs in inside the agent",
+    "connectors.line.xai": "Grok Build, by browser sign-in with your Grok or X account",
     "connectors.line.slack": "Read and send Slack messages",
     "connectors.line.custom": "Any service that takes a bearer token",
     "connectors.state.connected": "Connected",
