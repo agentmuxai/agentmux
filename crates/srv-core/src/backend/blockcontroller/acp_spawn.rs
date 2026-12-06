@@ -7,6 +7,7 @@
 //! behaviour.
 
 use super::*;
+use crate::backend::harness_options;
 
 /// The stdout reader task's captures, and the handling of one line of the agent's output.
 struct AcpStdoutReader {
@@ -524,28 +525,104 @@ impl AcpStdoutReader {
         loaded
     }
 
-    /// Record the model a harness's `session/new` or `session/resume` answer names, for the harnesses that report one.
-    /// The pane's provider is read from the store, so this runs only on the few lines that carry `configOptions`.
-    fn observe_harness_model(&self, json: &serde_json::Value) {
-        let provider = self
-            .mstore_clone
-            .as_ref()
-            .and_then(|s| s.get::<crate::backend::obj::Block>(&self.block_id_stdout).ok().flatten())
-            .map(|b| crate::backend::providers::resolve_provider_alias(&crate::backend::obj::meta_get_string(&b.meta, "agentProvider", "")).to_string());
+    /// The provider of this reader's pane, from the store.
+    fn pane_provider(&self) -> Option<String> {
+        let block = self.mstore_clone.as_ref()?.get::<crate::backend::obj::Block>(&self.block_id_stdout).ok().flatten()?;
+        Some(crate::backend::providers::resolve_provider_alias(&crate::backend::obj::meta_get_string(&block.meta, "agentProvider", "")).to_string())
+    }
+
+    /// What a message says of the harness's model and effort (`session/new`, `session/load`, `session/resume`, a
+    /// `config_option_update` or the answer to a switch): the model is the pane's, the models it lists are what its harness's
+    /// menu offers, the pane carries what it runs and can take, and the answer to a switch ends that switch's wait. A session
+    /// that has just opened is then moved to what the person picked for the pane.
+    fn observe_harness_options(&self, json: &serde_json::Value, opened: Option<&str>) {
+        let Some(config_options) = harness_options::config_options_of(json) else { return };
+        let options = harness_options::options_of(config_options);
+        let provider = self.pane_provider();
         if let Some(model) = provider.as_deref().and_then(|p| model_the_harness_reports(p, json)) {
             crate::backend::context_reading::observe_acp_model(&self.block_id_stdout, &model);
+        } else {
+            self.publish_effective(&options);
+        }
+        if let Some(provider) = provider.as_deref() {
+            harness_options::record(provider, harness_options::catalog_models(json.get("result").or_else(|| json.get("params")).unwrap_or(json), &options));
+        }
+        self.write_pane_options(&options);
+        self.inner_clone.lock().unwrap().harness = options.clone();
+        if let Some(session) = opened {
+            self.move_to_choice(session, &options);
         }
     }
 
-    fn on_session(&self, json: &serde_json::Value, loaded: Option<String>) {
-        if json.pointer("/result/configOptions").is_some() {
-            self.observe_harness_model(json);
+    /// The model and effort the harness reports running, told to the Agents list and the pane's header as the CLI's own
+    /// report (`effective`), which is what a harness's `configOptions` are.
+    fn publish_effective(&self, options: &harness_options::Options) {
+        let Some(broker) = self.broker_clone.as_ref() else { return };
+        let model = options.model.as_ref().map(|m| m.current.clone());
+        let effort = options.effort.as_ref().map(|e| e.current.clone());
+        if model.is_none() && effort.is_none() {
+            return;
         }
+        let running = crate::backend::agent_runtime::SpawnRuntime { model: model.clone(), effort: effort.clone(), permission_mode: None };
+        let effective = crate::backend::agent_runtime::EffectiveRuntime { model, effort };
+        crate::backend::agent_runtime::publish_agent_runtime(broker, &self.block_id_stdout, Some(&running), false, Some(&effective));
+    }
+
+    /// Put what the harness runs (and the levels it takes) on the pane, for its model menu and header.
+    fn write_pane_options(&self, options: &harness_options::Options) {
+        let (Some(store), Some(bus)) = (self.mstore_clone.as_ref(), self.event_bus_clone.as_ref()) else { return };
+        let mut update = crate::backend::obj::MetaMapType::new();
+        update.insert(harness_options::META_KEY.to_string(), harness_options::pane_meta(options));
+        let oref = format!("block:{}", self.block_id_stdout);
+        match crate::backend::wcore::object_meta::update_object_meta(store, &oref, &update) {
+            Ok(()) => core::broadcast_block_update(store, bus, &self.block_id_stdout),
+            Err(e) => tracing::warn!(block_id = %self.block_id_stdout, error = %e, "could not put the harness's model on the pane"),
+        }
+    }
+
+    /// A session just opened: switch it to the model and effort the person picked for the pane (`agent:harness-choice`), and
+    /// to the model the pane's runtime names when the harness lists it (an agent created with a model picked).
+    fn move_to_choice(&self, session: &str, options: &harness_options::Options) {
+        let Some(block) = self.mstore_clone.as_ref().and_then(|s| s.get::<crate::backend::obj::Block>(&self.block_id_stdout).ok().flatten()) else { return };
+        let mut choice = block.meta.get(harness_options::CHOICE_META_KEY).cloned().unwrap_or_else(|| serde_json::json!({}));
+        if choice.get("model").is_none() {
+            if let Some(model) = block.meta.get("agent:runtime").and_then(|r| r.get("model")).cloned() {
+                choice["model"] = model;
+            }
+        }
+        let inner = self.inner_clone.lock().unwrap();
+        let Some(tx) = inner.stdin_tx.as_ref() else { return };
+        for (config_id, value) in harness_options::switches_to_apply(options, Some(&choice)) {
+            let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
+            let request = serde_json::json!({
+                "jsonrpc": "2.0", "id": id, "method": "session/set_config_option",
+                "params": { "sessionId": session, "configId": config_id, "value": value },
+            });
+            if tx.try_send(request.to_string()).is_err() {
+                tracing::warn!(block_id = %self.block_id_stdout, "[acp] the picked model could not be sent — channel full or closed");
+            }
+        }
+    }
+
+    /// The answer to a switch `switch_harness_option` sent: ends its wait, with the harness's own words when it refused.
+    fn answer_option_switch(&self, json: &serde_json::Value) {
+        let Some(id) = json.get("id").and_then(|v| v.as_u64()) else { return };
+        let Some(waiting) = self.inner_clone.lock().unwrap().option_switches.remove(&id) else { return };
+        let answer = match json.get("error") {
+            Some(e) if !e.is_null() => Err(e.get("message").and_then(|m| m.as_str()).unwrap_or("the harness refused").to_string()),
+            _ => Ok(()),
+        };
+        let _ = waiting.send(answer);
+    }
+
+    fn on_session(&self, json: &serde_json::Value, loaded: Option<String>) {
         let session = json
             .pointer("/result/sessionId")
             .and_then(|v| v.as_str())
             .map(str::to_string)
             .or(loaded);
+        self.answer_option_switch(json);
+        self.observe_harness_options(json, session.as_deref());
         if let Some(sid_owned) = session {
             {
                 let sid = sid_owned.as_str();
@@ -773,7 +850,7 @@ impl AcpStdoutReader {
 
 /// The model a harness says it runs in its `session/new` or `session/resume` answer, for the harnesses whose answer is read for it.
 /// Only the DeepSeek Harness's: its choice's name is the model id, and its pane has no model of its own to show. Another
-/// harness's choice names are display strings, which would stand in for an id wherever the model is compared.
+/// harness's model is read from its options as they are (`harness_options`) and told as the CLI's own report.
 pub(super) fn model_the_harness_reports(provider: &str, json: &serde_json::Value) -> Option<String> {
     (provider == "dsh").then(|| model_of_config_options(json)).flatten()
 }
@@ -860,6 +937,69 @@ mod brake_tests {
         crate::backend::context_reading::observe_acp_model("brake-model-block", "deepseek-v4-flash");
         assert_eq!(crate::backend::context_reading::get("brake-model-block").and_then(|r| r.model).as_deref(), Some("deepseek-v4-flash"));
         crate::backend::context_reading::forget("brake-model-block");
+    }
+
+    fn grok_rows() -> Vec<String> {
+        include_str!("acp_fixtures/grok-1.0.92-signed-in-model-options.jsonl").lines().map(str::to_string).collect()
+    }
+
+    /// An open session on a Grok Build that has said what it lists; `rx` is what the controller writes to it.
+    fn grok_session() -> (AcpController, AcpStdoutReader, mpsc::Receiver<String>) {
+        let c = AcpController::new("tab".into(), "brake-grok-block".into(), None, None, None, None);
+        let (tx, rx) = mpsc::channel(32);
+        c.set_session_for_test(tx, "sess-1");
+        let r = reader_of(&c);
+        r.handle_line(grok_rows()[0].clone());
+        (c, r, rx)
+    }
+
+    #[tokio::test]
+    async fn a_switch_is_sent_as_plain_text_and_ends_when_the_harness_answers() {
+        let (c, r, mut rx) = grok_session();
+        let answered = grok_rows()[2].replace("\"id\":4", "\"id\":99");
+        let switch = c.switch_harness_option("model", "grok-4.6");
+        let harness = async {
+            let sent: serde_json::Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+            assert_eq!(sent["method"], "session/set_config_option");
+            assert_eq!(sent["params"], json!({ "sessionId": "sess-1", "configId": "model", "value": "grok-4.6" }));
+            r.handle_line(answered.replace("\"id\":99", &format!("\"id\":{}", sent["id"])));
+        };
+        let (result, ()) = tokio::join!(switch, harness);
+        assert_eq!(result, Ok(()));
+        assert!(c.inner.lock().unwrap().option_switches.is_empty(), "nothing is left waiting");
+    }
+
+    #[tokio::test]
+    async fn the_harness_refusing_a_switch_gives_its_reason() {
+        let (c, r, mut rx) = grok_session();
+        let refusal = grok_rows()[3].clone();
+        let switch = c.switch_harness_option("effort", "low");
+        let harness = async {
+            let sent: serde_json::Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+            assert_eq!(sent["params"]["configId"], "reasoning_effort");
+            r.handle_line(refusal.replace("\"id\":5", &format!("\"id\":{}", sent["id"])));
+        };
+        let (result, ()) = tokio::join!(switch, harness);
+        assert_eq!(result, Err("Invalid params".to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_value_the_harness_never_listed_is_refused_before_anything_is_sent() {
+        let (c, _r, mut rx) = grok_session();
+        assert!(c.switch_harness_option("model", "opus").await.unwrap_err().contains("does not list"));
+        assert!(c.switch_harness_option("mode", "x").await.unwrap_err().contains("unknown setting"));
+        assert!(rx.try_recv().is_err());
+        let fresh = AcpController::new("tab".into(), "brake-none".into(), None, None, None, None);
+        assert!(fresh.switch_harness_option("model", "grok-4.6").await.unwrap_err().contains("lists no model"), "before the harness has said anything");
+    }
+
+    #[test]
+    fn an_update_from_the_harness_replaces_what_it_is_known_to_run() {
+        let (c, r, _rx) = grok_session();
+        let before = c.inner.lock().unwrap().harness.clone();
+        assert_eq!(before.model.as_ref().unwrap().current, "grok-4.7");
+        r.handle_line(grok_rows()[1].replace("\"currentValue\":\"grok-4.7\"", "\"currentValue\":\"grok-4.6\""));
+        assert_eq!(c.inner.lock().unwrap().harness.model.as_ref().unwrap().current, "grok-4.6");
     }
 
     #[tokio::test]

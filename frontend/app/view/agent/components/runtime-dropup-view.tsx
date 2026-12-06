@@ -29,7 +29,9 @@ function triggerTitle(s: DropupState, a: DropupAgreement): string {
             ? `Applies after the current turn. ${a.driftSummary()}.`
             : s.replyMismatchId() != null
               ? `The last reply came from ${s.replyMismatchId()}, not the model selected here.`
-              : "Mode / Model / Effort — applies on the next turn";
+              : s.isHarness()
+                ? "Model / Effort — applies to the running session"
+                : "Mode / Model / Effort — applies on the next turn";
 }
 
 function triggerAriaLabel(s: DropupState): string {
@@ -57,7 +59,7 @@ function DropupTrigger(props: DropupViewProps): JSX.Element {
                 "agent-runtime-dropup-trigger--pending": s.shownAgreement().kind === "pending",
             })}
             style={{
-                "border-left": `3px solid ${PERMISSION_COLORS[s.shown().permissionMode] ?? PERMISSION_COLORS.default}`,
+                "border-left": `3px solid ${(!s.isHarness() && PERMISSION_COLORS[s.shown().permissionMode]) || PERMISSION_COLORS.default}`,
                 ...(s.heldWidth() != null ? { width: `${s.heldWidth()}px`, "flex-shrink": 0 } : {}),
             }}
             title={triggerTitle(s, props.a)}
