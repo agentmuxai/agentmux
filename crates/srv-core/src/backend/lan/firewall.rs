@@ -721,6 +721,18 @@ pub use super::firewall_gate::{covered_addresses, FirewallGate};
 /// read its firewall today (macOS and Linux are later PRs): elsewhere this does
 /// nothing, so the status bar simply has no firewall verdict.
 ///
+/// A read that failed: say so once, publish `unknown`, and let no listener bind until a verdict. The
+/// event matters: without it a needs-setup or blocked sent earlier would stay on the status bar while
+/// the backend no longer knows (ReAgent P2 on #4151).
+fn read_failed(why: String, gate: &FirewallGate, event_bus: &crate::backend::eventbus::EventBus, last: &mut Option<String>) {
+    if last.as_deref() != Some("unknown") {
+        tracing::warn!("could not read the OS firewall, so no verdict: {why}");
+        event_bus.broadcast_event(&crate::backend::eventbus::EventBus::typed_ws_event::<crate::backend::mps_events::LanInstancesFirewall>(&LanFirewall::bare("unknown"), String::new()));
+        *last = Some("unknown".to_string());
+    }
+    gate.clear();
+}
+
 /// Read-only: it changes no rule. It publishes the verdict (spec 4.3) and gates
 /// the listeners on it (spec 4.2).
 pub fn spawn_watcher(
@@ -770,16 +782,7 @@ pub fn spawn_watcher(
             let snapshot = match tokio::task::spawn_blocking(read_snapshot).await {
                 Ok(Ok(s)) => s,
                 Ok(Err(e)) => {
-                    // "Unknown" is a fact worth one line, and one event, not one per
-                    // tick. The event matters: without it a needs-setup or blocked
-                    // sent earlier would stay on the status bar while the backend
-                    // no longer knows (ReAgent P2 on #4151).
-                    if last.as_deref() != Some("unknown") {
-                        tracing::warn!("could not read the OS firewall, so no verdict: {e}");
-                        event_bus.broadcast_event(&crate::backend::eventbus::EventBus::typed_ws_event::<crate::backend::mps_events::LanInstancesFirewall>(&LanFirewall::bare("unknown"), String::new()));
-                        last = Some("unknown".to_string());
-                    }
-                    gate.clear();
+                    read_failed(e, &gate, &event_bus, &mut last);
                     continue;
                 }
                 Err(e) => {
@@ -800,17 +803,11 @@ pub fn spawn_watcher(
             // upgrade must not silently take a working host off the LAN.
             let covered = covered_addresses(&snapshot, &exe, &lan_needs(web_port, ws_port, None));
             let now_ms = agentmux_common::time::now_ms();
-            let fallback = super::firewall_gate::fallback_addresses(
-                last_good.as_ref(),
-                &snapshot,
-                report.status,
-                now_ms,
-                super::firewall_gate::LAST_GOOD_TTL_MS,
-            );
+            // Seed once for a host upgrading from a build that bound without a proof; 24 h starts now.
+            let fallback = super::firewall_gate::bind_after_read(&snapshot, report.status, &last_good_path, &mut last_good, now_ms);
             gate.set(if covered.is_empty() { fallback.clone() } else { covered.clone() });
-            if !covered.is_empty() && last_good.as_ref().is_none_or(|(set, _)| set != &covered) {
-                super::firewall_gate::save_last_good(&last_good_path, &covered, now_ms);
-                last_good = Some((covered, now_ms));
+            if !covered.is_empty() {
+                super::firewall_gate::remember_covered(&last_good_path, &covered, &mut last_good, now_ms);
             }
             let keeping_now = !fallback.is_empty();
             if keeping_now != keeping {

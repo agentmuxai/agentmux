@@ -92,6 +92,10 @@ pub fn covered_addresses(snapshot: &Snapshot, exe: &str, needs: &[Need]) -> Hash
 /// has to run the setup: the fallback is a bridge across an upgrade, not a way to stay unconfigured.
 pub(crate) const LAST_GOOD_TTL_MS: i64 = 24 * 3_600_000;
 
+/// How often a proven set is written again while it does not change. The in-memory stamp refreshes on
+/// every proven read, so the 24 h window starts at the last proof rather than the last change.
+pub(crate) const LAST_GOOD_WRITE_MS: i64 = 3_600_000;
+
 /// The addresses the last read proved covered, kept on disk across versions so an upgrade that
 /// cannot prove coverage keeps serving where the previous build did.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -116,6 +120,47 @@ pub(crate) fn save_last_good(path: &Path, addresses: &HashSet<Ipv4Addr>, at_ms: 
     if let Err(e) = std::fs::write(path, text) {
         tracing::warn!(error = %e, "could not remember the last working LAN addresses");
     }
+}
+
+/// Seed on a host with no saved set, then the addresses to bind behind a `NeedsSetup` verdict.
+pub(crate) fn bind_after_read(
+    snapshot: &Snapshot,
+    status: FirewallStatus,
+    path: &Path,
+    last_good: &mut Option<(HashSet<Ipv4Addr>, i64)>,
+    now_ms: i64,
+) -> HashSet<Ipv4Addr> {
+    if last_good.is_none() && status == FirewallStatus::NeedsSetup {
+        let seed = seed_addresses(snapshot);
+        if !seed.is_empty() {
+            tracing::warn!("no last-good LAN addresses yet; seeding them from this machine's non-Public adapters until the setup is done");
+            save_last_good(path, &seed, now_ms);
+            *last_good = Some((seed, now_ms));
+        }
+    }
+    fallback_addresses(last_good.as_ref(), snapshot, status, now_ms, LAST_GOOD_TTL_MS)
+}
+
+/// A proven set refreshes the in-memory stamp on every read; it is written when it changes or hourly.
+pub(crate) fn remember_covered(path: &Path, covered: &HashSet<Ipv4Addr>, last_good: &mut Option<(HashSet<Ipv4Addr>, i64)>, now_ms: i64) {
+    let same = last_good.as_ref().is_some_and(|(set, _)| set == covered);
+    let stale = last_good.as_ref().is_none_or(|(_, at)| now_ms.saturating_sub(*at) > LAST_GOOD_WRITE_MS);
+    *last_good = Some((covered.clone(), now_ms));
+    if !same || stale {
+        save_last_good(path, covered, now_ms);
+    }
+}
+
+/// Addresses of this machine's non-Public adapters, used once to seed the last-good set on a host
+/// upgrading from a build that bound them without a proof (0.60.58 and earlier). A Public network is
+/// never seeded: opening one is the person's decision.
+pub(crate) fn seed_addresses(snapshot: &Snapshot) -> HashSet<Ipv4Addr> {
+    snapshot
+        .adapters
+        .iter()
+        .filter(|a| a.category != Some(Category::Public))
+        .flat_map(|a| a.ipv4.iter().copied())
+        .collect()
 }
 
 /// Addresses a host may keep serving while its firewall setup is outstanding: the last set a read
@@ -164,6 +209,16 @@ mod tests {
 
     fn set(ips: &[&str]) -> HashSet<Ipv4Addr> {
         ips.iter().map(|ip| ip.parse().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_seed_uses_private_and_domain_adapters_only() {
+        let snapshot = Snapshot {
+            adapters: vec![adapter("203.0.113.5", Category::Private), adapter("203.0.113.6", Category::Public)],
+            ..Default::default()
+        };
+        assert_eq!(seed_addresses(&snapshot), set(&["203.0.113.5"]));
+        assert!(seed_addresses(&Snapshot::default()).is_empty(), "nothing to seed from");
     }
 
     #[test]
