@@ -45,7 +45,8 @@ export interface LanIndicatorInput {
      *  process received discovery traffic; it does not prove other machines can
      *  connect to its listeners, and "hear but not heard" is the failure this
      *  indicator exists to expose (Codex P1 on #4151). The label keeps both
-     *  facts ("2 on LAN. ...") and the glyph stays filled while peers exist.
+     *  facts ("2 peers heard, but ...") and the glyph stays filled while peers
+     *  exist.
      *  The inferred verdicts can be wrong for rules we cannot read, which is why
      *  their wording says what is missing rather than that LAN is broken.
      *  See SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.3. */
@@ -59,32 +60,69 @@ export interface LanIndicatorInput {
     error?: string | null;
 }
 
-/** The one wording for each firewall problem, shared by the status-bar tooltip
- *  and the popover so the two cannot disagree. */
-export const FIREWALL_MESSAGES = {
+/** The firewall verdicts that are problems (everything but ok/unknown/off/none). */
+export type FirewallProblem = "blocked" | "needs-setup" | "public-network" | "managed";
+
+/** Where a firewall sentence is read. The popover has the Set up button as a row
+ *  of its own menu, so its words may say "Open this menu"; Settings > Paired
+ *  devices puts the button beside the sentence and has no menu, so pointing at
+ *  one there sends the person looking for something that is not on screen
+ *  (Vmer's look check of #9240, task #49398). */
+export type FirewallSurface = "menu" | "settings";
+
+/** Each problem in the parts every surface needs, so no two copies can disagree.
+ *  `fact` is worded to read both after `prefix` on its own and after "6 peers
+ *  heard, but ": the status-bar tooltip carries the peer count and the verdict
+ *  in one sentence, and "6 on LAN. Not on the LAN: ..." contradicted itself. */
+const FIREWALL_TEXT: Record<FirewallProblem, { prefix: string; fact: string; action?: string }> = {
     // Two different causes reach this state: a Block rule that matches AgentMux, or
     // the profile's "Block all incoming connections" setting (no rule involved, so
     // "delete the rule" would be the wrong fix). The sentence names both.
-    blocked:
-        "LAN: Windows Firewall is blocking incoming connections to AgentMux, through a Block rule or the \"Block all incoming connections\" setting. Other devices can't reach this one",
-    "needs-setup":
-        "Not on the LAN: Windows Firewall setup is needed so other devices can reach this AgentMux. Open this menu and choose Set up",
-    "public-network":
-        "LAN: Windows treats this network as Public, which blocks incoming connections. Mark it Private to use LAN",
-    managed: "LAN: your administrator manages the firewall for this device, so AgentMux cannot open it",
-} as const;
+    blocked: {
+        prefix: "LAN:",
+        fact: "Windows Firewall is blocking incoming connections to AgentMux, through a Block rule or the \"Block all incoming connections\" setting. Other devices can't reach this one",
+    },
+    "needs-setup": {
+        prefix: "Not on the LAN:",
+        fact: "Windows Firewall setup is needed so other devices can reach this AgentMux.",
+        action: "Open this menu and choose Set up",
+    },
+    "public-network": {
+        prefix: "LAN:",
+        fact: "Windows treats this network as Public, which blocks incoming connections. Mark it Private to use LAN",
+    },
+    managed: {
+        prefix: "LAN:",
+        fact: "your administrator manages the firewall for this device, so AgentMux cannot open it",
+    },
+};
 
-/** The firewall verdicts that are problems (everything but ok/unknown/off/none). */
-function firewallProblemState(
-    status: string | null | undefined,
-): "blocked" | "needs-setup" | "public-network" | "managed" | null {
+function messageFor(problem: FirewallProblem, surface: FirewallSurface): string {
+    const { prefix, fact, action } = FIREWALL_TEXT[problem];
+    return surface === "menu" && action ? `${prefix} ${fact} ${action}` : `${prefix} ${fact}`;
+}
+
+/** The whole sentence per problem, as the popover's row and a lone status-bar
+ *  indicator show it (where there is no peer count to lead with). */
+export const FIREWALL_MESSAGES: Record<FirewallProblem, string> = {
+    blocked: messageFor("blocked", "menu"),
+    "needs-setup": messageFor("needs-setup", "menu"),
+    "public-network": messageFor("public-network", "menu"),
+    managed: messageFor("managed", "menu"),
+};
+
+/** The firewall verdicts that are problems, as a type the rest of this file can narrow to. */
+function firewallProblemState(status: string | null | undefined): FirewallProblem | null {
     return status === "blocked" || status === "needs-setup" || status === "public-network" || status === "managed"
         ? status
         : null;
 }
 
-export function firewallMessage(status: string | null | undefined): string | null {
-    return status != null && status in FIREWALL_MESSAGES ? FIREWALL_MESSAGES[status as keyof typeof FIREWALL_MESSAGES] : null;
+/** What to say about a firewall verdict. `surface` changes only the closing line:
+ *  the popover says to use its menu, Settings says nothing about a menu. */
+export function firewallMessage(status: string | null | undefined, surface: FirewallSurface = "menu"): string | null {
+    const problem = firewallProblemState(status);
+    return problem ? messageFor(problem, surface) : null;
 }
 
 export interface LanIndicator {
@@ -119,12 +157,22 @@ export function resolveLanIndicator(input: LanIndicatorInput): LanIndicator {
     // present the glyph stays filled and the label says both things.
     const firewallProblem = firewallProblemState(input.firewall);
     if (firewallProblem) {
+        // A negative count is nonsense; treat it as none rather than as peers.
         const peers = input.peerCount > 0 ? input.peerCount : 0;
-        const message = FIREWALL_MESSAGES[firewallProblem];
+        // No peers: the verdict stands alone.
+        if (peers === 0) {
+            return { state: firewallProblem, glyph: "◇", label: FIREWALL_MESSAGES[firewallProblem] };
+        }
+        // Peers heard, yet Windows still will not let them in: both facts in one
+        // sentence. It must not lead with "Not on the LAN:"/"LAN:" after a peer
+        // count — that is the contradiction Vmer's look check found ("6 on LAN.
+        // Not on the LAN: ..."), so the count leads and the verdict follows.
+        const { fact, action } = FIREWALL_TEXT[firewallProblem];
+        const heard = `${peers} ${peers === 1 ? "peer" : "peers"} heard`;
         return {
             state: firewallProblem,
-            glyph: peers > 0 ? "◆" : "◇",
-            label: peers > 0 ? `${peers} on LAN. ${message}` : message,
+            glyph: "◆",
+            label: `${heard}, but ${fact}${action ? ` ${action}` : ""}`,
         };
     }
     // Peers outrank an error, mirroring the popover, whose peers rows are NOT
