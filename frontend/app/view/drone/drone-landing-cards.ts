@@ -78,10 +78,10 @@ export function templateMatches(info: JobTemplateInfo, query: string): boolean {
     return matchesEveryWord(query, info.manifest?.name, info.manifest?.description, info.id);
 }
 
-/** Who made a drone, for the small mark: an agent's id, or null for a person or no record. */
+/** Who made a drone, for the small mark: the agent's id, or null when the person made it (no owner is recorded) or no record says. */
 export function madeBy(card: DroneCardInfo | undefined): string | null {
-    const owner = card?.owner ?? "";
-    return owner.startsWith("agent:") && owner.length > "agent:".length ? owner.slice("agent:".length) : null;
+    const owner = (card?.owner ?? "").trim();
+    return owner === "" || owner === "operator" ? null : owner;
 }
 
 /** How a drone is doing, as the dot on its card: running, needs a person, on, or off. */

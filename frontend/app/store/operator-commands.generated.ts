@@ -312,6 +312,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "listallagentidentities",
     "listbackgroundtasks",
     "listdroneapprovals",
+    "listdronecards",
     "listdroneruns",
     "listdrones",
     "listeditordir",

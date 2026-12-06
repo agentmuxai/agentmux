@@ -123,7 +123,7 @@ pub struct DroneLastRun {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct DroneCardInfo {
     pub id: String,
-    /// Who made it: `agent:<id>` or `operator`; empty when no record says.
+    /// The id of the agent that made it; empty when a person made it or no record says.
     pub owner: String,
     /// How many of the jobs that run it are on.
     pub enabled_jobs: u32,

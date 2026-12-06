@@ -115,7 +115,7 @@ describe("the pane's opening view", () => {
         rpc.drones.mockResolvedValue([drone("d1", "Daily run", { description: "Tells me the news" }), drone("d2", "Triage", { updated_at: 5 })]);
         const cards: DroneCardInfo[] = [
             { id: "d1", owner: "operator", enabled_jobs: 1, last_run: { status: "done", ended_at: Date.now() - 7_200_000 } },
-            { id: "d2", owner: "agent:loap", enabled_jobs: 0, last_run: null },
+            { id: "d2", owner: "loap", enabled_jobs: 0, last_run: null },
         ];
         rpc.cards.mockResolvedValue(cards);
         await model!.refreshList();

@@ -56,9 +56,9 @@ describe("a drone's card", () => {
     const card = (over: Partial<DroneCardInfo>): DroneCardInfo => ({ id: "d", owner: "", enabled_jobs: 0, last_run: null, ...over });
 
     it("says who made it only when an agent did", () => {
-        expect(madeBy(card({ owner: "agent:loap" }))).toBe("loap");
+        expect(madeBy(card({ owner: "loap" }))).toBe("loap");
         expect(madeBy(card({ owner: "operator" }))).toBeNull();
-        expect(madeBy(card({ owner: "agent:" }))).toBeNull();
+        expect(madeBy(card({ owner: "" }))).toBeNull();
         expect(madeBy(undefined)).toBeNull();
     });
 
