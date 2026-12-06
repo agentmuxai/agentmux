@@ -413,6 +413,9 @@ fn bind_socket(path: &std::path::Path) -> std::io::Result<tokio::net::UnixListen
     use std::os::unix::fs::PermissionsExt;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
+        // The client refuses an endpoint in a folder it cannot see is private to this user; the
+        // folder may have been made by `ensure_dirs` with the umask, so make it private here.
+        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
     }
     let listener = match tokio::net::UnixListener::bind(path) {
         Ok(listener) => listener,
