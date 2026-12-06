@@ -56,6 +56,8 @@ const MAKER_MARKS = new Map<string, string>([
     ["xai", xaiSvg],
     ["ollama", ollamaSvg],
     ["meta", metaColorSvg],
+    // The Muse Code harness (id "muse"): the Muse model's mark, not Meta's, which stays the vendor in DualProviderLogo.
+    ["muse", museColorSvg],
 ]);
 
 // At badge size (8-10 px) a dark colour mark is a blob on the dark theme: the
@@ -93,9 +95,6 @@ export const ProviderLogo = (props: ProviderLogoProps): JSX.Element => {
         if (p === "aws") return { html: awsSvg };
         if (p === "opencode") return { html: opencodeSvg };
         if (p === "grok") return { html: grokSvg };
-        // Muse Code (Meta's coding agent, harness id "muse"): the Muse model's mark. Meta's own mark ("meta") is the
-        // maker's and stays the vendor in DualProviderLogo.
-        if (p === "muse") return { html: museColorSvg };
         const mark = markFor(p, (props.size ?? 24) <= 12);
         if (mark) return { html: mark };
         // Plandex only: Pi (pi-coding-agent) is a different project, and
