@@ -42,7 +42,7 @@ async fn seeded(state: &AppState) -> (String, Vec<String>, Vec<String>) {
         blocks.push(block.clone());
         if n == 1 {
             let b = new_block(state, &tab).await;
-            let beside = Placement::Split { target_block_id: block, horizontal: true, position: SplitPosition::After, size_fraction: None, focused: false };
+            let beside = super::super::layout_intents::Placement::Split { target_block_id: block, horizontal: true, position: SplitPosition::After, size_fraction: None, focused: false };
             super::super::layout_intents::place_block(state, &tab, &b, beside).await.unwrap();
             blocks.push(b);
         }
@@ -76,9 +76,9 @@ async fn everything(state: &AppState, tabs: &[String]) -> String {
     format!("{trees:?} {homes:?}")
 }
 
-/// The rule: pinning a pane, and unpinning it in its own tab, change no layout, no tab and no block.
+/// The rule: pinning a pane, and unpinning it, change no layout, no tab and no block.
 #[tokio::test]
-async fn pinning_and_unpinning_in_its_own_tab_change_nothing() {
+async fn pinning_and_unpinning_change_nothing() {
     let state = test_state();
     let (ws, tabs, blocks) = seeded(&state).await;
     let before = everything(&state, &tabs).await;
@@ -88,111 +88,59 @@ async fn pinning_and_unpinning_in_its_own_tab_change_nothing() {
     assert_eq!(state.mstore.get::<Workspace>(&ws).unwrap().unwrap().tabids, tabs, "and makes no tab");
     assert_eq!(state.mstore.get::<Workspace>(&ws).unwrap().unwrap().pins.len(), 1, "the pin is stored");
 
-    unpin_block(&state, &ws, &blocks[0], &tabs[0]).await.unwrap();
-    assert_eq!(everything(&state, &tabs).await, before, "nor does an unpin in the pane's own tab");
+    unpin_block(&state, &ws, &blocks[0]).await.unwrap();
+    assert_eq!(everything(&state, &tabs).await, before, "nor does an unpin");
     assert!(state.srv_state.lock().await.workspaces[&ws].pins.is_empty());
-
-    // With no tab named, the pane stays where it is too.
-    pin_block(&state, &ws, &blocks[1]).await.unwrap();
-    unpin_block(&state, &ws, &blocks[1], "").await.unwrap();
-    assert_eq!(everything(&state, &tabs).await, before);
+    assert!(state.mstore.get::<Workspace>(&ws).unwrap().unwrap().pins.is_empty(), "in the store too");
 }
 
-/// A move that fails after the first block has moved leaves nothing changed: no block, tab or layout.
+/// The example: pin on Tab 1, show Tab 4, unpin there. The pane is still in Tab 1's tree and in no other tab, at the
+/// place it had, and Tab 4 is as it was.
 #[tokio::test]
-async fn a_pane_move_that_fails_halfway_puts_everything_back() {
+async fn pin_on_tab_one_and_unpin_on_tab_four_leaves_the_pane_in_tab_one() {
     let state = test_state();
-    let (_ws, tabs, blocks) = seeded(&state).await;
+    let (ws, tabs, blocks) = seeded(&state).await;
+    pin_block(&state, &ws, &blocks[0]).await.unwrap();
+    state.srv_state.lock().await.workspaces.get_mut(&ws).unwrap().active_tab_id = Some(tabs[3].clone());
     let before = everything(&state, &tabs).await;
-    // `a` moves, then the second member (a block that exists nowhere) cannot.
-    let stack = vec![blocks[0].clone(), "no-such-block".to_string()];
-    let failed = move_pane(&state, (&tabs[0], &tabs[3]), (&stack, &blocks[0]), None).await;
-    assert!(failed.is_err(), "the second block cannot move");
-    assert_eq!(everything(&state, &tabs).await, before, "the first is back where it was, in the list and in the layout");
+    unpin_block(&state, &ws, &blocks[0]).await.unwrap();
+
+    assert_eq!(everything(&state, &tabs).await, before, "no tab, layout or block changed");
+    assert_eq!(leaf_blocks(&state, &tabs[0]).await, vec![blocks[0].clone(), blocks[1].clone()], "Tab 1 still has both, in their places");
+    assert_eq!(leaf_blocks(&state, &tabs[3]).await, vec![blocks[4].clone()], "Tab 4 did not take it");
+    assert_eq!(state.mstore.get::<Workspace>(&ws).unwrap().unwrap().tabids, tabs, "no tab was closed");
+    let s = state.srv_state.lock().await;
+    assert_eq!(s.blocks[&blocks[0]].tab_id, tabs[0]);
+    assert!(s.workspaces[&ws].pins.is_empty());
     assert_eq!(state.mstore.get::<Block>(&blocks[0]).unwrap().unwrap().parentoref, format!("tab:{}", tabs[0]), "and in the store");
 }
 
-/// The same when it is a later step that fails, after the blocks are out of one layout: both layouts come back.
+/// A pane moved to another edge and resized while it is pinned is unpinned exactly where it was left in its own tab.
 #[tokio::test]
-async fn a_pane_move_that_fails_after_the_layouts_changed_puts_them_back() {
+async fn a_pane_moved_and_resized_while_pinned_is_unpinned_where_it_now_is() {
     let state = test_state();
-    let (_ws, tabs, blocks) = seeded(&state).await;
+    let (ws, tabs, blocks) = seeded(&state).await;
+    pin_block(&state, &ws, &blocks[0]).await.unwrap();
+    // a, the left half of Tab 1, goes to the right edge at a third of the tab.
+    super::super::layout_intents::move_block_to_edge(&state, &tabs[0], &blocks[0], (agentmux_common::LayoutEdge::Right, Some(0.33))).await.unwrap();
+    let moved = leaf_blocks(&state, &tabs[0]).await;
+    assert_eq!(moved, vec![blocks[1].clone(), blocks[0].clone()], "now the right pane");
+    let rect = pane_rect(&*state.srv_state.lock().await, &blocks[0]).unwrap();
+    assert!(rect.left > 0.6 && rect.width < 0.4, "{}", format!("{rect:?}"));
+    state.srv_state.lock().await.workspaces.get_mut(&ws).unwrap().active_tab_id = Some(tabs[2].clone());
     let before = everything(&state, &tabs).await;
-    // The edge step is the last: a thickness that is no number is refused after the pane has left one layout and
-    // been placed in the other.
-    let stack = vec![blocks[0].clone()];
-    let failed = move_pane(&state, (&tabs[0], &tabs[3]), (&stack, &blocks[0]), Some((agentmux_common::LayoutEdge::Left, f64::NAN))).await;
-    assert!(failed.is_err(), "an edge band with no thickness is refused");
-    assert_eq!(everything(&state, &tabs).await, before, "both layouts and every block are as they were");
-}
 
-/// Placed alone in an empty tab, a pinned pane's pin is settled away; putting the move back brings the pane to its own
-/// tab and the pin with it. (A move that fails after the pane is placed is put back by the same `put_pane_back`; the
-/// state it undoes is made here by a move that goes through, since no later step can be made to fail on an empty tab.)
-#[tokio::test]
-async fn putting_back_a_move_into_an_empty_tab_pins_the_pane_again() {
-    let state = test_state();
-    let (ws, tabs, blocks) = seeded(&state).await;
-    let empty = dispatch_apply(&state, Command::CreateTab { workspace_id: ws.clone(), name: "Empty".into() })
-        .await
-        .iter()
-        .find_map(|e| match e {
-            Event::TabCreated { tab_id, .. } => Some(tab_id.clone()),
-            _ => None,
-        })
-        .unwrap();
-    pin_block(&state, &ws, &blocks[0]).await.unwrap();
-    let mut all = tabs.clone();
-    all.push(empty.clone());
-    let before = everything(&state, &all).await;
-    let pins_before = state.srv_state.lock().await.workspaces[&ws].pins.clone();
-    let undo = Undo {
-        moved: vec![(blocks[0].clone(), 0)],
-        layouts: [tabs[0].as_str(), empty.as_str()].iter().filter_map(|t| layout_row(&state, t)).collect(),
-        layouts_touched: true,
-        pins: Some((ws.clone(), pins_before)),
-    };
-
-    let stack = vec![blocks[0].clone()];
-    move_pane(&state, (&tabs[0], &empty), (&stack, &blocks[0]), None).await.unwrap();
-    assert!(state.srv_state.lock().await.workspaces[&ws].pins.is_empty(), "alone in the empty tab, its pin was settled away");
-
-    put_pane_back(&state, (&tabs[0], &empty), undo).await;
-    assert_eq!(everything(&state, &all).await, before, "the pane and both layouts are as they were");
-    let pins = state.srv_state.lock().await.workspaces[&ws].pins.clone();
-    assert_eq!(pins.iter().map(|p| p.block_id.clone()).collect::<Vec<_>>(), vec![blocks[0].clone()], "and it is pinned again");
-}
-
-/// The example: pin on Tab 1, unpin on Tab 4. The pane is in Tab 4's tree and in no other tab, and Tab 1 keeps its
-/// other pane.
-#[tokio::test]
-async fn pin_on_tab_one_and_unpin_on_tab_four_moves_the_pane() {
-    let state = test_state();
-    let (ws, tabs, blocks) = seeded(&state).await;
-    pin_block(&state, &ws, &blocks[0]).await.unwrap();
-    unpin_block(&state, &ws, &blocks[0], &tabs[3]).await.unwrap();
-
-    assert_eq!(leaf_blocks(&state, &tabs[3]).await, vec![blocks[0].clone(), blocks[4].clone()], "on the left of Tab 4, where it was in Tab 1");
-    assert_eq!(leaf_blocks(&state, &tabs[0]).await, vec![blocks[1].clone()], "Tab 1 keeps its other pane");
-    assert_eq!(state.mstore.get::<Workspace>(&ws).unwrap().unwrap().tabids, tabs, "no tab was closed");
+    unpin_block(&state, &ws, &blocks[0]).await.unwrap();
+    assert_eq!(everything(&state, &tabs).await, before, "the unpin changed nothing");
+    assert_eq!(leaf_blocks(&state, &tabs[0]).await, moved, "the pane is where it was left");
+    assert_eq!(leaf_blocks(&state, &tabs[2]).await, vec![blocks[3].clone()], "the tab that was showing did not take it");
     let s = state.srv_state.lock().await;
-    assert_eq!(s.blocks[&blocks[0]].tab_id, tabs[3]);
-    assert!(s.workspaces[&ws].pins.is_empty());
-    assert_eq!(state.mstore.get::<Block>(&blocks[0]).unwrap().unwrap().parentoref, format!("tab:{}", tabs[3]));
+    assert_eq!(s.blocks[&blocks[0]].tab_id, tabs[0]);
+    let after = pane_rect(&s, &blocks[0]).unwrap();
+    assert_eq!((after.left, after.width), (rect.left, rect.width), "at the place and size it had");
 }
 
-/// Unpinned into another tab, a pane goes to the edge it was on, not to the first free slot.
-#[tokio::test]
-async fn a_pane_unpinned_into_another_tab_keeps_its_edge() {
-    let state = test_state();
-    let (ws, tabs, blocks) = seeded(&state).await;
-    // b is the right half of Tab 1.
-    pin_block(&state, &ws, &blocks[1]).await.unwrap();
-    unpin_block(&state, &ws, &blocks[1], &tabs[1]).await.unwrap();
-    assert_eq!(leaf_blocks(&state, &tabs[1]).await, vec![blocks[2].clone(), blocks[1].clone()], "on the right, after the pane that was there");
-}
-
-/// A pane with a second pane tab is pinned whole, whichever of its tabs names it, and moves whole.
+/// A pane with a second pane tab is pinned whole, whichever of its tabs names it, and unpinned whole, from any tab.
 #[tokio::test]
 async fn a_pane_with_several_tabs_pins_and_unpins_whole() {
     let state = test_state();
@@ -209,14 +157,14 @@ async fn a_pane_with_several_tabs_pins_and_unpins_whole() {
     }
     assert_eq!(pin_block(&state, &ws, &blocks[0]).await.unwrap_err(), "that pane is already pinned");
 
-    // Unpinned by the tab that has no pin of its own, into another tab: both tabs go, the same one showing.
-    unpin_block(&state, &ws, &blocks[0], &tabs[3]).await.unwrap();
-    let (moved, shown) = stack_in(&state, &tabs[3], &second).await;
-    assert_eq!((moved.len(), shown.as_str()), (2, second.as_str()));
-    assert_eq!(leaf_blocks(&state, &tabs[0]).await, vec![blocks[1].clone()], "no tab of it is left behind");
+    // Unpinned by the tab that has no pin of its own, with another tab showing: the pin goes and both tabs stay in Tab 1.
+    state.srv_state.lock().await.workspaces.get_mut(&ws).unwrap().active_tab_id = Some(tabs[3].clone());
+    let before = everything(&state, &tabs).await;
+    unpin_block(&state, &ws, &blocks[0]).await.unwrap();
+    assert_eq!(everything(&state, &tabs).await, before);
     let s = state.srv_state.lock().await;
     assert!(s.workspaces[&ws].pins.is_empty());
-    assert!(moved.iter().all(|b| s.blocks[b].tab_id == tabs[3]));
+    assert!([&blocks[0], &second].iter().all(|b| s.blocks[*b].tab_id == tabs[0]), "no tab of it left Tab 1");
 }
 
 #[tokio::test]
@@ -234,20 +182,20 @@ async fn what_cannot_be_pinned() {
     assert_eq!(state.srv_state.lock().await.workspaces[&ws].pins.len(), 1);
     assert_eq!(everything(&state, &tabs).await, before, "a refusal changes nothing");
 
-    unpin_block(&state, &ws, &blocks[0], "").await.unwrap();
+    unpin_block(&state, &ws, &blocks[0]).await.unwrap();
     mark_floating_window(&state, &ws).await;
     let floating = pin_block(&state, &ws, &blocks[0]).await.unwrap_err();
     assert!(floating.contains("floating"), "{floating}");
 }
 
 #[tokio::test]
-async fn unpinning_needs_a_pin_and_a_tab_of_the_window() {
+async fn unpinning_needs_a_pin() {
     let state = test_state();
     let (ws, tabs, blocks) = seeded(&state).await;
-    assert!(unpin_block(&state, &ws, &blocks[0], &tabs[1]).await.unwrap_err().contains("not pinned"));
+    assert!(unpin_block(&state, &ws, &blocks[0]).await.unwrap_err().contains("not pinned"));
     pin_block(&state, &ws, &blocks[0]).await.unwrap();
     let before = everything(&state, &tabs).await;
-    assert!(unpin_block(&state, &ws, &blocks[0], "no-such-tab").await.unwrap_err().contains("not a tab of this window"));
+    assert!(unpin_block(&state, &ws, &blocks[2]).await.unwrap_err().contains("not pinned"), "a pane that is not the pinned one");
     assert_eq!(everything(&state, &tabs).await, before);
     assert_eq!(state.srv_state.lock().await.workspaces[&ws].pins.len(), 1, "it stays pinned");
 }

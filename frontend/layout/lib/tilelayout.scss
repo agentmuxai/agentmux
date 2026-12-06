@@ -397,6 +397,13 @@
             $half: calc(var(--gap-size-px) / 2);
             padding: round(down, $half, 1px) round(up, $half, 1px) round(up, $half, 1px) round(down, $half, 1px);
         }
+
+        // A pinned pane is drawn over another tab's panes. The default --block-bg-color is translucent in every theme, so the
+        // tab under it would show through the whole pane: draw it with the theme colour's opaque form, as a magnified pane is
+        // (block.scss).
+        &.pin-slot .block-frame-default .block-frame-default-inner {
+            background-color: rgb(from var(--block-bg-color) r g b);
+        }
     }
 
     --block-blur: 2px;
