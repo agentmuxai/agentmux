@@ -90,7 +90,7 @@ describe("FloatingMaximizeButton", () => {
         const { container } = render(() => <FloatingMaximizeButton label="floating-1" blockId={blockId} />);
         const btn = container.querySelector("button")!;
         expect(btn.getAttribute("title")).toBe("Maximize");
-        expect(btn.querySelector("i")!.className).toContain("fa-window-maximize");
+        expect(btn.querySelector("svg.pane-maximize-glyph")).not.toBeNull();
         expect(btn.classList.contains("block-frame-magnify")).toBe(true);
         btn.click();
         expect(toggle).toHaveBeenCalledWith("floating-1", blockId);
