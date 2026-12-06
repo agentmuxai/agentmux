@@ -167,6 +167,35 @@ describe("DrivenByStrip", () => {
         expect(screen.queryByRole("group", { name: /clicks go through/ })).toBeNull();
     });
 
+    it("closes the sites popover on Esc, an outside press or a second click even while the chip has focus and the pointer", () => {
+        const { model, setBypassMeta } = fakeModel();
+        render(() => <DrivenByStrip model={model} agent="Naki" />);
+        setBypassMeta({ agent: "Naki", origins: ["https://github.com", "https://*.example.com"], minutes: 60, expires_at: Date.now() + 3_600_000 });
+        const chip = screen.getByText("2 sites");
+        const isOpen = () => screen.queryByRole("group", { name: /clicks go through/ }) !== null;
+        // A real click: the pointer is on the chip, the click gives it focus, and it pins the list.
+        fireEvent.pointerEnter(chip);
+        fireEvent.focus(chip);
+        fireEvent.click(chip);
+        expect(isOpen()).toBe(true);
+        // Esc wins over the focus and the pointer still on the chip.
+        fireEvent.keyDown(document.body, { key: "Escape" });
+        expect(isOpen()).toBe(false);
+        // The pointer coming back opens it anew; a click pins it and the next click closes it, pointer and focus still there.
+        fireEvent.pointerLeave(chip);
+        fireEvent.pointerEnter(chip);
+        expect(isOpen()).toBe(true);
+        fireEvent.click(chip);
+        fireEvent.click(chip);
+        expect(isOpen()).toBe(false);
+        // An outside press closes it too.
+        fireEvent.pointerLeave(chip);
+        fireEvent.pointerEnter(chip);
+        expect(isOpen()).toBe(true);
+        fireEvent.mouseDown(document.body);
+        expect(isOpen()).toBe(false);
+    });
+
     it("says each power beyond clicks as a chip in the strip, not only in a list", () => {
         const { model, setBypassMeta } = fakeModel();
         render(() => <DrivenByStrip model={model} agent="Naki" />);

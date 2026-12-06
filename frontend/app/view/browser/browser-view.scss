@@ -493,27 +493,9 @@ $browser-nav-stack-below: 388px;
     }
 
     // Auto-approve's sites are a count; the list is in the popover on the chip, so the strip never grows with it.
-    .browser-sites-chip,
-    .browser-power-chip {
+    .browser-sites-chip {
         flex: none;
         white-space: nowrap;
-        font: inherit;
-        font-size: var(--text-xs, 0.85em);
-        line-height: 1.4;
-        padding: 0 var(--space-2);
-        border-radius: var(--radius-pill, 999px);
-        border: 1px solid var(--error-line);
-        background: transparent;
-        color: var(--error-text-color);
-    }
-
-    .browser-sites-chip {
-        cursor: default;
-
-        &:hover,
-        &[aria-expanded="true"] {
-            background: var(--error-line);
-        }
     }
 
     .browser-bypass-left {

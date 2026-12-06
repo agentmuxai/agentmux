@@ -9,6 +9,7 @@
  */
 
 import { AnchoredPopover } from "@/app/element/anchored-popover";
+import { Button } from "@/app/element/ui";
 import { t as tr } from "@/app/i18n/i18n";
 import { createSignal, For, Show, type JSX } from "solid-js";
 import { siteLabel } from "./bypass";
@@ -18,24 +19,37 @@ export function SitesChip(props: { origins: readonly string[]; agent: string }):
     const [hover, setHover] = createSignal(false);
     const [focus, setFocus] = createSignal(false);
     const [pinned, setPinned] = createSignal(false);
+    // Esc, an outside press and the click that unpins close it even while the pointer or focus is still on the chip
+    // (a click focuses the button); the pointer coming back or the chip taking focus again opens it anew.
+    const [dismissed, setDismissed] = createSignal(false);
     const [anchor, setAnchor] = createSignal<HTMLElement>();
-    const open = () => hover() || focus() || pinned();
+    const open = () => !dismissed() && (hover() || focus() || pinned());
+    const dismiss = () => {
+        setPinned(false);
+        setDismissed(true);
+    };
     return (
         <>
-            <button
-                type="button"
+            <Button
+                density="compact"
                 ref={setAnchor}
                 class="browser-sites-chip"
                 aria-haspopup="true"
                 aria-expanded={open()}
-                onPointerEnter={() => setHover(true)}
+                onPointerEnter={() => {
+                    setDismissed(false);
+                    setHover(true);
+                }}
                 onPointerLeave={() => setHover(false)}
-                onFocus={() => setFocus(true)}
+                onFocus={() => {
+                    setDismissed(false);
+                    setFocus(true);
+                }}
                 onBlur={() => setFocus(false)}
-                onClick={() => setPinned(!pinned())}
+                onClick={() => (pinned() ? dismiss() : setPinned(true))}
             >
                 {tr("browser.driven.sites", { count: props.origins.length })}
-            </button>
+            </Button>
             <Show when={open()}>
                 <AnchoredPopover
                     anchor={anchor()}
@@ -45,10 +59,7 @@ export function SitesChip(props: { origins: readonly string[]; agent: string }):
                     class="menu browser-sites-popover"
                     role="group"
                     aria-label={head()}
-                    onDismiss={() => {
-                        setPinned(false);
-                        setHover(false);
-                    }}
+                    onDismiss={dismiss}
                 >
                     <div class="browser-sites-popover-head">{head()}</div>
                     <ul class="browser-sites-list">

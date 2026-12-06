@@ -8,7 +8,7 @@
           "Auto-approve on:"
         <strong>
           "Naki"
-      <button type="button" class="browser-sites-chip" aria-haspopup="true" aria-expanded="false">
+      <button aria-haspopup="true" aria-expanded="false" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-sites-chip">
         "2 sites"
       <span class="browser-bypass-left">
         "42 min left"
@@ -31,10 +31,13 @@
           "Auto-approve on:"
         <strong>
           "Naki"
-      <button type="button" class="browser-sites-chip" aria-haspopup="true" aria-expanded="false">
+      <button aria-haspopup="true" aria-expanded="false" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-sites-chip">
         "2 sites"
-      <span class="browser-power-chip" data-hover-tip="It runs commands in the terminal" aria-description="It runs commands in the terminal" data-hover-tip-instant="">
-        "Terminal"
+      <div class="ui-tag-anchor">
+        <span aria-describedby="ui-tag-detail-cl-0" class="ui-tag ui-tag--chip ui-tag--warn ui-tag--xs">
+          "Terminal"
+        <span class="ui-tag-sr">
+          "It runs commands in the terminal"
       <span class="browser-bypass-left">
         "always, until you revoke it in Settings"
     <div class="browser-driven-by-actions">
@@ -56,10 +59,13 @@
           "Auto-approve on:"
         <strong>
           "Naki"
-      <button type="button" class="browser-sites-chip" aria-haspopup="true" aria-expanded="false">
+      <button aria-haspopup="true" aria-expanded="false" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-sites-chip">
         "2 sites"
-      <span class="browser-power-chip" data-hover-tip="It types in the terminal, asking you before each line runs" aria-description="It types in the terminal, asking you before each line runs" data-hover-tip-instant="">
-        "Terminal, asks"
+      <div class="ui-tag-anchor">
+        <span aria-describedby="ui-tag-detail-cl-1" class="ui-tag ui-tag--chip ui-tag--warn ui-tag--xs">
+          "Terminal, asks"
+        <span class="ui-tag-sr">
+          "It types in the terminal, asking you before each line runs"
       <span class="browser-bypass-left">
         "42 min left"
     <div class="browser-driven-by-actions">
@@ -83,7 +89,7 @@
         <strong>
           "Naki"
         "asks again here"
-      <button type="button" class="browser-sites-chip" aria-haspopup="true" aria-expanded="false">
+      <button aria-haspopup="true" aria-expanded="false" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-sites-chip">
         "2 sites"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">

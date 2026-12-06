@@ -8,7 +8,7 @@
           "Auto-approve on:"
         <strong>
           "Naki"
-      <button type="button" class="browser-sites-chip" aria-haspopup="true" aria-expanded="false">
+      <button aria-haspopup="true" aria-expanded="false" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-sites-chip">
         "2 sites"
       <span class="browser-bypass-left">
         "42 min left"

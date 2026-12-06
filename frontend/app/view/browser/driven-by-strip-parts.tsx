@@ -8,6 +8,7 @@
  */
 
 import { Button } from "@/app/element/ui";
+import { Tag } from "@/app/element/ui/Tag";
 import { t as tr } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import { pausedLabel, browserPauseAll } from "@/app/store/browser-pause-all";
@@ -193,9 +194,9 @@ export function BypassStrip(props: Part & { grant: () => BrowserBypass }): JSX.E
                         <SitesChip origins={b().origins} agent={agentDisplayName(b().agent)} />
                         <For each={powerChips(b().powers)}>
                             {(c) => (
-                                <span class="browser-power-chip" tabindex="0" {...tip(c.tip, { instant: true })}>
+                                <Tag tone="warn" size="xs" detail={c.tip}>
                                     {c.label}
-                                </span>
+                                </Tag>
                             )}
                         </For>
                         <span class="browser-bypass-left">{leftLabel(b().always, model.bypassMinutesLeft())}</span>
