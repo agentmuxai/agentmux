@@ -96,7 +96,7 @@ A small module `crates/srv-core/src/backend/tmux/` (probe, run, socket, quote), 
 
 ### 3.1 Locating tmux
 
-On a connection (`local`, `wsl://<distro>`, an SSH destination) it runs, in a login shell of that connection, `command -v tmux` then `tmux -V`, and reports `{path, version}` or the reason (missing, too old, not executable, connection refused). Local macOS: the GUI app's `PATH` lacks the Homebrew directories, so the probe also tries `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin`. A setting `tmux:path` (global and per connection) overrides it. The result is cached per connection for the life of the connection and refreshed on reconnect. Windows has no local tmux: a local connection on Windows reports "tmux runs in WSL or on another computer".
+On a connection (`local`, `wsl://<distro>`, an SSH destination) it runs, in a login shell of that connection, `command -v tmux` then `tmux -V`, and reports `{path, version}` or the reason (missing, too old, not executable, connection refused). The login shell is resolved on the connection itself (`$SHELL`, else the account's passwd entry), so a directory only a login profile adds (bash reading `~/.bash_profile`) is searched; a login shell that cannot run the POSIX search (fish, csh) is followed by `sh`, as before. Local macOS: the GUI app's `PATH` lacks the Homebrew directories, so the probe also tries `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin`. A setting `tmux:path` (global and per connection) overrides it. The result is cached per connection for the life of the connection and refreshed on reconnect. Windows has no local tmux: a local connection on Windows reports "tmux runs in WSL or on another computer".
 
 ### 3.2 Running a command
 

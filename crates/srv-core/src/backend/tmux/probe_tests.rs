@@ -26,6 +26,21 @@ fn the_search_is_the_login_shell_then_the_usual_directories() {
     );
 }
 
+/// tmux has to be a program, not a name a shell answers with: an alias (`alias tmux='tmux -u'`)
+/// or a function is not an executable, and its text must never be taken for tmux's path. `type -P`
+/// asks `PATH` only, with `command -v` for the shells that have no `-P`; and "no tmux" has its own
+/// exit code (90) so the wrapper does not load a second login profile to ask again.
+#[test]
+fn the_search_asks_for_the_program_not_a_shell_name() {
+    assert!(FIND_SCRIPT.contains("type -P tmux"), "{FIND_SCRIPT}");
+    assert!(FIND_SCRIPT.contains("command -v tmux"), "{FIND_SCRIPT}");
+    assert!(
+        FIND_SCRIPT.contains("/*) if [ -x \"$p\" ]"),
+        "an answer that is not an absolute executable file is not tmux: {FIND_SCRIPT}"
+    );
+    assert!(FIND_SCRIPT.trim_end().ends_with("exit 90"), "{FIND_SCRIPT}");
+}
+
 #[test]
 fn a_path_override_is_one_line_or_refused() {
     assert_eq!(normalize_override("tmux"), Ok("tmux".to_string()));

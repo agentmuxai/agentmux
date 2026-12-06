@@ -3,11 +3,12 @@
 
 //! Finding tmux on a connection (§3.1): the path and version, or the reason there is none.
 //!
-//! On a connection (`local`, `wsl://<distro>`, an SSH destination) the probe runs, in a login
-//! shell of that connection, `command -v tmux`; when that finds nothing it tries the directories
-//! the macOS app's own `PATH` lacks (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`). It then
-//! runs `<path> -V` and reads the version. A setting `tmux:path` (`super::path_override`) skips
-//! the search and names the program directly.
+//! On a connection (`local`, `wsl://<distro>`, an SSH destination) the probe runs, through that
+//! connection's own login shell (`$SHELL`, or the account's passwd entry; `sh` where neither can
+//! run the script), `command -v tmux`; when that finds nothing it tries the directories the macOS
+//! app's own `PATH` lacks (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`). It then runs
+//! `<path> -V` and reads the version. A setting `tmux:path` (`super::path_override`) skips the
+//! search and names the program directly.
 //!
 //! A local connection on Windows reports "tmux runs in WSL or on another computer" without
 //! running anything. The result is cached per connection for the life of the connection; a
@@ -30,12 +31,24 @@ pub(crate) const EXTRA_PATHS: [&str; 3] = ["/opt/homebrew/bin", "/usr/local/bin"
 
 /// The search, as one POSIX `sh` script. Nothing from outside is in it, so it is safe to run in
 /// a login shell of any connection.
+///
+/// `type -P` asks for the executable on `PATH` rather than an alias or a shell function of the
+/// same name, which `command -v` would name (an alias's text is not a program); `command -v` is
+/// still asked where the shell has no `-P` (dash). It exits 90 when tmux is not there: a shell
+/// that could not run the script at all exits something else, and the caller tells the two apart
+/// ([`super::transport::LOGIN_SHELL_WRAPPER`]) so a missing tmux costs one login profile, not two.
 pub(crate) const FIND_SCRIPT: &str = "\
-if p=$(command -v tmux 2>/dev/null) && [ -n \"$p\" ]; then printf '%s\\n' \"$p\"; exit 0; fi
+p=$(type -P tmux 2>/dev/null) || p=
+if [ -z \"$p\" ] || [ ! -x \"$p\" ]; then
+  p=$(command -v tmux 2>/dev/null) || p=
+fi
+case \"$p\" in
+  /*) if [ -x \"$p\" ]; then printf '%s\\n' \"$p\"; exit 0; fi ;;
+esac
 for p in /opt/homebrew/bin/tmux /usr/local/bin/tmux /usr/bin/tmux; do
   if [ -x \"$p\" ]; then printf '%s\\n' \"$p\"; exit 0; fi
 done
-exit 127
+exit 90
 ";
 
 /// tmux found on a connection: where it is and what version it is.

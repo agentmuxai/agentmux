@@ -58,6 +58,8 @@ mod transport_tests;
 mod version_tests;
 
 #[cfg(all(test, unix))]
+mod login_shell_tests;
+#[cfg(all(test, unix))]
 mod real_tests;
 
 pub use probe::{
