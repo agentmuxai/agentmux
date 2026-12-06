@@ -60,30 +60,6 @@ use state::ServerState;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// What this command is called where the person runs it: `agentmux`, or `agentmux-headless`, the name
-/// the install always links and the one to use on a machine whose `agentmux` is the desktop app's.
-/// (`agentmux-server` is the name of an install from before the rename, kept as it was typed.)
-fn invoked_name() -> &'static str {
-    static NAME: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
-    NAME.get_or_init(|| {
-        let argv0 = std::env::args_os().next().map(PathBuf::from);
-        let name = argv0.as_deref().and_then(Path::file_stem).map(|n| n.to_string_lossy().into_owned());
-        match name.as_deref() {
-            Some("agentmux-headless") => "agentmux-headless",
-            Some("agentmux-server") => "agentmux-server",
-            _ => "agentmux",
-        }
-    })
-}
-
-/// A text for the person, with every command of this program named the way they ran it.
-pub(crate) fn say_as(text: &str) -> String {
-    match invoked_name() {
-        "agentmux" => text.to_string(),
-        name => text.replace("`agentmux ", &format!("`{name} ")),
-    }
-}
-
 /// A line to the person on stderr, led by the program's name.
 macro_rules! warn {
     ($($arg:tt)*) => { eprintln!("{}: {}", $crate::invoked_name(), $crate::say_as(&format!($($arg)*))) };
@@ -97,6 +73,8 @@ mod setup_run;
 mod update_cmd;
 // Declared after the `warn!`/`tell!` macros above, so it can use them.
 mod jekt;
+mod cli_output;
+pub(crate) use cli_output::{fail, invoked_name, say_as};
 const DEFAULT_CHANNEL: &str = "headless";
 /// The environment variable that moves the whole data root (`channels/` and `shared/`) off `~/.agentmux`.
 const HOME_VAR: &str = "AGENTMUX_HOME_OVERRIDE";
@@ -334,11 +312,6 @@ fn restart_args(was: Option<ServerState>, mut args: ServerArgs) -> ServerArgs {
         args.port = args.port.or(Some(was.web_port));
     }
     args
-}
-
-fn fail(message: &str) -> i32 {
-    warn!("{message}");
-    3
 }
 
 /// The channel's paths. The environment of the shell this runs in is not trusted to say anything about

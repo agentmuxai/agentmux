@@ -239,6 +239,7 @@ fn read_token_fd(fd: i64) -> Result<String, String> {
     // SAFETY: the descriptor is the caller's, and `ManuallyDrop` means this process never closes it.
     let file = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(fd) });
     let reader: &std::fs::File = &file;
+    let mut text = String::new();
     let mut limited = reader.take(MAX_TOKEN_BYTES + 1);
     limited
         .read_to_string(&mut text)
