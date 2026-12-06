@@ -131,6 +131,8 @@
         }
 
         ol {
+            // The global reset clears list-style, so an ordered list needs its numbers put back.
+            list-style-type: decimal;
             list-style-position: outside;
             margin-left: 1.2em;
         }

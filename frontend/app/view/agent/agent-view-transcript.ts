@@ -29,6 +29,7 @@ import { createTranscriptSettleLatch } from "./transcript-cursor";
 import { remoteTargetOf } from "@/app/store/remote-pane-guard";
 import { createRemotePaneSource } from "./remote-pane-source";
 import { withoutPanelJekts } from "./messages/messages-state";
+import { foldToolSeries } from "./virtualization/tool-series";
 import { deriveDisplayNodes, isForcedRow } from "./virtualization/verbosity";
 
 export type HistoryAndFeed = ReturnType<typeof useHistoryAndFeed>;
@@ -151,13 +152,18 @@ export function useShownDocument(found: PaneFoundation, model: AgentViewModel, a
     onCleanup(registerAgentViewControls(model.blockId, viewControls));
     // The Messages panel holds the incoming jekts: the conversation leaves them out (messages/messages-state.ts),
     // before the view folds rows into runs, so a hidden run never counts or holds a jekt that the panel has.
-    const shownDocument = createMemo(() =>
-        deriveDisplayNodes(
-            withoutPanelJekts(markResolvedAuthErrors(displayDocument()), model.blockId, isForcedRow),
-            viewControls.resolved().view,
-            agentAtoms().documentStateAtom[0]()
-        )
-    );
+    // Then runs of Browser calls fold into one live line each (virtualization/tool-series.ts).
+    const shownDocument = createMemo(() => {
+        const documentState = agentAtoms().documentStateAtom[0]();
+        return foldToolSeries(
+            deriveDisplayNodes(
+                withoutPanelJekts(markResolvedAuthErrors(displayDocument()), model.blockId, isForcedRow),
+                viewControls.resolved().view,
+                documentState
+            ),
+            documentState.pinnedNodes
+        );
+    });
 
     // Read-only; writes dispatch through the document store so its slot state stays in sync.
     const getDocument = paneModel.document;
