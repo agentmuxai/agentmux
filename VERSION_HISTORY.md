@@ -1,5 +1,80 @@
 # AgentMux Version History
 
+## 0.60.60 — 2026-12-06
+
+- Agent pane: two or more consecutive Browser calls fold into one live line with a hover list of the steps
+- An agent's MuxAPI token is honoured only from the process tree of the agent it was issued to
+- Split the muxspect conversations handler into helpers per tier, with tests
+- fix(lan): LAN listeners bind only on interfaces the Windows firewall covers (spec 4.2)
+- Agent pane: a run of Browser calls shows as one live line
+- Browser pane size tag: the tag is a reusable pane panel, with one place that decides how it shows over a page (phase 1; the tag looks the same)
+- tmux control channel: a control-mode session over any byte stream, with ordered replies, a cap on commands in flight and a reply timeout (not yet used by any pane)
+- Split the promote-block and move-block tab handlers into shared helpers, with tests
+- Browser pane size tag: on Windows the page keeps the pane's full height while a splitter is dragged, and the tag sits in a hole in it (phase 2)
+- A shell pane survives a failed shell-integration deploy: the shell starts without integration instead of exiting at once and closing the pane
+- feat(tmux): the tmux reach layer (B0: probe, run, socket, quoting) and the committed docs/specs/SPEC_TMUX_SUPPORT_2026_12_05.md
+- Message inbox and peek: an agent pulls its waiting messages with their real jekt markers; reading marks them read and ESCALATE=required bodies stay withheld until the person decides
+- Split the discovery handler into helpers, with tests
+- An agent's own tree sends its token to the routes that act for an agent or the person: a request from inside an agent's process tree with only the full key is refused there (#2835)
+- agentmux jekt: send a message and read your inbox over the running instance's per-user local endpoint, with an explicit token file/fd and a per-host limit on unproven sends
+- Browser pane size tag on Windows: a pane that grows while the tag is up is clipped again with it, so its new area is not cut off until the pointer moves
+- feat(notify): agents can send a note to the person's phone: the Notify tool seals it to each phone and sends it through AgentMux Cloud
+- The status bar takes the fewest rows its items need: the right-hand group shares the last row of the left items when it fits, and a separator no longer ends or starts a row
+- A host agent's processes hold their own credential in place of the instance key: it names the agent, and is refused on the app's socket and on routes that act for the person
+- Vault: the changes strip puts proposals waiting for you first and open, with Accept and Dismiss, in a warning band with count badges; Seen all is on the bar, and the entry a proposal is about says so
+- Omarchy skin: toggle switches have hard corners and a square thumb; the pane header's Maximize and Restore are drawn with hard corners
+- Vault: every entry's row has a kind chip in its section's colour with the kind's icon, and status pills (proposal waiting, expired or expiring, new or changed by an agent, machine copy differs, unused, Default), two on the row and +N for the rest
+- An off-screen test build (AGENTMUX_TEST_OFFSCREEN) no longer opens CEF's native context menu on a right-click, which froze the host UI thread on macOS
+- fix(floating): a floating browser's edge-resize ends when the button is up, and the floater's own page no longer reports a pane click
+- An agent's own environment can hold a Vault key for any variable that looks like a credential (vault:<entry id>): Pi, Codex, Gemini and the other harnesses get the value at launch from a Vault the person opened to them, as Claude Code agents on their own server already did
+- Vault: an entry's details open in a panel the moment the pointer or keyboard focus is on its row, and the row keeps only what it needs
+- A duplicate login whose pane was left on it is now removed, and a switch by stable id lands on the login that is kept
+- tmux as the fallback for durable SSH sessions when the helper isn't available
+- Numbered lists in the agent pane and other Markdown views show their numbers again
+- Unpinning a pane leaves it in the tab it is in, and a pinned pane over another tab is opaque
+- A terminal pane an agent opens holds the agent's own credential, not the instance key
+- A desktop that finds an older Headless holding the shared folder asks it to update to its own version
+- A host agent's credential is refused the app's own routes and the generic object gateway
+- fix(sysinfo): a chart held back for 10 s writes a [sysinfo] line naming why (resizing, loading, no samples, page visibility)
+- macOS: second windows now reopen where they were after a restart or a crash
+- The Browser pane's Auto-approve strip is one row: a site-count chip with the list in a popover, icon buttons when narrow (#49333)
+- Notify: the tool waits for both cloud calls and always gets an answer; the phone list is dropped when the cloud account changes
+- Muse Code shows the Muse model's script-style M instead of a generic letter M
+- The new Grok Build guide says a SuperGrok or X Premium subscription is used
+- The new Grok Build guide keeps the plans page behind Get a Grok account
+- The New Agent picker lists Pi, OpenCode and the DeepSeek harness with the other harnesses, and the Preview category is gone
+- LAN: keep the last working addresses while firewall setup is outstanding
+- The Omarchy look uses the bundled JetBrains Mono NL (no ligatures) for its type
+- fix(sysinfo): the chart stall line names a sample outage at 10 s, not 20 s
+- Grok Build and other ACP harnesses get the Model and Effort menu, filled from the models the harness reports and switched on the running session
+- Vault: an agent's proposal to change where a login is offered shows as a card in the pane that asked
+- A pane moved off a duplicate login no longer keeps that login's stored failure
+- feat(drone): the Drone tool can check a graph before it is stored (schema, validate), and read a drone's versions, the shipped templates and one run step by step
+- fix(sysinfo): the chart stall line no longer counts the time a pane was hidden as a sample outage
+- Comments on the DeepSeek harness no longer call it a preview
+- tmux: find tmux through the login shell of the connection
+- Grok Build gets a one-click browser sign-in in Connectors and the new-agent panel, with the terminal login kept as the fallback
+- The Remotes durable-sessions line follows the global tmux fallback
+- tmux fallback: keep a reattached session, count the pane as connected, fix cleanup
+- The host-grant route snapshot lists the jekt inbox routes
+- The tmux probe reads the version from the last line of tmux -V
+- settings: a tmux:path row in Settings and per host in Connectors > Remotes
+- tmux fallback: the host's tmux version in Remotes, the tmux chip in the pane header whatever the labels, and tmux sessions in the host's session list
+- Vault: a proposed site is shown whole, with warnings in words when it is not https or looks like another site
+- let a password host authenticate the tmux probe before a recorded session is reattached
+- say once when a recorded tmux pane is waiting for its host before reattaching
+- tmux fallback: an end-to-end test of the controller's reconnect and End against real tmux
+- Pane notes in a terminal use a mid grey, so they no longer draw on a black band in light themes
+- Drone: the pane opens on cards (My drones and Templates), with eight new starter templates and Blank
+- The Claude model menu reads the live model list with any signed-in account's login and asks again whenever it opens, so new versions show without a restart
+- Send /compact between turns when an ACP harness crosses the compact point
+- An agent can wire a provider key into another agent's environment as a Vault reference, and set its Google project and region, with Agents env_set
+- fix(browser): a click on a pane whose page is not being shown now says which tab the pane is in and how the agent can go on (open it floating, or bring the tab forward), instead of asking for the person
+- LAN: warn when the host is not on the LAN, and never leave Set up spinning
+- Drone: an agent can create, change and delete its own drones through the Drone tool, and make a job that runs one with Schedule
+- A Linux look check can run a pull request branch's own srv, host and frontend (scripts/linux-branch-check.sh and its run skill section)
+- A cancelled tmux password prompt is not asked again
+
 ## 0.60.59 — 2026-12-05
 
 - feat(build-slot): a light lane for short frontend runs, and a waiting run that says so
