@@ -231,7 +231,7 @@ function logResponseVersion(resp) {
 async function apiGet(url, authKey, urlPath) {
     let resp;
     try {
-        ({ resp } = await agentmuxFetch(url, authKey, withChannel(urlPath, activeChannel)));
+        ({ resp } = await agentmuxFetch(url, authKey, withChannel(urlPath, activeChannel), { agentToken: readAgentmuxEnv().agentToken }));
     } catch (e) {
         fail(`could not reach ${url} — instance unreachable (${e.message})`);
     }
@@ -255,7 +255,7 @@ async function apiGet(url, authKey, urlPath) {
 async function apiPost(url, authKey, urlPath, body) {
     let resp;
     try {
-        ({ resp } = await agentmuxFetch(url, authKey, urlPath, { method: "POST", body }));
+        ({ resp } = await agentmuxFetch(url, authKey, urlPath, { method: "POST", body, agentToken: readAgentmuxEnv().agentToken }));
     } catch (e) {
         fail(`could not reach ${url} — instance unreachable (${e.message})`);
     }
