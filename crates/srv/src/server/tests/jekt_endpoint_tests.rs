@@ -4,6 +4,9 @@
 //! The `agentmux jekt` local endpoint: its two calls, the unproven label and the per-host rate limit
 //! (the tmux support spec §7.2 and §11).
 
+use std::collections::{HashMap, VecDeque};
+use std::time::Instant;
+
 use super::*;
 use crate::backend::storage::agents::test_agent_def;
 
@@ -22,18 +25,47 @@ async fn call_answer(ctx: &EndpointCtx, request: Value) -> Answer {
     handle_line(ctx, request.to_string().as_bytes()).await
 }
 
-/// The handler's own limiter allows ten deliveries a second (shared when every test runs in one
-/// process); a test that sends in a burst retries when that, not the unproven budget, answered.
+/// The handler's own limiter allows ten deliveries a second, and it is shared by every test in this process: when a
+/// test sends in a burst it retries after that refusal. A retry is the same send, but the unproven budget is spent
+/// before the handler's check, so a plain retry would spend it twice — under `cargo test` (every test in one process,
+/// threads) the shared limiter refuses often enough to empty a test's ten before its tenth send, which is how the
+/// 11th-send test went red in the nightly while nextest (one process per test) stayed green (task #49400). So the
+/// budget is put back before a retry: the same send never costs two admissions.
 async fn send_paced(ctx: &EndpointCtx, request: Value) -> Value {
     for _ in 0..40 {
+        let saved = {
+            let limiter = ctx.unproven.lock().await;
+            Budget::of(&limiter)
+        };
         let answer = call(ctx, request.clone()).await;
         if answer["error"].as_str().is_some_and(|e| e.contains("rate limit exceeded")) {
+            let mut limiter = ctx.unproven.lock().await;
+            saved.restore(&mut limiter);
             tokio::time::sleep(Duration::from_millis(120)).await;
             continue;
         }
         return answer;
     }
     panic!("the handler's rate limiter never let a send through");
+}
+
+/// What one send spent of the unproven budget, so a retry can put it back (see [`send_paced`]).
+struct Budget {
+    minute: VecDeque<Instant>,
+    hour: VecDeque<Instant>,
+    per_target: HashMap<String, VecDeque<Instant>>,
+}
+
+impl Budget {
+    fn of(limiter: &UnprovenLimiter) -> Self {
+        Self { minute: limiter.minute.clone(), hour: limiter.hour.clone(), per_target: limiter.per_target.clone() }
+    }
+
+    fn restore(self, limiter: &mut UnprovenLimiter) {
+        limiter.minute = self.minute;
+        limiter.hour = self.hour;
+        limiter.per_target = self.per_target;
+    }
 }
 
 /// An agent the store knows by `slug`, with no token.
