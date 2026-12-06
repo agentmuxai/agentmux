@@ -939,3 +939,18 @@ async fn a_rollback_starts_nothing_here_whoever_asks_and_says_why() {
         assert!(answer.contains("unavailable") && !answer.contains("rollback_started") && !answer.contains("rollback_requested"), "{how:?}: {answer}");
     }
 }
+
+/// A host agent's grant is no sign-in: these routes admit a browser only on the person's confirmed code, so the grant
+/// obtains no session to open the app's socket with.
+#[tokio::test]
+async fn a_host_agents_grant_is_not_accepted_on_any_sign_in_route() {
+    ensure_shape();
+    let router = build_router(test_state());
+    let grant = crate::backend::host_grant::key_for_block("hg-sign-in-routes", "a-token");
+    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/shutdown", "/auth/enter", "/auth/wait", "/auth/signout", "/auth/signout-all"] {
+        let req = request(Method::POST, path, &[("host", HOST), (AUTH_KEY_HEADER, &grant)], r#"{"code":"x","accept":true}"#);
+        let (status, headers, body) = call(&router, req).await;
+        assert_eq!((status, body.as_str()), (403, "not accepted"), "{path}");
+        assert!(headers.get("set-cookie").is_none(), "{path} set a cookie");
+    }
+}

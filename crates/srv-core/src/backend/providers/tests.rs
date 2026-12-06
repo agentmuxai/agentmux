@@ -25,18 +25,14 @@ fn canonical_ids_resolve() {
     assert!(get_provider("gemini").is_some());
 }
 
-/// The first-class harnesses are the lab doors the curation names, and never more than ten; every other provider is
-/// preview. A provider added later must be one or the other on purpose, and the eleventh first-class one fails here.
+/// Every built-in harness is a standard one, in one group: there is no preview tier. A harness added later is
+/// standard too, and this list says which are built in.
 #[test]
-fn the_first_class_harnesses_are_the_six_lab_doors_and_at_most_ten() {
-    let mut first_class: Vec<&str> = all_providers().filter(|p| p.tier == Tier::FirstClass).map(|p| p.id).collect();
-    first_class.sort_unstable();
-    assert!(first_class.len() <= 10, "more than ten first-class harnesses: {first_class:?}");
-    assert_eq!(first_class, ["claude", "codex", "copilot", "gemini", "grok", "muse"]);
-    for id in ["opencode", "dsh", "pi"] {
-        assert_eq!(get_provider(id).map(|p| p.tier), Some(Tier::Preview), "{id} is preview");
-    }
-    assert_eq!((Tier::FirstClass.as_str(), Tier::Preview.as_str()), ("first_class", "preview"));
+fn every_built_in_harness_is_standard_and_there_is_no_preview_tier() {
+    let mut standard: Vec<&str> = all_providers().filter(|p| p.tier == Tier::FirstClass).map(|p| p.id).collect();
+    standard.sort_unstable();
+    assert_eq!(standard, ["claude", "codex", "copilot", "dsh", "gemini", "grok", "muse", "opencode", "pi"]);
+    assert_eq!((Tier::FirstClass.as_str(), Tier::Custom.as_str()), ("first_class", "custom"));
 }
 
 /// No built-in provider passes its prompt as an argument; every one reads it from stdin.

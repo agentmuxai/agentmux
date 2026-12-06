@@ -68,21 +68,20 @@ describe("the Vault's stylesheets", () => {
         expect(text![1]).toMatch(/overflow-wrap:\s*anywhere;/);
     });
 
-    it("keeps an entry row's chip whole on one line and its id to one line, in the entries table", () => {
+    it("keeps a chip in the details panel whole on one line", () => {
         const css = sass.compile(join(dir, "vault-view.scss"), { loadPaths: [join(dir, "../../..")] }).css;
-        const chip = css.match(/\.vault-entry-table \.vault-grant__text\s*\{([^}]*)\}/);
+        const chip = css.match(/\.vault-details \.vault-grant__text\s*\{([^}]*)\}/);
         expect(chip![1]).toMatch(/white-space:\s*nowrap;/);
         expect(chip![1]).toMatch(/text-overflow:\s*ellipsis;/);
-        const id = css.match(/\.vault-entry-table \.vault-id\s*\{([^}]*)\}/);
-        expect(id![1]).toMatch(/white-space:\s*nowrap;/);
-        expect(id![1]).toMatch(/text-overflow:\s*ellipsis;/);
     });
 
-    it("lays an entry's row out in three layouts by the list's room in em: table, grid, stack", () => {
+    it("lays an entry's row out as one grid at every width, the value and the buttons under the title in a narrow list", () => {
         const css = sass.compile(join(dir, "vault-view.scss"), { loadPaths: [join(dir, "../../..")] }).css;
-        expect(css).toContain("@container vault (min-width: 80em)");
-        expect(css).toContain("@container vault (min-width: 52em) and (max-width: 79.99em)");
-        expect(css).toContain("@container vault (max-width: 51.99em)");
+        const grid = css.match(/\.vault-table\.vault-entry-table tr\s*\{([^}]*)\}/);
+        expect(grid![1]).toMatch(/display:\s*grid;/);
+        expect(grid![1]).toMatch(/grid-template-areas:\s*"main value actions";/);
+        expect(css).toContain("@container vault (max-width: 36em)");
+        expect(css).toMatch(/"main main"\s*"value actions"/);
     });
 
     it("clears a stacked cell's own line and padding with a rule that outranks the shared table's", () => {

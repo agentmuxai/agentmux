@@ -422,6 +422,7 @@ import type { GlobalMemoryRevertResult } from "@/types/rpc/GlobalMemoryRevertRes
 import type { GlobalMemorySection } from "@/types/rpc/GlobalMemorySection";
 import type { GpuSampleReq } from "@/types/rpc/GpuSampleReq";
 import type { GpuSampleResult } from "@/types/rpc/GpuSampleResult";
+import type { HarnessSwitchParams } from "@/types/rpc/HarnessSwitchParams";
 import type { HideNamedAgentResult } from "@/types/rpc/HideNamedAgentResult";
 import type { HistoryAgentSessions } from "@/types/rpc/HistoryAgentSessions";
 import type { HistoryAgentSessionsReq } from "@/types/rpc/HistoryAgentSessionsReq";
@@ -2695,6 +2696,10 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<ProvidersModelsResult> {
     return client.rpcCall("providers.models", data, opts);
+  },
+  // command "agent.harness.switch"
+  AgentHarnessSwitchCommand(client: RpcClient, data: HarnessSwitchParams, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("agent.harness.switch", data, opts);
   },
   // command "fileprobe"
   FileProbeCommand(client: RpcClient, data: FileProbeReq, opts?: RpcOpts): Promise<FileProbeResult> {

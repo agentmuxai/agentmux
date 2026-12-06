@@ -172,10 +172,10 @@ describe("ProviderGuideDetails", () => {
 });
 
 describe("the tiles that have no sign-in to run", () => {
-    it("gives xAI text only: a tile with no way to connect, and a guide with nothing to pick", () => {
+    it("gives xAI Grok Build's own browser sign-in on its tile, and no key path; the guide stays plain text above it", () => {
         const xai = SERVICE_CATALOG.find((t) => t.id === "xai");
-        expect(xai?.authModes).toEqual([]);
-        expect(xai?.signIn).toBeUndefined();
+        expect(xai?.authModes).toEqual(["oauth"]);
+        expect(xai?.signIn).toEqual({ provider: "grok", brand: "Grok" });
         expect(guideFor("xai")?.options.map((o) => o.kind)).toEqual(["inside"]);
     });
 
@@ -185,7 +185,7 @@ describe("the tiles that have no sign-in to run", () => {
         expect(github?.options[0].plans?.value).toContain("Copilot Pro+");
         expect(SERVICE_CATALOG.find((t) => t.id === "github")?.signIn).toBeUndefined();
         const signIns = PROVIDER_GUIDES.flatMap((g) => g.options).filter((o) => o.kind === "signin");
-        expect(signIns.filter((o) => o.cli === "copilot" || o.cli === "grok")).toEqual([]);
+        expect(signIns.filter((o) => o.cli === "copilot")).toEqual([]);
     });
 });
 
@@ -259,7 +259,9 @@ describe("the tile guides draw", () => {
     it("Grok Build's sign-in in plain view, with its docs page", () => {
         const { container } = render(() => <ProviderGuideInside guide={guideFor("xai")!} />);
         expect(container.querySelector("details")).toBeNull();
-        expect(screen.getByText("Grok Build signs in inside the agent")).toBeTruthy();
+        expect(screen.getByText("Sign in with your Grok or X account")).toBeTruthy();
+        expect(screen.getByText(/SuperGrok or X Premium subscription on it is used/)).toBeTruthy();
+        expect(screen.getByText("Free, Plus, Premium, Super, Ultra")).toBeTruthy();
         screen.getByRole("button", { name: "Grok Build docs" }).click();
         expect(openLink).toHaveBeenCalledWith("https://docs.x.ai/build/overview");
     });

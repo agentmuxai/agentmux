@@ -34,6 +34,7 @@ import { setPlatform } from "@/util/platformutil";
 import { focusHeldPlace } from "@/util/link-focus";
 import { VaultViewModel } from "./vault-model";
 import { focusedRequest, VaultView } from "./vault-view";
+import { resetPinnedCard } from "./vault-details-card";
 import { refreshVault } from "./vault-store";
 
 const [blockMeta, setBlockMeta] = createSignal<Record<string, unknown>>({});
@@ -111,6 +112,7 @@ describe("the Vault pane", () => {
         vi.stubGlobal("ResizeObserver", FakeResizeObserver);
     });
     afterEach(() => {
+        resetPinnedCard();
         cleanup();
         setBlockMeta({});
         setVisibility("active");
@@ -122,9 +124,14 @@ describe("the Vault pane", () => {
         const { container } = renderVault();
         await screen.findByText("Alex");
         expect(screen.getByText("•••• 6789")).toBeInTheDocument();
-        expect(screen.getByText("Alex Doe")).toBeInTheDocument();
-        // The details cell carries the class that keeps it from being squeezed to a letter's width (vault-view.scss).
-        expect(screen.getByText("Alex Doe").closest("td")?.classList.contains("vault-details")).toBe(true);
+        // The row says who it is for under the label; the rest of its details are in the entry's panel.
+        expect(document.querySelector('tr[data-entry="ssn-alex"] .vault-entry-subtitle')?.textContent).toContain("Alex Doe");
+        expect(document.querySelector(".vault-details")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Details of Alex" }));
+        const panel = document.querySelector<HTMLElement>(".vault-details")!;
+        expect(panel.querySelector(".vault-id")?.textContent).toBe("ssn-alex");
+        expect(panel.textContent).toContain("Alex Doe");
+        expect(screen.getByRole("dialog", { name: /Alex/ })).toContainElement(panel);
         expect(container.querySelector('[data-agent-hidden="vault"]')).not.toBeNull();
         // Shown: srv is told, so agents' whole-window captures of AgentMux are refused.
         await waitFor(() => expect(calls("on_screen")[0]).toEqual({ pane: "vault-block", on: true }));
@@ -358,7 +365,10 @@ describe("the Vault pane", () => {
     it("deletes after confirming", async () => {
         renderVault();
         await screen.findByText("Alex");
-        fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+        fireEvent.click(screen.getByRole("button", { name: "Details of Alex" }));
+        fireEvent.click(within(document.querySelector<HTMLElement>(".vault-details")!).getByRole("button", { name: "Delete" }));
+        // The panel closes before the confirmation opens.
+        expect(document.querySelector(".vault-details")).toBeNull();
         const dialog = await screen.findByRole("dialog");
         fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
         await waitFor(() => expect(calls("delete")).toEqual([{ id: "ssn-alex" }]));
@@ -547,6 +557,7 @@ describe("the Vault pane's changes strip", () => {
         vi.stubGlobal("ResizeObserver", FakeResizeObserver);
     });
     afterEach(() => {
+        resetPinnedCard();
         cleanup();
         setBlockMeta({});
         pendingChanges = [];

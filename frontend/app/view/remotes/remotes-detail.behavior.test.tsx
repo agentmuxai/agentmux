@@ -52,6 +52,7 @@ vi.mock("@/app/view/term/hostSessions", () => ({
     showHostSessions: (name: string, blockId: string) => (log(`showHostSessions ${name} ${blockId}`), Promise.resolve()),
 }));
 
+import { setFullConfigAtom } from "@/app/store/config-signals";
 import { RemotesViewModel } from "./remotes-model";
 import { RemotesView } from "./remotes-view";
 
@@ -143,6 +144,7 @@ beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 });
 afterEach(() => {
+    setFullConfigAtom(null as never);
     model?.dispose();
     cleanup();
     vi.useRealTimers();
@@ -245,7 +247,7 @@ describe("the Remotes details, pinned", () => {
         return snapshot("test");
     });
 
-    it("saves the settings: a nickname on blur or Enter (not when unchanged, a blank one clears it), a colour or none, keep-sessions-alive on, off or as in Settings, and the helper policy always, never or as in Settings; and revokes an agent", async () => {
+    it("saves the settings: a nickname on blur or Enter (not when unchanged, a blank one clears it), a colour or none, keep-sessions-alive on, off or as in Settings, the helper policy always, never or as in Settings, where tmux is on the host, and revokes an agent", async () => {
         await open([remote("db1", { agents: ["korp"], settings: { "display:name": "prod" } })]);
         nickname().value = "prod";
         fireEvent.blur(nickname());
@@ -271,9 +273,52 @@ describe("the Remotes details, pinned", () => {
         await choose(1, "always");
         await choose(1, "never");
         await choose(1, "ask");
+        // The tmux fallback (§4.5) is the third ssh setting.
+        await choose(2, "on");
+        await choose(2, "off");
+        await choose(2, "default");
+        // And where tmux is on the host (§3.1): the second text field, after the nickname.
+        const tmuxPath = host.querySelectorAll<HTMLInputElement>(".remotes-detail .remotes-setting input")[1]!;
+        tmuxPath.value = "  /opt/homebrew/bin/tmux  ";
+        fireEvent.blur(tmuxPath);
+        await flush();
+        // The server holds it now: a blur that changes nothing writes nothing (as the nickname).
+        h.state.records = [
+            remote("db1", { agents: ["korp"], settings: { "display:name": "prod", "tmux:path": "/opt/homebrew/bin/tmux" } }),
+        ];
+        await model.refresh();
+        await flush();
+        const saved = host.querySelectorAll<HTMLInputElement>(".remotes-detail .remotes-setting input")[1]!;
+        saved.value = "  /opt/homebrew/bin/tmux  ";
+        log("-- unchanged blur");
+        fireEvent.blur(saved);
+        await flush();
+        // Enter blurs it, which commits it once.
+        saved.value = "/usr/local/bin/tmux";
+        const tmuxBlur = vi.spyOn(saved, "blur");
+        fireEvent.keyDown(saved, { key: "Enter" });
+        log(`-- Enter blurs the tmux path: ${tmuxBlur.mock.calls.length}`);
+        await flush();
+        saved.value = "";
+        fireEvent.blur(saved);
+        await flush();
         await press("Revoke korp on db1");
         await flush(5000);
         look("settled");
         return snapshot("settings");
+    });
+
+    it("follows the global term:tmuxfallback when the connection leaves it as in Settings, and the connection's On wins over a global Off", async () => {
+        setFullConfigAtom({ settings: { "term:tmuxfallback": false } } as never);
+        await open([remote("db1")]);
+        const line = () => host.querySelector(".remotes-durable-here-line")?.textContent;
+        const tmuxSelect = () => host.querySelectorAll<HTMLSelectElement>(".remotes-detail select")[2];
+        expect(line()).toBe("AgentMux helper, or a plain terminal (tmux fallback is off here)");
+        expect(tmuxSelect().value).toBe("default");
+        h.state.records = [remote("db1", { settings: { "term:tmuxfallback": true } })];
+        await model.refresh();
+        await flush();
+        expect(line()).toBe("AgentMux helper, or tmux when the helper can't be used, or a plain terminal");
+        expect(tmuxSelect().value).toBe("on");
     });
 });

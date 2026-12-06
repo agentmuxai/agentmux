@@ -390,3 +390,129 @@ async fn a_command_that_never_answers_is_killed_at_the_timeout() {
         .unwrap_err();
     assert!(matches!(error, RunError::Timeout { .. }), "{error:?}");
 }
+
+/// §4.3, §4.4 against a real tmux: the attach command creates the session with AgentMux's own
+/// options, and a client with **no locale at all** still draws non-ASCII text (`-u`).
+#[tokio::test]
+async fn the_attach_command_creates_the_session_and_keeps_utf8_without_a_locale() {
+    use std::io::{Read as _, Write as _};
+
+    use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+
+    use super::session::{attach_argv, SessionName, PANE_TERM};
+
+    let _version = require_tmux!();
+    let server = TmuxServer::start();
+    let socket = test_socket(&server);
+    // `-S` names a path tmux does not create the directory for (only `-L` makes its own); the
+    // testkit's server makes it when it starts, and this test starts from a bare client.
+    std::fs::create_dir_all(
+        std::path::Path::new(&socket_path(&server)).parent().expect("a socket directory"),
+    )
+    .expect("the socket directory");
+    let probe = test_probe().await;
+    let name = SessionName::from_id("amx-p2-attach-test").expect("a session name");
+
+    // The client the pane runs, on a pty: socket words, then §4.3's command.
+    let mut words = socket.options();
+    words.extend(attach_argv(&name, PANE_TERM, probe.version()));
+    let pair = native_pty_system()
+        .openpty(PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .expect("a pty");
+    let client = tmux_bin();
+    let mut command = CommandBuilder::new(&client);
+    command.args(&words);
+    command.env("TERM", PANE_TERM);
+    for key in ["LC_ALL", "LC_CTYPE", "LANG"] {
+        command.env_remove(key);
+    }
+    let mut child = pair
+        .slave
+        .spawn_command(command)
+        .expect("the tmux client starts");
+    drop(pair.slave);
+    let reader = pair.master.try_clone_reader().expect("the client's output");
+    let mut writer = pair.master.take_writer().expect("the client's input");
+
+    // Read on a thread (a pty read blocks) and poll it from here.
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        let mut reader = reader;
+        let mut buf = [0u8; 4096];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if tx.send(buf[..n].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    let mut text = String::new();
+    let collect = |text: &mut String| {
+        while let Ok(bytes) = rx.try_recv() {
+            text.push_str(&String::from_utf8_lossy(&bytes));
+        }
+    };
+
+    // The session appears, with the status bar off and no prefix (§4.2).
+    let mut created = false;
+    for _ in 0..100 {
+        collect(&mut text);
+        if let Ok(out) = probe
+            .run(&socket, &["list-sessions", "-F", "#{session_name}"])
+            .await
+        {
+            if out.success() && out.stdout_lossy().contains(name.as_str()) {
+                created = true;
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(created, "the client did not create the session: {text:?}");
+    let options = probe
+        .run(&socket, &["show-options", "-t", name.as_str(), "status"])
+        .await
+        .expect("show-options runs");
+    assert!(
+        options.stdout_lossy().contains("off"),
+        "{}",
+        options.stdout_lossy()
+    );
+
+    // No locale, non-ASCII text: whole with `-u`, `_` without it.
+    writer
+        .write_all("printf 'é 日本\\n'\n".as_bytes())
+        .expect("the shell's input");
+    writer.flush().ok();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while tokio::time::Instant::now() < deadline && !text.contains("日本") {
+        collect(&mut text);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(text.contains("é 日本"), "the client drew {text:?}");
+
+    // The shell's exit ends the session and the client.
+    writer.write_all(b"exit\n").ok();
+    let _ = tokio::task::spawn_blocking(move || {
+        let mut child = child;
+        child.wait()
+    })
+    .await;
+    assert!(
+        !probe
+            .run(&socket, &["has-session", "-t", name.as_str()])
+            .await
+            .map(|o| o.success())
+            .unwrap_or(false),
+        "the session outlived its shell"
+    );
+}

@@ -146,7 +146,7 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         primaryContextFile: "AGENTS.md",
         mcpSupport: "stdio+http",
         popoverMarkdown:
-            "xAI's coding agent, running Grok 4.6 by default. AgentMux installs it for you; then sign in with `grok login` (a Grok or X account: free to try, with limits that aren't published) or set XAI_API_KEY.",
+            "xAI's coding agent. AgentMux installs it for you; then sign in with `grok login` (a Grok or X account: a SuperGrok or X Premium subscription on it is used; without one, it is free to try, with limits) or set XAI_API_KEY.",
         hostSupported: true,
         // ACP runs on the host only (no container ACP path yet).
         containerSupported: false,
@@ -155,11 +155,11 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         provider: "dsh",
         displayName: "DeepSeek Harness",
         icon: "D",
-        blurb: "DeepSeek's open-source harness (preview)",
+        blurb: "DeepSeek's open-source harness",
         primaryContextFile: "AGENTS.md",
         mcpSupport: "stdio+http",
         popoverMarkdown:
-            "DeepSeek's open-source agent harness. A preview: upstream ships prereleases and promises breaking changes. Set a DeepSeek API key in its web UI (`dsh web`) or as DEEPSEEK_API_KEY. AgentMux turns off its session-log upload to DeepSeek.",
+            "DeepSeek's open-source agent harness. Upstream ships prereleases and promises breaking changes. Set a DeepSeek API key in its web UI (`dsh web`) or as DEEPSEEK_API_KEY. AgentMux turns off its session-log upload to DeepSeek.",
         hostSupported: true,
         // ACP runs on the host only (no container ACP path yet).
         containerSupported: false,

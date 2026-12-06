@@ -54,6 +54,9 @@
     flex-direction: column;
     gap: var(--space-2);
     padding: var(--space-2) var(--space-3) var(--space-3);
+    // The settings grid below asks how wide the pane's detail is (a container query): narrow, its
+    // labels sit above their controls instead of a label column squeezing them.
+    container-type: inline-size;
 }
 
 .remotes-detail-error {
@@ -74,12 +77,37 @@
     align-items: center;
 }
 
+// A narrow pane (a docked Remotes pane can be ~370 px wide): each setting's label goes above its
+// control, full width, instead of the label column keeping the longest label's width and squeezing
+// the control beside it. A text field you read back (the tmux:path override) had 52 px there; the
+// selects showed only "As". The durable-sessions sentence is already its own row.
+@container (max-width: 480px) {
+    .remotes-settings {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    // The label's row is above it now: the control takes the whole row, so a path can be read.
+    .remotes-settings .ui-input {
+        width: 100%;
+    }
+}
+
 .remotes-setting {
     display: contents;
 
     > span {
         color: var(--secondary-text-color);
     }
+}
+
+// The durable-sessions line is a sentence, not a control: it takes the row after its label and
+// the whole width, so a narrow Remotes pane wraps it as text (not one word per line beside the
+// label's column). `contain: inline-size` keeps its text out of the max-content label column's
+// width, which would otherwise push every control off a narrow pane.
+.remotes-durable-here-line {
+    grid-column: 1 / -1;
+    contain: inline-size;
+    color: var(--secondary-text-color);
 }
 
 .remotes-colors {

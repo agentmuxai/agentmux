@@ -81,6 +81,38 @@ async fn a_grant_ends_with_its_block() {
     assert_eq!(caller_of(&state, &grant, None).await.0, StatusCode::UNAUTHORIZED);
 }
 
+#[tokio::test]
+async fn a_grant_is_refused_the_apps_plumbing_and_the_generic_gateway_but_not_what_the_tools_call() {
+    let state = test_state();
+    let aria = token_for(&state, "aria");
+    let grant = host_grant::key_for_block("hg-route-audience", &aria);
+
+    for (method, path) in [("POST", "/agentmux/service"), ("GET", "/api/v1/host/vault"), ("POST", "/api/post-chat-message"), ("POST", "/agentmux/reactive/ensure-signing-key")] {
+        let (status, v) = send(&state, method, path, &grant, None, Some(serde_json::json!({}))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {v}");
+        assert!(v["error"].as_str().unwrap_or("").contains("host agent's credential"), "{path}: {v}");
+        // The person's own key is not held back.
+        let (status, _) = send(&state, method, path, &state.auth_key, None, Some(serde_json::json!({}))).await;
+        assert_ne!(status, StatusCode::FORBIDDEN, "{path} with the key");
+    }
+    for (method, path) in [("GET", "/agentmux/identity/fallbacks"), ("POST", "/api/v1/agent/self/mcp-beat"), ("POST", "/agentmux/reactive/register")] {
+        let (status, v) = send(&state, method, path, &grant, None, Some(serde_json::json!({}))).await;
+        assert!(!v["error"].as_str().unwrap_or("").contains("host agent's credential"), "{path}: {status} {v}");
+    }
+}
+
+/// The gateway is named by its exact path: another spelling of it reaches no handler, whatever the grant.
+#[tokio::test]
+async fn another_spelling_of_the_gateway_path_reaches_no_handler() {
+    let state = test_state();
+    let aria = token_for(&state, "aria");
+    let grant = host_grant::key_for_block("hg-route-spellings", &aria);
+    for path in ["/agentmux/service/", "//agentmux/service", "/agentmux//service", "/agentmux/%73ervice", "/agentmux/service%2F", "/AgentMux/service", "/agentmux/./service", "/agentmux/x/../service"] {
+        let (status, v) = send(&state, "POST", path, &grant, None, Some(serde_json::json!({}))).await;
+        assert!(status == StatusCode::FORBIDDEN || status == StatusCode::NOT_FOUND || status == StatusCode::UNAUTHORIZED, "{path}: {status} {v}");
+    }
+}
+
 #[test]
 fn a_client_cannot_write_or_supply_the_agent_a_pane_was_opened_by() {
     let mut meta = crate::backend::obj::MetaMapType::new();

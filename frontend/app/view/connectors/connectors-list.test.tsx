@@ -34,6 +34,7 @@ import { SERVICES } from "@/app/view/accounts/google-services";
 import { refreshAccountCache } from "@/app/view/identity/identity-model";
 import { ConnectorsList } from "./connectors-list";
 import { CONNECTED_FLASH_MS } from "./connectors-state";
+import { makeXaiTextOnly } from "./text-only-tile-for-tests";
 
 function account(id: string, provider: string, email: string, extra: Record<string, unknown> = {}) {
     return {
@@ -62,7 +63,10 @@ const ACCOUNTS = [
     account("a3", "aws", "ops@example.com", { kind: "role", status: "invalid" }),
 ];
 
+// The cases below for an agent that signs in inside its own pane use xAI as that tile (the catalog has no other).
+let restoreXai = () => {};
 beforeEach(() => {
+    restoreXai = makeXaiTextOnly();
     rpc.ListIdentityAccountsCommand.mockResolvedValue(ACCOUNTS);
     rpc.ListAllAgentIdentitiesCommand.mockResolvedValue([
         { agent_id: "ag1", account_id: "a2" },
@@ -78,6 +82,7 @@ beforeEach(() => {
     menu.build.mockReturnValue([]);
 });
 afterEach(() => {
+    restoreXai();
     cleanup();
     vi.clearAllMocks();
 });
@@ -492,6 +497,16 @@ describe("Connect", () => {
         await ready();
         fireEvent.click(screen.getByRole("button", { name: "How to connect xAI" }));
         expect(await screen.findByRole("group", { name: "Connect xAI" })).toBeTruthy();
+    });
+
+    it("offers Connect on xAI as it is in the catalog: Grok Build's browser sign-in, in the list with the others", async () => {
+        restoreXai();
+        render(() => <ConnectorsList />);
+        await ready();
+        expect(screen.getByRole("button", { name: "Connect xAI" })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "How to connect xAI" })).toBeNull();
+        expect(availableNames()).toEqual(["Gmail", "Calendar", "Drive", "OpenAI", "xAI", "Slack", "Custom"]);
+        expect(ownPaneNames()).toEqual([]);
     });
 
     it("keeps Connect on a connected card, to add another account under its accounts (§4.10)", async () => {

@@ -540,10 +540,12 @@ pub(crate) fn open_window_with_kind(
 
     // Post to CEF UI thread — window_create_top_level must run there.
     // true = frameless: secondary app windows use the same custom title bar as main.
-    crate::ui_tasks::post_create_window(
-        state, &url, &label, pos_x, pos_y, win_w, win_h,
-        true,
-    );
+    if reproject_of.is_some() && explicit_rect.is_some() {
+        // A window recreated where it was: not on a display that is gone (macOS).
+        crate::ui_tasks::post_create_restored_window(state, &url, &label, (pos_x, pos_y, win_w, win_h), true);
+    } else {
+        crate::ui_tasks::post_create_window(state, &url, &label, pos_x, pos_y, win_w, win_h, true);
+    }
 
     // Phase B.7.3.3 — typed launcher events drive InstancePanel
     // atoms via the CEF JS bridge; no sync emit here.
@@ -719,6 +721,34 @@ pub(crate) fn reproject_from_snapshot(
 /// calling `reproject_from_snapshot` directly, so neither can regress back
 /// to silently discarding the recreated pairs.
 pub(crate) fn reproject_from_snapshot_and_stage_closures(
+    state: &Arc<AppState>,
+    windows: &[agentmux_common::ipc::WindowSnapshot],
+    backend_window_ids: &[(String, String)],
+) {
+    // macOS: the launcher is told no window positions (its mirror is fed by Windows WinEvents),
+    // so a snapshot entry has no rect. The window's srv row has the place it was last at
+    // (`position_persist`): read it, off this thread (a blocking call to srv), and go on there.
+    #[cfg(target_os = "macos")]
+    if windows.iter().any(|w| w.label != "main" && w.last_rect.is_none()) {
+        let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
+        let auth_key = state.auth_key.lock().clone();
+        let state = state.clone();
+        let mut windows = windows.to_vec();
+        let backend_window_ids = backend_window_ids.to_vec();
+        std::thread::spawn(move || {
+            for w in windows.iter_mut().filter(|w| w.label != "main" && w.last_rect.is_none()) {
+                if let Some((_, srv_id)) = backend_window_ids.iter().find(|(label, _)| *label == w.label) {
+                    w.last_rect = crate::client::backend_get_window_pos_and_size(&web_endpoint, &auth_key, srv_id);
+                }
+            }
+            reproject_from_snapshot_and_stage_closures_with_rects(&state, &windows, &backend_window_ids);
+        });
+        return;
+    }
+    reproject_from_snapshot_and_stage_closures_with_rects(state, windows, backend_window_ids);
+}
+
+fn reproject_from_snapshot_and_stage_closures_with_rects(
     state: &Arc<AppState>,
     windows: &[agentmux_common::ipc::WindowSnapshot],
     backend_window_ids: &[(String, String)],

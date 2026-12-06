@@ -305,7 +305,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
     // Ideal when users want a fast, self-contained coding agent.
     pi: {
         id: "pi",
-        tier: "preview",
+        tier: "first_class",
         displayName: "Pi",
         // pi speaks no ACP itself; the pi-acp adapter does, driving the pi
         // CLI installed beside it (`companionNpmPackages`). Mirrors
@@ -351,7 +351,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
     },
     opencode: {
         id: "opencode",
-        tier: "preview",
+        tier: "first_class",
         displayName: "OpenCode",
         // `opencode acp`: ACP over stdio (the V1 line upstream's installer and docs
         // ship). Mirrors crates/srv-core/src/backend/providers/opencode.rs.
@@ -403,9 +403,12 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // (identity/resolver/cli_sign_in_files.rs), and the check command stays empty.
         authType: "oauth",
         authCheckCommand: [],
-        authLoginCommand: ["login"],
+        // `--device-auth` forces the device-code flow: Grok prints "To sign in, open this URL in your browser" and a
+        // code to stderr and finishes with no paste, so the in-app sign-in (tier 1) captures the URL as it does for
+        // Codex. A bare `grok login` picks device or loopback from the server and config, so the flag pins the one that
+        // prints a URL. The terminal fallback runs the same command (the device-code flow in xai-org/grok-build).
+        authLoginCommand: ["login", "--device-auth"],
         requiresLoginTty: true,
-        headlessLoginUrlUnsupported: true,
         npmPackage: "",
         managedInstall: true,
         pinnedVersion: "1.0.92",
@@ -441,10 +444,10 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
     },
     dsh: {
         id: "dsh",
-        tier: "preview",
+        tier: "first_class",
         displayName: "DeepSeek Harness",
-        // `dsh --profile acp`: ACP over stdio. A prerelease upstream, shown as a
-        // preview. Mirrors crates/srv-core/src/backend/providers/dsh.rs.
+        // `dsh --profile acp`: ACP over stdio. A prerelease upstream, listed as a
+        // standard harness. Mirrors crates/srv-core/src/backend/providers/dsh.rs.
         cliCommand: "dsh",
         defaultArgs: [],
         styledArgs: [],

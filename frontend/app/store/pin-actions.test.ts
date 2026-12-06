@@ -52,10 +52,10 @@ describe("pinning", () => {
 });
 
 describe("unpinning", () => {
-    it("names the tab that is showing, which takes the pane when it is not the pane's own", async () => {
+    it("names the window and the pane only: no tab takes the pane, whichever tab is showing", async () => {
         h.pinned = ["a"];
         await unpinPane("a");
-        expect(h.unpin).toHaveBeenCalledWith("w1", "a", "t2");
+        expect(h.unpin).toHaveBeenCalledWith("w1", "a");
     });
 
     it("does nothing for a pane that is not pinned", async () => {

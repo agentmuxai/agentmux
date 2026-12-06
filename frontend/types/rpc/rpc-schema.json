@@ -171,6 +171,23 @@
     }
   },
   {
+    "command": "agent.harness.switch",
+    "request": "agentmux_srv::server::providers_handlers::HarnessSwitchParams",
+    "requestName": "HarnessSwitchParams",
+    "requestTs": {
+      "imports": [
+        "HarnessSwitchParams"
+      ],
+      "name": "HarnessSwitchParams"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
     "command": "agent.input-draft",
     "request": "agentmux_srv_core::backend::rpc_types::input_history::CommandInputDraftData",
     "requestName": "CommandInputDraftData",

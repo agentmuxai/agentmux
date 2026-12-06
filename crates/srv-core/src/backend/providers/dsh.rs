@@ -4,14 +4,14 @@
 use super::{Tier, ControllerType, ProviderConfig};
 
 // DeepSeek Harness (`dsh`): `dsh --profile acp` speaks ACP over stdio. A
-// prerelease upstream (breaking changes promised), shown as a preview. It
+// prerelease upstream (breaking changes promised), listed as a standard harness. It
 // runs signed out until a prompt needs DEEPSEEK_API_KEY. Checked against
 // 0.2.0-rc.2 on 2026-10-14 (SPEC_NINE_NEW_HARNESSES_2026_10_14.md §7.6) and read again at 0.2.2-rc.1 on
 // 2026-11-08: the same ACP surface (`initialize` offers `sessionCapabilities.resume`, no `loadSession`,
 // http MCP only), so a session is taken back with `session/resume` (blockcontroller/acp.rs).
 pub(super) static DSH: ProviderConfig = ProviderConfig {
     id: "dsh",
-    tier: Tier::Preview,
+    tier: Tier::FirstClass,
     cli_command: "dsh",
     controller_type: ControllerType::Acp,
     app_server: None,

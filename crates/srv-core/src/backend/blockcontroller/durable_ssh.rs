@@ -47,13 +47,16 @@ use crate::backend::obj::{self, MetaMapType};
 use crate::backend::remote::host::HostSsh;
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
+use crate::backend::tmux;
 
-use super::durable_mode::{mode, wants, Mode};
+use super::durable_mode::{mode, tmux_fallback_on, wants, Backend, Mode};
 
 /// Block meta: turns a pane on an SSH connection into a durable one.
 pub const META_KEY_DURABLE: &str = "term:durable";
-/// Block meta: the helper session this pane attaches to.
+/// Block meta: the session this pane attaches to (the helper's, or the tmux session's, §4.3).
 pub const META_KEY_SESSION_ID: &str = "remote:session_id";
+/// Block meta: which backend holds this pane's session (§4.5): `helper`, `tmux` or `plain`.
+pub const META_KEY_BACKEND: &str = "remote:backend";
 /// `term` file meta: the next offset of the remote session's output.
 pub const FILE_META_REMOTE_OFFSET: &str = "remote:offset";
 
@@ -156,7 +159,7 @@ pub fn attach_command(session: &str, offset: u64, cols: u16, rows: u16) -> Strin
 /// `ssh` exits 127 when the remote shell cannot find the command: no helper.
 const EXIT_COMMAND_NOT_FOUND: i32 = 127;
 /// `ssh`'s own failures (it could not connect or log in) exit 255.
-const EXIT_SSH_FAILED: i32 = 255;
+pub(super) const EXIT_SSH_FAILED: i32 = 255;
 /// How long an `ssh` whose output ended has to exit before it is killed.
 const EXIT_GRACE: Duration = Duration::from_secs(5);
 /// Tries a pane durable only by default makes at a host it has never reached,
@@ -204,19 +207,19 @@ fn windows_answer(out: &crate::backend::remote::host::HostOutput) -> Option<bool
 
 /// How a pane's run ended, when the pane should show it done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Done {
-    code: i32,
+pub(super) struct Done {
+    pub(super) code: i32,
     /// The session is gone (its shell exited, or the pane ended it): the next
     /// start makes a new one. Otherwise it may still be on the host, and the
     /// pane keeps its id to reattach.
-    session_over: bool,
+    pub(super) session_over: bool,
 }
 const PING_EVERY: Duration = Duration::from_secs(15);
 const STALLED_AFTER: Duration = Duration::from_secs(35);
 
 /// How the pane leaves its session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Leave {
+pub(super) enum Leave {
     Stay,
     /// Drop the connection; the session keeps running on the host.
     Detach,
@@ -409,6 +412,11 @@ impl Controller for DurableSshController {
         // ssh's prompts go to the user (this pane's window), revoked when the
         // run ends.
         let askpass_grant = host.ask_user_in(&self.block_id, &conn, &self.auth_key);
+        let full = self.config.as_ref().map(|c| c.get_full_config());
+        let pane_mode = mode(&block_meta, full.as_deref());
+        let recorded_tmux =
+            obj::meta_get_string(&block_meta, META_KEY_BACKEND, "") == Backend::Tmux.as_str();
+        let tmux_path = tmux::path_override(full.as_deref(), &conn);
         let run = Run {
             block_id: self.block_id.clone(),
             conn,
@@ -419,7 +427,20 @@ impl Controller for DurableSshController {
             filestore: self.filestore.clone(),
             _askpass_grant: askpass_grant,
             plain: Arc::new(AtomicBool::new(false)),
-            by_default: mode(&block_meta, self.config.as_ref().map(|c| c.get_full_config()).as_deref()) == Mode::Default,
+            by_default: pane_mode == Mode::Default,
+            // A pane that may not use the helper goes straight to tmux (§4.5);
+            // one that may, tries the helper and falls back to tmux if it is
+            // not there.
+            backend_hint: if pane_mode == Mode::Plain {
+                Backend::Tmux
+            } else {
+                Backend::Helper
+            },
+            recorded_tmux,
+            tmux_allowed: tmux_fallback_on(&block_meta, full.as_deref()),
+            tmux_path,
+            mstore: self.mstore.clone(),
+            event_bus: self.event_bus.clone(),
         };
         let plain = run.plain.clone();
         let fallback = self.fallback.clone();
@@ -480,10 +501,13 @@ impl Controller for DurableSshController {
             .as_ref()
             .and_then(|s| s.get::<obj::Block>(&self.block_id).ok().flatten())
             .map(|b| {
-                wants(
-                    &b.meta,
-                    self.config.as_ref().map(|c| c.get_full_config()).as_deref(),
-                )
+                let full = self.config.as_ref().map(|c| c.get_full_config());
+                let conn = obj::meta_get_string(&b.meta, super::META_KEY_CONNECTION, "");
+                // A tmux-backed pane (§4.5) is durable too: a restart reattaches its session, so
+                // a forced resync or a teardown detaches rather than ending it.
+                wants(&b.meta, full.as_deref())
+                    || (tmux_fallback_on(&b.meta, full.as_deref())
+                        && !tmux::known_missing(&conn))
             })
             .unwrap_or(true);
         self.leave(if still_durable {
@@ -573,7 +597,7 @@ impl Controller for DurableSshController {
 /// the PTY path's `handle_append_block_file`, which logs and swallows a store
 /// error, this says whether the bytes were stored, so the remote offset never
 /// moves past output that was lost.
-fn append_checked(broker: &mps::Broker, fs: &FileStore, block_id: &str, data: &[u8]) -> bool {
+pub(super) fn append_checked(broker: &mps::Broker, fs: &FileStore, block_id: &str, data: &[u8]) -> bool {
     use base64::Engine;
     match fs.stat(block_id, "term") {
         Ok(Some(_)) => {}
@@ -637,6 +661,21 @@ struct Run {
     /// Durable only by default ([`Mode::Default`]): without the helper the
     /// pane becomes a plain terminal rather than stopping.
     by_default: bool,
+    /// Which backend to try first (§4.5): the helper, or tmux directly when the
+    /// helper may not be used here.
+    backend_hint: Backend,
+    /// The pane's session was recorded as tmux (`remote:backend`): a restart keeps it there while
+    /// the tmux session is still on the host, rather than attaching the helper with the same id
+    /// and leaving the tmux shell detached with work in it (§4.5).
+    recorded_tmux: bool,
+    /// `term:tmuxfallback` for this connection (§4.5): on unless the person
+    /// turned it off. False also on a host found to be Windows.
+    tmux_allowed: bool,
+    /// The `tmux:path` override for this connection (§3.1), if the person set one.
+    tmux_path: Option<String>,
+    /// For recording `remote:backend` in the block's meta (§4.5).
+    mstore: Option<Arc<Store>>,
+    event_bus: Option<Arc<EventBus>>,
 }
 
 /// How one `ssh` ended.
@@ -668,6 +707,11 @@ impl Run {
         mut leave_rx: watch::Receiver<Leave>,
         stopped: Box<dyn FnOnce(Done) + Send>,
     ) -> Option<Done> {
+        // A pane that may not use the helper goes straight to tmux, and one whose session was in
+        // tmux stays there while its session is on the host (§4.5): see `use_tmux`.
+        if self.use_tmux().await {
+            return self.tmux_client().run(input_rx, leave_rx, stopped).await;
+        }
         let mut attempt = 0u32;
         let mut noted_drop = false;
         let mut installed_once = false;
@@ -732,25 +776,11 @@ impl Run {
                                     None => false,
                                 }));
                     if windows {
-                        crate::backend::remote::helper_consent::note_unsupported(&self.conn);
-                        // A record saying the helper is installed here is
-                        // stale (it can't run on Windows), and would keep the
-                        // pane durable (wants), as for a declined helper.
-                        if let Err(e) = crate::backend::remote::helper_hosts::forget_helper(&self.conn) {
-                            tracing::warn!(connection = %self.conn, error = %e, "could not forget the helper record");
-                        }
-                        self.note(&format!(
-                            "AgentMux's helper doesn't run on Windows hosts like {} yet, so this is a plain SSH terminal: it ends if the connection drops.",
-                            self.conn
-                        ))
-                        .await;
-                        self.plain.store(true, Ordering::SeqCst);
-                        return None;
+                        return self.windows_plain().await;
                     }
                     if !attached && code == Some(EXIT_COMMAND_NOT_FOUND) {
-                        // No helper on the host (yet): install it once, then
-                        // attach again. One that still isn't there after
-                        // installing it failed the same way.
+                        // No helper on the host (yet): install it once, then attach again. One
+                        // that still isn't there after installing it failed the same way.
                         let why = if installed_once {
                             format!("it still isn't runnable after installing it ({})", helper_path())
                         } else {
@@ -760,40 +790,7 @@ impl Run {
                                 Err(why) => why,
                             }
                         };
-                        let declined = crate::backend::remote::helper_consent::plain_instead(&self.conn);
-                        // Durable was asked for and the user didn't decline
-                        // the helper, but it isn't there: the pane stops, and
-                        // says how to get a plain terminal.
-                        if !declined && !self.by_default {
-                            self.note(&format!(
-                                "This pane can't stay alive without AgentMux's helper on {}: {why}. For a plain SSH terminal, set \"Keep sessions alive\" to Off for this host in Connectors > Remotes.",
-                                self.conn
-                            ))
-                            .await;
-                            return over(EXIT_COMMAND_NOT_FOUND);
-                        }
-                        // The user doesn't want the helper here, or durable was only the
-                        // default and it didn't install: the pane falls back to a plain SSH
-                        // terminal.
-                        let mut line = format!(
-                            "AgentMux's helper isn't on {}, so this is a plain SSH terminal: it ends if the connection drops.",
-                            self.conn
-                        );
-                        if !declined {
-                            // Not durable by default on this host again until srv restarts.
-                            crate::backend::remote::helper_consent::note_not_installed(&self.conn);
-                            line.push_str(&format!(" Why: {why}."));
-                        }
-                        self.note(&line).await;
-                        // The helper was just found missing here: a record
-                        // saying it's installed is stale, and would keep the
-                        // pane durable (wants), so the restart would come
-                        // straight back.
-                        if let Err(e) = crate::backend::remote::helper_hosts::forget_helper(&self.conn) {
-                            tracing::warn!(connection = %self.conn, error = %e, "could not forget the missing helper");
-                        }
-                        self.plain.store(true, Ordering::SeqCst);
-                        return None;
+                        return self.finish_missing(why, input_rx, leave_rx, stopped).await;
                     }
                     // A refused login (the user cancelled a password, a key
                     // was not accepted, a host key changed) stops the pane:
@@ -842,6 +839,8 @@ impl Run {
                         // terminals are plain until srv restarts, and the
                         // restart (which asks `wants` again) is one of them.
                         crate::backend::remote::helper_consent::note_not_installed(&self.conn);
+                        note_backend(&self.mstore, &self.event_bus, &self.block_id, Backend::Plain);
+                        super::durable_mode::note_plain_next(&self.block_id);
                         self.plain.store(true, Ordering::SeqCst);
                         return None;
                     }
@@ -880,6 +879,79 @@ impl Run {
         }
     }
 
+    /// A Windows host: the helper does not run there, and no tmux AgentMux can use, so the pane
+    /// is a plain SSH terminal (§4.6, and remote terminals spec §6.4).
+    async fn windows_plain(&mut self) -> Option<Done> {
+        crate::backend::remote::helper_consent::note_unsupported(&self.conn);
+        // A record saying the helper is installed here is stale (it can't run on Windows), and
+        // would keep the pane durable (wants), as for a declined helper.
+        if let Err(e) = crate::backend::remote::helper_hosts::forget_helper(&self.conn) {
+            tracing::warn!(connection = %self.conn, error = %e, "could not forget the helper record");
+        }
+        self.note(&format!(
+            "AgentMux's helper doesn't run on Windows hosts like {} yet, so this is a plain SSH terminal: it ends if the connection drops.",
+            self.conn
+        ))
+        .await;
+        note_backend(&self.mstore, &self.event_bus, &self.block_id, Backend::Plain);
+        super::durable_mode::note_plain_next(&self.block_id);
+        self.plain.store(true, Ordering::SeqCst);
+        None
+    }
+    /// No helper on the host, and it will not be installed: keep the session in tmux when the
+    /// host has it (§4.5); otherwise stop the pane (durable was asked for) or make it a plain
+    /// terminal (the helper was declined, or was only the default).
+    async fn finish_missing(
+        &mut self,
+        why: String,
+        input_rx: mpsc::UnboundedReceiver<Frame>,
+        leave_rx: watch::Receiver<Leave>,
+        stopped: Box<dyn FnOnce(Done) + Send>,
+    ) -> Option<Done> {
+        let declined = crate::backend::remote::helper_consent::plain_instead(&self.conn);
+        // The helper was just found missing here: a record saying it's installed is stale, and
+        // would keep the pane durable (wants), so the restart would come straight back.
+        if let Err(e) = crate::backend::remote::helper_hosts::forget_helper(&self.conn) {
+            tracing::warn!(connection = %self.conn, error = %e, "could not forget the missing helper");
+        }
+        // Durable was asked for and the user didn't decline the helper, but it isn't there: tmux
+        // keeps the session when the host has it (§4.5), and otherwise the pane stops and says
+        // how to get a plain terminal.
+        if !declined && !self.by_default {
+            if self.tmux_available().await {
+                return self.tmux_client().run(input_rx, leave_rx, stopped).await;
+            }
+            self.note(&format!(
+                "This pane can't stay alive without AgentMux's helper on {}: {why}, and it has no tmux 2.1 or newer to keep the session. For a plain SSH terminal, set \"Keep sessions alive\" to Off for this host in Connectors > Remotes.",
+                self.conn
+            ))
+            .await;
+            return Some(Done {
+                code: EXIT_COMMAND_NOT_FOUND,
+                session_over: true,
+            });
+        }
+        // The user doesn't want the helper here, or durable was only the default and it didn't
+        // install: tmux keeps the session when the host has it, and otherwise the pane falls back
+        // to a plain SSH terminal.
+        if self.tmux_available().await {
+            return self.tmux_client().run(input_rx, leave_rx, stopped).await;
+        }
+        let mut line = format!(
+            "AgentMux's helper isn't on {}, so this is a plain SSH terminal: it ends if the connection drops.",
+            self.conn
+        );
+        if !declined {
+            // Not durable by default on this host again until srv restarts.
+            crate::backend::remote::helper_consent::note_not_installed(&self.conn);
+            line.push_str(&format!(" Why: {why}."));
+        }
+        self.note(&line).await;
+        note_backend(&self.mstore, &self.event_bus, &self.block_id, Backend::Plain);
+        super::durable_mode::note_plain_next(&self.block_id);
+        self.plain.store(true, Ordering::SeqCst);
+        None
+    }
     /// Say `line`, show the pane done without ending the session (a restart
     /// reattaches to it), and stay until the pane leaves: closing it still
     /// ends the session (one `end`, best effort, any prompt to the user), as
@@ -985,7 +1057,8 @@ impl Run {
                         match frame {
                             Frame::Hello { created, .. } => {
                                 attached = true;
-                                // The helper answered: a live login.
+                                // The helper answered: a live login (§4.5 records it).
+                                note_backend(&self.mstore, &self.event_bus, &self.block_id, Backend::Helper);
                                 link::pane_started(&self.conn, true);
                                 // New panes on this host are durable by default.
                                 crate::backend::remote::helper_hosts::remember(&self.conn);
@@ -1220,6 +1293,124 @@ impl Run {
     /// A line from AgentMux in the pane (`pane_note`).
     async fn note(&self, text: &str) {
         let _ = self.append(super::pane_note(text)).await;
+    }
+
+    /// The tmux side of this pane: same block, host, session, terminal and settings (§4.4).
+    fn tmux_client(&self) -> super::durable_tmux::TmuxClient {
+        super::durable_tmux::TmuxClient {
+            block_id: self.block_id.clone(),
+            conn: self.conn.clone(),
+            host: self.host.clone(),
+            session: self.session.clone(),
+            size: self.size,
+            broker: self.broker.clone(),
+            filestore: self.filestore.clone(),
+            plain: self.plain.clone(),
+            allowed: self.tmux_allowed,
+            path_override: self.tmux_path.clone(),
+            mstore: self.mstore.clone(),
+            event_bus: self.event_bus.clone(),
+            tmux: None,
+        }
+    }
+
+    /// Whether this run hands the pane to the tmux client before the helper loop: tmux was chosen
+    /// for the pane (the helper may not be used here, §4.5), or its session was recorded as tmux
+    /// and is still on the host. The second keeps a tmux session whose helper came back since:
+    /// attaching the helper with the same session id would make a new shell and leave the tmux
+    /// one running with its work detached.
+    async fn use_tmux(&self) -> bool {
+        self.backend_hint == Backend::Tmux
+            || (self.recorded_tmux && self.recorded_tmux_session().await)
+    }
+
+    /// Whether the pane's recorded tmux session is still on the host (`has-session` on AgentMux's
+    /// own socket, §4.5), so a restart reattaches it instead of letting the helper make a new shell
+    /// with the same session id. Only a session tmux says is gone decides against tmux: an answer
+    /// we cannot read, or none at all (the link is down), must not abandon a session that may
+    /// still be running.
+    async fn recorded_tmux_session(&self) -> bool {
+        if !self.tmux_allowed || tmux::known_missing(&self.conn) {
+            return false;
+        }
+        let Ok(name) = tmux::SessionName::from_id(&self.session) else {
+            return false;
+        };
+        let probe = match tmux::probe_cached(&self.conn, self.tmux_path.as_deref()).await {
+            Ok(probe) => probe,
+            // No tmux on the host (or too old): there is nothing to reattach, so the backend may
+            // be chosen again. A failure that can pass keeps tmux, as above.
+            Err(error) if error.is_definite_missing() => return false,
+            Err(_) => return true,
+        };
+        match probe
+            .run(&tmux::Socket::agentmux(), &["has-session", "-t", name.as_str()])
+            .await
+        {
+            // `has-session` exits 1 when the session is not there (and when no server runs);
+            // any other answer is not a "gone" that a pane's work is dropped on.
+            Ok(output) => !matches!(output.code, Some(1)),
+            Err(_) => true,
+        }
+    }
+
+    /// Whether tmux is a backend this pane can fall back to (§4.5): the setting allows it and the
+    /// probe finds 2.1 or newer on the host.
+    async fn tmux_available(&self) -> bool {
+        if !self.tmux_allowed || tmux::known_missing(&self.conn) {
+            return false;
+        }
+        match tmux::probe_cached(&self.conn, self.tmux_path.as_deref()).await {
+            Ok(probe) if probe.version().supports_fallback() => true,
+            // A definite answer (not found, too old) is remembered, so the pane's restart becomes
+            // a plain terminal instead of asking again. A failure that can pass (a timeout, a
+            // dropped connection) is not remembered: the next pane asks again.
+            Ok(_) => {
+                tmux::note_missing(&self.conn);
+                false
+            }
+            Err(error) => {
+                if error.is_definite_missing() {
+                    tmux::note_missing(&self.conn);
+                }
+                false
+            }
+        }
+    }
+}
+
+/// Record which backend holds a pane's session in its meta (`remote:backend`, §4.5), so the
+/// pane's header and Connectors > Remotes can show it.
+pub(super) fn note_backend(
+    mstore: &Option<Arc<Store>>,
+    event_bus: &Option<Arc<EventBus>>,
+    block_id: &str,
+    backend: Backend,
+) {
+    let (Some(store), Some(bus)) = (mstore, event_bus) else {
+        return;
+    };
+    let oref = format!("block:{block_id}");
+    let mut meta = MetaMapType::new();
+    meta.insert(
+        META_KEY_BACKEND.to_string(),
+        serde_json::json!(backend.as_str()),
+    );
+    if crate::backend::wcore::object_meta::update_object_meta(store, &oref, &meta).is_err() {
+        return;
+    }
+    if let Ok(block) = store.must_get::<obj::Block>(block_id) {
+        let update = obj::MuxObjUpdate {
+            updatetype: "update".into(),
+            otype: "block".into(),
+            oid: block_id.to_string(),
+            obj: Some(obj::mux_obj_to_value(&block)),
+        };
+        bus.broadcast_event(
+            &crate::backend::eventbus::EventBus::typed_ws_event::<
+                crate::backend::mps_events::MuxObjUpdated,
+            >(&update, oref),
+        );
     }
 }
 

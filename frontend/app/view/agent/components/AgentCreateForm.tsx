@@ -36,6 +36,7 @@ import { PROVIDERS } from "../providers/catalog";
 import { familyKey, getProvider } from "../providers";
 import { resolveEffectiveLaunchProvider } from "../agent-launch-env";
 import { providerSupportsModelFlag } from "../buildRuntimeArgs";
+import { isHarnessProvider, refreshHarnessModels } from "../harness-options";
 import { refreshAccountCache, type Account } from "@/app/view/identity/identity-model";
 import type { AgentDefinition, Bundle } from "@/app/store/rpc-api";
 // The field layout the bundle modal and this form share.
@@ -158,9 +159,18 @@ function useProviderChoice(props: AgentCreateFormProps, draft: CreateDraft) {
     // API-sourced labels (PR #2618), and gated on providerSupportsModelFlag
     // so a harness with no `--model` wiring doesn't offer a choice the launch
     // would drop. Hidden when neither applies.
-    const modelOptions = createMemo(() =>
-        providerSupportsModelFlag(effectiveProviderId()) ? getProvider(effectiveProviderId())?.models ?? [] : [],
-    );
+    // An ACP harness lists the models it reported itself (`harness-options.ts`), after a first choice that leaves the
+    // model to the harness: its own default, which a person may have set in its settings. Hidden until it has reported.
+    const modelOptions = createMemo(() => {
+        const id = effectiveProviderId();
+        if (isHarnessProvider(id)) {
+            const reported = getProvider(id)?.models ?? [];
+            return reported.length > 0 ? [{ value: "", label: "Harness default", default: true }, ...reported.map((m) => ({ ...m, default: false }))] : [];
+        }
+        return providerSupportsModelFlag(id) ? getProvider(id)?.models ?? [] : [];
+    });
+    // The list of an ACP harness is what it last reported: fetched again when the form is for it.
+    createEffect(() => refreshHarnessModels(effectiveProviderId()));
     // Re-pick the default whenever modelOptions() changes (it starts from the
     // fallback provider before the resolution lands, #2596), until the user
     // chooses. After that, follow a concrete option value that the live

@@ -554,10 +554,9 @@ pub fn open_window_at_position(state: &Arc<AppState>, args: &serde_json::Value) 
 
     // Post to CEF UI thread — window_create_top_level must run there.
     // true = frameless: tear-off windows use the same custom title bar as main.
-    crate::ui_tasks::post_create_window(
-        state, &url, &label, pos_x, pos_y, win_w, win_h,
-        true,
-    );
+    // A restored window (`open_restored_window`) is not opened on a display that is gone.
+    let keep = args.get("keepOnADisplay").and_then(|v| v.as_bool()).unwrap_or(false);
+    crate::ui_tasks::post_create_window_with(state, &url, &label, (pos_x, pos_y, win_w, win_h), true, keep);
 
     // Phase B.7.3.3 — the launcher's typed events
     // (`Event::WindowOpened` + `Event::WindowInstanceAssigned` +

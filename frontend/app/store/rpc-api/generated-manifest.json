@@ -1427,6 +1427,10 @@
             "method": "ProvidersModelsCommand"
         },
         {
+            "command": "agent.harness.switch",
+            "method": "AgentHarnessSwitchCommand"
+        },
+        {
             "command": "fileprobe",
             "method": "FileProbeCommand"
         },

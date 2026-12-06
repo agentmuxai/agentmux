@@ -614,7 +614,7 @@ async fn run_place_pane(op: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result
         return Ok(format!("Pinned pane {target_id}: it stays on screen, where it is, in every tab of its window."));
     }
     if op == "unpin" {
-        return Ok(format!("Unpinned pane {target_id}: it is an ordinary pane of the tab that is showing."));
+        return Ok(format!("Unpinned pane {target_id}: it is drawn in its own tab only, where that tab's layout has it."));
     }
     let done = match op {
         "resize" => "Resized",

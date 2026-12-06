@@ -3,18 +3,22 @@
 
 //! Finding tmux on a connection (§3.1): the path and version, or the reason there is none.
 //!
-//! On a connection (`local`, `wsl://<distro>`, an SSH destination) the probe runs, in a login
-//! shell of that connection, `command -v tmux`; when that finds nothing it tries the directories
-//! the macOS app's own `PATH` lacks (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`). It then
-//! runs `<path> -V` and reads the version. A setting `tmux:path` (`super::path_override`) skips
-//! the search and names the program directly.
+//! On a connection (`local`, `wsl://<distro>`, an SSH destination) the probe runs, through that
+//! connection's own login shell (`$SHELL`, or the account's passwd entry; `sh` where neither can
+//! run the script), `command -v tmux`; when that finds nothing it tries the directories the macOS
+//! app's own `PATH` lacks (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`). It then runs
+//! `<path> -V` and reads the version. A setting `tmux:path` (`super::path_override`) skips the
+//! search and names the program directly.
 //!
 //! A local connection on Windows reports "tmux runs in WSL or on another computer" without
 //! running anything. The result is cached per connection for the life of the connection; a
 //! reconnect forgets it ([`forget_connection`]), so a tmux installed or removed in between is
 //! seen. A failed probe is never cached.
+//!
+//! `<path> -V` is read from its last non-empty line, and from stderr only when stdout is empty,
+//! so a banner printed ahead of the version is not part of it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -30,12 +34,24 @@ pub(crate) const EXTRA_PATHS: [&str; 3] = ["/opt/homebrew/bin", "/usr/local/bin"
 
 /// The search, as one POSIX `sh` script. Nothing from outside is in it, so it is safe to run in
 /// a login shell of any connection.
+///
+/// `type -P` asks for the executable on `PATH` rather than an alias or a shell function of the
+/// same name, which `command -v` would name (an alias's text is not a program); `command -v` is
+/// still asked where the shell has no `-P` (dash). It exits 90 when tmux is not there: a shell
+/// that could not run the script at all exits something else, and the caller tells the two apart
+/// ([`super::transport::LOGIN_SHELL_WRAPPER`]) so a missing tmux costs one login profile, not two.
 pub(crate) const FIND_SCRIPT: &str = "\
-if p=$(command -v tmux 2>/dev/null) && [ -n \"$p\" ]; then printf '%s\\n' \"$p\"; exit 0; fi
+p=$(type -P tmux 2>/dev/null) || p=
+if [ -z \"$p\" ] || [ ! -x \"$p\" ]; then
+  p=$(command -v tmux 2>/dev/null) || p=
+fi
+case \"$p\" in
+  /*) if [ -x \"$p\" ]; then printf '%s\\n' \"$p\"; exit 0; fi ;;
+esac
 for p in /opt/homebrew/bin/tmux /usr/local/bin/tmux /usr/bin/tmux; do
   if [ -x \"$p\" ]; then printf '%s\\n' \"$p\"; exit 0; fi
 done
-exit 127
+exit 90
 ";
 
 /// tmux found on a connection: where it is and what version it is.
@@ -119,6 +135,16 @@ pub enum ProbeError {
     Timeout { after: Duration },
     /// The `tmux:path` setting's value is not a value a command can carry.
     BadPathOverride,
+}
+
+impl ProbeError {
+    /// A definite "there is no usable tmux here" — it was not found, or it is too old. Only a
+    /// definite answer is remembered for the life of the connection ([`note_missing`]); a failure
+    /// that can pass (a timeout, a dropped connection, a program that could not be run) is not,
+    /// and the next pane asks again.
+    pub fn is_definite_missing(&self) -> bool {
+        matches!(self, ProbeError::NotFound { .. } | ProbeError::TooOld { .. })
+    }
 }
 
 impl std::fmt::Display for ProbeError {
@@ -233,6 +259,10 @@ pub fn forget_connection(connection: &str) {
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .remove(&key);
+    missing()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(&key);
 }
 
 /// Forget every cached probe (srv shutting down, or a test).
@@ -241,6 +271,42 @@ pub fn forget_all() {
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .clear();
+    missing()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clear();
+}
+
+/// Connections where tmux was found missing or too old since srv started (§4.5). A pane that
+/// needed it then becomes a plain SSH terminal, and a restart of that pane must not come back to
+/// the durable controller and the same failed probe (the fallback's guard and the start
+/// condition must agree, or the pane restarts for ever). Only a definite answer is recorded
+/// ([`ProbeError::is_definite_missing`]); it lasts until srv restarts or [`forget_connection`].
+pub fn note_missing(connection: &str) {
+    missing()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(canonical(connection));
+}
+
+/// Whether [`note_missing`] recorded this connection since srv started.
+pub fn known_missing(connection: &str) -> bool {
+    missing()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .contains(&canonical(connection))
+}
+
+/// The canonical name a connection is remembered under (the one `probe_cached` keys on too).
+fn canonical(connection: &str) -> String {
+    ConnTarget::parse(connection)
+        .map(|target| target.name())
+        .unwrap_or_else(|_| connection.trim().to_string())
+}
+
+fn missing() -> &'static Mutex<HashSet<String>> {
+    static MISSING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    MISSING.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
 struct Cached {
@@ -274,7 +340,7 @@ async fn find_path(transport: &Transport, connection: &str) -> Result<String, Pr
     let output = run::execute(launch, PROBE_TIMEOUT)
         .await
         .map_err(|error| from_run_error(error, connection))?;
-    let found = last_path_line(&output.stdout_lossy());
+    let found = last_nonempty_line(&output.stdout_lossy());
     if output.success() {
         if let Some(found) = found.filter(|line| !line.chars().any(char::is_control)) {
             return Ok(found);
@@ -290,15 +356,25 @@ async fn find_path(transport: &Transport, connection: &str) -> Result<String, Pr
     })
 }
 
-/// The last non-empty line of the search's output. The script prints the path last, so a login
-/// profile that prints a banner on stdout cannot be mistaken for tmux.
-pub(super) fn last_path_line(stdout: &str) -> Option<String> {
-    stdout
-        .lines()
+/// The last non-empty trimmed line. The search script prints the path last, and `tmux -V` prints
+/// the version last, so a login profile that writes a banner on stdout is not the answer.
+pub(super) fn last_nonempty_line(text: &str) -> Option<String> {
+    text.lines()
         .map(str::trim)
         .rev()
         .find(|line| !line.is_empty())
         .map(str::to_string)
+}
+
+/// The version `tmux -V` printed. Stdout wins; stderr is used only when stdout is empty, and only
+/// the last non-empty line of that text is parsed.
+pub(super) fn version_from_output(stdout: &str, stderr: &str) -> Option<Version> {
+    let text = if stdout.trim().is_empty() {
+        stderr
+    } else {
+        stdout
+    };
+    Version::parse(&last_nonempty_line(text)?)
 }
 
 async fn read_version(transport: &Transport, path: &str) -> Result<Version, ProbeError> {
@@ -321,15 +397,17 @@ async fn read_version(transport: &Transport, path: &str) -> Result<Version, Prob
             detail: last_line(&output),
         });
     }
-    // `tmux -V` prints on stdout; a build that prints to stderr is read too rather than called
-    // unparseable over where the line went.
     let stdout = output.stdout_lossy();
+    let stderr = output.stderr_lossy();
+    if let Some(version) = version_from_output(&stdout, &stderr) {
+        return Ok(version);
+    }
     let text = if stdout.trim().is_empty() {
-        output.stderr_lossy()
+        stderr
     } else {
         stdout
     };
-    Version::parse(&text).ok_or_else(|| ProbeError::UnparseableVersion {
+    Err(ProbeError::UnparseableVersion {
         path: path.to_string(),
         output: text.trim().to_string(),
     })

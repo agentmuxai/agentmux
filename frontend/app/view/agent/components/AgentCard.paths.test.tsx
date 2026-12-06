@@ -204,7 +204,7 @@ describe("AgentCard: the ribbon and chips", () => {
 
     it("reads Free and Local from the provider, not from the definition's name", () => {
         const { container } = mount({ agent: makeAgent({ provider: "opencode", name: "Mine" }) });
-        expect(chips(container)).toEqual(["Free", "Local", "Preview"]);
+        expect(chips(container)).toEqual(["Free", "Local"]);
         cleanup();
         const other = mount({ agent: makeAgent({ provider: "muse", name: "opencode" }) });
         expect(chips(other.container)).toEqual([]);
@@ -319,18 +319,18 @@ describe("AgentCard: a narrow card", () => {
     it("folds the chips a narrow card has no room for into +N, and shows them all when wide", () => {
         const seen = watchSize();
         const { container } = mount({ agent: makeAgent({ provider: "opencode" }), drift: "behind-pin" });
-        expect(chips(container)).toEqual(["Free", "Local", "Update available", "Preview"]);
+        expect(chips(container)).toEqual(["Free", "Local", "Update available"]);
         seen.fire!(width(250));
-        expect(chips(container)).toEqual(["Free", "Local", "Update available", "+1"]);
+        expect(chips(container)).toEqual(["Free", "Local", "+1"]);
         seen.fire!(width(400));
-        expect(chips(container)).toEqual(["Free", "Local", "Update available", "Preview"]);
+        expect(chips(container)).toEqual(["Free", "Local", "Update available"]);
     });
 
-    it("keeps a narrow Preview card's Preview tag beside its Free and Local chips", () => {
+    it("keeps a narrow card's Free and Local chips, with no chip of a Preview kind", () => {
         const seen = watchSize();
         const { container } = mount({ agent: makeAgent({ provider: "opencode" }) });
         seen.fire!(width(250));
-        expect(chips(container)).toEqual(["Free", "Local", "Preview"]);
+        expect(chips(container)).toEqual(["Free", "Local"]);
     });
 });
 

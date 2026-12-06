@@ -136,6 +136,10 @@ pub(super) async fn admit_host_agent(grant: crate::backend::host_grant::HostGran
         tracing::warn!(block_id = %grant.block_id, "host agent request refused on the app's socket");
         return (StatusCode::FORBIDDEN, Json(json!({"error": format!("FORBIDDEN: {HOST_GRANT_SOCKET_REFUSED}")}))).into_response();
     }
+    if let Some(why) = crate::backend::route_audience::host_grant_refusal(req.uri().path(), super::route_table::serves) {
+        tracing::warn!(block_id = %grant.block_id, path = %req.uri().path(), "host agent request refused");
+        return (StatusCode::FORBIDDEN, Json(json!({"error": format!("this route is not available to a host agent's credential: {why}")}))).into_response();
+    }
     req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
     req.extensions_mut().insert(grant);
     next.run(req).await

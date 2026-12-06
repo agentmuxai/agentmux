@@ -29,6 +29,7 @@ pub const ALWAYS: &[&str] = &[
     "agent.account.switch",
     "agent.bring-back",
     "agent.define",
+    "agent.harness.switch",
     "agent.kill-process",
     "agent.kill-tree",
     "agent.model.switch",

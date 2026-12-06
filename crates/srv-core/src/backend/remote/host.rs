@@ -104,9 +104,8 @@ impl HostSsh {
         self.ssh(&args)
     }
 
-    /// `ssh` with `args`, sanitized like every process srv starts, and
-    /// askpass's variables after the sanitizing (it needs srv's address and
-    /// key). Killed if dropped.
+    /// `ssh` with `args`, sanitized like every process srv starts, and askpass's variables after
+    /// the sanitizing (it needs srv's address and key). Killed if dropped.
     fn ssh(&self, args: &[String]) -> tokio::process::Command {
         let mut cmd = tokio::process::Command::new(&self.ssh_path);
         cmd.args(args).kill_on_drop(true);

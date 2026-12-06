@@ -5,7 +5,7 @@
  *  form's inputs (and that a save never drops the link), and the question an agent's change of place
  *  asks. Every place named here is invented. */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -31,6 +31,7 @@ vi.mock("@/util/app-api", () => ({ getApi: () => ({ approvals: { vault } }) }));
 import { VaultEntries } from "./vault-entries";
 import { VaultEntryForm } from "./vault-entry-form";
 import { machineCopy, offersSource, sourceCheck, sourceFields } from "./vault-source";
+import { resetPinnedCard } from "./vault-details-card";
 import { refreshVault } from "./vault-store";
 
 const AWS = { source_kind: "aws-secret", source_location: "staging/app", source_key: "db.password", source_region: "eu-west-1" };
@@ -55,6 +56,11 @@ const entry = (over: Partial<VaultEntryInfo> = {}): VaultEntryInfo => ({
 
 const calls = (op: string) => vault.mock.calls.filter((c) => c[0] === op).map((c) => c[1] ?? {});
 const row = (id: string) => document.querySelector(`tr[data-entry="${id}"]`) as HTMLElement;
+/** Opens an entry's details panel (it lives in document.body, outside the row, and only one is open at a time) and returns it. */
+const openPanel = (label: string): HTMLElement => {
+    fireEvent.click(screen.getByRole("button", { name: `Details of ${label}` }));
+    return document.querySelector<HTMLElement>(".vault-details")!;
+};
 
 beforeEach(() => {
     vault.mockClear();
@@ -62,7 +68,10 @@ beforeEach(() => {
     entries = [];
     checkRefusal = "";
 });
-afterEach(cleanup);
+afterEach(() => {
+    resetPinnedCard();
+    cleanup();
+});
 
 describe("the link's fields and what a check found", () => {
     it("saves no link without a kind, and a region and a profile only for an AWS secret", () => {
@@ -110,16 +119,22 @@ describe("an entry's machine copy in the list", () => {
         entries = [entry({ source_checked: { at: Date.now() - 120_000, outcome: "same" } }), entry({ id: "api-key-plain", label: "Plain key", fields: { service: "Example" } })];
         await refreshVault();
         render(() => <VaultEntries section="api-keys" />);
-        const linked = row("api-key-staging");
+        // The machine copy is in the entry's panel, not on its row.
+        expect(row("api-key-staging").textContent).not.toContain("Machine copy");
+        expect(screen.queryByRole("button", { name: "Check the machine copy" })).toBeNull();
+        const linked = openPanel("Staging database");
         expect(linked.textContent).toContain("Machine copy: AWS secret staging/app, key db.password");
         expect(linked.querySelector("[data-check]")?.textContent).toContain("same as the Vault's value, checked 2 min ago");
-        expect(row("api-key-plain").textContent).not.toContain("Machine copy");
         // Only an entry with a link has the button.
         const buttons = screen.getAllByRole("button", { name: "Check the machine copy" });
         expect(buttons).toHaveLength(1);
         expect(linked.contains(buttons[0])).toBe(true);
         fireEvent.click(buttons[0]);
         await waitFor(() => expect(calls("check_source")).toEqual([{ id: "api-key-staging" }]));
+        // An entry without a link has no machine copy line and no button in its panel.
+        const plain = openPanel("Plain key");
+        expect(plain.textContent).not.toContain("Machine copy");
+        expect(within(plain).queryByRole("button", { name: "Check the machine copy" })).toBeNull();
     });
 
     it("marks a copy that differs, says when one could not be read, and when none was checked yet", async () => {
@@ -130,18 +145,18 @@ describe("an entry's machine copy in the list", () => {
         ];
         await refreshVault();
         render(() => <VaultEntries section="api-keys" />);
-        const differs = row("a").querySelector("[data-check]") as HTMLElement;
+        const differs = openPanel("A").querySelector("[data-check]") as HTMLElement;
         expect(differs.dataset.check).toBe("different");
         expect(differs.classList.contains("vault-expiry-warn")).toBe(true);
         expect(differs.textContent).toContain("different from the Vault's value");
-        const unread = row("b").querySelector("[data-check]") as HTMLElement;
+        const unread = openPanel("B").querySelector("[data-check]") as HTMLElement;
         expect(unread.dataset.check).toBe("unread");
         // Marked like a copy that differs, and the line itself says why: nothing is behind a hover.
         expect(unread.classList.contains("vault-expiry-warn")).toBe(true);
         expect(unread.textContent).toContain("AWS has no secret by that id, in that region");
         expect(unread.hasAttribute("title")).toBe(false);
         expect(unread.textContent).toContain("could not be read");
-        expect(row("c").textContent).toContain("not checked yet");
+        expect(openPanel("C").textContent).toContain("not checked yet");
     });
 
     it("finds an entry by the place its copy is in, and says when a check could not start", async () => {
@@ -151,6 +166,7 @@ describe("an entry's machine copy in the list", () => {
         // The list's one filter (vault-list.tsx) reaches a section as a prop.
         const [filter, setFilter] = createSignal("");
         render(() => <VaultEntries section="api-keys" filter={filter()} />);
+        openPanel("Staging database");
         fireEvent.click(screen.getByRole("button", { name: "Check the machine copy" }));
         expect((await screen.findByRole("alert")).textContent).toContain("has no machine copy recorded");
         setFilter("staging/app");

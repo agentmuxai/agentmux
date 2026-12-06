@@ -45,6 +45,8 @@ mod platform_macos;
 #[cfg(target_os = "windows")]
 pub(crate) mod stall_watch;
 
+mod create_window;
+pub use create_window::{post_create_restored_window, post_create_window, post_create_window_with};
 pub use window::*;
 pub use page_fade::post_page_fade;
 #[cfg(not(target_os = "windows"))]

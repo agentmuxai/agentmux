@@ -371,6 +371,8 @@ declare global {
         "term:zoom"?: number;
         "term:theme"?: string;
         "term:durable"?: boolean;
+        "term:tmuxfallback"?: boolean;
+        "tmux:path"?: string;
         "cmd:env"?: {[key: string]: string};
         "cmd:initscript"?: string;
         "cmd:initscript.sh"?: string;
@@ -887,6 +889,8 @@ declare global {
         // A durable SSH pane: its shell lives on the host (SPEC_REMOTE_TERMINALS_AND_DURABLE_SESSIONS_2026_10_02.md §7).
         "term:durable"?: boolean;
         "remote:session_id"?: string;
+        // Which backend holds this pane's session: AgentMux's helper, tmux, or a plain terminal (tmux support spec §4.5).
+        "remote:backend"?: "helper" | "tmux" | "plain";
         // A remote pane: the paired computer and its agent it shows (frontend/app/store/remote-pane-guard.ts).
         "remote:computer"?: string;
         "remote:agent"?: string;
@@ -1160,6 +1164,8 @@ declare global {
         "term:localshellopts"?: string[];
         "term:scrollback"?: number;
         "term:durable"?: boolean;
+        "term:tmuxfallback"?: boolean;
+        "tmux:path"?: string;
         "term:copyonselect"?: boolean;
         "term:transparency"?: number;
         "term:scrollsensitivity"?: number;

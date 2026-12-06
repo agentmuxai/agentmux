@@ -11,7 +11,7 @@ use crate::backend::remote::{ssh, ConnTarget};
 
 use super::probe::FIND_SCRIPT;
 use super::socket::Socket;
-use super::transport::Transport;
+use super::transport::{Transport, LOGIN_SHELL_WRAPPER};
 
 fn ssh_dest() -> SshDest {
     SshDest {
@@ -109,10 +109,29 @@ fn ssh_gets_one_quote_per_word_and_no_terminal() {
 }
 
 #[test]
-fn the_probe_runs_its_script_in_a_login_shell() {
+fn the_probe_runs_its_script_through_the_connections_login_shell() {
     let launch = Transport::Local.shell(FIND_SCRIPT).unwrap();
     assert_eq!(launch.program, PathBuf::from("sh"));
-    assert_eq!(launch.args, ["-lc", FIND_SCRIPT]);
+    assert_eq!(
+        launch.args,
+        ["-c", LOGIN_SHELL_WRAPPER, "tmux-probe", FIND_SCRIPT]
+    );
+    // What the wrapper does: the connection's own login shell (`$SHELL`, else passwd), `-lc` with
+    // the script as an argument, and `sh -lc` when that shell cannot run it. A script that ran
+    // (exit 0, or 90 for "no tmux") is the answer and is not asked a second time.
+    for needle in [
+        "${SHELL:-}",
+        "getent passwd",
+        "/etc/passwd",
+        "-lc \"$1\"",
+        "0|90) exit",
+        "exec sh -lc \"$1\"",
+    ] {
+        assert!(
+            LOGIN_SHELL_WRAPPER.contains(needle),
+            "{needle}: {LOGIN_SHELL_WRAPPER}"
+        );
+    }
 
     let launch = Transport::Wsl("Ubuntu".to_string())
         .shell(FIND_SCRIPT)
@@ -120,5 +139,26 @@ fn the_probe_runs_its_script_in_a_login_shell() {
     assert_eq!(launch.program, PathBuf::from("wsl.exe"));
     let words: Vec<&str> = launch.args.iter().map(String::as_str).collect();
     assert_eq!(&words[..5], ["-d", "Ubuntu", "--cd", "~", "--exec"]);
-    assert_eq!(&words[5..], ["sh", "-lc", FIND_SCRIPT]);
+    assert_eq!(
+        &words[5..],
+        ["sh", "-c", LOGIN_SHELL_WRAPPER, "tmux-probe", FIND_SCRIPT]
+    );
+}
+
+#[test]
+fn ssh_gets_the_same_search_as_one_quoted_command() {
+    if ssh::binary().is_none() {
+        eprintln!("skipped: no ssh on this machine");
+        return;
+    }
+    let launch = Transport::Ssh(ssh_dest()).shell(FIND_SCRIPT).unwrap();
+    let remote = launch.args.last().expect("a remote command");
+    assert!(remote.starts_with("sh -c 's=${SHELL:-}"), "{remote}");
+    // The wrapper and the script are quoted whole, so the remote login shell hands them to `sh`
+    // unchanged: one word each, and no newline ever ends the command early.
+    let script = format!("'{}'", FIND_SCRIPT.replace('\'', r"'\''"));
+    assert!(
+        remote.ends_with(&format!("tmux-probe {script}")),
+        "{remote}"
+    );
 }

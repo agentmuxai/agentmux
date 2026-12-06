@@ -155,7 +155,7 @@ fn whether_an_entry_is_a_link_is_set_when_it_is_made() {
     assert_eq!(change(&link, &[place(), vec![(READERS, "invoice-sync (lambda): at run time")]].concat(), None), Ok(()));
     assert!(is_linked_row(&s.vault_get(&link).unwrap().unwrap()));
 
-    let asked = |id: &str, f: &[(&str, &str)]| UpdateRequest { id: id.into(), label: None, fields: fields(f), tags: None, reason: Some(REASON.into()) };
+    let asked = |id: &str, f: &[(&str, &str)]| UpdateRequest { id: id.into(), label: None, fields: fields(f), tags: None, reason: Some(REASON.into()), pane: String::new() };
     assert_eq!(inspect::update_details(&s, &asked(&held, &place()), "builder").unwrap_err(), SET_WHEN_MADE);
     assert_eq!(inspect::update_details(&s, &asked(&link, &[(LINK, "")]), "builder").unwrap_err(), SET_WHEN_MADE);
 }
@@ -332,7 +332,7 @@ fn health_counts_links_by_their_checks_and_verify_finds_nothing_wrong_with_one()
 fn an_agents_change_to_what_a_link_says_is_made_with_no_card_and_recorded() {
     let s = store();
     let id = linked_with(&s, &[(READERS, "invoice-sync (lambda): at run time")]);
-    let asked = UpdateRequest { id: id.clone(), label: None, fields: fields(&[(READERS, READERS_TEXT), (ROTATED, "2026-11-02")]), tags: None, reason: Some(REASON.into()) };
+    let asked = UpdateRequest { id: id.clone(), label: None, fields: fields(&[(READERS, READERS_TEXT), (ROTATED, "2026-11-02")]), tags: None, reason: Some(REASON.into()), pane: String::new() };
     let updated = inspect::update_details(&s, &asked, "builder").unwrap();
     assert_eq!(updated.changed, ["field readers", "field rotated"]);
     // The notes are plain text the entry keeps about its key: nothing in them grants a use to anyone.

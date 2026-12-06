@@ -43,7 +43,7 @@ fn entry(label: &str, fields: &[(&str, &str)]) -> NewEntry {
 }
 
 fn asked(id: &str) -> UpdateRequest {
-    UpdateRequest { id: id.into(), label: None, fields: BTreeMap::new(), tags: None, reason: Some(REASON.into()) }
+    UpdateRequest { id: id.into(), label: None, fields: BTreeMap::new(), tags: None, reason: Some(REASON.into()), pane: String::new() }
 }
 
 fn no_value(texts: &[String]) {

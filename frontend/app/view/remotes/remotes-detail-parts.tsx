@@ -6,6 +6,7 @@
 // remotes-view.tsx puts them together.)
 
 import { For, Show, type JSX } from "solid-js";
+import { settingsAtom } from "@/app/store/config-signals";
 import type { RemoteRecord } from "@/app/store/rpc-api/remotes";
 import { Button, Select, TextInput } from "@/app/element/ui";
 import { connectionAction, runConnectionAction } from "./remotes-connection";
@@ -78,7 +79,6 @@ export function TestResult(props: Pick<DetailProps, "r" | "model">): JSX.Element
 /** Nickname, colour, and for ssh remotes keep-sessions-alive and the helper policy. */
 export function DetailSettings(props: DetailProps): JSX.Element {
     const { r, model, run } = props;
-    const durable = () => r().settings?.["term:durable"];
 
     const commitNickname = (value: string) => {
         const current = (r().settings?.["display:name"] as string | undefined) ?? "";
@@ -128,37 +128,106 @@ export function DetailSettings(props: DetailProps): JSX.Element {
                     </For>
                 </div>
             </div>
-            <Show when={r().kind === "ssh"}>
-                <label class="remotes-setting">
-                    <span>{t("remotes.detail.keepAlive")}</span>
-                    <Select
-                        value={durable() === true ? "on" : durable() === false ? "off" : "default"}
-                        onChange={(v) =>
-                            void model.run("Keep sessions alive", () =>
-                                model.setDurable(r().name, v === "on" ? true : v === "off" ? false : null)
-                            )
-                        }
-                        options={[
-                            { value: "default", label: t("remotes.detail.asInSettings") },
-                            { value: "on", label: t("remotes.detail.on") },
-                            { value: "off", label: t("remotes.detail.off") },
-                        ]}
-                    />
-                </label>
-                <label class="remotes-setting">
-                    <span>{t("remotes.detail.installHelper")}</span>
-                    <Select
-                        value={(r().settings?.["conn:helper"] as string | undefined) || "ask"}
-                        onChange={(v) => void model.run("Install the helper", () => model.setHelperPolicy(r().name, v))}
-                        options={[
-                            { value: "ask", label: t("remotes.detail.asInSettings") },
-                            { value: "always", label: t("remotes.detail.always") },
-                            { value: "never", label: t("remotes.detail.never") },
-                        ]}
-                    />
-                </label>
-            </Show>
+            <SshDetailSettings {...props} />
         </div>
+    );
+}
+
+/**
+ * The connection's `term:tmuxfallback`, else the global one, else on. Same order as `tmux_fallback_on`
+ * in `crates/srv-core/src/backend/blockcontroller/durable_mode.rs`.
+ */
+function tmuxFallbackOn(connection: unknown): boolean {
+    const global = settingsAtom()?.["term:tmuxfallback"];
+    const chosen = connection === true || connection === false ? connection : global;
+    return chosen !== false;
+}
+
+/** The ssh-only settings: keep sessions alive, the helper policy, and tmux as the fallback (§4.5). */
+function SshDetailSettings(props: DetailProps): JSX.Element {
+    const { r, model, run } = props;
+    const durable = () => r().settings?.["term:durable"];
+    const tmuxFallback = () => tmuxFallbackOn(r().settings?.["term:tmuxfallback"]);
+    // As the nickname: a blur that changed nothing writes nothing (tabbing through the form must
+    // not rewrite the settings file and refresh the pane).
+    const commitTmuxPath = (value: string) => {
+        const current = ((r().settings?.["tmux:path"] as string | undefined) ?? "").trim();
+        if (value.trim() === current) return;
+        void model.run("Where tmux is on this host", () => model.setTmuxPath(r().name, value));
+    };
+    return (
+        <Show when={r().kind === "ssh"}>
+            <label class="remotes-setting">
+                <span>{t("remotes.detail.keepAlive")}</span>
+                <Select
+                    value={durable() === true ? "on" : durable() === false ? "off" : "default"}
+                    onChange={(v) =>
+                        void model.run("Keep sessions alive", () =>
+                            model.setDurable(r().name, v === "on" ? true : v === "off" ? false : null)
+                        )
+                    }
+                    options={[
+                        { value: "default", label: t("remotes.detail.asInSettings") },
+                        { value: "on", label: t("remotes.detail.on") },
+                        { value: "off", label: t("remotes.detail.off") },
+                    ]}
+                />
+            </label>
+            <label class="remotes-setting">
+                <span>{t("remotes.detail.installHelper")}</span>
+                <Select
+                    value={(r().settings?.["conn:helper"] as string | undefined) || "ask"}
+                    onChange={(v) => void model.run("Install the helper", () => model.setHelperPolicy(r().name, v))}
+                    options={[
+                        { value: "ask", label: t("remotes.detail.asInSettings") },
+                        { value: "always", label: t("remotes.detail.always") },
+                        { value: "never", label: t("remotes.detail.never") },
+                    ]}
+                />
+            </label>
+            <div class="remotes-setting remotes-durable-here">
+                <span>{t("remotes.detail.durableHere")}</span>
+                <span class="remotes-durable-here-line">
+                    {t(tmuxFallback() ? "remotes.detail.durableHere.helperOrTmux" : "remotes.detail.durableHere.helperOnly")}
+                </span>
+            </div>
+            <label class="remotes-setting">
+                <span>{t("remotes.detail.useTmux")}</span>
+                <Select
+                    value={
+                        r().settings?.["term:tmuxfallback"] === true
+                            ? "on"
+                            : r().settings?.["term:tmuxfallback"] === false
+                              ? "off"
+                              : "default"
+                    }
+                    onChange={(v) =>
+                        void model.run("Use tmux when the helper can't be used", () =>
+                            model.setTmuxFallback(r().name, v === "on" ? true : v === "off" ? false : null)
+                        )
+                    }
+                    options={[
+                        { value: "default", label: t("remotes.detail.asInSettings") },
+                        { value: "on", label: t("remotes.detail.on") },
+                        { value: "off", label: t("remotes.detail.off") },
+                    ]}
+                />
+            </label>
+            <label class="remotes-setting">
+                <span>{t("remotes.detail.tmuxPath")}</span>
+                <TextInput
+                    type="text"
+                    spellcheck={false}
+                    value={(r().settings?.["tmux:path"] as string) ?? ""}
+                    placeholder={t("remotes.detail.tmuxPathPlaceholder")}
+                    onBlur={(e) => commitTmuxPath(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                        // Blurring commits it, once.
+                        if (e.key === "Enter") e.currentTarget.blur();
+                    }}
+                />
+            </label>
+        </Show>
     );
 }
 

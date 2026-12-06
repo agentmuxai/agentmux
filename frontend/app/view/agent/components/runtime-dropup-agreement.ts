@@ -27,6 +27,8 @@ export function useRuntimeAgreement(s: DropupState) {
     });
     createEffect(() => s.setObservedModel(processRuntime()?.observedModel ?? null));
     const agreement = createMemo(() => {
+        // An ACP harness moves its open session to a pick: the process was not started with it, so nothing can differ.
+        if (s.isHarness()) return { kind: "unknown" } as const;
         const meta = props.blockAtom()?.meta;
         return compareRuntime(
             getProvider(props.providerId),
@@ -69,7 +71,7 @@ export function useRuntimeAgreement(s: DropupState) {
         const kind = driftOf().length > 0 ? s.shownAgreement().kind : "agrees";
         if (kind === "pending") return "Applies after the current turn.";
         if (kind === "differs") return "The agent is not running what is selected.";
-        return "Changes apply on the next turn.";
+        return s.isHarness() ? "Applies right away." : "Changes apply on the next turn.";
     };
     const differs = () => driftOf().length > 0 && s.shownAgreement().kind === "differs";
 
