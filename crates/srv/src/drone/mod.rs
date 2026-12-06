@@ -21,9 +21,11 @@
 //!   * `data_flow.rs`    — `{{var}}` interpolation (Mustache-style; see RFC §2 Q5).
 
 pub mod access;
+pub mod check;
 pub mod checkpoint;
 pub mod data_flow;
 pub mod executor;
+pub mod kinds;
 pub mod payload_schema;
 pub(crate) mod host;
 pub mod recorder;

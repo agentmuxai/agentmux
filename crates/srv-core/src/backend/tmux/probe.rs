@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use crate::backend::remote::ConnTarget;
 
-use super::run::{self, Output, RunError, PROBE_TIMEOUT};
+use super::run::{self, Output, RunError, PROBE_ASKPASS_TIMEOUT, PROBE_TIMEOUT};
 use super::socket::Socket;
 use super::transport::Transport;
 use super::version::Version;
@@ -192,6 +192,16 @@ impl std::error::Error for ProbeError {}
 /// Find tmux on `connection`, or say why not. A `path_override` (the `tmux:path` setting) names
 /// the program and skips the search.
 pub async fn probe(connection: &str, path_override: Option<&str>) -> Result<Probe, ProbeError> {
+    probe_with(connection, path_override, &[]).await
+}
+
+/// [`probe`] for a person's pane. `askpass` is that pane's askpass environment: an SSH probe can
+/// then ask in the pane. Empty `askpass` is [`probe`] (`BatchMode`, no prompt).
+async fn probe_with(
+    connection: &str,
+    path_override: Option<&str>,
+    askpass: &[(String, String)],
+) -> Result<Probe, ProbeError> {
     let target = ConnTarget::parse(connection).map_err(ProbeError::BadConnection)?;
     if matches!(target, ConnTarget::Local) && cfg!(windows) {
         return Err(ProbeError::UnsupportedOnWindows);
@@ -199,9 +209,9 @@ pub async fn probe(connection: &str, path_override: Option<&str>) -> Result<Prob
     let transport = Transport::of(&target);
     let path = match path_override {
         Some(value) => normalize_override(value)?,
-        None => find_path(&transport, &target.name()).await?,
+        None => find_path(&transport, &target.name(), askpass).await?,
     };
-    let version = read_version(&transport, &path).await?;
+    let version = read_version(&transport, &path, askpass).await?;
     if !version.supports_fallback() {
         return Err(ProbeError::TooOld {
             path,
@@ -223,6 +233,16 @@ pub async fn probe_cached(
     connection: &str,
     path_override: Option<&str>,
 ) -> Result<Probe, ProbeError> {
+    probe_cached_with(connection, path_override, &[]).await
+}
+
+/// [`probe_cached`] for a person's pane. The cache key is still the connection and the path
+/// override: `askpass` is used only when the answer is not cached yet.
+pub async fn probe_cached_with(
+    connection: &str,
+    path_override: Option<&str>,
+    askpass: &[(String, String)],
+) -> Result<Probe, ProbeError> {
     let wanted = path_override.map(normalize_override).transpose()?;
     let key = ConnTarget::parse(connection)
         .map_err(ProbeError::BadConnection)?
@@ -236,7 +256,7 @@ pub async fn probe_cached(
             return Ok(hit.probe.clone());
         }
     }
-    let probe = probe(connection, wanted.as_deref()).await?;
+    let probe = probe_with(connection, wanted.as_deref(), askpass).await?;
     cache()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -333,11 +353,16 @@ pub(super) fn normalize_override(value: &str) -> Result<String, ProbeError> {
     }
 }
 
-async fn find_path(transport: &Transport, connection: &str) -> Result<String, ProbeError> {
+async fn find_path(
+    transport: &Transport,
+    connection: &str,
+    askpass: &[(String, String)],
+) -> Result<String, ProbeError> {
     let launch = transport
-        .shell(FIND_SCRIPT)
+        .shell_with(FIND_SCRIPT, askpass)
         .map_err(|error| from_run_error(error, connection))?;
-    let output = run::execute(launch, PROBE_TIMEOUT)
+    let timeout = probe_timeout(&launch);
+    let output = run::execute(launch, timeout)
         .await
         .map_err(|error| from_run_error(error, connection))?;
     let found = last_nonempty_line(&output.stdout_lossy());
@@ -354,6 +379,16 @@ async fn find_path(transport: &Transport, connection: &str) -> Result<String, Pr
     Err(ProbeError::NotFound {
         connection: connection.to_string(),
     })
+}
+
+/// How long this probe command may run. An ssh that carries askpass can sit at a password
+/// prompt, so it gets two minutes. A command with nowhere to ask keeps the short limit.
+pub(super) fn probe_timeout(launch: &super::transport::Launch) -> std::time::Duration {
+    if launch.env.is_empty() {
+        PROBE_TIMEOUT
+    } else {
+        PROBE_ASKPASS_TIMEOUT
+    }
 }
 
 /// The last non-empty trimmed line. The search script prints the path last, and `tmux -V` prints
@@ -377,16 +412,20 @@ pub(super) fn version_from_output(stdout: &str, stderr: &str) -> Option<Version>
     Version::parse(&last_nonempty_line(text)?)
 }
 
-async fn read_version(transport: &Transport, path: &str) -> Result<Version, ProbeError> {
+async fn read_version(
+    transport: &Transport,
+    path: &str,
+    askpass: &[(String, String)],
+) -> Result<Version, ProbeError> {
     let launch = transport
-        .tmux(path, None, &["-V"])
+        .tmux_with(path, None, &["-V"], askpass)
         .map_err(|error| ProbeError::CannotRun {
             program: path.to_string(),
             detail: error.to_string(),
         })?;
-    let output =
-        run::execute(launch, PROBE_TIMEOUT)
-            .await
+    let timeout = probe_timeout(&launch);
+    let output = run::execute(launch, timeout)
+        .await
             .map_err(|error| ProbeError::CannotRun {
                 program: path.to_string(),
                 detail: error.to_string(),

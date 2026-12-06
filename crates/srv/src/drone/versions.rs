@@ -94,6 +94,18 @@ fn write_canonical(v: &serde_json::Value, out: &mut String) {
     }
 }
 
+/// A drone's revision: its graph's hash joined with its name and description, so any change to what an author wrote
+/// moves it, and two saves of the same content do not differ (docs/specs/SPEC_DRONE_AGENT_FIRST_2026_12_05.md §3.5).
+/// Sixteen hex characters: a name to compare, not a security boundary.
+pub fn revision(name: &str, description: &str, graph: &DroneGraph) -> String {
+    let mut h = Sha256::new();
+    for part in [name.as_bytes(), description.as_bytes(), graph_hash(graph).as_bytes()] {
+        h.update((part.len() as u64).to_le_bytes());
+        h.update(part);
+    }
+    hex::encode(h.finalize())[..16].to_string()
+}
+
 pub trait DroneVersionStore {
     /// Save `graph` as the next version of `drone_id`; the answer has its number and hash.
     ///
