@@ -112,3 +112,12 @@ async fn another_spelling_of_the_gateway_path_reaches_no_handler() {
         assert!(status == StatusCode::FORBIDDEN || status == StatusCode::NOT_FOUND || status == StatusCode::UNAUTHORIZED, "{path}: {status} {v}");
     }
 }
+
+#[test]
+fn a_client_cannot_write_or_supply_the_agent_a_pane_was_opened_by() {
+    let mut meta = crate::backend::obj::MetaMapType::new();
+    meta.insert(host_grant::META_KEY_OPENED_BY_AGENT.to_string(), serde_json::json!("uid-aria"));
+    let refused = crate::server::browser_owner::guard_client_meta_write("block:x", &meta).unwrap_err();
+    assert!(refused.contains("written only by AgentMux itself"), "{refused}");
+    assert_eq!(crate::server::browser_owner::strip_srv_only_keys(&mut meta), vec![host_grant::META_KEY_OPENED_BY_AGENT]);
+}
