@@ -373,6 +373,7 @@ fn verify_the_endpoint_pipe(stream: &std::fs::File) -> Result<(), String> {
         let mut buf = vec![0u64; (size as usize).div_ceil(8).max(1)];
         let mut got = 0u32;
         let ok = GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, &mut got) != 0;
+        let server_rid = token_integrity_rid(token);
         CloseHandle(token);
         CloseHandle(process);
         if !ok {
@@ -389,11 +390,69 @@ fn verify_the_endpoint_pipe(stream: &std::fs::File) -> Result<(), String> {
         }
         let sid = String::from_utf16_lossy(std::slice::from_raw_parts(raw, len));
         LocalFree(raw as *mut _);
-        match agentmux_common::owner_only::user_sid() {
-            Some(ours) if ours.eq_ignore_ascii_case(&sid) => Ok(()),
-            _ => Err(NOT_OURS.to_string()),
+        let same_user = matches!(agentmux_common::owner_only::user_sid(), Some(ours) if ours.eq_ignore_ascii_case(&sid));
+        // A lower-integrity process is not this AgentMux either: it could be a sandboxed stand-in.
+        let integrity = match (server_rid, self_integrity_rid()) {
+            (Some(server), Some(caller)) => integrity_ok(server, caller),
+            _ => false,
+        };
+        if same_user && integrity {
+            Ok(())
+        } else {
+            Err(NOT_OURS.to_string())
         }
     }
+}
+
+/// The integrity RID (`TokenIntegrityLevel`) of an open token.
+#[cfg(windows)]
+fn token_integrity_rid(token: windows_sys::Win32::Foundation::HANDLE) -> Option<u32> {
+    use windows_sys::Win32::Security::{GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel, TOKEN_MANDATORY_LABEL};
+
+    // SAFETY: `buf` is 8-byte aligned and as long as the call asked for; the label is read only after
+    // the call succeeded, and its SID pointers belong to that buffer.
+    unsafe {
+        let mut size = 0u32;
+        GetTokenInformation(token, TokenIntegrityLevel, std::ptr::null_mut(), 0, &mut size);
+        if size == 0 {
+            return None;
+        }
+        let mut buf = vec![0u64; (size as usize).div_ceil(8).max(1)];
+        let mut got = 0u32;
+        if GetTokenInformation(token, TokenIntegrityLevel, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, &mut got) == 0 {
+            return None;
+        }
+        let label = &*(buf.as_ptr() as *const TOKEN_MANDATORY_LABEL);
+        let count = *GetSidSubAuthorityCount(label.Label.Sid);
+        if count == 0 {
+            return None;
+        }
+        Some(*GetSidSubAuthority(label.Label.Sid, (count - 1) as u32))
+    }
+}
+
+#[cfg(windows)]
+fn self_integrity_rid() -> Option<u32> {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::TOKEN_QUERY;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    // SAFETY: the token is this process's and is closed here.
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return None;
+        }
+        let rid = token_integrity_rid(token);
+        CloseHandle(token);
+        rid
+    }
+}
+
+/// The server may run at the caller's integrity or higher, never lower.
+#[cfg(windows)]
+fn integrity_ok(server: u32, caller: u32) -> bool {
+    server >= caller
 }
 
 #[cfg(windows)]
@@ -401,8 +460,15 @@ fn round_trip(endpoint: &jekt_local::Endpoint, request: &str) -> Result<String, 
     use std::time::{Duration, Instant};
     let name = endpoint.pipe_name();
     let started = Instant::now();
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true);
+    // Identification-level impersonation only: the server cannot act as this client.
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.security_qos_flags(0x0010_0000 | 0x0001_0000); // SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION
+    }
     let mut stream = loop {
-        match std::fs::OpenOptions::new().read(true).write(true).open(name) {
+        match options.open(name) {
             Ok(stream) => break stream,
             // ERROR_PIPE_BUSY: the server is between instances; retry briefly as any client does.
             Err(e) if e.raw_os_error() == Some(231) && started.elapsed() < Duration::from_secs(2) => {
@@ -489,6 +555,15 @@ mod tests {
         std::fs::write(&socket, b"not a socket").unwrap();
         assert!(verify_the_endpoint_socket(&endpoint).is_err(), "a plain file is refused");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The server may run at the caller's integrity or higher, never lower.
+    #[cfg(windows)]
+    #[test]
+    fn the_endpoint_must_not_run_at_lower_integrity() {
+        assert!(integrity_ok(0x3000, 0x2000), "system serving a medium caller is fine");
+        assert!(integrity_ok(0x2000, 0x2000), "the same level is fine");
+        assert!(!integrity_ok(0x1000, 0x2000), "a low-integrity stand-in is not this AgentMux");
     }
 
     #[test]
