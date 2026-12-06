@@ -78,4 +78,30 @@ mod tests {
         let plain = controller(&store, "block-plain").with_agent_identity(&plain_meta);
         assert_eq!(plain, plain_meta, "a plain terminal's meta is unchanged");
     }
+
+    /// What a pane holds where the instance key goes: an agent's pane, and the shell srv starts for it, hold the agent's grant;
+    /// a person's terminal holds the key.
+    #[test]
+    fn an_agents_panes_hold_its_grant_and_a_persons_terminal_holds_the_key() {
+        let mut controller_of = |store: &Arc<Store>, id: &str| {
+            ShellController::new("cmd".into(), "tab".into(), id.into(), None, None, Some(store.clone()), None, "instance-key".into())
+        };
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store.apply_identity_schema_for_tests().unwrap();
+        let mut def = crate::backend::storage::agents::test_agent_def("uid-keyed", "Keyed", "test-no-credentials", "host", 1, "");
+        def.slug = "keyed".to_string();
+        store.agent_def_insert(&mut def).unwrap();
+        let agent_meta = block(&store, "block-keyed-agent", Some("uid-keyed"), serde_json::json!({}));
+        let plain_meta = block(&store, "block-keyed-plain", None, serde_json::json!({}));
+        let mut shell_meta = block(&store, "block-keyed-shell", None, serde_json::json!({}));
+        shell_meta.insert(crate::backend::host_grant::META_KEY_SHELL_OF_AGENT_BLOCK.to_string(), serde_json::json!("block-keyed-agent"));
+
+        let agent = controller_of(&store, "block-keyed-agent").pane_key(&agent_meta);
+        let grant = crate::backend::host_grant::grant_for(&agent).expect("the agent's pane holds a grant");
+        assert_eq!(grant.block_id, "block-keyed-agent");
+        // The shell srv runs the agent's commands in holds the same agent's grant.
+        assert_eq!(controller_of(&store, "block-keyed-shell").pane_key(&shell_meta), agent);
+        // A person's terminal keeps the key.
+        assert_eq!(controller_of(&store, "block-keyed-plain").pane_key(&plain_meta), "instance-key");
+    }
 }

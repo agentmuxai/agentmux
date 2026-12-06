@@ -57,7 +57,7 @@ impl ShellController {
                 dest,
                 what,
                 askpass_secret,
-                &self.auth_key,
+                &self.pane_key(block_meta),
                 &self.block_id,
             ));
         }
@@ -248,6 +248,17 @@ impl ShellController {
         c
     }
 
+    /// What a pane's processes hold where the instance key goes: the grant of the agent the pane is, or is a shell of; a
+    /// person's terminal holds the key, as `muxsh` and `muxspect` there act as the person.
+    pub(super) fn pane_key(&self, block_meta: &MetaMapType) -> String {
+        let of_agent = obj::meta_get_string(block_meta, crate::backend::host_grant::META_KEY_SHELL_OF_AGENT_BLOCK, "");
+        let agent_block = if of_agent.is_empty() { self.block_id.as_str() } else { of_agent.as_str() };
+        self.mstore
+            .as_ref()
+            .and_then(|mstore| crate::backend::host_grant::key_for_agent_block(mstore, agent_block))
+            .unwrap_or_else(|| self.auth_key.clone())
+    }
+
     /// The pane's endpoint and key, the sanitiser, and the PtyShell's gh and git guards,
     /// applied to every kind of command.
     pub(super) fn apply_pane_env(&self, cmd: &mut CommandBuilder, block_meta: &MetaMapType) {
@@ -258,8 +269,9 @@ impl ShellController {
         if let Ok(local_url) = std::env::var("AGENTMUX_LOCAL_URL") {
             cmd.env("AGENTMUX_LOCAL_URL", &local_url);
         }
-        if !self.auth_key.is_empty() {
-            cmd.env("AGENTMUX_AUTH_KEY", &self.auth_key);
+        let key = self.pane_key(block_meta);
+        if !key.is_empty() {
+            cmd.env("AGENTMUX_AUTH_KEY", &key);
         }
 
         // For every kind of command, not just the interactive shell: a direct-spawn

@@ -110,12 +110,35 @@ pub(super) async fn auth_middleware(
             req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
             next.run(req).await
         }
-        Some(key) => match crate::backend::container::credential::grant_for(&key) {
-            Some(grant) => admit_container_agent(grant, req, next).await,
-            None => unauthorized(),
-        },
+        Some(key) => admit_grant(&key, req, next).await,
         None => unauthorized(),
     }
+}
+
+/// A credential that is not the instance key: a container agent's grant or a host agent's, else refused.
+async fn admit_grant(key: &str, req: Request<Body>, next: Next) -> Response {
+    if let Some(grant) = crate::backend::container::credential::grant_for(key) {
+        return admit_container_agent(grant, req, next).await;
+    }
+    match crate::backend::host_grant::grant_for(key) {
+        Some(grant) => admit_host_agent(grant, req, next).await,
+        None => unauthorized(),
+    }
+}
+
+/// What a host agent's request on its grant is told when it asks for the app's own socket.
+pub(crate) const HOST_GRANT_SOCKET_REFUSED: &str = "this socket is the app's own: an agent's credential is not accepted on it; use the tools and the HTTP API";
+
+/// A host agent's grant ([`crate::backend::host_grant`]): admitted on the routes the instance key reaches, attributed to its agent
+/// by `caller_middleware`, and refused on the app's own socket.
+pub(super) async fn admit_host_agent(grant: crate::backend::host_grant::HostGrant, mut req: Request<Body>, next: Next) -> Response {
+    if req.uri().path() == "/ws" {
+        tracing::warn!(block_id = %grant.block_id, "host agent request refused on the app's socket");
+        return (StatusCode::FORBIDDEN, Json(json!({"error": format!("FORBIDDEN: {HOST_GRANT_SOCKET_REFUSED}")}))).into_response();
+    }
+    req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
+    req.extensions_mut().insert(grant);
+    next.run(req).await
 }
 
 pub(super) fn unauthorized() -> Response {
@@ -201,9 +224,10 @@ pub(super) async fn lan_or_full_auth_middleware(
     let auth_key = req
         .headers()
         .get(AUTH_KEY_HEADER)
-        .and_then(|v| v.to_str().ok());
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
 
-    match auth_key {
+    match auth_key.as_deref() {
         Some(key) if secret_eq(key.as_bytes(), state.auth_key.as_bytes()) => {
             req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
             next.run(req).await
@@ -216,10 +240,11 @@ pub(super) async fn lan_or_full_auth_middleware(
             req.extensions_mut().insert(ReactiveAuthVia::LanKey);
             next.run(req).await
         }
-        Some(key) => match crate::backend::container::credential::grant_for(key) {
-            Some(grant) => admit_container_agent(grant, req, next).await,
-            None => unauthorized(),
-        },
+        Some(key) => admit_grant(key, req, next).await,
         None => unauthorized(),
     }
 }
+
+#[cfg(test)]
+#[path = "tests/host_grant_auth_tests.rs"]
+mod host_grant_tests;

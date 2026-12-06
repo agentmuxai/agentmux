@@ -26,12 +26,16 @@ AgentMux puts both in the environment of the agents it starts:
 | Variable | In agent panes | In terminal panes |
 |---|---|---|
 | `AGENTMUX_LOCAL_URL` | yes | yes |
-| `AGENTMUX_AUTH_KEY` | yes | no |
+| `AGENTMUX_AUTH_KEY` | yes (the agent's own credential) | yes (the instance key) |
 | `AGENTMUX_BLOCKID`, `AGENTMUX_AGENT_ID` | yes | — |
 
-So run your tool from an agent pane, or have an agent run it. A container
-agent gets a URL that points at `host.docker.internal` and a scoped key
-that only opens the routes containers may use.
+So run your tool from an agent pane, or have an agent run it. In an agent's
+pane the variable holds the agent's own credential, not the instance key: it
+names the agent, so every request on it is attributed to that agent, and it is
+refused on the WebSocket and on routes that act for the person (a broadcast, for
+example). A container agent also gets a URL that points at
+`host.docker.internal`, and a credential that only opens the routes containers
+may use. A terminal you type in holds the instance key.
 
 There is no supported way to read the key from outside AgentMux: the host
 log used to carry a token that unlocked it, and now redacts it.
@@ -56,7 +60,9 @@ curl -s -X POST -H "X-AuthKey: $AGENTMUX_AUTH_KEY" -H "Content-Type: application
 
 ## First call over the WebSocket
 
-Send a WSH RPC envelope:
+The WebSocket is the app's own channel. An agent's credential is refused on it
+(`403`): an agent uses the MCP tools or the HTTP routes. From a terminal you type
+in, send a WSH RPC envelope:
 
 ```json
 {
@@ -133,7 +139,9 @@ read the same two variables:
   port changed. Read `AGENTMUX_LOCAL_URL` again from a pane started after the restart.
 - **`401 unauthorized`** — the key is missing or stale (AgentMux restarted), or
   you put it in the query string of an HTTP route; only `/ws` reads it there.
-- **`403`** — a container agent's scoped key, on a route containers may not use.
+- **`403`** — an agent's credential on a route it may not use: the WebSocket, a
+  route that acts for the person, or (for a container agent) a route containers
+  may not use.
 - **`unknown command: <name>`** — the RPC name is wrong; check it against
   [`app-api-extension.md`](../specs/app-api-extension.md).
 - **`CLI_INSTALLING` on `agent.open`** (`503` over HTTP) — the provider's CLI is

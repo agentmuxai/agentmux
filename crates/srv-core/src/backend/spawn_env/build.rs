@@ -154,6 +154,11 @@ pub async fn build_persistent_spawn_env(
     crate::backend::gh_guard::apply_gh_guard(&mut env_vars);
     crate::backend::account_login_guard::strip_account_login(&mut env_vars);
     apply_cli_switches(&mut env_vars, block_meta);
+    // A host agent's processes hold its own grant, not the instance key: the key is the person's. A container's turn gets
+    // its container grant where it is exec'd (`container_exec_env`).
+    if !crate::backend::runtime_adapter::RuntimeKind::of_block_meta(block_meta).is_container() {
+        crate::backend::host_grant::swap_key_in(&mut env_vars, block_id);
+    }
 
     Ok(env_vars)
 }

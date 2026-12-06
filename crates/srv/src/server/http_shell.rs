@@ -239,7 +239,8 @@ fn launch_for(
                 user_pane: false,
             });
             let local_url = std::env::var("AGENTMUX_LOCAL_URL").unwrap_or_default();
-            env.extend(askpass::ssh_env(&secret, &askpass_program, &local_url, &state.auth_key));
+            let key = crate::backend::host_grant::key_for_agent_block(&state.mstore, &req.agent_block_id).unwrap_or_else(|| state.auth_key.clone());
+            env.extend(askpass::ssh_env(&secret, &askpass_program, &local_url, &key));
             let args = ssh::launch_exec(dest, &req.cmd, cwd_there, ssh::shared_control_dir().as_deref());
             Ok((Some((ssh_path.to_string_lossy().into_owned(), args)), Some(secret)))
         }
