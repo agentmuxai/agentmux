@@ -54,6 +54,9 @@ pub struct HeldJekt {
     /// Who holds the claim: `replay`, or `inbox:<uid>` for the reader a message was just handed to. The
     /// reader's own inbox still returns it on a retry (a lost answer), while the replay never takes it.
     pub claimed_by: String,
+    /// A send from the local `agentmux jekt` endpoint with no token: replayed as it was accepted,
+    /// `TIER=info` and never sensitive (the tmux support spec §7.2).
+    pub unproven: bool,
     /// The files sent with it, as the request's manifest JSON; '' for a
     /// text-only jekt (SPEC_JEKT_FILE_TRANSFER_2026_10_05.md §4.5). The
     /// files stay in this instance's attachment store meanwhile: a held
@@ -160,6 +163,7 @@ fn row_to_held(row: &Row) -> rusqlite::Result<HeldJekt> {
         read_at_ms: row.get("read_at_ms")?,
         claimed_at_ms: row.get("claimed_at_ms")?,
         claimed_by: row.get("claimed_by")?,
+        unproven: row.get::<_, i64>("unproven")? != 0,
         files_json: row.get("files_json")?,
         sent_at_ms: row.get("sent_at_ms")?,
         expires_at_ms: row.get("expires_at_ms")?,
@@ -211,9 +215,9 @@ impl Store {
                  message, priority, jekt_tier, delivery_tier,
                  sig_verified, reagent_verified, lan_verified, channel_verified,
                  is_transcript_request, transcript_request_escalate_forced, files_json,
-                 sent_at_ms, expires_at_ms, sender_expires_at_ms, attempts, last_error, hold_reason, wan_json,
+                 sent_at_ms, expires_at_ms, sender_expires_at_ms, attempts, last_error, hold_reason, wan_json, unproven,
                  read_at_ms, claimed_at_ms, claimed_by)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?18, ?19, ?20, ?14, ?15, ?23, 0, '', ?21, ?22, 0, 0, ''
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?18, ?19, ?20, ?14, ?15, ?23, 0, '', ?21, ?22, ?24, 0, 0, ''
               WHERE (SELECT COUNT(*) FROM db_jekt_held WHERE target_uid = ?2 AND read_at_ms = 0) < ?16
                 AND (SELECT COUNT(*) FROM db_jekt_held WHERE read_at_ms = 0) < ?17",
             params![
@@ -240,6 +244,7 @@ impl Store {
                 held.hold_reason,
                 held.wan_json,
                 held.sender_expires_at_ms,
+                i64::from(held.unproven),
             ],
         )?;
         Ok(if n > 0 { HoldOutcome::Held } else { HoldOutcome::Full })
@@ -529,6 +534,7 @@ mod tests {
             read_at_ms: 0,
             claimed_at_ms: 0,
             claimed_by: String::new(),
+            unproven: false,
             files_json: String::new(),
             sent_at_ms,
             expires_at_ms: sent_at_ms + HELD_TTL_MS,
@@ -865,5 +871,22 @@ mod idle_tests {
         let later = 1_000 + CLAIM_TTL_MS + 1;
         assert_eq!(s.jekt_held_unread_for_target("uid-y", 10, later).unwrap().len(), 1, "the stale claim is ignored");
         assert!(s.jekt_held_claim_for_replay("r1", later).unwrap(), "and can be taken again");
+    }
+
+    /// A no-token message held for an absent agent keeps its unproven label for the replay
+    /// (SPEC_TMUX_SUPPORT §7.2): a keyword in its text must not raise it later.
+    #[test]
+    fn an_unproven_hold_replays_as_unproven() {
+        let s = Store::open_in_memory().unwrap();
+        s.jekt_held_insert(&HeldJekt {
+            message: "the password is hunter2".into(),
+            unproven: true,
+            ..held("u1", "uid-y", 100)
+        })
+        .unwrap();
+        let row = s.jekt_held_for_target("uid-y", 10).unwrap().remove(0);
+        assert!(row.unproven);
+        let replay = crate::backend::reactive::held_request::request_from_held(&row);
+        assert!(replay.unproven, "the replay keeps it");
     }
 }

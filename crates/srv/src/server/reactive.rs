@@ -21,46 +21,7 @@ const MAX_FORWARD_HOPS: u8 = 3;
 
 pub(super) use super::jekt_echo::{echo_jekt_to_sender, EchoTrust};
 use super::jekt_echo::{echo_jekt_to_sender_with_files, echo_trust_from_peer_body};
-
-/// One forward candidate: where to POST, how to authenticate, and what the
-/// echoed marker should claim about the hop if it lands.
-pub(super) struct ForwardPeer<'a> {
-    /// Base URL of the peer srv (no path), e.g. `http://127.0.0.1:1234`.
-    pub url: &'a str,
-    /// `X-AuthKey` value; skipped entirely when empty.
-    pub auth_key: &'a str,
-    /// Which tier resolved this candidate — log field only.
-    pub kind: &'a str,
-    /// Channel the candidate came from, for the cross-channel registry tier.
-    /// `None` where the notion doesn't apply.
-    pub channel: Option<&'a str>,
-    pub trust: EchoTrust<'a>,
-}
-
-/// What one forward attempt concluded. The distinction that matters is
-/// [`Stale`](ForwardOutcome::Stale) vs
-/// [`Inconclusive`](ForwardOutcome::Inconclusive): only the former is evidence
-/// about the *candidate*, and only the former may drive an eviction.
-pub(super) enum ForwardOutcome {
-    /// The peer delivered it. The sender echo has already been emitted; the
-    /// caller should return this body verbatim.
-    Delivered(serde_json::Value),
-    /// The peer answered without delivering (`success` was not `true`), or was
-    /// unreachable at the transport level. Both are consistent with a registry
-    /// entry or discovery-cache entry pointing at something that is no longer
-    /// there — but neither *proves* it (a startup race looks identical), so
-    /// each tier applies its own eviction policy on top of this.
-    Stale,
-    /// Something failed that says nothing about whether the candidate is
-    /// alive — a non-2xx status, or a body that wasn't JSON. **Never evict on
-    /// this**; fall through to the next candidate/tier and leave the entry be.
-    Inconclusive,
-    /// The peer refused the jekt's files for a reason no other candidate
-    /// would change (`jekt_files::refused`): end the search with its answer.
-    Refused(serde_json::Value),
-    /// The request went out and no answer came in time (a peer that polls fine but does not take the message).
-    NoAnswer,
-}
+use super::forward::{ForwardOutcome, ForwardPeer};
 
 /// POSTs `forwarded_req` to a peer srv and echoes it to the sender if it lands: the one
 /// implementation every forwarding tier shares. As three copies, a tier that forgot the echo or
@@ -77,6 +38,11 @@ pub(super) async fn forward_inject_to_peer(
     forwarded_req: &InjectionRequest,
     peer: ForwardPeer<'_>,
 ) -> ForwardOutcome {
+    // The unproven label is server state (`#[serde(skip)]`), so a peer would tier the message from its
+    // text. It is never forwarded: the refusal is the answer, not another tier.
+    if forwarded_req.unproven {
+        return ForwardOutcome::Refused(super::jekt_files::refused(req, "an unproven message cannot be forwarded to another AgentMux"));
+    }
     // A jekt with files carries them, after it (file transfer spec §4).
     let route = if forwarded_req.files.is_some() { "inject-files" } else { "inject" };
     let forward_url = format!("{}/agentmux/reactive/{route}", peer.url);
@@ -1619,3 +1585,8 @@ mod cloud_relay_gate_tests;
 #[cfg(test)]
 #[path = "tests/reactive/reactive_registrations_req_tests.rs"]
 mod reactive_registrations_req_tests;
+
+/// An unproven message carries a server-side label that does not survive a hop, so it is never forwarded.
+#[cfg(test)]
+#[path = "tests/reactive/forward_unproven_tests.rs"]
+mod forward_unproven_tests;
