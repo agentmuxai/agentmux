@@ -183,7 +183,8 @@ const CLOSE_ICON_NAMES = "xmark|xmark-large|close|times|circle-xmark|square-xmar
  * A ✕ drawn as a close, dismiss or remove control: an icon name (as a prop or a data row), a Font Awesome class, a
  * glyph (the ✕ and ✖ anywhere; the × and ⨯ and the entities where they stand alone in a tag or a string, so "×3",
  * a size like "1.5×" and the ✗ that marks a failed state are not it), or a control that only says Close or Dismiss in
- * its label (a CloseButton, which is the kit's, is taken out first).
+ * its label (a CloseButton, which is the kit's, is taken out first), or a plain Button whose only text is Close or
+ * Dismiss (use CloseButton with `text`).
  */
 export function countCloseControls(source) {
     const code = stripScriptComments(source);
@@ -202,7 +203,9 @@ export function countCloseControls(source) {
     const labels = [...code.matchAll(/(?:aria-label|label)=(["'])\s*(?:Close|Dismiss)\b[^"']*\1/g)].filter(
         (m) => !code.slice(code.lastIndexOf("<", m.index), m.index).startsWith("<CloseButton")
     );
-    return (code.match(marks) ?? []).length + labels.length;
+    // A plain kit Button whose only text is Close or Dismiss: it keeps the default grey hover, not the close red.
+    const textButtons = code.match(/<Button\b[^<]*?>\s*(?:Close|Dismiss)\s*<\/Button>/g) ?? [];
+    return (code.match(marks) ?? []).length + labels.length + textButtons.length;
 }
 
 /** A host stylesheet that sets the hover or press of the kit's close button, which would take the red from it. */

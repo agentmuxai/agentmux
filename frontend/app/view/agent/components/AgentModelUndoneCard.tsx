@@ -7,6 +7,7 @@
  */
 import { Show, createSignal, type Accessor, type JSX } from "solid-js";
 import { Button } from "../../../element/ui/Button";
+import { CloseButton } from "../../../element/ui/CloseButton";
 import { tip } from "../../../element/tip";
 import { modelUndoneText, type ModelUndone } from "../model-undone";
 
@@ -53,9 +54,7 @@ export function AgentModelUndoneCard(props: AgentModelUndoneCardProps): JSX.Elem
                         <Button disabled={busy()} onClick={() => run(card())}>
                             {busy() ? "Compacting…" : "Compact, then switch"}
                         </Button>
-                        <Button disabled={busy()} onClick={() => props.onDismiss()}>
-                            Dismiss
-                        </Button>
+                        <CloseButton text="Dismiss" disabled={busy()} onClick={() => props.onDismiss()} />
                     </div>
                 </div>
             )}

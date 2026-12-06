@@ -4,7 +4,7 @@
 /** What a browser pane says about popup windows: the list of its open popups, and where this pane's own popup came from. */
 
 import { For, Show, type JSX } from "solid-js";
-import { Button } from "@/app/element/ui";
+import { Button, CloseButton } from "@/app/element/ui";
 import { tip } from "@/app/element/tip";
 import type { BrowserViewModel } from "./browser-model";
 
@@ -28,13 +28,12 @@ export function BrowserPopupNotes(props: { model: BrowserViewModel }): JSX.Eleme
                                 >
                                     Show
                                 </Button>
-                                <Button
-                                    density="compact"
+                                <CloseButton
+                                    size="sm"
+                                    text="Close"
                                     title="Close this popup window"
                                     onClick={() => model.closePopup(w.id).catch(() => {})}
-                                >
-                                    Close
-                                </Button>
+                                />
                             </div>
                         )}
                     </For>
