@@ -183,11 +183,54 @@ function distance(a: string, b: string): number {
     return row[b.length];
 }
 
-const SECOND_LEVEL = new Set(["co", "com", "org", "net", "gov", "edu", "ac"]);
+const SECOND_LEVEL = new Set(["co", "com", "org", "net", "gov", "edu", "ac", "or", "ne", "go", "gob", "mil"]);
 
-/** The part of a host a person registers: its last two labels, or three under a country's `co.uk` and the like. */
+// Suffixes where each customer gets a name of its own below one registered name (the private part of the public-suffix list; a
+// short list of the common ones, not all of it), so `northwind.github.io` is a name of its own and not a part of `github.io`.
+const SHARED_SUFFIXES: ReadonlySet<string> = new Set([
+    "github.io",
+    "gitlab.io",
+    "pages.dev",
+    "workers.dev",
+    "vercel.app",
+    "netlify.app",
+    "herokuapp.com",
+    "web.app",
+    "firebaseapp.com",
+    "appspot.com",
+    "azurewebsites.net",
+    "azurestaticapps.net",
+    "cloudfront.net",
+    "onrender.com",
+    "fly.dev",
+    "glitch.me",
+    "surge.sh",
+    "ngrok.io",
+    "ngrok-free.app",
+    "trycloudflare.com",
+    "blogspot.com",
+    "wordpress.com",
+    "myshopify.com",
+    "notion.site",
+    "replit.app",
+    "repl.co",
+    "wixsite.com",
+    "weebly.com",
+]);
+
+/** How many labels of `labels` are a shared suffix such as `github.io`; 0 when it ends in none. */
+function sharedSuffixLength(labels: string[]): number {
+    for (const size of [2, 3]) {
+        if (labels.length > size && SHARED_SUFFIXES.has(labels.slice(-size).join("."))) return size;
+    }
+    return 0;
+}
+
+/** The part of a host a person registers: one name below a shared suffix (`github.io`), or its last two labels, or three under a country's `co.uk` and the like. */
 function registrable(host: string): string[] {
     const labels = host.replace(/\.$/, "").split(".");
+    const shared = sharedSuffixLength(labels);
+    if (shared) return labels.slice(-(shared + 1));
     const keep =
         labels.length >= 3 && labels[labels.length - 1].length === 2 && SECOND_LEVEL.has(labels[labels.length - 2])
             ? 3
@@ -212,6 +255,11 @@ function looksLike(host: string, known: string): boolean {
     const a = registrable(mine);
     const b = registrable(theirs);
     if (a.join(".") === b.join(".")) return false;
+    // Two names below the same shared suffix: compare the names, as the suffix is the same for everyone.
+    if (sharedSuffixLength(a) + sharedSuffixLength(b) > 0 && a.slice(1).join(".") === b.slice(1).join(".")) {
+        const name = skeleton(a[0]);
+        return name.length >= 5 && distance(name, skeleton(b[0])) <= 1;
+    }
     const x = skeleton(a.join("."));
     return x.length >= 6 && distance(x, skeleton(b.join("."))) <= 1;
 }
@@ -229,7 +277,17 @@ function nameItLooksLike(host: string, label: string): string {
 
 const QUAD = String.raw`(\.\d{1,3}){3}`;
 const PRIVATE_V4 = new RegExp(String.raw`^(127${QUAD}|10${QUAD}|192\.168(\.\d{1,3}){2}|169\.254(\.\d{1,3}){2}|0\.0\.0\.0|172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2})$`);
-const LOCAL_V6 = /^\[(::1?|f[cd][0-9a-f:]*|fe80[0-9a-f:]*)\]$/;
+const LOCAL_V6 = /^\[(::1?|64:ff9b::|f[cd][0-9a-f:]*|fe80[0-9a-f:]*)\]$/;
+// A browser writes an IPv4 address inside an IPv6 one as two hex groups: `::ffff:` (mapped), `::` (compatible), `64:ff9b::` (NAT64).
+const EMBEDDED_V4 = /^\[(?:::ffff:|::|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/;
+
+/** The IPv4 address an IPv6 host carries (`[::ffff:7f00:1]` is 127.0.0.1), as a dotted quad; empty when it carries none. */
+function embeddedV4(host: string): string {
+    const found = EMBEDDED_V4.exec(host);
+    if (!found) return "";
+    const [high, low] = [parseInt(found[1], 16), parseInt(found[2], 16)];
+    return [high >> 8, high & 255, low >> 8, low & 255].join(".");
+}
 
 /** An address on this computer or network: where an agent's own preview runs, and nothing a login should be offered on elsewhere. */
 function isLocal(host: string): boolean {
@@ -240,6 +298,7 @@ function isLocal(host: string): boolean {
         h.endsWith(".local") ||
         h.endsWith(".internal") ||
         PRIVATE_V4.test(h) ||
+        PRIVATE_V4.test(embeddedV4(h)) ||
         LOCAL_V6.test(h) ||
         (!h.startsWith("[") && !h.includes("."))
     );
