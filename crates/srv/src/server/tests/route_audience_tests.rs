@@ -144,17 +144,8 @@ const PROBES: [&str; 25] = [
 /// The paths are every route the main router serves (`:name` and `*name` filled in), every path and prefix
 /// an exception names, and [`PROBES`].
 fn rendered_audiences() -> String {
-    let mut paths: BTreeSet<String> = served_paths().into_iter().map(sample).collect();
-    for (m, _) in EXCEPTIONS {
-        match m {
-            Match::Exact(p) => paths.extend([p.to_string()]),
-            Match::Prefix(p) => paths.extend([p.to_string(), format!("{p}more")]),
-            Match::Route(p) => paths.extend([sample(p)]),
-        }
-    }
-    paths.extend(PROBES.iter().map(|p| p.to_string()));
     let mut out = String::new();
-    for path in paths {
+    for path in snapshot_paths() {
         let audience = match audience_of(&path) {
             Some(Audience::Everyone) => "everyone".to_string(),
             Some(a @ Audience::NativeOnly(..)) => format!("native only ({})", a.cap_name()),
@@ -166,6 +157,31 @@ fn rendered_audiences() -> String {
         out.push_str(&format!("{path}\t{audience}\t{answer}\n"));
     }
     out
+}
+
+/// One line per path: the path and what a host agent's grant that calls it is told. `/ws` shows open here because `admit_host_agent` refuses it before this list is asked.
+fn rendered_host_grant() -> String {
+    snapshot_paths()
+        .iter()
+        .map(|path| {
+            let answer = route_audience::host_grant_refusal(path, serves).map_or("open".to_string(), |why| format!("refused: {why}"));
+            format!("{path}\t{answer}\n")
+        })
+        .collect()
+}
+
+/// Every route the main router serves (`:name` and `*name` filled in), every path and prefix an exception names, and [`PROBES`].
+fn snapshot_paths() -> BTreeSet<String> {
+    let mut paths: BTreeSet<String> = served_paths().into_iter().map(sample).collect();
+    for (m, _) in EXCEPTIONS {
+        match m {
+            Match::Exact(p) => paths.extend([p.to_string()]),
+            Match::Prefix(p) => paths.extend([p.to_string(), format!("{p}more")]),
+            Match::Route(p) => paths.extend([sample(p)]),
+        }
+    }
+    paths.extend(PROBES.iter().map(|p| p.to_string()));
+    paths
 }
 
 /// Who may call a route is decided once and is never a side effect: moving where a route's
@@ -185,6 +201,28 @@ fn every_route_answers_a_container_agent_as_the_snapshot_says() {
     assert!(
         first.is_none(),
         "who may call the routes differs from {AUDIENCE_SNAPSHOT}, first at line {}\n  snapshot: {}\n  code:     {}\nIf the change is meant, rewrite the snapshot and commit it:\n  {UPDATE_AUDIENCE_SNAPSHOT}=1 cargo test -p agentmux-srv every_route_answers_a_container_agent_as_the_snapshot_says",
+        first.unwrap_or(0) + 1,
+        first.and_then(|i| a.get(i)).unwrap_or(&"<end>"),
+        first.and_then(|i| b.get(i)).unwrap_or(&"<end>"),
+    );
+}
+
+const HOST_GRANT_SNAPSHOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/server/tests/route_audience_host_grant.snapshot.txt");
+
+/// What a host agent's grant is refused is decided once too: a route it may not call, or a new route, shows in this file's diff.
+#[test]
+fn every_route_answers_a_host_agents_grant_as_the_snapshot_says() {
+    let now = rendered_host_grant();
+    if std::env::var_os(UPDATE_AUDIENCE_SNAPSHOT).is_some() {
+        std::fs::write(HOST_GRANT_SNAPSHOT, &now).expect("write the snapshot");
+        return;
+    }
+    let was = std::fs::read_to_string(HOST_GRANT_SNAPSHOT).expect("read the snapshot").replace("\r\n", "\n");
+    let (a, b): (Vec<&str>, Vec<&str>) = (was.lines().collect(), now.lines().collect());
+    let first = (0..a.len().max(b.len())).find(|&i| a.get(i) != b.get(i));
+    assert!(
+        first.is_none(),
+        "what a host agent's grant may call differs from {HOST_GRANT_SNAPSHOT}, first at line {}\n  snapshot: {}\n  code:     {}\nIf the change is meant, rewrite the snapshot and commit it:\n  {UPDATE_AUDIENCE_SNAPSHOT}=1 cargo test -p agentmux-srv every_route_answers_a_host_agents_grant_as_the_snapshot_says",
         first.unwrap_or(0) + 1,
         first.and_then(|i| a.get(i)).unwrap_or(&"<end>"),
         first.and_then(|i| b.get(i)).unwrap_or(&"<end>"),
