@@ -444,10 +444,10 @@ async fn read_version(
     let timeout = probe_timeout(&launch);
     let output = run::execute(launch, timeout)
         .await
-            .map_err(|error| ProbeError::CannotRun {
-                program: path.to_string(),
-                detail: error.to_string(),
-            })?;
+        .map_err(|error| ProbeError::CannotRun {
+            program: path.to_string(),
+            detail: error.to_string(),
+        })?;
     if !output.success() {
         // ssh exiting 255 never ran tmux. A refused or cancelled login is named even when a
         // disconnect line follows it. Any other failure stays a retry for the pane.
