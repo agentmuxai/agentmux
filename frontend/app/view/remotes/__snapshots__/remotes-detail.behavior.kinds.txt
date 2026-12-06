@@ -64,7 +64,7 @@
       <span>
         "Durable sessions here"
       <span class="remotes-durable-here-line">
-        "AgentMux helper, or tmux when the helper can't be used, or a plain terminal"
+        "AgentMux helper, or none (plain terminal)"
     <label class="remotes-setting">
       <span>
         "Use tmux when the helper can't be used"

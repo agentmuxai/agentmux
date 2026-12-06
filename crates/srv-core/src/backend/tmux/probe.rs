@@ -270,6 +270,18 @@ pub async fn probe_cached_with(
     Ok(probe)
 }
 
+/// What [`probe_cached`] already knows about `connection`, without probing: `Some` when tmux was
+/// found there since srv started and has not been forgotten, `None` when it has not been looked
+/// for yet or no usable tmux was found. A caller that only displays what is known uses this; it
+/// never opens a connection (§3.1).
+pub fn cached(connection: &str) -> Option<Probe> {
+    cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&canonical(connection))
+        .map(|hit| hit.probe.clone())
+}
+
 /// Forget a connection's cached probe: its connection was re-made, so tmux may have changed.
 pub fn forget_connection(connection: &str) {
     let key = ConnTarget::parse(connection)

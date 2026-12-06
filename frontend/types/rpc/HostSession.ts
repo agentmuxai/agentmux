@@ -17,4 +17,8 @@ exited?: number,
 /**
  * The pane on this connection holding the session; none for an orphan.
  */
-blockid?: string, };
+blockid?: string, 
+/**
+ * Which backend holds it: `helper` (AgentMux's daemon) or `tmux` (§4.1, §4.4).
+ */
+backend: string, };

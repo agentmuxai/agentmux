@@ -63,8 +63,8 @@ mod login_shell_tests;
 mod real_tests;
 
 pub use probe::{
-    forget_all, forget_connection, known_missing, note_missing, probe, probe_cached,
-    probe_cached_with, Probe, ProbeError,
+    cached as cached_probe, forget_all, forget_connection, known_missing, note_missing, probe,
+    probe_cached, probe_cached_with, Probe, ProbeError,
 };
 pub use quote::quote_argv;
 pub use run::{run, Output, RunError, DEFAULT_TIMEOUT, MAX_OUTPUT, PROBE_TIMEOUT};

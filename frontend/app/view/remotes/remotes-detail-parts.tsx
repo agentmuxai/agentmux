@@ -143,6 +143,26 @@ function tmuxFallbackOn(connection: unknown): boolean {
     return chosen !== false;
 }
 
+/**
+ * What a durable session falls through on this host (§4.1): the helper when it is installed or
+ * can still be installed, then tmux at the version the probe reported, then a plain terminal.
+ * `tmuxFallback` is the connection's resolved `term:tmuxfallback`.
+ */
+function durableHereLine(r: RemoteRecord, tmuxFallback: boolean): string {
+    const options: string[] = [];
+    // `installed` covers a host whose helper is there though a "never" policy stops new installs;
+    // `absent` is a host it can still be installed on.
+    if (r.helper.installed || r.helper.state === "absent") {
+        options.push(t("remotes.detail.durableHere.helper"));
+    }
+    if (tmuxFallback && r.tmux) {
+        options.push(t("remotes.detail.durableHere.tmux", { version: r.tmux }));
+    }
+    if (options.length === 0) return t("remotes.detail.durableHere.none");
+    if (options.length === 1) return t("remotes.detail.durableHere.oneOption", { option: options[0] });
+    return t("remotes.detail.durableHere.twoOptions", { first: options[0], second: options[1] });
+}
+
 /** The ssh-only settings: keep sessions alive, the helper policy, and tmux as the fallback (§4.5). */
 function SshDetailSettings(props: DetailProps): JSX.Element {
     const { r, model, run } = props;
@@ -188,7 +208,7 @@ function SshDetailSettings(props: DetailProps): JSX.Element {
             <div class="remotes-setting remotes-durable-here">
                 <span>{t("remotes.detail.durableHere")}</span>
                 <span class="remotes-durable-here-line">
-                    {t(tmuxFallback() ? "remotes.detail.durableHere.helperOrTmux" : "remotes.detail.durableHere.helperOnly")}
+                    {durableHereLine(r(), tmuxFallback())}
                 </span>
             </div>
             <label class="remotes-setting">

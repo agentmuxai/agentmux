@@ -239,6 +239,9 @@ pub struct Inputs {
     pub helper_hosts: Vec<String>,
     pub host_info: BTreeMap<String, HostInfo>,
     pub sessions: HashMap<String, u32>,
+    /// tmux version per canonical connection name, from the probe cache (§3.1); absent when the
+    /// host has not been probed, or has no usable tmux.
+    pub tmux: HashMap<String, String>,
     pub grants: Vec<(String, String)>,
 }
 
@@ -267,6 +270,35 @@ fn identify(connection: &str) -> Option<(String, &'static str)> {
         t @ ConnTarget::Wsl(_) => Some((t.name(), "wsl")),
         t @ ConnTarget::Ssh(_) => Some((t.name(), "ssh")),
     }
+}
+
+/// What the tmux probe already knows about the connections in `inputs` (§3.1): the version per
+/// canonical name. The list never probes, so a host nobody has looked at yet has no entry.
+fn cached_tmux(inputs: &Inputs) -> HashMap<String, String> {
+    let mut found = HashMap::new();
+    let mut remember = |connection: &str| {
+        let Some((name, _)) = identify(connection) else {
+            return;
+        };
+        if found.contains_key(&name) {
+            return;
+        }
+        if let Some(probe) = crate::backend::tmux::cached_probe(&name) {
+            found.insert(name, probe.version().to_string());
+        }
+    };
+    for connection in inputs
+        .ssh_config_hosts
+        .iter()
+        .chain(inputs.settings.keys())
+        .chain(inputs.recent.iter().map(|entry| &entry.name))
+    {
+        remember(connection);
+    }
+    for distro in &inputs.wsl_distros {
+        remember(&format!("wsl://{distro}"));
+    }
+    found
 }
 
 /// One record per remote, by name (the pane sorts them into sections).
@@ -342,6 +374,7 @@ pub fn build(inputs: &Inputs) -> Vec<RemoteRecord> {
             agents.dedup();
             RemoteRecord {
                 sessions: inputs.sessions.get(&name).copied(),
+                tmux: inputs.tmux.get(&name).cloned(),
                 last_used_ms: inputs.recent.iter().find(|e| e.name == name).map(|e| e.last_used_ms),
                 settings: settings
                     .and_then(|s| serde_json::to_value(s).ok())
@@ -375,9 +408,11 @@ pub async fn list(settings: HashMap<String, ConnKeywords>) -> Vec<RemoteRecord> 
         helper_hosts,
         host_info,
         sessions: session_counts().lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        tmux: HashMap::new(),
         grants: super::agent_access::all_in(&config_home),
     };
-    build(&inputs)
+    let tmux = cached_tmux(&inputs);
+    build(&Inputs { tmux, ..inputs })
 }
 
 #[cfg(test)]
@@ -435,12 +470,15 @@ mod tests {
         host_info.insert("router".to_string(), HostInfo { uname: "FreeBSD amd64".into(), ..Default::default() });
         let mut sessions = HashMap::new();
         sessions.insert("db1".to_string(), 2);
+        let mut tmux = HashMap::new();
+        tmux.insert("db1".to_string(), "3.4".to_string());
         let inputs = Inputs {
             ssh_config_hosts: vec!["db1".into(), "router".into(), "web".into()],
             statuses: vec![status("db1", "connected")],
             helper_hosts: vec!["db1".into()],
             host_info,
             sessions,
+            tmux,
             grants: vec![("korp".into(), "db1".into()), ("camper".into(), " db1".into()), ("korp".into(), "web".into())],
             ..Default::default()
         };
@@ -450,8 +488,10 @@ mod tests {
         assert_eq!(db1.platform, Some(RemotePlatform { os: "linux".into(), arch: "arm64".into() }));
         assert_eq!((db1.helper.state.as_str(), db1.helper.version.as_str()), ("installed", "0.59.9"));
         assert_eq!(db1.sessions, Some(2));
+        assert_eq!(db1.tmux.as_deref(), Some("3.4"));
         assert_eq!(db1.agents, ["camper", "korp"]);
         assert_eq!(named(&records, "router").helper.state, "unsupported", "no build for FreeBSD");
+        assert_eq!(named(&records, "router").tmux, None, "not probed");
         let web = named(&records, "web");
         assert_eq!((web.helper.state.as_str(), web.sessions, web.platform.clone()), ("absent", None, None));
     }
