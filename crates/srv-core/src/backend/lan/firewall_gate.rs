@@ -11,8 +11,9 @@
 
 use std::collections::HashSet;
 use std::net::Ipv4Addr;
+use std::path::Path;
 
-use super::firewall::{coverage_with, Coverage, Need, Snapshot};
+use super::firewall::{coverage_with, Adapter, Category, Coverage, FirewallStatus, Need, Snapshot};
 
 /// The addresses LAN listeners may bind on: the IPv4 addresses of adapters whose
 /// firewall state is `Covered`. Shared between the firewall watcher (writer) and
@@ -85,4 +86,211 @@ pub fn covered_addresses(snapshot: &Snapshot, exe: &str, needs: &[Need]) -> Hash
         }
     }
     covered
+}
+
+/// How long the last proven addresses may stand in behind a `NeedsSetup` verdict. After this a person
+/// has to run the setup: the fallback is a bridge across an upgrade, not a way to stay unconfigured.
+pub(crate) const LAST_GOOD_TTL_MS: i64 = 24 * 3_600_000;
+
+/// How often a proven set is written again while it does not change. The in-memory stamp refreshes on
+/// every proven read, so the 24 h window starts at the last proof rather than the last change.
+pub(crate) const LAST_GOOD_WRITE_MS: i64 = 3_600_000;
+
+/// The addresses the last read proved covered, kept on disk across versions so an upgrade that
+/// cannot prove coverage keeps serving where the previous build did.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LastGood {
+    addresses: Vec<String>,
+    at_ms: i64,
+}
+
+pub(crate) fn load_last_good(path: &Path) -> Option<(HashSet<Ipv4Addr>, i64)> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let parsed: LastGood = serde_json::from_str(&raw).ok()?;
+    let addresses = parsed.addresses.iter().filter_map(|a| a.parse().ok()).collect();
+    Some((addresses, parsed.at_ms))
+}
+
+pub(crate) fn save_last_good(path: &Path, addresses: &HashSet<Ipv4Addr>, at_ms: i64) {
+    let body = LastGood { addresses: addresses.iter().map(|a| a.to_string()).collect(), at_ms };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let Ok(text) = serde_json::to_string(&body) else { return };
+    if let Err(e) = std::fs::write(path, text) {
+        tracing::warn!(error = %e, "could not remember the last working LAN addresses");
+    }
+}
+
+/// Seed on a host with no saved set, then the addresses to bind behind a `NeedsSetup` verdict.
+pub(crate) fn bind_after_read(
+    snapshot: &Snapshot,
+    status: FirewallStatus,
+    path: &Path,
+    last_good: &mut Option<(HashSet<Ipv4Addr>, i64)>,
+    now_ms: i64,
+) -> HashSet<Ipv4Addr> {
+    if last_good.is_none() && status == FirewallStatus::NeedsSetup {
+        let seed = seed_addresses(snapshot);
+        if !seed.is_empty() {
+            tracing::warn!("no last-good LAN addresses yet; seeding them from this machine's non-Public adapters until the setup is done");
+            save_last_good(path, &seed, now_ms);
+            *last_good = Some((seed, now_ms));
+        }
+    }
+    fallback_addresses(last_good.as_ref(), snapshot, status, now_ms, LAST_GOOD_TTL_MS)
+}
+
+/// A proven set refreshes the in-memory stamp on every read; it is written when it changes or hourly.
+/// `last_write_ms` is the time of the last disk write, kept apart from the in-memory proof stamp: the
+/// stamp moves on every tick, so measuring the write age from it would never write again.
+pub(crate) fn remember_covered(
+    path: &Path,
+    covered: &HashSet<Ipv4Addr>,
+    last_good: &mut Option<(HashSet<Ipv4Addr>, i64)>,
+    last_write_ms: &mut i64,
+    now_ms: i64,
+) {
+    let same = last_good.as_ref().is_some_and(|(set, _)| set == covered);
+    let stale = now_ms.saturating_sub(*last_write_ms) > LAST_GOOD_WRITE_MS;
+    *last_good = Some((covered.clone(), now_ms));
+    if !same || stale {
+        save_last_good(path, covered, now_ms);
+        *last_write_ms = now_ms;
+    }
+}
+
+/// An adapter whose network category Windows read as a LAN one. An unknown category is not: the
+/// address may be on a Public network, and a lookup that failed must never open one.
+fn is_lan_category(adapter: &Adapter) -> bool {
+    matches!(adapter.category, Some(Category::Private) | Some(Category::Domain))
+}
+
+/// Addresses of this machine's non-Public adapters, used once to seed the last-good set on a host
+/// upgrading from a build that bound them without a proof (0.60.58 and earlier). A Public network is
+/// never seeded: opening one is the person's decision.
+pub(crate) fn seed_addresses(snapshot: &Snapshot) -> HashSet<Ipv4Addr> {
+    snapshot
+        .adapters
+        .iter()
+        .filter(|a| is_lan_category(a))
+        .flat_map(|a| a.ipv4.iter().copied())
+        .collect()
+}
+
+/// Addresses a host may keep serving while its firewall setup is outstanding: the last set a read
+/// proved covered, if it is fresh and still on an adapter that is not Public. Only `NeedsSetup` falls
+/// back; a `Blocked` or `Managed` verdict is a real stop, and an `Unknown` one must not expose an
+/// unproven network. This is what keeps an upgrade from silently taking a working host off the LAN
+/// when its rules can no longer be proven (the 0.60.59 regression): the notice still shows, and the
+/// host keeps the addresses peers could reach before.
+pub fn fallback_addresses(
+    last_good: Option<&(HashSet<Ipv4Addr>, i64)>,
+    snapshot: &Snapshot,
+    status: FirewallStatus,
+    now_ms: i64,
+    ttl_ms: i64,
+) -> HashSet<Ipv4Addr> {
+    if status != FirewallStatus::NeedsSetup {
+        return HashSet::new();
+    }
+    let Some((addresses, at_ms)) = last_good else {
+        return HashSet::new();
+    };
+    if now_ms.saturating_sub(*at_ms) > ttl_ms {
+        return HashSet::new();
+    }
+    let present: HashSet<Ipv4Addr> = snapshot
+        .adapters
+        .iter()
+        .filter(|a| is_lan_category(a))
+        .flat_map(|a| a.ipv4.iter().copied())
+        .collect();
+    addresses.intersection(&present).copied().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn adapter(ip: &str, category: Category) -> super::super::firewall::Adapter {
+        super::super::firewall::Adapter {
+            id: "test-adapter".into(),
+            name: "Ethernet".into(),
+            ipv4: vec![ip.parse().unwrap()],
+            category: Some(category),
+        }
+    }
+
+    fn set(ips: &[&str]) -> HashSet<Ipv4Addr> {
+        ips.iter().map(|ip| ip.parse().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_proven_set_is_written_when_it_changes_or_hourly_not_every_tick() {
+        let dir = std::env::temp_dir().join(format!("amx-lan-last-good-{}", std::process::id()));
+        let path = dir.join("last-good.json");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut good = None;
+        let mut wrote = 0;
+        let covered = set(&["203.0.113.5"]);
+        remember_covered(&path, &covered, &mut good, &mut wrote, 1_000);
+        assert_eq!(load_last_good(&path).unwrap().1, 1_000, "the first proof is written");
+        remember_covered(&path, &covered, &mut good, &mut wrote, 2_000);
+        assert_eq!(load_last_good(&path).unwrap().1, 1_000, "an unchanged set is not rewritten every tick");
+        assert_eq!(good.as_ref().unwrap().1, 2_000, "the in-memory proof stamp is fresh");
+        remember_covered(&path, &covered, &mut good, &mut wrote, 1_000 + LAST_GOOD_WRITE_MS + 1);
+        assert_eq!(load_last_good(&path).unwrap().1, 1_000 + LAST_GOOD_WRITE_MS + 1, "the hourly rewrite");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_seed_uses_private_and_domain_adapters_only() {
+        let mut unknown = adapter("203.0.113.7", Category::Private);
+        unknown.category = None;
+        let snapshot = Snapshot {
+            adapters: vec![adapter("203.0.113.5", Category::Private), adapter("203.0.113.6", Category::Public), unknown],
+            ..Default::default()
+        };
+        assert_eq!(seed_addresses(&snapshot), set(&["203.0.113.5"]), "an unknown category may be Public");
+        assert!(seed_addresses(&Snapshot::default()).is_empty(), "nothing to seed from");
+    }
+
+    #[test]
+    fn a_fresh_set_keeps_a_private_adapter_while_setup_is_outstanding() {
+        let snapshot = Snapshot { adapters: vec![adapter("203.0.113.5", Category::Private)], ..Default::default() };
+        let good = (set(&["203.0.113.5"]), 1_000);
+        assert_eq!(fallback_addresses(Some(&good), &snapshot, FirewallStatus::NeedsSetup, 2_000, 24 * 3_600_000), set(&["203.0.113.5"]));
+    }
+
+    #[test]
+    fn a_stale_set_a_block_or_a_public_network_does_not_fall_back() {
+        let snapshot = Snapshot { adapters: vec![adapter("203.0.113.5", Category::Private)], ..Default::default() };
+        let good = (set(&["203.0.113.5"]), 1_000);
+        let day = 24 * 3_600_000;
+        assert!(fallback_addresses(Some(&good), &snapshot, FirewallStatus::NeedsSetup, 2_000 + day, day).is_empty(), "stale");
+        assert!(fallback_addresses(Some(&good), &snapshot, FirewallStatus::Blocked, 2_000, day).is_empty(), "a real block");
+        assert!(fallback_addresses(Some(&good), &snapshot, FirewallStatus::Managed, 2_000, day).is_empty(), "a policy");
+        assert!(fallback_addresses(Some(&good), &snapshot, FirewallStatus::Unknown, 2_000, day).is_empty(), "unproven");
+        assert!(fallback_addresses(None, &snapshot, FirewallStatus::NeedsSetup, 2_000, day).is_empty(), "nothing proven before");
+    }
+
+    #[test]
+    fn an_address_that_left_the_machine_does_not_fall_back() {
+        let snapshot = Snapshot { adapters: vec![adapter("203.0.113.9", Category::Private)], ..Default::default() };
+        let good = (set(&["203.0.113.5"]), 1_000);
+        assert!(fallback_addresses(Some(&good), &snapshot, FirewallStatus::NeedsSetup, 2_000, 24 * 3_600_000).is_empty());
+        let public = Snapshot { adapters: vec![adapter("203.0.113.5", Category::Public)], ..Default::default() };
+        assert!(
+            fallback_addresses(Some(&good), &public, FirewallStatus::NeedsSetup, 2_000, 24 * 3_600_000).is_empty(),
+            "a Public network is the person's decision"
+        );
+        let mut unknown = adapter("203.0.113.5", Category::Private);
+        unknown.category = None;
+        let unknown = Snapshot { adapters: vec![unknown], ..Default::default() };
+        assert!(
+            fallback_addresses(Some(&good), &unknown, FirewallStatus::NeedsSetup, 2_000, 24 * 3_600_000).is_empty(),
+            "a failed category lookup may be Public"
+        );
+    }
 }
