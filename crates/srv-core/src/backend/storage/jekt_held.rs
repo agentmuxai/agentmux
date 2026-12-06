@@ -204,8 +204,8 @@ impl Store {
                  sent_at_ms, expires_at_ms, sender_expires_at_ms, attempts, last_error, hold_reason, wan_json,
                  read_at_ms, claimed_at_ms)
              SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?18, ?19, ?20, ?14, ?15, ?23, 0, '', ?21, ?22, 0, 0
-              WHERE (SELECT COUNT(*) FROM db_jekt_held WHERE target_uid = ?2) < ?16
-                AND (SELECT COUNT(*) FROM db_jekt_held) < ?17",
+              WHERE (SELECT COUNT(*) FROM db_jekt_held WHERE target_uid = ?2 AND read_at_ms = 0) < ?16
+                AND (SELECT COUNT(*) FROM db_jekt_held WHERE read_at_ms = 0) < ?17",
             params![
                 held.request_id,
                 held.target_uid,
@@ -774,6 +774,20 @@ mod idle_tests {
         s.jekt_held_mark_read("uid-y", &["r1".to_string()], 1_000).unwrap();
         assert!(!s.jekt_held_claim_for_replay("r1", 1_000).unwrap(), "a read row is never replayed");
         assert!(s.jekt_held_ready_for("uid-y", 10, &gate).unwrap().is_empty());
+    }
+
+    /// A read message stays in the table for its expiry, so it must not use up the caps: an agent that
+    /// pulled its inbox and has nothing waiting can still be sent to.
+    #[test]
+    fn read_messages_do_not_use_up_the_caps() {
+        let s = Store::open_in_memory().unwrap();
+        let ids: Vec<String> = (0..HELD_PER_TARGET).map(|i| format!("r{i}")).collect();
+        for (i, id) in ids.iter().enumerate() {
+            s.jekt_held_insert(&held(id, "uid-y", 100 + i as i64)).unwrap();
+        }
+        assert_eq!(s.jekt_held_insert(&held("full", "uid-y", 200)).unwrap(), HoldOutcome::Full, "the cap is for unread rows");
+        s.jekt_held_mark_read("uid-y", &ids, 1_000).unwrap();
+        assert_eq!(s.jekt_held_insert(&held("room", "uid-y", 200)).unwrap(), HoldOutcome::Held, "read rows do not use the cap");
     }
 
     /// A claim left by a pass that crashed mid-delivery frees after `CLAIM_TTL_MS`, so no message is
