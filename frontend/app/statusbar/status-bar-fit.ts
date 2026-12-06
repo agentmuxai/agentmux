@@ -35,12 +35,26 @@ export function slotDropAt(
 }
 
 /**
- * What a narrow bar does, step by step, until it fits. `rows` sheds nothing: the left and right groups go on rows of
- * their own, and a group too long for one row wraps between its items, up to MAX_ROWS rows. Only a bar that is
- * still too tall then sheds, as before: tier 0 hides only the slots that drop at 0. The bar is latched (width-fit.ts):
- * once it has gone to rows or shed a tier because of how long its values are, it stays until its width changes.
+ * What a bar short of room does, in this order, each step on top of the ones before it, and only as far as it must
+ * (the operator's rule: the fewest rows, so give up the least first). The order is written here once; StatusBar.scss
+ * says what each step does, by its `data-fit` value; a bar that fits as it is has no `data-fit`.
+ *
+ *  1. `short`: long labels give way to short forms (memory in whole units, no R and W, no GFX label); nothing is hidden.
+ *  2. `low`: the slots that drop at 0, the ones that come and go on their own, are hidden.
+ *  3. `rows`: the bar goes onto rows, the left items and the right group in one flow, so it takes the fewest rows they
+ *     need (the right group shares the last row of the left items when it fits there), up to MAX_ROWS rows.
+ *  4. `1`..`4`: only a bar still too tall then hides the slots that drop at that tier or lower, as before.
+ *
+ * The bar is latched (width-fit.ts): once it has gone to a step because of how long its values are, it stays until its
+ * width changes.
  */
-export const FIT_TIERS = ["rows", "0", "1", "2", "3", "4"] as const;
+export const FIT_ORDER = ["short", "low", "rows", "1", "2", "3", "4"] as const;
+
+/** The `data-fit` values, as width-fit.ts steps through them. */
+export const FIT_TIERS: readonly string[] = FIT_ORDER;
+
+/** The steps from which the bar is on rows. */
+export const ROW_TIERS: readonly string[] = FIT_ORDER.slice(FIT_ORDER.indexOf("rows"));
 
 /** The most rows the bar takes before it sheds items (the cap is on the bar's height in StatusBar.scss). */
 export const MAX_ROWS = 3;

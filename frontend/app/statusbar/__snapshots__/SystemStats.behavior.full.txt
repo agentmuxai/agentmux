@@ -18,16 +18,26 @@ parseDiskVolumes 4
       "|"
     <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
       "Mem"
-      "6.3G"
-      "/"
-      "16.0G"
+      <span class="stat-long">
+        "6.3G"
+        "/"
+        "16.0G"
+      <span class="stat-short">
+        "6G"
+        "/"
+        "16G"
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-commit" data-tip="Commit charge used and total (RAM + page file budget)." aria-label="Commit charge" style="color: var(--secondary-text-color);">
       "PF"
-      "9.0G"
-      "/"
-      "24.0G"
+      <span class="stat-long">
+        "9.0G"
+        "/"
+        "24.0G"
+      <span class="stat-short">
+        "9G"
+        "/"
+        "24G"
     <span class="stat-separator">
       "|"
     <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-label="Free disk space, click for per-drive breakdown" aria-haspopup="dialog" style="color: var(--watch-61.4-true);" data-tip="4 volumes" aria-expanded="false">
@@ -44,9 +54,9 @@ parseDiskVolumes 4
     <span class="stat-separator">
       "|"
     <span class="stat-mono stat-disk" data-tip="Disk read and write" aria-label="Disk I/O">
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "R"
       "2.5M"
-      <span class="stat-disk-arrow">
+      <span class="stat-disk-arrow stat-label">
         "W"
       "512K"
