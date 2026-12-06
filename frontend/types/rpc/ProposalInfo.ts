@@ -7,4 +7,8 @@ export type ProposalInfo = { field: string,
 /**
  * When it was proposed: what Accept and Dismiss name, so a replacement is never applied in its place.
  */
-at: number, value: string, current: string, };
+at: number, value: string, current: string, 
+/**
+ * The pane of the agent that asked, where its card is drawn; empty when it is not known.
+ */
+pane: string, };
