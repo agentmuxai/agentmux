@@ -109,11 +109,45 @@ pub(super) async fn handle_discovery(State(state): State<AppState>) -> Json<serd
         .iter()
         .map(|a| (a.agent_id.to_lowercase(), a.block_id.clone()))
         .collect();
+    let agents = host_agent_rows(&state, &reachable_block).await;
 
+    let wan_agents = crate::muxbus::cloud_subscriber::get_global_subscriber()
+        .map(|s| s.subscribed_agents())
+        .unwrap_or_default();
+
+    let lan = state.lan_discovery.get_instances();
+    let version = state.version.clone();
+    let local_url = state.local_web_url.clone();
+    let cross_channel = cross_channel_agents(&local_url);
+
+    Json(json!({
+        "host": {
+            "version": version,
+            "hostname": state.hostname.clone(),
+            // So a QR- or manually-paired client can name this channel
+            // (SPEC_LAN_FLEET_FEED_2026_10_03.md §5).
+            "channel": crate::backend::reactive::registry::local_channel_id(), "build_kind": agentmux_common::build_kind::build_kind().label(),
+            "local_url": local_url,
+            "addressable": reachable,
+            "agents": agents,
+            "cross_channel": cross_channel, "unreadable": unreadable_records(&state),
+        },
+        "lan": lan,
+        "wan": { "local_agents_subscribed": wan_agents },
+    }))
+}
+
+/// This host's agent directory: the live SQLite instances, then the agents created on another channel of
+/// this host that have a definition and no row here yet. `reachable_block` maps a lowercased agent name to
+/// its live block.
+async fn host_agent_rows(
+    state: &AppState,
+    reachable_block: &std::collections::HashMap<String, String>,
+) -> Vec<serde_json::Value> {
     // Host directory (live SQLite instances). `instance_list` already excludes
     // hidden (user_hidden = 0) and template rows in SQL, and the consolidated
     // path leaves block_id/status empty (storage/agents/instance.rs) — so addressability AND the
-    // live block_id come from the reachable set above. `block_id` is null for a
+    // live block_id come from the reachable set. `block_id` is null for a
     // known-but-unreachable agent; the always-empty `status` is omitted.
     let instances = state.mstore.instance_list(None, None).unwrap_or_default();
     // Each agent's seat, by its definition (SPEC_AGENT_SEATS_IN_THE_UI_2026_10_23.md
@@ -174,21 +208,16 @@ pub(super) async fn handle_discovery(State(state): State<AppState>) -> Json<serd
             "runtime": r,
         })
     }));
+    agents
+}
 
-    let wan_agents = crate::muxbus::cloud_subscriber::get_global_subscriber()
-        .map(|s| s.subscribed_agents())
-        .unwrap_or_default();
-
-    let lan = state.lan_discovery.get_instances();
-    let version = state.version.clone();
-    let local_url = state.local_web_url.clone();
-
-    // Tier 2b — other channels' agents on this same host (issue #1916), via
-    // the host-global shared registry. Excludes this instance's own channel
-    // (already covered by `agents`/`addressable` above) and this instance's
-    // own URL (a stale self-entry from a prior crash, if any).
+/// Tier 2b — other channels' agents on this same host (issue #1916), via
+/// the host-global shared registry. Excludes this instance's own channel
+/// (already covered by `agents`/`addressable`) and this instance's
+/// own URL (a stale self-entry from a prior crash, if any).
+fn cross_channel_agents(local_url: &str) -> Vec<serde_json::Value> {
     let own_channel = std::env::var("AGENTMUX_CHANNEL").unwrap_or_else(|_| "stable".to_string());
-    let cross_channel: Vec<serde_json::Value> = crate::registry::resolve_shared_reactive_dir()
+    crate::registry::resolve_shared_reactive_dir()
         .map(|shared_dir| {
             crate::backend::reactive::registry::list_all_shared(&shared_dir)
                 .into_iter()
@@ -203,23 +232,7 @@ pub(super) async fn handle_discovery(State(state): State<AppState>) -> Json<serd
                 })
                 .collect()
         })
-        .unwrap_or_default();
-
-    Json(json!({
-        "host": {
-            "version": version,
-            "hostname": state.hostname.clone(),
-            // So a QR- or manually-paired client can name this channel
-            // (SPEC_LAN_FLEET_FEED_2026_10_03.md §5).
-            "channel": crate::backend::reactive::registry::local_channel_id(), "build_kind": agentmux_common::build_kind::build_kind().label(),
-            "local_url": local_url,
-            "addressable": reachable,
-            "agents": agents,
-            "cross_channel": cross_channel, "unreadable": unreadable_records(&state),
-        },
-        "lan": lan,
-        "wan": { "local_agents_subscribed": wan_agents },
-    }))
+        .unwrap_or_default()
 }
 
 /// The agent records on this host that this build cannot read (a newer AgentMux wrote them, or the file is damaged), each with
@@ -324,5 +337,54 @@ mod unreadable_tests {
         assert_eq!(listed.len(), 1, "{listed:?}");
         assert_eq!((listed[0]["kind"].as_str(), listed[0]["id"].as_str(), listed[0]["name"].as_str()), (Some("definition"), Some("nova-id"), Some("Nova")));
         assert!(listed[0]["reason"].as_str().unwrap().contains("newer AgentMux"), "{listed:?}");
+    }
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+
+    async fn discover(state: &AppState) -> serde_json::Value {
+        let Json(body) = handle_discovery(State(state.clone())).await;
+        body
+    }
+
+    #[tokio::test]
+    async fn discovery_has_a_host_a_lan_and_a_wan_section() {
+        let state = crate::server::tests::test_state();
+        let body = discover(&state).await;
+        let host = &body["host"];
+        assert_eq!(host["hostname"], "test-host");
+        for key in ["version", "channel", "build_kind", "local_url", "addressable", "agents", "cross_channel", "unreadable"] {
+            assert!(host.get(key).is_some(), "host.{key} missing: {host}");
+        }
+        assert!(host["addressable"].is_array() && host["agents"].is_array() && host["unreadable"].is_array());
+        assert!(body["lan"].is_array());
+        assert!(body["wan"]["local_agents_subscribed"].is_array());
+    }
+
+    #[tokio::test]
+    async fn a_registered_agent_is_in_the_addressable_set_with_its_block() {
+        let state = crate::server::tests::test_state();
+        let unique = uuid::Uuid::new_v4();
+        let (agent, block) = (format!("discovery-agent-{unique}"), format!("discovery-block-{unique}"));
+        state.reactive_handler.register_agent(&agent, &block, None).unwrap();
+        let body = discover(&state).await;
+        let found = body["host"]["addressable"].as_array().unwrap().iter().find(|a| a["agent_id"] == agent.as_str()).cloned();
+        assert_eq!(found.expect("registered agent is addressable")["block_id"], block);
+    }
+
+    #[tokio::test]
+    async fn a_defined_agent_with_no_pane_is_listed_as_not_addressable() {
+        let state = crate::server::tests::test_state();
+        let mut def = crate::backend::storage::agents::test_agent_def("quiet-agent-id", "Quiet", "claude", "host", 1, "");
+        state.mstore.agent_def_insert(&mut def).unwrap();
+        let body = discover(&state).await;
+        let agents = body["host"]["agents"].as_array().unwrap();
+        let row = agents.iter().find(|a| a["definition_id"] == "quiet-agent-id").unwrap_or_else(|| panic!("{agents:?}")).clone();
+        assert_eq!(row["name"], "Quiet");
+        assert_eq!(row["addressable"], false);
+        assert!(row["block_id"].is_null());
+        assert!(row.get("availability").is_some() && row.get("runtime").is_some() && row.get("seat").is_some());
     }
 }
