@@ -17,7 +17,11 @@ fn drone(state: &AppState, name: &str) -> DroneDefinition {
 
 /// File the request the way the Drone tool does, and read it back as the runner gets it.
 async fn asked(state: &AppState, d: &DroneDefinition, input: Value) -> Request {
-    let answer = ask(state, ("uid-clamk", "clamk"), d, input).await.unwrap();
+    // Each request is from its own agent: the tests run side by side and an agent may have only two waiting.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (uid, slug) = (format!("uid-asker-{n}"), format!("asker-{n}"));
+    let answer = ask(state, (&uid, &slug), d, input, What::FireNotYours).await.unwrap();
     registry().get(answer["request_id"].as_str().unwrap()).expect("the request is open")
 }
 
@@ -71,7 +75,7 @@ async fn a_payload_is_let_go_when_its_request_ends_without_running() {
     let d = drone(&state, "Withdrawn");
     let first = asked(&state, &d, json!({ "n": 1 })).await;
     assert!(held().contains_key(&first.id));
-    registry().cancel(&first.id, "uid-clamk", 1).unwrap();
+    registry().cancel(&first.id, &first.requester_uid, 1).unwrap();
     let second = asked(&state, &d, json!({ "n": 2 })).await;
     assert!(!held().contains_key(&first.id), "the withdrawn request's payload is gone");
     assert!(held().contains_key(&second.id));

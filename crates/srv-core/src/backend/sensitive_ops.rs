@@ -86,10 +86,11 @@ pub const OPS: [OpSpec; 18] = [
     ),
     // Removes only what a build recreates (cargo `target` folders of idle clones, old incremental caches).
     op("disk_cleanup", "clear idle agents' build folders on this computer", ("Keep them", "Clear now"), 30, true, &[]),
-    // An agent fires a drone it did not make and was not given (docs/specs/SPEC_DRONE_REAL_WORLD_JOBS_2026_11_11.md
-    // §6.5). The facts say which drone, what its graph can do and what payload goes in; the run starts when the
-    // countdown ends unvetoed, on the graph the person was shown.
-    op("drone_fire", "run a drone for an agent", ("Don't run", "Run now"), 30, true, &["drone", "can_do", "payload"]),
+    // An agent runs a drone that needs the person's say (docs/specs/SPEC_DRONE_AGENT_FIRST_2026_12_05.md §4): one it did not
+    // make and was not given, or the first run of a graph that reaches outside AgentMux. The facts say what it is, which
+    // drone, what its graph can do, whether it reaches outside AgentMux, what payload goes in and which graph; the run starts
+    // when the countdown ends unvetoed, on the graph the person was shown. A graph that reaches outside gets a longer one.
+    op("drone_fire", "run a drone for an agent", ("Don't run", "Run now"), 30, true, &["what", "drone", "can_do", "reaches", "payload", "graph"]),
     // An agent of another computer is moved here (docs/specs/SPEC_MOVE_AN_AGENT_TO_ANOTHER_COMPUTER_2026_11_24.md
     // section 6.3). The facts come from the source's signed summary; the move is allowed when the countdown ends
     // unvetoed, for the attempt that was shown, and until then no byte of it is taken.
@@ -108,7 +109,34 @@ pub fn spec(name: &str) -> Option<&'static OpSpec> {
     OPS.iter().find(|o| o.op == name)
 }
 
+/// The least a countdown lasts for a run that reaches outside AgentMux, in seconds.
+const REACHING_OUT_MIN_SECS: u64 = 60;
+
 impl OpSpec {
+    /// Whether the request's own facts ask for a longer countdown: a drone run that reaches outside AgentMux (it writes there,
+    /// reads a Vault credential, runs a command or calls another drone) gets twice the usual one, at least 60 s.
+    fn reaches_out(&self, facts: &BTreeMap<String, String>) -> bool {
+        self.op == "drone_fire" && facts.get("reaches").is_some_and(|r| r.starts_with("outside"))
+    }
+
+    /// The countdown after approval for this request: the operation's, or longer when its facts say it reaches outside.
+    pub fn window_secs_for(&self, facts: &BTreeMap<String, String>) -> u64 {
+        if self.reaches_out(facts) {
+            (self.window_secs * 2).max(REACHING_OUT_MIN_SECS).min(MAX_WINDOW_SECS)
+        } else {
+            self.window_secs
+        }
+    }
+
+    /// [`fallback_window_secs`](Self::fallback_window_secs) for this request.
+    pub fn fallback_window_secs_for(&self, facts: &BTreeMap<String, String>) -> u64 {
+        if self.reviewed {
+            (self.window_secs_for(facts) * 2).min(MAX_WINDOW_SECS)
+        } else {
+            self.window_secs
+        }
+    }
+
     /// The countdown when no super agent reviewed the request: twice the usual
     /// one, up to the longest (spec §6). The unreviewed operations keep theirs.
     pub fn fallback_window_secs(&self) -> u64 {

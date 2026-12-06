@@ -127,13 +127,22 @@ async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) ->
         }
         "fire" => {
             let drone = find(state, body)?;
-            if let Some(why) = why_not_fireable(&drone) {
-                return Err(format!("FORBIDDEN: an agent can't fire {:?}: {why}. A person runs it from the Drone pane", drone.name));
+            // What an agent may start: a graph the check finds nothing wrong with, with a Vault key only if the agent could use it
+            // itself. Then at once when the drone is the agent's and either has only inside steps or this graph has already
+            // been through the person's countdown; otherwise the person is asked first (drone_fire).
+            if let Some(why) = why_check_refuses(state, &drone) {
+                return Err(format!("FORBIDDEN: the check refuses {:?} for a run an agent starts: {why}", drone.name));
+            }
+            if let Some(why) = why_vault_refuses(state, &drone, who.1) {
+                return Err(format!("FORBIDDEN: {why}"));
             }
             let input = input_of(body)?;
-            // A drone the agent made or was given runs now. Any other asks the person first (drone_fire).
-            if !state.id_store.access_get(&drone.id).map_err(|e| format!("drone: {e}"))?.allows(who.1) {
-                return crate::server::drone_fire::ask(state, who, &drone, input).await;
+            let owns = state.id_store.access_get(&drone.id).map_err(|e| format!("drone: {e}"))?.allows(who.1);
+            let seen = crate::drone::versions::graph_hash(&drone.graph);
+            let approved = state.id_store.approval_has(&drone.id, who.1, &seen).unwrap_or(false);
+            if !owns || (why_not_fireable(&drone).is_some() && !approved) {
+                let what = if owns { crate::server::drone_fire::What::FirstRun } else { crate::server::drone_fire::What::FireNotYours };
+                return crate::server::drone_fire::ask(state, who, &drone, input, what).await;
             }
             let run_id = start_agent_drone_run(state, &drone, input, who.0).await.map_err(|e| format!("drone fire: {e}"))?;
             Ok(json!({
@@ -179,6 +188,28 @@ async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) ->
         "replay" => control::replay(state, who, body).await,
         other => Err(format!("INVALID_ARG: unknown action {other:?}; use list, get, fire, runs, run, schema, validate, versions, templates, create, update, delete, cancel, resume, skip, rerun_step or replay")),
     }
+}
+
+/// Why the check refuses a run an agent starts, or `None`: the Rule of Two's findings, with the payload as outside text. A graph
+/// that writes outside from text the run received is never started by an agent, whatever the person might say.
+pub(crate) fn why_check_refuses(state: &AppState, drone: &DroneDefinition) -> Option<String> {
+    let report = read::check_graph(state, &drone.graph, &crate::drone::payload_schema::by_hand_fields(), Some(&drone.id));
+    (!report.findings.is_empty()).then(|| format!("{} finding(s): {}", report.findings.len(), serde_json::Value::Array(report.findings.clone())))
+}
+
+/// Why `agent` may not start a drone that reads a Vault entry it could not use itself, or `None`. One answer for a missing entry
+/// and for one the person has not opened to this agent, and no entry named: otherwise a drone is a way to borrow a credential
+/// the agent has no right to, approved by a countdown.
+pub(crate) fn why_vault_refuses(state: &AppState, drone: &DroneDefinition, agent: &str) -> Option<String> {
+    vault_refusal(state, &drone.graph, agent)
+}
+
+pub(crate) fn vault_refusal(state: &AppState, graph: &crate::drone::types::DroneGraph, agent: &str) -> Option<String> {
+    let entries: Vec<String> = graph::credentials(graph, None).iter().filter_map(|c| c.split_once(": ").map(|(_, e)| e.trim().to_string())).collect();
+    entries
+        .iter()
+        .any(|entry| !matches!(crate::backend::vault::vaults::entry_usable(&state.identity_store, entry, Some(agent)), Ok(true)))
+        .then(|| "a Vault key this drone reads is not available to this agent".to_string())
 }
 
 /// The drone the body names, by id or by its exact name (case-insensitive).

@@ -186,6 +186,15 @@ fn nodes_with_no_position_go_in_columns_by_distance_and_a_placed_graph_is_left_a
 }
 
 #[tokio::test]
+async fn a_graph_that_reads_a_vault_key_the_agent_could_not_use_is_not_saved() {
+    let state = crate::server::tests::test_state();
+    let g = json!({ "nodes": [node("g", json!({ "kind": "api", "method": "GET", "url": "https://example.com/x", "auth": { "vault": "secret-entry-1", "as": "bearer" } }))], "edges": [] });
+    let err = call(&state, "create", json!({ "name": "Keyed", "graph": g })).await.unwrap_err();
+    assert!(err.starts_with("INVALID_ARG") && err.contains("Vault key") && !err.contains("secret-entry-1"), "{err}");
+    assert!(state.id_store.drone_list().unwrap().is_empty(), "nothing was stored");
+}
+
+#[tokio::test]
 async fn a_template_and_its_settings_make_a_drone_the_agent_owns() {
     let state = crate::server::tests::test_state();
     let tmp = tempfile::tempdir().unwrap();
