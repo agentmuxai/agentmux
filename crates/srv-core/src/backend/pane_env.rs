@@ -513,6 +513,8 @@ mod spawn_site_coverage {
          "sanitized: a tmux-backed pane's ssh on its own pty, sanitize_pty_command, the remote command quoted by ssh::launch"),
         ("src/backend/blockcontroller/durable_tmux_tests.rs", "\"sh\"", 1,
          "test: Unix only; a pty writer that fills the tmux client's channel, to prove `finish` returns while the reader is blocked in a channel send"),
+        ("src/backend/blockcontroller/durable_tmux_tests.rs", "bin", 1,
+         "test: Unix only; asks the tmux server it started about its sessions, through the real tmux binary"),
         ("src/backend/blockcontroller/durable_ssh_tests.rs", "&program", 1,
          "test: Unix only; starts a tmux server on AgentMux's own socket in a temp folder (through a `tmux:path` wrapper), to prove a recorded tmux session is kept while it is there"),
         ("src/backend/tmux/real_tests.rs", "&client", 1,

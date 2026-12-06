@@ -464,6 +464,8 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "pty: portable-pty CommandBuilder, runs on a ConPTY pseudoconsole (a tmux-backed SSH pane's client)"),
     ("crates/srv-core/src/backend/blockcontroller/durable_tmux_tests.rs", "\"sh\"", 1,
      "not-windows: a unix-only test (cfg(all(test, unix))) running a pty writer that fills the client's channel"),
+    ("crates/srv-core/src/backend/blockcontroller/durable_tmux_tests.rs", "bin", 1,
+     "not-windows: a unix-only test (cfg(all(test, unix))) asking the tmux server it started about its sessions"),
     ("crates/srv-core/src/backend/blockcontroller/durable_ssh_tests.rs", "&program", 1,
      "not-windows: a unix-only test (cfg(unix); it starts a tmux server on AgentMux's own socket)"),
     ("crates/srv-core/src/backend/tmux/real_tests.rs", "&client", 1,
