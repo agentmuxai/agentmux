@@ -233,7 +233,7 @@ export function KanbanCard(props: KanbanCardProps): JSX.Element {
             }}
         >
             <div class="kanban-card__title">
-                <span class="kanban-card__num">{refOf(t())}</span>
+                <span class="kanban-card__num">{refOf(t())}</span>{" "}
                 <span class="kanban-card__text">
                     <Linkified text={t().title} surface={surfaceOf(t())} />
                 </span>
