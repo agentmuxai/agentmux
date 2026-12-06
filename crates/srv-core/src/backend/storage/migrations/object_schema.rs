@@ -989,6 +989,9 @@ pub(super) fn add_agent_columns(conn: &Connection) -> Result<(), StoreError> {
         // meanwhile). No bump: an older build ignores them and replays only unread rows anyway.
         "ALTER TABLE db_jekt_held ADD COLUMN read_at_ms INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE db_jekt_held ADD COLUMN claimed_at_ms INTEGER NOT NULL DEFAULT 0",
+        // Who holds a claim: `replay`, or `inbox:<uid>` (the reader the message was handed to, whose
+        // own retry still sees it). No bump: an older build ignores it.
+        "ALTER TABLE db_jekt_held ADD COLUMN claimed_by TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE db_agent_native_memory ADD COLUMN last_seen_mtime_ms INTEGER NOT NULL DEFAULT 0", // a table made before this column
     ])?;
     Ok(())

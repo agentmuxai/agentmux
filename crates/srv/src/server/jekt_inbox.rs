@@ -55,22 +55,37 @@ pub(crate) struct Inbox {
     pub messages: Vec<InboxMessage>,
 }
 
-/// `uid`'s unread waiting messages, oldest first. Marks nothing: the caller writes its answer and
-/// then calls [`mark_read`], so a lost answer does not lose the message.
-pub(crate) async fn inbox(state: &AppState, uid: &str) -> Result<Inbox, String> {
+/// `uid`'s unread waiting messages, oldest first. An `inbox` read claims what it returns for the
+/// reader (so the replay cannot take one before the ack) and marks nothing; `peek` claims nothing.
+pub(crate) async fn inbox(state: &AppState, uid: &str, peek: bool) -> Result<Inbox, String> {
     let mstore = state.mstore.clone();
     let uid = uid.to_string();
     let now = agentmux_common::time::now_ms();
     let limit = HELD_PER_TARGET as usize;
-    let rows = tokio::task::spawn_blocking(move || mstore.jekt_held_unread_for_target(&uid, limit, now))
-        .await
-        .map_err(|e| format!("could not read the inbox: {e}"))?
-        .map_err(|e| format!("could not read the inbox: {e}"))?;
+    let rows = tokio::task::spawn_blocking(move || {
+        if peek {
+            mstore.jekt_held_unread_for_target(&uid, limit, now)
+        } else {
+            // Claimed in the same transaction as the read: the replay cannot claim one between this
+            // answer and the reader's acknowledgement.
+            mstore.jekt_held_claim_unread_for_inbox(&uid, limit, now)
+        }
+    })
+    .await
+    .map_err(|e| format!("could not read the inbox: {e}"))?
+    .map_err(|e| format!("could not read the inbox: {e}"))?;
 
     let mut messages = Vec::with_capacity(rows.len());
     for row in &rows {
         // A withheld message releases nothing, not even its file list, so its files are not prepared.
         let withheld = held_requires_stop(row);
+        if withheld && !peek {
+            // It is not handed to the reader, so it is not claimed either: give the claim back so it
+            // stays available for the person's decision (and a later inbox shows it again).
+            let mstore = state.mstore.clone();
+            let id = row.request_id.clone();
+            let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_release_claim(&id)).await;
+        }
         let files = if withheld {
             None
         } else {
@@ -103,11 +118,12 @@ pub(crate) async fn mark_read(state: &AppState, uid: &str, msgids: Vec<String>) 
 
 /// `POST /agentmux/reactive/inbox` — the caller's own unread messages. Behind
 /// `agent_only::require_agent_token`, so the token names the agent.
-pub(crate) async fn handle_inbox(State(state): State<AppState>, caller: Option<axum::Extension<Caller>>, Json(_body): Json<Value>) -> Response {
+pub(crate) async fn handle_inbox(State(state): State<AppState>, caller: Option<axum::Extension<Caller>>, Json(body): Json<Value>) -> Response {
     let Some(uid) = caller.as_deref().and_then(Caller::uid).map(str::to_string) else {
         return forbidden();
     };
-    match inbox(&state, &uid).await {
+    let peek = body.get("peek").and_then(Value::as_bool).unwrap_or(false);
+    match inbox(&state, &uid, peek).await {
         Ok(inbox) => Json(json!({ "ok": true, "count": inbox.count, "messages": inbox.messages })).into_response(),
         Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "error": error }))).into_response(),
     }

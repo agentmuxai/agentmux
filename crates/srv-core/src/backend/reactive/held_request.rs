@@ -152,6 +152,7 @@ mod tests {
             transcript_request_escalate_forced: false,
             read_at_ms: 0,
             claimed_at_ms: 0,
+            claimed_by: String::new(),
             files_json: String::new(),
             sent_at_ms: 1_000,
             expires_at_ms: 1_000 + crate::backend::storage::jekt_held::HELD_TTL_MS,
