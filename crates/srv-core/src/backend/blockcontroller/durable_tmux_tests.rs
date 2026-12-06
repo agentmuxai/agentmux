@@ -104,19 +104,47 @@ async fn closing_a_backlogged_client_returns_and_ends_it_here() {
     );
 }
 /// A host that cannot be asked right now (no usable ssh, a dropped link) must not turn the pane
-/// into a plain terminal and lose a session that may still be on the host: `begin` waits and asks
-/// again, and only the pane's leave ends the wait.
+/// into a plain terminal and lose a session that may still be on the host: `begin` says so once,
+/// waits and asks again, and only the pane's leave ends the wait.
 #[tokio::test]
 async fn a_transient_probe_failure_keeps_the_pane_on_tmux() {
+    let state = crate::test_support::core_parts();
     let mut client = test_client();
+    client.block_id = "tmux-wait-note".to_string();
     client.conn = "amx-retry-probe.invalid".to_string();
     client.session = "amx-retry".to_string();
     client.allowed = true;
+    client.broker = Some(state.broker.clone());
+    client.filestore = Some(state.filestore.clone());
+    let block = client.block_id.clone();
+    let waiting = format!(
+        "Waiting for {} to answer before reattaching the tmux session…",
+        client.conn
+    );
     let plain = client.plain.clone();
     let (leave_tx, mut leave_rx) = tokio::sync::watch::channel(Leave::Stay);
     let began = tokio::spawn(async move { client.begin(&mut leave_rx).await });
-    // Time enough for the first probe to fail and the wait to start.
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    let started = std::time::Instant::now();
+    let noted = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if term_of(&state, &block).contains(&waiting) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(noted.is_ok(), "the pane says it is waiting for the host");
+    let first = started.elapsed();
+    // The first wait is 1 s, then the probe runs again. Stay past that second failure so a
+    // repeated note would already be in the pane.
+    tokio::time::sleep(Duration::from_secs(1) + first + Duration::from_secs(1)).await;
+    let text = term_of(&state, &block);
+    assert_eq!(
+        text.matches(waiting.as_str()).count(),
+        1,
+        "a second failed probe adds no second note: {text:?}"
+    );
     let _ = leave_tx.send(Leave::Detach);
     let ended = tokio::time::timeout(Duration::from_secs(25), began)
         .await
@@ -127,4 +155,14 @@ async fn a_transient_probe_failure_keeps_the_pane_on_tmux() {
         !plain.load(Ordering::SeqCst),
         "a host that could not answer must not become a plain terminal"
     );
+}
+
+fn term_of(state: &crate::test_support::CoreParts, block: &str) -> String {
+    state
+        .filestore
+        .read_file(block, "term")
+        .ok()
+        .flatten()
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .unwrap_or_default()
 }
