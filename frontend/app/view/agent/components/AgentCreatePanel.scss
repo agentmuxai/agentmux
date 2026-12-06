@@ -7,7 +7,6 @@
 // §2.3, pattern P1 of SPEC_UI_LINE_STYLE_COMPONENT_SYSTEM_2026_10_05.md §5.7),
 // and its Tools step's list (SPEC_PROVIDER_SYSTEM_PREREQS_2026_05_18.md).
 
-
 .agent-create-tool-list {
     margin: 0;
     padding: 0;
@@ -30,7 +29,6 @@
         border-color: var(--success-line);
     }
 }
-
 
 .agent-create-tool-info {
     flex: 1;
@@ -209,4 +207,42 @@
     &--stale {
         color: var(--warning-text-color);
     }
+}
+
+// An account is the usual path. The explanation stays inside this disclosure
+// until the person asks how to get one. The summary is the only thing shown closed.
+.agent-free-guide-disclosure {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+}
+
+.agent-free-guide-disclosure-summary {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    cursor: pointer;
+    list-style: none;
+    font-size: var(--text-xs);
+    color: var(--secondary-text-color);
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+
+    &::-webkit-details-marker {
+        display: none;
+    }
+
+    &::marker {
+        content: "";
+    }
+
+    &:hover {
+        color: var(--text-color);
+        border-color: var(--accent-line);
+    }
+}
+
+.agent-free-guide-disclosure[open] .agent-free-guide {
+    margin-top: var(--space-2);
 }
