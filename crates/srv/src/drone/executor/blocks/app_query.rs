@@ -115,6 +115,11 @@ pub(crate) struct JobsFilter {
     pub limit: usize,
 }
 
+fn idle_days_error(got: &str) -> String {
+    let got: String = got.chars().take(40).collect();
+    format!("app query: idle_days is a whole number of days, 0 or more (got {got:?})")
+}
+
 /// The filters of a `tasks` query; an empty one matches anything.
 #[derive(Debug, PartialEq, Default)]
 pub(crate) struct TaskFilter {
@@ -219,11 +224,16 @@ pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, Str
                 None => DEFAULT_LIMIT,
             };
             let resolved = |key: &str| scope.resolve(text(key)).trim().to_string();
-            // A number, or the text of one: a template's setting arrives as text.
+            // A whole number of days, or the text of one (a template's setting arrives as text). Anything else is an error: a value
+            // quietly read as 0 would ask for no filter, and the nudge would list every task as stale.
             let idle_days = match node.data.get("idle_days") {
-                Some(Value::Number(n)) => n.as_u64().unwrap_or(0),
-                Some(Value::String(_)) => resolved("idle_days").parse().unwrap_or(0),
-                _ => 0,
+                None | Some(Value::Null) => 0,
+                Some(Value::Number(n)) => n.as_u64().ok_or_else(|| idle_days_error(&n.to_string()))?,
+                Some(Value::String(_)) => match resolved("idle_days").as_str() {
+                    "" => 0,
+                    text => text.parse().map_err(|_| idle_days_error(text))?,
+                },
+                Some(other) => return Err(idle_days_error(&other.to_string())),
             };
             Ok(Query::Tasks(TaskFilter { holder: resolved("holder"), state: resolved("state"), pr: resolved("pr"), idle_days, limit }))
         }
@@ -657,6 +667,11 @@ mod tests {
         assert_eq!(tasks_answer(&all, &f(11), now)["count"], 0);
         // A setting that arrives as text counts the same.
         let s = ExecutionScope::new();
+        for bad in [json!("2.5"), json!(2.5), json!(-1), json!("x"), json!(true)] {
+            let err = plan(&node(json!({ "query": "tasks", "idle_days": bad })), &s).unwrap_err();
+            assert!(err.contains("whole number of days"), "{bad}: {err}");
+        }
+        assert_eq!(plan(&node(json!({ "query": "tasks", "idle_days": "" })), &s).unwrap(), Query::Tasks(TaskFilter { limit: DEFAULT_LIMIT, ..Default::default() }));
         let q = plan(&node(json!({ "query": "tasks", "idle_days": "3" })), &s).unwrap();
         assert_eq!(q, Query::Tasks(TaskFilter { idle_days: 3, limit: DEFAULT_LIMIT, ..Default::default() }));
     }

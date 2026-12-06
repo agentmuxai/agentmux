@@ -134,7 +134,9 @@ pub struct DroneCardInfo {
 /// `listdronecards`: one entry per saved drone, for the Drone pane's landing view.
 pub(crate) fn list_drone_cards(state: &AppState) -> Result<Vec<DroneCardInfo>, String> {
     Ok(crate::server::drone_agent::cards(state, &list_drones(state)?))
-}/// `listdrones`: drone definitions live in the global shared store.
+}
+
+/// `listdrones`: drone definitions live in the global shared store.
 pub(crate) fn list_drones(state: &AppState) -> Result<Vec<DroneDefinition>, String> {
     // Drone definition CRUD — routed to id_store (global shared store).
     let list = state
