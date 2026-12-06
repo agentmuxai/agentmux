@@ -339,7 +339,6 @@ pub unsafe fn install_browser_pane_subclass(
         // owner selects it, so the focus Chromium takes next is the one asked
         // for. The DOM-level mousedown never fires for it: the pane's window
         // takes the click at the Win32 level.
-        // A floating window's own page has the subclass with an empty id: its press is the app's.
         if msg == WM_LBUTTONDOWN && find_context(hwnd).is_some_and(|c| is_pane_block(&c.block_id)) {
             if let Some(ctx) = find_context(hwnd) {
                 if let Some(state) = ctx.state.upgrade() {
