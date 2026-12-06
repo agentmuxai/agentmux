@@ -19,6 +19,12 @@ RemoteSetConfigCommand {"connection":"db1","values":{"conn:helper":"always"}}
 RemoteSetConfigCommand {"connection":"db1","values":{"conn:helper":"never"}}
 -- choose ask
 RemoteSetConfigCommand {"connection":"db1","values":{"conn:helper":null}}
+-- choose on
+RemoteSetConfigCommand {"connection":"db1","values":{"term:tmuxfallback":true}}
+-- choose off
+RemoteSetConfigCommand {"connection":"db1","values":{"term:tmuxfallback":false}}
+-- choose default
+RemoteSetConfigCommand {"connection":"db1","values":{"term:tmuxfallback":null}}
 -- press Revoke korp on db1
 RemoteAgentRevokeCommand {"connection":"db1","agent":"korp"}
 RemotesListCommand

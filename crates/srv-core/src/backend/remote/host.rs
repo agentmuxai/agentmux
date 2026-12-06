@@ -104,23 +104,8 @@ impl HostSsh {
         self.ssh(&args)
     }
 
-    /// `ssh -tt ... -- <host> <program> <args>`: the command a pane's own pty runs for a tmux
-    /// session (tmux support spec §4.3, §4.4). [`super::ssh::launch`] asks for the remote
-    /// terminal, keeps the connection alive (`ServerAlive*`) and shares it with other panes
-    /// (`ControlMaster`), and quotes every word of the remote command for the host's shell.
-    /// The caller puts this process on a pty (its size reaches the remote terminal) and has the
-    /// person's askpass, as [`Self::command`] does.
-    pub fn pane_command(&self, program: &str, words: &[String]) -> tokio::process::Command {
-        let mut args = super::ssh::launch(&self.dest, program, words, "", self.control_dir.as_deref());
-        if self.env.is_empty() {
-            args.insert(1, "-oBatchMode=yes".to_string());
-        }
-        self.ssh(&args)
-    }
-
-    /// `ssh` with `args`, sanitized like every process srv starts, and
-    /// askpass's variables after the sanitizing (it needs srv's address and
-    /// key). Killed if dropped.
+    /// ssh with rgs, sanitized like every process srv starts, and askpass's variables after
+    /// the sanitizing (it needs srv's address and key). Killed if dropped.
     fn ssh(&self, args: &[String]) -> tokio::process::Command {
         let mut cmd = tokio::process::Command::new(&self.ssh_path);
         cmd.args(args).kill_on_drop(true);
@@ -133,7 +118,6 @@ impl HostSsh {
         cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
         cmd
     }
-
     /// Whether this host's shared connection is up, which it is only once the
     /// user has logged in (`ssh -O check`). `None` where ssh doesn't share
     /// connections (Windows), or ssh couldn't be asked: nothing is known.

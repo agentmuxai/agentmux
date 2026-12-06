@@ -23,8 +23,7 @@ interface TitleBarProps {
     onTitleChange?: (newTitle: string) => void;
 }
 
-function TitleBar(props: TitleBarProps): JSX.Element {
-    const [isEditing, setIsEditing] = createSignal(false);
+function TitleBar(props: TitleBarProps): JSX.Element {    const [isEditing, setIsEditing] = createSignal(false);
     const [localTitle, setLocalTitle] = createSignal(props.title || "");
     const fullConfig = atoms.fullConfigAtom();
 
@@ -107,15 +106,7 @@ function TitleBar(props: TitleBarProps): JSX.Element {
                             placeholder="Enter pane title..."
                         />
                     </Show>
-                    {/* A tmux-backed durable pane says so in its header (tmux support spec §4.1). */}
-                    <Show when={props.blockMeta?.["remote:backend"] === "tmux"}>
-                        <Tag
-                            size="xs"
-                            title="This session is kept in tmux on the host, because AgentMux's helper isn't available there"
-                        >
-                            tmux
-                        </Tag>
-                    </Show>
+                    <BackendTag back={props.blockMeta?.["remote:backend"] as string | undefined} />
                     <Show when={isHovered() && !isEditing()}>
                         <DeclIconButton
                             className="pane-title-edit-btn"
@@ -124,6 +115,20 @@ function TitleBar(props: TitleBarProps): JSX.Element {
                     </Show>
                 </div>
             </Show>
+        </Show>
+    );
+}
+
+/** The `tmux` tag a tmux-backed durable pane shows in its header (tmux support spec §4.1). */
+function BackendTag(props: { back?: string }): JSX.Element {
+    return (
+        <Show when={props.back === "tmux"}>
+            <Tag
+                size="xs"
+                title="This session is kept in tmux on the host, because AgentMux's helper isn't available there"
+            >
+                tmux
+            </Tag>
         </Show>
     );
 }

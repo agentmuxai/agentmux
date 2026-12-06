@@ -82,6 +82,14 @@
     }
 }
 
+// The durable-sessions line is a sentence, not a control: it takes the row after its label and
+// the whole width, so a narrow Remotes pane wraps it as text (not one word per line beside the
+// label's column).
+.remotes-durable-here-line {
+    grid-column: 1 / -1;
+    color: var(--secondary-text-color);
+}
+
 .remotes-colors {
     display: flex;
     gap: var(--space-1);

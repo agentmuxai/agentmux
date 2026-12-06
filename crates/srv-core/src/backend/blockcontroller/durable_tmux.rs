@@ -59,43 +59,18 @@ impl TmuxClient {
     /// Connect, and reconnect for as long as the pane wants the session (§4.4). `Some` when the
     /// session's shell ended and the pane should show it done; `None` when the pane left, or when
     /// tmux cannot be used here and the pane becomes a plain SSH terminal (`plain` is set).
+    /// Connect, and reconnect for as long as the pane wants the session (§4.4). `Some` when the
+    /// session's shell ended and the pane should show it done; `None` when the pane left, or when
+    /// tmux cannot be used here and the pane becomes a plain SSH terminal (`plain` is set).
     pub(super) async fn run(
         mut self,
         mut input_rx: mpsc::UnboundedReceiver<Frame>,
         mut leave_rx: watch::Receiver<Leave>,
         stopped: Box<dyn FnOnce(Done) + Send>,
     ) -> Option<Done> {
-        let Some((path, version)) = self.probe().await else {
-            // Asked and it cannot be used: remembered, so the pane's restart becomes a plain
-            // terminal rather than coming back to this controller and the same failed probe
-            // (resync_steps' start condition and the fallback's guard must agree).
-            if self.allowed {
-                tmux::note_missing(&self.conn);
-            }
-            self.note(&format!(
-                "AgentMux's helper isn't used on {} and it has no tmux 2.1 or newer, so this is a plain SSH terminal: it ends if the connection drops.",
-                self.conn
-            ))
-            .await;
-            self.record(Backend::Plain);
-            self.plain.store(true, Ordering::SeqCst);
+        let Some((path, name, version)) = self.begin().await else {
             return None;
         };
-        let Ok(name) = SessionName::from_id(&self.session) else {
-            self.note(
-                "This pane's session id cannot name a tmux session, so this is a plain SSH terminal.",
-            )
-            .await;
-            self.record(Backend::Plain);
-            self.plain.store(true, Ordering::SeqCst);
-            return None;
-        };
-        self.record(Backend::Tmux);
-        self.note(&format!(
-            "Keeping this session in tmux on {} because AgentMux's helper isn't available.",
-            self.conn
-        ))
-        .await;
         let mut attempt = 0u32;
         let mut noted_drop = false;
         let mut reconnecting = false;
@@ -148,21 +123,9 @@ impl TmuxClient {
                     attached,
                     stderr,
                 } => {
-                    if code == Some(EXIT_SSH_FAILED) && login_refused(&stderr) {
-                        let why = stderr
-                            .lines()
-                            .rev()
-                            .find(|l| login_refused(l))
-                            .unwrap_or("")
-                            .trim();
-                        let line =
-                            format!("Could not log in to {} ({why}). Press to try again.", self.conn);
-                        return self
-                            .wait_for_user(&line, &mut leave_rx, stopped, &path, &name)
-                            .await;
-                    }
-                    if crate::backend::remote::link::held(&self.conn) {
-                        let line = crate::backend::remote::link::disconnected_note(&self.conn);
+                    // A refused login, or a link the person disconnected: stop asking on our
+                    // own and say why, as the helper path does.
+                    if let Some(line) = self.stop_after_drop(code, &stderr) {
                         return self
                             .wait_for_user(&line, &mut leave_rx, stopped, &path, &name)
                             .await;
@@ -197,6 +160,66 @@ impl TmuxClient {
                 }
             }
         }
+    }
+
+    /// What the run needs before a client can start: the tmux on the host and the pane's session
+    /// (§4.2, §4.5), said in the pane and recorded in its meta. `None` when tmux cannot be used
+    /// here; `plain` is set for the caller's fallback.
+    async fn begin(&mut self) -> Option<(String, SessionName, Version)> {
+        let Some((path, version)) = self.probe().await else {
+            // Asked and it cannot be used: remembered, so the pane's restart becomes a plain
+            // terminal rather than coming back to this controller and the same failed probe
+            // (resync_steps' start condition and the fallback's guard must agree).
+            if self.allowed {
+                tmux::note_missing(&self.conn);
+            }
+            self.note(&format!(
+                "AgentMux's helper isn't used on {} and it has no tmux 2.1 or newer, so this is a plain SSH terminal: it ends if the connection drops.",
+                self.conn
+            ))
+            .await;
+            self.record(Backend::Plain);
+            self.plain.store(true, Ordering::SeqCst);
+            return None;
+        };
+        let Ok(name) = SessionName::from_id(&self.session) else {
+            self.note(
+                "This pane's session id cannot name a tmux session, so this is a plain SSH terminal.",
+            )
+            .await;
+            self.record(Backend::Plain);
+            self.plain.store(true, Ordering::SeqCst);
+            return None;
+        };
+        self.record(Backend::Tmux);
+        self.note(&format!(
+            "Keeping this session in tmux on {} because AgentMux's helper isn't available.",
+            self.conn
+        ))
+        .await;
+        Some((path, name, version))
+    }
+
+    /// Why the pane should stop trying on its own after a dropped client (`Some(line)` to show
+    /// and stay), or `None` to back off and reconnect: a refused login would only fail again (or
+    /// ask again), and a link the person disconnected must not be re-made behind their back.
+    fn stop_after_drop(&self, code: Option<i32>, stderr: &str) -> Option<String> {
+        if code == Some(EXIT_SSH_FAILED) && login_refused(stderr) {
+            let why = stderr
+                .lines()
+                .rev()
+                .find(|l| login_refused(l))
+                .unwrap_or("")
+                .trim();
+            return Some(format!(
+                "Could not log in to {} ({why}). Press to try again.",
+                self.conn
+            ));
+        }
+        if crate::backend::remote::link::held(&self.conn) {
+            return Some(crate::backend::remote::link::disconnected_note(&self.conn));
+        }
+        None
     }
 
     /// The tmux on this host when `term:tmuxfallback` allows it and the probe finds 2.1 or newer
@@ -262,6 +285,23 @@ impl TmuxClient {
         leave_rx: &mut watch::Receiver<Leave>,
         reconnecting: bool,
     ) -> Ended {
+        let mut client = match self.start_client(program, version, name) {
+            Ok(client) => client,
+            Err(ended) => return ended,
+        };
+        let (left, tail, saw_output) = self
+            .pump(&mut client, input_rx, leave_rx, reconnecting)
+            .await;
+        Self::finish(client, left, tail, saw_output).await
+    }
+
+    /// Start the tmux client on a pty, with the pane's terminal, and its reader task.
+    fn start_client(
+        &mut self,
+        program: &str,
+        version: Version,
+        name: &SessionName,
+    ) -> Result<Client, Ended> {
         let words = tmux::attach_words(name, tmux::PANE_TERM, version);
         let mut args = crate::backend::remote::ssh::launch(
             &self.host.dest,
@@ -287,50 +327,43 @@ impl TmuxClient {
             pixel_width: 0,
             pixel_height: 0,
         };
-        let pair = match native_pty_system().openpty(pty_size) {
-            Ok(pair) => pair,
-            Err(e) => {
-                return Ended::Dropped {
-                    code: None,
-                    attached: false,
-                    stderr: format!("could not open a terminal for tmux: {e}"),
-                }
-            }
-        };
-        let mut child = match pair.slave.spawn_command(command) {
-            Ok(child) => child,
-            Err(e) => {
-                return Ended::Dropped {
-                    code: None,
-                    attached: false,
-                    stderr: format!("could not start ssh for tmux: {e}"),
-                }
-            }
-        };
+        let pair = native_pty_system().openpty(pty_size).map_err(|e| Ended::Dropped {
+            code: None,
+            attached: false,
+            stderr: format!("could not open a terminal for tmux: {e}"),
+        })?;
+        let mut child = pair
+            .slave
+            .spawn_command(command)
+            .map_err(|e| Ended::Dropped {
+                code: None,
+                attached: false,
+                stderr: format!("could not start ssh for tmux: {e}"),
+            })?;
         drop(pair.slave);
         if let Some(pid) = child.process_id() {
             crate::backend::process_tracker::registry::track_spawned(&self.block_id, pid);
         }
         let master = pair.master;
-        let Ok(reader) = master.try_clone_reader() else {
+        let reader = master.try_clone_reader().map_err(|_| {
             let _ = child.kill();
-            return Ended::Dropped {
+            Ended::Dropped {
                 code: None,
                 attached: false,
                 stderr: "could not read the tmux client's terminal".to_string(),
-            };
-        };
-        let Ok(mut writer) = master.take_writer() else {
+            }
+        })?;
+        let writer = master.take_writer().map_err(|_| {
             let _ = child.kill();
-            return Ended::Dropped {
+            Ended::Dropped {
                 code: None,
                 attached: false,
                 stderr: "could not write to the tmux client's terminal".to_string(),
-            };
-        };
+            }
+        })?;
         // The pty is read on a blocking thread, as every pane pty is; its end
         // (the child closed it) is the channel closing.
-        let (tx, mut rx) = mpsc::channel::<Vec<u8>>(64);
+        let (tx, rx) = mpsc::channel::<Vec<u8>>(64);
         let read_task = tokio::task::spawn_blocking(move || {
             let mut reader = reader;
             let mut buf = vec![0u8; 64 * 1024];
@@ -345,15 +378,32 @@ impl TmuxClient {
                 }
             }
         });
+        Ok(Client {
+            child,
+            master,
+            writer,
+            rx,
+            read_task,
+        })
+    }
+
+    /// Move the pane's input to the client and its output to the pane until one side stops: the
+    /// pane left (`Some`), or the client's terminal ended (`None`). Returns what was drawn last,
+    /// where ssh's own reason appears.
+    async fn pump(
+        &mut self,
+        client: &mut Client,
+        input_rx: &mut mpsc::UnboundedReceiver<Frame>,
+        leave_rx: &mut watch::Receiver<Leave>,
+        reconnecting: bool,
+    ) -> (Option<Leave>, Vec<u8>, bool) {
         let mut saw_output = false;
         let mut note_reconnected = reconnecting;
-        // The last bytes the client wrote, which is where ssh's own reason (a
-        // refused login) appears: on a pty, ssh's stderr is part of the stream.
         let mut tail: Vec<u8> = Vec::new();
         let mut left: Option<Leave> = None;
         loop {
             tokio::select! {
-                chunk = rx.recv() => match chunk {
+                chunk = client.rx.recv() => match chunk {
                     Some(bytes) => {
                         saw_output = true;
                         if note_reconnected {
@@ -379,13 +429,13 @@ impl TmuxClient {
                             break;
                         }
                         Some(Frame::Input(data)) => {
-                            if writer.write_all(&data).is_err() {
+                            if client.writer.write_all(&data).is_err() {
                                 break;
                             }
                         }
                         Some(Frame::Resize { cols, rows }) => {
                             self.size = (cols, rows);
-                            let _ = master.resize(PtySize {
+                            let _ = client.master.resize(PtySize {
                                 rows: rows.max(1),
                                 cols: cols.max(1),
                                 pixel_width: 0,
@@ -408,15 +458,28 @@ impl TmuxClient {
                 }
             }
         }
+        (left, tail, saw_output)
+    }
+
+    /// End the client and say how: killed because the pane left, or its own exit (tmux exits 0
+    /// when the session's shell ended, ssh exits 255 when the link failed).
+    async fn finish(
+        client: Client,
+        left: Option<Leave>,
+        tail: Vec<u8>,
+        saw_output: bool,
+    ) -> Ended {
+        let Client {
+            mut child,
+            mut writer,
+            read_task,
+            ..
+        } = client;
         let _ = writer.flush();
         drop(writer);
         if let Some(how) = left {
             let _ = child.kill();
-            let _ = tokio::task::spawn_blocking(move || {
-                let mut child = child;
-                child.wait()
-            })
-            .await;
+            let _ = tokio::task::spawn_blocking(move || child.wait()).await;
             let _ = read_task.await;
             return if how == Leave::End {
                 Ended::EndedHere
@@ -424,15 +487,10 @@ impl TmuxClient {
                 Ended::Left
             };
         }
-        // The client's output ended: its exit says why. tmux exits 0 when the
-        // session's shell ended, ssh exits 255 when the link failed.
-        let status = tokio::task::spawn_blocking(move || {
-            let mut child = child;
-            child.wait()
-        })
-        .await
-        .ok()
-        .and_then(Result::ok);
+        let status = tokio::task::spawn_blocking(move || child.wait())
+            .await
+            .ok()
+            .and_then(Result::ok);
         let _ = read_task.await;
         let code = status.map(|s| {
             if s.success() {
@@ -492,6 +550,14 @@ impl TmuxClient {
     }
 }
 
+/// A running tmux client and the pane pty it draws on.
+struct Client {
+    child: Box<dyn portable_pty::Child + Send + Sync>,
+    master: Box<dyn portable_pty::MasterPty + Send>,
+    writer: Box<dyn std::io::Write + Send>,
+    rx: mpsc::Receiver<Vec<u8>>,
+    read_task: tokio::task::JoinHandle<()>,
+}
 /// How one tmux client ended: the same shape the helper path uses.
 enum Ended {
     /// The session's shell exited with this code.
