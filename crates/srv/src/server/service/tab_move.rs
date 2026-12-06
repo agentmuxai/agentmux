@@ -70,71 +70,70 @@ pub(crate) async fn handle_move_block_to_tab(state: &AppState, call: &WebCallTyp
     }
     for ev in &events {
         if let Err(e) = crate::persist_subscriber::apply_event_to_mstore(ev, store) {
-            return WebReturnType::error(format!(
-                "MoveBlockToTab: SQLite write failed: {}",
-                e
-            ));
+            return WebReturnType::error(format!("MoveBlockToTab: SQLite write failed: {}", e));
         }
     }
     publish_events(state, &events);
-    // Auto-close the emptied source tab.
     if auto_close {
-        let should_close = match store.must_get::<Tab>(&source_tab_id) {
-            Ok(t) => t.blockids.is_empty(),
-            Err(_) => false,
-        };
-        if should_close {
-            let total_tabs = match store.must_get::<Workspace>(&ws_id) {
-                Ok(ws) => ws.tabids.len() + ws.pinnedtabids.len(),
-                Err(_) => 0,
-            };
-            if total_tabs > 1 {
-                let close_events = dispatch_to_reducer(
-                    state,
-                    agentmux_common::ipc::Command::DeleteTab {
-                        workspace_id: ws_id.clone(),
-                        tab_id: source_tab_id.clone(),
-                        // Auto-close already gated on
-                        // `total_tabs > 1` above; reducer's
-                        // last-tab guard is defense-in-depth
-                        // for the race window.
-                        force: false,
-                    },
-                )
-                .await;
-                for ev in &close_events {
-                    let _ = crate::persist_subscriber::apply_event_to_mstore(ev, store);
-                }
-                publish_events(state, &close_events);
-            }
+        close_emptied_source_tab(state, &ws_id, &source_tab_id).await;
+    }
+    let updates = [tab_update(store, &source_tab_id), tab_update(store, &dest_tab_id), workspace_update(store, &ws_id)];
+    WebReturnType::success_with_updates(updates.into_iter().flatten().collect())
+}
+
+/// Close `source_tab_id` when a move left it empty and it is not the workspace's last tab.
+async fn close_emptied_source_tab(state: &AppState, ws_id: &str, source_tab_id: &str) {
+    let store = &state.mstore;
+    let should_close = match store.must_get::<Tab>(source_tab_id) {
+        Ok(t) => t.blockids.is_empty(),
+        Err(_) => false,
+    };
+    if !should_close {
+        return;
+    }
+    let total_tabs = match store.must_get::<Workspace>(ws_id) {
+        Ok(ws) => ws.tabids.len() + ws.pinnedtabids.len(),
+        Err(_) => 0,
+    };
+    if total_tabs > 1 {
+        let close_events = dispatch_to_reducer(
+            state,
+            agentmux_common::ipc::Command::DeleteTab {
+                workspace_id: ws_id.to_string(),
+                tab_id: source_tab_id.to_string(),
+                // Auto-close already gated on `total_tabs > 1` above; reducer's
+                // last-tab guard is defense-in-depth for the race window.
+                force: false,
+            },
+        )
+        .await;
+        for ev in &close_events {
+            let _ = crate::persist_subscriber::apply_event_to_mstore(ev, store);
         }
+        publish_events(state, &close_events);
     }
-    let mut updates = vec![];
-    if let Ok(src) = store.must_get::<Tab>(&source_tab_id) {
-        updates.push(MuxObjUpdate {
-            updatetype: "update".into(),
-            otype: OTYPE_TAB.to_string(),
-            oid: source_tab_id.clone(),
-            obj: Some(mux_obj_to_value(&src)),
-        });
-    }
-    if let Ok(dst) = store.must_get::<Tab>(&dest_tab_id) {
-        updates.push(MuxObjUpdate {
-            updatetype: "update".into(),
-            otype: OTYPE_TAB.to_string(),
-            oid: dest_tab_id.clone(),
-            obj: Some(mux_obj_to_value(&dst)),
-        });
-    }
-    if let Ok(ws) = store.must_get::<Workspace>(&ws_id) {
-        updates.push(MuxObjUpdate {
-            updatetype: "update".into(),
-            otype: OTYPE_WORKSPACE.to_string(),
-            oid: ws_id.clone(),
-            obj: Some(mux_obj_to_value(&ws)),
-        });
-    }
-    WebReturnType::success_with_updates(updates)
+}
+
+/// The update that tells the frontend a tab changed; `None` when the tab no longer reads.
+fn tab_update(store: &crate::backend::storage::store::Store, tab_id: &str) -> Option<MuxObjUpdate> {
+    let tab = store.must_get::<Tab>(tab_id).ok()?;
+    Some(MuxObjUpdate {
+        updatetype: "update".into(),
+        otype: OTYPE_TAB.to_string(),
+        oid: tab_id.to_string(),
+        obj: Some(mux_obj_to_value(&tab)),
+    })
+}
+
+/// The update that tells the frontend a workspace changed; `None` when it no longer reads.
+fn workspace_update(store: &crate::backend::storage::store::Store, ws_id: &str) -> Option<MuxObjUpdate> {
+    let ws = store.must_get::<Workspace>(ws_id).ok()?;
+    Some(MuxObjUpdate {
+        updatetype: "update".into(),
+        otype: OTYPE_WORKSPACE.to_string(),
+        oid: ws_id.to_string(),
+        obj: Some(mux_obj_to_value(&ws)),
+    })
 }
 
 // Phase E.5.7 — PromoteBlockToTab migrated to saga
@@ -158,19 +157,10 @@ pub(crate) async fn handle_promote_block_to_tab(state: &AppState, call: &WebCall
     };
     let auto_close: bool = service::get_arg(args, 3).unwrap_or(true);
     tracing::info!(ws_id = %ws_id, block_id = %block_id, source_tab = %source_tab_id, "[dnd:svc] PromoteBlockToTab via saga");
-    let saga_result = crate::sagas::promote_block_to_tab::run(
-        state,
-        block_id.clone(),
-        source_tab_id.clone(),
-        ws_id.clone(),
-    )
-    .await;
+    let saga_result =
+        crate::sagas::promote_block_to_tab::run(state, block_id.clone(), source_tab_id.clone(), ws_id.clone()).await;
     let new_tab_oid = match saga_result {
-        Ok(v) => v
-            .get("new_tab_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string(),
+        Ok(v) => v.get("new_tab_id").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
         Err(reason) => return WebReturnType::error(reason),
     };
 
@@ -184,84 +174,32 @@ pub(crate) async fn handle_promote_block_to_tab(state: &AppState, call: &WebCall
     if let Err(e) = queue_source_layout_delete(state, &source_tab_id, &block_id).await {
         tracing::warn!(source_tab = %source_tab_id, "PromoteBlockToTab: source layout delete-action enqueue failed: {}", e);
     }
-    // Set the new tab as active in the workspace via reducer.
+    activate_tab(state, &ws_id, &new_tab_oid).await;
+    // Auto-close empty source tab (mirrors wcore behaviour).
+    if auto_close {
+        close_emptied_source_tab(state, &ws_id, &source_tab_id).await;
+    }
+
+    let updates = [tab_update(store, &new_tab_oid), tab_update(store, &source_tab_id), workspace_update(store, &ws_id)];
+    WebReturnType::success_data_updates(
+        serde_json::to_value(&new_tab_oid).unwrap_or_default(),
+        updates.into_iter().flatten().collect(),
+    )
+}
+
+/// Make `tab_id` the workspace's active tab, through the reducer. A failed store write is logged only.
+async fn activate_tab(state: &AppState, ws_id: &str, tab_id: &str) {
     let active_events = dispatch_to_reducer(
         state,
-        agentmux_common::ipc::Command::SetActiveTab {
-            workspace_id: ws_id.clone(),
-            tab_id: new_tab_oid.clone(),
-        },
+        agentmux_common::ipc::Command::SetActiveTab { workspace_id: ws_id.to_string(), tab_id: tab_id.to_string() },
     )
     .await;
     for ev in &active_events {
-        if let Err(e) = crate::persist_subscriber::apply_event_to_mstore(ev, store) {
+        if let Err(e) = crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore) {
             tracing::warn!("PromoteBlockToTab: SetActiveTab apply failed: {}", e);
         }
     }
     publish_events(state, &active_events);
-
-    // Auto-close empty source tab (mirrors wcore behaviour).
-    if auto_close {
-        let should_close = match store.must_get::<Tab>(&source_tab_id) {
-            Ok(t) => t.blockids.is_empty(),
-            Err(_) => false,
-        };
-        if should_close {
-            let total_tabs = match store.must_get::<Workspace>(&ws_id) {
-                Ok(ws) => ws.tabids.len() + ws.pinnedtabids.len(),
-                Err(_) => 0,
-            };
-            if total_tabs > 1 {
-                let close_events = dispatch_to_reducer(
-                    state,
-                    agentmux_common::ipc::Command::DeleteTab {
-                        workspace_id: ws_id.clone(),
-                        tab_id: source_tab_id.clone(),
-                        // Auto-close already gated on
-                        // `total_tabs > 1` above; reducer's
-                        // last-tab guard is defense-in-depth
-                        // for the race window.
-                        force: false,
-                    },
-                )
-                .await;
-                for ev in &close_events {
-                    let _ = crate::persist_subscriber::apply_event_to_mstore(ev, store);
-                }
-                publish_events(state, &close_events);
-            }
-        }
-    }
-
-    let mut updates = vec![];
-    if let Ok(new_tab) = store.must_get::<Tab>(&new_tab_oid) {
-        updates.push(MuxObjUpdate {
-            updatetype: "update".into(),
-            otype: OTYPE_TAB.to_string(),
-            oid: new_tab_oid.clone(),
-            obj: Some(mux_obj_to_value(&new_tab)),
-        });
-    }
-    if let Ok(src) = store.must_get::<Tab>(&source_tab_id) {
-        updates.push(MuxObjUpdate {
-            updatetype: "update".into(),
-            otype: OTYPE_TAB.to_string(),
-            oid: source_tab_id.clone(),
-            obj: Some(mux_obj_to_value(&src)),
-        });
-    }
-    if let Ok(ws) = store.must_get::<Workspace>(&ws_id) {
-        updates.push(MuxObjUpdate {
-            updatetype: "update".into(),
-            otype: OTYPE_WORKSPACE.to_string(),
-            oid: ws_id.clone(),
-            obj: Some(mux_obj_to_value(&ws)),
-        });
-    }
-    WebReturnType::success_data_updates(
-        serde_json::to_value(&new_tab_oid).unwrap_or_default(),
-        updates,
-    )
 }
 
 // Phase E.5.5 — MoveTabToWorkspace migrated to dispatch
