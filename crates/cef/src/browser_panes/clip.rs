@@ -10,6 +10,8 @@
 //! on Windows and Linux is `views_clip`.
 
 use std::sync::Arc;
+#[cfg(target_os = "windows")]
+use std::{collections::HashMap, sync::LazyLock};
 
 use cef::*;
 
@@ -18,6 +20,12 @@ use crate::state::AppState;
 use super::BrowserPaneManager;
 #[cfg(target_os = "macos")]
 use super::overlay_holes;
+
+/// The overlay rects (main-window client px) last applied to each window's child-window panes. A pane that is
+/// resized or moved afterwards is clipped again from these (`reapply_hwnd_clip`), so the region it carries is
+/// never the one built for the size it had.
+#[cfg(target_os = "windows")]
+static HWND_OVERLAYS: LazyLock<parking_lot::Mutex<HashMap<String, Vec<(i32, i32, i32, i32)>>>> = LazyLock::new(Default::default);
 
 impl BrowserPaneManager {
     /// Tell every live pane browser it has lost focus, at the Chromium level.
@@ -391,8 +399,25 @@ impl BrowserPaneManager {
             self.set_pane_overlay_clip_views(state, window_label, overlay_rects, passive);
         } else {
             #[cfg(target_os = "windows")]
-            self.set_pane_overlay_clip_hwnd(state, window_label, overlay_rects);
+            {
+                HWND_OVERLAYS.lock().insert(window_label.to_string(), overlay_rects.to_vec());
+                self.set_pane_overlay_clip_hwnd(state, window_label, overlay_rects);
+            }
         }
+    }
+
+    /// Clip the window's child-window panes again with the overlays last applied, after panes were placed. A
+    /// pane's region is built from the pane's size when the clip is applied; a pane that grows or moves later
+    /// would keep the old one (its new area cut off) until the next clip message, which does not come when the
+    /// overlay itself did not change (the size tag's hole while the pointer rests). `set_pane_overlay_clip_hwnd`
+    /// skips a pane whose region would be the same, so this costs one `GetWindowRect` per pane when nothing moved.
+    #[cfg(target_os = "windows")]
+    pub(super) fn reapply_hwnd_clip(&self, state: &Arc<AppState>, window_label: &str) {
+        let rects = match HWND_OVERLAYS.lock().get(window_label) {
+            Some(r) if !r.is_empty() => r.clone(),
+            _ => return,
+        };
+        self.set_pane_overlay_clip_hwnd(state, window_label, &rects);
     }
 
     /// The Views body of `set_pane_overlay_clip` (Windows calls it in Views pane mode).
