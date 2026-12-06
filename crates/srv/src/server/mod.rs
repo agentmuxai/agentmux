@@ -49,6 +49,7 @@ mod messagebus;
 // own doc comment for why.
 mod hold_reason;
 pub(crate) mod reactive;
+mod forward;
 mod name_resolution;
 pub(crate) mod caller;
 pub(crate) mod agent_self_keys;
