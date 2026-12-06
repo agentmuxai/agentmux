@@ -356,6 +356,7 @@ import type { DroneApproval } from "@/types/rpc/DroneApproval";
 import type { DroneCardInfo } from "@/types/rpc/DroneCardInfo";
 import type { DroneDefinition } from "@/types/rpc/DroneDefinition";
 import type { DroneRun } from "@/types/rpc/DroneRun";
+import type { DroneStateInfo } from "@/types/rpc/DroneStateInfo";
 import type { EditorRootsReq } from "@/types/rpc/EditorRootsReq";
 import type { EnsureAccountDirReq } from "@/types/rpc/EnsureAccountDirReq";
 import type { EnsureAccountDirResp } from "@/types/rpc/EnsureAccountDirResp";
@@ -1691,6 +1692,10 @@ export const GeneratedApi = {
   // command "getdrone"
   GetDroneCommand(client: RpcClient, data: GetDroneReq, opts?: RpcOpts): Promise<DroneDefinition | null> {
     return client.rpcCall("getdrone", data, opts);
+  },
+  // command "getdronestate"
+  GetDroneStateCommand(client: RpcClient, data: GetDroneReq, opts?: RpcOpts): Promise<DroneStateInfo> {
+    return client.rpcCall("getdronestate", data, opts);
   },
   // command "geteditorhome"
   GetEditorHomeCommand(client: RpcClient, data?: EditorRootsReq | null, opts?: RpcOpts): Promise<GetEditorHomeResult> {

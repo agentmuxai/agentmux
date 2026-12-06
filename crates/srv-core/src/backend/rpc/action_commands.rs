@@ -433,6 +433,7 @@ pub const READ_ONLY: &[&str] = &[
     "getdrone",
     "getdroneaccess",
     "getdronepayloadschema",
+    "getdronestate",
     "geteditorhome",
     "geteditorroots",
     "getfullconfig",

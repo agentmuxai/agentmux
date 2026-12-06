@@ -11,6 +11,7 @@ import { abbreviateText } from "@/util/format-text";
 import { t } from "@/app/i18n/i18n";
 import { BLOCK_KINDS, blockMeta } from "./block-registry";
 import type { DroneViewModel } from "./drone-model";
+import { DroneChangedNotice } from "./drone-changed-notice";
 import { DroneLanding } from "./drone-landing";
 import { DroneTemplatePicker } from "./drone-template-picker";
 import { TriggerCard } from "./drone-trigger-card";
@@ -45,6 +46,7 @@ export const DroneView = (props: { model: DroneViewModel }): JSX.Element => {
         <div class="drone-pane">
             <Show when={m.screenAtom() === "canvas"} fallback={<DroneLanding model={m} />}>
                 <NodeTypeBar model={m} onTemplates={() => setTemplatesOpen(!templatesOpen())} />
+                <DroneChangedNotice model={m} />
                 <div class="drone-stage">
                     <Show when={templatesOpen()}>
                         <DroneTemplatePicker model={m} onClose={() => setTemplatesOpen(false)} />
