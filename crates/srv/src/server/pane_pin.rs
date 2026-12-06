@@ -73,7 +73,8 @@ pub(super) async fn pin(state: &AppState, agent: &str, req: &PanePlaceRequest) -
     (StatusCode::OK, Json(record_of(state, &ws, target).await)).into_response()
 }
 
-/// `unpin`: the pane becomes an ordinary pane of the tab that is showing (it moves there when that is not its own tab).
+/// `unpin`: the pane stops being drawn over the other tabs. Nothing moves: it stays in its own tab, at the place and
+/// size that tab's layout has it now, so shown on another tab it simply goes, and its own tab shows it again.
 pub(super) async fn unpin(state: &AppState, agent: &str, req: &PanePlaceRequest) -> Response {
     let target = req.target_id.as_str();
     if let Some(r) = refusal(state, agent, target) {
@@ -82,18 +83,13 @@ pub(super) async fn unpin(state: &AppState, agent: &str, req: &PanePlaceRequest)
     let Some((ws, tab)) = home(state, target).await else {
         return refuse(StatusCode::NOT_FOUND, format!("that pane is gone: {target} is no longer in a tab"));
     };
-    let (pinned, showing) = {
-        let s = state.srv_state.lock().await;
-        (super::service::pin::pin_holding(&s, &ws, target).is_some(), s.workspaces.get(&ws).and_then(|w| w.active_tab_id.clone()))
-    };
-    if !pinned {
+    if super::service::pin::pin_holding(&*state.srv_state.lock().await, &ws, target).is_none() {
         return refuse(StatusCode::CONFLICT, format!("NOT_PINNED: {target} is not pinned"));
     }
-    let dst = showing.filter(|t| !t.is_empty()).unwrap_or(tab);
-    if let Err(e) = super::service::pin::unpin_block(state, &ws, target, &dst).await {
+    if let Err(e) = super::service::pin::unpin_block(state, &ws, target).await {
         return refuse(StatusCode::CONFLICT, format!("NOT_UNPINNED: {e}"));
     }
-    (StatusCode::OK, Json(json!({ "pane": target, "pinned": false, "tab_id": dst }))).into_response()
+    (StatusCode::OK, Json(json!({ "pane": target, "pinned": false, "tab_id": tab }))).into_response()
 }
 
 #[cfg(test)]
