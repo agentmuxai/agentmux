@@ -89,6 +89,12 @@ pub fn revoke_block(block_id: &str) {
     crate::backend::transcript::withhold::release(&withhold_owner(block_id));
 }
 
+/// Ends every credential a block's processes hold: a host agent's grant and a container agent's.
+pub fn revoke_credentials(block_id: &str) {
+    revoke_block(block_id);
+    super::container::credential::revoke_block(block_id);
+}
+
 /// Puts the block's grant in `env` where the instance key is, for an agent that has a token. An environment with no key, or
 /// with no token to attribute the grant to, is left as it is.
 pub fn swap_key_in(env: &mut HashMap<String, String>, block_id: &str) -> bool {
@@ -99,6 +105,14 @@ pub fn swap_key_in(env: &mut HashMap<String, String>, block_id: &str) -> bool {
             true
         }
         _ => false,
+    }
+}
+
+/// [`swap_key_in`] for a spawn environment of the agent in `block_meta`, unless it is a container agent's (which gets its
+/// container grant where it is exec'd).
+pub fn swap_key_for_spawn(env: &mut HashMap<String, String>, block_id: &str, block_meta: &crate::backend::obj::MetaMapType) {
+    if !super::runtime_adapter::RuntimeKind::of_block_meta(block_meta).is_container() {
+        swap_key_in(env, block_id);
     }
 }
 

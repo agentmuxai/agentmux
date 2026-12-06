@@ -94,6 +94,11 @@ mod tests {
         let agent_meta = block(&store, "block-keyed-agent", Some("uid-keyed"), serde_json::json!({}));
         let plain_meta = block(&store, "block-keyed-plain", None, serde_json::json!({}));
         let mut shell_meta = block(&store, "block-keyed-shell", None, serde_json::json!({}));
+        let mut pointing = store.get::<crate::backend::obj::Block>("block-keyed-agent").unwrap().unwrap();
+        pointing.meta.insert(crate::backend::blockcontroller::META_KEY_SHELL_SUBBLOCK_ID.to_string(), serde_json::json!("block-keyed-shell"));
+        store.update(&mut pointing).unwrap();
+        let mut other_meta = block(&store, "block-keyed-other", None, serde_json::json!({}));
+        other_meta.insert(crate::backend::host_grant::META_KEY_SHELL_OF_AGENT_BLOCK.to_string(), serde_json::json!("block-keyed-agent"));
         shell_meta.insert(crate::backend::host_grant::META_KEY_SHELL_OF_AGENT_BLOCK.to_string(), serde_json::json!("block-keyed-agent"));
 
         let agent = controller_of(&store, "block-keyed-agent").pane_key(&agent_meta);
@@ -101,6 +106,8 @@ mod tests {
         assert_eq!(grant.block_id, "block-keyed-agent");
         // The shell srv runs the agent's commands in holds the same agent's grant.
         assert_eq!(controller_of(&store, "block-keyed-shell").pane_key(&shell_meta), agent);
+        // A pane whose meta names the agent's block, but that the agent's block does not point at, is not that agent's shell.
+        assert_eq!(controller_of(&store, "block-keyed-other").pane_key(&other_meta), "instance-key");
         // A person's terminal keeps the key.
         assert_eq!(controller_of(&store, "block-keyed-plain").pane_key(&plain_meta), "instance-key");
     }

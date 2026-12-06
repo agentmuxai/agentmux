@@ -129,6 +129,7 @@ pub(crate) async fn open_pane_for(
 fn check_meta(state: &AppState, who: Option<&str>, req: &mut crate::backend::rpc_types::CommandPaneOpenData) -> Result<(), String> {
     let Some(meta) = req.meta.as_mut() else { return Ok(()) };
     crate::server::browser_owner::strip_srv_only_keys(meta);
+    meta.remove(crate::backend::host_grant::META_KEY_SHELL_OF_AGENT_BLOCK);
     crate::server::browser_identity::check_new_tab(state, meta)
         .and_then(|()| crate::server::browser_identity::check_agent_may_use(meta, who.unwrap_or_default()))
 }
