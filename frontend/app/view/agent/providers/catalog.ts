@@ -446,8 +446,8 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         id: "dsh",
         tier: "first_class",
         displayName: "DeepSeek Harness",
-        // `dsh --profile acp`: ACP over stdio. A prerelease upstream, shown as a
-        // preview. Mirrors crates/srv-core/src/backend/providers/dsh.rs.
+        // `dsh --profile acp`: ACP over stdio. A prerelease upstream, listed as a
+        // standard harness. Mirrors crates/srv-core/src/backend/providers/dsh.rs.
         cliCommand: "dsh",
         defaultArgs: [],
         styledArgs: [],
