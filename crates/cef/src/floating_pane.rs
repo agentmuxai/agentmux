@@ -1196,6 +1196,44 @@ fn set_square_corners(hwnd: isize) -> bool {
     hr == 0
 }
 
+/// Tell DWM to extend the entire frame into the client area. Without
+/// this, DWM keeps drawing the standard Win32 title bar (and the
+/// minimize/maximize/close caption buttons that come with it) on top
+/// of our client area, even though our `WM_NCCALCSIZE → 0` says the
+/// client area fills the window. Combined with our WndProc's
+/// `WM_NCCALCSIZE`/`WM_NCACTIVATE`/`WM_NCHITTEST`, this gives a truly
+/// chrome-free outer HWND. The docked-pane's standard
+/// `BlockFrame_Header` (33 CSS px, `--header-height` in theme.scss's
+/// `:root`) is the sole chrome — drag is started from the `onMount` in
+/// `frontend/app/workspace/floating-pane-workspace.tsx`, and on Windows
+/// the move loop itself runs host-side in `Win32BeginMoveTask`.
+///
+/// Then it asks for square corners (below).
+fn style_outer_frame(hwnd: *mut std::ffi::c_void) {
+    unsafe {
+        use windows_sys::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
+        use windows_sys::Win32::UI::Controls::MARGINS;
+        let margins = MARGINS {
+            cxLeftWidth: -1,
+            cxRightWidth: -1,
+            cyTopHeight: -1,
+            cyBottomHeight: -1,
+        };
+        let hr = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        if hr != 0 {
+            tracing::warn!(
+                "[floating-pane] DwmExtendFrameIntoClientArea failed hr=0x{hr:08x} — system title bar may still be drawn",
+            );
+        }
+    }
+
+    // Square corners. Windows 11 rounds the corners of a restored top-level window, a maximized one is square; the
+    // app's own surfaces are hard-cornered (`--radius-*` are 0 in theme.scss, SPEC_HARD_CORNERS_2026_05_26), so the
+    // floater's outer frame is told not to round either. Windows 10 does not know the attribute and answers an error,
+    // which only means its windows were square already.
+    set_square_corners(hwnd as isize);
+}
+
 /// CreateWindowExW wrapper that produces an unowned `WS_POPUP +
 /// WS_EX_TOOLWINDOW` HWND used as the floating-pane outer shell.
 /// No Win32 owner — cascade behavior is implemented in the main-window
@@ -1317,39 +1355,8 @@ fn create_popup(
         return Err(format!("CreateWindowExW returned NULL (GetLastError={err})"));
     }
 
-    // Tell DWM to extend the entire frame into the client area. Without
-    // this, DWM keeps drawing the standard Win32 title bar (and the
-    // minimize/maximize/close caption buttons that come with it) on top
-    // of our client area, even though our `WM_NCCALCSIZE → 0` says the
-    // client area fills the window. Combined with our WndProc's
-    // `WM_NCCALCSIZE`/`WM_NCACTIVATE`/`WM_NCHITTEST`, this gives a truly
-    // chrome-free outer HWND. The docked-pane's standard
-    // `BlockFrame_Header` (33 CSS px, `--header-height` in theme.scss's
-    // `:root`) is the sole chrome — drag is started from the `onMount` in
-    // `frontend/app/workspace/floating-pane-workspace.tsx`, and on Windows
-    // the move loop itself runs host-side in `Win32BeginMoveTask`.
-    unsafe {
-        use windows_sys::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
-        use windows_sys::Win32::UI::Controls::MARGINS;
-        let margins = MARGINS {
-            cxLeftWidth: -1,
-            cxRightWidth: -1,
-            cyTopHeight: -1,
-            cyBottomHeight: -1,
-        };
-        let hr = DwmExtendFrameIntoClientArea(hwnd, &margins);
-        if hr != 0 {
-            tracing::warn!(
-                "[floating-pane] DwmExtendFrameIntoClientArea failed hr=0x{hr:08x} — system title bar may still be drawn",
-            );
-        }
-    }
-
-    // Square corners. Windows 11 rounds the corners of a restored top-level window, a maximized one is square; the
-    // app's own surfaces are hard-cornered (`--radius-*` are 0 in theme.scss, SPEC_HARD_CORNERS_2026_05_26), so the
-    // floater's outer frame is told not to round either. Windows 10 does not know the attribute and answers an error,
-    // which only means its windows were square already.
-    set_square_corners(hwnd as isize);
+    // The outer frame carries no chrome and has square corners: see `style_outer_frame`.
+    style_outer_frame(hwnd);
 
     // A cold floater is shown cloaked until its page paints (no white frame
     // before the browser's first one); see `reveal`.
