@@ -1,8 +1,10 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { termViewName, tryDeriveTermThemeFromCss } from "./termutil";
+import { clearTerminalBackground, computeTheme, termViewName, tryDeriveTermThemeFromCss } from "./termutil";
 
 const TERM_TOKENS: Record<string, string> = {
     "--term-black": "#000000",
@@ -100,5 +102,36 @@ describe("termViewName", () => {
         expect(termViewName({} as any)).toBe("Terminal");
         expect(termViewName(undefined)).toBe("Terminal");
         expect(termViewName({ "cmd:env": { AGENTMUX_AGENT_ID: "terminal" } } as any)).toBe("Terminal");
+    });
+});
+
+// xterm's WebGL renderer paints a dim (SGR 2) cell with the RGB of theme.background and ignores its alpha, so a
+// transparent background must still carry the theme's own colour, or a pane note draws on a black band in a light theme.
+describe("clearTerminalBackground", () => {
+    it("keeps the colour and drops the alpha", () => {
+        expect(clearTerminalBackground("#eff1f5")).toBe("#eff1f500");
+        expect(clearTerminalBackground("#EFF1F5CC")).toBe("#eff1f500");
+        expect(clearTerminalBackground("rgb(255, 252, 240)")).toBe("#fffcf000");
+    });
+
+    it("falls back to black when there is no readable colour", () => {
+        expect(clearTerminalBackground(undefined)).toBe("#00000000");
+        expect(clearTerminalBackground("not-a-colour")).toBe("#00000000");
+    });
+
+    it("gives computeTheme a clear background in the theme's colour, with and without terminal transparency", () => {
+        const config = { termthemes: { t: { background: "#fafafa", foreground: "#101010" } } } as unknown as FullConfigType;
+        for (const transparency of [0, 0.5]) {
+            const [theme, bgcolor] = computeTheme(config, "t", transparency);
+            expect(theme.background).toBe("#fafafa00");
+            expect(bgcolor).toBe(transparency === 0 ? "#fafafa" : "#fafafa80");
+        }
+    });
+
+    it("keeps every shipped palette's own colour, none of them black by default", () => {
+        const scss = readFileSync(resolve(__dirname, "../../themes/omarchy/_generated.scss"), "utf8");
+        const colours = [...scss.matchAll(/--term-background:\s*(#[0-9a-fA-F]{6});/g)].map((m) => m[1].toLowerCase());
+        expect(colours.length).toBeGreaterThan(20);
+        for (const colour of colours) expect(clearTerminalBackground(colour)).toBe(`${colour}00`);
     });
 });
