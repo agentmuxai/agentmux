@@ -540,10 +540,12 @@ pub(crate) fn open_window_with_kind(
 
     // Post to CEF UI thread — window_create_top_level must run there.
     // true = frameless: secondary app windows use the same custom title bar as main.
-    crate::ui_tasks::post_create_window(
-        state, &url, &label, pos_x, pos_y, win_w, win_h,
-        true,
-    );
+    if reproject_of.is_some() && explicit_rect.is_some() {
+        // A window recreated where it was: not on a display that is gone (macOS).
+        crate::ui_tasks::post_create_restored_window(state, &url, &label, (pos_x, pos_y, win_w, win_h), true);
+    } else {
+        crate::ui_tasks::post_create_window(state, &url, &label, pos_x, pos_y, win_w, win_h, true);
+    }
 
     // Phase B.7.3.3 — typed launcher events drive InstancePanel
     // atoms via the CEF JS bridge; no sync emit here.

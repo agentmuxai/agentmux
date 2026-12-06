@@ -1586,6 +1586,7 @@ wrap_task! {
         w: i32,
         h: i32,
         frameless: bool,
+        keep_on_a_display: bool,
     }
 
     impl Task {
@@ -1716,11 +1717,16 @@ wrap_task! {
 
             // macOS: a window saved on a display that is unplugged now opens at the default place,
             // not off screen. NSScreen is asked here, on the UI thread.
+            // Only for a window being restored: a pool window is parked off screen on purpose.
             #[cfg(target_os = "macos")]
-            let bounds = crate::commands::window::keep_on_a_display(
-                (self.x, self.y, self.w, self.h),
-                crate::app::display_work_area_at,
-            );
+            let bounds = if self.keep_on_a_display {
+                crate::commands::window::keep_on_a_display(
+                    (self.x, self.y, self.w, self.h),
+                    crate::app::display_work_area_at,
+                )
+            } else {
+                (self.x, self.y, self.w, self.h)
+            };
             #[cfg(not(target_os = "macos"))]
             let bounds = (self.x, self.y, self.w, self.h);
             let mut wd = crate::app::AgentMuxWindowDelegate::new(
@@ -1740,26 +1746,6 @@ wrap_task! {
             );
         }
     }
-}
-
-pub fn post_create_window(
-    state: &Arc<AppState>,
-    url: &str,
-    label: &str,
-    x: i32, y: i32, w: i32, h: i32,
-    frameless: bool,
-) {
-    let mut task = CreateWindowTask::new(
-        state.clone(), url.to_string(), label.to_string(),
-        x, y, w, h, frameless,
-    );
-    tracing::info!(
-        label = %label,
-        on_ui_thread = currently_on(ThreadId::UI) != 0,
-        "[create-window] post_create_window: calling post_task"
-    );
-    post_task(ThreadId::UI, Some(&mut task));
-    tracing::info!(label = %label, "[create-window] post_create_window: post_task returned");
 }
 
 // ── DevTools (toggle) ─────────────────────────────────────────────────────

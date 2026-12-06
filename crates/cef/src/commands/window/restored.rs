@@ -60,7 +60,7 @@ pub fn open_restored_window(state: &Arc<AppState>, args: &serde_json::Value) -> 
     }
     // macOS: the row holds points (DIP), what CEF Views reports and takes, so there is no scale.
     // Whether a display still has that spot is checked where the window is built, on the UI thread
-    // (`keep_on_a_display`).
+    // (`keep_on_a_display`), for this window only: a pool window is parked off screen on purpose.
     #[cfg(target_os = "macos")]
     if let Some((x, y, w, h)) = saved_rect(args) {
         tracing::info!(workspace_id, x, y, w, h, "[window] reopening a restored window where it was");
@@ -72,6 +72,7 @@ pub fn open_restored_window(state: &Arc<AppState>, args: &serde_json::Value) -> 
                 "height": h,
                 "tabAnchorX": x,
                 "tabAnchorY": y,
+                "keepOnADisplay": true,
             }),
         );
     }
