@@ -110,7 +110,7 @@ describe("the proposal card in the asking agent's pane", () => {
         cleanup();
         render(() => <ProposalCard change={asked("https://xn--cme-bank-06g.example")} close={() => {}} />);
         const idn = screen.getByTestId("vault-origin-warnings").textContent ?? "";
-        expect(idn).toContain("Warning: The name uses letters from another alphabet. In plain letters it is xn--cme-bank-06g.example");
+        expect(idn).toContain("Warning: The name uses letters from another alphabet. Its address is written as xn--cme-bank-06g.example");
         cleanup();
         render(() => <ProposalCard change={asked("https://olb.example.com")} close={() => {}} />);
         expect(screen.queryByTestId("vault-origin-warnings")).toBeNull();
