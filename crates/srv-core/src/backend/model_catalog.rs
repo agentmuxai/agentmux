@@ -87,6 +87,25 @@ pub fn read_oauth_access_token(config_dir: &Path) -> Option<String> {
     }
 }
 
+/// The folders holding a Claude login, the most recently written first: the shared one and each account's own
+/// (`<identities>/<account>/<auth_dir_name>`). An agent bound to an account runs on that account's login, so with every
+/// agent bound the shared folder may hold none; the catalog is the same whichever account asks, and the login the CLI
+/// used last is the one most likely to be unexpired.
+pub fn claude_login_dirs(shared: &Path, identities: &Path, auth_dir_name: &str) -> Vec<std::path::PathBuf> {
+    let own = std::fs::read_dir(identities)
+        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path().join(auth_dir_name)).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let mut found: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::iter::once(shared.to_path_buf())
+        .chain(own)
+        .filter_map(|dir| {
+            let written = std::fs::metadata(dir.join(".credentials.json")).and_then(|m| m.modified()).ok()?;
+            Some((written, dir))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.into_iter().map(|(_, dir)| dir).collect()
+}
+
 /// Resolve the Claude OAuth access token to use for the model-catalog fetch,
 /// trying multiple sources in order before giving up (→ caller falls back to
 /// the bundled curated catalog, unchanged from before this existed). Order:
@@ -195,12 +214,12 @@ fn parse_models(body: &serde_json::Value) -> Vec<CatalogModel> {
         .unwrap_or_default()
 }
 
-/// Fetch the authoritative model catalog. Returns `None` (→ caller uses the
+/// Fetch the authoritative model catalog (one page of up to 1000: the default page is 20). Returns `None` (→ caller uses the
 /// bundled fallback) on network error, non-2xx (incl. 401 token expiry), or an
 /// empty/garbled body. Never logs the token.
 pub async fn fetch_model_catalog(access_token: &str) -> Option<Vec<CatalogModel>> {
     let resp = match client()
-        .get("https://api.anthropic.com/v1/models")
+        .get("https://api.anthropic.com/v1/models?limit=1000")
         .header("Authorization", format!("Bearer {access_token}"))
         .header("anthropic-version", "2023-06-01")
         .send()
@@ -290,6 +309,24 @@ mod tests {
             None => std::env::remove_var("CLAUDE_CODE_OAUTH_TOKEN"),
         }
         assert_eq!(got.as_deref(), Some("sk-ant-oat-test-token"));
+    }
+
+    #[test]
+    fn logins_are_found_in_the_shared_folder_and_each_accounts_own_newest_first() {
+        let root = tempfile::tempdir().unwrap();
+        let (shared, ids) = (root.path().join("providers/claude"), root.path().join("identities"));
+        let write = |dir: &Path, age_s: u64| {
+            std::fs::create_dir_all(dir).unwrap();
+            let f = std::fs::File::create(dir.join(".credentials.json")).unwrap();
+            f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age_s)).unwrap();
+        };
+        write(&ids.join("acct-old/claude"), 3000);
+        write(&ids.join("acct-new/claude"), 10);
+        std::fs::create_dir_all(ids.join("acct-codex-only/codex")).unwrap();
+        assert_eq!(claude_login_dirs(&shared, &ids, "claude"), [ids.join("acct-new/claude"), ids.join("acct-old/claude")], "none in the shared folder, a codex-only account has no login");
+        write(&shared, 100);
+        assert_eq!(claude_login_dirs(&shared, &ids, "claude"), [ids.join("acct-new/claude"), shared.clone(), ids.join("acct-old/claude")]);
+        assert!(claude_login_dirs(&root.path().join("none"), &root.path().join("nothing"), "claude").is_empty());
     }
 
     #[test]

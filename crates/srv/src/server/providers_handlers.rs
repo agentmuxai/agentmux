@@ -43,6 +43,19 @@ pub struct HarnessSwitchParams {
     pub value: String,
 }
 
+/// The catalog fetched with the login in `dir` (or `CLAUDE_CODE_OAUTH_TOKEN`, once); `None` with no token, or no models.
+async fn models_with(dir: &std::path::Path, tried_env: &mut bool) -> Option<Vec<CatalogModel>> {
+    let token = resolve_access_token(dir, false).await?;
+    // The env var answers the same for every folder: a second try would repeat the first.
+    if std::env::var("CLAUDE_CODE_OAUTH_TOKEN").ok().as_deref() == Some(token.as_str()) {
+        if *tried_env {
+            return None;
+        }
+        *tried_env = true;
+    }
+    fetch_model_catalog(&token).await
+}
+
 fn empty_result() -> Result<ProvidersModelsResult, String> {
     Ok(ProvidersModelsResult { models: vec![] })
 }
@@ -87,39 +100,38 @@ pub fn register_providers_handlers(engine: &Arc<WshRpcEngine>, _state: &AppState
                     return empty_result();
                 }
 
-                // Account-GLOBAL shared creds dir (version/channel-independent).
-                // If data paths can't be resolved (CI / unusual env), stay
-                // best-effort per the module contract: empty list → FE keeps its
-                // static catalog, rather than erroring the RPC.
+                // The catalog is the same whichever account asks. A login is looked for in the shared folder and in
+                // each account's own (agents bound to an account run on its login, so the shared folder may hold
+                // none), the most recently written first, and the first that answers with models is used. If data
+                // paths can't be resolved (CI / unusual env), stay best-effort per the module contract: empty list
+                // → FE keeps its static catalog, rather than erroring the RPC.
                 let paths = match agentmux_common::DataPaths::from_env() {
                     Some(p) => p,
                     None => return empty_result(),
                 };
-                let dir = paths.provider_auth_dir(provider.auth_dir_name);
-                // `allow_keychain_fallback: false` — this RPC is fired
-                // automatically, unprompted, on every app launch
-                // (`frontend/app-init.ts`'s init wave). Persisting or reading
-                // back a stored fallback token (model_catalog.rs's steps 2/3)
-                // can trigger an interactive macOS Keychain password prompt;
-                // a background model-label refresh must never surface one.
-                // The `CLAUDE_CODE_OAUTH_TOKEN` env var itself is still
-                // honored either way (a plain process-env read, no keychain
-                // involved) — only the keychain-touching persist/read-back
-                // is skipped, so macOS falls back to its static bundled
-                // catalog only when that env var isn't set for this process.
-                let token = match resolve_access_token(&dir, false).await {
-                    Some(t) => t,
-                    // No token from the `.credentials.json` file or the
-                    // CLAUDE_CODE_OAUTH_TOKEN env var — the two sources this
-                    // background call is allowed to use (see the comment
-                    // above; the keychain-backed fallback is deliberately
-                    // excluded) → empty → frontend keeps its static
-                    // fallback.
-                    None => return empty_result(),
-                };
-
-                let models = fetch_model_catalog(&token).await.unwrap_or_default();
-                Ok(ProvidersModelsResult { models })
+                let dirs = crate::backend::model_catalog::claude_login_dirs(
+                    &paths.provider_auth_dir(provider.auth_dir_name),
+                    &paths.identities_dir(),
+                    provider.auth_dir_name,
+                );
+                // `allow_keychain_fallback: false` — this RPC is fired automatically, unprompted (at startup and
+                // when a model menu opens). Persisting or reading back a stored fallback token (model_catalog.rs's
+                // steps 2/3) can trigger an interactive macOS Keychain password prompt; a background model-label
+                // refresh must never surface one. The `CLAUDE_CODE_OAUTH_TOKEN` env var itself is still honored
+                // either way (a plain process-env read, no keychain involved).
+                let mut tried_env = false;
+                // At most a few logins are tried, so an install with many accounts never makes this a burst of requests.
+                for dir in dirs.iter().take(4) {
+                    if let Some(models) = models_with(dir, &mut tried_env).await {
+                        return Ok(ProvidersModelsResult { models });
+                    }
+                }
+                if dirs.is_empty() {
+                    if let Some(models) = models_with(&paths.provider_auth_dir(provider.auth_dir_name), &mut tried_env).await {
+                        return Ok(ProvidersModelsResult { models });
+                    }
+                }
+                empty_result()
         },
     );
 

@@ -72,8 +72,6 @@ import { failStartup, showStartupError, StartupFailureHandled } from "@/app/init
 import { describeError, formatDescribedError } from "@/app/errors/error-report";
 import { withTimeout } from "@/app/init/timeout";
 import { retryTransient } from "@/util/transient-network";
-import { fireAndForget } from "@/util/util";
-import { setProviderModels } from "@/app/view/agent/providers";
 import { refreshProviderModelLists } from "@/app/view/agent/harness-options";
 import { scheduleRevealLift } from "@/store/tab-reveal";
 import { installLauncherEventBridge } from "@/util/launcher-events";
@@ -1260,21 +1258,8 @@ async function initMux(initOpts: AgentMuxInitOpts) {
             });
     }
 
-    // Refresh the Claude model catalog from the authoritative /v1/models list
-    // (backend `providers.models`, account OAuth token). Fire-and-forget: the
-    // model drop-up shows the curated static list until this resolves, then
-    // re-renders with fresh labels (Sonnet 5, …) + any new families (Fable).
-    // Best-effort — returns [] with no token (logged out / macOS Keychain).
-    fireAndForget(async () => {
-        const res = await RpcApi.ProvidersModelsCommand(TabRpcClient, { provider_id: "claude" });
-        setProviderModels(
-            "claude",
-            (res?.models ?? []).map((m) => ({ value: m.id, label: m.display_name })),
-        );
-    });
-    // Codex: the models its accounts offer, from the lists the Codex CLI
-    // caches per account; fetched again when a Codex pane starts or its model
-    // menu opens (codex-models-refresh.ts).
+    // The model lists: Claude's from the live catalog (/v1/models), Codex's from the lists its CLI caches
+    // per account, and each ACP harness's from what it reported. Each is fetched again when its model menu opens.
     refreshProviderModelLists();
 
     tlog("TOTAL initMux", t0);

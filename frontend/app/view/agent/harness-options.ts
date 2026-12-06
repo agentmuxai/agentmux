@@ -15,6 +15,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import * as MOS from "@/app/store/mos";
 import { getProvider, PROVIDERS, replaceProviderModels } from "./providers";
+import { refreshClaudeModels } from "./providers/claude-models-refresh";
 import { refreshCodexModels } from "./providers/codex-models-refresh";
 
 export const HARNESS_OPTIONS_META_KEY = "agent:harness-options";
@@ -117,8 +118,9 @@ export function refreshHarnessModels(providerId: string, now: number = Date.now(
         .catch(() => lastRefresh.delete(providerId));
 }
 
-/** At startup: Codex's list (from its CLI's cache), and each ACP harness's from what it last reported. */
+/** At startup: Claude's list (the live catalog), Codex's (from its CLI's cache), and each ACP harness's from what it last reported. */
 export function refreshProviderModelLists(): void {
+    refreshClaudeModels();
     refreshCodexModels();
     for (const id of Object.keys(PROVIDERS)) refreshHarnessModels(id);
 }
