@@ -52,7 +52,7 @@ pub(super) fn schema(body: &Value) -> Result<Value, String> {
 }
 
 /// The graph a body carries in `graph`, read and bounded.
-fn graph_of(body: &Value) -> Result<Option<DroneGraph>, String> {
+pub(super) fn graph_of(body: &Value) -> Result<Option<DroneGraph>, String> {
     let Some(raw) = body.get("graph").filter(|g| !g.is_null()) else { return Ok(None) };
     let size = raw.to_string().len();
     if size > MAX_GRAPH_BYTES {
@@ -67,7 +67,7 @@ fn graph_of(body: &Value) -> Result<Option<DroneGraph>, String> {
 }
 
 /// The fields a body says its trigger carries: names (outside text), or `{ path, clean? }` for a typed one.
-fn trigger_fields_of(body: &Value) -> Result<Option<Vec<PayloadField>>, String> {
+pub(super) fn trigger_fields_of(body: &Value) -> Result<Option<Vec<PayloadField>>, String> {
     let Some(list) = body.get("trigger_fields").filter(|v| !v.is_null()) else { return Ok(None) };
     let list = list.as_array().ok_or("INVALID_ARG: trigger_fields is a list of field names, or of { path, clean } objects")?;
     let mut out = Vec::new();
@@ -86,12 +86,24 @@ fn trigger_fields_of(body: &Value) -> Result<Option<Vec<PayloadField>>, String> 
 }
 
 /// What the jobs that run `drone_id` give a run, or what a hand run has when none does.
-fn payload_fields(state: &AppState, drone_id: &str) -> Vec<PayloadField> {
+pub(super) fn payload_fields(state: &AppState, drone_id: &str) -> Vec<PayloadField> {
     let jobs = crate::server::drone_payload::get_payload_schema(state, crate::server::drone_payload::PayloadSchemaReq { drone_id: drone_id.to_string() });
     match jobs {
         Ok(r) if !r.jobs.is_empty() => r.jobs.into_iter().flat_map(|j| j.fields).collect(),
         _ => by_hand_fields(),
     }
+}
+
+/// The check of slice 1 on a graph: the drones it calls are read from the stores, a version when it names one.
+pub(super) fn check_graph(state: &AppState, graph: &DroneGraph, fields: &[PayloadField], own_id: Option<&str>) -> check::Report {
+    let lookup = |id: &str, version: Option<i64>| -> Option<(String, DroneGraph)> {
+        let def = state.id_store.drone_get(id).ok().flatten()?;
+        match version {
+            Some(v) => state.id_store.version_get(id, v).ok().flatten().map(|gv| (def.name, gv.graph)),
+            None => Some((def.name, def.graph)),
+        }
+    };
+    check::check(graph, fields, &lookup, own_id)
 }
 
 /// `validate`: the check of a graph, a dry run. It stores nothing and runs nothing.
@@ -109,14 +121,7 @@ pub(super) fn validate(state: &AppState, body: &Value) -> Result<Value, String> 
         (None, Some(id)) => payload_fields(state, id),
         (None, None) => by_hand_fields(),
     };
-    let lookup = |id: &str, version: Option<i64>| -> Option<(String, DroneGraph)> {
-        let def = state.id_store.drone_get(id).ok().flatten()?;
-        match version {
-            Some(v) => state.id_store.version_get(id, v).ok().flatten().map(|gv| (def.name, gv.graph)),
-            None => Some((def.name, def.graph)),
-        }
-    };
-    let mut answer = check::check(&graph, &fields, &lookup, own_id.as_deref()).to_json();
+    let mut answer = check_graph(state, &graph, &fields, own_id.as_deref()).to_json();
     answer["nodes"] = json!(graph.nodes.len());
     if let (Some(d), true) = (&stored, body.get("graph").is_none()) {
         answer["revision"] = json!(revision(&d.name, &d.description, &d.graph));

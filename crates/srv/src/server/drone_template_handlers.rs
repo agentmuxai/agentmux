@@ -48,7 +48,7 @@ pub struct MakeDroneResult {
 }
 
 /// The drone `req` describes, not yet saved.
-fn build(svc: &jt::JobTemplates, req: &MakeDroneReq) -> Result<(DroneDefinition, String, String), String> {
+pub(crate) fn build(svc: &jt::JobTemplates, req: &MakeDroneReq) -> Result<(DroneDefinition, String, String), String> {
     let id = req.id.trim();
     let version = match req.version.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
         Some(v) => v.to_string(),

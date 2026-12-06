@@ -1,0 +1,222 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use super::super::act;
+use super::*;
+use crate::backend::storage::drone_store::DroneStore;
+use crate::server::drone_handlers::{insert_run_placeholder, upsert_drone};
+
+fn node(id: &str, data: Value) -> Value {
+    json!({ "id": id, "position": { "x": 0, "y": 0 }, "data": data })
+}
+
+/// variables → response: a graph the check passes.
+fn plain(text: &str) -> Value {
+    json!({
+        "nodes": [node("v", json!({ "kind": "variables", "entries": [] })), node("done", json!({ "kind": "response", "template": text }))],
+        "edges": [{ "id": "e1", "source": "v", "target": "done" }],
+    })
+}
+
+async fn call_as(state: &AppState, slug: &str, action: &str, body: Value) -> Result<Value, String> {
+    act(state, ("agent-uid-1", slug), action, &body).await
+}
+
+async fn call(state: &AppState, action: &str, body: Value) -> Result<Value, String> {
+    call_as(state, "opaz", action, body).await
+}
+
+fn stored(state: &AppState, id: &str) -> DroneDefinition {
+    state.id_store.drone_get(id).unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn create_stores_a_checked_graph_owned_by_the_agent_and_laid_out() {
+    let state = crate::server::tests::test_state();
+    let made = call(&state, "create", json!({ "name": "Says ok", "description": "Replies ok", "graph": plain("ok") })).await.unwrap();
+    assert_eq!((made["saved"].clone(), made["ok"].clone(), made["nodes"].clone()), (json!(true), json!(true), json!(2)), "{made:#}");
+    assert_eq!(made["revision"].as_str().unwrap().len(), 16);
+    let id = made["drone_id"].as_str().unwrap();
+
+    let drone = stored(&state, id);
+    assert_eq!((drone.name.as_str(), drone.description.as_str()), ("Says ok", "Replies ok"));
+    assert_eq!(state.id_store.access_get(id).unwrap().owner, "opaz", "the agent that made it owns it");
+    assert_eq!(state.id_store.version_list(id, 5).unwrap()[0].saved_by, "agent:opaz", "the save is recorded as the agent");
+    let at: Vec<(f64, f64)> = drone.graph.nodes.iter().map(|n| (n.position.x, n.position.y)).collect();
+    assert_eq!(at, [(0.0, 0.0), (COLUMN, 0.0)], "a graph with no positions is laid out in columns");
+}
+
+#[tokio::test]
+async fn a_graph_the_check_refuses_is_not_stored_and_every_problem_is_in_the_answer() {
+    let state = crate::server::tests::test_state();
+    let bad = json!({ "nodes": [node("a", json!({ "kind": "api", "method": "FETCH", "url": "" })), node("b", json!({ "kind": "agnet" }))], "edges": [] });
+    let err = call(&state, "create", json!({ "name": "Broken", "graph": bad })).await.unwrap_err();
+    assert!(err.starts_with("INVALID_ARG") && err.contains("not saved") && err.contains("unknown_kind") && err.contains("missing_param"), "{err}");
+    assert!(state.id_store.drone_list().unwrap().is_empty(), "nothing was stored");
+
+    for (body, why) in [
+        (json!({ "graph": plain("ok") }), "needs `name`"),
+        (json!({ "name": "No graph" }), "needs `graph`"),
+    ] {
+        let err = call(&state, "create", body.clone()).await.unwrap_err();
+        assert!(err.contains(why), "{body}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn a_name_picks_one_drone_so_a_second_with_the_same_name_is_refused() {
+    let state = crate::server::tests::test_state();
+    call(&state, "create", json!({ "name": "Daily", "graph": plain("a") })).await.unwrap();
+    let err = call(&state, "create", json!({ "name": "Daily", "graph": plain("b") })).await.unwrap_err();
+    assert!(err.starts_with("INVALID_ARG") && err.contains("exists already"), "{err}");
+    assert_eq!(state.id_store.drone_list().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_step_that_runs_on_the_host_is_refused_for_an_agent() {
+    let state = crate::server::tests::test_state();
+    let g = json!({ "nodes": [node("r", json!({ "kind": "run", "where": "host", "command": "ls" }))], "edges": [] });
+    let err = call(&state, "create", json!({ "name": "Host run", "graph": g })).await.unwrap_err();
+    assert!(err.starts_with("INVALID_ARG") && err.contains("run on the host"), "{err}");
+    assert!(state.id_store.drone_list().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_update_names_the_revision_it_was_made_from_and_a_stale_one_is_a_conflict() {
+    let state = crate::server::tests::test_state();
+    let made = call(&state, "create", json!({ "name": "Versioned", "graph": plain("one") })).await.unwrap();
+    let id = made["drone_id"].as_str().unwrap().to_string();
+    let first = made["revision"].as_str().unwrap().to_string();
+
+    let err = call(&state, "update", json!({ "drone_id": id, "graph": plain("two") })).await.unwrap_err();
+    assert!(err.starts_with("INVALID_ARG") && err.contains("expected_revision"), "{err}");
+    let err = call(&state, "update", json!({ "drone_id": id, "expected_revision": first })).await.unwrap_err();
+    assert!(err.contains("at least one of"), "{err}");
+
+    let next = call(&state, "update", json!({ "drone_id": id, "expected_revision": first, "graph": plain("two"), "description": "Now two" })).await.unwrap();
+    let second = next["revision"].as_str().unwrap().to_string();
+    assert_ne!(first, second);
+    assert_eq!(stored(&state, &id).description, "Now two");
+    assert_eq!(state.id_store.version_list(&id, 5).unwrap().len(), 2, "each save is a version");
+
+    // A second author still holding the first revision is told what changed, and nothing is overwritten.
+    let err = call(&state, "update", json!({ "drone_id": id, "expected_revision": first, "name": "Taken over" })).await.unwrap_err();
+    assert!(err.starts_with("CONFLICT") && err.contains(&second) && err.contains("agent:opaz") && err.contains("saved_at"), "{err}");
+    assert_eq!(stored(&state, &id).name, "Versioned");
+    let err = call(&state, "update", json!({ "drone_id": id, "expected_revision": first, "graph": plain("three") })).await.unwrap_err();
+    assert!(err.contains("changed") && err.contains("difference"), "{err}");
+
+    // A graph the check refuses is not saved over a good one.
+    let bad = json!({ "nodes": [node("a", json!({ "kind": "agnet" }))], "edges": [] });
+    let err = call(&state, "update", json!({ "drone_id": id, "expected_revision": second, "graph": bad })).await.unwrap_err();
+    assert!(err.starts_with("INVALID_ARG") && err.contains("unknown_kind"), "{err}");
+    assert_eq!(stored(&state, &id).graph.nodes.len(), 2);
+}
+
+#[tokio::test]
+async fn a_drone_another_agent_or_a_person_made_is_not_changed_or_deleted_here() {
+    let state = crate::server::tests::test_state();
+    let by_person = upsert_drone(&state, serde_json::from_value(json!({ "id": "", "name": "Theirs", "created_at": 0, "updated_at": 0, "graph": plain("x") })).unwrap()).unwrap();
+    let rev = revision(&by_person.name, &by_person.description, &by_person.graph);
+    for action in ["update", "delete"] {
+        let err = call(&state, action, json!({ "drone_id": by_person.id, "expected_revision": rev, "name": "Mine now" })).await.unwrap_err();
+        assert!(err.starts_with("FORBIDDEN") && err.contains("made by a person"), "{action}: {err}");
+    }
+    let made = call_as(&state, "loap", "create", json!({ "name": "Loap's", "graph": plain("y") })).await.unwrap();
+    let err = call(&state, "update", json!({ "drone_id": made["drone_id"], "expected_revision": made["revision"], "name": "Opaz's" })).await.unwrap_err();
+    assert!(err.starts_with("FORBIDDEN") && err.contains("loap"), "{err}");
+    assert_eq!(stored(&state, made["drone_id"].as_str().unwrap()).name, "Loap's");
+}
+
+#[tokio::test]
+async fn a_drone_a_job_that_is_on_runs_or_that_is_running_is_not_deleted() {
+    let mut state = crate::server::tests::test_state();
+    crate::server::cron::use_test_store_for_jobs(&mut state);
+    let held = call(&state, "create", json!({ "name": "Has a job", "graph": plain("a") })).await.unwrap();
+    let running = call(&state, "create", json!({ "name": "Is running", "graph": plain("b") })).await.unwrap();
+    let free = call(&state, "create", json!({ "name": "Free", "graph": plain("c") })).await.unwrap();
+
+    let mut job = crate::backend::cron::test_job("jw-1", "nightly", "t", "uid-t", "uid-c");
+    job.action = json!({ "kind": "drone", "drone_id": held["drone_id"] });
+    state.mstore.cron_create(&job).unwrap();
+    let err = call(&state, "delete", json!({ "drone_id": held["drone_id"], "expected_revision": held["revision"] })).await.unwrap_err();
+    assert!(err.starts_with("CONFLICT") && err.contains("job that is on") && err.contains("jw-1"), "{err}");
+
+    insert_run_placeholder(&state, "run-1", running["drone_id"].as_str().unwrap(), 1).unwrap();
+    let err = call(&state, "delete", json!({ "drone_id": running["drone_id"], "expected_revision": running["revision"] })).await.unwrap_err();
+    assert!(err.starts_with("CONFLICT") && err.contains("run(s) going") && err.contains("run-1"), "{err}");
+
+    let err = call(&state, "delete", json!({ "drone_id": free["drone_id"], "expected_revision": "0000000000000000" })).await.unwrap_err();
+    assert!(err.starts_with("CONFLICT") && err.contains("current_revision"), "a stale revision: {err}");
+    let gone = call(&state, "delete", json!({ "drone_id": free["drone_id"], "expected_revision": free["revision"] })).await.unwrap();
+    assert_eq!(gone["deleted"], true);
+    assert!(state.id_store.drone_get(free["drone_id"].as_str().unwrap()).unwrap().is_none());
+    assert!(state.id_store.drone_get(held["drone_id"].as_str().unwrap()).unwrap().is_some(), "the refused ones are still there");
+}
+
+fn chain(positions: [(f64, f64); 4]) -> DroneGraph {
+    let ids = ["a", "b", "c", "d"];
+    let nodes: Vec<Value> = ids.iter().zip(positions).map(|(id, (x, y))| json!({ "id": id, "position": { "x": x, "y": y }, "data": { "kind": "variables" } })).collect();
+    // a → b → c, and a → d: d sits beside b, in the second column.
+    let edges = json!([
+        { "id": "e1", "source": "a", "target": "b" }, { "id": "e2", "source": "b", "target": "c" }, { "id": "e3", "source": "a", "target": "d" }
+    ]);
+    serde_json::from_value(json!({ "nodes": nodes, "edges": edges })).unwrap()
+}
+
+#[test]
+fn nodes_with_no_position_go_in_columns_by_distance_and_a_placed_graph_is_left_alone() {
+    let mut g = chain([(0.0, 0.0); 4]);
+    lay_out(&mut g);
+    let at: Vec<(f64, f64)> = g.nodes.iter().map(|n| (n.position.x, n.position.y)).collect();
+    assert_eq!(at, [(0.0, 0.0), (COLUMN, 0.0), (2.0 * COLUMN, 0.0), (COLUMN, ROW)]);
+
+    let mut placed = chain([(0.0, 0.0), (10.0, 5.0), (0.0, 0.0), (0.0, 0.0)]);
+    lay_out(&mut placed);
+    assert_eq!((placed.nodes[1].position.x, placed.nodes[1].position.y), (10.0, 5.0));
+    assert_eq!(placed.nodes[2].position.x, 0.0, "one position of its own and the rest are left");
+
+    // A cycle ends: the passes are as many as there are nodes.
+    let mut cyc: DroneGraph = serde_json::from_value(json!({
+        "nodes": [node("a", json!({ "kind": "variables" })), node("b", json!({ "kind": "variables" }))],
+        "edges": [{ "id": "e1", "source": "a", "target": "b" }, { "id": "e2", "source": "b", "target": "a" }]
+    }))
+    .unwrap();
+    lay_out(&mut cyc);
+}
+
+#[tokio::test]
+async fn a_template_and_its_settings_make_a_drone_the_agent_owns() {
+    let state = crate::server::tests::test_state();
+    let tmp = tempfile::tempdir().unwrap();
+    let svc = jt::JobTemplates::new(tmp.path().join("job-templates"), &tmp.path().join("data"), &[]);
+    let dir = svc.templates_dir.join("acme.report");
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = json!({
+        "templateVersion": 1, "id": "acme.report", "name": "Report", "version": "1.0.0", "kind": "drone",
+        "description": "Say what the repository is.",
+        "params": { "type": "object", "properties": { "repo": { "type": "string" } }, "required": ["repo"] },
+        "trigger": { "kind": "manual" }
+    });
+    let graph = json!({ "nodes": [node("v", json!({ "kind": "variables", "entries": [] })), node("r", json!({ "kind": "response", "template": "{{param.repo}}" }))],
+        "edges": [{ "id": "e1", "source": "v", "target": "r" }] });
+    std::fs::write(dir.join("template.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+    std::fs::write(dir.join("graph.json"), serde_json::to_vec(&graph).unwrap()).unwrap();
+
+    let ask = json!({ "template": "acme.report", "params": { "repo": "acme/site" } });
+    let err = create_with(&state, ("agent-uid-1", "opaz"), &ask, Some(&svc)).unwrap_err();
+    assert!(err.starts_with("INVALID_ARG") && err.contains("isn't approved"), "a person approves a template first: {err}");
+    let hash = svc.get("acme.report").unwrap().0.hash;
+    svc.approve("acme.report", &hash, "").unwrap();
+
+    let made = create_with(&state, ("agent-uid-1", "opaz"), &ask, Some(&svc)).unwrap();
+    assert_eq!(made["name"], "Report");
+    let id = made["drone_id"].as_str().unwrap();
+    assert_eq!(stored(&state, id).graph.nodes[1].data["template"], "acme/site", "the setting is filled in");
+    assert_eq!(state.id_store.access_get(id).unwrap().owner, "opaz");
+    let err = create_with(&state, ("agent-uid-1", "opaz"), &ask, Some(&svc)).unwrap_err();
+    assert!(err.contains("exists already"), "the template's name is taken now: {err}");
+    let named = json!({ "template": "acme.report", "name": "Report 2", "params": { "repo": "acme/other" } });
+    assert!(create_with(&state, ("agent-uid-1", "opaz"), &named, Some(&svc)).is_ok());
+    assert!(create_with(&state, ("agent-uid-1", "opaz"), &ask, None).unwrap_err().contains("aren't available"));
+}
