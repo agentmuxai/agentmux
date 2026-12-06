@@ -158,21 +158,11 @@ function computeTheme(
         }
     }
     let bgcolor = themeCopy.background;
-    themeCopy.background = clearTerminalBackground(bgcolor);
+    themeCopy.background = "#00000000";
     return [themeCopy, bgcolor];
 }
 
-/** The terminal's own background, fully transparent so the pane's shows through. It keeps the theme's colour:
- *  xterm's WebGL renderer, with transparency on, paints a dim (SGR 2) cell with the RGB of this value and ignores
- *  its alpha, so `#00000000` drew every dim run, a pane note among them, on a black band in a light theme. */
-function clearTerminalBackground(background: string | undefined): string {
-    const parsed = background ? parseColor(background) : null;
-    if (!parsed) return "#00000000";
-    const hex = (v: number) => Math.round(v).toString(16).padStart(2, "0");
-    return `#${hex(parsed[0])}${hex(parsed[1])}${hex(parsed[2])}00`;
-}
-
-export { applyTransparencyToColor, clearTerminalBackground, computeTheme, tryDeriveTermThemeFromCss };
+export { applyTransparencyToColor, computeTheme, tryDeriveTermThemeFromCss };
 
 /**
  * A terminal pane's header name: the agent it runs (from `cmd:env`), else
