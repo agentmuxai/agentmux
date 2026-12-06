@@ -41,6 +41,8 @@
 /agentmux/reactive/availability	everyone	open
 /agentmux/reactive/ensure-signing-key	app only	refused: this route is for the AgentMux app itself, not for agents.
 /agentmux/reactive/history/search	everyone	open
+/agentmux/reactive/inbox	everyone	open
+/agentmux/reactive/inbox/ack	everyone	open
 /agentmux/reactive/inject	everyone	open
 /agentmux/reactive/inject-files	everyone	open
 /agentmux/reactive/poller/	app only	refused: this route is for the AgentMux app itself, not for agents.
