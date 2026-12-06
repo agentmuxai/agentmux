@@ -57,7 +57,9 @@ export function createStallWatch(log: (line: string) => void, now: () => number)
             logged = false;
             return;
         }
-        if (since == null) since = at;
+        // Missing samples are only named once their age is past the limit, so the hold began when the last one
+        // came, not now: counting from now would wait the limit twice.
+        if (since == null) since = at - (reasons.includes("no-samples") ? (t.sampleAgeMs ?? 0) : 0);
         if (logged || at - since < STALL_LOG_MS) return;
         logged = true;
         log(
