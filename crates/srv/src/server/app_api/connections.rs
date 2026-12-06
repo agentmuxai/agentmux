@@ -142,6 +142,13 @@ pub(crate) async fn conn_disconnect(broker: &Broker, data: &serde_json::Value) -
     Ok(())
 }
 
+/// The `tmux:path` override for `conn` (§3.1 of the tmux spec): the connection's own value,
+/// then the global one, as the durable tmux panes resolve it.
+fn tmux_path(state: &AppState, conn: &str) -> Option<String> {
+    let full = state.config_watcher.get_full_config();
+    crate::backend::tmux::path_override(Some(full.as_ref()), conn)
+}
+
 /// A host's durable sessions, for Connectors → Remotes' "Sessions…"
 /// (spec §7.6). Listing runs one fixed, read-only command over ssh, as the
 /// UI's other connection calls do. Ending one is the user's decision,
@@ -154,7 +161,8 @@ pub(crate) async fn conn_sessions(state: &AppState, data: &serde_json::Value) ->
         block_id: &block,
         auth_key: &state.auth_key,
     });
-    let list = sessions::list(&state.mstore, &conn, ask).await?;
+    let path = tmux_path(state, &conn);
+    let list = sessions::list(&state.mstore, &conn, ask, path.as_deref()).await?;
     // Connectors → Remotes shows the count without opening ssh itself.
     remotes::note_sessions(&conn, list.len());
     Ok(list)
@@ -178,7 +186,8 @@ pub(crate) async fn conn_session_end(state: &AppState, data: &serde_json::Value)
         block_id: &block,
         auth_key: &state.auth_key,
     };
-    sessions::end(&conn, &id, Some(ask)).await
+    let path = tmux_path(state, &conn);
+    sessions::end(&conn, &id, Some(ask), path.as_deref()).await
 }
 
 /// `remote.setconfig`.
@@ -336,8 +345,11 @@ async fn remove_helper(state: &AppState, connection: &str, block: &str) -> Resul
         return Err("removing the helper needs the pane asking, to ask the user in".into());
     }
     let ask = sessions::AskIn { block_id: block, auth_key: &state.auth_key };
-    let running = sessions::list(&state.mstore, &name, Some(ask)).await?;
-    let ends = match running.len() {
+    let path = tmux_path(state, &name);
+    let running = sessions::list(&state.mstore, &name, Some(ask), path.as_deref()).await?;
+    // Only the helper's sessions end with it; tmux sessions live on their own socket (§4.4).
+    let helper_sessions = running.iter().filter(|s| s.backend == sessions::BACKEND_HELPER).count();
+    let ends = match helper_sessions {
         0 => "No sessions are running there.".to_string(),
         1 => "The 1 session running there ends, with everything running in it.".to_string(),
         n => format!("The {n} sessions running there end, with everything running in them."),

@@ -119,6 +119,7 @@ function remote(name: string, over: Partial<RemoteRecord> = {}): RemoteRecord {
         platform: null,
         helper: { state: "absent", version: "", installed: false },
         sessions: null,
+        tmux: null,
         agents: [],
         settings: {},
         last_used_ms: null,
@@ -310,15 +311,36 @@ describe("the Remotes details, pinned", () => {
 
     it("follows the global term:tmuxfallback when the connection leaves it as in Settings, and the connection's On wins over a global Off", async () => {
         setFullConfigAtom({ settings: { "term:tmuxfallback": false } } as never);
-        await open([remote("db1")]);
+        await open([remote("db1", { tmux: "3.4" })]);
         const line = () => host.querySelector(".remotes-durable-here-line")?.textContent;
         const tmuxSelect = () => host.querySelectorAll<HTMLSelectElement>(".remotes-detail select")[2];
-        expect(line()).toBe("AgentMux helper, or a plain terminal (tmux fallback is off here)");
+        expect(line()).toBe("AgentMux helper, or none (plain terminal)");
         expect(tmuxSelect().value).toBe("default");
-        h.state.records = [remote("db1", { settings: { "term:tmuxfallback": true } })];
+        h.state.records = [remote("db1", { settings: { "term:tmuxfallback": true }, tmux: "3.4" })];
         await model.refresh();
         await flush();
-        expect(line()).toBe("AgentMux helper, or tmux when the helper can't be used, or a plain terminal");
+        expect(line()).toBe("AgentMux helper, or tmux 3.4, or none (plain terminal)");
         expect(tmuxSelect().value).toBe("on");
+    });
+
+    it("says which durable backends are actually there: the helper, the probed tmux version, or a plain terminal", async () => {
+        await open([remote("db1", { tmux: "3.4" })]);
+        const line = () => host.querySelector(".remotes-durable-here-line")?.textContent;
+        expect(line()).toBe("AgentMux helper, or tmux 3.4, or none (plain terminal)");
+        // A host that refuses the helper is still a tmux host (§4.5), and the line says what it
+        // can do, not what it refused.
+        h.state.records = [
+            remote("db1", { helper: { state: "never", version: "", installed: false }, tmux: "3.2a" }),
+        ];
+        await model.refresh();
+        await flush();
+        expect(line()).toBe("tmux 3.2a, or none (plain terminal)");
+        // No usable backend at all.
+        h.state.records = [
+            remote("db1", { helper: { state: "unsupported", version: "", installed: false }, tmux: null }),
+        ];
+        await model.refresh();
+        await flush();
+        expect(line()).toBe("none (plain terminal)");
     });
 });

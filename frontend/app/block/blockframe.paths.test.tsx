@@ -279,6 +279,26 @@ describe("the header", () => {
         const withHeader = setup({ noHeader: false });
         expect(q(withHeader.view.container, '[data-testid="stats"]')!.getAttribute("data-noheader")).toBe("false");
     });
+
+    it("shows the tmux chip in the pane's own header, whatever the pane labels say, beside the connection button", () => {
+        setFullConfigAtom({ settings: { "pane-labels": { enabled: false } } } as never);
+        const t = setup({
+            noHeader: false,
+            manageConnection: true,
+            meta: { view: "term", connection: "me@host", "remote:backend": "tmux" },
+        });
+        const header = q(t.view.container, ".block-frame-default-header") as HTMLElement;
+        const chip = q(header, ".block-frame-backend-tag") as HTMLElement;
+        expect(chip).not.toBeNull();
+        expect(chip.textContent).toBe("tmux");
+        expect(chip.querySelector(".ui-tag")?.getAttribute("title")).toContain("tmux");
+        expect(chip.previousElementSibling?.classList.contains("connection-button")).toBe(true);
+    });
+
+    it("shows no tmux chip for a pane whose durable session the helper holds", () => {
+        const t = setup({ noHeader: false, meta: { view: "term", "remote:backend": "helper" } });
+        expect(q(t.view.container, ".block-frame-backend-tag")).toBeNull();
+    });
 });
 
 describe("the stats badge", () => {

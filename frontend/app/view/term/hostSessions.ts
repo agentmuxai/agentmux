@@ -51,7 +51,9 @@ export function buildHostSessionsMenu(
                   : s.blockid
                     ? "another pane"
                     : "no pane";
-        const label = `${s.id.slice(0, 12)} · ${formatBytes(s.bytes)} · ${where}`;
+        // A tmux session reports no output size: it is marked instead (§4.1, §4.4).
+        const held = s.backend === "tmux" ? "tmux" : formatBytes(s.bytes);
+        const label = `${s.id.slice(0, 12)} · ${held} · ${where}`;
         if (s.exited != null) {
             return { label, enabled: false };
         }

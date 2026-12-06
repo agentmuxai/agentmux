@@ -15,9 +15,14 @@ use crate::backend::blockcontroller::durable_ssh::{
 };
 use crate::backend::obj::{self, Block};
 use crate::backend::storage::store::Store;
+use crate::backend::tmux::{self, Socket};
 
 /// `ssh` exits 127 when the remote shell cannot find the command: no helper.
 const EXIT_COMMAND_NOT_FOUND: i32 = 127;
+
+/// The backend holding a listed session: AgentMux's helper (the framed daemon) or tmux.
+pub const BACKEND_HELPER: &str = "helper";
+pub const BACKEND_TMUX: &str = "tmux";
 
 /// How long listing or ending may take. ssh may first ask the user something
 /// (askpass: a password, a passphrase, a new host key), and its dialog waits
@@ -42,6 +47,8 @@ pub struct HostSession {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub blockid: Option<String>,
+    /// Which backend holds it: `helper` (AgentMux's daemon) or `tmux` (§4.1, §4.4).
+    pub backend: String,
 }
 
 /// The helper's `list`: one `id end exited` line per session, `exited` a code
@@ -63,7 +70,25 @@ pub fn parse_list(text: &str) -> Vec<HostSession> {
                 bytes: end.parse().ok()?,
                 exited,
                 blockid: None,
+                backend: BACKEND_HELPER.to_string(),
             })
+        })
+        .collect()
+}
+
+/// The tmux sessions on AgentMux's own socket: one session name per line, names AgentMux will
+/// accept only (§4.2, §4.4). tmux reports no output size, so `bytes` is 0 and the list shows the
+/// `tmux` mark instead.
+pub fn parse_tmux_list(text: &str) -> Vec<HostSession> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| valid_session_id(line))
+        .map(|id| HostSession {
+            id: id.to_string(),
+            bytes: 0,
+            exited: None,
+            blockid: None,
+            backend: BACKEND_TMUX.to_string(),
         })
         .collect()
 }
@@ -105,29 +130,55 @@ fn host_for(
     Ok((host, grant))
 }
 
-/// The sessions on `conn`'s host, each with its pane. A host without this
-/// version's helper has none.
+/// The tmux sessions on `conn`'s host, from AgentMux's own server only (§4.2, §3.5). Best
+/// effort: a host with no tmux, or whose probe cannot run here, lists none, and the helper's
+/// sessions are still returned by [`list`].
+async fn tmux_sessions(conn: &str, path_override: Option<&str>) -> Vec<HostSession> {
+    let Ok(probe) = tmux::probe_cached(conn, path_override).await else {
+        return Vec::new();
+    };
+    let words = ["list-sessions", "-F", "#{session_name}"];
+    let Ok(out) = probe.run(&Socket::agentmux(), &words).await else {
+        return Vec::new();
+    };
+    if !out.success() {
+        return Vec::new();
+    }
+    parse_tmux_list(&out.stdout_lossy())
+}
+
+/// The sessions on `conn`'s host, each with its pane: the helper's and tmux's, marked by
+/// `backend`. A host without this version's helper has none of the helper's.
 pub async fn list(
     store: &Store,
     conn: &str,
     ask: Option<AskIn<'_>>,
+    path_override: Option<&str>,
 ) -> Result<Vec<HostSession>, String> {
     let (host, _grant) = host_for(conn, ask)?;
+    let mut sessions = Vec::new();
     let out = host
         .run(&format!("{} list", helper_path()), None, LIMIT)
         .await?;
-    if out.code == Some(EXIT_COMMAND_NOT_FOUND) {
-        return Ok(Vec::new());
+    if out.code != Some(EXIT_COMMAND_NOT_FOUND) {
+        sessions.extend(parse_list(&out.ok()?));
     }
-    let mut sessions = parse_list(&out.ok()?);
+    sessions.extend(tmux_sessions(conn, path_override).await);
     let blocks = store.get_all::<Block>().map_err(|e| e.to_string())?;
     attribute(&mut sessions, &blocks, conn);
     Ok(sessions)
 }
 
-/// End session `id` on `conn`'s host: its shell and everything it started.
-/// `false` if the host had no such session.
-pub async fn end(conn: &str, id: &str, ask: Option<AskIn<'_>>) -> Result<bool, String> {
+/// End session `id` on `conn`'s host: its shell and everything it started. `false` if the host
+/// had no such session. The helper is asked first; a session that is not the helper's (or a host
+/// without this version's helper) may be one of tmux's, which is ended on AgentMux's own socket
+/// (§4.4).
+pub async fn end(
+    conn: &str,
+    id: &str,
+    ask: Option<AskIn<'_>>,
+    path_override: Option<&str>,
+) -> Result<bool, String> {
     if !valid_session_id(id) {
         return Err(format!("{id:?} is not a session id"));
     }
@@ -139,10 +190,19 @@ pub async fn end(conn: &str, id: &str, ask: Option<AskIn<'_>>) -> Result<bool, S
             LIMIT,
         )
         .await?;
-    if out.code == Some(EXIT_COMMAND_NOT_FOUND) {
-        return Ok(false);
+    if out.code == Some(0) && out.ok()?.trim() == "ok" {
+        return Ok(true);
     }
-    Ok(out.ok()?.trim() == "ok")
+    let Ok(probe) = tmux::probe_cached(conn, path_override).await else {
+        return Ok(false);
+    };
+    let Ok(out) = probe
+        .run(&Socket::agentmux(), &["kill-session", "-t", id])
+        .await
+    else {
+        return Ok(false);
+    };
+    Ok(out.success())
 }
 
 #[cfg(test)]
@@ -160,13 +220,39 @@ mod tests {
                     id: "amx-1".into(),
                     bytes: 1024,
                     exited: None,
-                    blockid: None
+                    blockid: None,
+                    backend: BACKEND_HELPER.into()
                 },
                 HostSession {
                     id: "amx-2".into(),
                     bytes: 7,
                     exited: Some(0),
-                    blockid: None
+                    blockid: None,
+                    backend: BACKEND_HELPER.into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn tmux_sessions_are_read_from_agentmuxs_own_server_and_marked() {
+        let got = parse_tmux_list("amx-1\n\n  amx-2  \r\nnot a name\n../x\n");
+        assert_eq!(
+            got,
+            vec![
+                HostSession {
+                    id: "amx-1".into(),
+                    bytes: 0,
+                    exited: None,
+                    blockid: None,
+                    backend: BACKEND_TMUX.into()
+                },
+                HostSession {
+                    id: "amx-2".into(),
+                    bytes: 0,
+                    exited: None,
+                    blockid: None,
+                    backend: BACKEND_TMUX.into()
                 },
             ]
         );

@@ -532,6 +532,14 @@
     min-width: 0;
 }
 
+// The `tmux` chip: a fixed-width item beside the connection button, never squeezed by the
+// header's other content.
+.block-frame-backend-tag {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+}
+
 // Inside the range the strip is a plain flex item: the range is the scroller now.
 .block-frame-header-scroll .block-frame-default-header-tabstrip {
     flex: 0 0 auto;
