@@ -485,10 +485,28 @@ $browser-nav-stack-below: 388px;
     .browser-driven-by-message {
         flex: 1 1 18em;
         min-width: 0;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        column-gap: var(--space-2);
+        row-gap: 0;
+    }
 
-        > * + * {
-            margin-left: var(--space-2);
-        }
+    // Auto-approve's sites are a count; the list is in the popover on the chip, so the strip never grows with it.
+    .browser-sites-chip {
+        flex: none;
+        white-space: nowrap;
+    }
+
+    .browser-bypass-left {
+        flex: none;
+        white-space: nowrap;
+        color: var(--secondary-text-color);
+    }
+
+    // A narrow pane: the buttons are icons (Stop keeps a word), so the row still fits; under that it wraps to two rows.
+    &--narrow .browser-driven-by-actions {
+        flex-wrap: nowrap;
     }
 
     .browser-driven-by-actions {
@@ -553,6 +571,28 @@ $browser-nav-stack-below: 388px;
 
         > i {
             color: var(--attention-color);
+        }
+    }
+}
+
+// The sites Auto-approve covers, in a popover on the strip's "6 sites" chip: one a line, as long as the list is.
+.browser-sites-popover {
+    padding: var(--space-2) var(--space-3);
+    font-size: var(--text-sm);
+    max-width: 28em;
+
+    .browser-sites-popover-head {
+        color: var(--secondary-text-color);
+        margin-bottom: var(--space-1);
+    }
+
+    .browser-sites-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+
+        li {
+            overflow-wrap: anywhere;
         }
     }
 }

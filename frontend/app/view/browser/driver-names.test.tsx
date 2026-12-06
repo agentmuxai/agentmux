@@ -61,7 +61,7 @@ describe("the agent a browser pane names", () => {
         const { model, setBypass } = fakeModel();
         setBypass({ agent: "tess-2", origins: ["https://example.com"], minutes: 60, expires_at: Date.now() + 3_600_000 } as BrowserBypass);
         const { container } = render(() => <DrivenByStrip model={model} agent="tess-2" />);
-        expect(container.textContent).toContain("Auto-approve on: Tess's clicks");
+        expect(container.textContent).toContain("Auto-approve on: Tess");
         expect(container.textContent).not.toContain("tess-2");
     });
 
