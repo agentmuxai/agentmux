@@ -10,6 +10,8 @@
 //   { "images": [
 //       { "file": "ui-agent.webp", "shot": "agent-conversation", "width": 960, "quality": 82 },
 //       { "file": "ui-tower.webp", "shot": "widget-tower", "size": "small" },
+//       { "file": "ui-boards.webp", "shot": "landing-scene-security", "width": 960,
+//         "crop": { "x": 0, "y": 0, "width": 0.6, "height": 0.7 } },
 //       { "file": "ui-swarm-follows.mp4", "clip": "swarm-follows-agent", "width": 1280,
 //         "poster": "ui-swarm-follows-poster.webp", "posterAt": 6 } ] }
 //
@@ -25,6 +27,33 @@ import { runImages } from "./publish.mjs";
 
 /** A manifest file name: a bare name in public/screenshots, nothing that walks out of it. */
 const SAFE_NAME = /^[a-z0-9][a-z0-9._-]*\.(webp|mp4)$/;
+
+/**
+ * What is wrong with an entry's `crop`, or null. A crop is a rectangle of the source as fractions of its width and
+ * height: `{ "x": 0.5, "y": 0, "width": 0.5, "height": 0.6 }` is the top 60% of the right half. Fractions, not pixels,
+ * so the same entry works at any capture scale. It lets a section show one detail of a whole-workspace scene (the
+ * landing's scenes are captured once and cropped, never taken again as separate one-pane shots).
+ */
+function cropProblem(crop) {
+    if (typeof crop !== "object" || crop === null || Array.isArray(crop)) return "must be { x, y, width, height }";
+    const keys = Object.keys(crop).sort().join(",");
+    if (keys !== "height,width,x,y") return "must have exactly x, y, width and height";
+    for (const k of ["x", "y", "width", "height"]) {
+        if (typeof crop[k] !== "number" || !Number.isFinite(crop[k])) return `${k} must be a number`;
+    }
+    if (crop.x < 0 || crop.y < 0) return "x and y must not be negative";
+    if (!(crop.width > 0) || !(crop.height > 0)) return "width and height must be more than 0";
+    if (crop.x + crop.width > 1 + 1e-9 || crop.y + crop.height > 1 + 1e-9) return "must stay inside the source (x + width and y + height at most 1)";
+    return null;
+}
+
+/** ffmpeg's crop filter for an entry's `crop` (empty without one). Rounded to whole pixels, even for H.264. */
+function cropFilter(entry) {
+    const c = entry.crop;
+    if (!c) return [];
+    const f = (v) => v.toFixed(6);
+    return [`crop=w=trunc(iw*${f(c.width)}/2)*2:h=trunc(ih*${f(c.height)}/2)*2:x=trunc(iw*${f(c.x)}):y=trunc(ih*${f(c.y)})`];
+}
 
 /** Validates the manifest; returns its entries or throws, listing every problem. */
 export function readManifest(manifest) {
@@ -46,6 +75,10 @@ export function readManifest(manifest) {
         if (e?.poster && !e?.clip) errors.push(`${at}: only a clip has a poster`);
         if (e?.poster && extname(e.poster) !== ".webp") errors.push(`${at}: a poster is .webp`);
         if (e?.posterAt != null && (!e?.poster || typeof e.posterAt !== "number" || !(e.posterAt >= 0))) errors.push(`${at}: posterAt is a number of seconds, for a clip with a poster`);
+        if (e?.crop != null) {
+            const problem = cropProblem(e.crop);
+            if (problem) errors.push(`${at}: crop ${problem}`);
+        }
     });
     if (errors.length) throw new Error(`manifest.json:\n  ${errors.join("\n  ")}`);
     return entries;
@@ -78,7 +111,8 @@ export function landingPlan(entries, images) {
 
 /** The ffmpeg runs that produce an entry's file(s) from `source` into `dir`. */
 export function encodeCommands(entry, source, dir) {
-    const scale = entry.width ? [`scale=${entry.width}:-2:flags=lanczos`] : [];
+    // The crop comes first, so `width` is the width of the cropped picture.
+    const scale = [...cropFilter(entry), ...(entry.width ? [`scale=${entry.width}:-2:flags=lanczos`] : [])];
     const quiet = ["-hide_banner", "-loglevel", "error", "-y"];
     const webp = (vf, out, at) => [...quiet, ...(at ? ["-ss", String(at)] : []), "-i", source, ...(vf.length ? ["-vf", vf.join(",")] : []), "-frames:v", "1", "-c:v", "libwebp", "-quality", String(entry.quality ?? 82), "-compression_level", "6", out];
     if (entry.shot) return [{ file: entry.file, args: webp(scale, join(dir, entry.file)) }];

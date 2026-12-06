@@ -110,6 +110,33 @@ describe("encodeCommands", () => {
         expect(args).toContain("-ss 6.5 -i /run/c.mp4");
     });
 
+    it("a crop is applied before the scale, so the width is the cropped picture's, and on a clip's poster too", () => {
+        const crop = { x: 0.5, y: 0.25, width: 0.5, height: 0.5 };
+        const [c] = encodeCommands({ file: "ui-boards.webp", shot: "s", width: 960, crop }, "/run/s.png", "/tmp");
+        const vf = c.args[c.args.indexOf("-vf") + 1];
+        expect(vf).toBe("crop=w=trunc(iw*0.500000/2)*2:h=trunc(ih*0.500000/2)*2:x=trunc(iw*0.500000):y=trunc(ih*0.250000),scale=960:-2:flags=lanczos");
+        const [mp4, poster] = encodeCommands({ file: "c.mp4", clip: "c", width: 800, poster: "c-poster.webp", crop }, "/run/c.mp4", "/tmp");
+        expect(mp4.args.join(" ")).toContain("-vf crop=w=trunc(iw*0.500000/2)*2");
+        expect(poster.args.join(" ")).toContain("-vf crop=w=trunc(iw*0.500000/2)*2");
+        // No crop: the filter chain is what it was.
+        const [plain] = encodeCommands({ file: "p.webp", shot: "s", width: 960 }, "/run/s.png", "/tmp");
+        expect(plain.args.join(" ")).toContain("-vf scale=960:-2:flags=lanczos -frames:v 1");
+    });
+
+    it("refuses a crop that isn't four fractions inside the source", () => {
+        const bad = (crop) => () => readManifest({ images: [{ file: "a.webp", shot: "s", crop }] });
+        expect(bad("half")).toThrow(/crop must be \{ x, y, width, height \}/);
+        expect(bad([0, 0, 1, 1])).toThrow(/crop must be \{ x, y, width, height \}/);
+        expect(bad({ x: 0, y: 0, width: 1 })).toThrow(/exactly x, y, width and height/);
+        expect(bad({ x: 0, y: 0, width: 1, height: 1, extra: 2 })).toThrow(/exactly x, y, width and height/);
+        expect(bad({ x: "0", y: 0, width: 1, height: 1 })).toThrow(/x must be a number/);
+        expect(bad({ x: -0.1, y: 0, width: 1, height: 1 })).toThrow(/must not be negative/);
+        expect(bad({ x: 0, y: 0, width: 0, height: 1 })).toThrow(/more than 0/);
+        expect(bad({ x: 0.6, y: 0, width: 0.5, height: 1 })).toThrow(/stay inside the source/);
+        expect(bad({ x: 0, y: 0.6, width: 1, height: 0.5 })).toThrow(/stay inside the source/);
+        expect(() => readManifest({ images: [{ file: "a.webp", shot: "s", crop: { x: 0, y: 0, width: 1, height: 1 } }] })).not.toThrow();
+    });
+
     it("refuses a posterAt that isn't a number of seconds, or without a poster", () => {
         expect(() => readManifest({ images: [{ file: "c.mp4", clip: "c", poster: "p.webp", posterAt: "6" }] })).toThrow(/posterAt is a number/);
         expect(() => readManifest({ images: [{ file: "c.mp4", clip: "c", posterAt: 6 }] })).toThrow(/posterAt is a number/);
