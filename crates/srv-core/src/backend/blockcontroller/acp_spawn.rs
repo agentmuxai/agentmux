@@ -757,25 +757,9 @@ impl AcpStdoutReader {
             state.turn_over = turn_is_over;
             if turn_is_over {
                 self.health_clone.set_active_turn(false);
-                // Publish the flip so live controllerstatus
-                // subscribers see "turn ended" immediately,
-                // mirroring persistent/stdout_reader.rs's matching publish
-                // on its own normal (non-kill, non-exit)
-                // turn-end path. Without this, nothing
-                // publishes turn_active: false for an ACP
-                // controller (OpenClaw/Copilot/Pi in
-                // catalog.ts) until kill or process exit —
-                // a normal turn-end here left the frontend's
-                // `wasTurnActive` signal (fed only by live
-                // controllerstatus events, never local
-                // state) stuck at its last-seen value,
-                // stranding useAgentCommands.ts's
-                // flushPendingControllerRefresh (which
-                // requires isBackendTurnConfirmedIdle —
-                // wasTurnActive === false — before running a
-                // /login-deferred controller restart) until
-                // an unrelated event happened to republish
-                // status (#2338).
+                // Publish turn_active: false now. Nothing else does for an ACP
+                // controller until kill or exit, so wasTurnActive stays stuck and a
+                // /login-deferred restart never runs (#2338).
                 if let Some(ref broker) = self.broker_clone {
                     let status = {
                         let locked = self.inner_clone.lock().unwrap();
@@ -788,6 +772,13 @@ impl AcpStdoutReader {
                         )
                     };
                     super::super::publish_controller_status(broker, &status);
+                }
+                let unannounced = {
+                    let inner = self.inner_clone.lock().unwrap();
+                    inner.session_id.is_some() && inner.announced_commands.is_none()
+                };
+                if unannounced {
+                    crate::backend::context_reading::note_acp_commands(&self.block_id_stdout, false);
                 }
                 let clean = json.get("error").is_none();
                 if let Some(note) = crate::backend::context_reading::acp_compaction_turn_ended(&self.block_id_stdout, resolved_id, clean) {
@@ -1427,9 +1418,9 @@ mod brake_tests {
     async fn the_compaction_request_follows_what_the_harness_announced() {
         let c = AcpController::new("tab".into(), "acp-request".into(), None, None, None, None);
         let r = reader_of(&c);
-        assert!(c.compaction_request().unwrap_err().contains("Agents fresh"), "nothing announced yet");
+        assert_eq!(c.compaction_request(), Err(crate::backend::context_reading::ACP_NO_COMPACT));
         r.handle_line(announce(&["init", "review"]));
-        assert!(c.compaction_request().unwrap_err().contains("announced no compaction command"));
+        assert_eq!(c.compaction_request(), Err(crate::backend::context_reading::ACP_NO_COMPACT));
         r.handle_line(announce(&["compact"]));
         assert_eq!(c.compaction_request(), Ok(false));
         r.handle_line(json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "available_commands_update", "availableCommands": [{ "name": "compact", "description": "x", "input": { "hint": "instructions" } }] } } }).to_string());
@@ -1472,21 +1463,26 @@ mod brake_tests {
         crate::backend::context_reading::forget(&block);
     }
 
-    /// No announcement, and an announcement that has no `compact`, both send nothing. Only the second says so.
+    /// After the session's first turn, silence means it can't be compacted. A later `compact` clears that;
+    /// a list without it sets it again. An error turn counts. Nothing is sent, including before the turn.
     #[tokio::test]
     async fn a_harness_without_the_compact_command_gets_none() {
         let block = format!("acp-auto-{}", uuid::Uuid::new_v4());
         let (c, mut rx) = controller_in_session(&block);
         let r = reader_for(&c, &block);
-        one_turn(&r, &c, &mut rx, "work", 700_000);
-        assert!(rx.try_recv().is_err(), "nothing announced");
-        let reading = crate::backend::context_reading::get(&block).unwrap();
-        assert_eq!(crate::backend::context_reading::acp_compact_note(&reading), None);
+        let note = || crate::backend::context_reading::get(&block).and_then(|reading| crate::backend::context_reading::acp_compact_note(&reading));
+        assert_eq!(note(), None, "before any turn");
+        c.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+        let (id, _) = prompt_sent(&mut rx);
+        r.handle_line(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": "model error" } }).to_string());
+        assert_eq!(note(), Some(crate::backend::context_reading::ACP_NO_COMPACT));
+        assert!(rx.try_recv().is_err(), "an error turn sends nothing");
+        r.handle_line(announce(&["compact"]));
+        assert_eq!(note(), None, "a compact command clears it");
         r.handle_line(announce(&["init", "review"]));
+        assert_eq!(note(), Some(crate::backend::context_reading::ACP_NO_COMPACT));
         one_turn(&r, &c, &mut rx, "work", 700_000);
-        assert!(rx.try_recv().is_err(), "announced commands do not include compact");
-        let reading = crate::backend::context_reading::get(&block).unwrap();
-        assert_eq!(crate::backend::context_reading::acp_compact_note(&reading), Some(crate::backend::context_reading::ACP_NO_COMPACT));
+        assert!(rx.try_recv().is_err(), "a list without compact sends nothing");
         crate::backend::context_reading::forget(&block);
     }
 }

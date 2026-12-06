@@ -600,8 +600,9 @@ pub fn cancel_acp_compaction(block_id: &str) {
     });
 }
 
-/// The sentence a context fact carries when the harness announced commands and compaction is not one of them.
-pub const ACP_NO_COMPACT: &str = "this harness announced no compaction command; Agents fresh starts a new session";
+/// The context fact, and the `Agents compact` refusal, when this harness cannot be compacted:
+/// it announced no commands, or its list left `compact` out.
+pub const ACP_NO_COMPACT: &str = "this harness can't be compacted by AgentMux; start fresh";
 
 /// The harness announced its commands. `offers_compact` is whether `compact` is one of them.
 pub fn note_acp_commands(block_id: &str, offers_compact: bool) {
@@ -615,7 +616,7 @@ pub fn forget_acp_commands(block_id: &str) {
     }
 }
 
-/// The context-fact sentence when this harness announced no compaction, else nothing.
+/// The context-fact sentence when this harness cannot be compacted, else nothing.
 pub fn acp_compact_note(r: &ContextReading) -> Option<&'static str> {
     (r.acp_offers_compact == Some(false)).then_some(ACP_NO_COMPACT)
 }
