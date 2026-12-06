@@ -437,6 +437,8 @@
     "browser.driven.sites.one": "{{count}} site",
     "browser.driven.sites.other": "{{count}} sites",
     "browser.driven.sitesHead": "{{agent}}'s clicks go through without asking on:",
+    "browser.driven.powers.one": "{{count}} power",
+    "browser.driven.powers.other": "{{count}} powers",
     "browser.driven.stopAutoApprove": "Stop auto-approve",
     "browser.driven.stop": "Stop",
     "browser.driven.confirmLabel": "Turn on auto-approve",

@@ -192,13 +192,31 @@ export function BypassStrip(props: Part & { grant: () => BrowserBypass }): JSX.E
                             <Rich k="browser.driven.bypassOn" params={{ agent: agentDisplayName(b().agent) }} />
                         </span>
                         <SitesChip origins={b().origins} agent={agentDisplayName(b().agent)} />
-                        <For each={powerChips(b().powers)}>
-                            {(c) => (
-                                <Tag tone="warn" size="xs" detail={c.tip}>
-                                    {c.label}
-                                </Tag>
-                            )}
-                        </For>
+                        {/* Narrow with several powers: one chip, so the powers never take a row of their own. */}
+                        <Show
+                            when={t.narrow() && powerChips(b().powers).length > 1}
+                            fallback={
+                                <For each={powerChips(b().powers)}>
+                                    {(c) => (
+                                        <Tag tone="warn" size="xs" detail={c.tip}>
+                                            {c.label}
+                                        </Tag>
+                                    )}
+                                </For>
+                            }
+                        >
+                            <Tag
+                                tone="warn"
+                                size="xs"
+                                detail={
+                                    <ul class="browser-power-list">
+                                        <For each={powerChips(b().powers)}>{(c) => <li>{c.tip}</li>}</For>
+                                    </ul>
+                                }
+                            >
+                                {tr("browser.driven.powers", { count: powerChips(b().powers).length })}
+                            </Tag>
+                        </Show>
                         <span class="browser-bypass-left">{leftLabel(b().always, model.bypassMinutesLeft())}</span>
                     </Show>
                 </Show>

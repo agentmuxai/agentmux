@@ -254,6 +254,25 @@ describe("DrivenByStrip", () => {
             expect(screen.getByText("Stop auto-approve").className).toContain("ui-tone-danger");
         });
 
+        it("folds several powers into one chip when narrow, and lists them all in its tip", () => {
+            const { model, setBypassMeta } = fakeModel();
+            render(() => <DrivenByStrip model={model} agent="Naki" />);
+            setBypassMeta({ agent: "Naki", origins: ["https://github.com"], minutes: 60, expires_at: Date.now() + 3_600_000, powers: ["clicks", "terminal", "enter_space", "uploads"] });
+            const strip = screen.getByRole("status");
+            width(900);
+            expect(strip.textContent).toContain("Enter and Space");
+            width(480);
+            expect(strip.textContent).toContain("3 powers");
+            // The labels are folded away; each power is still said, in full, in the chip's description.
+            expect(strip.textContent).not.toContain("Terminal");
+            expect(strip.textContent).not.toContain("Uploads");
+            expect(strip.textContent).toContain("It presses Enter and Space, each as the click it is");
+            // One power stays as itself.
+            setBypassMeta({ agent: "Naki", origins: ["https://github.com"], minutes: 60, expires_at: Date.now() + 3_600_000, powers: ["clicks", "uploads"] });
+            expect(strip.textContent).toContain("Uploads");
+            expect(strip.textContent).not.toContain("1 power");
+        });
+
         it("keeps the last look while the strip measures nothing, as in a hidden tab", () => {
             const { model, setBypassMeta } = fakeModel();
             render(() => <DrivenByStrip model={model} agent="Naki" />);
