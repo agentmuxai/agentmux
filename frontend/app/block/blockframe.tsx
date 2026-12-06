@@ -6,7 +6,7 @@ import { PaneGrip } from "@/app/element/PaneGrip";
 import { blockViewToIcon, blockViewToName, ConnectionButton, getBlockHeaderIcon, Input, NumActiveConnColors } from "@/app/block/blockutil";
 import { paneTabCapability, paneTabLabelFor } from "@/app/store/pane-tab-registry";
 import { Button } from "@/app/element/button";
-import { PaneRestoreGlyph } from "@/app/element/pane-control-glyphs";
+import { PaneMaximizeGlyph, PaneRestoreGlyph } from "@/app/element/pane-control-glyphs";
 import { redactSecrets } from "@/app/errors/redact";
 import { ChangeConnectionBlockModal } from "@/app/modals/conntypeahead";
 import { connBarShows } from "@/app/store/conn-status-rules";
@@ -386,7 +386,7 @@ function OptMinimizeButton(props: { minimized: boolean; toggleMinimize: (opts?: 
 function OptMagnifyButton(props: { magnified: boolean; toggleMagnify: () => void; disabled: boolean; alone?: boolean }): JSX.Element {
     const magnifyDecl = createMemo<IconButtonDecl>(() => ({
         elemtype: "iconbutton",
-        icon: props.magnified ? <PaneRestoreGlyph /> : "regular@window-maximize",
+        icon: props.magnified ? <PaneRestoreGlyph /> : <PaneMaximizeGlyph />,
         title: props.magnified ? "Restore" : "Maximize",
         click: props.toggleMagnify,
         disabled: props.disabled,

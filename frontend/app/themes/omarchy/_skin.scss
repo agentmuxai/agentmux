@@ -108,3 +108,12 @@
         font-weight: 400;
     }
 }
+
+// Toggle switches: hard corners and a square thumb. Omarchy rounds nothing (rounding 0), so the track and the thumb
+// lose the pill shape.
+:root[data-skin="omarchy"] {
+    .ui-switch,
+    .ui-switch-thumb {
+        border-radius: 0;
+    }
+}

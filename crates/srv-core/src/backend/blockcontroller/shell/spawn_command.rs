@@ -57,7 +57,7 @@ impl ShellController {
                 dest,
                 what,
                 askpass_secret,
-                &self.pane_key(),
+                &self.pane_key(block_meta),
                 &self.block_id,
             ));
         }
@@ -250,11 +250,16 @@ impl ShellController {
 
     /// What a pane's processes hold where the instance key goes: the grant of the agent the pane is, or is a shell of; a
     /// person's terminal holds the key, as `muxsh` and `muxspect` there act as the person.
-    pub(super) fn pane_key(&self) -> String {
+    pub(super) fn pane_key(&self, block_meta: &MetaMapType) -> String {
         let agent_block = self.agent_block_of_shell().unwrap_or_else(|| self.block_id.clone());
+        // A pane an agent opened names the agent, in meta only srv writes.
+        let opener = obj::meta_get_string(block_meta, crate::backend::host_grant::META_KEY_OPENED_BY_AGENT, "");
         self.mstore
             .as_ref()
-            .and_then(|mstore| crate::backend::host_grant::key_for_agent_block(mstore, &agent_block))
+            .and_then(|mstore| {
+                crate::backend::host_grant::key_for_agent_block(mstore, &agent_block)
+                    .or_else(|| (!opener.is_empty()).then(|| crate::backend::host_grant::key_for_agent_uid(mstore, &opener)).flatten())
+            })
             .unwrap_or_else(|| {
                 if agent_block != self.block_id {
                     tracing::warn!(block_id = %self.block_id, agent_block, "an agent's shell has no grant for its agent, so it keeps the instance key");
@@ -283,7 +288,7 @@ impl ShellController {
         if let Ok(local_url) = std::env::var("AGENTMUX_LOCAL_URL") {
             cmd.env("AGENTMUX_LOCAL_URL", &local_url);
         }
-        let key = self.pane_key();
+        let key = self.pane_key(block_meta);
         if !key.is_empty() {
             cmd.env("AGENTMUX_AUTH_KEY", &key);
         }
