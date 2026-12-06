@@ -1,0 +1,189 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The `landing-scenes` suite: one whole-window shot per mode of work for agentmux.ai (scenes.mjs), each with several
+// scripted agents working at once (agents.mjs) and the panes that work would have open (a browser on a made-up local site,
+// an editor, a terminal, Swarm, Kanban, Audit, Connectors, Memory, Tower). The landing's manifest crops the detail shots
+// it needs out of these captures (publish-landing.mjs `crop`).
+//
+//   AGENTMUX_HOME_OVERRIDE=<capture home> DEMO_DIR=<demo folder>/acme-web \
+//     node scripts/ui-screenshots/capture.mjs --suite landing-scenes --port N [--only landing-scene-security]
+//
+// Same instance and prerequisites as the other suites (README.md): an isolated instance prepared with demo-env.mjs, with
+// the terminal's WebGL off. This suite adds the projects the scenes open next to acme-web and serves the demo pages on
+// 127.0.0.1 for as long as the capture runs. Set LANDING_CHROME_ZOOM (a factor such as 0.85) to capture at a lower chrome
+// zoom so six to eight panes read; the capture also looks at the result before it is published, as for every shot.
+
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CAPTURE_SCALE } from "../lib/crisp.mjs";
+import { homeProblem, installFakeClaude } from "../install-fake-claude.mjs";
+import { createAgent, deleteAgent, send, setup as agentSetup, waitFor } from "../agent-shots.mjs";
+import { closeTab, openNewTab, VISIBLE_BLOCK_IDS } from "../widget-shots.mjs";
+import { demoPathProblem } from "../demo-env.mjs";
+import { agentsOf, scenesScript } from "./agents.mjs";
+import { SCENES, withRoot } from "./scenes.mjs";
+import { serveSite, writeSceneProjects } from "./site.mjs";
+
+/** acme-web, the project demo-env.mjs makes; the scene projects sit beside it. */
+const DEMO = process.env.DEMO_DIR || "D:/demo/acme-web";
+const ROOT = DEMO.replace(/[\\/]+$/, "").replace(/\\/g, "/").replace(/\/[^/]+$/, "");
+
+/** The window at a size where eight panes have room: the same 16:10 as the other whole-window shots, larger. */
+const SCENE_VIEWPORT = { width: 1920, height: 1200, scale: CAPTURE_SCALE };
+const CHROME_ZOOM_KEY = "agentmux:chrome-zoom";
+const BLOCK_IDS = `[...document.querySelectorAll('.pane-stack [data-blockid]')].map(e => e.getAttribute('data-blockid'))`;
+
+const blockOf = (paneSelector) => /data-blockid="([^"]+)"/.exec(paneSelector)?.[1];
+
+/** A pane opened with `pane.open` (the RPC the app's own panes use), waited for until it mounts. */
+async function openPane(session, tabId, args) {
+    const before = new Set(await session.evaluate(BLOCK_IDS));
+    await session.evaluate(`TabRpcClient.rpcCall("pane.open", ${JSON.stringify({ origin_tab_id: tabId, ...args })}, {})`);
+    for (let t = 0; t < 60; t++) {
+        const id = (await session.evaluate(BLOCK_IDS)).find((b) => !before.has(b));
+        if (id) return id;
+        await session.wait(250);
+    }
+    throw new Error(`a ${args.view} pane didn't open`);
+}
+
+/** Types a line into a terminal's shell, as if typed and Enter pressed. */
+async function sendLine(session, blockId, line) {
+    const data = Buffer.from(`${line}\r`).toString("base64");
+    await session.evaluate(`RpcApi.ControllerInputCommand(TabRpcClient, { blockid: ${JSON.stringify(blockId)}, inputdata64: ${JSON.stringify(data)} })`);
+}
+
+/** The chrome zoom set for this page (the app reads it from the session on load), then the page reloaded so it applies. */
+async function setChromeZoom(session, factor) {
+    await session.evaluate(`sessionStorage.setItem(${JSON.stringify(CHROME_ZOOM_KEY)}, ${JSON.stringify(String(factor))})`);
+    await session.evaluate("location.reload()");
+    await session.wait(1500);
+    await waitFor(session, `!!(window.RpcApi && document.querySelector(".window-header"))`, "the page to reload");
+    await session.wait(1000);
+}
+
+/** Cards for a scene's board, made through the app's own `kanban.act`; returns their ids for cleanup. */
+async function seedBoard(session, scene) {
+    const ids = [];
+    for (const card of scene.kanban) {
+        const payload = [card.severity ? `Severity: ${card.severity}.` : "", `Owner: ${card.agent}.`].filter(Boolean).join(" ");
+        const made = await session.evaluate(
+            `RpcApi.KanbanActCommand(TabRpcClient, ${JSON.stringify({ action: "create", title: card.title, payload, hold: card.state === "open", review: false })})`,
+        );
+        const id = made?.id ?? made?.task?.id ?? made?.item?.id;
+        if (id !== undefined) ids.push(String(id));
+    }
+    return ids;
+}
+
+async function dropBoard(session, ids) {
+    for (const id of ids) {
+        await session
+            .evaluate(`RpcApi.KanbanActCommand(TabRpcClient, ${JSON.stringify({ action: "cancel", id, text: "capture finished" })})`)
+            .catch(() => {});
+    }
+}
+
+/** One scene as a shot: a window tab of its own, the agents started and given their prompts, the other panes opened. */
+function sceneShot(scene) {
+    const tab = { tabId: null };
+    let seeded = [];
+    const agentNames = scene.agents;
+    return {
+        id: scene.shot,
+        title: scene.title,
+        description: scene.scenario,
+        retries: 1,
+        settleMs: 4000,
+        containsWorkspaceData: "review",
+        prep: async (session) => {
+            const problem = demoPathProblem(DEMO);
+            if (problem) throw new Error(`DEMO_DIR: ${problem}`);
+            await session.setViewport(SCENE_VIEWPORT);
+            await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": false })`);
+            await session.pressKey("Escape");
+            tab.tabId = null;
+            await openNewTab(session, tab);
+
+            // The agents, started from the picker as a person does, then each given its prompt: every one works at once.
+            const blocks = {};
+            for (const name of agentNames) {
+                await deleteAgent(session, name);
+                const pane = await createAgent(session, name, { maximized: false });
+                blocks[name] = blockOf(pane);
+            }
+            blocks.agents = blocks[agentNames[0]];
+            for (const name of agentNames) {
+                const agent = agentsOf(scene.id).find((a) => a.name === name);
+                const pane = `.pane-stack:has([data-blockid="${blocks[name]}"])`;
+                await send(session, pane, agent.prompt);
+            }
+
+            // The panes beside them, each split against one already open.
+            const terminals = [];
+            for (const p of scene.panes) {
+                const open = withRoot(p.open ?? {}, ROOT);
+                const id = await openPane(session, tab.tabId, {
+                    view: p.view,
+                    ...open,
+                    split_direction: p.split.dir,
+                    split_reference_block_id: blocks[p.split.of],
+                });
+                blocks[p.key] = id;
+                if (p.run) terminals.push({ id, run: p.run });
+            }
+            for (const t of terminals) {
+                await session.wait(2500);
+                await sendLine(session, t.id, "Clear-Host");
+                await sendLine(session, t.id, t.run);
+            }
+            seeded = await seedBoard(session, scene);
+            await session.parkMouse();
+        },
+        verify: async (session) => {
+            const visible = (await session.evaluate(VISIBLE_BLOCK_IDS)).split(",").filter(Boolean);
+            const wanted = scene.agents.length + scene.panes.length;
+            if (visible.length < wanted) return `${visible.length} panes are visible; the scene has ${wanted}`;
+            const working = await session.evaluate(`document.body.innerText.includes("working")`);
+            if (!working) return "no agent shows as working";
+            return true;
+        },
+        selector: "body",
+        cleanup: async (session) => {
+            await session.pressKey("Escape");
+            if (tab.tabId) await closeTab(session, tab.tabId);
+            tab.tabId = null;
+            await dropBoard(session, seeded);
+            seeded = [];
+            // The agents stop when the tab closes; give srv a moment, then remove them.
+            await session.wait(1000);
+            for (const name of agentNames) await deleteAgent(session, name);
+            await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": true })`);
+            await session.clearViewport();
+        },
+    };
+}
+
+let site = null;
+
+/** The picker's agents and demo account (the agent suite's setup), then this suite's script in place of the agent suite's. */
+export async function setup(session) {
+    const home = process.env.AGENTMUX_HOME_OVERRIDE;
+    const problem = home ? homeProblem(home) : "set AGENTMUX_HOME_OVERRIDE to the capture instance's data folder";
+    if (problem) throw new Error(`AGENTMUX_HOME_OVERRIDE: ${problem}`);
+    if (!DEMO.replace(/[\\/]+$/, "").replace(/\\/g, "/").endsWith("/acme-web")) {
+        throw new Error("DEMO_DIR must be the acme-web folder: the scene projects are written beside it");
+    }
+    await agentSetup(session);
+    const dir = mkdtempSync(join(tmpdir(), "landing-scenes-"));
+    const script = join(dir, "conversation.json");
+    writeFileSync(script, JSON.stringify(scenesScript(ROOT)));
+    installFakeClaude(home, script);
+    writeSceneProjects(ROOT);
+    site ??= await serveSite();
+    if (process.env.LANDING_CHROME_ZOOM) await setChromeZoom(session, process.env.LANDING_CHROME_ZOOM);
+}
+
+export const shots = SCENES.map(sceneShot);
