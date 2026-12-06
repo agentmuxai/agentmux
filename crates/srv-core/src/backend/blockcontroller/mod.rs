@@ -117,13 +117,15 @@ pub fn cmd_env_of(meta: &MetaMapType) -> HashMap<String, String> {
     meta_string_map(meta, META_KEY_CMD_ENV)
 }
 
-/// A line from AgentMux in a terminal pane's output: in the theme's muted
-/// colour (bright black), in brackets, on a line of its own, so it reads as
-/// AgentMux's and not the shell's. Not SGR 2 (dim): the terminal's WebGL
-/// renderer draws a dim cell on an opaque band in the theme's background
-/// colour, which shows as a black bar in a light theme.
+/// A line from AgentMux in a terminal pane's output: mid grey (#808080), in
+/// brackets, on a line of its own, so it reads as AgentMux's and not the
+/// shell's. Not SGR 2 (dim): the terminal's WebGL renderer draws a dim cell on
+/// an opaque band in the theme's background colour, which shows as a black bar
+/// in a light theme, and fades the text twice. Not bright black either, which
+/// is only 1.4 to 2:1 on several light palettes. #808080 is 2.9 to 6.6:1 on
+/// every shipped palette's background.
 pub fn pane_note(text: &str) -> Vec<u8> {
-    format!("\r\n\x1b[90m[{text}]\x1b[0m\r\n").into_bytes()
+    format!("\r\n\x1b[38;2;128;128;128m[{text}]\x1b[0m\r\n").into_bytes()
 }
 
 /// The agent id an env map names: `AGENTMUX_AGENT_ID`, else the legacy
@@ -1159,11 +1161,11 @@ mod cmd_env_tests {
     use super::{cmd_env_of, MetaMapType, META_KEY_CMD_ENV};
 
     #[test]
-    fn pane_notes_use_the_muted_colour_not_dim() {
+    fn pane_notes_use_mid_grey_not_dim() {
         let note = String::from_utf8(super::pane_note("Disconnected; reconnecting")).unwrap();
-        assert_eq!(note, "\r\n\x1b[90m[Disconnected; reconnecting]\x1b[0m\r\n");
+        assert_eq!(note, "\r\n\x1b[38;2;128;128;128m[Disconnected; reconnecting]\x1b[0m\r\n");
         let trimmed = String::from_utf8(super::shell::term_cap::TRIMMED_NOTICE.to_vec()).unwrap();
-        assert!(trimmed.contains("\x1b[90m[") && !trimmed.contains("\x1b[2m"));
+        assert!(trimmed.contains("\x1b[38;2;128;128;128m[") && !trimmed.contains("\x1b[2m"));
     }
 
 
