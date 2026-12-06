@@ -168,6 +168,7 @@ impl TmuxClient {
         leave_rx: &mut watch::Receiver<Leave>,
     ) -> Option<(String, SessionName, Version)> {
         let mut attempt = 0u32;
+        let mut noted = false;
         let found = loop {
             if !self.allowed || tmux::known_missing(&self.conn) {
                 break None;
@@ -199,10 +200,18 @@ impl TmuxClient {
                     break None;
                 }
                 // The host could not be asked (a timeout, a dropped link, no ssh here). The
-                // session may well be there, so wait and ask again as the helper path reconnects,
-                // instead of turning the pane plain and abandoning it; a pane that closes meanwhile
-                // leaves this.
+                // session may well be there, so say so once and wait, as the helper path
+                // reconnects, instead of turning the pane plain and abandoning it; a pane
+                // that closes meanwhile leaves this.
                 Err(_) => {
+                    if !noted {
+                        self.note(&format!(
+                            "Waiting for {} to answer before reattaching the tmux session…",
+                            self.conn
+                        ))
+                        .await;
+                        noted = true;
+                    }
                     let wait = backoff(attempt);
                     attempt = attempt.saturating_add(1);
                     tokio::select! {
