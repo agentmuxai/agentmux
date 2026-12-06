@@ -1,9 +1,10 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { render } from "solid-js/web";
+import { describe, expect, it, vi } from "vitest";
 
-import { markRowEdges, separatorsAtRowEdges, type FlowItem } from "./status-bar-row-edges";
+import { markRowEdges, separatorsAtRowEdges, useRowEdges, type FlowItem } from "./status-bar-row-edges";
 
 const readout = (row: number, width = 40): FlowItem => ({ centre: 11 + row * 22, width, separator: false });
 const sep = (row: number, width = 6): FlowItem => ({ centre: 11 + row * 22, width, separator: true });
@@ -81,5 +82,54 @@ describe("markRowEdges", () => {
         markRowEdges(el);
         expect(el.querySelector("[data-row-edge]")).toBeNull();
         el.remove();
+    });
+});
+
+describe("useRowEdges", () => {
+    it("marks again when an item's own width changes, with the bar and its flow the size they were", async () => {
+        const observed: Element[] = [];
+        let notify: (() => void) | undefined;
+        class FakeObserver {
+            constructor(callback: () => void) {
+                notify = callback;
+            }
+            observe(el: Element) {
+                observed.push(el);
+            }
+            unobserve() {}
+            disconnect() {}
+        }
+        const original = globalThis.ResizeObserver;
+        globalThis.ResizeObserver = FakeObserver as unknown as typeof ResizeObserver;
+        const frames: FrameRequestCallback[] = [];
+        const raf = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => frames.push(cb));
+        try {
+            const el = document.createElement("div");
+            el.className = "status-bar";
+            el.setAttribute("data-fit", "rows");
+            el.innerHTML = `<div class="status-bar-flow" style="display: contents"><span id="a" class="status-bar-item">a</span><span id="s" class="stat-separator">|</span><span id="b" class="status-bar-item">b</span></div>`;
+            document.body.append(el);
+            const rows = { a: 11, s: 11, b: 11 };
+            for (const id of ["a", "s", "b"] as const) {
+                (el.querySelector(`#${id}`) as HTMLElement).getBoundingClientRect = () => ({ top: rows[id] - 10, height: 20, width: 30 }) as DOMRect;
+            }
+            const dispose = render(() => {
+                useRowEdges(() => el);
+                return null;
+            }, document.createElement("div"));
+            frames.shift()!(0); // the first marking: all on one row, so the separator stays
+            expect(el.querySelector("#s")!.hasAttribute("data-row-edge")).toBe(false);
+            expect(observed).toContain(el.querySelector("#a"));
+            expect(observed).toContain(el.querySelector("#b"));
+            rows.b = 33; // a width step wrapped "b": the separator now ends its row
+            notify!();
+            frames.shift()!(0);
+            expect(el.querySelector("#s")!.hasAttribute("data-row-edge")).toBe(true);
+            dispose();
+            el.remove();
+        } finally {
+            raf.mockRestore();
+            globalThis.ResizeObserver = original;
+        }
     });
 });

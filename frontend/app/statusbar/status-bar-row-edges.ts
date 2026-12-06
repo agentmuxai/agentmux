@@ -53,6 +53,12 @@ function flowElements(parent: Element, out: HTMLElement[] = []): HTMLElement[] {
     return out;
 }
 
+/** The elements `markRowEdges` reads, so a change in their size (a readout's width steps up) is a change it must see. */
+export function flowItemsOf(bar: HTMLElement): HTMLElement[] {
+    const flow = bar.querySelector<HTMLElement>(".status-bar-flow");
+    return flow ? flowElements(flow).filter((el) => !el.classList.contains("stat-separator")) : [];
+}
+
 /** Marks the separators of `bar` that sit at the edge of a row, and unmarks the others (and all of them on one row). */
 export function markRowEdges(bar: HTMLElement): void {
     const flow = bar.querySelector<HTMLElement>(".status-bar-flow");
@@ -74,7 +80,8 @@ export function markRowEdges(bar: HTMLElement): void {
 
 /**
  * Keeps the bar's row-edge separators marked: again, one frame later, when the bar or its flow changes size (a resize,
- * a chrome zoom step, a row added), when items come or go, and when its fit tier changes.
+ * a chrome zoom step, a row added), when an item changes size (a readout's width steps up: it can move a separator to
+ * another row with the bar and its flow the size they were), when items come or go, and when its fit tier changes.
  */
 export function useRowEdges(getBar: () => HTMLElement | undefined): void {
     onMount(() => {
@@ -82,14 +89,31 @@ export function useRowEdges(getBar: () => HTMLElement | undefined): void {
         const flow = bar?.querySelector<HTMLElement>(".status-bar-flow");
         if (!bar || !flow) return;
         let frame: number | undefined;
-        const schedule = () => {
+        const sizes = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => schedule()) : undefined;
+        // The items watched for their own size: the ones the last marking read.
+        const watched = new Set<Element>();
+        const watchItems = () => {
+            if (!sizes) return;
+            const now = new Set<Element>(flowItemsOf(bar));
+            for (const el of watched) {
+                if (now.has(el)) continue;
+                sizes.unobserve(el);
+                watched.delete(el);
+            }
+            for (const el of now) {
+                if (watched.has(el)) continue;
+                sizes.observe(el);
+                watched.add(el);
+            }
+        };
+        function schedule(): void {
             if (frame !== undefined) return;
             frame = requestAnimationFrame(() => {
                 frame = undefined;
                 markRowEdges(bar);
+                watchItems();
             });
-        };
-        const sizes = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : undefined;
+        }
         sizes?.observe(bar);
         sizes?.observe(flow);
         const changes = new MutationObserver(schedule);
