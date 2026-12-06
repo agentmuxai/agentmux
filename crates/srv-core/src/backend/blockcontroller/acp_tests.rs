@@ -128,6 +128,60 @@ fn an_acp_spawn_env_keeps_cmd_env_and_carries_the_rows_identity() {
     );
 }
 
+/// A key kept in the Vault, in the agent's own environment (`spawn_env::vault_refs`): a Pi, Codex or
+/// Gemini agent is an ACP agent, so this is the path its launch takes. The value goes in for an entry
+/// the person opened to the agent, a variable that is no credential keeps its text, and an entry
+/// that is not there leaves the variable out.
+#[test]
+fn an_acp_spawn_env_puts_in_a_vault_key_for_a_credential_variable_and_leaves_a_refused_one_out() {
+    use crate::backend::storage::agents::{test_agent_def, test_agent_instance};
+    crate::backend::vault::seal::use_test_key();
+    let store = std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    store.apply_identity_schema_for_tests().unwrap();
+    let entry: crate::backend::vault::NewEntry = serde_json::from_value(
+        serde_json::json!({ "kind": "api-key", "label": "Vertex key", "parts": { "value": "acp-launch-key-withhold-canary-3" } }),
+    )
+    .unwrap();
+    let entry_id = crate::backend::vault::create(&store, entry).unwrap();
+    let mut def = test_agent_def("uid-pi", "PiAgent", "pi", "agent", 1, "");
+    store.agent_def_insert(&mut def).unwrap();
+    let mut meta = super::super::super::obj::MetaMapType::new();
+    meta.insert("agentId".to_string(), serde_json::json!("uid-pi"));
+    meta.insert("agentProvider".to_string(), serde_json::json!("pi"));
+    meta.insert(
+        "cmd:env".to_string(),
+        serde_json::json!({
+            "GOOGLE_CLOUD_API_KEY": format!("vault:{entry_id}"),
+            "OTHER_API_KEY": "vault:no-such-entry",
+            "GOOGLE_CLOUD_LOCATION": "global",
+            "NOTE": format!("vault:{entry_id}"),
+        }),
+    );
+    let mut block = crate::backend::obj::Block {
+        oid: "block-pi".to_string(),
+        parentoref: String::new(),
+        version: 0,
+        runtimeopts: None,
+        stickers: None,
+        meta: meta.clone(),
+        subblockids: None,
+    };
+    store.insert(&mut block).unwrap();
+    store.instance_create(&test_agent_instance("inst-pi", "uid-pi", "block-pi", 0)).unwrap();
+    let ctrl = AcpController::new("tab".to_string(), "block-pi".to_string(), None, None, Some(store.clone()), None)
+        .with_identity_store(Some(store.clone()));
+    let env = ctrl.spawn_env(&meta);
+    assert_eq!(env.get("GOOGLE_CLOUD_API_KEY").map(String::as_str), Some("acp-launch-key-withhold-canary-3"));
+    assert!(!env.contains_key("OTHER_API_KEY"), "a reference to nothing leaves the variable out: {env:?}");
+    assert_eq!(env.get("GOOGLE_CLOUD_LOCATION").map(String::as_str), Some("global"));
+    assert_eq!(env.get("NOTE").map(String::as_str).map(|v| v.starts_with("vault:")), Some(true), "no credential name, no change");
+    assert_eq!(crate::backend::transcript::withhold::text("K=acp-launch-key-withhold-canary-3"), "K=[withheld]");
+    // With no identity store behind the controller nothing can be put in, and nothing is passed as text.
+    let bare = AcpController::new("tab".to_string(), "block-pi".to_string(), None, None, Some(store), None);
+    let env = bare.spawn_env(&meta);
+    assert!(!env.contains_key("GOOGLE_CLOUD_API_KEY"), "{env:?}");
+}
+
 /// Plain-`gh` guard on the ACP spawn path: `GH_CONFIG_DIR` from `cmd:env`
 /// is replaced by the guard dir, not passed through.
 #[test]

@@ -326,7 +326,8 @@ impl ResyncCtx<'_> {
             self.mstore,
             self.filestore,
         )
-        .with_auth_key(self.auth_key.to_string());
+        .with_auth_key(self.auth_key.to_string())
+        .with_identity_store(self.identity_store.clone());
         let ctrl = Arc::new(ctrl);
         register_controller(&self.block.oid, ctrl.clone());
         let result = ctrl.start(self.block.meta.clone(), self.rt_opts, self.force);
@@ -345,7 +346,8 @@ impl ResyncCtx<'_> {
             self.mstore,
             self.filestore,
         )
-        .with_auth_key(self.auth_key.to_string());
+        .with_auth_key(self.auth_key.to_string())
+        .with_identity_store(self.identity_store.clone());
         let ctrl = Arc::new(ctrl);
         register_controller(&self.block.oid, ctrl.clone());
         let result = ctrl.start(self.block.meta.clone(), self.rt_opts, self.force);
