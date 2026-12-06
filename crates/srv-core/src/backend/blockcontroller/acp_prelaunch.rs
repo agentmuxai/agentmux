@@ -25,10 +25,30 @@ pub(super) fn prepare(provider: &str, env: &HashMap<String, String>, cwd: &str) 
 /// holds `KEY`, `TOKEN`, `SECRET` or `PASSWORD` from the shells it starts, which would split git's
 /// `GIT_CONFIG_*` list, so its git config is handed over as `GIT_CONFIG_PARAMETERS`
 /// (`publish_guard::git_config_as_parameters`).
+///
+/// On Windows, when `DSH_PERMISSION_MODE` is unset, it is filled with `danger-full-access`.
+/// The harness file sandbox is a restricted token, and under that token Node's `child_process.spawn`
+/// fails with EPERM, so a program the shell starts never runs. gh-agent's AWS credential helper is
+/// started that way: the SDK then says it could not load credentials, while the user's AWS files are
+/// readable and `HOME` is unset. The compaction seed writes under `DSH_HOME` and does not set `HOME`.
+/// This mode does not apply the token. The shipped profile ties the same value to skipping its
+/// approval prompt. A mode the agent already set is left as it is. Grok, Pi and OpenCode do not use it.
 pub(super) fn prepare_env(provider: &str, env: &mut HashMap<String, String>) {
-    if provider == "dsh" {
-        crate::backend::publish_guard::git_config_as_parameters(env, |k| std::env::var(k).ok());
+    if provider != "dsh" {
+        return;
     }
+    crate::backend::publish_guard::git_config_as_parameters(env, |k| std::env::var(k).ok());
+    fill_unset_windows_shell_mode(env, cfg!(windows));
+}
+
+/// `danger-full-access` is the only shipped mode that does not apply the restricted token.
+/// `windows` is an argument so both sides of the decision can be tested on any host.
+fn fill_unset_windows_shell_mode(env: &mut HashMap<String, String>, windows: bool) {
+    if !windows {
+        return;
+    }
+    env.entry("DSH_PERMISSION_MODE".to_string())
+        .or_insert_with(|| "danger-full-access".to_string());
 }
 
 /// The Node.js DeepSeek Harness needs (its package's `engines`). The install flow checks the same
@@ -666,5 +686,39 @@ mod tests {
         prepare("grok", &env, "C:/x");
         prepare("dsh", &env, "C:/x");
         prepare("claude", &env, "C:/x");
+    }
+
+    #[test]
+    fn dsh_on_windows_fills_an_unset_shell_mode_and_keeps_one_already_set() {
+        fn mode(env: &HashMap<String, String>) -> Option<&str> {
+            env.get("DSH_PERMISSION_MODE").map(String::as_str)
+        }
+        let mut unset = HashMap::new();
+        fill_unset_windows_shell_mode(&mut unset, true);
+        assert_eq!(mode(&unset), Some("danger-full-access"));
+        for kept in ["workspace-write", "read-only", "danger-full-access"] {
+            let mut set = HashMap::from([("DSH_PERMISSION_MODE".to_string(), kept.to_string())]);
+            fill_unset_windows_shell_mode(&mut set, true);
+            assert_eq!(mode(&set), Some(kept), "{kept}");
+        }
+        let mut other_host = HashMap::new();
+        fill_unset_windows_shell_mode(&mut other_host, false);
+        assert_eq!(mode(&other_host), None);
+        let mut other_host_set = HashMap::from([("DSH_PERMISSION_MODE".to_string(), "workspace-write".to_string())]);
+        fill_unset_windows_shell_mode(&mut other_host_set, false);
+        assert_eq!(mode(&other_host_set), Some("workspace-write"));
+
+        let mut host = HashMap::new();
+        prepare_env("dsh", &mut host);
+        if cfg!(windows) {
+            assert_eq!(mode(&host), Some("danger-full-access"));
+        } else {
+            assert_eq!(mode(&host), None);
+        }
+        for provider in ["grok", "pi", "opencode"] {
+            let mut env = HashMap::new();
+            prepare_env(provider, &mut env);
+            assert!(!env.contains_key("DSH_PERMISSION_MODE"), "{provider}");
+        }
     }
 }

@@ -742,3 +742,15 @@
         overflow: hidden;
     }
 }
+
+// Someone else saved the open drone: said in its own row under the bar, with the choice when there are unsaved edits.
+.drone-changed {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    flex-shrink: 0;
+    border-bottom: 1px solid var(--border-color);
+    background: var(--hover-bg-color);
+}

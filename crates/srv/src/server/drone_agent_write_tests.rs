@@ -220,3 +220,19 @@ async fn a_template_and_its_settings_make_a_drone_the_agent_owns() {
     assert!(create_with(&state, ("agent-uid-1", "opaz"), &named, Some(&svc)).is_ok());
     assert!(create_with(&state, ("agent-uid-1", "opaz"), &ask, None).unwrap_err().contains("aren't available"));
 }
+
+/// The Drone pane asks where a drone stands to tell that someone else changed the one it has open.
+#[tokio::test]
+async fn the_state_of_a_drone_is_its_revision_and_who_saved_it_last() {
+    let state = crate::server::tests::test_state();
+    let made = call(&state, "create", json!({ "name": "Stated", "graph": plain("a") })).await.unwrap();
+    let id = made["drone_id"].as_str().unwrap().to_string();
+    let first = crate::server::drone_handlers::get_drone_state(&state, crate::server::drone_handlers::GetDroneReq { id: id.clone() }).unwrap();
+    assert_eq!((first.revision.as_str(), first.saved_by.as_str()), (made["revision"].as_str().unwrap(), "agent:opaz"));
+    assert!(first.saved_at > 0);
+    let next = call(&state, "update", json!({ "drone_id": id, "expected_revision": made["revision"], "graph": plain("b") })).await.unwrap();
+    let second = crate::server::drone_handlers::get_drone_state(&state, crate::server::drone_handlers::GetDroneReq { id: id.clone() }).unwrap();
+    assert_eq!(second.revision, next["revision"].as_str().unwrap());
+    assert_ne!(first.revision, second.revision);
+    assert!(crate::server::drone_handlers::get_drone_state(&state, crate::server::drone_handlers::GetDroneReq { id: "no-such".into() }).is_err());
+}

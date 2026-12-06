@@ -402,7 +402,7 @@ fn op_create(store: &Store, body: Value) -> OpResult {
     let id = vault::create_in(store, entry, &vault_id)?;
     if !request_id.is_empty() {
         if let Some(req) = requests::requests().get(&request_id) {
-            vault::record(store, &id, &req.label, vault::PERSON, "filled a request", &req.agent, "done");
+            vault::record(store, &id, &req.label, vault::PERSON, requests::FILLED, &req.agent, "done");
         }
         requests::requests().answer(&request_id, requests::Answer::Created(id.clone()));
     }
@@ -646,6 +646,9 @@ pub(crate) struct RequestBody {
     /// The Vault the entry should go in, by name or id; the form starts on it.
     #[serde(default)]
     vault: Option<String>,
+    /// Plain details to start the form with (a login's site and user name), for the person to keep or change.
+    #[serde(default)]
+    fields: std::collections::BTreeMap<String, String>,
 }
 
 /// The card the person picked for a whole-card fill: one of the request's own choices (the preselected
@@ -717,6 +720,10 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
         Ok(r) => r,
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
     };
+    let fields = match requests::clean_fields(&body.kind, &body.fields) {
+        Ok(f) => f,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
     let (agent, pane) = asking_agent(&state, caller.as_deref(), body.auth.as_ref());
     let vault_id = match body.vault.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
         None => String::new(),
@@ -741,6 +748,7 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
         requested_ms: agentmux_common::time::now_ms_u64(),
         block_id: super::vault_ask::shown_pane(&state, pane.as_deref().unwrap_or("")),
         pane: pane.clone().unwrap_or_default(),
+        fields,
     };
     let (request_id, answer) = match requests::requests().ask(req, pane.is_some()) {
         // The person already answered this agent's ask for this entry.

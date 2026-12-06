@@ -4346,6 +4346,25 @@
     }
   },
   {
+    "command": "getdronestate",
+    "request": "agentmux_srv::server::drone_handlers::GetDroneReq",
+    "requestName": "GetDroneReq",
+    "requestTs": {
+      "imports": [
+        "GetDroneReq"
+      ],
+      "name": "GetDroneReq"
+    },
+    "response": "agentmux_srv::server::drone_handlers::DroneStateInfo",
+    "responseName": "DroneStateInfo",
+    "responseTs": {
+      "imports": [
+        "DroneStateInfo"
+      ],
+      "name": "DroneStateInfo"
+    }
+  },
+  {
     "command": "geteditorhome",
     "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::editor_read::EditorRootsReq>",
     "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::editor_read::EditorRootsReq>",
