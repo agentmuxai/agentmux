@@ -33,6 +33,10 @@ const NOTE_LIFETIME_MS: u64 = 60 * 60 * 1000;
 /// The phone list is read again after this long, or when a send says a phone is gone.
 const DEVICES_FRESH_MS: u64 = 30_000;
 const CALL_TIMEOUT: Duration = Duration::from_secs(8);
+/// The whole trip of one note: the phone list (when it is not cached) and the send, each up to [`CALL_TIMEOUT`], and the
+/// sign-in's token before each. The Notify tool waits longer than this (`crates/mcp/src/tools/notify_tool.rs`), so the
+/// agent always gets this answer and never a bare timeout while the note may still go out.
+pub const TOTAL_BUDGET: Duration = Duration::from_secs(18);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Priority {
@@ -169,6 +173,13 @@ fn held_message(reason: &str) -> String {
     }
 }
 
+/// [`notify`] that answers within `budget`: a cloud that is slow on both of its calls gives the agent a plain answer.
+pub async fn notify_within<R: Relay>(relay: &R, agent_id: &str, host: &str, req: &NotifyRequest, now_ms: u64, budget: Duration) -> NotifyAnswer {
+    tokio::time::timeout(budget, notify(relay, agent_id, host, req, now_ms))
+        .await
+        .unwrap_or_else(|_| NotifyAnswer::held("timed_out", "AgentMux Cloud did not answer in time; the note may or may not have reached the phone"))
+}
+
 /// Sends a note as `agent_id` (the agent's id here) from this computer `host`.
 pub async fn notify<R: Relay>(relay: &R, agent_id: &str, host: &str, req: &NotifyRequest, now_ms: u64) -> NotifyAnswer {
     let from = format!("{agent_id}@{host}").to_lowercase();
@@ -272,12 +283,43 @@ fn answer_of<R: Relay>(relay: &R, reply: SendReply) -> NotifyAnswer {
 pub struct CloudRelay {
     id_store: Arc<crate::backend::storage::store::Store>,
     http: reqwest::Client,
-    devices: Mutex<Option<(u64, Vec<Device>)>>,
+    devices: Mutex<DeviceCache>,
+}
+
+/// The phone list as last read, for [`DEVICES_FRESH_MS`]. It belongs to one cloud account: an account change or a
+/// phone the cloud dropped ends it ([`DeviceCache::invalidate`]), and a read that began before that is not let in.
+#[derive(Default)]
+struct DeviceCache {
+    entry: Option<(u64, Vec<Device>)>,
+    /// Counts [`DeviceCache::invalidate`]s.
+    generation: u64,
+}
+
+impl DeviceCache {
+    fn fresh(&self, now_ms: u64) -> Option<Vec<Device>> {
+        let (at, list) = self.entry.as_ref()?;
+        (now_ms.saturating_sub(*at) < DEVICES_FRESH_MS).then(|| list.clone())
+    }
+
+    /// Keeps `list`, read at `now_ms` by a read that began at `generation`; false (and nothing kept) when the cache has been
+    /// invalidated since.
+    fn store(&mut self, generation: u64, now_ms: u64, list: Vec<Device>) -> bool {
+        if self.generation != generation {
+            return false;
+        }
+        self.entry = Some((now_ms, list));
+        true
+    }
+
+    fn invalidate(&mut self) {
+        self.generation += 1;
+        self.entry = None;
+    }
 }
 
 impl CloudRelay {
     pub fn new(id_store: Arc<crate::backend::storage::store::Store>, http: reqwest::Client) -> Self {
-        Self { id_store, http, devices: Mutex::new(None) }
+        Self { id_store, http, devices: Mutex::new(DeviceCache::default()) }
     }
 
     async fn token(&self) -> Result<String, RelayError> {
@@ -292,7 +334,7 @@ impl CloudRelay {
         format!("{}{path}", crate::muxbus::relay::rest_base_url().trim_end_matches('/'))
     }
 
-    fn cache(&self) -> std::sync::MutexGuard<'_, Option<(u64, Vec<Device>)>> {
+    fn cache(&self) -> std::sync::MutexGuard<'_, DeviceCache> {
         self.devices.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
@@ -300,11 +342,13 @@ impl CloudRelay {
 impl Relay for CloudRelay {
     async fn devices(&self) -> Result<Vec<Device>, RelayError> {
         let now = agentmux_common::time::now_ms_u64();
-        if let Some((at, list)) = self.cache().as_ref() {
-            if now.saturating_sub(*at) < DEVICES_FRESH_MS {
-                return Ok(list.clone());
+        let generation = {
+            let cache = self.cache();
+            if let Some(list) = cache.fresh(now) {
+                return Ok(list);
             }
-        }
+            cache.generation
+        };
         let token = self.token().await?;
         let reply = self
             .http
@@ -328,7 +372,7 @@ impl Relay for CloudRelay {
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(|d| serde_json::from_value(d.clone()).ok()).collect())
             .unwrap_or_default();
-        *self.cache() = Some((now, list.clone()));
+        self.cache().store(generation, now, list.clone());
         Ok(list)
     }
 
@@ -350,7 +394,7 @@ impl Relay for CloudRelay {
     }
 
     fn forget_devices(&self) {
-        *self.cache() = None;
+        self.cache().invalidate();
     }
 }
 
@@ -361,13 +405,22 @@ pub fn install(id_store: Arc<crate::backend::storage::store::Store>, http: reqwe
     let _ = CLOUD.set(CloudRelay::new(id_store, http));
 }
 
-/// Sends a note as `agent_id` through AgentMux Cloud. Before [`install`] (a build with no sign-in) it answers "signed out".
+/// The cloud sign-in changed (a sign-in, a sign-out or another account): the phones of the old account are dropped, and a
+/// read still out for it is not let into the cache. Called with `cloud_installs::invalidate`.
+pub fn cloud_account_changed() {
+    if let Some(cloud) = CLOUD.get() {
+        cloud.forget_devices();
+    }
+}
+
+/// Sends a note as `agent_id` through AgentMux Cloud, answering within [`TOTAL_BUDGET`]. Before [`install`] (a build with no
+/// sign-in) it answers "signed out".
 pub async fn send_note(agent_id: &str, req: &NotifyRequest) -> NotifyAnswer {
     let Some(cloud) = CLOUD.get() else {
         return NotifyAnswer::held("signed_out", "not signed in to AgentMux Cloud, so there is no phone to notify");
     };
     let host = crate::backend::reactive::registry::local_host_label();
-    notify(cloud, agent_id, &host, req, agentmux_common::time::now_ms_u64()).await
+    notify_within(cloud, agent_id, &host, req, agentmux_common::time::now_ms_u64(), TOTAL_BUDGET).await
 }
 
 #[cfg(test)]
