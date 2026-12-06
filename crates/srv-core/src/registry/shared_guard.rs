@@ -210,15 +210,22 @@ pub(crate) fn claim_in(dir: &Path, me: &Writer, alive: &dyn Fn(&Writer) -> bool,
     claim_in_with(dir, me, alive, wait, poll, &mut |_| None)
 }
 
+/// A longer wait that `on_blocked` asks for: what it started should make the owner leave within `wait`. `failed` is asked at every
+/// look and says that what it started has ended without the owner leaving, so the longer wait is dropped.
+pub(crate) struct Extension {
+    pub wait: Duration,
+    pub failed: Box<dyn FnMut() -> bool>,
+}
+
 /// [`claim_in`], and `on_blocked` is told once about the srv that holds the folder, when there is one. It answers a longer wait
-/// when it has started something that makes that srv leave (an update), and the wait is the longer of the two.
+/// when it has started something that makes that srv leave (an update), and the wait is the longer of the two while that goes on.
 pub(crate) fn claim_in_with(
     dir: &Path,
     me: &Writer,
     alive: &dyn Fn(&Writer) -> bool,
     wait: Duration,
     poll: Duration,
-    on_blocked: &mut dyn FnMut(&Writer) -> Option<Duration>,
+    on_blocked: &mut dyn FnMut(&Writer) -> Option<Extension>,
 ) -> Claim {
     let seq = match register(dir, me) {
         Ok(seq) => seq,
@@ -227,13 +234,19 @@ pub(crate) fn claim_in_with(
             return Claim::Owner;
         }
     };
-    let (started, mut wait, mut told) = (Instant::now(), wait, false);
+    let (plain, started, mut wait, mut told, mut extension) = (wait, Instant::now(), wait, false, None::<Extension>);
     loop {
         match blocker(seq, me, &live_others(dir, me.pid, alive)) {
             None => return Claim::Owner,
             Some(b) => {
                 if !std::mem::replace(&mut told, true) {
-                    wait = wait.max(on_blocked(&b).unwrap_or_default());
+                    extension = on_blocked(&b);
+                    wait = wait.max(extension.as_ref().map_or(Duration::ZERO, |e| e.wait));
+                }
+                // What was started has ended and the owner is still here: nothing more is coming, so the plain wait is all there is.
+                if extension.as_mut().is_some_and(|e| (e.failed)()) {
+                    extension = None;
+                    wait = plain;
                 }
                 if started.elapsed() >= wait {
                     let _ = std::fs::remove_file(dir.join(format!("{seq}.json")));
@@ -435,9 +448,24 @@ fn claim_this_process(version: &str, ask_update: bool) -> Option<(Writer, Claim)
     };
     // A Headless install that is behind this srv is brought to this version, so the two share the folder.
     let mut ask = |owner: &Writer| match follow::decide(&root, owner, &me.version) {
-        follow::Follow::Update(target) if ask_update && follow::start(&target, &me.version) => {
+        follow::Follow::Update(target) if ask_update => {
+            let mut child = follow::start(&target, &me.version)?;
             FOLLOW_ASKED.store(true, Ordering::Relaxed);
-            Some(follow::UPDATE_WAIT)
+            // The supervisor gives a srv 30 seconds to say it is ready and kills it at the end of that. A start that is slow on
+            // purpose says so, as a migration does, and is given longer.
+            eprintln!("{}", agentmux_common::srv_stderr::migrating_line("waiting-for-headless-update", &owner.version));
+            Some(Extension {
+                wait: follow::UPDATE_WAIT,
+                // The update installs the latest release only: a desktop that is not on it cannot bring the Headless to its own
+                // version, and the update ends at once. Then the person is told what to do, not that an update is on its way.
+                failed: Box::new(move || {
+                    let ended = child.try_wait().map(|s| s.is_some()).unwrap_or(true);
+                    if ended {
+                        FOLLOW_ASKED.store(false, Ordering::Relaxed);
+                    }
+                    ended
+                }),
+            })
         }
         _ => None,
     };

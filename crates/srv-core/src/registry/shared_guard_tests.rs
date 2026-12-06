@@ -164,10 +164,23 @@ fn a_srv_that_starts_something_that_makes_the_owner_leave_waits_longer_and_takes
     let claim = claim_in_with(tmp.path(), &me, &alive, NONE, NONE, &mut |owner| {
         told.set(told.get() + 1);
         assert_eq!(owner.pid, 10);
-        Some(Duration::from_secs(5))
+        Some(Extension { wait: Duration::from_secs(5), failed: Box::new(|| false) })
     });
     assert_eq!(claim, Claim::Owner);
     assert_eq!(told.get(), 1, "it is told once, not at every look");
+}
+
+#[test]
+fn an_update_that_ends_with_the_owner_still_there_drops_the_longer_wait() {
+    let tmp = tempfile::tempdir().unwrap();
+    let owner = headless_writer(10, "0.60.58");
+    register_at(tmp.path(), 1, &owner);
+    let me = writer(20, 200, "0.60.59");
+    // It ends at the first look and the owner is still there: the srv gives the folder up at once, not after five seconds.
+    let started = Instant::now();
+    let claim = claim_in_with(tmp.path(), &me, &|_| true, NONE, NONE, &mut |_| Some(Extension { wait: Duration::from_secs(5), failed: Box::new(|| true) }));
+    assert_eq!(claim, Claim::Deferred(owner));
+    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
 }
 
 #[test]

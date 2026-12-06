@@ -50,6 +50,8 @@ pub(super) struct Target {
     pub srv: PathBuf,
     pub port: u16,
     pub key_file: PathBuf,
+    /// The server's own record: the client finds the new key there after the server restarts onto the new version.
+    pub state_file: PathBuf,
 }
 
 /// `server.json`, as far as this reads it.
@@ -79,14 +81,14 @@ fn plain(channel: &str) -> bool {
     !channel.is_empty() && channel.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-fn record_of(shared_root: &Path, owner: &Writer) -> Option<Record> {
+fn record_of(shared_root: &Path, owner: &Writer) -> Option<(Record, PathBuf)> {
     if !plain(&owner.channel) {
         return None;
     }
     let file = shared_root.parent()?.join("channels").join(&owner.channel).join("server.json");
-    let record: Record = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    let record: Record = serde_json::from_slice(&std::fs::read(&file).ok()?).ok()?;
     // A record left by a server that is gone, or one that is another server's, is not this owner's.
-    (record.pid == owner.pid && record.version == owner.version && record.srv.is_file() && record.key_file.is_file()).then_some(record)
+    (record.pid == owner.pid && record.version == owner.version && record.srv.is_file() && record.key_file.is_file()).then_some((record, file))
 }
 
 /// What `me_version` does about `owner`, which holds the folder `shared_root` belongs to.
@@ -98,7 +100,7 @@ pub(super) fn decide(shared_root: &Path, owner: &Writer, me_version: &str) -> Fo
         return Follow::Nothing(Why::NotOlder);
     }
     match record_of(shared_root, owner) {
-        Some(r) => Follow::Update(Target { srv: r.srv, port: r.web_port, key_file: r.key_file }),
+        Some((r, state_file)) => Follow::Update(Target { srv: r.srv, port: r.web_port, key_file: r.key_file, state_file }),
         None => Follow::Nothing(Why::NoRecord),
     }
 }
@@ -111,10 +113,15 @@ pub(super) fn update_args(target: &Target, version: &str) -> Vec<String> {
     args
 }
 
-/// Start the update and leave it running: it follows the Headless's restart for as long as that takes. `true` when it started.
-pub(super) fn start(target: &Target, version: &str) -> bool {
+/// Start the update and leave it running: it follows the Headless's restart for as long as that takes. The child is returned so
+/// that its end can be seen: an update that ends while the Headless is still there did not work.
+pub(super) fn start(target: &Target, version: &str) -> Option<std::process::Child> {
     let mut command = Command::new(&target.srv);
     command.args(update_args(target, version)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // This srv's own instance identity is not the client's to carry; the client is told where the server's record is, as
+    // `agentmux update` tells it.
+    crate::backend::pane_env::sanitize_external_std_command(&mut command);
+    command.env("AGENTMUX_SERVER_STATE_FILE", &target.state_file);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -123,11 +130,11 @@ pub(super) fn start(target: &Target, version: &str) -> bool {
     match command.spawn() {
         Ok(child) => {
             tracing::info!(pid = child.id(), %version, "shared guard: asked the Headless that holds the shared folder to update to this version");
-            true
+            Some(child)
         }
         Err(e) => {
             tracing::warn!(error = %e, srv = %target.srv.display(), "shared guard: couldn't start the Headless's update");
-            false
+            None
         }
     }
 }

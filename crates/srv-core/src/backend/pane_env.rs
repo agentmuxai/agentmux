@@ -477,6 +477,8 @@ mod spawn_site_coverage {
          "test: re-runs the test harness as children that save and read one keychain sign-in at once (ignored; real keychain)"),
         ("src/backend/storage/filestore/tests_checkpoint.rs", "std::env::current_exe(", 1,
          "test: Unix only; re-runs the test harness as a child that tries the database's write lock, to prove reading the WAL index leaves a transaction's lock in place"),
+        ("src/registry/shared_guard_follow.rs", "&target.srv", 1,
+         "sanitized: a srv that has to give the shared folder up to an older Headless runs that install's own `agentmux-srv update --yes` (the program its own `server.json` names, with the port and key file as arguments), detached, sanitize_external_std_command, no input, output discarded"),
         ("src/backend/storage/filestore/tests_tail_slack.rs", "std::env::current_exe(", 1,
          "test: re-runs the test harness as a child that appends lines in a loop until the test kills it, to prove a transcript reads back whole after a kill mid-append"),
         ("src/backend/gpu/nvml.rs", "\"cc\"", 1,
