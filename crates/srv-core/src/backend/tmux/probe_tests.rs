@@ -5,7 +5,9 @@
 //! person or an agent is shown when tmux is not usable. The real search and its cache run in
 //! `real_tests.rs`, against a real tmux; these run everywhere.
 
-use super::probe::{normalize_override, probe, ProbeError, EXTRA_PATHS, FIND_SCRIPT};
+use super::probe::{
+    last_path_line, normalize_override, probe, ProbeError, EXTRA_PATHS, FIND_SCRIPT,
+};
 
 #[test]
 fn the_search_is_the_login_shell_then_the_usual_directories() {
@@ -71,6 +73,22 @@ fn the_errors_say_what_is_wrong_in_words_a_person_can_act_on() {
         ProbeError::BadPathOverride.to_string(),
         "the tmux:path setting is not a program name or path"
     );
+}
+
+#[test]
+fn the_search_takes_the_path_that_is_printed_last() {
+    // The script prints the path last; a login profile that writes a banner first must not be
+    // taken for tmux.
+    assert_eq!(
+        last_path_line("Welcome to this host\n/opt/homebrew/bin/tmux\n\n"),
+        Some("/opt/homebrew/bin/tmux".to_string())
+    );
+    assert_eq!(
+        last_path_line("/usr/bin/tmux\n"),
+        Some("/usr/bin/tmux".to_string())
+    );
+    assert_eq!(last_path_line("\n  \n"), None);
+    assert_eq!(last_path_line(""), None);
 }
 
 #[tokio::test]

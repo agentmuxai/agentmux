@@ -274,12 +274,7 @@ async fn find_path(transport: &Transport, connection: &str) -> Result<String, Pr
     let output = run::execute(launch, PROBE_TIMEOUT)
         .await
         .map_err(|error| from_run_error(error, connection))?;
-    let found = output
-        .stdout_lossy()
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(str::to_string);
+    let found = last_path_line(&output.stdout_lossy());
     if output.success() {
         if let Some(found) = found.filter(|line| !line.chars().any(char::is_control)) {
             return Ok(found);
@@ -293,6 +288,17 @@ async fn find_path(transport: &Transport, connection: &str) -> Result<String, Pr
     Err(ProbeError::NotFound {
         connection: connection.to_string(),
     })
+}
+
+/// The last non-empty line of the search's output. The script prints the path last, so a login
+/// profile that prints a banner on stdout cannot be mistaken for tmux.
+pub(super) fn last_path_line(stdout: &str) -> Option<String> {
+    stdout
+        .lines()
+        .map(str::trim)
+        .rev()
+        .find(|line| !line.is_empty())
+        .map(str::to_string)
 }
 
 async fn read_version(transport: &Transport, path: &str) -> Result<Version, ProbeError> {

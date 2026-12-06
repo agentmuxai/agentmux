@@ -162,6 +162,33 @@ async fn run_reaches_a_real_server_by_its_socket() {
     assert!(!output.truncated);
 }
 
+/// tmux reads `-S` with getopt before it parses a command, so a socket path that ends in `;` must
+/// reach it literally (muxreview P2). A Unix socket can be renamed under its server, which is how
+/// this gets a `;` path without a second server.
+#[tokio::test]
+async fn a_socket_path_ending_in_a_semicolon_reaches_its_server() {
+    let _version = require_tmux!();
+    let server = TmuxServer::start();
+    server.new_session("work");
+    let original = socket_path(&server);
+    let semicolon = format!("{original}-;");
+    std::fs::rename(&original, &semicolon).expect("the socket can be renamed");
+    let probe = test_probe().await;
+    let socket = Socket::at_path(&semicolon).expect("the renamed socket path is absolute");
+    let result = probe
+        .run(&socket, &["list-sessions", "-F", "#{session_name}"])
+        .await;
+    // Back before the asserts: the testkit's Drop kills the server by its `-L` name.
+    std::fs::rename(&semicolon, &original).expect("the socket can be renamed back");
+    let output = result.expect("list-sessions runs");
+    assert!(output.success(), "{}", output.stderr_lossy());
+    assert!(
+        output.stdout_lossy().contains("work"),
+        "{:?}",
+        output.stdout_lossy()
+    );
+}
+
 /// The texts of §3.4/§12.2: `;`, quotes, backslashes, newlines, `$()`, backticks, a leading `-`,
 /// and long text.
 fn hostile_texts() -> Vec<String> {
