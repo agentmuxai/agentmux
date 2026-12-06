@@ -25,6 +25,11 @@ RemoteSetConfigCommand {"connection":"db1","values":{"term:tmuxfallback":true}}
 RemoteSetConfigCommand {"connection":"db1","values":{"term:tmuxfallback":false}}
 -- choose default
 RemoteSetConfigCommand {"connection":"db1","values":{"term:tmuxfallback":null}}
+RemoteSetConfigCommand {"connection":"db1","values":{"tmux:path":"/opt/homebrew/bin/tmux"}}
+RemotesListCommand
+-- unchanged blur
+-- Enter blurs the tmux path: 1
+RemoteSetConfigCommand {"connection":"db1","values":{"tmux:path":null}}
 -- press Revoke korp on db1
 RemoteAgentRevokeCommand {"connection":"db1","agent":"korp"}
 RemotesListCommand
@@ -101,6 +106,10 @@ RemotesListCommand
           "On"
         <option>
           "Off"
+    <label class="remotes-setting">
+      <span>
+        "Where tmux is on this host"
+      <input placeholder="Search the login shell's PATH" type="text" class="ui-input" value="">
   <div class="remotes-agents">
     <span>
       "Agents always allowed here (as you, with your SSH keys):"

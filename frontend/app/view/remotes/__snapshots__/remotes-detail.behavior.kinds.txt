@@ -75,6 +75,10 @@
           "On"
         <option>
           "Off"
+    <label class="remotes-setting">
+      <span>
+        "Where tmux is on this host"
+      <input placeholder="Search the login shell's PATH" type="text" class="ui-input" value="">
   <div class="remotes-agents">
     <span>
       "Agents always allowed here (as you, with your SSH keys):"

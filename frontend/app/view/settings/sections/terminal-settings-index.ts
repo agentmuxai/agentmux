@@ -75,6 +75,13 @@ export const TERMINAL_SETTINGS = {
         section: "terminal",
         keywords: ["tmux", "fallback", "durable", "ssh", "reconnect", "remote", "session", "term:tmuxfallback"],
     }),
+    tmuxPath: settingEntry({
+        id: "terminal.tmux_path",
+        labelKey: "settings.terminal.tmuxPath.label",
+        descriptionKey: "settings.terminal.tmuxPath.description",
+        section: "terminal",
+        keywords: ["tmux", "path", "where tmux is", "login shell", "homebrew", "tmux:path"],
+    }),
     helperInstall: settingEntry({
         id: "terminal.helper_install",
         labelKey: "settings.terminal.helperInstall.label",

@@ -148,6 +148,13 @@ function SshDetailSettings(props: DetailProps): JSX.Element {
     const { r, model, run } = props;
     const durable = () => r().settings?.["term:durable"];
     const tmuxFallback = () => tmuxFallbackOn(r().settings?.["term:tmuxfallback"]);
+    // As the nickname: a blur that changed nothing writes nothing (tabbing through the form must
+    // not rewrite the settings file and refresh the pane).
+    const commitTmuxPath = (value: string) => {
+        const current = ((r().settings?.["tmux:path"] as string | undefined) ?? "").trim();
+        if (value.trim() === current) return;
+        void model.run("Where tmux is on this host", () => model.setTmuxPath(r().name, value));
+    };
     return (
         <Show when={r().kind === "ssh"}>
             <label class="remotes-setting">
@@ -204,6 +211,20 @@ function SshDetailSettings(props: DetailProps): JSX.Element {
                         { value: "on", label: t("remotes.detail.on") },
                         { value: "off", label: t("remotes.detail.off") },
                     ]}
+                />
+            </label>
+            <label class="remotes-setting">
+                <span>{t("remotes.detail.tmuxPath")}</span>
+                <TextInput
+                    type="text"
+                    spellcheck={false}
+                    value={(r().settings?.["tmux:path"] as string) ?? ""}
+                    placeholder={t("remotes.detail.tmuxPathPlaceholder")}
+                    onBlur={(e) => commitTmuxPath(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                        // Blurring commits it, once.
+                        if (e.key === "Enter") e.currentTarget.blur();
+                    }}
                 />
             </label>
         </Show>

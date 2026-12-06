@@ -163,6 +163,22 @@
           <a href="agentmux://connectors/remotes" class="place-link" data-place="agentmux://connectors/remotes" data-hover-tip="Connectors › Remotes" aria-description="Connectors › Remotes">
             "Connectors › Remotes"
           "can set it per host."
+    <div class="setting-row" id="setting-terminal.tmux_path">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <label id="ui-field-label-cl-N" class="ui-field-label">
+              "Where tmux is"
+            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <input data-stand="TextInput" class="setting-text" type="text" placeholder="/opt/homebrew/bin/tmux" prop-value="">
+            <button type="button" class="ui-field-info" aria-hidden="true">
+              "i"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "When the connection's login shell does not find tmux (a Homebrew install, or a directory only the login profile adds), name the program here, e.g. /opt/homebrew/bin/tmux. Empty searches the login shell's PATH, then /opt/homebrew/bin, /usr/local/bin and /usr/bin."
+          <a href="agentmux://connectors/remotes" class="place-link" data-place="agentmux://connectors/remotes" data-hover-tip="Connectors › Remotes" aria-description="Connectors › Remotes">
+            "Connectors › Remotes"
+          "can set it per host."
     <div class="setting-row" id="setting-terminal.helper_install">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">

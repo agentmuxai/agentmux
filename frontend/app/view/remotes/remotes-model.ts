@@ -201,6 +201,12 @@ export class RemotesViewModel {
         await this.setSettings(name, { "term:tmuxfallback": fallback });
     }
 
+    /** Where tmux is on this host over the global `tmux:path` (tmux support spec §3.1); empty clears it. */
+    async setTmuxPath(name: string, path: string): Promise<void> {
+        const where = path.trim();
+        await this.setSettings(name, { "tmux:path": where || null });
+    }
+
     /** `ask` (clears the key: the global setting applies), `always` or `never`. */
     async setHelperPolicy(name: string, policy: string): Promise<void> {
         await this.setSettings(name, { "conn:helper": policy === "ask" ? null : policy });
