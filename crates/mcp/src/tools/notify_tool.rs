@@ -8,6 +8,11 @@ use super::*;
 
 const ACTIONS: &[&str] = &["send"];
 
+/// How long the call waits for srv. srv answers within its own budget for the two cloud calls (the phone list, then
+/// the send: `TOTAL_BUDGET`, 18 s, in `crates/srv-core/src/muxbus/push_notify.rs`), so this is longer: the agent gets
+/// srv's plain answer, never the client's default 10 s timeout while the note may still go out.
+const NOTIFY_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     match name {
         "Notify" => {
@@ -18,7 +23,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
             }
             let body = body_of(action, arguments);
             let url = format!("{}/agentmux/notify", cx.local_url.trim_end_matches('/'));
-            let reply = crate::srv_http::srv_post_json(cx.client, &url, cx.auth_key, &body, "Notify send").await?;
+            let reply = crate::srv_http::srv_post_json_within(cx.client, &url, cx.auth_key, &body, "Notify send", Some(NOTIFY_WAIT)).await?;
             Ok(serde_json::to_string_pretty(&reply).unwrap_or_default())
         }
         _ => Err(not_in_family()),
@@ -45,6 +50,12 @@ mod tests {
         let schema: Value = serde_json::from_str(crate::tool_schemas::NOTIFY_TOOL).unwrap();
         let listed: Vec<&str> = schema["inputSchema"]["properties"]["action"]["enum"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
         assert_eq!(listed, ACTIONS);
+    }
+
+    #[test]
+    fn the_call_waits_longer_than_srvs_budget_for_both_cloud_calls() {
+        // srv's budget is 18 s (push_notify::TOTAL_BUDGET); the client's default of 10 s would cut a cold-cache send short.
+        assert!(NOTIFY_WAIT > std::time::Duration::from_secs(18));
     }
 
     #[test]
