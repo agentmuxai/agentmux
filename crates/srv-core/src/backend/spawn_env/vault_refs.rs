@@ -210,7 +210,7 @@ mod tests {
     fn a_refused_key_is_taken_out_of_the_child_so_srvs_own_copy_is_not_inherited() {
         let mut e = env(&[("VAULT_REFS_TEST_API_KEY", "vault:nope"), ("GOOGLE_CLOUD_PROJECT", "p-1")]);
         apply(&mut e, &never, &none);
-        let mut cmd = tokio::process::Command::new("pi-acp");
+        let mut cmd = crate::backend::pane_env::make_cli_cmd("pi-acp");
         crate::backend::blockcontroller::core::apply_working_dir(&mut cmd, "block-1", "", &e);
         let set: HashMap<String, Option<String>> = cmd
             .as_std()
