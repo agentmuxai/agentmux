@@ -167,4 +167,20 @@ describe("the details panel", () => {
         expect(button("Alpha key").getAttribute("aria-haspopup")).toBe("dialog");
         expect(button("Alpha key").getAttribute("aria-controls")).toBe(panels()[0].id);
     });
+    it("moves focus into a panel that a click pins, and never into one that only a hover opened", async () => {
+        // Hover opens it; a click on the button pins it and takes focus in.
+        fireEvent.pointerEnter(zone("a"));
+        fireEvent.click(button("Alpha key"));
+        await vi.advanceTimersByTimeAsync(50);
+        expect(document.activeElement).toBe(screen.getByRole("button", { name: "Inside Alpha key" }));
+        // It closes by Esc; the next plain hover opens it without taking the focus.
+        fireEvent.keyDown(window, { key: "Escape" });
+        (document.activeElement as HTMLElement | null)?.blur();
+        fireEvent.pointerLeave(zone("a"));
+        vi.advanceTimersByTime(HIDE_DELAY_MS + 1);
+        fireEvent.pointerEnter(zone("a"));
+        await vi.advanceTimersByTimeAsync(50);
+        expect(panels().length).toBe(1);
+        expect(panels()[0].contains(document.activeElement)).toBe(false);
+    });
 });

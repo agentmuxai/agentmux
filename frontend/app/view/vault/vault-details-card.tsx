@@ -15,6 +15,7 @@ import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { claimOpen, forgetOpen, HIDE_DELAY_MS, releaseOpen, type OpenTip } from "@/app/element/tooltip-timing";
 import { IconButton } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { focusOnOpen } from "@/util/focusutil";
 import { isPrimaryButtonDown } from "@/app/util/pointer-drag-state";
 
 /** A list sliding under a still pointer does not open a panel per row: none opens this soon after a scroll (a guess, measured on a real pane). */
@@ -41,6 +42,12 @@ export function resetPinnedCard(): void {
     setPinnedId(null);
 }
 
+/** Focus goes through the link focus claim (focusOnOpen), as any field a person's own action opens. */
+const focusFirst = (el: HTMLElement): void => {
+    const first = el.querySelector<HTMLElement>("button, [href], input, select, textarea");
+    if (first) focusOnOpen(first);
+};
+
 /** What one row's card is doing: open from the pointer, from keyboard focus, or pinned. */
 export function createDetailsCard(entryId: string) {
     watchScroll();
@@ -66,7 +73,11 @@ export function createDetailsCard(entryId: string) {
     };
     createEffect(() => {
         if (open()) claimOpen(handle);
-        else releaseOpen(handle);
+        else {
+            releaseOpen(handle);
+            // A pin that was asked for but never mounted a panel must not move focus into a later one.
+            focusIn = false;
+        }
     });
     onCleanup(() => {
         clearTimeout(hideTimer);
@@ -76,7 +87,10 @@ export function createDetailsCard(entryId: string) {
     // A close takes focus back to the button, when it was inside the panel.
     createEffect((was: boolean) => {
         const now = pinned();
-        if (!now && was && panel?.contains(document.activeElement)) trigger()?.focus();
+        if (!now && was && panel?.contains(document.activeElement)) {
+            const back = trigger();
+            if (back) focusOnOpen(back);
+        }
         return now;
     }, false);
 
@@ -115,7 +129,9 @@ export function createDetailsCard(entryId: string) {
             setDismissed(false);
             const on = !pinned();
             setPinned(on);
-            focusIn = on;
+            // A panel already on screen (opened by hover or focus) takes the focus now; one that is not yet mounted takes it when it is.
+            if (on && panel?.isConnected) focusFirst(panel);
+            else focusIn = on;
         },
         dismiss: (reason: "outside" | "escape") => {
             const stillThere = hover() || focused();
@@ -129,7 +145,7 @@ export function createDetailsCard(entryId: string) {
             panel = el;
             if (!focusIn) return;
             focusIn = false;
-            requestAnimationFrame(() => el.querySelector<HTMLElement>("button, [href], input, select, textarea")?.focus());
+            requestAnimationFrame(() => focusFirst(el));
         },
         trigger,
     };
