@@ -369,9 +369,10 @@ fn verify_the_endpoint_pipe(stream: &std::fs::File) -> Result<(), String> {
         }
         let mut size = 0u32;
         GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut size);
-        let mut buf = vec![0u8; size.max(std::mem::size_of::<TOKEN_USER>() as u32) as usize];
+        // `TOKEN_USER` needs pointer alignment: a `u64` buffer, as `owner_only::user_sid` uses.
+        let mut buf = vec![0u64; (size as usize).div_ceil(8).max(1)];
         let mut got = 0u32;
-        let ok = GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), buf.len() as u32, &mut got) != 0;
+        let ok = GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, &mut got) != 0;
         CloseHandle(token);
         CloseHandle(process);
         if !ok {
