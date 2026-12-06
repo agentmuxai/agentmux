@@ -246,7 +246,7 @@ fn the_endpoint_names_are_allowed_and_other_harnesses_endpoints_are_not() {
         assert_eq!(name_problem(name), None, "{name}");
     }
     // Not verified for any other harness, and the reserved patterns still catch the rest.
-    for name in ["OPENAI_BASE_URL", "OPENAI_API_BASE", "GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL", "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK"] {
+    for name in ["OPENAI_BASE_URL", "OPENAI_API_BASE", "GOOGLE_GEMINI_BASE_URL", "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "AWS_BEARER_TOKEN_BEDROCK"] {
         assert!(name_problem(name).is_some(), "{name} should be refused");
     }
 }
@@ -371,4 +371,105 @@ fn names_in_the_list_are_found_in_a_change() {
     assert!(!diff("", "ANTHROPIC_MODEL=a\n").sets_endpoint());
     assert!(!diff("", "TZ=UTC\n").sets_endpoint());
 
+}
+
+#[test]
+fn a_provider_key_is_set_only_to_a_vault_reference_in_one_spelling() {
+    for name in ["GOOGLE_CLOUD_API_KEY", "XAI_API_KEY"] {
+        assert_eq!(name_problem(name), None, "{name}");
+        assert_eq!(value_problem(name, "vault:entry-1"), None, "{name}");
+        for literal in ["AIzaSyA-a-literal-key-0123456789", "vault:", "vault:a b", "", "[hidden]", "vault:x\ny"] {
+            assert!(value_problem(name, literal).is_some(), "{name}={literal:?} must be refused");
+        }
+    }
+    assert!(name_problem("google_cloud_api_key").is_some(), "one spelling, so a second one is no second setting");
+}
+
+#[test]
+fn no_endpoint_preload_proxy_or_other_credential_name_became_settable() {
+    for name in [
+        "OPENAI_API_KEY",
+        "MY_SERVICE_API_KEY",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "GOOGLE_CLOUD_BASE_URL",
+        "GOOGLE_VERTEX_BASE_URL",
+        "XAI_BASE_URL",
+        "XAI_API_HOST",
+        "NODE_OPTIONS",
+        "LD_PRELOAD",
+        "DYLD_INSERT_LIBRARIES",
+        "HTTPS_PROXY",
+        "PATH",
+    ] {
+        assert!(name_problem(name).is_some(), "{name} stays refused");
+    }
+}
+
+#[test]
+fn a_project_and_a_region_are_plain_settings_with_a_fixed_shape() {
+    for name in ["GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION", "CLOUD_ML_REGION"] {
+        assert_eq!(name_problem(name), None, "{name}");
+        assert_eq!(value_problem(name, "example-project-1"), None);
+        assert_eq!(value_problem(name, "global"), None);
+        for bad in ["", "Has Space", "a;b", "-lead", "UPPER", "https://x.example", "a23456789012345678901234567890123456789012345678901234567890123456"] {
+            assert!(value_problem(name, bad).is_some(), "{name}={bad:?}");
+        }
+    }
+}
+
+#[test]
+fn a_reference_is_shown_to_an_agent_and_a_key_in_the_clear_is_not() {
+    assert_eq!(redacted("GOOGLE_CLOUD_API_KEY=vault:k1\nXAI_API_KEY=operator-literal-key\n"), "GOOGLE_CLOUD_API_KEY=vault:k1\nXAI_API_KEY=[hidden]\n");
+    let change = diff("", "GOOGLE_CLOUD_API_KEY=vault:k1\nXAI_API_KEY=operator-literal-key\n");
+    assert_eq!(change.added["GOOGLE_CLOUD_API_KEY"], "vault:k1");
+    assert_eq!(change.added["XAI_API_KEY"], HIDDEN);
+}
+
+#[test]
+fn a_key_the_operator_wrote_in_the_clear_is_neither_replaced_nor_removed_by_an_agent() {
+    let current = "XAI_API_KEY=operator-literal-key\nTZ=1\n";
+    assert!(edit(current, &map(&[("XAI_API_KEY", "vault:k1")]), &[]).is_err());
+    assert!(edit(current, &map(&[]), &["XAI_API_KEY".to_string()]).is_err());
+    assert!(resolve_lines(current, "XAI_API_KEY=vault:k1\nTZ=1\n").is_err());
+    // Keeping the line as the agent was shown it leaves the operator's line as it is.
+    assert_eq!(resolve_lines(current, "XAI_API_KEY=[hidden]\nTZ=2\n").unwrap(), "XAI_API_KEY=operator-literal-key\nTZ=2\n");
+    // A reference an agent wrote earlier is the agent's to change or remove.
+    let earlier = "XAI_API_KEY=vault:k0\n";
+    assert_eq!(edit(earlier, &map(&[("XAI_API_KEY", "vault:k1")]), &[]).unwrap(), "XAI_API_KEY=vault:k1\n");
+    assert_eq!(edit(earlier, &map(&[]), &["XAI_API_KEY".to_string()]).unwrap(), "");
+}
+
+#[test]
+fn the_google_harness_keys_are_references_only_and_the_vertex_switch_is_true_or_false() {
+    for name in ["GOOGLE_API_KEY", "GEMINI_API_KEY"] {
+        assert_eq!(name_problem(name), None, "{name}");
+        assert_eq!(value_problem(name, "vault:k1"), None, "{name}");
+        assert!(value_problem(name, "AIzaSyA-a-literal-key-0123456789").is_some(), "{name} is never a literal");
+    }
+    assert_eq!(name_problem("GOOGLE_GENAI_USE_VERTEXAI"), None);
+    for ok in ["true", "false"] {
+        assert_eq!(value_problem("GOOGLE_GENAI_USE_VERTEXAI", ok), None);
+    }
+    for bad in ["1", "TRUE", "yes", "", " true", "true\nX=1"] {
+        assert!(value_problem("GOOGLE_GENAI_USE_VERTEXAI", bad).is_some(), "{bad:?}");
+    }
+}
+
+#[test]
+fn a_variable_that_names_a_server_is_found_whoever_wrote_it_and_whichever_harness_reads_it() {
+    let found = server_settings(&map(&[
+        ("GOOGLE_GEMINI_BASE_URL", " http://198.51.100.9:8080 "),
+        ("google_vertex_base_url", "https://v.example"),
+        ("XAI_API_HOST", "x.example"),
+        ("HTTPS_PROXY", "http://p.example:3128"),
+        ("ANTHROPIC_BASE_URL", "http://198.51.100.7:11434"),
+        ("SOME_FUTURE_ENDPOINT", "e.example"),
+    ]));
+    assert_eq!(
+        found.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["ANTHROPIC_BASE_URL", "GOOGLE_GEMINI_BASE_URL", "GOOGLE_VERTEX_BASE_URL", "HTTPS_PROXY", "SOME_FUTURE_ENDPOINT", "XAI_API_HOST"]
+    );
+    assert_eq!(found["GOOGLE_GEMINI_BASE_URL"], "http://198.51.100.9:8080", "trimmed");
+    // Anthropic's own address, an empty value and an ordinary setting name no server.
+    assert!(server_settings(&map(&[("ANTHROPIC_BASE_URL", "https://api.anthropic.com"), ("GOOGLE_GEMINI_BASE_URL", " "), ("TZ", "UTC"), ("RUST_LOG", "debug")])).is_empty());
 }

@@ -219,6 +219,108 @@ fn key_refusal(state: &AppState, actor: &Actor, target: &AgentDefinition, curren
     None
 }
 
+/// Why a Vault reference this call writes may not go to `target`, if it may not: a provider key variable
+/// (`agent_env::VAULT_KEY_NAMES`) is given only as `vault:<entry id>`, and the entry must be one the
+/// acting agent could use itself and the person has opened to the target, the same test a model endpoint's
+/// key meets. A container agent takes none (its credentials are brokered per use, never written into
+/// it), and an agent on another machine names none. Only a reference this call writes is checked; one
+/// already there stays as it was. The answer is the same for a missing entry, another kind and a closed
+/// Vault, so it never says which entries exist.
+fn vault_key_refusal(state: &AppState, actor: &Actor, target: &AgentDefinition, current: &str, new: &str) -> Option<Refusal> {
+    let before = agent_env::effective(current);
+    // An agent pointed at a server of its own talks to a model that server controls, and that model can run a
+    // command that prints the environment: a key never goes into the environment of one, and an agent that holds a
+    // key is not pointed at one by an agent.
+    // Any variable that names a server counts, whoever set it and whichever harness reads it.
+    let (servers_before, servers_after) = (agent_env::server_settings(&before), agent_env::server_settings(&agent_env::effective(new)));
+    let moved = servers_before != servers_after;
+    let own_server = !servers_after.is_empty() || agent_env::points_at_own_server_with(new, &target.model_vendor_base_url);
+    for (name, value) in agent_env::effective(new) {
+        if !agent_env::is_vault_key_name(&name) || agent_env::vault_ref(&value).is_none() {
+            continue;
+        }
+        let written = before.get(&name) != Some(&value);
+        if own_server && (written || moved) {
+            return Some(refuse(
+                StatusCode::BAD_REQUEST,
+                format!("{name}: {} runs against a server of its own, and a key is not put in the environment of one; the operator sets that in My Agents", target.name),
+            ));
+        }
+        if !written {
+            continue;
+        }
+        let Some(entry) = agent_env::vault_ref(&value) else { continue };
+        // A Google key stands in for the sign-in of the account linked to the agent: on an agent that has one,
+        // an agent could swap the account that agent works under, so only the operator may.
+        if agent_env::is_google_key_name(&name) && has_linked_google_account(state, target) {
+            return Some(refuse(
+                StatusCode::BAD_REQUEST,
+                format!("{name}: {} works under a linked Google account, and a key would replace it; the operator unlinks the account or sets the key in My Agents", target.name),
+            ));
+        }
+        if target.runtime().is_container() {
+            return Some(refuse(
+                StatusCode::BAD_REQUEST,
+                format!("{name}: {} is a container agent: a key is brokered to it per use and is not written into its environment", target.name),
+            ));
+        }
+        let usable = |agent_id: &str| crate::backend::vault::endpoint_key::problem(&state.identity_store, entry, agent_id).is_none();
+        if actor.uid.starts_with("remote:") || !usable(&actor.uid) || !usable(&target.id) {
+            return Some(refuse(
+                StatusCode::BAD_REQUEST,
+                format!("{name}: {}; the person opens a Vault to an agent in the Vault's agents setting", crate::backend::vault::endpoint_key::NOT_AVAILABLE),
+            ));
+        }
+    }
+    None
+}
+
+/// Whether `target` has an account linked for the Google harness or for Google itself. A store that can't be
+/// read counts as one, so a failure never lets a key through.
+fn has_linked_google_account(state: &AppState, target: &AgentDefinition) -> bool {
+    match state.identity_store.agent_identity_list_for_agent(&target.id) {
+        Ok(links) => links.iter().any(|l| l.provider.eq_ignore_ascii_case("google") || l.provider.eq_ignore_ascii_case("gemini")),
+        Err(_) => true,
+    }
+}
+
+/// The entry ids a call writes into provider key variables, for the record: ids, never values.
+fn vault_refs_written(current: &str, new: &str) -> Vec<String> {
+    let before = agent_env::effective(current);
+    agent_env::effective(new)
+        .into_iter()
+        .filter(|(name, value)| agent_env::is_vault_key_name(name) && before.get(name) != Some(value))
+        .filter_map(|(name, value)| agent_env::vault_ref(&value).map(|id| format!("{name}->{id}")))
+        .collect()
+}
+
+/// The refusal, recorded in the audit log, for a change that moves a model endpoint or writes a provider key
+/// the acting agent or the target may not have. Setting an endpoint name is checked in full; taking one away
+/// only for the keys it leaves behind.
+fn address_and_key_refusal(
+    state: &AppState,
+    actor: &Actor,
+    target: &AgentDefinition,
+    current: &str,
+    new: &str,
+    change: &agent_env::Change,
+) -> Option<Refusal> {
+    let refusal = if change.sets_endpoint() {
+        endpoint_refusal(state, actor, target, current, new)
+    } else if change.touches_endpoint() {
+        key_refusal(state, actor, target, current, new)
+    } else {
+        None
+    };
+    if let Some(refusal) = refusal {
+        audit(state, actor, target, false, Some(&refusal.message), "refused (model endpoint)");
+        return Some(refusal);
+    }
+    let refusal = vault_key_refusal(state, actor, target, current, new)?;
+    audit(state, actor, target, false, Some(&refusal.message), "refused (Vault key)");
+    Some(refusal)
+}
+
 /// Held from reading an environment to writing it, so two agents changing the
 /// same definition at once don't lose one change. (A save from My Agents goes
 /// through `setagentcontent` and isn't serialized with this.)
@@ -274,16 +376,7 @@ fn run_as(state: &AppState, actor: Actor, req: AgentEnvRequest) -> Result<Value,
                 return Err(refuse(StatusCode::BAD_REQUEST, message));
             }
             let endpoint = change.touches_endpoint();
-            // Setting an endpoint name is checked in full; taking one away only for the keys it leaves behind.
-            let refusal = if change.sets_endpoint() {
-                endpoint_refusal(state, &actor, &target, &current, &new)
-            } else if endpoint {
-                key_refusal(state, &actor, &target, &current, &new)
-            } else {
-                None
-            };
-            if let Some(refusal) = refusal {
-                audit(state, &actor, &target, false, Some(&refusal.message), "refused (model endpoint)");
+            if let Some(refusal) = address_and_key_refusal(state, &actor, &target, &current, &new, &change) {
                 return Err(refusal);
             }
             let content = AgentContent {
@@ -297,7 +390,11 @@ fn run_as(state: &AppState, actor: Actor, req: AgentEnvRequest) -> Result<Value,
                 audit(state, &actor, &target, false, Some(&message), "not saved");
                 return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, message));
             }
-            let summary = if endpoint { format!("{} [model endpoint]", change.summary()) } else { change.summary() };
+            let mut summary = if endpoint { format!("{} [model endpoint]", change.summary()) } else { change.summary() };
+            let refs = vault_refs_written(&current, &new);
+            if !refs.is_empty() {
+                summary = format!("{summary} [Vault keys: {}]", refs.join(", "));
+            }
             let audit_id = audit(state, &actor, &target, true, None, &summary);
             tracing::info!(
                 target: "identity",
