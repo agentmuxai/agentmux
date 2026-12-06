@@ -48,6 +48,37 @@ const focusFirst = (el: HTMLElement): void => {
     if (first) focusOnOpen(first);
 };
 
+/** Where focus goes in and out of one row's panel: a pin takes it in, Esc gives it back to the button. */
+function createPanelFocus() {
+    const [trigger, setTrigger] = createSignal<HTMLElement>();
+    let panel: HTMLElement | undefined;
+    // A press of the button takes focus into the panel; a refresh that makes the row anew does not.
+    let focusIn = false;
+    return {
+        trigger,
+        setTrigger,
+        /** Whether focus is in the panel now: read before the panel goes, for the panel's removal takes focus with it. */
+        inside: () => !!panel?.isConnected && panel.contains(document.activeElement),
+        giveBack: () => {
+            const back = trigger();
+            if (back) focusOnOpen(back);
+        },
+        /** A pin asked for focus: a panel on screen takes it now, one not yet mounted takes it when it is. */
+        pin: (on: boolean) => {
+            if (on && panel?.isConnected) focusFirst(panel);
+            else focusIn = on;
+        },
+        /** No pin is waiting for a panel. */
+        forgetPin: () => (focusIn = false),
+        setPanel: (el: HTMLElement) => {
+            panel = el;
+            if (!focusIn) return;
+            focusIn = false;
+            requestAnimationFrame(() => focusFirst(el));
+        },
+    };
+}
+
 /** What one row's card is doing: open from the pointer, from keyboard focus, or pinned. */
 export function createDetailsCard(entryId: string) {
     watchScroll();
@@ -58,14 +89,15 @@ export function createDetailsCard(entryId: string) {
     // Esc closed it while the pointer or focus was still there: it stays shut until both have left.
     const [dismissed, setDismissed] = createSignal(false);
     let hideTimer: ReturnType<typeof setTimeout> | undefined;
-    const [trigger, setTrigger] = createSignal<HTMLElement>();
-    let panel: HTMLElement | undefined;
-    // A press of the button takes focus into the panel; a refresh that makes the row anew does not.
-    let focusIn = false;
+    let pointerInPanel = false;
+    const focus = createPanelFocus();
 
     const open = () => pinned() || ((hover() || focused()) && !dismissed());
     const handle: OpenTip = {
         close: () => {
+            // A tooltip on a control inside the panel (a Stop button, a Check button) claims the one open slot: that must not
+            // close the panel under the pointer or the focus that is using it.
+            if (pointerInPanel || focus.inside()) return;
             setPinned(false);
             setHover(false);
             setFocused(false);
@@ -76,23 +108,13 @@ export function createDetailsCard(entryId: string) {
         else {
             releaseOpen(handle);
             // A pin that was asked for but never mounted a panel must not move focus into a later one.
-            focusIn = false;
+            focus.forgetPin();
         }
     });
     onCleanup(() => {
         clearTimeout(hideTimer);
         forgetOpen(handle);
     });
-
-    // A close takes focus back to the button, when it was inside the panel.
-    createEffect((was: boolean) => {
-        const now = pinned();
-        if (!now && was && panel?.contains(document.activeElement)) {
-            const back = trigger();
-            if (back) focusOnOpen(back);
-        }
-        return now;
-    }, false);
 
     const enter = () => {
         clearTimeout(hideTimer);
@@ -123,31 +145,36 @@ export function createDetailsCard(entryId: string) {
             },
         },
         /** The panel keeps the card open while the pointer is on it. */
-        onPanelEnter: () => clearTimeout(hideTimer),
-        onPanelLeave: leave,
+        onPanelEnter: () => {
+            pointerInPanel = true;
+            clearTimeout(hideTimer);
+        },
+        onPanelLeave: () => {
+            pointerInPanel = false;
+            // A tooltip on a control inside took the open slot: it is gone with the pointer, and the panel holds the slot again.
+            if (open()) claimOpen(handle);
+            leave();
+        },
         togglePin: () => {
             setDismissed(false);
             const on = !pinned();
             setPinned(on);
-            // A panel already on screen (opened by hover or focus) takes the focus now; one that is not yet mounted takes it when it is.
-            if (on && panel?.isConnected) focusFirst(panel);
-            else focusIn = on;
+            focus.pin(on);
         },
         dismiss: (reason: "outside" | "escape") => {
             const stillThere = hover() || focused();
+            // Esc takes focus back to the button when it was in the panel, which the panel's removal would otherwise lose.
+            const hadFocus = reason === "escape" && focus.inside();
             setPinned(false);
             setHover(false);
             setFocused(false);
+            pointerInPanel = false;
             if (reason === "escape" && stillThere) setDismissed(true);
+            if (hadFocus) focus.giveBack();
         },
-        setTrigger,
-        setPanel: (el: HTMLElement) => {
-            panel = el;
-            if (!focusIn) return;
-            focusIn = false;
-            requestAnimationFrame(() => focusFirst(el));
-        },
-        trigger,
+        setTrigger: focus.setTrigger,
+        setPanel: focus.setPanel,
+        trigger: focus.trigger,
     };
 }
 
@@ -182,6 +209,7 @@ export function DetailsPanel(props: { label: string; card: DetailsCard; panelId:
                     gutter={4}
                     containWithin={props.containWithin}
                     alignToAnchorSide
+                    flipAbove
                     fitHeight
                     fitWidth
                     operatorOnly

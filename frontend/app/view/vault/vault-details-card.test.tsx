@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 let primaryDown = false;
 vi.mock("@/app/util/pointer-drag-state", () => ({ isPrimaryButtonDown: () => primaryDown }));
 
-import { HIDE_DELAY_MS } from "@/app/element/tooltip-timing";
+import { claimOpen, HIDE_DELAY_MS } from "@/app/element/tooltip-timing";
 import {
     createDetailsCard,
     DetailsButton,
@@ -182,5 +182,24 @@ describe("the details panel", () => {
         await vi.advanceTimersByTimeAsync(50);
         expect(panels().length).toBe(1);
         expect(panels()[0].contains(document.activeElement)).toBe(false);
+    });
+    it("takes focus back to the Details button on Esc from inside a pinned panel", async () => {
+        fireEvent.click(button("Alpha key"));
+        await vi.advanceTimersByTimeAsync(50);
+        expect(panels()[0].contains(document.activeElement)).toBe(true);
+        fireEvent.keyDown(window, { key: "Escape" });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(panels().length).toBe(0);
+        expect(document.activeElement).toBe(button("Alpha key"));
+    });
+
+    it("is not closed by a tooltip opening on a control inside it, but is by one opening elsewhere", () => {
+        fireEvent.click(button("Alpha key"));
+        fireEvent.pointerEnter(panels()[0]);
+        claimOpen({ close: () => {} });
+        expect(panels().length).toBe(1);
+        fireEvent.pointerLeave(panels()[0]);
+        claimOpen({ close: () => {} });
+        expect(panels().length).toBe(0);
     });
 });
