@@ -782,6 +782,8 @@
     "lan.firewall.setup": "Set up",
     "lan.firewall.willAsk": "AgentMux will ask Windows for permission to accept connections from other devices on your private network.",
     "lan.firewall.failed": "The setup could not be started: {{error}}",
+    "lan.firewall.noAnswer": "Windows didn't answer the setup in time. If a permission prompt is still open, answer it; the LAN status will update when it does.",
+    "lan.firewall.on": "LAN is on: Windows now lets other devices reach this AgentMux.",
     "settings.devices.shareTerminals.label": "Share terminals with paired devices",
     "settings.devices.shareTerminals.description": "Paired devices can watch this computer's terminals, read-only: what they show, as it happens. Terminals often show passwords and keys, so this is off unless you turn it on. An agent hidden from paired devices keeps its shell hidden too.",
     "settings.devices.group.pairedDevices": "Paired devices",

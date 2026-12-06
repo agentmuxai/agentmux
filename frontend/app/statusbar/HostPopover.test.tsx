@@ -415,7 +415,7 @@ describe("HostPopoverPanel — firewall warning", () => {
             lanFirewall: () => ({ status: "needs-setup", adapters: [], localRulesIgnored: false }),
         });
         const row = screen.getByTestId("lan-firewall");
-        expect(row).toHaveTextContent("one-time setup");
+        expect(row).toHaveTextContent("Not on the LAN");
         expect(row).toHaveTextContent("Windows Firewall");
     });
 
@@ -559,3 +559,4 @@ describe("HostPopoverPanel — the LAN switch follows the server's capability ta
         expect(screen.queryByRole("switch", { name: "LAN discovery" })).toBeNull();
     });
 });
+
