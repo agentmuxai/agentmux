@@ -89,6 +89,7 @@ pub(crate) async fn handle_context_self(
         "last_compaction_ms": reading.last_compaction_ms,
         "hint": context_reading::hint_for(&block_id, hint_kind(&block_id)),
         "note": why_none,
+        "compact_note": context_reading::acp_compact_note(&reading),
     }))
     .into_response()
 }
