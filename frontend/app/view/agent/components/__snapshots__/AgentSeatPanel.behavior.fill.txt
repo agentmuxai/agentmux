@@ -44,7 +44,7 @@
         <span data-stand="Button" data-icon="file-import" data-busy="undefined" data-disabled="undefined">
           "Import roster…"
       <div class="agent-primitive-modal-actions">
-        <span data-stand="Button" data-busy="undefined" data-disabled="undefined">
+        <span data-stand="CloseButton" data-disabled="false">
           "Close"
 -- a lead this machine can't name
 -- an unknown lead

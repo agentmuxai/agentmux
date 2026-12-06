@@ -745,6 +745,13 @@ describe("closeControls (rule 17)", () => {
         expect(countCloseControls(source)).toBe(4);
     });
 
+    it("counts a plain Button that only says Close or Dismiss, not a CloseButton with text or other words", () => {
+        expect(countCloseControls("<Button onClick={() => close()()}>Close</Button>")).toBe(1);
+        expect(countCloseControls('<Button tone="quiet">\n  Dismiss\n</Button>')).toBe(1);
+        expect(countCloseControls('<CloseButton text="Close" onClick={() => close()()} />')).toBe(0);
+        expect(countCloseControls("<Button onClick={save}>Close and save</Button>")).toBe(0);
+        expect(countCloseControls("<Button>Cancel</Button>")).toBe(0);
+    });
     it("counts the other names of a ✕ (icon props, data rows, Font Awesome classes), a stand-alone × or ⨯, and an entity", () => {
         expect(countCloseControls('<IconButton icon="times" />')).toBe(1);
         expect(countCloseControls('{ icon: "circle-xmark", label: "x" }')).toBe(1);

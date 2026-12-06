@@ -15,7 +15,7 @@
 
 import { Show, type JSX } from "solid-js";
 
-import { Button } from "@/app/element/ui";
+import { CloseButton } from "@/app/element/ui";
 import "./AgentPrimitiveModal.scss";
 import "./AgentSeatPanel.scss";
 import { RosterRow, SeatEditor, SeatIntro } from "./AgentSeatPanelParts";
@@ -43,7 +43,7 @@ export const AgentSeatPanel = (props: AgentSeatPanelProps): JSX.Element => {
                 <Show when={props.onClose}>
                     {(close) => (
                         <div class="agent-primitive-modal-actions">
-                            <Button onClick={() => close()()}>Close</Button>
+                            <CloseButton text="Close" onClick={() => close()()} />
                         </div>
                     )}
                 </Show>
