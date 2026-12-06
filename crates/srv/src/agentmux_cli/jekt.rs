@@ -465,7 +465,7 @@ fn round_trip(endpoint: &jekt_local::Endpoint, request: &str) -> Result<String, 
     // Identification-level impersonation only: the server cannot act as this client.
     {
         use std::os::windows::fs::OpenOptionsExt;
-        options.security_qos_flags(0x0010_0000 | 0x0000_0001); // SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION
+        options.security_qos_flags(0x0010_0000 | 0x0001_0000); // SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION
     }
     let mut stream = loop {
         match options.open(name) {
