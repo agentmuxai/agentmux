@@ -7,7 +7,7 @@
     align-items: center;
     min-width: 0;
 
-    // The line is a button that reads as a row: no frame of its own, the colour of the state it shows.
+    // The line is a row button of the kit: no frame of its own, the colour of the state it shows.
     .tool-series-line {
         display: flex;
         align-items: center;
@@ -24,11 +24,6 @@
         text-align: left;
         white-space: nowrap;
         cursor: pointer;
-
-        &:focus-visible {
-            outline: 1px solid var(--accent-color);
-            outline-offset: -1px;
-        }
     }
 
     .tool-series-chevron,
@@ -39,7 +34,7 @@
 
     .tool-series-name {
         flex-shrink: 0;
-        color: var(--primary-text-color);
+        color: var(--main-text-color);
     }
 
     .tool-series-site,

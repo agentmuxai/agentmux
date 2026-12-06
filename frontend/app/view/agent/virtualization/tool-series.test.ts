@@ -181,3 +181,22 @@ describe("foldToolSeries: opening", () => {
         expect(foldToolSeries([a, done], NONE)[0]).not.toBe(one);
     });
 });
+
+describe("foldToolSeries: an open hidden run", () => {
+    const hidden = (id: string, rows: DocumentNode[]): HiddenRunNode =>
+        ({ type: "hidden_run", id, counts: [], failed: 0, open: true, hiddenIds: rows.map((r) => r.id) }) as HiddenRunNode;
+
+    it("keeps the rows it shows again as they are, so ids stay unique and a revealed row stays a row", () => {
+        const rows = [call("a"), call("b")];
+        const nodes = [hidden("hidden-run:a", rows), ...rows, call("c"), call("d")];
+        const out = foldToolSeries(nodes, NONE);
+        expect(ids(out)).toEqual(["hidden-run:a", "a", "b", "hidden-run:c"]);
+        expect(new Set(ids(out)).size).toBe(ids(out).length);
+    });
+
+    it("leaves a document with only an open hidden run as it is", () => {
+        const rows = [other("x"), call("a")];
+        const nodes = [hidden("hidden-run:x", rows), ...rows];
+        expect(foldToolSeries(nodes, NONE)).toBe(nodes);
+    });
+});

@@ -129,6 +129,13 @@ export function foldToolSeries(nodes: DocumentNode[], pinned: ReadonlySet<string
     let i = 0;
     while (i < nodes.length) {
         const first = nodes[i];
+        // The rows an open hidden run shows again are that run's own: they stay as they are, so the run keeps its ids and a revealed row stays a row.
+        if (first.type === "hidden_run" && first.open) {
+            const stop = Math.min(nodes.length, i + 1 + first.hiddenIds.length);
+            if (out) out.push(...nodes.slice(i, stop));
+            i = stop;
+            continue;
+        }
         let end = i + 1;
         let calls: ToolNode[] = [];
         let members: DocumentNode[] = [];

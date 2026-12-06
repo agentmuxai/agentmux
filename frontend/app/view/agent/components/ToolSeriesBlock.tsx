@@ -9,6 +9,7 @@
  * shows on the line itself in its own colour. Props are read as `props.X`, never destructured.
  */
 
+import { Button } from "@/app/element/ui/Button";
 import { UiIcon } from "@/app/element/ui/shared";
 import clsx from "clsx";
 import { For, Show, createSignal, type JSX } from "solid-js";
@@ -45,8 +46,8 @@ export function ToolSeriesBlock(props: ToolSeriesBlockProps): JSX.Element {
             class={clsx("tool-series", `tool-series--${series().attention ?? "none"}`)}
             data-tool-series={props.node.id}
         >
-            <button
-                type="button"
+            <Button
+                variant="row"
                 ref={peek.setRowEl}
                 class="tool-series-line"
                 aria-expanded={props.node.open}
@@ -78,7 +79,7 @@ export function ToolSeriesBlock(props: ToolSeriesBlockProps): JSX.Element {
                 <span class={clsx("tool-series-latest", `tool-series-latest--${stepClass(latest())}`)}>
                     {stepText(latest())}
                 </span>
-            </button>
+            </Button>
             <PeekOverlay show={peek.isPeeking() || focused()} rowEl={peek.rowEl} class="tool-series-peek">
                 <ol class="tool-series-steps">
                     <For each={series().steps}>
