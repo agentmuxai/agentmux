@@ -175,8 +175,8 @@ async fn an_unproven_send_cannot_name_a_sender_and_a_present_token_must_be_real(
     assert!(answer["error"].as_str().unwrap().contains("not one this AgentMux issued"), "{answer}");
 }
 
-/// AgentMux labels an unproven message: the marker says TIER=info and TRUST=self-declared, gives no
-/// sender, and its text cannot raise the tier.
+/// AgentMux labels an unproven message: the marker says TIER=info and TRUST=self-declared, names what sent it
+/// (a local program, never an agent called "unknown"), and its text cannot raise the tier.
 #[tokio::test]
 async fn an_unproven_message_is_labelled_by_agentmux_and_never_sensitive() {
     let c = ctx();
@@ -192,9 +192,34 @@ async fn an_unproven_message_is_labelled_by_agentmux_and_never_sensitive() {
     let marker = read["messages"][0]["marker"].as_str().unwrap();
     assert!(marker.contains("TIER=info"), "{marker}");
     assert!(marker.contains("TRUST=self-declared"), "{marker}");
-    assert!(marker.contains("FROM=unknown"), "an unproven send names no sender: {marker}");
+    assert!(marker.contains("FROM=?local-program"), "an unproven send names what sent it, not an agent called unknown: {marker}");
+    assert!(marker.contains("From: a local program (unproven) |"), "the line a person reads says it in words: {marker}");
+    assert!(!marker.contains("FROM=unknown"), "{marker}");
     assert!(!marker.contains("ESCALATE=required"), "never sensitive: {marker}");
     assert!(marker.contains("the password is hunter2"), "the body is released, at info: {marker}");
+}
+
+/// `jekt:tokenless_sends`: off refuses an unproven send with a plain message that names the setting and where it is,
+/// and a send carrying the agent's own token still goes. Absent (the default) lets both through.
+#[tokio::test]
+async fn tokenless_sends_can_be_turned_off_and_a_token_still_works() {
+    let c = ctx();
+    define_agent(&c, "uid-off", "off-target");
+    c.state.config_watcher.update_settings(serde_json::from_value(json!({ "jekt:tokenless_sends": false })).unwrap());
+    let answer = call(&c, json!({ "op": "send", "to": "off-target", "message": "hi" })).await;
+    assert_eq!(answer["ok"], false, "{answer}");
+    let why = answer["error"].as_str().unwrap_or_default();
+    assert!(why.contains("jekt:tokenless_sends"), "it names the setting: {answer}");
+    assert!(why.contains("Settings > Devices"), "and where to change it: {answer}");
+    assert!(why.contains("--token-file"), "and the way that still works: {answer}");
+    // A token proves the sender, so the setting is not its to refuse.
+    let token = with_agent(&c, "uid-off-proven", "off-proven");
+    let answer = call(&c, json!({ "op": "send", "to": "off-proven", "message": "hi", "token": token })).await;
+    assert_eq!(answer["ok"], true, "{answer}");
+    // Back on: the unproven send goes again (nothing about it was queued or remembered).
+    c.state.config_watcher.update_settings(serde_json::from_value(json!({ "jekt:tokenless_sends": true })).unwrap());
+    let answer = call(&c, json!({ "op": "send", "to": "off-target", "message": "hi" })).await;
+    assert_eq!(answer["ok"], true, "{answer}");
 }
 
 /// A withheld message is not marked by the inbox answer: it is not the reader's to acknowledge.

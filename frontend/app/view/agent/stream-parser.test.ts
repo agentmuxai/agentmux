@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, test, expect, beforeEach } from "vitest";
-import { ClaudeCodeStreamParser, STARTUP_HEADING_RE, heldTiming } from "./stream-parser";
+import { ClaudeCodeStreamParser, STARTUP_HEADING_RE, heldTiming, jektSenderLabel } from "./stream-parser";
 import { buildStartupPayload } from "./startup/buildStartupPayload";
 import type { StreamEvent, MarkdownNode, ToolNode, UserMessageNode } from "../../agent-model/types";
 
@@ -607,6 +607,14 @@ describe("jekt marker detection", () => {
             expect(trustOf(t)).toBe(t);
         }
         expect(trustOf("totally-verified")).toBe("network-claimed");
+    });
+
+    test("reads an unproven sender's marker name as a local program, and every other name as itself", () => {
+        // Task #49382: srv-core writes FROM=?local-program for a message from a local program with no token.
+        expect(jektSenderLabel("?local-program")).toBe("a local program (unproven)");
+        expect(jektSenderLabel("agenty")).toBe("agenty");
+        expect(jektSenderLabel("?github-consumer")).toBe("?github-consumer");
+        expect(jektSenderLabel("?local-program-2")).toBe("?local-program-2");
     });
 
     test("keeps DELIVERY=channel (another instance on this machine) rather than reading it as wan", () => {

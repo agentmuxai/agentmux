@@ -433,6 +433,14 @@ pub struct SettingsType {
     #[serde(rename = "network:remote_ops", default, skip_serializing_if = "Option::is_none")]
     pub network_remote_ops: Option<bool>,
 
+    // -- Jekt settings --
+    /// Whether a program on this computer may send a message to an agent here without a token (`agentmux jekt send`
+    /// with no `--token-file` or `--token-fd`): on by default (SPEC_TMUX_SUPPORT_2026_12_05.md §7.2), because that
+    /// program's tool is why the endpoint exists. Such a message is labelled unproven and never sensitive; off refuses
+    /// those sends and leaves a send carrying an agent's own token alone. Absent means on.
+    #[serde(rename = "jekt:tokenless_sends", default, skip_serializing_if = "Option::is_none")]
+    pub jekt_tokenless_sends: Option<bool>,
+
     // -- Voice settings --
     //
     // `voice:enabled` globally controls whether the per-pane microphone

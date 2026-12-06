@@ -1083,6 +1083,13 @@
     // to refuse every one. See docs/specs/SPEC_AGENTS_OPERATE_OTHER_MACHINES_2026_10_30.md.
     // "network:remote_ops": true,
 
+    // Let a program on this computer send an agent a message without a token (agentmux jekt
+    // send with no --token-file), as a shell script or a tmux helper does: AgentMux labels it
+    // unproven, at the info tier, and never starts a stopped agent for it. Default true (absent
+    // means on); set false to refuse those sends, which leaves a send carrying an agent's own
+    // token working. See docs/specs/SPEC_TMUX_SUPPORT_2026_12_05.md §7.2.
+    // "jekt:tokenless_sends": true,
+
     // -- Cloud and sharing --
 
     // Share terminals with paired devices: a device paired with this computer can watch its
