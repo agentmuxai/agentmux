@@ -21,6 +21,7 @@ use crate::identity::account_merge::{plan, Merge};
 use crate::identity::account_email::identity_key_from_oauth_dir;
 use crate::server::AppState;
 
+use super::key_account::is_link_of;
 use super::switch::AccountSwitchWhen;
 use super::{canonical, fresh, moves::signed_in, tab_blocks};
 
@@ -101,6 +102,7 @@ fn merge(state: &AppState, root: Option<&std::path::Path>, all: &[IdentityAccoun
                 }
             }
         }
+        settle_pinned(state, all, dup, &provider);
         // Still wanted: an agent not moved yet (its turn runs), or a pane launched on it.
         if !agents_on(state, &dup.id).is_empty() || pane_runs_on(state, &dup.id) {
             continue;
@@ -180,6 +182,57 @@ fn follow_to(state: &AppState, agent: &str, dup: &IdentityAccount, keep: &Identi
         super::switch::refresh_auth_env(state, &pane, keep, provider);
         if launched_on_dup {
             crate::server::prep::set_block_meta(state, &[pane.oid.as_str()], &[(crate::backend::agent_state::RUN_ACCOUNT_META_KEY, serde_json::json!(keep.id))]);
+        }
+    }
+}
+
+/// The login `agent` is linked to for `provider`, when it is one and the same.
+fn linked_login<'a>(state: &AppState, all: &'a [IdentityAccount], agent: &str, provider: &str) -> Option<&'a IdentityAccount> {
+    let mut ids: Vec<String> = state
+        .identity_store
+        .agent_identity_list_for_agent(agent)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|l| is_link_of(provider, &l.provider))
+        .map(|l| l.account_id)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    match ids.as_slice() {
+        [one] => all.iter().find(|a| a.id == *one),
+        _ => None,
+    }
+}
+
+/// Panes launched on `dup` (`agent:run_account`) whose agent is no longer linked to it: the agent moved
+/// to another login (a switch, a failover, a sign-in by `stable_id`) while its pane stayed on the folder it
+/// started with. The agent loop above never visits them, and `pane_runs_on` keeps the login for as long as
+/// one names it, so without this it would stay for good. Each pane follows its agent's own login:
+///
+/// - a stopped pane is only pointed at it (nothing starts);
+/// - a running pane restarts on it once it is not in a turn, which names the new login again (the spawn
+///   writes `agent:run_account`); one in a turn is left for the next pass;
+/// - a pane with a switch queued is left to that switch, and an agent with no single login of its own
+///   is left as it is.
+fn settle_pinned(state: &AppState, all: &[IdentityAccount], dup: &IdentityAccount, provider: &str) {
+    let on_dup = agents_on(state, &dup.id);
+    for pane in tab_blocks(&state.mstore) {
+        if pane.meta.get(crate::backend::agent_state::RUN_ACCOUNT_META_KEY).and_then(|v| v.as_str()) != Some(dup.id.as_str()) {
+            continue;
+        }
+        let agent = crate::backend::obj::meta_get_string(&pane.meta, "agentId", "");
+        if agent.is_empty() || on_dup.contains(&agent) || pane.meta.get(super::switch::META_PENDING_ACCOUNT).is_some_and(|v| v.as_str().is_some()) {
+            continue;
+        }
+        let Some(login) = linked_login(state, all, &agent, provider).filter(|l| l.id != dup.id) else { continue };
+        if stopped(&pane) {
+            super::switch::refresh_auth_env(state, &pane, login, provider);
+            crate::server::prep::set_block_meta(state, &[pane.oid.as_str()], &[(crate::backend::agent_state::RUN_ACCOUNT_META_KEY, serde_json::json!(login.id))]);
+        } else if !super::moves::busy(state, &pane.oid) {
+            super::switch::refresh_auth_env(state, &pane, login, provider);
+            if let Err(e) = super::moves::restart(state, &pane) {
+                tracing::warn!(target: "identity", agent = %agent, error = %e, "identity.merge: could not restart a pane that was still on a duplicate login");
+            }
         }
     }
 }

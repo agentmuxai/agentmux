@@ -268,3 +268,99 @@ async fn a_stopped_panes_auth_env_follows_it_to_the_login_kept() {
     assert_eq!(meta_of(&state, &block, "agent:run_account"), json!("new"));
     cleanup(&[&block]);
 }
+
+/// A pane that was launched on the duplicate while its agent has since moved to the login kept (a switch
+/// by stable id, a failover): nothing links the agent to the duplicate, but the pane still names it.
+async fn pinned_pane(state: &AppState, agent: &str) -> String {
+    login(state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    agent_def(state, agent);
+    state.identity_store.agent_identity_link(agent, "new", "claude").unwrap();
+    let tab = new_tab(state).await;
+    pane(state, &tab, agent, &format!("Agent {agent}"), "old", None, false).await
+}
+
+fn config_dir_env(state: &AppState, block: &str) -> Option<String> {
+    let block = state.mstore.get::<Block>(block).unwrap().unwrap();
+    blockcontroller::cmd_env_of(&block.meta).get("CLAUDE_CONFIG_DIR").cloned()
+}
+
+#[tokio::test]
+async fn a_stopped_pane_still_on_the_duplicate_follows_its_agent_and_the_duplicate_goes() {
+    let state = test_state();
+    let block = pinned_pane(&state, "ag").await;
+    crate::server::prep::set_block_meta(&state, &[block.as_str()], &[("agent:desired", json!("stopped"))]);
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(meta_of(&state, &block, "agent:run_account"), json!("new"), "the pane names the login its agent is on");
+    assert_eq!(config_dir_env(&state, &block), Some(dir_of(&state, "new")));
+    assert_eq!(meta_of(&state, &block, "agent:desired"), json!("stopped"), "a merge never starts an agent");
+    assert_eq!(ids(&state), ["new"], "nothing names the duplicate any more");
+    cleanup(&[&block]);
+}
+
+#[tokio::test]
+async fn an_idle_running_pane_still_on_the_duplicate_restarts_on_its_agents_login() {
+    let state = test_state();
+    let block = pinned_pane(&state, "ag").await;
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(config_dir_env(&state, &block), Some(dir_of(&state, "new")), "the restart reads the login kept");
+    assert_eq!(meta_of(&state, &block, "agent:desired"), json!("running"), "it was restarted");
+    assert_eq!(linked_account(&state, "ag"), ["new"], "the agent's own link is never changed here");
+    cleanup(&[&block]);
+}
+
+#[tokio::test]
+async fn a_pane_in_a_turn_on_the_duplicate_is_left_for_the_next_pass() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    agent_def(&state, "ag");
+    state.identity_store.agent_identity_link("ag", "new", "claude").unwrap();
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "ag", "Agent ag", "old", None, true).await;
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(meta_of(&state, &block, "agent:run_account"), json!("old"), "not restarted under its turn");
+    assert_eq!(meta_of(&state, &block, "agent:desired"), serde_json::Value::Null);
+    assert!(ids(&state).contains(&"old".to_string()), "the login stays while a pane runs on it");
+    cleanup(&[&block]);
+}
+
+#[tokio::test]
+async fn a_pane_of_an_agent_with_no_login_of_its_own_is_left_alone() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    agent_def(&state, "ag");
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "ag", "Agent ag", "old", None, false).await;
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(meta_of(&state, &block, "agent:run_account"), json!("old"));
+    assert_eq!(meta_of(&state, &block, "agent:desired"), serde_json::Value::Null, "not restarted onto a login nobody chose");
+    cleanup(&[&block]);
+}
+
+#[tokio::test]
+async fn a_switch_by_stable_id_lands_on_the_login_the_merge_keeps() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    let accounts = state.id_store.identity_list(None).unwrap();
+    let stable = crate::identity::stable_account::stable_account_id(&accounts[0]).expect("a stable id");
+
+    let picked = accounts::pick(&state, &accounts, &stable, &[], "claude").unwrap();
+    assert_eq!(picked.id, "new", "the newest valid login, not the oldest copy");
+    let any = accounts::pick(&state, &accounts, "any with quota", &[], "claude").unwrap();
+    assert_eq!(any.id, "new", "`any` never lands on a copy that is about to be removed");
+
+    state.id_store.identity_set_status("new", "needs_reauth").unwrap();
+    let accounts = state.id_store.identity_list(None).unwrap();
+    assert_eq!(accounts::pick(&state, &accounts, &stable, &[], "claude").unwrap().id, "old", "a signed-in login still beats a newer signed-out one");
+}
