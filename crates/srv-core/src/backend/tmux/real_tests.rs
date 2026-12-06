@@ -163,7 +163,7 @@ async fn run_reaches_a_real_server_by_its_socket() {
 }
 
 /// tmux reads `-S` with getopt before it parses a command, so a socket path that ends in `;` must
-/// reach it literally (muxreview P2). A Unix socket can be renamed under its server, which is how
+/// reach it literally (#9178). A Unix socket can be renamed under its server, which is how
 /// this gets a `;` path without a second server.
 #[tokio::test]
 async fn a_socket_path_ending_in_a_semicolon_reaches_its_server() {
