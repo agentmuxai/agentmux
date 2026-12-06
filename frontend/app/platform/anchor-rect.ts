@@ -36,6 +36,15 @@ export function snapOut(r: DeviceRect): DeviceRect {
     return { x, y, width: Math.ceil(r.x + r.width) - x, height: Math.ceil(r.y + r.height) - y };
 }
 
+/** A CSS-px rectangle (as `getBoundingClientRect` gives it) as the device pixels the browser paints it on: each edge
+ *  rounded to the nearest device px, the way Chromium pixel-snaps a box. A hole cut for a panel must be this box, not
+ *  the rectangle snapped outward: a hole wider than the painted panel shows the pane's background beside it. */
+export function paintBox(r: { x: number; y: number; width: number; height: number }, dpr: number): DeviceRect {
+    const x0 = Math.round(r.x * dpr);
+    const y0 = Math.round(r.y * dpr);
+    return { x: x0, y: y0, width: Math.round((r.x + r.width) * dpr) - x0, height: Math.round((r.y + r.height) * dpr) - y0 };
+}
+
 /** The part of `a` that is inside `b`, or null when they do not overlap (or either has no area). */
 export function intersect(a: DeviceRect, b: DeviceRect): DeviceRect | null {
     if (a.width <= 0 || a.height <= 0 || b.width <= 0 || b.height <= 0) return null;

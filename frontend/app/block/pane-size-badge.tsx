@@ -94,6 +94,7 @@ export const PaneSizeBadge = (props: PaneSizeBadgeProps): JSX.Element => {
             {...SIZE_TAG_PANEL}
             class="pane-size-badge"
             ariaHidden
+            ready={size().w !== 0}
             ref={(el) => (badgeEl = el)}
             style={size().w === 0 ? { visibility: "hidden" } : undefined}
         >

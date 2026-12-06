@@ -59,11 +59,15 @@ export function hidesPaneUnderOverlay(): boolean {
  *  The one place that decides it (docs/specs/SPEC_PANE_ATTACHED_PANEL_SIZE_TAG_2026_12_05.md, section 6.1). */
 export type PanePanelMode = "hole" | "in-page" | "strip";
 
-/** Whether the host cuts attached panels out of the page. Off until the host applies a pane's holes together with
- *  its move (phase 2 of the spec), so every backend still uses `in-page` or `strip`. */
-const HOLE_ENABLED = false;
+/** Whether the host cuts an attached panel out of a pane's page, so the page keeps the pane's full height. Windows
+ *  child windows only for now: a probe on Windows showed the hole clean at 100% and 150%
+ *  (docs/specs/SPEC_PANE_ATTACHED_PANEL_SIZE_TAG_2026_12_05.md, section 10). macOS, Linux and Views panes stay on the
+ *  strip until the same probe has run on them (phase 3): macOS's mask is not recomputed when a pane moves. */
+function holeSupported(): boolean {
+    return navigator.userAgent.includes("Windows") && !isViewsPanesOnWindows() && !hidesPaneUnderOverlay();
+}
 
 export function panePanelMode(): PanePanelMode {
-    if (HOLE_ENABLED && !hidesPaneUnderOverlay()) return "hole";
+    if (holeSupported()) return "hole";
     return isViewsPanesOnWindows() ? "in-page" : "strip";
 }
