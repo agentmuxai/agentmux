@@ -25,6 +25,7 @@ import {
     droneStatus,
     isDevelopmentTemplate,
     madeBy,
+    runWord,
     shownDrones,
     startsOn,
     templateMatches,
@@ -48,7 +49,13 @@ function startBlank(model: DroneViewModel): void {
 function droneMeta(d: DroneDefinition, info: DroneCardInfo | undefined): JSX.Element[] {
     const ran = info?.last_run;
     const by = madeBy(info);
-    const out = [<span>{droneStatus(info).label}</span>, <span>{ran ? t("drone.landing.ran", { when: formatTimeAgo(ran.ended_at || d.updated_at), how: ran.status }) : t("drone.landing.neverRan")}</span>];
+    // A run in progress has not ended: it says so, rather than a time it did not end at.
+    const lastRun = !ran
+        ? t("drone.landing.neverRan")
+        : ran.status === "running"
+          ? t("drone.landing.runningNow")
+          : t("drone.landing.ran", { when: formatTimeAgo(ran.ended_at || d.updated_at), how: runWord(ran.status) });
+    const out = [<span>{droneStatus(info).label}</span>, <span>{lastRun}</span>];
     if (by) out.push(<span>{t("drone.landing.madeBy", { agent: by })}</span>);
     return out;
 }

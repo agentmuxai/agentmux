@@ -8,7 +8,7 @@ import type { DroneCardInfo } from "@/types/rpc/DroneCardInfo";
 import type { DroneDefinition } from "@/types/rpc/DroneDefinition";
 import type { JobTemplateInfo } from "@/types/rpc/JobTemplateInfo";
 
-import { droneStatus, isDevelopmentTemplate, madeBy, shownDrones, startsOn, templateMatches, touches } from "./drone-landing-cards";
+import { droneStatus, isDevelopmentTemplate, madeBy, runWord, shownDrones, startsOn, templateMatches, touches } from "./drone-landing-cards";
 
 const drone = (id: string, name: string, updated_at: number, description = ""): DroneDefinition => ({
     id,
@@ -99,5 +99,14 @@ describe("a template and the filter", () => {
         expect(templateMatches(t, "daily-briefing")).toBe(true);
         expect(templateMatches(t, "nothing like it")).toBe(false);
         expect(templateMatches(t, "")).toBe(true);
+    });
+});
+
+describe("how a run ended", () => {
+    it("is a plain word, not the engine's status name", () => {
+        expect(runWord("done")).toBe("ok");
+        expect(runWord("needs_attention")).toBe("needs you");
+        expect(runWord("failed")).toBe("failed");
+        expect(runWord("something_new")).toBe("something_new");
     });
 });

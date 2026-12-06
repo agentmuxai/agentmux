@@ -93,6 +93,24 @@ export function droneStatus(card: DroneCardInfo | undefined): { tone: StatusTone
     return { tone: "idle", label: t("drone.landing.state.off") };
 }
 
+/** How a run ended, as a plain word: the stored status names (`needs_attention`) are the engine's, not the person's. */
+export function runWord(status: string): string {
+    switch (status) {
+        case "done":
+            return t("drone.landing.run.done");
+        case "failed":
+            return t("drone.landing.run.failed");
+        case "cancelled":
+            return t("drone.landing.run.cancelled");
+        case "needs_attention":
+            return t("drone.landing.run.needsYou");
+        case "waiting":
+            return t("drone.landing.run.waiting");
+        default:
+            return status;
+    }
+}
+
 /** When a drone was last used: its newest run's end, else when it was last saved. */
 export function lastUsed(drone: DroneDefinition, card: DroneCardInfo | undefined): number {
     return Math.max(card?.last_run?.ended_at ?? 0, drone.updated_at);

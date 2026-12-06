@@ -127,7 +127,8 @@ describe("the pane's opening view", () => {
         expect(mine).toContain("Tells me the news");
         expect(mine).toContain("On");
         expect(mine).toContain("Off");
-        expect(mine).toContain("Ran 2h ago · done");
+        expect(mine).toContain("Ran 2h ago · ok");
+        expect(mine).not.toContain("needs_attention");
         expect(mine).toContain("Has not run yet");
         expect(mine).not.toContain("Made by operator");
         fireEvent.click(container.querySelector('[data-testid="drone-landing-mine"] .ui-card') as HTMLElement);

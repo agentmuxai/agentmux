@@ -723,3 +723,22 @@
 .drone-landing-dev-toggle {
     align-self: flex-start;
 }
+
+// A card's facts and description wrap instead of ending in an ellipsis: on a narrow pane "Made by loap" and the state of the last
+// run are what a person looks for, and they were the part cut. The kit's Card keeps them to one line everywhere else.
+.drone-landing {
+    .ui-card-meta {
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+    }
+
+    .ui-card-subtitle {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
+        white-space: normal;
+        overflow: hidden;
+    }
+}
