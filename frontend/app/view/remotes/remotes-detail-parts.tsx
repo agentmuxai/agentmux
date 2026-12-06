@@ -6,6 +6,7 @@
 // remotes-view.tsx puts them together.)
 
 import { For, Show, type JSX } from "solid-js";
+import { settingsAtom } from "@/app/store/config-signals";
 import type { RemoteRecord } from "@/app/store/rpc-api/remotes";
 import { Button, Select, TextInput } from "@/app/element/ui";
 import { connectionAction, runConnectionAction } from "./remotes-connection";
@@ -132,12 +133,18 @@ export function DetailSettings(props: DetailProps): JSX.Element {
     );
 }
 
+/** The connection's `term:tmuxfallback`, else the global one, else on. Same order as srv's `tmux_fallback_on`. */
+function tmuxFallbackOn(connection: unknown): boolean {
+    const global = settingsAtom()?.["term:tmuxfallback"];
+    const chosen = connection === true || connection === false ? connection : global;
+    return chosen !== false;
+}
+
 /** The ssh-only settings: keep sessions alive, the helper policy, and tmux as the fallback (§4.5). */
 function SshDetailSettings(props: DetailProps): JSX.Element {
     const { r, model, run } = props;
     const durable = () => r().settings?.["term:durable"];
-    // On unless the person turned it off (tmux support spec §4.5).
-    const tmuxFallback = () => r().settings?.["term:tmuxfallback"] !== false;
+    const tmuxFallback = () => tmuxFallbackOn(r().settings?.["term:tmuxfallback"]);
     return (
         <Show when={r().kind === "ssh"}>
             <label class="remotes-setting">
