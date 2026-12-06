@@ -20,6 +20,7 @@ pub const PERSON_ONLY: &[&str] = &[
     "desktop:grantminutes",
     "network:lan_discovery",
     "network:remote_ops",
+    "jekt:tokenless_sends",
     "term:localshellpath",
     "term:localshellopts",
     "cmd:env",
@@ -104,6 +105,17 @@ mod tests {
         assert!(!error.contains("term:fontsize") && !error.contains("env_set"), "{error}");
         assert!(refuse_unless_person(&RpcContext::default(), write).unwrap_err().contains("isn't the AgentMux window"));
         assert!(refuse_unless_person(&RpcContext::operator_for_tests(), write).is_ok());
+    }
+
+    #[test]
+    fn the_tokenless_send_setting_is_the_persons_to_change() {
+        // A person who turned unproven sends off must not have an agent turn them back on: the endpoint would then
+        // accept what the person refused, and the write would be recorded as the agent's, not theirs (task #49382).
+        let agent = RpcContext { agent_id: "korp".into(), operator_proven: true, ..Default::default() };
+        let write = json!({"jekt:tokenless_sends": true});
+        let error = refuse_unless_person(&agent, write.as_object().unwrap()).unwrap_err();
+        assert!(error.contains("jekt:tokenless_sends"), "{error}");
+        assert!(refuse_unless_person(&RpcContext::operator_for_tests(), write.as_object().unwrap()).is_ok());
     }
 
     #[test]
