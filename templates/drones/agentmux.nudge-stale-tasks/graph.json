@@ -1,0 +1,54 @@
+{
+  "nodes": [
+    {
+      "id": "stale",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "kind": "app_query",
+        "query": "tasks",
+        "state": "claimed",
+        "idle_days": "{{param.days}}",
+        "limit": 50
+      }
+    },
+    {
+      "id": "any",
+      "position": {
+        "x": 280,
+        "y": 0
+      },
+      "data": {
+        "kind": "condition",
+        "expr": "{{stale.count}} > 0"
+      }
+    },
+    {
+      "id": "tell",
+      "position": {
+        "x": 560,
+        "y": 0
+      },
+      "data": {
+        "kind": "message",
+        "to": "{{param.leader}}",
+        "body": "{{stale.count}} held task(s) with no update for {{param.days}} days or more (number, title, holder, days idle):\n{{stale.tasks | trunc:3000}}\nNo reply needed."
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "stale-any",
+      "source": "stale",
+      "target": "any"
+    },
+    {
+      "id": "any-tell-true",
+      "source": "any",
+      "target": "tell",
+      "sourceHandle": "true"
+    }
+  ]
+}

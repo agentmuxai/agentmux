@@ -5921,6 +5921,25 @@
     }
   },
   {
+    "command": "listdronecards",
+    "request": "core::option::Option<agentmux_srv::server::drone_handlers::ListDronesReq>",
+    "requestName": "core::option::Option<agentmux_srv::server::drone_handlers::ListDronesReq>",
+    "requestTs": {
+      "imports": [
+        "ListDronesReq"
+      ],
+      "name": "ListDronesReq | null"
+    },
+    "response": "alloc::vec::Vec<agentmux_srv::server::drone_handlers::DroneCardInfo>",
+    "responseName": "alloc::vec::Vec<agentmux_srv::server::drone_handlers::DroneCardInfo>",
+    "responseTs": {
+      "imports": [
+        "DroneCardInfo"
+      ],
+      "name": "Array<DroneCardInfo>"
+    }
+  },
+  {
     "command": "listdroneruns",
     "request": "agentmux_srv::server::drone_handlers::ListRunsReq",
     "requestName": "ListRunsReq",

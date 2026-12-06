@@ -23,18 +23,11 @@
 // the SAME data dir hash, which is astronomically unlikely with
 // 16 hex chars (64 bits) of namespace.
 
-const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-
 /// 64-bit FNV-1a hash of bytes. Stable across runs.
-pub fn fnv1a_64(bytes: &[u8]) -> u64 {
-    let mut hash = FNV_OFFSET_BASIS;
-    for b in bytes {
-        hash ^= *b as u64;
-        hash = hash.wrapping_mul(FNV_PRIME);
-    }
-    hash
-}
+///
+/// One definition, in `agentmux-common::hash16`, shared with the `agentmux
+/// jekt` local endpoint's name.
+pub use agentmux_common::hash16::fnv1a_64;
 
 /// First 16 hex chars of FNV-1a-64 over the canonical-lowercase
 /// data_dir path **combined with the build version string**.
@@ -66,7 +59,7 @@ mod tests {
     #[test]
     fn fnv1a_known_vector() {
         // Standard test vector for FNV-1a-64 on empty input.
-        assert_eq!(fnv1a_64(b""), FNV_OFFSET_BASIS);
+        assert_eq!(fnv1a_64(b""), 0xcbf2_9ce4_8422_2325);
         // From http://www.isthe.com/chongo/tech/comp/fnv/test_vectors.html
         // ("foobar" → 0x85944171f73967e8)
         assert_eq!(fnv1a_64(b"foobar"), 0x85944171f73967e8);

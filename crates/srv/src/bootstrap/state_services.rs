@@ -278,10 +278,17 @@ pub fn publish_instance_record(state: &AppState) {
     });
 }
 
-pub fn spawn_state_services(state: &AppState) {
+/// Start the per-user local endpoint `agentmux jekt` reaches (the tmux support spec §7.2: it serves
+/// only an unproven send and the inbox of a presented token), and the host's pane-ownership sync.
+fn spawn_local_services(state: &AppState) {
+    crate::server::jekt_endpoint::spawn(state.clone());
     // Keeps the host's copy of which panes agents own current (for its popup
     // decisions; docs/specs/SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §3).
     crate::server::browser_host_sync::spawn(state.clone());
+}
+
+pub fn spawn_state_services(state: &AppState) {
+    spawn_local_services(state);
     // Every agent's runtime state is looked at and each change published (`agentruntime:changed:<id>`).
     crate::server::agent_runtime::spawn(state.clone());
     // srv's own memory and what holds it, logged every five minutes (`backend::mem_census`).

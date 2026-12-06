@@ -353,6 +353,7 @@ import type { DreamNowResult } from "@/types/rpc/DreamNowResult";
 import type { DreamsListResult } from "@/types/rpc/DreamsListResult";
 import type { DroneAccess } from "@/types/rpc/DroneAccess";
 import type { DroneApproval } from "@/types/rpc/DroneApproval";
+import type { DroneCardInfo } from "@/types/rpc/DroneCardInfo";
 import type { DroneDefinition } from "@/types/rpc/DroneDefinition";
 import type { DroneRun } from "@/types/rpc/DroneRun";
 import type { EditorRootsReq } from "@/types/rpc/EditorRootsReq";
@@ -2130,6 +2131,10 @@ export const GeneratedApi = {
   // command "getdronepayloadschema"
   GetDronePayloadSchemaCommand(client: RpcClient, data: PayloadSchemaReq, opts?: RpcOpts): Promise<PayloadSchemaResp> {
     return client.rpcCall("getdronepayloadschema", data, opts);
+  },
+  // command "listdronecards"
+  ListDroneCardsCommand(client: RpcClient, data?: ListDronesReq | null, opts?: RpcOpts): Promise<Array<DroneCardInfo>> {
+    return client.rpcCall("listdronecards", data, opts);
   },
   // command "listdroneruns"
   ListDroneRunsCommand(client: RpcClient, data: ListRunsReq, opts?: RpcOpts): Promise<Array<DroneRun>> {

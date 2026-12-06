@@ -1,0 +1,43 @@
+{
+  "templateVersion": 1,
+  "id": "agentmux.pull-request-digest",
+  "version": "1.0.0",
+  "kind": "drone",
+  "name": "Pull-request digest",
+  "description": "Each weekday an agent summarizes a public repository's open pull requests: how many, which have waited longest, which look ready. It reads the repository without a credential.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "title": "Repository",
+        "description": "The public GitHub repository, as owner/name."
+      },
+      "owner": {
+        "type": "string",
+        "title": "Who to tell",
+        "description": "The id of the agent that gets the message."
+      }
+    },
+    "required": [
+      "repo",
+      "owner"
+    ]
+  },
+  "trigger": {
+    "kind": "cron",
+    "cron": "0 9 * * 1-5",
+    "tz": "UTC"
+  },
+  "policy": {
+    "overlap": "skip",
+    "catch_up": "skip",
+    "caps": {
+      "run_usd": 1
+    }
+  },
+  "outputs": [
+    "message:owner"
+  ],
+  "secrets": []
+}

@@ -37,10 +37,10 @@ describe("buildHostSessionsMenu", () => {
         const menu = buildHostSessionsMenu(
             "box",
             [
-                { id: "amx-orphan", bytes: 2048 },
-                { id: "amx-mine", bytes: 10, blockid: "b1" },
-                { id: "amx-theirs", bytes: 10, blockid: "b2" },
-                { id: "amx-done", bytes: 10, exited: 0 },
+                { id: "amx-orphan", bytes: 2048, backend: "helper" },
+                { id: "amx-mine", bytes: 10, blockid: "b1", backend: "helper" },
+                { id: "amx-theirs", bytes: 10, blockid: "b2", backend: "helper" },
+                { id: "amx-done", bytes: 10, exited: 0, backend: "helper" },
             ],
             "b1",
             a
@@ -54,12 +54,33 @@ describe("buildHostSessionsMenu", () => {
         expect(menu[0].submenu?.map((m) => m.label)).toEqual(["Open in a New Pane", "End Session (stops its shell)"]);
         expect(menu[0].submenu?.map((m) => m.icon)).toEqual([MENU_ICON.open, MENU_ICON.endSession]);
         menu[0].submenu?.[0].click?.();
-        expect(a.open).toHaveBeenCalledWith("amx-orphan");
+        expect(a.open).toHaveBeenCalledWith("amx-orphan", "helper");
         expect(menu[1].submenu?.map((m) => m.label)).toEqual(["End Session (stops its shell)"]);
         menu[2].submenu?.[0].click?.();
         expect(a.end).toHaveBeenCalledWith("amx-theirs");
         // An exited session is shown, not offered.
         expect(menu[3].enabled).toBe(false);
         expect(menu[3].submenu).toBeUndefined();
+    });
+
+    it("marks a tmux session instead of a size, and ends it", () => {
+        const a = actions();
+        const menu = buildHostSessionsMenu(
+            "box",
+            [
+                { id: "amx-tmux", bytes: 0, backend: "tmux" },
+                { id: "amx-helper", bytes: 1024, backend: "helper" },
+            ],
+            "b1",
+            a
+        );
+        expect(menu[0].label).toBe("amx-tmux · tmux · no pane");
+        expect(menu[1].label).toContain("KB");
+        // Opening it records tmux, so the new pane reattaches it rather than starting a helper
+        // shell with the same id (§4.5).
+        menu[0].submenu?.[0].click?.();
+        expect(a.open).toHaveBeenCalledWith("amx-tmux", "tmux");
+        menu[0].submenu?.[1].click?.();
+        expect(a.end).toHaveBeenCalledWith("amx-tmux");
     });
 });

@@ -10,7 +10,8 @@ import { PaneMaximizeGlyph, PaneRestoreGlyph } from "@/app/element/pane-control-
 import { redactSecrets } from "@/app/errors/redact";
 import { ChangeConnectionBlockModal } from "@/app/modals/conntypeahead";
 import { connBarShows } from "@/app/store/conn-status-rules";
-import { CloseButton, openMenuAt } from "@/app/element/ui";
+import { CloseButton, Tag, openMenuAt } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { devModeOn } from "@/app/store/dev-mode";
 import { atoms, getConnStatusAtom, getSettingsKeyAtom, MOS, useBlockAtom } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -576,6 +577,21 @@ function AnchoredTooltip(props: {
     );
 }
 
+/** The `tmux` chip a pane whose durable session tmux holds shows first in its header, before the
+ *  pane's tabs or identity: a narrow pane then clips its tabs, not the chip (tmux support spec
+ *  §4.1). A drag preview does not carry it. */
+function BackendTag(props: { back?: string; preview?: boolean }): JSX.Element {
+    return (
+        <Show when={!props.preview && props.back === "tmux"}>
+            <span class="block-frame-backend-tag">
+                <Tag size="xs" title={t("paneTitle.tmuxTag")}>
+                    {t("paneTitle.tmuxChip")}
+                </Tag>
+            </span>
+        </Show>
+    );
+}
+
 function BlockFrame_Header(
     props: BlockFrameProps & { changeConnModalAtom: util.SignalAtom<boolean>; error?: Error; blockId: Accessor<string> }
 ): JSX.Element {
@@ -766,6 +782,7 @@ function BlockFrame_Header(
             <div class="block-frame-header-content">
             {preIconButtonElem()}
             {viewIconControlElem()}
+            <BackendTag back={blockData()?.meta?.["remote:backend"] as string | undefined} preview={props.preview} />
             <Show
                 when={!props.leadingTabStrip}
                 fallback={<div class="block-frame-default-header-tabstrip">{props.leadingTabStrip}</div>}
@@ -784,9 +801,7 @@ function BlockFrame_Header(
                 </div>
             </Show>
             {/* With a tab strip, each pill carries its own tab's dot (PaneChrome). */}
-            <Show when={!props.leadingTabStrip}>
-                <UnseenTurnsDot blockId={props.blockId()} />
-            </Show>
+            <Show when={!props.leadingTabStrip}><UnseenTurnsDot blockId={props.blockId()} /></Show>
             {/* With a tab strip, a remote terminal's pill names its remote
                 (term-pane-tab.ts) instead: a chip here showed only while that
                 tab was active. The picker still opens with Change connection

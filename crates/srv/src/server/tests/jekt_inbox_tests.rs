@@ -27,6 +27,7 @@ fn held(id: &str, uid: &str, message: &str, tier: &str, sig: Option<bool>) -> He
         read_at_ms: 0,
         claimed_at_ms: 0,
         claimed_by: String::new(),
+        unproven: false,
         files_json: String::new(),
         sent_at_ms: agentmux_common::time::now_ms() - 1_000,
         expires_at_ms: agentmux_common::time::now_ms() + crate::backend::storage::jekt_held::HELD_TTL_MS,

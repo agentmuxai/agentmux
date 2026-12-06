@@ -992,6 +992,9 @@ pub(super) fn add_agent_columns(conn: &Connection) -> Result<(), StoreError> {
         // Who holds a claim: `replay`, or `inbox:<uid>` (the reader the message was handed to, whose
         // own retry still sees it). No bump: an older build ignores it.
         "ALTER TABLE db_jekt_held ADD COLUMN claimed_by TEXT NOT NULL DEFAULT ''",
+        // A send from the local `agentmux jekt` endpoint with no token (the tmux support spec §7.2):
+        // replayed with TIER=info and never sensitive, as it was accepted. No bump: an older build ignores it.
+        "ALTER TABLE db_jekt_held ADD COLUMN unproven INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE db_agent_native_memory ADD COLUMN last_seen_mtime_ms INTEGER NOT NULL DEFAULT 0", // a table made before this column
     ])?;
     Ok(())

@@ -225,6 +225,14 @@ fn example(id: &str) -> Map<String, Value> {
         "agentmux.rerun-flaky-job" => json!({ "repo": "acme/site", "workflow": "CI", "leader": "agenty" }),
         "agentmux.merged-pr-still-claimed" => json!({ "repo": "acme/site", "steward": "masty" }),
         "agentmux.verify-release" => json!({ "repo": "acme/site", "held_pr": 42, "leader": "agenty" }),
+        "agentmux.daily-briefing" => json!({ "owner": "loap" }),
+        "agentmux.triage-requests" => json!({ "secret_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "owner": "loap" }),
+        "agentmux.ask-before-acting" => json!({ "to": "loap", "topic": "the release status" }),
+        "agentmux.new-file-summary" => json!({ "folder": "/home/me/work/notes", "owner": "loap" }),
+        "agentmux.nudge-stale-tasks" => json!({ "leader": "agenty" }),
+        "agentmux.pull-request-digest" => json!({ "repo": "acme/site", "owner": "loap" }),
+        "agentmux.release-notes-draft" => json!({ "repo": "acme/site", "from": "v1.2.0", "to": "v1.3.0", "owner": "loap" }),
+        "agentmux.follow-up-later" => json!({ "to": "loap", "message": "Is the build ready?" }),
         other => panic!("no example for {other}"),
     };
     v.as_object().cloned().unwrap()
@@ -236,9 +244,17 @@ fn the_built_in_drone_templates_are_valid_and_render_with_example_parameters() {
     assert_eq!(
         ids,
         [
+            "agentmux.daily-briefing",
             "agentmux.scheduled-report",
             "agentmux.check-and-file-task",
             "agentmux.two-agent-handoff",
+            "agentmux.triage-requests",
+            "agentmux.ask-before-acting",
+            "agentmux.new-file-summary",
+            "agentmux.nudge-stale-tasks",
+            "agentmux.pull-request-digest",
+            "agentmux.release-notes-draft",
+            "agentmux.follow-up-later",
             "agentmux.after-upgrade-check",
             "agentmux.triage-failed-nightly",
             "agentmux.rerun-flaky-job",
@@ -266,6 +282,7 @@ fn the_built_in_drone_templates_are_valid_and_render_with_example_parameters() {
                 "approval" => &["title"],
                 "api" => &["url"],
                 "transform" => &["input"],
+                "wait" => &["for"],
                 other => panic!("{}: node {} is a {other} node", b.id, node.id),
             };
             for key in needs {
@@ -637,4 +654,145 @@ fn an_approval_that_is_not_on_every_path_to_a_write_does_not_satisfy_the_templat
     assert!(!graph::approval_guards_every_write(&g(error_edge)), "the no and silence path of an Approval is not a yes");
     let yes_edge = json!([{ "id": "1", "source": "a", "target": "ok" }, { "id": "2", "source": "ok", "target": "w", "sourceHandle": "approved" }]);
     assert!(graph::approval_guards_every_write(&g(yes_edge)), "the yes path is guarded");
+}
+
+// ── The general-purpose starters ─────────────────────────────────────────────
+
+const NEW_STARTERS: [&str; 8] = [
+    "agentmux.daily-briefing",
+    "agentmux.triage-requests",
+    "agentmux.ask-before-acting",
+    "agentmux.new-file-summary",
+    "agentmux.nudge-stale-tasks",
+    "agentmux.pull-request-digest",
+    "agentmux.release-notes-draft",
+    "agentmux.follow-up-later",
+];
+
+/// What a step of each kind returns that a template reads, as the executors build it.
+fn returned_by(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "agent" => &["response", "output", "tokens"],
+        "app_query" => &["count", "tasks", "found", "agents"],
+        "api" => &["body", "status", "headers"],
+        "approval" => &["approved", "by"],
+        "message" | "task" | "transform" | "wait" | "notify" => &["ok", "value", "sent", "task", "num", "id"],
+        _ => &[],
+    }
+}
+
+/// Every `{{name.field}}` in `text`: the name and its first field.
+fn references_in(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("{{") {
+        let Some(end) = rest[at..].find("}}") else { break };
+        let inner = rest[at + 2..at + end].split('|').next().unwrap_or("").trim();
+        let mut parts = inner.split('.');
+        out.push((parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").to_string()));
+        rest = &rest[at + end + 2..];
+    }
+    out
+}
+
+#[test]
+fn every_reference_in_a_built_in_graph_names_a_step_and_a_field_it_returns() {
+    for b in DRONE_BUILTINS {
+        let pkg = package::load_embedded(b.id, b.files).unwrap();
+        let g = pkg.graph.as_ref().unwrap();
+        let kind_of = |id: &str| g.nodes.iter().find(|n| n.id == id).map(|n| n.data["kind"].as_str().unwrap_or("").to_string());
+        for node in &g.nodes {
+            let mut strings = Vec::new();
+            collect_strings(&node.data, &mut strings);
+            for s in strings {
+                for (name, field) in references_in(&s) {
+                    if matches!(name.as_str(), "param" | "trigger" | "var" | "this" | "item" | "index") {
+                        continue;
+                    }
+                    let kind = kind_of(&name).unwrap_or_else(|| panic!("{}: node {} reads {{{{{name}.{field}}}}}, and no step is named {name}", b.id, node.id));
+                    // The fields are checked for the starters written against this table; the older templates read more of each answer.
+                    let fields = if NEW_STARTERS.contains(&b.id) { returned_by(&kind) } else { &[][..] };
+                    // A step whose answer is read whole, or one this table does not know, is not checked further.
+                    assert!(field.is_empty() || fields.is_empty() || fields.contains(&field.as_str()), "{}: node {} reads {name}.{field}, which a {kind} step does not return", b.id, node.id);
+                }
+            }
+        }
+    }
+}
+
+fn collect_strings(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) => out.push(s.clone()),
+        Value::Array(a) => a.iter().for_each(|x| collect_strings(x, out)),
+        Value::Object(o) => o.values().for_each(|x| collect_strings(x, out)),
+        _ => {}
+    }
+}
+
+#[test]
+fn the_urgent_request_is_told_and_the_rest_is_filed_and_the_text_never_picks_the_branch() {
+    let (pkg, g, trigger) = rendered("agentmux.triage-requests");
+    assert_eq!((trigger["source"].clone(), trigger["kind"].clone()), (json!("webhook_local"), json!("event")));
+    crate::backend::jobs::webhook_local::validate_filter(trigger["filter"].as_object().unwrap()).unwrap();
+    assert_eq!(edges_from(&g, "is_urgent", Some("true")), ["tell"]);
+    assert_eq!(edges_from(&g, "is_urgent", Some("false")), ["file"]);
+    // The branch reads the agent's one-word answer, never the request's own text.
+    let cond = g.nodes.iter().find(|n| n.id == "is_urgent").unwrap();
+    assert!(!cond.data["expr"].as_str().unwrap().contains("trigger"), "{}", cond.data);
+    assert!(pkg.manifest.reads_untrusted_input());
+    assert!(graph::summarize(&g).writes_outside.is_empty());
+}
+
+#[test]
+fn nothing_is_sent_before_the_person_says_yes_in_the_ask_first_template() {
+    let (_, g, _) = rendered("agentmux.ask-before-acting");
+    assert_eq!(edges_from(&g, "draft", None), ["ok"]);
+    assert_eq!(edges_from(&g, "ok", None), ["send"], "the message follows the approval's yes and no other edge leaves it");
+    let approve = g.nodes.iter().find(|n| n.id == "ok").unwrap();
+    assert!(!approve.data["title"].as_str().unwrap().contains("{{"), "the title is the template's own words");
+}
+
+#[test]
+fn the_stale_task_nudge_counts_days_itself_and_tells_only_when_something_is_stale() {
+    let (pkg, g, trigger) = rendered("agentmux.nudge-stale-tasks");
+    assert_eq!(trigger["kind"], "cron");
+    assert!(!g.nodes.iter().any(|n| n.data["kind"] == "agent"), "no agent is spent on counting");
+    let stale = g.nodes.iter().find(|n| n.id == "stale").unwrap();
+    assert_eq!((stale.data["state"].clone(), stale.data["idle_days"].clone()), (json!("claimed"), json!("3")));
+    assert_eq!(edges_from(&g, "any", Some("true")), ["tell"]);
+    assert_eq!(pkg.manifest.outputs, ["message:others"]);
+}
+
+#[test]
+fn the_release_notes_and_digest_read_a_public_repository_with_no_credential_and_write_nothing_outside() {
+    for id in ["agentmux.pull-request-digest", "agentmux.release-notes-draft"] {
+        let (pkg, g, _) = rendered(id);
+        assert!(graph::credentials(&g, pkg.manifest.trigger.as_ref()).is_empty(), "{id}");
+        assert!(graph::summarize(&g).writes_outside.is_empty(), "{id}");
+    }
+    // The tags go into an address, so they are names; a value that is not one is refused.
+    let b = DRONE_BUILTINS.iter().find(|b| b.id == "agentmux.release-notes-draft").unwrap();
+    let pkg = package::load_embedded(b.id, b.files).unwrap();
+    let mut bad = example(b.id);
+    bad.insert("to".into(), json!("v1?x=1"));
+    assert!(graph::render(pkg.graph.as_ref().unwrap(), &pkg.manifest, &bad).unwrap_err().contains("name or owner/name"));
+}
+
+#[test]
+fn the_follow_up_nudges_only_while_the_answer_is_still_waiting() {
+    let (_, g, _) = rendered("agentmux.follow-up-later");
+    assert_eq!(edges_from(&g, "first", None), ["later"]);
+    assert_eq!(edges_from(&g, "check", None), ["still"]);
+    assert_eq!(edges_from(&g, "still", Some("true")), ["nudge"]);
+    assert!(edges_from(&g, "still", Some("false")).is_empty());
+    let wait = g.nodes.iter().find(|n| n.id == "later").unwrap();
+    assert_eq!(wait.data["for"], "1d", "the default wait");
+}
+
+#[test]
+fn the_catalog_puts_the_general_starters_before_the_ones_about_developing_agentmux() {
+    let ids: Vec<&str> = DRONE_BUILTINS.iter().map(|b| b.id).collect();
+    let first_dev = ids.iter().position(|id| *id == "agentmux.after-upgrade-check").unwrap();
+    assert_eq!(first_dev, 11, "eleven general starters come first");
+    assert!(ids[first_dev..].iter().all(|id| ["agentmux.after-upgrade-check", "agentmux.triage-failed-nightly", "agentmux.rerun-flaky-job", "agentmux.merged-pr-still-claimed", "agentmux.verify-release"].contains(id)));
 }

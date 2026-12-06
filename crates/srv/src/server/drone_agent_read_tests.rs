@@ -223,3 +223,22 @@ async fn the_vault_entry_a_graph_reads_is_shown_only_to_the_agent_that_owns_the_
     let v = call(&state, "versions", json!({ "drone_id": d.id, "version": 1 })).await.unwrap();
     assert_eq!(v["graph"]["nodes"][0]["data"]["auth"]["vault"], "entry-1");
 }
+
+#[tokio::test]
+async fn the_cards_say_who_made_each_drone_whether_it_is_on_and_how_it_last_ran() {
+    let state = crate::server::tests::test_state();
+    let mine = saved(&state, "Mine", json!([node("v", json!({ "kind": "variables" }))]));
+    let other = saved(&state, "Other", json!([node("v", json!({ "kind": "variables" }))]));
+    state.id_store.access_set_owner(&mine.id, "opaz", 1).unwrap();
+    insert_run_placeholder(&state, "run-card", &mine.id, 1).unwrap();
+
+    let got = cards(&state, &[mine.clone(), other.clone()]);
+    assert_eq!(got.len(), 2);
+    assert_eq!((got[0].id.as_str(), got[0].owner.as_str(), got[0].enabled_jobs), (mine.id.as_str(), "opaz", 0));
+    let last = got[0].last_run.as_ref().expect("it has run");
+    assert_eq!((last.status.as_str(), last.ended_at), ("running", 0), "a run in progress has not ended");
+    assert_eq!(got[1].owner, "", "no record says who made it");
+    assert!(got[1].last_run.is_none(), "it has never run");
+    // The RPC answers the same cards, for every saved drone.
+    assert_eq!(crate::server::drone_handlers::list_drone_cards(&state).unwrap().len(), 2);
+}

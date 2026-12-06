@@ -60,41 +60,21 @@ use state::ServerState;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// What this command is called where the person runs it: `agentmux`, or `agentmux-headless`, the name
-/// the install always links and the one to use on a machine whose `agentmux` is the desktop app's.
-/// (`agentmux-server` is the name of an install from before the rename, kept as it was typed.)
-fn invoked_name() -> &'static str {
-    static NAME: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
-    NAME.get_or_init(|| {
-        let argv0 = std::env::args_os().next().map(PathBuf::from);
-        let name = argv0.as_deref().and_then(Path::file_stem).map(|n| n.to_string_lossy().into_owned());
-        match name.as_deref() {
-            Some("agentmux-headless") => "agentmux-headless",
-            Some("agentmux-server") => "agentmux-server",
-            _ => "agentmux",
-        }
-    })
-}
-
-/// A text for the person, with every command of this program named the way they ran it.
-pub(crate) fn say_as(text: &str) -> String {
-    match invoked_name() {
-        "agentmux" => text.to_string(),
-        name => text.replace("`agentmux ", &format!("`{name} ")),
-    }
-}
-
 /// A line to the person on stderr, led by the program's name.
 macro_rules! warn {
-    ($($arg:tt)*) => { eprintln!("{}: {}", invoked_name(), say_as(&format!($($arg)*))) };
+    ($($arg:tt)*) => { eprintln!("{}: {}", $crate::invoked_name(), $crate::say_as(&format!($($arg)*))) };
 }
 
 /// A line to the person on stdout, with the commands it names under the name they ran.
 macro_rules! tell {
-    ($($arg:tt)*) => { println!("{}", say_as(&format!($($arg)*))) };
+    ($($arg:tt)*) => { println!("{}", $crate::say_as(&format!($($arg)*))) };
 }
 mod setup_run;
 mod update_cmd;
+// Declared after the `warn!`/`tell!` macros above, so it can use them.
+mod jekt;
+mod cli_output;
+pub(crate) use cli_output::{fail, invoked_name, say_as};
 const DEFAULT_CHANNEL: &str = "headless";
 /// The environment variable that moves the whole data root (`channels/` and `shared/`) off `~/.agentmux`.
 const HOME_VAR: &str = "AGENTMUX_HOME_OVERRIDE";
@@ -240,6 +220,8 @@ enum Cmd {
         #[command(subcommand)]
         command: ServiceCmd,
     },
+    /// Send a message to another agent, or read the messages waiting for you, through this instance.
+    Jekt(jekt::JektArgs),
 }
 
 fn main() {
@@ -260,6 +242,10 @@ fn dispatch(cli: Cli) -> i32 {
     }
     // Read before `context` takes the terminal's AgentMux variables out of the environment: an agent's terminal carries its id.
     let in_an_agents_terminal = std::env::var_os("AGENTMUX_AGENT_ID").is_some_and(|v| !v.is_empty());
+    // `jekt` never takes an identity from the environment; say so before `context` removes them.
+    if matches!(&cli.command, Cmd::Jekt(_)) {
+        jekt::warn_ignored_env();
+    }
     let paths = match context(&cli.channel, cli.home.as_deref()) {
         Ok(p) => p,
         Err(e) => return fail(&e),
@@ -297,6 +283,7 @@ fn dispatch(cli: Cli) -> i32 {
         Cmd::Uninstall { remove_data, yes } => cmd_uninstall(&paths, remove_data, yes),
         Cmd::Version { .. } => unreachable!("answered above"),
         Cmd::Service { command } => winsvc_cli::dispatch(command, &paths),
+        Cmd::Jekt(args) => jekt::cmd_jekt(&paths, args),
     }
 }
 
@@ -325,11 +312,6 @@ fn restart_args(was: Option<ServerState>, mut args: ServerArgs) -> ServerArgs {
         args.port = args.port.or(Some(was.web_port));
     }
     args
-}
-
-fn fail(message: &str) -> i32 {
-    warn!("{message}");
-    3
 }
 
 /// The channel's paths. The environment of the shell this runs in is not trusted to say anything about

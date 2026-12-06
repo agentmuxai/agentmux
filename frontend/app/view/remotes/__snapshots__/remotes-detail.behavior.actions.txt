@@ -79,7 +79,7 @@ RemoteHelperRemoveCommand {"connection":"db1","blockid":"blk-1"} {"timeout":4500
       <span>
         "Durable sessions here"
       <span class="remotes-durable-here-line">
-        "AgentMux helper, or tmux when the helper can't be used, or a plain terminal"
+        "AgentMux helper, or none (plain terminal)"
     <label class="remotes-setting">
       <span>
         "Use tmux when the helper can't be used"
@@ -163,7 +163,7 @@ ConnConnectCommand {"host":"db1","logblockid":"blk-1"} {"timeout":60000}
       <span>
         "Durable sessions here"
       <span class="remotes-durable-here-line">
-        "AgentMux helper, or tmux when the helper can't be used, or a plain terminal"
+        "AgentMux helper, or none (plain terminal)"
     <label class="remotes-setting">
       <span>
         "Use tmux when the helper can't be used"

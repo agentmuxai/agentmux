@@ -168,6 +168,12 @@ pub struct InjectionRequest {
     /// to set and sign (M4d). Empty = Unattributed.
     #[serde(skip)]
     pub audit_source_uid: String,
+    /// Server-set only: a message from the local `agentmux jekt` endpoint with no token
+    /// (the tmux support spec §7.2). It is labelled unproven: `TIER=info` and
+    /// `TRUST=self-declared`, and nothing in its text can raise the tier (§7.2: "never sensitive").
+    /// `#[serde(skip)]` both ways, so it never rides a hop and a body can never set it.
+    #[serde(skip)]
+    pub unproven: bool,
     /// Identity M4d-6: the UID a LAN v2 signature proved under the answering
     /// peer's pinned key (`server/reactive/lan_v2.rs`). Claimed by that LAN
     /// path only, never verified attribution; `#[serde(skip)]` like

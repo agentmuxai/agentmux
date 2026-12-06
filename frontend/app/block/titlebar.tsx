@@ -3,8 +3,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { DeclIconButton } from "@/app/element/ui/DeclIconButton";
-import { Tag } from "@/app/element/ui";
-import { t } from "@/app/i18n/i18n";
 import { atoms } from "@/store/global";
 import { fireAndForget, isBlank, makeIconClass } from "@/util/util";
 import clsx from "clsx";
@@ -84,8 +82,6 @@ function TitleBar(props: TitleBarProps): JSX.Element {
                             <i class={makeIconClass(effectiveIcon(), false, { defaultIcon: "square" })} />
                         </div>
                     </Show>
-                    {/* Before the title, not at the right end: the stats badge there would cover it. */}
-                    <BackendTag back={props.blockMeta?.["remote:backend"] as string | undefined} />
                     <Show
                         when={isEditing()}
                         fallback={
@@ -118,17 +114,6 @@ function TitleBar(props: TitleBarProps): JSX.Element {
                     </Show>
                 </div>
             </Show>
-        </Show>
-    );
-}
-
-/** The `tmux` tag a tmux-backed durable pane shows in its header (tmux support spec §4.1). */
-function BackendTag(props: { back?: string }): JSX.Element {
-    return (
-        <Show when={props.back === "tmux"}>
-            <Tag size="xs" title={t("paneTitle.tmuxTag")}>
-                {t("paneTitle.tmuxChip")}
-            </Tag>
         </Show>
     );
 }

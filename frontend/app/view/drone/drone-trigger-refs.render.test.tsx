@@ -42,6 +42,7 @@ const field = (path: string, clean: boolean) => ({ path, kind: "text", clean, no
 
 function mountMessage(body: string) {
     model = new DroneViewModel({ blockId: "drone-test-block", meta: () => ({}) } as any);
+    model.showCanvas();
     const node = model.addNode("message", { x: 0, y: 0 });
     model.updateNodeData(node.id, { body });
     model.setSelected(node.id);

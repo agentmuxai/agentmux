@@ -406,6 +406,8 @@ pub(super) fn held_row(req: &InjectionRequest, request_id: String, now: i64) -> 
         read_at_ms: 0,
         claimed_at_ms: 0,
         claimed_by: String::new(),
+        // Kept so the replay labels a no-token send exactly as it was accepted (§7.2).
+        unproven: req.unproven,
         files_json: req
             .files
             .as_ref()

@@ -134,6 +134,9 @@ windows-service = "0.8"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security",
+    # The `agentmux jekt` local endpoint's named pipe is created with an access list only this user (and the system) may
+    # open (server/jekt_endpoint.rs): ConvertStringSecurityDescriptorToSecurityDescriptorW.
+    "Win32_Security_Authorization",
     # The check that a release's programs are signed by us before the service's program folder takes them (agentmux_cli/winsvc_trust.rs).
     "Win32_Security_WinTrust",
     "Win32_Security_Cryptography",

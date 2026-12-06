@@ -120,6 +120,12 @@ fn downgrade_untrusted_reagent(req: &mut InjectionRequest) {
 /// `ESCALATE=` in an inbox reply can never disagree with what a delivery would
 /// have shown.
 pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
+    // An unproven message from the local `agentmux jekt` endpoint: its sender is no agent, the tool names
+    // none, and §7.2 fixes it at TIER=info, never sensitive. Checked first so no keyword, transcript
+    // request or declared tier can raise it.
+    if req.unproven {
+        return TierDecision { effective_tier: "info", requires_stop: false };
+    }
     let declared_tier = req.jekt_tier.as_ref();
     let delivery_tier = req.delivery_tier.as_deref().unwrap_or("host");
     let is_network_tier = delivery_tier == "wan" || delivery_tier == "lan";

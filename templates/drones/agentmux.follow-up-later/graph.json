@@ -1,0 +1,93 @@
+{
+  "nodes": [
+    {
+      "id": "first",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "kind": "message",
+        "to": "{{param.to}}",
+        "body": "{{param.message}}"
+      }
+    },
+    {
+      "id": "later",
+      "position": {
+        "x": 280,
+        "y": 0
+      },
+      "data": {
+        "kind": "wait",
+        "for": "{{param.after}}"
+      }
+    },
+    {
+      "id": "check",
+      "position": {
+        "x": 560,
+        "y": 0
+      },
+      "data": {
+        "kind": "agent",
+        "max_turns": 6,
+        "task": "I asked {{param.to}}: {{param.message}}\nHas there been an answer since? Answer with the verdict only.",
+        "output_schema": {
+          "state": {
+            "enum": [
+              "answered",
+              "waiting"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "still",
+      "position": {
+        "x": 840,
+        "y": 0
+      },
+      "data": {
+        "kind": "condition",
+        "expr": "{{check.output.state}} == waiting"
+      }
+    },
+    {
+      "id": "nudge",
+      "position": {
+        "x": 1120,
+        "y": 0
+      },
+      "data": {
+        "kind": "message",
+        "to": "{{param.to}}",
+        "body": "A reminder, in case it was missed: {{param.message}}"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "first-later",
+      "source": "first",
+      "target": "later"
+    },
+    {
+      "id": "later-check",
+      "source": "later",
+      "target": "check"
+    },
+    {
+      "id": "check-still",
+      "source": "check",
+      "target": "still"
+    },
+    {
+      "id": "still-nudge-true",
+      "source": "still",
+      "target": "nudge",
+      "sourceHandle": "true"
+    }
+  ]
+}

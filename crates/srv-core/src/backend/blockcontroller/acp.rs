@@ -840,6 +840,7 @@ impl Controller for AcpController {
             inner.session_failed = false;
             inner.announced_commands = None;
         }
+        crate::backend::context_reading::forget_acp_commands(&self.block_id);
         // AgentMux's MCP servers: the config the launch wrote for this agent, which is
         // outside the working directory when that is the user's own project (#3680).
         // None when there is none.

@@ -39,8 +39,8 @@ mod newer_peer_tests;
 
 // ---- Constants ----
 
-/// Maximum message length in bytes.
-pub const MAX_MESSAGE_LENGTH: usize = 10_000;
+/// Maximum message length in bytes. One number with the `agentmux jekt` endpoint's body limit.
+pub const MAX_MESSAGE_LENGTH: usize = agentmux_common::jekt_local::MAX_MESSAGE_BYTES;
 
 /// Suffix appended when a message is truncated.
 pub const TRUNCATION_SUFFIX: &str = "\n[Message truncated]";

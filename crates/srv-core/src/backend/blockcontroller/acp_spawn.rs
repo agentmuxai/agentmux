@@ -398,6 +398,8 @@ impl AcpStdoutReader {
                 .collect::<Vec<_>>()
         });
         self.inner_clone.lock().unwrap().announced_commands = Some(commands.unwrap_or_default());
+        let offers = self.offers_compaction();
+        crate::backend::context_reading::note_acp_commands(&self.block_id_stdout, offers);
     }
 
     /// Whether this agent offers compaction: it has announced a `compact` command.
@@ -793,6 +795,7 @@ impl AcpStdoutReader {
                 }
                 if clean {
                     crate::backend::context_reading::hold_hint_for_kind(&self.block_id_stdout, crate::backend::context_reading::HintFor::acp(self.offers_compaction()));
+                    self.auto_compact_if_due();
                 }
                 self.flush_queued_prompt();
             }
@@ -814,6 +817,62 @@ impl AcpStdoutReader {
         if let Some(sid) = inner.session_id.clone() {
             self.flush_pending_prompt(&mut inner, &sid);
         }
+    }
+
+    /// A clean turn ended over `agent:compactat` and the harness announced `compact`: send `/compact` once for this
+    /// crossing, ahead of anything queued. A failed send leaves the crossing open for the next clean turn.
+    fn auto_compact_if_due(&self) {
+        if !self.offers_compaction() {
+            return;
+        }
+        let at = crate::backend::providers::compact_at_setting();
+        if !crate::backend::context_reading::acp_auto_compact_due(&self.block_id_stdout, at) {
+            return;
+        }
+        self.send_auto_compact();
+    }
+
+    /// Write `/compact` as the next prompt, the same bookkeeping a manual compact uses. Returns whether it was written.
+    fn send_auto_compact(&self) -> bool {
+        let mut inner = self.inner_clone.lock().unwrap();
+        let (Some(sid), Some(tx)) = (inner.session_id.clone(), inner.stdin_tx.clone()) else { return false };
+        if !self.outstanding_prompt_ids_clone.lock().unwrap().is_empty() {
+            return false;
+        }
+        let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
+        self.outstanding_prompt_ids_clone.lock().unwrap().insert(id);
+        self.health_clone.mark_turn_active_returning_was_active();
+        crate::backend::context_reading::begin_acp_compaction(&self.block_id_stdout);
+        let req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "session/prompt",
+            "params": prompt_params(&sid, "/compact"),
+        })
+        .to_string();
+        if tx.try_send(req).is_err() {
+            let now_empty = {
+                let mut outstanding = self.outstanding_prompt_ids_clone.lock().unwrap();
+                outstanding.remove(&id);
+                outstanding.is_empty()
+            };
+            if now_empty {
+                self.health_clone.set_active_turn(false);
+                if let Some(ref broker) = self.broker_clone {
+                    let status = agent_runtime_status(&self.block_id_stdout, inner.status_version, &inner.proc_status, inner.proc_exit_code, false);
+                    super::super::publish_controller_status(broker, &status);
+                }
+            }
+            crate::backend::context_reading::cancel_acp_compaction(&self.block_id_stdout);
+            return false;
+        }
+        crate::backend::context_reading::acp_compaction_carried_by(&self.block_id_stdout, id);
+        crate::backend::context_reading::mark_acp_auto_compact_sent(&self.block_id_stdout);
+        if let Some(ref broker) = self.broker_clone {
+            let status = agent_runtime_status(&self.block_id_stdout, inner.status_version, &inner.proc_status, inner.proc_exit_code, true);
+            super::super::publish_controller_status(broker, &status);
+        }
+        true
     }
 
     /// Persist + broadcast via the shared helper (same as subprocess/host_spawn.rs).
@@ -1375,5 +1434,59 @@ mod brake_tests {
         assert_eq!(c.compaction_request(), Ok(false));
         r.handle_line(json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "available_commands_update", "availableCommands": [{ "name": "compact", "description": "x", "input": { "hint": "instructions" } }] } } }).to_string());
         assert_eq!(c.compaction_request(), Ok(true));
+    }
+
+    fn one_turn(r: &AcpStdoutReader, c: &AcpController, rx: &mut mpsc::Receiver<String>, text: &str, used: u64) {
+        c.submit_input(BlockInputUnion::data(text.as_bytes().to_vec())).unwrap();
+        let (id, sent) = prompt_sent(rx);
+        assert_eq!(sent, text);
+        r.handle_line(usage(used));
+        r.handle_line(end_turn(id));
+    }
+
+    /// Reaching `agent:compactat` (600K when unset) sends one `/compact` after the turn. A later turn still over the
+    /// line sends none; dropping under it and crossing again sends one more. The count is the manual compact's.
+    #[tokio::test]
+    async fn crossing_the_compact_point_sends_one_compact_after_the_turn() {
+        let block = format!("acp-auto-{}", uuid::Uuid::new_v4());
+        let (c, mut rx) = controller_in_session(&block);
+        let r = reader_for(&c, &block);
+        r.handle_line(announce(&["compact"]));
+        one_turn(&r, &c, &mut rx, "work", 599_999);
+        assert!(rx.try_recv().is_err(), "under the point");
+        one_turn(&r, &c, &mut rx, "work", 600_000);
+        let (cid, text) = prompt_sent(&mut rx);
+        assert_eq!(text, "/compact");
+        assert!(crate::backend::context_reading::get(&block).is_some_and(|x| x.compacting));
+        r.handle_line(usage(610_000));
+        r.handle_line(end_turn(cid));
+        r.handle_line(usage(610_000));
+        assert_eq!(crate::backend::context_reading::get(&block).unwrap().compactions, 1);
+        let (message, _held) = crate::backend::reactive::held_notes::attach(&block, "next");
+        assert!(message.contains("still 610K"), "{message}");
+        one_turn(&r, &c, &mut rx, "work", 620_000);
+        assert!(rx.try_recv().is_err(), "still over the line");
+        one_turn(&r, &c, &mut rx, "work", 100_000);
+        one_turn(&r, &c, &mut rx, "work", 600_000);
+        assert_eq!(prompt_sent(&mut rx).1, "/compact");
+        crate::backend::context_reading::forget(&block);
+    }
+
+    /// No announcement, and an announcement that has no `compact`, both send nothing. Only the second says so.
+    #[tokio::test]
+    async fn a_harness_without_the_compact_command_gets_none() {
+        let block = format!("acp-auto-{}", uuid::Uuid::new_v4());
+        let (c, mut rx) = controller_in_session(&block);
+        let r = reader_for(&c, &block);
+        one_turn(&r, &c, &mut rx, "work", 700_000);
+        assert!(rx.try_recv().is_err(), "nothing announced");
+        let reading = crate::backend::context_reading::get(&block).unwrap();
+        assert_eq!(crate::backend::context_reading::acp_compact_note(&reading), None);
+        r.handle_line(announce(&["init", "review"]));
+        one_turn(&r, &c, &mut rx, "work", 700_000);
+        assert!(rx.try_recv().is_err(), "announced commands do not include compact");
+        let reading = crate::backend::context_reading::get(&block).unwrap();
+        assert_eq!(crate::backend::context_reading::acp_compact_note(&reading), Some(crate::backend::context_reading::ACP_NO_COMPACT));
+        crate::backend::context_reading::forget(&block);
     }
 }

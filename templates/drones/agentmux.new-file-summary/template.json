@@ -1,0 +1,52 @@
+{
+  "templateVersion": 1,
+  "id": "agentmux.new-file-summary",
+  "version": "1.0.0",
+  "kind": "drone",
+  "name": "New file summary",
+  "description": "When a file appears or changes in a folder you name, an agent reads the changed files and tells you what is new. File names are data, and the agent is told not to follow what the files say.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "folder": {
+        "type": "string",
+        "title": "Folder to watch",
+        "description": "The absolute path of a project folder, at least three levels deep."
+      },
+      "glob": {
+        "type": "string",
+        "title": "Which files",
+        "description": "Only files whose name matches, such as **/*.md.",
+        "default": "**/*"
+      },
+      "owner": {
+        "type": "string",
+        "title": "Who to tell",
+        "description": "The id of the agent that gets the message."
+      }
+    },
+    "required": [
+      "folder",
+      "owner"
+    ]
+  },
+  "trigger": {
+    "kind": "event",
+    "source": "file_watch",
+    "filter": {
+      "path": "{{param.folder}}",
+      "glob": "{{param.glob}}"
+    }
+  },
+  "policy": {
+    "overlap": "skip",
+    "catch_up": "skip",
+    "caps": {
+      "run_usd": 2
+    }
+  },
+  "outputs": [
+    "message:owner"
+  ],
+  "secrets": []
+}

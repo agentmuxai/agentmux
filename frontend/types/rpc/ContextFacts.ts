@@ -7,4 +7,4 @@ export type ContextFacts = { tokens?: number, window?: number, percent?: number,
 /**
  * In a turn with no new reading for a while.
  */
-stale: boolean, };
+stale: boolean, compact_note?: string, };
