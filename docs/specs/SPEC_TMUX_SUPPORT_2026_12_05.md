@@ -1,6 +1,6 @@
 # SPEC: tmux support: a durable-SSH fallback, tmux sessions as AgentMux tabs and panes, and messages for agents that live in tmux
 
-**Status:** active — approved by the operator on 2026-12-05; B0 (§3) is built (#49285); parts 1 to 4 follow (§1.3). The security review of §7 is still to come.
+**Status:** active; approved on 2026-12-05; the reach layer (§3) is built; the remaining parts follow (§1.3). Each part 4 PR gets a security review before it merges.
 
 2026-12-05.
 Requirement: the operator requires tmux support before beta (cleared through the freeze). This document restates it as requirements; it carries no quotation.
