@@ -715,12 +715,6 @@ pub fn read_again_now() {
 /// `lan::firewall::FirewallGate` stays the one path callers use.
 pub use super::firewall_gate::{covered_addresses, FirewallGate};
 
-/// Watch the OS firewall while the LAN setting is on and tell the windows what it
-/// found, via `laninstances:firewall`; it also fills `gate`, which the LAN
-/// listener supervisor uses to decide where to bind (spec 4.2). Only Windows can
-/// read its firewall today (macOS and Linux are later PRs): elsewhere this does
-/// nothing, so the status bar simply has no firewall verdict.
-///
 /// A read that failed: say so once, publish `unknown`, and let no listener bind until a verdict. The
 /// event matters: without it a needs-setup or blocked sent earlier would stay on the status bar while
 /// the backend no longer knows (#4151).
@@ -733,6 +727,12 @@ fn read_failed(why: String, gate: &FirewallGate, event_bus: &crate::backend::eve
     gate.clear();
 }
 
+/// Watch the OS firewall while the LAN setting is on and tell the windows what it
+/// found, via `laninstances:firewall`; it also fills `gate`, which the LAN
+/// listener supervisor uses to decide where to bind (spec 4.2). Only Windows can
+/// read its firewall today (macOS and Linux are later PRs): elsewhere this does
+/// nothing, so the status bar simply has no firewall verdict.
+///
 /// Read-only: it changes no rule. It publishes the verdict (spec 4.3) and gates
 /// the listeners on it (spec 4.2).
 pub fn spawn_watcher(
@@ -749,6 +749,7 @@ pub fn spawn_watcher(
     tokio::spawn(async move {
         let mut last: Option<String> = None;
         let mut last_good = super::firewall_gate::load_last_good(&last_good_path);
+        let mut last_write_ms = last_good.as_ref().map_or(0, |(_, at)| *at);
         let mut keeping = false;
         let mut tick = tokio::time::interval(WATCH_TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -807,7 +808,7 @@ pub fn spawn_watcher(
             let fallback = super::firewall_gate::bind_after_read(&snapshot, report.status, &last_good_path, &mut last_good, now_ms);
             gate.set(if covered.is_empty() { fallback.clone() } else { covered.clone() });
             if !covered.is_empty() {
-                super::firewall_gate::remember_covered(&last_good_path, &covered, &mut last_good, now_ms);
+                super::firewall_gate::remember_covered(&last_good_path, &covered, &mut last_good, &mut last_write_ms, now_ms);
             }
             let keeping_now = !fallback.is_empty();
             if keeping_now != keeping {

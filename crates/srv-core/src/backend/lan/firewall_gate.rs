@@ -142,12 +142,21 @@ pub(crate) fn bind_after_read(
 }
 
 /// A proven set refreshes the in-memory stamp on every read; it is written when it changes or hourly.
-pub(crate) fn remember_covered(path: &Path, covered: &HashSet<Ipv4Addr>, last_good: &mut Option<(HashSet<Ipv4Addr>, i64)>, now_ms: i64) {
+/// `last_write_ms` is the time of the last disk write, kept apart from the in-memory proof stamp: the
+/// stamp moves on every tick, so measuring the write age from it would never write again.
+pub(crate) fn remember_covered(
+    path: &Path,
+    covered: &HashSet<Ipv4Addr>,
+    last_good: &mut Option<(HashSet<Ipv4Addr>, i64)>,
+    last_write_ms: &mut i64,
+    now_ms: i64,
+) {
     let same = last_good.as_ref().is_some_and(|(set, _)| set == covered);
-    let stale = last_good.as_ref().is_none_or(|(_, at)| now_ms.saturating_sub(*at) > LAST_GOOD_WRITE_MS);
+    let stale = now_ms.saturating_sub(*last_write_ms) > LAST_GOOD_WRITE_MS;
     *last_good = Some((covered.clone(), now_ms));
     if !same || stale {
         save_last_good(path, covered, now_ms);
+        *last_write_ms = now_ms;
     }
 }
 
@@ -209,6 +218,24 @@ mod tests {
 
     fn set(ips: &[&str]) -> HashSet<Ipv4Addr> {
         ips.iter().map(|ip| ip.parse().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_proven_set_is_written_when_it_changes_or_hourly_not_every_tick() {
+        let dir = std::env::temp_dir().join(format!("amx-lan-last-good-{}", std::process::id()));
+        let path = dir.join("last-good.json");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut good = None;
+        let mut wrote = 0;
+        let covered = set(&["203.0.113.5"]);
+        remember_covered(&path, &covered, &mut good, &mut wrote, 1_000);
+        assert_eq!(load_last_good(&path).unwrap().1, 1_000, "the first proof is written");
+        remember_covered(&path, &covered, &mut good, &mut wrote, 2_000);
+        assert_eq!(load_last_good(&path).unwrap().1, 1_000, "an unchanged set is not rewritten every tick");
+        assert_eq!(good.as_ref().unwrap().1, 2_000, "the in-memory proof stamp is fresh");
+        remember_covered(&path, &covered, &mut good, &mut wrote, 1_000 + LAST_GOOD_WRITE_MS + 1);
+        assert_eq!(load_last_good(&path).unwrap().1, 1_000 + LAST_GOOD_WRITE_MS + 1, "the hourly rewrite");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
