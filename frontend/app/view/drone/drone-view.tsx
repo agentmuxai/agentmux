@@ -11,6 +11,7 @@ import { abbreviateText } from "@/util/format-text";
 import { t } from "@/app/i18n/i18n";
 import { BLOCK_KINDS, blockMeta } from "./block-registry";
 import type { DroneViewModel } from "./drone-model";
+import { DroneLanding } from "./drone-landing";
 import { DroneTemplatePicker } from "./drone-template-picker";
 import { TriggerCard } from "./drone-trigger-card";
 import { DroneApprovals } from "./drone-approval-cards";
@@ -42,18 +43,20 @@ export const DroneView = (props: { model: DroneViewModel }): JSX.Element => {
 
     return (
         <div class="drone-pane">
-            <NodeTypeBar model={m} onTemplates={() => setTemplatesOpen(!templatesOpen())} />
-            <div class="drone-stage">
-                <Show when={templatesOpen()}>
-                    <DroneTemplatePicker model={m} onClose={() => setTemplatesOpen(false)} />
-                </Show>
-                <TriggerCard model={m} />
-                <DroneApprovals droneId={() => m.draftAtom().id} />
-                <div class="drone-stage-body">
-                    <Canvas model={m} />
-                    <RunPanel model={m} />
+            <Show when={m.screenAtom() === "canvas"} fallback={<DroneLanding model={m} />}>
+                <NodeTypeBar model={m} onTemplates={() => setTemplatesOpen(!templatesOpen())} />
+                <div class="drone-stage">
+                    <Show when={templatesOpen()}>
+                        <DroneTemplatePicker model={m} onClose={() => setTemplatesOpen(false)} />
+                    </Show>
+                    <TriggerCard model={m} />
+                    <DroneApprovals droneId={() => m.draftAtom().id} />
+                    <div class="drone-stage-body">
+                        <Canvas model={m} />
+                        <RunPanel model={m} />
+                    </div>
                 </div>
-            </div>
+            </Show>
         </div>
     );
 };
@@ -88,22 +91,9 @@ const NodeTypeBar = (p: { model: DroneViewModel; onTemplates: () => void }): JSX
             </div>
 
             <div class="drone-bar-actions">
-                <Show when={m.listAtom().length > 0}>
-                    <select
-                        class="drone-btn"
-                        aria-label="Open saved drone"
-                        onChange={(e) => {
-                            const id = e.currentTarget.value;
-                            if (id) void m.openDrone(id);
-                            e.currentTarget.value = "";
-                        }}
-                    >
-                        <option value="">Open…</option>
-                        <For each={m.listAtom()}>
-                            {(wf) => <option value={wf.id}>{wf.name}</option>}
-                        </For>
-                    </select>
-                </Show>
+                <Button class="drone-btn" onClick={() => m.showCards()} data-testid="drone-back-to-drones">
+                    {t("drone.landing.back")}
+                </Button>
                 <Button
                     class="drone-btn"
                     onClick={() => {

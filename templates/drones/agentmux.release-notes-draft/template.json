@@ -1,0 +1,53 @@
+{
+  "templateVersion": 1,
+  "id": "agentmux.release-notes-draft",
+  "version": "1.0.0",
+  "kind": "drone",
+  "name": "Release notes draft",
+  "description": "Between two tags of a public repository an agent writes draft release notes and files them as a task for you to review. Nothing is published.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "title": "Repository",
+        "description": "The public GitHub repository, as owner/name."
+      },
+      "from": {
+        "type": "string",
+        "title": "From tag",
+        "description": "The older tag, such as v1.2.0."
+      },
+      "to": {
+        "type": "string",
+        "title": "To tag",
+        "description": "The newer tag, such as v1.3.0."
+      },
+      "owner": {
+        "type": "string",
+        "title": "Review by",
+        "description": "The id of the agent the review task is for."
+      }
+    },
+    "required": [
+      "repo",
+      "from",
+      "to",
+      "owner"
+    ]
+  },
+  "trigger": {
+    "kind": "manual"
+  },
+  "policy": {
+    "overlap": "skip",
+    "catch_up": "skip",
+    "caps": {
+      "run_usd": 2
+    }
+  },
+  "outputs": [
+    "kanban_task"
+  ],
+  "secrets": []
+}

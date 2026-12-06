@@ -186,6 +186,7 @@ const APP_QUERY: &[Param] = &[
     p("holder", Ty::Text, "Held by", "For query tasks: only the tasks this agent holds.").default(r#""""#),
     p("state", Ty::Text, "State", "For query tasks or jobs: only this state.").default(r#""""#),
     p("pr", Ty::Text, "Pull request", "For query tasks: only the task with this pull request.").default(r#""""#),
+    p("idle_days", Ty::Any, "Idle days", "For query tasks: only tasks nobody has updated for this many days (a number, or text such as {{param.days}}). Each task in the answer says its updated_at and idle_days."),
     p("job", Ty::Text, "Job", "For query jobs: only this job's runs. Fixed in the graph.").default(r#""""#).fixed(),
     p("limit", Ty::Int, "Limit", "For query tasks or jobs: how many to return.").range(1.0, 500.0),
     p("max_chars", Ty::Int, "Longest answer", "For query memory: the most characters returned.").range(1.0, 100_000.0),

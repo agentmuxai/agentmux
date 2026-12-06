@@ -105,7 +105,7 @@ fn a_status_line_names_what_is_known_and_leaves_out_what_is_not() {
     let m = sonnet();
     let facts = LiveFacts {
         turn: Some(TurnFacts { active: true, since_ms: Some(1), duration_ms: Some(240_000), last_activity_ms: None, idle_ms: None }),
-        context: Some(ContextFacts { tokens: Some(620), window: Some(1000), percent: Some(62.0), auto_compact_at: None, compacting: false, compactions: 1, observed_ms: None, stale: false }),
+        context: Some(ContextFacts { tokens: Some(620), window: Some(1000), percent: Some(62.0), auto_compact_at: None, compacting: false, compactions: 1, observed_ms: None, stale: false, compact_note: None }),
         account: Some(AccountFacts { stable_id: None, label: "Work".to_string() }),
         task: Some(TaskFacts { number: 1234, all: vec![1234] }),
         ..Default::default()

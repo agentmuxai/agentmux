@@ -151,7 +151,7 @@ export async function guarded(
 }
 
 /** The panel's state and what its buttons do: list, approve, choose, make. */
-function usePicker(p: { model: DroneViewModel; onClose: () => void }) {
+export function usePicker(p: { model: DroneViewModel; onClose: () => void }) {
     const [templates, setTemplates] = createSignal<JobTemplateInfo[]>([]);
     const [loading, setLoading] = createSignal(true);
     const [failure, setFailure] = createSignal<string | null>(null);

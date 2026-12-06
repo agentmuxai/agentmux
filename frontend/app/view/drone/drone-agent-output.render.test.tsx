@@ -41,6 +41,7 @@ afterEach(() => {
 
 function mountSelectedAgent(data: Record<string, unknown> = {}) {
     model = new DroneViewModel({ blockId: "drone-test-block", meta: () => ({}) } as any);
+    model.showCanvas();
     const node = model.addNode("agent", { x: 0, y: 0 });
     model.updateNodeData(node.id, data);
     model.setSelected(node.id);

@@ -24,7 +24,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::backend::rpc_types::{
-    COMMAND_DELETE_DRONE, COMMAND_GET_DRONE, COMMAND_LIST_DRONES,
+    COMMAND_DELETE_DRONE, COMMAND_GET_DRONE, COMMAND_LIST_DRONE_CARDS, COMMAND_LIST_DRONES,
     COMMAND_GET_DRONE_PAYLOAD_SCHEMA, COMMAND_LIST_DRONE_RUNS, COMMAND_REPLAY_DRONE_RUN, COMMAND_RESOLVE_DRONE_RUN, COMMAND_RESUME_DRONE_WAIT, COMMAND_RUN_DRONE, COMMAND_UPSERT_DRONE,
 };
 use crate::server::AppState;
@@ -106,6 +106,34 @@ pub struct DeleteResp {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct RunResp {
     pub run_id: String,
+}
+
+/// How a drone's newest run went.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct DroneLastRun {
+    pub status: String,
+    /// When it ended, in ms; 0 while it is still running.
+    #[ts(type = "number")]
+    pub ended_at: i64,
+}
+
+/// What a card of "My drones" says beyond the drone itself.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct DroneCardInfo {
+    pub id: String,
+    /// The id of the agent that made it; empty when a person made it or no record says.
+    pub owner: String,
+    /// How many of the jobs that run it are on.
+    pub enabled_jobs: u32,
+    /// Its newest run, if it has run.
+    pub last_run: Option<DroneLastRun>,
+}
+
+/// `listdronecards`: one entry per saved drone, for the Drone pane's landing view.
+pub(crate) fn list_drone_cards(state: &AppState) -> Result<Vec<DroneCardInfo>, String> {
+    Ok(crate::server::drone_agent::cards(state, &list_drones(state)?))
 }
 
 /// `listdrones`: drone definitions live in the global shared store.
@@ -658,6 +686,12 @@ pub fn register_drone_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     );
 
     let s = state.clone();
+    engine.register_typed(COMMAND_LIST_DRONE_CARDS, move |_req: Option<ListDronesReq>, _ctx| {
+        let s = s.clone();
+        async move { list_drone_cards(&s) }
+    });
+
+    let s = state.clone();
     engine.register_typed(COMMAND_GET_DRONE, move |cmd: GetDroneReq, _ctx| {
         let s = s.clone();
         async move { get_drone(&s, cmd) }
@@ -761,6 +795,7 @@ mod tests {
         // full path (truncating at the last `::` would yield `DroneRun>`).
         for (cmd, elem) in [
             (COMMAND_LIST_DRONES, "DroneDefinition"),
+            (COMMAND_LIST_DRONE_CARDS, "DroneCardInfo"),
             (COMMAND_LIST_DRONE_RUNS, "DroneRun"),
         ] {
             let got = find(cmd)["responseName"].as_str().unwrap().to_string();

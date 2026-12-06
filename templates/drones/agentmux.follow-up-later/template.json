@@ -1,0 +1,47 @@
+{
+  "templateVersion": 1,
+  "id": "agentmux.follow-up-later",
+  "version": "1.0.0",
+  "kind": "drone",
+  "name": "Follow up later",
+  "description": "Tell someone something now, wait, then an agent checks whether there has been an answer and nudges once if not.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "to": {
+        "type": "string",
+        "title": "Who to ask",
+        "description": "The id of the agent that is asked, and nudged if it has not answered."
+      },
+      "message": {
+        "type": "string",
+        "title": "What to ask",
+        "description": "The message sent now and sent again as a reminder if needed."
+      },
+      "after": {
+        "type": "string",
+        "title": "Wait",
+        "description": "How long to wait before checking: 30m, 2h or 1d.",
+        "default": "1d"
+      }
+    },
+    "required": [
+      "to",
+      "message"
+    ]
+  },
+  "trigger": {
+    "kind": "manual"
+  },
+  "policy": {
+    "overlap": "skip",
+    "catch_up": "skip",
+    "caps": {
+      "run_usd": 1
+    }
+  },
+  "outputs": [
+    "message:others"
+  ],
+  "secrets": []
+}

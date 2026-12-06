@@ -1,0 +1,57 @@
+{
+  "nodes": [
+    {
+      "id": "draft",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "kind": "agent",
+        "max_turns": 6,
+        "task": "Write a short message to send about: {{param.topic}}. Reply with the message only."
+      }
+    },
+    {
+      "id": "ok",
+      "position": {
+        "x": 280,
+        "y": 0
+      },
+      "data": {
+        "kind": "approval",
+        "title": "Send this message?",
+        "show": [
+          {
+            "label": "Draft",
+            "value": "{{draft.response}}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "send",
+      "position": {
+        "x": 560,
+        "y": 0
+      },
+      "data": {
+        "kind": "message",
+        "to": "{{param.to}}",
+        "body": "{{draft.response}}"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "draft-ok",
+      "source": "draft",
+      "target": "ok"
+    },
+    {
+      "id": "ok-send",
+      "source": "ok",
+      "target": "send"
+    }
+  ]
+}
