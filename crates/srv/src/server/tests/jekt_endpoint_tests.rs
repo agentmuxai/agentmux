@@ -22,6 +22,20 @@ async fn call_answer(ctx: &EndpointCtx, request: Value) -> Answer {
     handle_line(ctx, request.to_string().as_bytes()).await
 }
 
+/// The handler's own limiter allows ten deliveries a second (shared when every test runs in one
+/// process); a test that sends in a burst retries when that, not the unproven budget, answered.
+async fn send_paced(ctx: &EndpointCtx, request: Value) -> Value {
+    for _ in 0..40 {
+        let answer = call(ctx, request.clone()).await;
+        if answer["error"].as_str().is_some_and(|e| e.contains("rate limit exceeded")) {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            continue;
+        }
+        return answer;
+    }
+    panic!("the handler's rate limiter never let a send through");
+}
+
 /// An agent the store knows by `slug`, with no token.
 fn define_agent(ctx: &EndpointCtx, uid: &str, slug: &str) {
     let mut def = test_agent_def(uid, slug, "claude", "agent", agentmux_common::time::now_ms(), "");
@@ -79,10 +93,10 @@ async fn the_eleventh_unproven_send_in_a_minute_is_refused() {
         define_agent(&c, &format!("uid-limit{i}"), &format!("limit{i}"));
     }
     for i in 0..UNPROVEN_PER_MINUTE {
-        let answer = call(&c, json!({ "op": "send", "to": format!("limit{i}"), "message": "hi" })).await;
+        let answer = send_paced(&c, json!({ "op": "send", "to": format!("limit{i}"), "message": "hi" })).await;
         assert_eq!(answer["ok"], true, "{answer}");
     }
-    let answer = call(&c, json!({ "op": "send", "to": "limit10", "message": "hi" })).await;
+    let answer = send_paced(&c, json!({ "op": "send", "to": "limit10", "message": "hi" })).await;
     assert_eq!(answer["ok"], false, "{answer}");
     let why = answer["error"].as_str().unwrap();
     assert!(why.contains("10 a minute"), "{why}");
@@ -96,16 +110,16 @@ async fn the_per_agent_limit_is_per_agent() {
     define_agent(&c, "uid-same", "same");
     define_agent(&c, "uid-other", "other");
     for _ in 0..UNPROVEN_PER_TARGET_MINUTE {
-        let answer = call(&c, json!({ "op": "send", "to": "same", "message": "hi" })).await;
+        let answer = send_paced(&c, json!({ "op": "send", "to": "same", "message": "hi" })).await;
         assert_eq!(answer["ok"], true, "{answer}");
     }
-    let answer = call(&c, json!({ "op": "send", "to": "same", "message": "hi" })).await;
+    let answer = send_paced(&c, json!({ "op": "send", "to": "same", "message": "hi" })).await;
     assert_eq!(answer["ok"], false, "{answer}");
     let why = answer["error"].as_str().unwrap();
     assert!(why.contains("3 a minute"), "{why}");
     assert!(why.contains("same"), "it names the agent: {why}");
     for _ in 0..UNPROVEN_PER_TARGET_MINUTE {
-        let answer = call(&c, json!({ "op": "send", "to": "other", "message": "hi" })).await;
+        let answer = send_paced(&c, json!({ "op": "send", "to": "other", "message": "hi" })).await;
         assert_eq!(answer["ok"], true, "another agent has its own three: {answer}");
     }
 }
