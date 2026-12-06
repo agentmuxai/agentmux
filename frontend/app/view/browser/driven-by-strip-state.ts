@@ -7,7 +7,7 @@
  */
 
 import { browserPauseAll, setAgentBrowsingPaused } from "@/app/store/browser-pause-all";
-import { createSignal } from "solid-js";
+import { createSignal, onCleanup } from "solid-js";
 import type { BrowserViewModel } from "./browser-model";
 import { plainError } from "./plain-error";
 
@@ -65,13 +65,32 @@ function createPauseControl(model: BrowserViewModel) {
     return { pauseError, everyPane, togglePause };
 }
 
+/** Under this strip width (CSS px) its buttons shrink to icons, Stop to one word; the sentence never grows with it. */
+export const NARROW_STRIP_PX = 640;
+
+/** Whether the strip is narrow, from its own width (the pane's), and the ref that starts watching it. */
+function createStripWidth() {
+    const [narrow, setNarrow] = createSignal(false);
+    const watch = (el: HTMLElement) => {
+        if (typeof ResizeObserver === "undefined") return;
+        const observer = new ResizeObserver((entries) => {
+            const width = entries[entries.length - 1]?.contentRect.width ?? el.clientWidth;
+            // A strip in a hidden tab measures 0: keep the look it had.
+            if (width > 0) setNarrow(width < NARROW_STRIP_PX);
+        });
+        observer.observe(el);
+        onCleanup(() => observer.disconnect());
+    };
+    return { narrow, watch };
+}
+
 /** The strip's state: everything its markup reads, and what its controls do. */
 export function createDrivenBy(props: DrivenByProps) {
     const model = props.model;
     const bypass = createBypassControl(model);
     const [showLog, setShowLog] = createSignal(false);
     const pause = createPauseControl(model);
-    return { model, ...bypass, ...pause, showLog, setShowLog };
+    return { model, ...bypass, ...pause, ...createStripWidth(), showLog, setShowLog };
 }
 
 /** What the driven-by strip's markup reads. */

@@ -10,7 +10,7 @@ use super::{Tier, ProviderConfig, ControllerType};
 // SPEC_PI_HARNESS_VIA_PI_ACP_2026_10_06.md.
 pub(super) static PI: ProviderConfig = ProviderConfig {
     id: "pi",
-    tier: Tier::Preview,
+    tier: Tier::FirstClass,
     cli_command: "pi-acp",
     controller_type: ControllerType::Acp,
     app_server: None,

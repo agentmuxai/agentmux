@@ -63,7 +63,11 @@ pub(super) const SCHEMA: &str = "
     );
 ";
 /// Added to a table an older build made.
-pub(super) const COLUMNS: [&str; 1] = ["ALTER TABLE db_vault_unseen ADD COLUMN what TEXT NOT NULL DEFAULT 'value'"];
+pub(super) const COLUMNS: [&str; 2] = [
+    "ALTER TABLE db_vault_unseen ADD COLUMN what TEXT NOT NULL DEFAULT 'value'",
+    // The asking agent's own pane, where its card is drawn; empty on a proposal an older build made.
+    "ALTER TABLE db_vault_proposals ADD COLUMN pane TEXT NOT NULL DEFAULT ''",
+];
 
 /// An entry's value an agent set and the person has not seen.
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +117,8 @@ pub struct Proposal {
     pub agent: String,
     pub reason: String,
     pub at: i64,
+    /// The pane of the agent that asked, or empty when it is not known.
+    pub pane: String,
 }
 
 /// [`Store::vault_unseen_mark`] inside the caller's transaction.
@@ -215,8 +221,8 @@ impl Store {
     pub fn vault_proposal_put(&self, p: &Proposal) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT OR REPLACE INTO db_vault_proposals (entry_id, field, entry_created_at, entry_updated_at, value, agent, reason, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![p.entry_id, p.field, p.entry_created_at, p.entry_updated_at, p.value, p.agent, p.reason, p.at],
+            "INSERT OR REPLACE INTO db_vault_proposals (entry_id, field, entry_created_at, entry_updated_at, value, agent, reason, at, pane) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![p.entry_id, p.field, p.entry_created_at, p.entry_updated_at, p.value, p.agent, p.reason, p.at, p.pane],
         )?;
         Ok(())
     }
@@ -225,10 +231,10 @@ impl Store {
     pub fn vault_proposals(&self, entry_id: Option<&str>, since_ms: i64) -> Result<Vec<Proposal>, StoreError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT entry_id, field, entry_created_at, entry_updated_at, value, agent, reason, at FROM db_vault_proposals WHERE at >= ?1 AND (?2 IS NULL OR entry_id = ?2) ORDER BY at, entry_id, field",
+            "SELECT entry_id, field, entry_created_at, entry_updated_at, value, agent, reason, at, pane FROM db_vault_proposals WHERE at >= ?1 AND (?2 IS NULL OR entry_id = ?2) ORDER BY at, entry_id, field",
         )?;
         let rows = stmt.query_map(params![since_ms, entry_id], |r| {
-            Ok(Proposal { entry_id: r.get(0)?, field: r.get(1)?, entry_created_at: r.get(2)?, entry_updated_at: r.get(3)?, value: r.get(4)?, agent: r.get(5)?, reason: r.get(6)?, at: r.get(7)? })
+            Ok(Proposal { entry_id: r.get(0)?, field: r.get(1)?, entry_created_at: r.get(2)?, entry_updated_at: r.get(3)?, value: r.get(4)?, agent: r.get(5)?, reason: r.get(6)?, at: r.get(7)?, pane: r.get(8)? })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }

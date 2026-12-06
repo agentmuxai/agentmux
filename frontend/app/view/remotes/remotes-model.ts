@@ -196,6 +196,11 @@ export class RemotesViewModel {
         await this.setSettings(name, { "term:durable": durable });
     }
 
+    /** `true`, `false`, or `null` to follow the global setting (tmux support spec §4.5). */
+    async setTmuxFallback(name: string, fallback: boolean | null): Promise<void> {
+        await this.setSettings(name, { "term:tmuxfallback": fallback });
+    }
+
     /** `ask` (clears the key: the global setting applies), `always` or `never`. */
     async setHelperPolicy(name: string, policy: string): Promise<void> {
         await this.setSettings(name, { "conn:helper": policy === "ask" ? null : policy });

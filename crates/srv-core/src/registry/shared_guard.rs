@@ -32,6 +32,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::backend::storage::error::StoreError;
 
+#[path = "shared_guard_follow.rs"]
+mod follow;
+
 /// How long a srv waits for an earlier srv of another version to exit before it runs without the
 /// shared folder.
 const WAIT: Duration = Duration::from_secs(20);
@@ -39,6 +42,9 @@ const POLL: Duration = Duration::from_millis(500);
 
 /// Set when this srv runs without the shared folder (`registry::resolve_global_shared_root` reads it).
 static DEFERRED: AtomicBool = AtomicBool::new(false);
+
+/// Set when this srv asked the Headless that holds the shared folder to update to this srv's version.
+static FOLLOW_ASKED: AtomicBool = AtomicBool::new(false);
 
 /// Set once the person has been told this start that the shared files are newer than this build.
 static TOLD_TOO_NEW: AtomicBool = AtomicBool::new(false);
@@ -201,6 +207,26 @@ fn blocker(my_seq: u64, me: &Writer, others: &[Entry]) -> Option<Writer> {
 /// Register `me` in `dir`, then wait up to `wait` for an earlier-registered srv of another version
 /// to exit. A srv that gives the folder up removes its file.
 pub(crate) fn claim_in(dir: &Path, me: &Writer, alive: &dyn Fn(&Writer) -> bool, wait: Duration, poll: Duration) -> Claim {
+    claim_in_with(dir, me, alive, wait, poll, &mut |_| None)
+}
+
+/// A longer wait that `on_blocked` asks for: what it started should make the owner leave within `wait`. `failed` is asked at every
+/// look and says that what it started has ended without the owner leaving, so the longer wait is dropped.
+pub(crate) struct Extension {
+    pub wait: Duration,
+    pub failed: Box<dyn FnMut() -> bool>,
+}
+
+/// [`claim_in`], and `on_blocked` is told once about the srv that holds the folder, when there is one. It answers a longer wait
+/// when it has started something that makes that srv leave (an update), and the wait is the longer of the two while that goes on.
+pub(crate) fn claim_in_with(
+    dir: &Path,
+    me: &Writer,
+    alive: &dyn Fn(&Writer) -> bool,
+    wait: Duration,
+    poll: Duration,
+    on_blocked: &mut dyn FnMut(&Writer) -> Option<Extension>,
+) -> Claim {
     let seq = match register(dir, me) {
         Ok(seq) => seq,
         Err(e) => {
@@ -208,28 +234,53 @@ pub(crate) fn claim_in(dir: &Path, me: &Writer, alive: &dyn Fn(&Writer) -> bool,
             return Claim::Owner;
         }
     };
-    let started = Instant::now();
+    let (plain, started, mut wait, mut told, mut extension) = (wait, Instant::now(), wait, false, None::<Extension>);
     loop {
         match blocker(seq, me, &live_others(dir, me.pid, alive)) {
             None => return Claim::Owner,
-            Some(b) if started.elapsed() >= wait => {
-                let _ = std::fs::remove_file(dir.join(format!("{seq}.json")));
-                return Claim::Deferred(b);
+            Some(b) => {
+                if !std::mem::replace(&mut told, true) {
+                    extension = on_blocked(&b);
+                    wait = wait.max(extension.as_ref().map_or(Duration::ZERO, |e| e.wait));
+                }
+                // What was started has ended and the owner is still here: nothing more is coming, so the plain wait is all there is.
+                if extension.as_mut().is_some_and(|e| (e.failed)()) {
+                    extension = None;
+                    wait = plain;
+                }
+                if started.elapsed() >= wait {
+                    let _ = std::fs::remove_file(dir.join(format!("{seq}.json")));
+                    return Claim::Deferred(b);
+                }
+                std::thread::sleep(poll);
             }
-            Some(_) => std::thread::sleep(poll),
         }
     }
 }
 
-/// The words the person is told when this srv gives the folder up.
-pub(crate) fn deferred_incident(me: &Writer, owner: &Writer) -> agentmux_common::incidents::Incident {
+/// What the person is told to do about the srv that holds the folder.
+fn deferred_advice(me: &Writer, owner: &Writer, asked: bool) -> String {
+    if asked {
+        return format!("It is being updated to {}: restart this one when that has finished.", me.version);
+    }
+    if owner.headless && follow::older(&me.version, &owner.version) {
+        return format!("Update {} to {}, or close {}, then restart this one.", me.label(), owner.version, owner.label());
+    }
+    if owner.headless {
+        return "Run `agentmux update` for it, or close it, then restart this one.".to_string();
+    }
+    format!("Update {} to {}, or close it, then restart this one.", owner.label(), me.version)
+}
+
+/// The words the person is told when this srv gives the folder up. `asked`: this srv asked the owner to update to its version.
+pub(crate) fn deferred_incident(me: &Writer, owner: &Writer, asked: bool) -> agentmux_common::incidents::Incident {
     let mut i = agentmux_common::incidents::Incident::new(
         "shared_stores_in_use",
         format!(
-            "{} is using your shared agents, accounts and history, so {} started without them. Close {} and restart this one to use them.",
+            "{} is using your shared agents, accounts and history, so {} started without them. {}",
             owner.label(),
             me.label(),
-            owner.label()
+            deferred_advice(me, owner, asked)
         ),
         "srv",
     );
@@ -277,25 +328,41 @@ pub fn note_open_failure(e: &StoreError) {
 /// are told by. A new srv of `version` would find one of them in an earlier place and have to give the folder up, and its data
 /// could not be prepared beside it: this is what an upgrade looks at before it stops anything.
 pub fn others_beside(version: &str) -> Vec<String> {
+    labels_of(&writers_beside(version))
+}
+
+/// The same srvs, as their records.
+fn writers_beside(version: &str) -> Vec<Writer> {
     let Some(root) = crate::registry::resolve_global_shared_root() else { return Vec::new() };
     let sys = crate::backend::transcript::framer::scan_processes();
     let alive = |w: &Writer| {
         sys.process(sysinfo::Pid::from_u32(w.pid))
             .is_some_and(|p| crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && p.start_time().abs_diff(w.started_s) <= 1)
     };
-    others_in(&writers_dir(&root), std::process::id(), version, &alive)
+    writers_in(&writers_dir(&root), std::process::id(), version, &alive)
 }
 
-fn others_in(dir: &Path, me: u32, version: &str, alive: &dyn Fn(&Writer) -> bool) -> Vec<String> {
-    let mut labels: Vec<String> = live_others(dir, me, alive).into_iter().filter(|e| e.writer.version != version).map(|e| e.writer.label()).collect();
+fn writers_in(dir: &Path, me: u32, version: &str, alive: &dyn Fn(&Writer) -> bool) -> Vec<Writer> {
+    live_others(dir, me, alive).into_iter().filter(|e| e.writer.version != version).map(|e| e.writer).collect()
+}
+
+fn labels_of(writers: &[Writer]) -> Vec<String> {
+    let mut labels: Vec<String> = writers.iter().map(Writer::label).collect();
     labels.sort();
     labels.dedup();
     labels
 }
 
+fn others_in(dir: &Path, me: u32, version: &str, alive: &dyn Fn(&Writer) -> bool) -> Vec<String> {
+    labels_of(&writers_in(dir, me, version, alive))
+}
+
 /// Why an upgrade (or a rollback) to `version` is refused now: another AgentMux, of another version, is using the shared folder.
 pub fn beside_refusal(version: &str) -> Option<String> {
-    refusal_text(&others_beside(version), version)
+    let writers = writers_beside(version);
+    let text = refusal_text(&labels_of(&writers), version)?;
+    // A desktop that moves first brings a Headless that is behind it along when it starts (`follow`), so that is the order to say.
+    Some(if writers.iter().any(|w| !w.headless) { format!("{text} (a desktop that is updated first brings AgentMux Headless to its version when it starts)") } else { text })
 }
 
 /// [`beside_refusal`], as it was a few seconds ago when it was asked just then: the status is read every second while an upgrade is
@@ -325,11 +392,11 @@ fn refusal_text(others: &[String], version: &str) -> Option<String> {
 /// Claim the shared folder for this srv, or give it up to an earlier srv of another version.
 /// Before any shared store is opened. A srv with no shared folder (a bare run) has nothing to claim.
 pub fn claim_at_boot(version: &str) {
-    let Some((me, claim)) = claim_this_process(version) else { return };
+    let Some((me, claim)) = claim_this_process(version, true) else { return };
     match claim {
         Claim::Owner => tracing::info!(version, "shared guard: this srv uses the shared folder"),
         Claim::Deferred(owner) => {
-            record(&deferred_incident(&me, &owner));
+            record(&deferred_incident(&me, &owner, FOLLOW_ASKED.load(Ordering::Relaxed)));
             // Without the shared folder this srv cannot prepare its own data either, so it must not
             // start on data that needs it: it would run on files no migration has touched.
             if let Some(reason) = agentmux_common::DataPaths::from_env().and_then(|p| crate::migrations::data_needs_preparing(&p.data_dir, version)) {
@@ -369,7 +436,8 @@ pub(crate) fn release_in(dir: &Path, pid: u32) -> usize {
 }
 
 /// Registers this process with the writers of the shared folder; `None` when there is no shared folder.
-fn claim_this_process(version: &str) -> Option<(Writer, Claim)> {
+/// `ask_update`: a Headless install that is behind is asked to update (a srv does; `migrate` leaves that to the srv that starts next).
+fn claim_this_process(version: &str, ask_update: bool) -> Option<(Writer, Claim)> {
     let root = crate::registry::resolve_global_shared_root()?;
     let sys = crate::backend::transcript::framer::scan_processes();
     let me = Writer::this(&sys, version);
@@ -378,7 +446,30 @@ fn claim_this_process(version: &str) -> Option<(Writer, Claim)> {
         sys.process(sysinfo::Pid::from_u32(w.pid))
             .is_some_and(|p| crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && p.start_time().abs_diff(w.started_s) <= 1)
     };
-    let claim = claim_in(&writers_dir(&root), &me, &alive, WAIT, POLL);
+    // A Headless install that is behind this srv is brought to this version, so the two share the folder.
+    let mut ask = |owner: &Writer| match follow::decide(&root, owner, &me.version) {
+        follow::Follow::Update(target) if ask_update => {
+            let mut child = follow::start(&target, &me.version)?;
+            FOLLOW_ASKED.store(true, Ordering::Relaxed);
+            // The supervisor gives a srv 30 seconds to say it is ready and kills it at the end of that. A start that is slow on
+            // purpose says so, as a migration does, and is given longer.
+            eprintln!("{}", agentmux_common::srv_stderr::migrating_line("waiting-for-headless-update", &owner.version));
+            Some(Extension {
+                wait: follow::UPDATE_WAIT,
+                // The update installs the latest release only: a desktop that is not on it cannot bring the Headless to its own
+                // version, and the update ends at once. Then the person is told what to do, not that an update is on its way.
+                failed: Box::new(move || {
+                    let ended = child.try_wait().map(|s| s.is_some()).unwrap_or(true);
+                    if ended {
+                        FOLLOW_ASKED.store(false, Ordering::Relaxed);
+                    }
+                    ended
+                }),
+            })
+        }
+        _ => None,
+    };
+    let claim = claim_in_with(&writers_dir(&root), &me, &alive, WAIT, POLL, &mut ask);
     Some((me, claim))
 }
 
@@ -387,7 +478,7 @@ fn claim_this_process(version: &str) -> Option<(Writer, Claim)> {
 /// claims on its own and tells the person about the same conflict.
 pub(crate) fn claim_for_migrate(data_dir: &Path) -> Option<i32> {
     let version = env!("CARGO_PKG_VERSION");
-    let (_, Claim::Deferred(owner)) = claim_this_process(version)? else { return None };
+    let (_, Claim::Deferred(owner)) = claim_this_process(version, false)? else { return None };
     Some(migrate_exit_code(&owner, crate::migrations::data_needs_preparing(data_dir, version)))
 }
 

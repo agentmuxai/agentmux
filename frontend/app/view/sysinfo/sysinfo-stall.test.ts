@@ -87,6 +87,35 @@ describe("createStallWatch", () => {
         expect(w.lines[2]).toContain("no-samples");
     });
 
+    it("counts a sample outage from its last sample, so it is named at 10 s, not 20 s", () => {
+        const w = watch();
+        // The age grows with the clock: 1 s at the first tick of the outage, as the page's own timer sees it.
+        for (let age = 1; age <= 30; age++) w.run(1, { sampleAgeMs: age * 1000 });
+        expect(w.lines).toHaveLength(1);
+        expect(w.lines[0]).toContain("held back for 10s: no-samples");
+        expect(w.lines[0]).toContain("sample-age=11s");
+    });
+
+    it("names a 16 s-old sample outage that recovers, once, with its length", () => {
+        const w = watch();
+        for (let age = 1; age <= 16; age++) w.run(1, { sampleAgeMs: age * 1000 });
+        w.run(1, { sampleAgeMs: 900 });
+        expect(w.lines).toHaveLength(2);
+        expect(w.lines[0]).toContain("no-samples");
+        expect(w.lines[1]).toBe("[sysinfo] chart drawing again after 16s");
+    });
+
+    it("does not call the time a pane was hidden a sample outage when it is shown again", () => {
+        const w = watch();
+        w.run(2, {});
+        // Hidden for 60 s: no samples are taken, so their age grows.
+        for (let age = 3; age <= 62; age++) w.run(1, { visible: false, sampleAgeMs: age * 1000 });
+        w.run(1, { sampleAgeMs: 63_000 });
+        w.run(1, { sampleAgeMs: 900 });
+        w.run(5, {});
+        expect(w.lines).toEqual([]);
+    });
+
     it("does not carry a stall across a pause", () => {
         const w = watch();
         w.run(8, { loading: true });

@@ -68,6 +68,13 @@ export const TERMINAL_SETTINGS = {
         section: "terminal",
         keywords: ["durable", "ssh", "reconnect", "remote", "session", "term:durable"],
     }),
+    tmuxFallback: settingEntry({
+        id: "terminal.tmux_fallback",
+        labelKey: "settings.terminal.tmuxFallback.label",
+        descriptionKey: "settings.terminal.tmuxFallback.description",
+        section: "terminal",
+        keywords: ["tmux", "fallback", "durable", "ssh", "reconnect", "remote", "session", "term:tmuxfallback"],
+    }),
     helperInstall: settingEntry({
         id: "terminal.helper_install",
         labelKey: "settings.terminal.helperInstall.label",

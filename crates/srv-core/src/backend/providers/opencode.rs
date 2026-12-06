@@ -8,7 +8,7 @@ use super::{Tier, ControllerType, ProviderConfig};
 // (SPEC_NINE_NEW_HARNESSES_2026_10_14.md §7.1).
 pub(super) static OPENCODE: ProviderConfig = ProviderConfig {
     id: "opencode",
-    tier: Tier::Preview,
+    tier: Tier::FirstClass,
     cli_command: "opencode",
     controller_type: ControllerType::Acp,
     app_server: None,

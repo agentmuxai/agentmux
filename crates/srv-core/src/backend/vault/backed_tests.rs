@@ -194,7 +194,7 @@ fn whether_an_entry_is_backed_is_set_when_it_is_made() {
     assert_eq!(change(&backed, &place(ONLY)), Err(SET_WHEN_MADE.into()));
     assert_eq!(change(&backed, &place(BACKED)), Ok(()));
     // An agent's edit, however it words it: one that flips the mark is refused.
-    let asked = |id: &str, mark: &str| UpdateRequest { id: id.into(), label: None, fields: fields(&[(LINK, mark)]), tags: None, reason: Some("see whether it can be read".into()) };
+    let asked = |id: &str, mark: &str| UpdateRequest { id: id.into(), label: None, fields: fields(&[(LINK, mark)]), tags: None, reason: Some("see whether it can be read".into()), pane: String::new() };
     assert_eq!(inspect::update_details(&s, &asked(&only, BACKED), "builder").unwrap_err(), SET_WHEN_MADE);
     assert_eq!(inspect::update_details(&s, &asked(&backed, ONLY), "builder").unwrap_err(), SET_WHEN_MADE);
 }
