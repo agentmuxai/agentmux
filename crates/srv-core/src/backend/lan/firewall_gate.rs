@@ -11,6 +11,7 @@
 
 use std::collections::HashSet;
 use std::net::Ipv4Addr;
+use std::path::Path;
 
 use super::firewall::{coverage_with, Category, Coverage, FirewallStatus, Need, Snapshot};
 
@@ -85,6 +86,36 @@ pub fn covered_addresses(snapshot: &Snapshot, exe: &str, needs: &[Need]) -> Hash
         }
     }
     covered
+}
+
+/// How long the last proven addresses may stand in behind a `NeedsSetup` verdict. After this a person
+/// has to run the setup: the fallback is a bridge across an upgrade, not a way to stay unconfigured.
+pub(crate) const LAST_GOOD_TTL_MS: i64 = 24 * 3_600_000;
+
+/// The addresses the last read proved covered, kept on disk across versions so an upgrade that
+/// cannot prove coverage keeps serving where the previous build did.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LastGood {
+    addresses: Vec<String>,
+    at_ms: i64,
+}
+
+pub(crate) fn load_last_good(path: &Path) -> Option<(HashSet<Ipv4Addr>, i64)> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let parsed: LastGood = serde_json::from_str(&raw).ok()?;
+    let addresses = parsed.addresses.iter().filter_map(|a| a.parse().ok()).collect();
+    Some((addresses, parsed.at_ms))
+}
+
+pub(crate) fn save_last_good(path: &Path, addresses: &HashSet<Ipv4Addr>, at_ms: i64) {
+    let body = LastGood { addresses: addresses.iter().map(|a| a.to_string()).collect(), at_ms };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let Ok(text) = serde_json::to_string(&body) else { return };
+    if let Err(e) = std::fs::write(path, text) {
+        tracing::warn!(error = %e, "could not remember the last working LAN addresses");
+    }
 }
 
 /// Addresses a host may keep serving while its firewall setup is outstanding: the last set a read

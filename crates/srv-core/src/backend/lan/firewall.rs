@@ -29,9 +29,8 @@
 // Linux are later PRs of the spec): elsewhere only the tests build rules.
 #![cfg_attr(not(windows), allow(dead_code))]
 
-use std::collections::HashSet;
 use std::net::Ipv4Addr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// `NET_FW_PROFILE2_*` bits.
 pub const PROFILE_DOMAIN: u32 = 1;
@@ -722,36 +721,6 @@ pub use super::firewall_gate::{covered_addresses, FirewallGate};
 /// read its firewall today (macOS and Linux are later PRs): elsewhere this does
 /// nothing, so the status bar simply has no firewall verdict.
 ///
-/// How long the last proven addresses may stand in behind a `NeedsSetup` verdict. After this a person
-/// has to run the setup: the fallback is a bridge across an upgrade, not a way to stay unconfigured.
-const LAST_GOOD_TTL_MS: i64 = 24 * 3_600_000;
-
-/// The addresses the last read proved covered, kept on disk across versions so an upgrade that
-/// cannot prove coverage keeps serving where the previous build did.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct LastGood {
-    addresses: Vec<String>,
-    at_ms: i64,
-}
-
-fn load_last_good(path: &Path) -> Option<(HashSet<Ipv4Addr>, i64)> {
-    let raw = std::fs::read_to_string(path).ok()?;
-    let parsed: LastGood = serde_json::from_str(&raw).ok()?;
-    let addresses = parsed.addresses.iter().filter_map(|a| a.parse().ok()).collect();
-    Some((addresses, parsed.at_ms))
-}
-
-fn save_last_good(path: &Path, addresses: &HashSet<Ipv4Addr>, at_ms: i64) {
-    let body = LastGood { addresses: addresses.iter().map(|a| a.to_string()).collect(), at_ms };
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let Ok(text) = serde_json::to_string(&body) else { return };
-    if let Err(e) = std::fs::write(path, text) {
-        tracing::warn!(error = %e, "could not remember the last working LAN addresses");
-    }
-}
-
 /// Read-only: it changes no rule. It publishes the verdict (spec 4.3) and gates
 /// the listeners on it (spec 4.2).
 pub fn spawn_watcher(
@@ -767,7 +736,7 @@ pub fn spawn_watcher(
     }
     tokio::spawn(async move {
         let mut last: Option<String> = None;
-        let mut last_good = load_last_good(&last_good_path);
+        let mut last_good = super::firewall_gate::load_last_good(&last_good_path);
         let mut keeping = false;
         let mut tick = tokio::time::interval(WATCH_TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -831,10 +800,16 @@ pub fn spawn_watcher(
             // upgrade must not silently take a working host off the LAN.
             let covered = covered_addresses(&snapshot, &exe, &lan_needs(web_port, ws_port, None));
             let now_ms = agentmux_common::time::now_ms();
-            let fallback = super::firewall_gate::fallback_addresses(last_good.as_ref(), &snapshot, report.status, now_ms, LAST_GOOD_TTL_MS);
+            let fallback = super::firewall_gate::fallback_addresses(
+                last_good.as_ref(),
+                &snapshot,
+                report.status,
+                now_ms,
+                super::firewall_gate::LAST_GOOD_TTL_MS,
+            );
             gate.set(if covered.is_empty() { fallback.clone() } else { covered.clone() });
             if !covered.is_empty() && last_good.as_ref().is_none_or(|(set, _)| set != &covered) {
-                save_last_good(&last_good_path, &covered, now_ms);
+                super::firewall_gate::save_last_good(&last_good_path, &covered, now_ms);
                 last_good = Some((covered, now_ms));
             }
             let keeping_now = !fallback.is_empty();
