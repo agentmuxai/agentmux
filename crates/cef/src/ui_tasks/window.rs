@@ -1714,9 +1714,18 @@ wrap_task! {
                 crate::client::creation_labels::tag_browser_view(view, &self.label);
             }
 
+            // macOS: a window saved on a display that is unplugged now opens at the default place,
+            // not off screen. NSScreen is asked here, on the UI thread.
+            #[cfg(target_os = "macos")]
+            let bounds = crate::commands::window::keep_on_a_display(
+                (self.x, self.y, self.w, self.h),
+                crate::app::display_work_area_at,
+            );
+            #[cfg(not(target_os = "macos"))]
+            let bounds = (self.x, self.y, self.w, self.h);
             let mut wd = crate::app::AgentMuxWindowDelegate::new(
                 RefCell::new(browser_view),
-                Some((self.x, self.y, self.w, self.h)),
+                Some(bounds),
                 self.frameless,
                 RuntimeStyle::ALLOY,
                 Some((self.state.clone(), self.label.clone())),

@@ -271,28 +271,26 @@ wrap_window_delegate! {
         // frame or two later when the page has laid out (bounds.rs `LayoutBase`).
         #[cfg(target_os = "macos")]
         fn on_window_bounds_changed(&self, window: Option<&mut Window>, new_bounds: Option<&Rect>) {
-            if let Some((state, label)) = &self.window_registration {
-                crate::browser_panes::bounds::follow_window_resize(state, label);
-                // The main window's own record, for the next start (`main_window_state`).
-                // A full-screen window fills the display: that isn't a place to reopen at.
-                if label == "main" {
-                    if let (Some(window), Some(b)) = (window, new_bounds) {
-                        if window.is_fullscreen() == 0 {
-                            let rect = agentmux_common::ipc::Rect {
-                                left: b.x,
-                                top: b.y,
-                                right: b.x + b.width,
-                                bottom: b.y + b.height,
-                            };
-                            // `is_maximized()` lags the frame here, in both directions, while
-                            // NSWindow's zoom settles: a frame filling the display's work area is
-                            // what a zoomed window is.
-                            let maximized = crate::commands::window::main_window_state::fills_its_display(&rect);
-                            crate::commands::window::main_window_state::note_position(maximized, rect);
-                        }
-                    }
-                }
+            let Some((state, label)) = &self.window_registration else { return };
+            crate::browser_panes::bounds::follow_window_resize(state, label);
+            // A full-screen window fills the display: that isn't a place to reopen at.
+            let (Some(window), Some(b)) = (window, new_bounds) else { return };
+            if window.is_fullscreen() != 0 || b.width <= 0 || b.height <= 0 {
+                return;
             }
+            let rect = agentmux_common::ipc::Rect { left: b.x, top: b.y, right: b.x + b.width, bottom: b.y + b.height };
+            // The main window's own record, for the next start (`main_window_state`).
+            if label == "main" {
+                // `is_maximized()` lags the frame here, in both directions, while
+                // NSWindow's zoom settles: a frame filling the display's work area is
+                // what a zoomed window is.
+                let maximized = crate::commands::window::main_window_state::fills_its_display(&rect);
+                crate::commands::window::main_window_state::note_position(maximized, rect);
+            }
+            // Every window with a srv row keeps its place there, so a restart (or a crash
+            // restart) reopens it where it was. Pool windows and floating panes have no row:
+            // the write-through skips them.
+            crate::commands::window::position_persist::report_position_for_label(state, label, rect);
         }
 
         #[cfg(target_os = "linux")]

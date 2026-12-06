@@ -210,6 +210,24 @@ pub fn register_backend_window(state: &Arc<AppState>, args: &serde_json::Value) 
             .lock()
             .insert(label.to_string(), window_id.to_string());
 
+        // macOS: the window's place is written when it moves (`on_window_bounds_changed`), but
+        // its row did not exist yet when it was placed. Write where it is now, so a window that
+        // is never moved is still reopened there (and a recreated one keeps its place through a
+        // second crash).
+        #[cfg(target_os = "macos")]
+        {
+            let state = state.clone();
+            let label = label.to_string();
+            std::thread::spawn(move || {
+                if let Some((x, y, w, h)) = crate::ui_tasks::get_window_rect_blocking(&state, &label) {
+                    if w > 0 && h > 0 {
+                        let rect = agentmux_common::ipc::Rect { left: x, top: y, right: x + w, bottom: y + h };
+                        super::position_persist::report_position_for_label(&state, &label, rect);
+                    }
+                }
+            });
+        }
+
         // SPEC_PILLAR1_STEP4 Phase 3 addendum (reagent P1, PR #2032,
         // 2026-07-08) — this label's own registration is exactly the
         // confirmation `reproject_from_srv` was waiting for: proof this
