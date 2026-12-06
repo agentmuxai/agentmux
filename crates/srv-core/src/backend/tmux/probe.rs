@@ -121,6 +121,16 @@ pub enum ProbeError {
     BadPathOverride,
 }
 
+impl ProbeError {
+    /// A definite "there is no usable tmux here" — it was not found, or it is too old. Only a
+    /// definite answer is remembered for the life of the connection ([`note_missing`]); a failure
+    /// that can pass (a timeout, a dropped connection, a program that could not be run) is not,
+    /// and the next pane asks again.
+    pub fn is_definite_missing(&self) -> bool {
+        matches!(self, ProbeError::NotFound { .. } | ProbeError::TooOld { .. })
+    }
+}
+
 impl std::fmt::Display for ProbeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -254,7 +264,8 @@ pub fn forget_all() {
 /// Connections where tmux was found missing or too old since srv started (§4.5). A pane that
 /// needed it then becomes a plain SSH terminal, and a restart of that pane must not come back to
 /// the durable controller and the same failed probe (the fallback's guard and the start
-/// condition must agree, or the pane restarts for ever).
+/// condition must agree, or the pane restarts for ever). Only a definite answer is recorded
+/// ([`ProbeError::is_definite_missing`]); it lasts until srv restarts or [`forget_connection`].
 pub fn note_missing(connection: &str) {
     missing()
         .lock()

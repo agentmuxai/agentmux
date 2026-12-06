@@ -119,3 +119,31 @@ fn a_host_found_without_tmux_is_remembered_until_it_is_forgotten() {
     forget_connection(host);
     assert!(!known_missing(host));
 }
+
+/// Only a definite answer is remembered as "no tmux here": a timeout or a dropped connection
+/// must let the next pane ask again (they can pass).
+#[test]
+fn only_a_definite_answer_is_remembered_as_missing() {
+    use super::version::Version;
+    use std::time::Duration;
+
+    assert!(ProbeError::NotFound {
+        connection: "h".into()
+    }
+    .is_definite_missing());
+    assert!(ProbeError::TooOld {
+        path: "tmux".into(),
+        found: Version::parse("tmux 1.8").expect("a version"),
+        need: (2, 1),
+    }
+    .is_definite_missing());
+    assert!(!ProbeError::Connection {
+        connection: "h".into(),
+        detail: "timed out".into(),
+    }
+    .is_definite_missing());
+    assert!(!ProbeError::Timeout {
+        after: Duration::from_secs(15)
+    }
+    .is_definite_missing());
+}

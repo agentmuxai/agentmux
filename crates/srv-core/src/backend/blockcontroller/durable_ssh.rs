@@ -1308,11 +1308,17 @@ impl Run {
         }
         match tmux::probe_cached(&self.conn, self.tmux_path.as_deref()).await {
             Ok(probe) if probe.version().supports_fallback() => true,
-            // Asked and it cannot be used: remembered, so the pane's restart becomes a plain
-            // terminal instead of coming back here (and the probe cannot succeed later in this
-            // srv's life, until the connection is remade).
-            _ => {
+            // A definite answer (not found, too old) is remembered, so the pane's restart becomes
+            // a plain terminal instead of asking again. A failure that can pass (a timeout, a
+            // dropped connection) is not remembered: the next pane asks again.
+            Ok(_) => {
                 tmux::note_missing(&self.conn);
+                false
+            }
+            Err(error) => {
+                if error.is_definite_missing() {
+                    tmux::note_missing(&self.conn);
+                }
                 false
             }
         }

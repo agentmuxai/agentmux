@@ -166,15 +166,36 @@ impl TmuxClient {
     /// (§4.2, §4.5), said in the pane and recorded in its meta. `None` when tmux cannot be used
     /// here; `plain` is set for the caller's fallback.
     async fn begin(&mut self) -> Option<(String, SessionName, Version)> {
-        let Some((path, version)) = self.probe().await else {
-            // Asked and it cannot be used: remembered, so the pane's restart becomes a plain
-            // terminal rather than coming back to this controller and the same failed probe
-            // (resync_steps' start condition and the fallback's guard must agree).
-            if self.allowed {
-                tmux::note_missing(&self.conn);
+        let found = if !self.allowed || tmux::known_missing(&self.conn) {
+            None
+        } else if let Some(found) = &self.tmux {
+            Some(found.clone())
+        } else {
+            match tmux::probe_cached(&self.conn, self.path_override.as_deref()).await {
+                Ok(probe) if probe.version().supports_fallback() => {
+                    let found = (probe.path().to_string(), probe.version());
+                    self.tmux = Some(found.clone());
+                    Some(found)
+                }
+                // A definite answer (not found, too old) is remembered, so the pane's restart
+                // becomes a plain terminal rather than coming back to the same failed probe
+                // (resync_steps' start condition and the fallback's guard must agree). A failure
+                // that can pass (a timeout, a dropped connection) is not remembered.
+                Ok(_) => {
+                    tmux::note_missing(&self.conn);
+                    None
+                }
+                Err(error) => {
+                    if error.is_definite_missing() {
+                        tmux::note_missing(&self.conn);
+                    }
+                    None
+                }
             }
+        };
+        let Some((path, version)) = found else {
             self.note(&format!(
-                "AgentMux's helper isn't used on {} and it has no tmux 2.1 or newer, so this is a plain SSH terminal: it ends if the connection drops.",
+                "AgentMux's helper isn't used on {}, so this is a plain SSH terminal: it ends if the connection drops.",
                 self.conn
             ))
             .await;
@@ -220,25 +241,6 @@ impl TmuxClient {
             return Some(crate::backend::remote::link::disconnected_note(&self.conn));
         }
         None
-    }
-
-    /// The tmux on this host when `term:tmuxfallback` allows it and the probe finds 2.1 or newer
-    /// (§4.5): `(program, version)`, asked once per run.
-    async fn probe(&mut self) -> Option<(String, Version)> {
-        if !self.allowed || tmux::known_missing(&self.conn) {
-            return None;
-        }
-        if let Some(found) = &self.tmux {
-            return Some(found.clone());
-        }
-        match tmux::probe_cached(&self.conn, self.path_override.as_deref()).await {
-            Ok(probe) if probe.version().supports_fallback() => {
-                let found = (probe.path().to_string(), probe.version());
-                self.tmux = Some(found.clone());
-                Some(found)
-            }
-            _ => None,
-        }
     }
 
     /// Stay (a refused login, a link the person disconnected) until the pane leaves: closing it
