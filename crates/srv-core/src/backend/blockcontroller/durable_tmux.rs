@@ -197,6 +197,7 @@ impl TmuxClient {
             ))
             .await;
             self.record(Backend::Plain);
+            super::durable_mode::note_plain_next(&self.block_id);
             self.plain.store(true, Ordering::SeqCst);
             return None;
         };
@@ -206,6 +207,7 @@ impl TmuxClient {
             )
             .await;
             self.record(Backend::Plain);
+            super::durable_mode::note_plain_next(&self.block_id);
             self.plain.store(true, Ordering::SeqCst);
             return None;
         };
@@ -313,7 +315,8 @@ impl TmuxClient {
             // Nowhere to ask: never prompt (as `HostSsh::command`).
             args.insert(1, "-oBatchMode=yes".to_string());
         }
-        let mut command = CommandBuilder::new(self.host.ssh_path.as_os_str());
+        let ssh = &self.host.ssh_path;
+        let mut command = CommandBuilder::new(ssh);
         command.args(&args);
         for (key, value) in &self.host.env {
             command.env(key, value);

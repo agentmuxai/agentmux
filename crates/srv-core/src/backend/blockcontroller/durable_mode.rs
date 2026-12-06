@@ -53,6 +53,31 @@ impl Backend {
     }
 }
 
+/// Panes whose durable controller just decided it cannot keep their session and set plain.
+/// The next start of that block must not route back to the durable controller: it would probe,
+/// fail, and ask to become plain again, restarting for ever. Consumed once by
+/// `resync_steps::create_and_start`, so a later deliberate restart may try the durable path
+/// again.
+pub fn note_plain_next(block_id: &str) {
+    plain_next()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(block_id.to_string());
+}
+
+/// Take (and clear) whether this block's next start must be a plain shell.
+pub fn take_plain_next(block_id: &str) -> bool {
+    plain_next()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(block_id)
+}
+
+fn plain_next() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static PLAIN_NEXT: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    PLAIN_NEXT.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
 /// The connection of an SSH shell pane that may be durable at all: an SSH connection, and not an
 /// agent's own shell (`PtyShell`, whose ssh prompts must stay the agent's) — the same conditions
 /// [`mode`] starts with.
@@ -318,5 +343,13 @@ mod tests {
             serde_json::json!("agent-block"),
         );
         assert!(!tmux_fallback_on(&agent, None));
+    }
+
+    #[test]
+    fn a_pane_that_asked_for_plain_starts_plain_once() {
+        note_plain_next("plain-next-test");
+        assert!(take_plain_next("plain-next-test"));
+        assert!(!take_plain_next("plain-next-test"), "taken once");
+        assert!(!take_plain_next("plain-next-other"));
     }
 }

@@ -84,6 +84,8 @@ function TitleBar(props: TitleBarProps): JSX.Element {
                             <i class={makeIconClass(effectiveIcon(), false, { defaultIcon: "square" })} />
                         </div>
                     </Show>
+                    {/* Before the title, not at the right end: the stats badge there would cover it. */}
+                    <BackendTag back={props.blockMeta?.["remote:backend"] as string | undefined} />
                     <Show
                         when={isEditing()}
                         fallback={
@@ -108,7 +110,6 @@ function TitleBar(props: TitleBarProps): JSX.Element {
                             placeholder="Enter pane title..."
                         />
                     </Show>
-                    <BackendTag back={props.blockMeta?.["remote:backend"] as string | undefined} />
                     <Show when={isHovered() && !isEditing()}>
                         <DeclIconButton
                             className="pane-title-edit-btn"

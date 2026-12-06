@@ -84,9 +84,11 @@
 
 // The durable-sessions line is a sentence, not a control: it takes the row after its label and
 // the whole width, so a narrow Remotes pane wraps it as text (not one word per line beside the
-// label's column).
+// label's column). `contain: inline-size` keeps its text out of the max-content label column's
+// width, which would otherwise push every control off a narrow pane.
 .remotes-durable-here-line {
     grid-column: 1 / -1;
+    contain: inline-size;
     color: var(--secondary-text-color);
 }
 

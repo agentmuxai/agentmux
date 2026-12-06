@@ -424,7 +424,8 @@ async fn the_attach_command_creates_the_session_and_keeps_utf8_without_a_locale(
             pixel_height: 0,
         })
         .expect("a pty");
-    let mut command = CommandBuilder::new(tmux_bin());
+    let client = tmux_bin();
+    let mut command = CommandBuilder::new(&client);
     command.args(&words);
     command.env("TERM", PANE_TERM);
     for key in ["LC_ALL", "LC_CTYPE", "LANG"] {

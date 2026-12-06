@@ -769,21 +769,7 @@ impl Run {
                                     None => false,
                                 }));
                     if windows {
-                        crate::backend::remote::helper_consent::note_unsupported(&self.conn);
-                        // A record saying the helper is installed here is
-                        // stale (it can't run on Windows), and would keep the
-                        // pane durable (wants), as for a declined helper.
-                        if let Err(e) = crate::backend::remote::helper_hosts::forget_helper(&self.conn) {
-                            tracing::warn!(connection = %self.conn, error = %e, "could not forget the helper record");
-                        }
-                        self.note(&format!(
-                            "AgentMux's helper doesn't run on Windows hosts like {} yet, so this is a plain SSH terminal: it ends if the connection drops.",
-                            self.conn
-                        ))
-                        .await;
-                        note_backend(&self.mstore, &self.event_bus, &self.block_id, Backend::Plain);
-                        self.plain.store(true, Ordering::SeqCst);
-                        return None;
+                        return self.windows_plain().await;
                     }
                     if !attached && code == Some(EXIT_COMMAND_NOT_FOUND) {
                         // No helper on the host (yet): install it once, then attach again. One
@@ -847,6 +833,7 @@ impl Run {
                         // restart (which asks `wants` again) is one of them.
                         crate::backend::remote::helper_consent::note_not_installed(&self.conn);
                         note_backend(&self.mstore, &self.event_bus, &self.block_id, Backend::Plain);
+                        super::durable_mode::note_plain_next(&self.block_id);
                         self.plain.store(true, Ordering::SeqCst);
                         return None;
                     }
@@ -885,6 +872,25 @@ impl Run {
         }
     }
 
+    /// A Windows host: the helper does not run there, and no tmux AgentMux can use, so the pane
+    /// is a plain SSH terminal (§4.6, and remote terminals spec §6.4).
+    async fn windows_plain(&mut self) -> Option<Done> {
+        crate::backend::remote::helper_consent::note_unsupported(&self.conn);
+        // A record saying the helper is installed here is stale (it can't run on Windows), and
+        // would keep the pane durable (wants), as for a declined helper.
+        if let Err(e) = crate::backend::remote::helper_hosts::forget_helper(&self.conn) {
+            tracing::warn!(connection = %self.conn, error = %e, "could not forget the helper record");
+        }
+        self.note(&format!(
+            "AgentMux's helper doesn't run on Windows hosts like {} yet, so this is a plain SSH terminal: it ends if the connection drops.",
+            self.conn
+        ))
+        .await;
+        note_backend(&self.mstore, &self.event_bus, &self.block_id, Backend::Plain);
+        super::durable_mode::note_plain_next(&self.block_id);
+        self.plain.store(true, Ordering::SeqCst);
+        None
+    }
     /// No helper on the host, and it will not be installed: keep the session in tmux when the
     /// host has it (§4.5); otherwise stop the pane (durable was asked for) or make it a plain
     /// terminal (the helper was declined, or was only the default).
@@ -935,6 +941,7 @@ impl Run {
         }
         self.note(&line).await;
         note_backend(&self.mstore, &self.event_bus, &self.block_id, Backend::Plain);
+        super::durable_mode::note_plain_next(&self.block_id);
         self.plain.store(true, Ordering::SeqCst);
         None
     }
