@@ -688,13 +688,13 @@ jobs:
     # when it failed, so the shards test this output, set only after the upload.
     outputs:
       archived: ${{ steps.archived.outputs.archived }}
-    timeout-minutes: 35
+    timeout-minutes: 45
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
       # The runner has 4 cores and about 16 GB; four rustc processes compiling the large crates together ran out of
       # memory twice (`rustc-LLVM ERROR: out of memory`), on a main commit and on a pull request. Three at a time
-      # trades some build time (the job has 35 minutes, a cold build about 18) for headroom.
+      # trades some build time (the job has 45 minutes, a cold build about 18) for headroom.
       CARGO_BUILD_JOBS: 3
     steps:
       - uses: actions/checkout@v4
@@ -724,6 +724,18 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
+      # The server's two big compiles one after the other, then the rest. The runner has 16 GB and no swap, and one rustc of
+      # the server (its unit test binary, the binary itself) grows to ~8 GB or more; two at once, which `CARGO_BUILD_JOBS: 3`
+      # allows, ran it out of memory on small pull requests (`rustc-LLVM ERROR: out of memory`, 2026-12-05, four of them,
+      # after the cap above was already in). The nightly builds them in this order for the same reason. The same package list
+      # as the archive below, so cargo resolves the same features and the archive reuses these builds.
+      - name: Build the server's test binaries one at a time
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkgs=(-p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats)
+          cargo test --no-run "${pkgs[@]}" --lib
+          cargo test --no-run "${pkgs[@]}" --bin agentmux-srv
       # The same crate list as the `rust` job's.
       - name: cargo nextest archive (CEF-free crates)
         run: cargo nextest archive -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats --archive-file "$env:RUNNER_TEMP\nextest-windows.tar.zst"
