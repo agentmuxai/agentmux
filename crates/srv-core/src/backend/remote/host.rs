@@ -104,7 +104,7 @@ impl HostSsh {
         self.ssh(&args)
     }
 
-    /// ssh with rgs, sanitized like every process srv starts, and askpass's variables after
+    /// `ssh` with `args`, sanitized like every process srv starts, and askpass's variables after
     /// the sanitizing (it needs srv's address and key). Killed if dropped.
     fn ssh(&self, args: &[String]) -> tokio::process::Command {
         let mut cmd = tokio::process::Command::new(&self.ssh_path);
@@ -118,6 +118,7 @@ impl HostSsh {
         cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
         cmd
     }
+
     /// Whether this host's shared connection is up, which it is only once the
     /// user has logged in (`ssh -O check`). `None` where ssh doesn't share
     /// connections (Windows), or ssh couldn't be asked: nothing is known.

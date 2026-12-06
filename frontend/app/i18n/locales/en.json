@@ -2022,6 +2022,8 @@
     "remotes.detail.durableHere.helperOrTmux": "AgentMux helper, or tmux when the helper can't be used, or a plain terminal",
     "remotes.detail.durableHere.helperOnly": "AgentMux helper, or a plain terminal (tmux fallback is off here)",
     "remotes.detail.useTmux": "Use tmux when the helper can't be used",
+    "paneTitle.tmuxTag": "This session is kept in tmux on the host, because AgentMux's helper isn't available there",
+    "paneTitle.tmuxChip": "tmux",
     "remotes.detail.agents": "Agents always allowed here (as you, with your SSH keys):",
     "remotes.detail.revokeAria": "Revoke {{agent}} on {{name}}",
     "remotes.detail.revoke": "Revoke",

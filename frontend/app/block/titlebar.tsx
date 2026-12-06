@@ -4,6 +4,7 @@
 
 import { DeclIconButton } from "@/app/element/ui/DeclIconButton";
 import { Tag } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { atoms } from "@/store/global";
 import { fireAndForget, isBlank, makeIconClass } from "@/util/util";
 import clsx from "clsx";
@@ -23,7 +24,8 @@ interface TitleBarProps {
     onTitleChange?: (newTitle: string) => void;
 }
 
-function TitleBar(props: TitleBarProps): JSX.Element {    const [isEditing, setIsEditing] = createSignal(false);
+function TitleBar(props: TitleBarProps): JSX.Element {
+    const [isEditing, setIsEditing] = createSignal(false);
     const [localTitle, setLocalTitle] = createSignal(props.title || "");
     const fullConfig = atoms.fullConfigAtom();
 
@@ -123,11 +125,8 @@ function TitleBar(props: TitleBarProps): JSX.Element {    const [isEditing, setI
 function BackendTag(props: { back?: string }): JSX.Element {
     return (
         <Show when={props.back === "tmux"}>
-            <Tag
-                size="xs"
-                title="This session is kept in tmux on the host, because AgentMux's helper isn't available there"
-            >
-                tmux
+            <Tag size="xs" title={t("paneTitle.tmuxTag")}>
+                {t("paneTitle.tmuxChip")}
             </Tag>
         </Show>
     );

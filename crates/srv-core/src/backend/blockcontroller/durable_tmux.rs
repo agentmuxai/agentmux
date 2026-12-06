@@ -59,9 +59,6 @@ impl TmuxClient {
     /// Connect, and reconnect for as long as the pane wants the session (§4.4). `Some` when the
     /// session's shell ended and the pane should show it done; `None` when the pane left, or when
     /// tmux cannot be used here and the pane becomes a plain SSH terminal (`plain` is set).
-    /// Connect, and reconnect for as long as the pane wants the session (§4.4). `Some` when the
-    /// session's shell ended and the pane should show it done; `None` when the pane left, or when
-    /// tmux cannot be used here and the pane becomes a plain SSH terminal (`plain` is set).
     pub(super) async fn run(
         mut self,
         mut input_rx: mpsc::UnboundedReceiver<Frame>,
@@ -291,10 +288,10 @@ impl TmuxClient {
             Ok(client) => client,
             Err(ended) => return ended,
         };
-        let (left, tail, saw_output) = self
+        let (left, tail, saw_output, store_failed) = self
             .pump(&mut client, input_rx, leave_rx, reconnecting)
             .await;
-        Self::finish(client, left, tail, saw_output).await
+        Self::finish(client, left, tail, saw_output, store_failed).await
     }
 
     /// Start the tmux client on a pty, with the pane's terminal, and its reader task.
@@ -398,11 +395,15 @@ impl TmuxClient {
         input_rx: &mut mpsc::UnboundedReceiver<Frame>,
         leave_rx: &mut watch::Receiver<Leave>,
         reconnecting: bool,
-    ) -> (Option<Leave>, Vec<u8>, bool) {
+    ) -> (Option<Leave>, Vec<u8>, bool, bool) {
         let mut saw_output = false;
         let mut note_reconnected = reconnecting;
         let mut tail: Vec<u8> = Vec::new();
         let mut left: Option<Leave> = None;
+        // Set when the pane's terminal could not be written: the client is dropped and replaced
+        // (as the helper path drops its ssh on a failed append), rather than left running with
+        // nobody reading it.
+        let mut store_failed = false;
         loop {
             tokio::select! {
                 chunk = client.rx.recv() => match chunk {
@@ -418,6 +419,7 @@ impl TmuxClient {
                             tail.drain(..cut);
                         }
                         if !self.append(bytes).await {
+                            store_failed = true;
                             break;
                         }
                     }
@@ -460,7 +462,7 @@ impl TmuxClient {
                 }
             }
         }
-        (left, tail, saw_output)
+        (left, tail, saw_output, store_failed)
     }
 
     /// End the client and say how: killed because the pane left, or its own exit (tmux exits 0
@@ -470,6 +472,7 @@ impl TmuxClient {
         left: Option<Leave>,
         tail: Vec<u8>,
         saw_output: bool,
+        store_failed: bool,
     ) -> Ended {
         let Client {
             mut child,
@@ -479,6 +482,18 @@ impl TmuxClient {
         } = client;
         let _ = writer.flush();
         drop(writer);
+        if store_failed {
+            // The pane's terminal could not be written: drop this client and reconnect, which
+            // asks tmux for the screen again (the helper path drops its ssh on the same failure).
+            let _ = child.kill();
+            let _ = tokio::task::spawn_blocking(move || child.wait()).await;
+            let _ = read_task.await;
+            return Ended::Dropped {
+                code: None,
+                attached: saw_output,
+                stderr: "the pane's terminal could not be written".to_string(),
+            };
+        }
         if let Some(how) = left {
             let _ = child.kill();
             let _ = tokio::task::spawn_blocking(move || child.wait()).await;

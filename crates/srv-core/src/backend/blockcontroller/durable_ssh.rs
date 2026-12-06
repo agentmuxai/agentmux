@@ -700,9 +700,8 @@ impl Run {
         mut leave_rx: watch::Receiver<Leave>,
         stopped: Box<dyn FnOnce(Done) + Send>,
     ) -> Option<Done> {
-        // A pane that may not use the helper (term:durable off, or the person
-        // refused it here) goes straight to tmux when the setting allows it
-        // (§4.5); none of the helper loop below runs.
+        // A pane that may not use the helper (term:durable off, or the person refused it here)
+        // goes straight to tmux when the setting allows it (§4.5); the helper loop is skipped.
         if self.backend_hint == Backend::Tmux {
             return self.tmux_client().run(input_rx, leave_rx, stopped).await;
         }
@@ -799,7 +798,8 @@ impl Run {
                             }
                         };
                         return self.finish_missing(why, input_rx, leave_rx, stopped).await;
-                    }                    // A refused login (the user cancelled a password, a key
+                    }
+                    // A refused login (the user cancelled a password, a key
                     // was not accepted, a host key changed) stops the pane:
                     // retrying would ask the user again every 30 s, or fail
                     // for ever. The session, if any, stays on the host for
