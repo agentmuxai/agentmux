@@ -17,6 +17,7 @@ import { MeasureTable, Overview } from "./sysinfo-overview";
 import { type AreaChoice, FOCUS_CHOICES } from "./sysinfo-overview-data";
 import { inTopRow, sharesPercentRange, showsTimeAxis, showsYLabels } from "./sysinfo-layout";
 import { SingleLinePlot } from "./sysinfo-plot-lazy";
+import { createStallWatch } from "./sysinfo-stall";
 import { SysinfoZoomContext } from "./sysinfo-zoom";
 import { AreaPlotType, type DataItem, SIMPLE_VIEWS } from "./sysinfo-types";
 import { convertTimeSeriesToDataItem } from "./sysinfo-util";
@@ -65,6 +66,7 @@ function SysinfoView(props: SysinfoViewProps): JSX.Element {
         const unsubFn = onMuxEvent(
             WpsEvent.SysInfo,
             (data) => {
+                model.lastSampleAt = performance.now();
                 if (model.loadingAtom()) return;
                 const dataItem = convertTimeSeriesToDataItem(data);
                 if (dataItem == null) return;
@@ -113,8 +115,19 @@ function createChartSamples(model: SysinfoViewModel, paused: () => boolean) {
         // layout, which mid-resize forced the frame's whole layout early
         // (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md §2.3). The next tick
         // after the resize catches up.
+        // A chart held back for 10 s writes a `[sysinfo]` line naming why (sysinfo-stall.ts, #49327).
+        const watchStall = createStallWatch(console.warn, () => performance.now());
         const id = setInterval(() => {
-            if (!windowResizing() && !paused() && model.visible()) setPlotData(model.dataAtom());
+            const resizing = windowResizing();
+            if (!resizing && !paused() && model.visible()) setPlotData(model.dataAtom());
+            watchStall({
+                resizing,
+                paused: paused(),
+                visible: model.visible(),
+                loading: model.loadingAtom(),
+                pageVisible: document.visibilityState,
+                sampleAgeMs: model.lastSampleAt == null ? null : performance.now() - model.lastSampleAt,
+            });
         }, CHART_UPDATE_INTERVAL_MS);
         onCleanup(() => clearInterval(id));
     });
