@@ -144,6 +144,7 @@ fn test_run(state: &crate::test_support::CoreParts, block: &str, conn: &str, ses
         plain: Arc::new(AtomicBool::new(false)),
         by_default: false,
         backend_hint: crate::backend::blockcontroller::durable_mode::Backend::Helper,
+        recorded_tmux: false,
         tmux_allowed: false,
         tmux_path: None,
         mstore: Some(state.mstore.clone()),
@@ -892,4 +893,71 @@ async fn a_host_already_declined_or_failed_isnt_asked_or_tried_again() {
         .expect("the run ends");
     assert_eq!((ended, plain.load(Ordering::SeqCst)), (None, true), "a plain terminal");
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "attach-missing\n", "not asked, no install tried");
+}
+
+/// The reattach case of #49345: a pane whose session was recorded as tmux keeps that session when
+/// its restart finds the helper available again. `has-session` on AgentMux's own socket decides —
+/// yes while the session is there, no only once it is gone — so the pane's work is not left behind
+/// in a detached tmux shell for a new helper shell to replace.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_recorded_tmux_session_is_kept_until_it_is_gone() {
+    let _tmux = agentmux_tmux_testkit::require_tmux!();
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let tmpdir = dir.path().join("tmux-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let bin = agentmux_tmux_testkit::tmux_bin();
+    // A tmux that finds this test's own server: the probe runs `tmux:path` as it is, and the
+    // server below is started through the same program, so no process-wide environment changes.
+    let program = dir.path().join("tmux-with-tmpdir");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\nTMUX_TMPDIR='{}'; export TMUX_TMPDIR\nexec '{}' \"$@\"\n",
+            tmpdir.display(),
+            bin.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let name = "amx-49345-reattach";
+    let run = |args: &[&str]| {
+        std::process::Command::new(&program)
+            .args(["-L", "agentmux"])
+            .args(args)
+            .status()
+            .expect("run tmux")
+    };
+    // A second session keeps the server up once this pane's own session is killed, so "gone"
+    // answers the same way every run.
+    assert!(run(&["new-session", "-d", "-s", "amx-49345-keeper"]).success());
+    assert!(run(&["new-session", "-d", "-s", name]).success());
+
+    let state = crate::test_support::core_parts();
+    let mut pane = test_run(
+        &state,
+        "tmux-reattach-block",
+        "local",
+        name,
+        std::path::PathBuf::from("ssh"),
+    );
+    pane.recorded_tmux = true;
+    pane.backend_hint = crate::backend::blockcontroller::durable_mode::Backend::Helper;
+    pane.tmux_allowed = true;
+    pane.tmux_path = Some(program.to_string_lossy().into_owned());
+
+    assert!(
+        pane.recorded_tmux_session().await,
+        "the session is there, so the helper must not make a new shell"
+    );
+
+    assert!(run(&["kill-session", "-t", name]).success());
+    assert!(
+        !pane.recorded_tmux_session().await,
+        "only a session that is gone lets the backend be chosen again"
+    );
+    let _ = run(&["kill-session", "-t", "amx-49345-keeper"]);
 }

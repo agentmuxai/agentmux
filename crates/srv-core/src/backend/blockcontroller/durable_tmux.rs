@@ -65,7 +65,7 @@ impl TmuxClient {
         mut leave_rx: watch::Receiver<Leave>,
         stopped: Box<dyn FnOnce(Done) + Send>,
     ) -> Option<Done> {
-        let Some((path, name, version)) = self.begin().await else {
+        let Some((path, name, version)) = self.begin(&mut leave_rx).await else {
             return None;
         };
         let mut attempt = 0u32;
@@ -161,32 +161,52 @@ impl TmuxClient {
 
     /// What the run needs before a client can start: the tmux on the host and the pane's session
     /// (§4.2, §4.5), said in the pane and recorded in its meta. `None` when tmux cannot be used
-    /// here; `plain` is set for the caller's fallback.
-    async fn begin(&mut self) -> Option<(String, SessionName, Version)> {
-        let found = if !self.allowed || tmux::known_missing(&self.conn) {
-            None
-        } else if let Some(found) = &self.tmux {
-            Some(found.clone())
-        } else {
+    /// here (`plain` is set for the caller's fallback) or the pane left while the host was
+    /// unreachable.
+    async fn begin(
+        &mut self,
+        leave_rx: &mut watch::Receiver<Leave>,
+    ) -> Option<(String, SessionName, Version)> {
+        let mut attempt = 0u32;
+        let found = loop {
+            if !self.allowed || tmux::known_missing(&self.conn) {
+                break None;
+            }
+            if let Some(found) = &self.tmux {
+                break Some(found.clone());
+            }
             match tmux::probe_cached(&self.conn, self.path_override.as_deref()).await {
                 Ok(probe) if probe.version().supports_fallback() => {
                     let found = (probe.path().to_string(), probe.version());
                     self.tmux = Some(found.clone());
-                    Some(found)
+                    break Some(found);
                 }
                 // A definite answer (not found, too old) is remembered, so the pane's restart
                 // becomes a plain terminal rather than coming back to the same failed probe
-                // (resync_steps' start condition and the fallback's guard must agree). A failure
-                // that can pass (a timeout, a dropped connection) is not remembered.
+                // (resync_steps' start condition and the fallback's guard must agree).
                 Ok(_) => {
                     tmux::note_missing(&self.conn);
-                    None
+                    break None;
                 }
-                Err(error) => {
-                    if error.is_definite_missing() {
-                        tmux::note_missing(&self.conn);
+                Err(error) if error.is_definite_missing() => {
+                    tmux::note_missing(&self.conn);
+                    break None;
+                }
+                // The host could not be asked (a timeout, a dropped link, no ssh here). The
+                // session may well be there, so wait and ask again as the helper path reconnects,
+                // instead of turning the pane plain and abandoning it; a pane that closes meanwhile
+                // leaves this.
+                Err(_) => {
+                    let wait = backoff(attempt);
+                    attempt = attempt.saturating_add(1);
+                    tokio::select! {
+                        _ = tokio::time::sleep(wait) => {}
+                        _ = leave_rx.changed() => {}
                     }
-                    None
+                    let how = *leave_rx.borrow();
+                    if how != Leave::Stay {
+                        return None;
+                    }
                 }
             }
         };
@@ -293,7 +313,8 @@ impl TmuxClient {
         let (left, tail, saw_output, store_failed) = self
             .pump(&mut client, input_rx, leave_rx, reconnecting)
             .await;
-        Self::finish(client, left, tail, saw_output, store_failed).await
+        self.finish(client, left, tail, saw_output, store_failed)
+            .await
     }
 
     /// Start the tmux client on a pty, with the pane's terminal, and its reader task.
@@ -411,6 +432,12 @@ impl TmuxClient {
             tokio::select! {
                 chunk = client.rx.recv() => match chunk {
                     Some(bytes) => {
+                        if !saw_output {
+                            // The client drew something: this pane's session is live on the host,
+                            // as the helper path records on its Hello (§4.5, Connectors >
+                            // Remotes).
+                            crate::backend::remote::link::pane_started(&self.conn, true);
+                        }
                         saw_output = true;
                         if note_reconnected {
                             self.note(&format!("Reconnected to {}.", self.conn)).await;
@@ -471,6 +498,7 @@ impl TmuxClient {
     /// End the client and say how: killed because the pane left, or its own exit (tmux exits 0
     /// when the session's shell ended, ssh exits 255 when the link failed).
     async fn finish(
+        &self,
         client: Client,
         left: Option<Leave>,
         tail: Vec<u8>,
@@ -479,10 +507,20 @@ impl TmuxClient {
     ) -> Ended {
         let Client {
             mut child,
+            master: _master,
             mut writer,
             read_task,
-            ..
+            rx,
         } = client;
+        // Drop the receiver before waiting on the reader: with the pane's output backlogged the
+        // reader is blocked in `blocking_send`, which killing ssh cannot undo, and the wait would
+        // hang the pane's close before it ever reaches `kill_session`.
+        drop(rx);
+        if saw_output {
+            // The session's client is gone: this pane no longer holds a live login here, as the
+            // helper path records when its ssh ends (§4.5).
+            crate::backend::remote::link::pane_ended(&self.conn, None);
+        }
         let _ = writer.flush();
         drop(writer);
         if store_failed {
@@ -594,3 +632,7 @@ enum Ended {
         stderr: String,
     },
 }
+
+#[cfg(all(test, unix))]
+#[path = "durable_tmux_tests.rs"]
+mod tests;
