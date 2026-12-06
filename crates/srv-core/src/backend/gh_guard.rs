@@ -189,9 +189,14 @@ fn gh_agent_on_path(env: &HashMap<String, String>) -> bool {
 }
 
 /// [`apply_gh_guard_for`] under this instance's config dir, plus the publish
-/// guard's `core.hooksPath` ([`crate::backend::publish_guard`]): every path that
-/// spawns an agent process or runs a command for one comes through here.
+/// guard's `core.hooksPath` ([`crate::backend::publish_guard`]) and the no-credential-prompt
+/// values ([`agentmux_common::credential_prompt`]): every path that spawns an agent process or runs
+/// a command for one comes through here.
 pub fn apply_gh_guard(env_vars: &mut HashMap<String, String>) {
+    // No credential window in an agent's shell (wish#84), whatever this env carried: the askpass a
+    // host hands a shell (`SSH_ASKPASS` on Git for Windows) is exactly the one that must not be
+    // reachable. Set here, first, so no guard below can put one back.
+    agentmux_common::credential_prompt::apply(env_vars);
     let other_identity = has_other_github_identity(env_vars);
     apply_gh_guard_for(env_vars, &guard_config_home(), other_identity);
     #[cfg(not(any(test, feature = "test-support")))]
@@ -365,6 +370,72 @@ mod tests {
 
         assert!(!dir.join("hosts.yml").exists(), "a login in the guard dir must not survive a spawn");
         assert!(dir.join("config.yml").exists(), "gh preferences are not a login and are left alone");
+    }
+
+    /// An agent's spawn env carries the no-credential-prompt values, over whatever it had.
+    #[test]
+    fn an_agents_spawn_env_carries_the_no_credential_prompt_values() {
+        let mut e = env(&[
+            ("AGENTMUX_AGENT_SLUG", "agenty"),
+            ("SSH_ASKPASS", "C:/Program Files/Git/mingw64/bin/git-askpass.exe"),
+            ("GIT_ASKPASS", "/usr/lib/git-core/git-askpass"),
+        ]);
+        apply_gh_guard(&mut e);
+        for (name, value) in agentmux_common::credential_prompt::VARS {
+            assert_eq!(e.get(*name).map(String::as_str), Some(*value), "{name}");
+        }
+    }
+
+    /// `git -c credential.helper= credential fill`, asked for a GitHub account, with `env` on top of
+    /// a bare environment. No helper is configured, so git is at the point where it would ask.
+    fn git_credential_fill(dir: &Path, env: &HashMap<String, String>) -> std::process::Output {
+        use agentmux_common::win32::NoWindow;
+        use std::io::Write;
+        let mut cmd = std::process::Command::new("git");
+        cmd.args(["-c", "credential.helper=", "credential", "fill"])
+            .current_dir(dir)
+            .env("HOME", dir)
+            .env("USERPROFILE", dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("GIT_CONFIG_COUNT")
+            .env_remove("XDG_CONFIG_HOME")
+            .envs(env)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        cmd.no_window();
+        let mut child = cmd.spawn().expect("git runs");
+        child.stdin.take().expect("piped").write_all(b"protocol=https\nhost=github.com\n\n").expect("the query is written");
+        child.wait_with_output().expect("git ends")
+    }
+
+    /// The bug wish#84 is: git, with no helper, ran the askpass its environment carried and that
+    /// program put a password box on the person's screen. With the spawn env this builds, git ends at
+    /// once and the inherited askpass is never run. The stub records being called, so this test fails
+    /// (rather than opening a window) if the guard ever stops being applied.
+    #[test]
+    fn git_started_in_an_agents_environment_never_runs_an_askpass_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("askpass-called.log");
+        let stub = dir.path().join("gui-askpass.sh");
+        std::fs::write(&stub, format!("#!/bin/sh\necho \"$*\" >> '{}'\nexit 1\n", log.display())).unwrap();
+        let stub_path = stub.to_string_lossy().into_owned();
+        let mut e = env(&[
+            ("AGENTMUX_AGENT_SLUG", "agenty"),
+            // What Git for Windows hands every shell: its GUI askpass, the one that raised the window.
+            ("SSH_ASKPASS", stub_path.as_str()),
+            ("GIT_ASKPASS", stub_path.as_str()),
+        ]);
+        apply_gh_guard(&mut e);
+
+        let started = std::time::Instant::now();
+        let out = git_credential_fill(dir.path(), &e);
+        let took = started.elapsed();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "git reported a credential it was never given: {stderr}");
+        assert!(took < std::time::Duration::from_secs(20), "git did not fail fast: it took {took:?}");
+        assert!(!log.exists(), "git ran the inherited askpass: {}", std::fs::read_to_string(&log).unwrap_or_default());
+        assert!(out.stdout.is_empty(), "git printed a credential: {:?}", String::from_utf8_lossy(&out.stdout));
     }
 
     #[test]

@@ -27,6 +27,7 @@ pub mod disk_space;
 pub mod mcp_config_path;
 pub mod github_broker_shim;
 pub mod headless_upgrade;
+pub mod credential_prompt;
 pub mod errors;
 pub mod event_log;
 pub mod hash16;

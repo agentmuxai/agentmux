@@ -551,6 +551,8 @@ mod spawn_site_coverage {
          "test: disposable `sleep 60` the launcher-watcher test waits on through a pidfd, to prove a signal doesn't end the wait"),
         ("src/backend/claude_layout.rs", "\"git\"", 1,
          "test: builds a throwaway repository with a linked worktree in a temp dir, to check the CLI's memory-folder rule"),
+        ("src/backend/gh_guard.rs", "\"git\"", 1,
+         "test: runs `git credential fill` in a temp folder with no helper, to prove an agent's environment ends at once and never runs the askpass it carried"),
         ("src/backend/container/mounts/credential_mode.rs", "\"sh\"", 1,
          "test: Unix only; runs the container's credential-tightening script against a temp dir, to prove what it changes and what it leaves"),
         ("src/backend/container/cli.rs", "\"sh\"", 2,

@@ -251,7 +251,12 @@ impl ShellController {
     /// What a pane's processes hold where the instance key goes: the grant of the agent the pane is, or is a shell of; a
     /// person's terminal holds the key, as `muxsh` and `muxspect` there act as the person.
     pub(super) fn pane_key(&self, block_meta: &MetaMapType) -> String {
-        let agent_block = self.agent_block_of_shell().unwrap_or_else(|| self.block_id.clone());
+        self.pane_key_for(self.agent_block_of_shell().as_deref(), block_meta)
+    }
+
+    /// [`pane_key`](Self::pane_key) for a caller that already knows [`agent_block_of_shell`](Self::agent_block_of_shell).
+    fn pane_key_for(&self, agent_block: Option<&str>, block_meta: &MetaMapType) -> String {
+        let agent_block = agent_block.map(str::to_string).unwrap_or_else(|| self.block_id.clone());
         // A pane an agent opened names the agent, in meta only srv writes.
         let opener = obj::meta_get_string(block_meta, crate::backend::host_grant::META_KEY_OPENED_BY_AGENT, "");
         self.mstore
@@ -278,8 +283,8 @@ impl ShellController {
         mstore.get::<obj::Block>(&parent).ok().flatten().is_some_and(lists_this_shell).then_some(parent)
     }
 
-    /// The pane's endpoint and key, the sanitiser, and the PtyShell's gh and git guards,
-    /// applied to every kind of command.
+    /// The pane's endpoint and key, the sanitiser, the PtyShell's gh and git guards, and (for an
+    /// agent's shell) the no-credential-prompt values, applied to every kind of command.
     pub(super) fn apply_pane_env(&self, cmd: &mut CommandBuilder, block_meta: &MetaMapType) {
         // The instance's API endpoint and key, for every kind of command: `muxsh`, `muxspect`,
         // `muxopen` and `muxlog` run by a human in any pane need both to authenticate. The URL
@@ -288,7 +293,8 @@ impl ShellController {
         if let Ok(local_url) = std::env::var("AGENTMUX_LOCAL_URL") {
             cmd.env("AGENTMUX_LOCAL_URL", &local_url);
         }
-        let key = self.pane_key(block_meta);
+        let agent_shell = self.agent_block_of_shell();
+        let key = self.pane_key_for(agent_shell.as_deref(), block_meta);
         if !key.is_empty() {
             cmd.env("AGENTMUX_AUTH_KEY", &key);
         }
@@ -336,6 +342,16 @@ impl ShellController {
             );
             for (key, value) in entries {
                 cmd.env(key, value);
+            }
+        }
+        // An agent's shell never raises a credential window (wish#84). The person's own terminal
+        // keeps its prompts, so only a shell of an agent, or a pane an agent opened, gets these; set
+        // after the sanitizer, which leaves them alone (they are not `AGENTMUX_*`).
+        if agent_shell.is_some()
+            || !obj::meta_get_string(block_meta, crate::backend::host_grant::META_KEY_OPENED_BY_AGENT, "").is_empty()
+        {
+            for (name, value) in agentmux_common::credential_prompt::VARS {
+                cmd.env(name, value);
             }
         }
         // Identity M4a: a terminal pane never carries a token. No counter —

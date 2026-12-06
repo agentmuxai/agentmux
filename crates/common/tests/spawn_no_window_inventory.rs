@@ -376,6 +376,8 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "no-window: a test helper, hidden with no_window() like the production spawns; calls it in this file"),
     ("crates/srv-core/src/backend/claude_layout.rs", "\"git\"", 1,
      "no-window: a test helper, hidden with no_window() like the production spawns; calls it in this file"),
+    ("crates/srv-core/src/backend/gh_guard.rs", "\"git\"", 1,
+     "no-window: a test helper, hidden with no_window() like the production spawns; runs `git credential fill` against a stub askpass in a temp folder; calls it in this file"),
     ("crates/srv-core/src/backend/container/mounts/credential_mode.rs", "\"sh\"", 1,
      "not-windows: a unix-only test (cfg(unix), target_os, or a branch cfg!(windows) skips)"),
     ("crates/srv-core/src/backend/container/cli.rs", "\"sh\"", 2,
