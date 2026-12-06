@@ -27,7 +27,7 @@ fn key(s: &Store, label: &str, value: &str) -> String {
 }
 
 fn asked(id: &str, label: Option<&str>, fields: &[(&str, &str)]) -> UpdateRequest {
-    UpdateRequest { id: id.into(), label: label.map(String::from), fields: fields.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), tags: None, reason: Some(REASON.into()) }
+    UpdateRequest { id: id.into(), label: label.map(String::from), fields: fields.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), tags: None, reason: Some(REASON.into()), pane: String::new() }
 }
 
 /// An agent replaces the value of `id` the way a Terminal capture does.
@@ -174,9 +174,13 @@ fn a_proposal_is_listed_first_with_what_it_would_change_and_leaves_when_accepted
     let fields: BTreeMap<String, String> = [("site".to_string(), "https://intranet.example.com".to_string())].into();
     let login = create(&s, NewEntry { kind: "login".into(), label: "Intranet".into(), fields, tags: vec![], parts: Parts([("password".to_string(), "pw-persons".to_string())].into()) }).unwrap();
     let _other = generated_login(&s);
-    update_details_for(&s, &asked(&login, None, &[("site", "https://intranet2.example.com"), ("realm", "Corp")]), "builder", Some(OWN)).unwrap();
+    let mut ask = asked(&login, None, &[("site", "https://intranet2.example.com"), ("realm", "Corp")]);
+    ask.pane = "pane-of-builder".into();
+    update_details_for(&s, &ask, "builder", Some(OWN)).unwrap();
     let all = agent_changes::list(&s, None, false).unwrap();
     assert_eq!(all.iter().map(|c| c.kind.as_str()).collect::<Vec<_>>(), ["proposal", "proposal", "added"], "{all:?}");
+    // The proposal names the pane of the agent that asked, where its card is drawn.
+    assert!(all.iter().filter_map(|c| c.proposal.as_ref()).all(|p| p.pane == "pane-of-builder"), "{all:?}");
     let site = all.iter().find(|c| c.proposal.as_ref().is_some_and(|p| p.field == "site")).unwrap();
     let p = site.proposal.as_ref().unwrap();
     assert_eq!((p.value.as_str(), p.current.as_str(), site.entry_id.as_str()), ("https://intranet2.example.com", "https://intranet.example.com", login.as_str()));

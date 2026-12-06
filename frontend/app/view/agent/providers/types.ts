@@ -57,13 +57,13 @@ export interface ProviderModel {
     defaultEffort?: string;
 }
 
-/** How far AgentMux stands behind a harness: the lab's own door, or one that is installable and works but is not promised.
- *  Mirrors srv's `Tier`; catalog-parity.test.ts keeps them equal. */
-export type ProviderTier = "first_class" | "preview";
+/** A built-in harness: every one is standard (there is no preview tier). srv's `Tier` also has `Custom`, for a harness
+ *  the person registers, which is not in this catalog; catalog-parity.test.ts keeps the two equal. */
+export type ProviderTier = "first_class";
 
 export interface ProviderDefinition {
     id: string;
-    /** Decides the picker, the defaults and the docs, and nothing about containers. */
+    /** Always `first_class` for a built-in harness; it decides nothing about containers. */
     tier: ProviderTier;
     displayName: string;
     cliCommand: string;

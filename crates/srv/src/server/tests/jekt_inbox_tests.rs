@@ -1,0 +1,140 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! `Message inbox` / `Message peek` — the pull side of the tmux support spec
+//! §7.2 and §7.5 (`server::jekt_inbox`).
+
+use super::*;
+use crate::backend::storage::jekt_held::HeldJekt;
+
+fn held(id: &str, uid: &str, message: &str, tier: &str, sig: Option<bool>) -> HeldJekt {
+    HeldJekt {
+        request_id: id.into(),
+        target_uid: uid.into(),
+        target_agent: "agenty".into(),
+        source_agent: "sender".into(),
+        audit_source_uid: "uid-sender".into(),
+        message: message.into(),
+        priority: "normal".into(),
+        jekt_tier: tier.into(),
+        delivery_tier: "host".into(),
+        sig_verified: sig,
+        reagent_verified: None,
+        lan_verified: None,
+        channel_verified: None,
+        is_transcript_request: false,
+        transcript_request_escalate_forced: false,
+        read_at_ms: 0,
+        claimed_at_ms: 0,
+        claimed_by: String::new(),
+        files_json: String::new(),
+        sent_at_ms: agentmux_common::time::now_ms() - 1_000,
+        expires_at_ms: agentmux_common::time::now_ms() + crate::backend::storage::jekt_held::HELD_TTL_MS,
+        sender_expires_at_ms: None,
+        attempts: 0,
+        last_error: String::new(),
+        hold_reason: String::new(),
+        wan_json: String::new(),
+    }
+}
+
+/// Reading does not mark by itself: the message stays unread until the reader acknowledges it,
+/// so a lost answer leaves it for the next read instead of losing it.
+#[tokio::test]
+async fn inbox_returns_the_marker_and_a_lost_answer_leaves_it_unread() {
+    let state = crate::server::tests::test_state();
+    state.mstore.jekt_held_insert(&held("inbox-1", "uid-inbox", "hello there", "", Some(true))).unwrap();
+    let now = agentmux_common::time::now_ms();
+
+    let first = inbox(&state, "uid-inbox", false).await.unwrap();
+    assert_eq!(first.count, 1);
+    assert_eq!(first.messages[0].msgid, "inbox-1");
+    assert_eq!(first.messages[0].status, "unread");
+    assert!(first.messages[0].marker.contains("hello there"), "{}", first.messages[0].marker);
+    assert!(first.messages[0].marker.contains("TRUST=host-verified"), "{}", first.messages[0].marker);
+    assert_eq!(state.mstore.jekt_held_unread_for_target("uid-inbox", 10, now).unwrap().len(), 1, "reading marks nothing");
+    assert!(
+        !state.mstore.jekt_held_claim_for_replay("inbox-1", now).unwrap(),
+        "the reader's inbox claimed it, so the replay cannot deliver it before the ack"
+    );
+
+    // The answer never reached the reader: a retry returns the same message.
+    let retry = inbox(&state, "uid-inbox", false).await.unwrap();
+    assert_eq!(retry.count, 1);
+
+    // The reader acks it: now it is marked read, kept for its expiry, and gone from the inbox.
+    assert_eq!(mark_read(&state, "uid-inbox", vec!["inbox-1".to_string()]).await.unwrap(), 1);
+    assert!(inbox(&state, "uid-inbox", false).await.unwrap().messages.is_empty(), "an acked message is not returned");
+    assert_eq!(state.mstore.jekt_held_unread_for_target("uid-inbox", 10, now).unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn an_escalate_required_message_is_withheld_and_kept_for_the_person() {
+    let state = crate::server::tests::test_state();
+    state.mstore.jekt_held_insert(&held("requ-1", "uid-req", "the secret is hunter2", "sensitive", None)).unwrap();
+    let now = agentmux_common::time::now_ms();
+
+    let first = inbox(&state, "uid-req", false).await.unwrap();
+    assert_eq!(first.count, 1);
+    assert_eq!(first.messages[0].status, "waiting for the person");
+    assert!(first.messages[0].marker.contains("ESCALATE=required"), "{}", first.messages[0].marker);
+    assert!(!first.messages[0].marker.contains("hunter2"), "the body is never released: {}", first.messages[0].marker);
+    assert_eq!(state.mstore.jekt_held_unread_for_target("uid-req", 10, now).unwrap().len(), 1, "kept for the person's decision");
+    assert!(
+        state.mstore.jekt_held_claim_for_replay("requ-1", now).unwrap(),
+        "a withheld message is not held by the reader's claim"
+    );
+    state.mstore.jekt_held_release_claim("requ-1").unwrap();
+
+    // The reader has not been given the body, so it is never acknowledged: the inbox shows it again.
+    let again = inbox(&state, "uid-req", false).await.unwrap();
+    assert_eq!(again.count, 1, "inbox shows it again, still withheld");
+    assert!(!again.messages[0].marker.contains("hunter2"));
+    assert_eq!(again.messages[0].status, "waiting for the person");
+}
+
+/// A withheld message's file list is withheld too: it is built from sender-chosen names and local
+/// paths, and the person has released neither.
+#[tokio::test]
+async fn a_withheld_message_with_files_shows_neither_its_body_nor_its_files() {
+    let state = crate::server::tests::test_state();
+    let mut row = held("requ-files", "uid-req", "the secret is hunter2", "sensitive", None);
+    row.files_json = serde_json::to_string(&vec![agentmux_common::jekt_files::JektFile {
+        sha256: "ab".repeat(32),
+        name: "sender-controlled-name.txt".into(),
+        size: 3,
+    }])
+    .unwrap();
+    state.mstore.jekt_held_insert(&row).unwrap();
+
+    let inbox = inbox(&state, "uid-req", false).await.unwrap();
+    assert_eq!(inbox.count, 1);
+    assert_eq!(inbox.messages[0].status, "waiting for the person");
+    assert!(!inbox.messages[0].marker.contains("hunter2"), "{}", inbox.messages[0].marker);
+    assert!(!inbox.messages[0].marker.contains("sender-controlled-name"), "{}", inbox.messages[0].marker);
+    assert!(!inbox.messages[0].marker.contains("FILES="), "{}", inbox.messages[0].marker);
+    assert_eq!(
+        mark_read(&state, "uid-req", vec![inbox.messages[0].msgid.clone()]).await.unwrap(),
+        0,
+        "a withheld id cannot be acknowledged away"
+    );
+    assert_eq!(state.mstore.jekt_held_unread_for_target("uid-req", 10, agentmux_common::time::now_ms()).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_empty_inbox_says_nothing_is_waiting() {
+    let state = crate::server::tests::test_state();
+    let inbox = inbox(&state, "uid-nobody", false).await.unwrap();
+    assert_eq!(inbox, Inbox { count: 0, messages: Vec::new() });
+}
+
+#[tokio::test]
+async fn another_agents_message_is_not_in_this_inbox() {
+    let state = crate::server::tests::test_state();
+    state.mstore.jekt_held_insert(&held("other-1", "uid-other", "not yours", "", Some(true))).unwrap();
+    let inbox = inbox(&state, "uid-inbox", false).await.unwrap();
+    assert_eq!(inbox.count, 0);
+    // And this agent cannot acknowledge another's message.
+    assert_eq!(mark_read(&state, "uid-inbox", vec!["other-1".to_string()]).await.unwrap(), 0);
+    assert_eq!(state.mstore.jekt_held_unread_for_target("uid-other", 10, agentmux_common::time::now_ms()).unwrap().len(), 1);
+}

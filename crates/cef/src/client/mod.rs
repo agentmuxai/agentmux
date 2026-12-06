@@ -121,7 +121,7 @@ pub(crate) use helpers::{backend_get_window_opacity, backend_set_window_opacity}
 // `commands/window/creation.rs::reproject_from_srv` — closes
 // SPEC_PILLAR1_STEP4_CRASH_REPROJECT_2026_07_07.md §4's documented gap.
 pub(crate) use helpers::backend_get_window_pos_and_size;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 pub(crate) use helpers::backend_set_window_pos_and_size;
 // SPEC_PILLAR1_STEP2 Slice B Phase 4 — floating-pane placement write-through,
 // used by `commands/window/chrome.rs`.

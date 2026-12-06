@@ -42,6 +42,8 @@ pub struct ProposalInfo {
     pub at: i64,
     pub value: String,
     pub current: String,
+    /// The pane of the agent that asked, where its card is drawn; empty when it is not known.
+    pub pane: String,
 }
 
 /// One change by an agent.
@@ -154,7 +156,7 @@ fn change_of(store: &Store, rows: &[VaultActivityRow], row: &VaultActivityRow, s
         })?;
         let current = signins_field(&entry, &field);
         change.kind = "proposal".into();
-        change.proposal = Some(ProposalInfo { field, at: waiting.at, value: waiting.value, current });
+        change.proposal = Some(ProposalInfo { field, at: waiting.at, value: waiting.value, current, pane: waiting.pane });
     } else if added {
         change.kind = "added".into();
         change.undo = "remove".into();

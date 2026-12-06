@@ -32,7 +32,7 @@ impl WithLabel for UpdateRequest {
 }
 
 fn asked(id: &str, fields: &[(&str, &str)]) -> UpdateRequest {
-    UpdateRequest { id: id.into(), label: None, fields: fields.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), tags: None, reason: Some(REASON.into()) }
+    UpdateRequest { id: id.into(), label: None, fields: fields.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), tags: None, reason: Some(REASON.into()), pane: String::new() }
 }
 
 /// A login the agent `builder` made for its own profile.

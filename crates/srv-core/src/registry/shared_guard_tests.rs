@@ -133,12 +133,71 @@ fn a_registration_still_being_written_aside_is_not_read() {
 fn the_person_is_told_who_has_the_folder_and_what_to_do() {
     let owner = Writer { channel: "stable".into(), ..writer(10, 100, "0.60.10") };
     let me = writer(20, 200, "0.60.12");
-    let i = deferred_incident(&me, &owner);
+    let i = deferred_incident(&me, &owner, false);
     assert_eq!(i.kind, "shared_stores_in_use");
-    assert!(i.what.contains("AgentMux 0.60.10 (stable)") && i.what.contains("AgentMux 0.60.12") && i.what.contains("Close"), "{}", i.what);
+    assert!(i.what.contains("AgentMux 0.60.10 (stable)") && i.what.contains("AgentMux 0.60.12") && i.what.contains("Update AgentMux 0.60.10 (stable) to 0.60.12"), "{}", i.what);
+    // A Headless that is behind and could not be asked: the command that updates it.
+    let behind = Writer { headless: true, channel: "headless".into(), ..writer(10, 100, "0.60.10") };
+    assert!(deferred_incident(&me, &behind, false).what.contains("agentmux update"), "{}", deferred_incident(&me, &behind, false).what);
+    // A Headless that is ahead of this srv: this one is the one to update.
+    let ahead = Writer { headless: true, ..writer(10, 100, "0.60.20") };
+    assert!(deferred_incident(&me, &ahead, false).what.contains("Update AgentMux 0.60.12 to 0.60.20"), "{}", deferred_incident(&me, &ahead, false).what);
+    // This srv asked the Headless to update and it has not finished.
+    let i = deferred_incident(&me, &behind, true);
+    assert!(i.what.contains("is being updated to 0.60.12") && i.what.contains("restart this one"), "{}", i.what);
     let i = too_new_incident("store.db", 9, 7, &me);
     assert_eq!(i.kind, "shared_store_newer");
     assert!(i.what.contains("older than your data") && i.what.contains("Update AgentMux"), "{}", i.what);
+}
+
+#[test]
+fn a_srv_that_starts_something_that_makes_the_owner_leave_waits_longer_and_takes_the_folder_when_it_goes() {
+    let tmp = tempfile::tempdir().unwrap();
+    register_at(tmp.path(), 1, &headless_writer(10, "0.60.58"));
+    let me = writer(20, 200, "0.60.59");
+    let (told, polls) = (Cell::new(0), Cell::new(0));
+    // The owner is gone after three looks, which is after the plain wait (none here) and inside the longer one.
+    let alive = |_: &Writer| {
+        polls.set(polls.get() + 1);
+        polls.get() <= 3
+    };
+    let claim = claim_in_with(tmp.path(), &me, &alive, NONE, NONE, &mut |owner| {
+        told.set(told.get() + 1);
+        assert_eq!(owner.pid, 10);
+        Some(Extension { wait: Duration::from_secs(5), failed: Box::new(|| false) })
+    });
+    assert_eq!(claim, Claim::Owner);
+    assert_eq!(told.get(), 1, "it is told once, not at every look");
+}
+
+#[test]
+fn an_update_that_ends_with_the_owner_still_there_drops_the_longer_wait() {
+    let tmp = tempfile::tempdir().unwrap();
+    let owner = headless_writer(10, "0.60.58");
+    register_at(tmp.path(), 1, &owner);
+    let me = writer(20, 200, "0.60.59");
+    // It ends at the first look and the owner is still there: the srv gives the folder up at once, not after five seconds.
+    let started = Instant::now();
+    let claim = claim_in_with(tmp.path(), &me, &|_| true, NONE, NONE, &mut |_| Some(Extension { wait: Duration::from_secs(5), failed: Box::new(|| true) }));
+    assert_eq!(claim, Claim::Deferred(owner));
+    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_srv_that_starts_nothing_gives_the_folder_up_at_the_plain_wait() {
+    let tmp = tempfile::tempdir().unwrap();
+    let owner = headless_writer(10, "0.60.58");
+    register_at(tmp.path(), 1, &owner);
+    let me = writer(20, 200, "0.60.59");
+    let told = Cell::new(0);
+    assert_eq!(
+        claim_in_with(tmp.path(), &me, &|_| true, NONE, NONE, &mut |_| {
+            told.set(told.get() + 1);
+            None
+        }),
+        Claim::Deferred(owner)
+    );
+    assert_eq!(told.get(), 1);
 }
 
 #[test]

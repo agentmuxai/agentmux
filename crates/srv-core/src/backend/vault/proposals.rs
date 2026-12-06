@@ -32,9 +32,9 @@ pub const DISMISSED: &str = "dismissed a proposed change";
 /// them: a login usable in an agent's browser is a share, and a share asks.
 pub const FIELDS: [&str; 3] = [signins::SITE, signins::REALM, signins::PROXY];
 
-/// Records that `agent` asks for `field` of the login `id` to become `value` (empty: removed), with its reason, and writes
+/// Records that `agent`, in `pane` (where its card is drawn), asks for `field` of the login `id` to become `value` (empty: removed), with its reason, and writes
 /// the line that says so. The login is unchanged.
-pub fn propose(store: &Store, id: &str, field: &str, value: &str, agent: &str, reason: &str) -> Result<(), String> {
+pub fn propose(store: &Store, id: &str, field: &str, value: &str, agent: &str, pane: &str, reason: &str) -> Result<(), String> {
     let row = store.vault_get(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
     let proposal = Proposal {
         entry_id: row.id.clone(),
@@ -45,6 +45,7 @@ pub fn propose(store: &Store, id: &str, field: &str, value: &str, agent: &str, r
         agent: agent.to_string(),
         reason: reason.to_string(),
         at: now_ms(),
+        pane: pane.to_string(),
     };
     store.vault_proposal_put(&proposal).map_err(|e| e.to_string())?;
     let target = format!("field {field}");

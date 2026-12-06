@@ -52,12 +52,6 @@ export function asksEachLine(powers: readonly string[] | undefined): boolean {
     return !!powers?.includes("terminal_ask");
 }
 
-/** What the strip says about the terminal power, led by a space: nothing when the grant has none. */
-export function terminalNote(powers: readonly string[] | undefined): string {
-    if (asksEachLine(powers)) return " and it types in the terminal, asking you before each line runs";
-    return hasTerminalPower(powers) ? " and it runs commands in the terminal" : "";
-}
-
 /** Does a grant (or a request for one) carry the Enter and Space power? */
 export function hasEnterSpacePower(powers: readonly string[] | undefined): boolean {
     return !!powers?.includes("enter_space");
@@ -68,11 +62,23 @@ export function hasUploadsPower(powers: readonly string[] | undefined): boolean 
     return !!powers?.includes("uploads");
 }
 
-/** What the strip says about the powers beyond clicks, each led by a space: nothing when the grant has none. */
-export function powersNote(powers: readonly string[] | undefined): string {
-    const terminal = terminalNote(powers);
-    const keys = terminal + (hasEnterSpacePower(powers) ? `${terminal ? "," : ""} and it presses Enter and Space, each as the click it is` : "");
-    return keys + (hasUploadsPower(powers) ? `${keys ? "," : ""} and it fills a file chooser the page opens, from files in its workspace` : "");
+/** A power beyond clicks, as a chip on the Auto-approve strip: a short name, and what it lets the agent do in full. */
+export interface PowerChip {
+    label: string;
+    tip: string;
+}
+
+/** The powers beyond clicks a grant carries, one chip each, so the strip says them without a sentence. None for clicks alone. */
+export function powerChips(powers: readonly string[] | undefined): PowerChip[] {
+    const chips: PowerChip[] = [];
+    if (asksEachLine(powers)) {
+        chips.push({ label: "Terminal, asks", tip: "It types in the terminal, asking you before each line runs" });
+    } else if (hasTerminalPower(powers)) {
+        chips.push({ label: "Terminal", tip: "It runs commands in the terminal" });
+    }
+    if (hasEnterSpacePower(powers)) chips.push({ label: "Enter and Space", tip: "It presses Enter and Space, each as the click it is" });
+    if (hasUploadsPower(powers)) chips.push({ label: "Uploads", tip: "It fills a file chooser the page opens, from files in its workspace" });
+    return chips;
 }
 
 /** The longest a line is shown before "Show all": a longer one can't be run until it has been read in full. */

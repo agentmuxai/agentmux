@@ -305,7 +305,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
     // Ideal when users want a fast, self-contained coding agent.
     pi: {
         id: "pi",
-        tier: "preview",
+        tier: "first_class",
         displayName: "Pi",
         // pi speaks no ACP itself; the pi-acp adapter does, driving the pi
         // CLI installed beside it (`companionNpmPackages`). Mirrors
@@ -351,7 +351,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
     },
     opencode: {
         id: "opencode",
-        tier: "preview",
+        tier: "first_class",
         displayName: "OpenCode",
         // `opencode acp`: ACP over stdio (the V1 line upstream's installer and docs
         // ship). Mirrors crates/srv-core/src/backend/providers/opencode.rs.
@@ -441,7 +441,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
     },
     dsh: {
         id: "dsh",
-        tier: "preview",
+        tier: "first_class",
         displayName: "DeepSeek Harness",
         // `dsh --profile acp`: ACP over stdio. A prerelease upstream, shown as a
         // preview. Mirrors crates/srv-core/src/backend/providers/dsh.rs.

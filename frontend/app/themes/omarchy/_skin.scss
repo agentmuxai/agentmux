@@ -9,10 +9,11 @@
 
 // `:root[...]` outranks the `:root` that defines these tokens and the light polarity's block, whatever the file order.
 :root[data-skin="omarchy"] {
-    // Chrome in monospace, as the agent pane is: the app's own mono stack (Hack, bundled). No ligature font is named here
-    // (scripts/check-ligature-fonts.sh): on CEF 152 their blank-glyph ligatures eat repeated punctuation.
-    --font-sans: "Hack", Consolas, Menlo, monospace;
-    --font-mono: "Hack", Consolas, Menlo, monospace;
+    // Chrome in monospace, as the agent pane is. Omarchy's own face is JetBrainsMono Nerd Font; the bundled no-ligatures build,
+    // "JetBrains Mono NL" (fontutil.ts), is the one JetBrains family scripts/check-ligature-fonts.sh allows: on CEF 152 the
+    // ligature builds' blank-glyph ligatures eat repeated punctuation. Hack follows it for the icons and as the fallback.
+    --font-sans: "JetBrains Mono NL", "Hack", Consolas, Menlo, monospace;
+    --font-mono: "JetBrains Mono NL", "Hack", Consolas, Menlo, monospace;
     // Omarchy's 12 px, one step looser for reading (the spec's choice; 12 px is the other).
     --font-sans-size: 13px;
 
@@ -106,5 +107,14 @@
         font-family: var(--font-sans);
         font-size: var(--menu-row-font-size);
         font-weight: 400;
+    }
+}
+
+// Toggle switches: hard corners and a square thumb. Omarchy rounds nothing (rounding 0), so the track and the thumb
+// lose the pill shape.
+:root[data-skin="omarchy"] {
+    .ui-switch,
+    .ui-switch-thumb {
+        border-radius: 0;
     }
 }

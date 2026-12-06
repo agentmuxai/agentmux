@@ -53,7 +53,7 @@ const proposal: AgentChange = {
     seen: false,
     undo: "",
     replaces_yours: false,
-    proposal: { field: "site", at: NOW, value: "https://b.example", current: "https://a.example" },
+    proposal: { field: "site", at: NOW, value: "https://b.example", current: "https://a.example", pane: "" },
 };
 const added: AgentChange = { ...proposal, seq: 1, kind: "added", action: "imported", undo: "remove", proposal: undefined };
 

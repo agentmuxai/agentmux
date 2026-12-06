@@ -1,0 +1,393 @@
+/	open
+/.well-known/	refused: this route is for other AgentMux instances, not for agents.
+/.well-known/agentmux	refused: this route is for other AgentMux instances, not for agents.
+/.well-known/more	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/agent/broadcast	open
+/agentmux/agent/broadcast/confirm	open
+/agentmux/agent/holding	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/agent/release	open
+/agentmux/agent/stop	open
+/agentmux/agent/stop-pending	open
+/agentmux/agents/resolve	open
+/agentmux/agents/self/keys	open
+/agentmux/audit/own	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/cron	open
+/agentmux/cron/runs/x/report	open
+/agentmux/cron/x	open
+/agentmux/cron/x/run	open
+/agentmux/cron/x/runs	open
+/agentmux/diag/sagas	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/discovery	open
+/agentmux/file	open
+/agentmux/file-icon	open
+/agentmux/fleet	open
+/agentmux/fleet/events	open
+/agentmux/hook/x	refused: this is the hook a job offers to scripts on this computer, with its own secret; an agent starts a job with Run now.
+/agentmux/identity/fallbacks	open
+/agentmux/jobs	open
+/agentmux/jobs/runs/x/report	open
+/agentmux/jobs/stop-run	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/jobs/x	open
+/agentmux/jobs/x/run	open
+/agentmux/jobs/x/runs	open
+/agentmux/not-a-route-yet	open
+/agentmux/notify	open
+/agentmux/old-versions	open
+/agentmux/quit-question	open
+/agentmux/reactive/agent	open
+/agentmux/reactive/agent-names	open
+/agentmux/reactive/agents	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/audit	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/availability	open
+/agentmux/reactive/ensure-signing-key	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/history/search	open
+/agentmux/reactive/inject	open
+/agentmux/reactive/inject-files	open
+/agentmux/reactive/poller/	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/poller/config	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/poller/more	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/poller/stats	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/poller/status	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/register	open
+/agentmux/reactive/transcript	open
+/agentmux/reactive/unregister	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/remote/op	open
+/agentmux/service	refused: this is the generic gateway that writes any object, so a host agent's credential is not accepted on it. Use the specific tool for what you need.
+/agentmux/stream-file	open
+/agentmux/stream-file/x	open
+/agentmux/stream-local-file	open
+/agentmux/streamed-browser	refused: a streamed page runs with the server's own network reach, which an agent does not have. Use your own Browser tool.
+/agentmux/viewer/	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/viewer/agents	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/viewer/agents/x/feed	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/viewer/hello	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/viewer/more	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/viewer/pair	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/widget-files/x/x/x/x	open
+/agentmux/widget-sdk/x	open
+/agentmux/work	open
+/agentmux/work/	open
+/agentmux/work/act	open
+/agentmux/work/boards	open
+/agentmux/work/claim	open
+/agentmux/work/media	open
+/agentmux/work/x	open
+/agentmux/work/x/accept	open
+/agentmux/work/x/ask	open
+/agentmux/work/x/complete	open
+/agentmux/work/x/heartbeat	open
+/agentmux/work/x/hold	open
+/agentmux/work/x/more	open
+/agentmux/work/x/release	open
+/agentmux/work/x/send_back	open
+/agentmux/work/x/submit	open
+/agentmux/work/x/tokens	open
+/agentmux/work/x/unhold	open
+/agentmux/work/x/update	open
+/agentmux/wps/publish	open
+/api/bus/agents	open
+/api/bus/broadcast	open
+/api/bus/inject	open
+/api/bus/messages	open
+/api/bus/messages/delete	open
+/api/bus/register	open
+/api/bus/send	open
+/api/lan-instances	open
+/api/messaging/	refused: this route is for the AgentMux app itself, not for agents.
+/api/messaging/discord/send	refused: this route is for the AgentMux app itself, not for agents.
+/api/messaging/more	refused: this route is for the AgentMux app itself, not for agents.
+/api/messaging/slack/send	refused: this route is for the AgentMux app itself, not for agents.
+/api/messaging/status	refused: this route is for the AgentMux app itself, not for agents.
+/api/messaging/telegram/send	refused: this route is for the AgentMux app itself, not for agents.
+/api/messaging/whatsapp/send	refused: this route is for the AgentMux app itself, not for agents.
+/api/post-chat-message	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/agent/bring_back	open
+/api/v1/agent/bundles	open
+/api/v1/agent/compaction-started	open
+/api/v1/agent/container/caches	open
+/api/v1/agent/container/limits	open
+/api/v1/agent/container/update	open
+/api/v1/agent/create	open
+/api/v1/agent/delete	open
+/api/v1/agent/desktop/	open
+/api/v1/agent/desktop/authorize	open
+/api/v1/agent/desktop/more	open
+/api/v1/agent/desktop/policy	open
+/api/v1/agent/desktop/record	open
+/api/v1/agent/desktop/release	open
+/api/v1/agent/desktops	open
+/api/v1/agent/detach	open
+/api/v1/agent/dev_server/register	open
+/api/v1/agent/env	open
+/api/v1/agent/export	open
+/api/v1/agent/folder-overlap-ask	open
+/api/v1/agent/globalmemory/diff	open
+/api/v1/agent/globalmemory/history	open
+/api/v1/agent/globalmemory/list	open
+/api/v1/agent/globalmemory/reach	open
+/api/v1/agent/globalmemory/read	open
+/api/v1/agent/globalmemory/remove	open
+/api/v1/agent/globalmemory/revert	open
+/api/v1/agent/globalmemory/write	open
+/api/v1/agent/hide	open
+/api/v1/agent/history/reclaim	open
+/api/v1/agent/identity/accounts	open
+/api/v1/agent/identity/check-limits	open
+/api/v1/agent/identity/signin/notice	open
+/api/v1/agent/identity/switch	open
+/api/v1/agent/identity/validate	open
+/api/v1/agent/import	open
+/api/v1/agent/keep-running	open
+/api/v1/agent/memory/diff	open
+/api/v1/agent/memory/history	open
+/api/v1/agent/memory/list	open
+/api/v1/agent/memory/read	open
+/api/v1/agent/memory/revert	open
+/api/v1/agent/memory/session-start/ack	open
+/api/v1/agent/memory/session-start/part	open
+/api/v1/agent/memory/write	open
+/api/v1/agent/migrate-ids	open
+/api/v1/agent/move	open
+/api/v1/agent/move_status	open
+/api/v1/agent/mute-quiet	open
+/api/v1/agent/open	open
+/api/v1/agent/open_many	open
+/api/v1/agent/open_view	open
+/api/v1/agent/pane/close	open
+/api/v1/agent/pin-ask	open
+/api/v1/agent/preset/get	open
+/api/v1/agent/preset/list	open
+/api/v1/agent/remote/op	open
+/api/v1/agent/rename	open
+/api/v1/agent/rotate-token	open
+/api/v1/agent/routes	open
+/api/v1/agent/seats	open
+/api/v1/agent/self/compact	open
+/api/v1/agent/self/context	open
+/api/v1/agent/self/fresh	open
+/api/v1/agent/self/mcp-beat	open
+/api/v1/agent/self/mcp-heal	open
+/api/v1/agent/self/mcp-health	open
+/api/v1/agent/self/quit	open
+/api/v1/agent/self/ready	open
+/api/v1/agent/self/upgrade	open
+/api/v1/agent/shutdown/x	open
+/api/v1/agent/skill	open
+/api/v1/agent/spawn	open
+/api/v1/agent/spawn_many	open
+/api/v1/agent/start	open
+/api/v1/agent/status	open
+/api/v1/agent/stop	open
+/api/v1/agent/takeover	open
+/api/v1/agent/tool-chunk	open
+/api/v1/agent/unhide	open
+/api/v1/agent/update	open
+/api/v1/agent/watch	open
+/api/v1/agent/workers	open
+/api/v1/app/connectivity	open
+/api/v1/app/health	open
+/api/v1/app/logs	open
+/api/v1/app/record	open
+/api/v1/app/update-status	open
+/api/v1/app/workspace	open
+/api/v1/askpass	open
+/api/v1/attachments/upload	open
+/api/v1/attachments/x/x	open
+/api/v1/aws/credentials	open
+/api/v1/aws/grants	open
+/api/v1/aws/grants/decide	open
+/api/v1/bulletin	open
+/api/v1/conn/	open
+/api/v1/conn/list	open
+/api/v1/conn/more	open
+/api/v1/containers	open
+/api/v1/coord/posts	open
+/api/v1/drone/x	open
+/api/v1/file/rename	open
+/api/v1/fleet/bulk-stop	open
+/api/v1/github/pr-merge	open
+/api/v1/github/push-scan	open
+/api/v1/github/token	open
+/api/v1/google/calendar	open
+/api/v1/google/connect	open
+/api/v1/google/connect/cancel	open
+/api/v1/google/connect/status	open
+/api/v1/google/disconnect	open
+/api/v1/google/drive	open
+/api/v1/google/gmail	open
+/api/v1/google/grant	open
+/api/v1/google/self/services	open
+/api/v1/google/status	open
+/api/v1/host/	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/activity	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/app_update	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/browser_attention	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/browser_bypass	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/browser_dialog	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/browser_navigation	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/browser_pause	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/browser_permission	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/browser_popup	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/browser_popup_window	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/deeplink_open	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/desktop_request	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/desktop_stop	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/external_attest	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/external_nonce	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/external_revoke	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/google	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/job_templates	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/jobs	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/more	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/notice	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/operator_attest	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/shutdown	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/upgrade_request	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/vault	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/widget_approval	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/hostile	open
+/api/v1/layout	open
+/api/v1/message-flow	open
+/api/v1/message-stats	open
+/api/v1/model/x/x	open
+/api/v1/muxspect/background-tasks	open
+/api/v1/muxspect/browsers	open
+/api/v1/muxspect/conversations	open
+/api/v1/muxspect/describe	open
+/api/v1/muxspect/dock	open
+/api/v1/muxspect/dock/clear	open
+/api/v1/muxspect/find	open
+/api/v1/muxspect/instances	open
+/api/v1/muxspect/layout	open
+/api/v1/muxspect/list	open
+/api/v1/muxspect/memory	open
+/api/v1/muxspect/migrations	open
+/api/v1/muxspect/verify-sender	open
+/api/v1/not-a-route-yet	open
+/api/v1/pane/open	open
+/api/v1/pane/open_link	open
+/api/v1/pane/place	open
+/api/v1/pane/title	open
+/api/v1/person/	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/person/app_update	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/person/more	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/person/upgrade_request	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/pr-flow	open
+/api/v1/ptyshell/	open
+/api/v1/ptyshell/create	open
+/api/v1/ptyshell/input	open
+/api/v1/ptyshell/more	open
+/api/v1/ptyshell/read	open
+/api/v1/ptyshell/resize	open
+/api/v1/ptyshell/status	open
+/api/v1/ptyshell/stop	open
+/api/v1/quota-mode	open
+/api/v1/reviews	open
+/api/v1/self	open
+/api/v1/sensitive/x	open
+/api/v1/shell/	open
+/api/v1/shell/create	open
+/api/v1/shell/input	open
+/api/v1/shell/more	open
+/api/v1/shell/output	open
+/api/v1/shell/status	open
+/api/v1/shell/stop	open
+/api/v1/shells	open
+/api/v1/tab/activate	open
+/api/v1/tab/name	open
+/api/v1/tab/new	open
+/api/v1/tabs	open
+/api/v1/task-flow	open
+/api/v1/ui/browser/act	open
+/api/v1/ui/browser/actions	open
+/api/v1/ui/browser/back	open
+/api/v1/ui/browser/capture	open
+/api/v1/ui/browser/close	open
+/api/v1/ui/browser/dialogs	open
+/api/v1/ui/browser/dispatch_key	open
+/api/v1/ui/browser/end_bypass	open
+/api/v1/ui/browser/eval	open
+/api/v1/ui/browser/find	open
+/api/v1/ui/browser/focus_element	open
+/api/v1/ui/browser/focus_info	open
+/api/v1/ui/browser/forward	open
+/api/v1/ui/browser/generate_password	open
+/api/v1/ui/browser/handoff	open
+/api/v1/ui/browser/handoff_status	open
+/api/v1/ui/browser/hide	open
+/api/v1/ui/browser/list	open
+/api/v1/ui/browser/locate	open
+/api/v1/ui/browser/navigate	open
+/api/v1/ui/browser/open	open
+/api/v1/ui/browser/release	open
+/api/v1/ui/browser/reload	open
+/api/v1/ui/browser/request	open
+/api/v1/ui/browser/request_bypass	open
+/api/v1/ui/browser/retake	open
+/api/v1/ui/browser/scroll	open
+/api/v1/ui/browser/set_files	open
+/api/v1/ui/browser/show	open
+/api/v1/ui/browser/signin	open
+/api/v1/ui/browser/snapshot	open
+/api/v1/ui/browser/take_control	open
+/api/v1/ui/browser/terminal	open
+/api/v1/ui/browser/vault_fill	open
+/api/v1/ui/browser/wait_for	open
+/api/v1/ui/browser/zoom	open
+/api/v1/ui/capture_mask	open
+/api/v1/ui/click	open
+/api/v1/ui/query	open
+/api/v1/ui/record	open
+/api/v1/ui/screenshot	open
+/api/v1/ui/shortcuts/list	open
+/api/v1/ui/shortcuts/press	open
+/api/v1/ui/shortcuts/reset	open
+/api/v1/ui/shortcuts/run	open
+/api/v1/ui/shortcuts/set	open
+/api/v1/ui/zoom/x	open
+/api/v1/vault	open
+/api/v1/vault/	open
+/api/v1/vault/check	open
+/api/v1/vault/generate	open
+/api/v1/vault/health	open
+/api/v1/vault/history	open
+/api/v1/vault/import	open
+/api/v1/vault/import_batch	open
+/api/v1/vault/list	open
+/api/v1/vault/more	open
+/api/v1/vault/on_screen	open
+/api/v1/vault/request	open
+/api/v1/vault/rotate	open
+/api/v1/vault/share	open
+/api/v1/vault/show	open
+/api/v1/vault/update	open
+/api/v1/vault/verify	open
+/api/v1/voice/status	open
+/api/v1/voice/transcribe	open
+/api/v1/widgets	open
+/api/v1/widgets/install	open
+/api/v1/window/focus	open
+/api/v1/window/name	open
+/api/v1/windows	open
+/api/v1/work-claims	open
+/api/v1/work-claims/release	open
+/api/v1/work-facts	open
+/api/v1/work-facts/who	open
+/api/v1/workspace/name	open
+/api/v1/workspaces	open
+/assets/index-abc.js	open
+/auth/enter	open
+/auth/enter.js	open
+/auth/hello	open
+/auth/sessions	open
+/docsite/	open
+/docsite/x	open
+/favicon.ico	open
+/health	open
+/index.html	open
+/nope	open
+/schema/x	open
+/webhook/	refused: this route is for the AgentMux app itself, not for agents.
+/webhook/more	refused: this route is for the AgentMux app itself, not for agents.
+/webhook/whatsapp	refused: this route is for the AgentMux app itself, not for agents.
+/ws	open

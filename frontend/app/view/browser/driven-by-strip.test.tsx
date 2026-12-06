@@ -10,7 +10,7 @@
 
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const all = vi.hoisted(() => ({ paused: false, by: null as string | null, resume: vi.fn(async () => {}) }));
 vi.mock("@/app/store/browser-pause-all", () => ({
@@ -133,11 +133,154 @@ describe("DrivenByStrip", () => {
         setBypassMeta({ agent: "Naki", origins: ["https://github.com"], minutes: 60, expires_at: Date.now() + 3_600_000 });
         const strip = screen.getByRole("status");
         expect(strip.className).toContain("browser-driven-by--bypass");
-        expect(strip.textContent).toContain("clicks go through without asking on github.com");
+        // The sites are a count in the strip, never a sentence that wraps it.
+        expect(strip.textContent).toContain("Auto-approve on: Naki");
+        expect(strip.textContent).toContain("1 site");
+        expect(strip.textContent).not.toContain("github.com");
         expect(strip.textContent).toContain("42 min left");
         expect(screen.queryByText("Auto-approve")).toBeNull();
         fireEvent.click(screen.getByText("Stop auto-approve"));
         expect(setBypass).toHaveBeenCalledWith(false);
+    });
+
+    it("lists every site, one a line, in a popover that opens at once on the chip and stays when clicked", () => {
+        const { model, setBypassMeta } = fakeModel();
+        render(() => <DrivenByStrip model={model} agent="Naki" />);
+        const origins = ["https://console.cloud.google.com", "https://*.google.com", "https://accounts.google.com", "https://*.gstatic.com", "https://*.googleusercontent.com", "https://accounts.youtube.com"];
+        setBypassMeta({ agent: "Naki", origins, minutes: 60, expires_at: Date.now() + 3_600_000 });
+        const chip = screen.getByText("6 sites");
+        expect(screen.queryByRole("group", { name: /clicks go through/ })).toBeNull();
+        // The pointer on the chip: open with no rest first, gone when it leaves.
+        fireEvent.pointerEnter(chip);
+        const popover = screen.getByRole("group", { name: "Naki's clicks go through without asking on:" });
+        const rows = [...popover.querySelectorAll("li")].map((li) => li.textContent);
+        expect(rows).toEqual(["console.cloud.google.com", "*.google.com", "accounts.google.com", "*.gstatic.com", "*.googleusercontent.com", "accounts.youtube.com"]);
+        fireEvent.pointerLeave(chip);
+        expect(screen.queryByRole("group", { name: /clicks go through/ })).toBeNull();
+        // Keyboard focus opens it too; a click keeps it open after the focus is gone.
+        fireEvent.focus(chip);
+        expect(screen.getByRole("group", { name: /clicks go through/ })).toBeTruthy();
+        fireEvent.click(chip);
+        fireEvent.blur(chip);
+        expect(screen.getByRole("group", { name: /clicks go through/ })).toBeTruthy();
+        fireEvent.click(chip);
+        expect(screen.queryByRole("group", { name: /clicks go through/ })).toBeNull();
+    });
+
+    it("closes the sites popover on Esc, an outside press or a second click even while the chip has focus and the pointer", () => {
+        const { model, setBypassMeta } = fakeModel();
+        render(() => <DrivenByStrip model={model} agent="Naki" />);
+        setBypassMeta({ agent: "Naki", origins: ["https://github.com", "https://*.example.com"], minutes: 60, expires_at: Date.now() + 3_600_000 });
+        const chip = screen.getByText("2 sites");
+        const isOpen = () => screen.queryByRole("group", { name: /clicks go through/ }) !== null;
+        // A real click: the pointer is on the chip, the click gives it focus, and it pins the list.
+        fireEvent.pointerEnter(chip);
+        fireEvent.focus(chip);
+        fireEvent.click(chip);
+        expect(isOpen()).toBe(true);
+        // Esc wins over the focus and the pointer still on the chip.
+        fireEvent.keyDown(document.body, { key: "Escape" });
+        expect(isOpen()).toBe(false);
+        // The pointer coming back opens it anew; a click pins it and the next click closes it, pointer and focus still there.
+        fireEvent.pointerLeave(chip);
+        fireEvent.pointerEnter(chip);
+        expect(isOpen()).toBe(true);
+        fireEvent.click(chip);
+        fireEvent.click(chip);
+        expect(isOpen()).toBe(false);
+        // An outside press closes it too.
+        fireEvent.pointerLeave(chip);
+        fireEvent.pointerEnter(chip);
+        expect(isOpen()).toBe(true);
+        fireEvent.mouseDown(document.body);
+        expect(isOpen()).toBe(false);
+        // A click on the chip, still focused and under the pointer, opens it again.
+        fireEvent.click(chip);
+        expect(isOpen()).toBe(true);
+    });
+
+    it("says each power beyond clicks as a chip in the strip, not only in a list", () => {
+        const { model, setBypassMeta } = fakeModel();
+        render(() => <DrivenByStrip model={model} agent="Naki" />);
+        setBypassMeta({ agent: "Naki", origins: ["https://github.com"], minutes: 60, expires_at: Date.now() + 3_600_000, powers: ["clicks", "terminal_ask", "uploads"] });
+        const strip = screen.getByRole("status");
+        expect(strip.textContent).toContain("Terminal, asks");
+        expect(strip.textContent).toContain("Uploads");
+        expect(strip.textContent).not.toContain("Enter and Space");
+    });
+
+    describe("in a narrow pane", () => {
+        let width: (px: number) => void;
+        beforeEach(() => {
+            let callback: ResizeObserverCallback = () => {};
+            vi.stubGlobal(
+                "ResizeObserver",
+                class {
+                    constructor(cb: ResizeObserverCallback) {
+                        callback = cb;
+                    }
+                    observe() {}
+                    disconnect() {}
+                },
+            );
+            width = (px) => callback([{ contentRect: { width: px } } as ResizeObserverEntry], {} as ResizeObserver);
+        });
+        afterEach(() => vi.unstubAllGlobals());
+
+        it("turns Log, Pause and Take over into icons with their names, and Stop into one word, then back when wide", () => {
+            const { model, setBypassMeta } = fakeModel();
+            render(() => <DrivenByStrip model={model} agent="Naki" />);
+            setBypassMeta({ agent: "Naki", origins: ["https://github.com"], minutes: 60, expires_at: Date.now() + 3_600_000 });
+            const strip = screen.getByRole("status");
+            width(900);
+            expect(strip.className).not.toContain("browser-driven-by--narrow");
+            expect(strip.textContent).toContain("Pause");
+            expect(strip.textContent).toContain("Stop auto-approve");
+            width(480);
+            expect(strip.className).toContain("browser-driven-by--narrow");
+            // Icons, but still named for a screen reader and a tooltip; the sites and the time stay.
+            expect(strip.textContent).not.toContain("Pause");
+            expect(strip.textContent).not.toContain("Take over");
+            expect(screen.getByRole("button", { name: "Pause" }).getAttribute("title")).toContain("Hold Naki's actions");
+            expect(screen.getByRole("button", { name: "Log (0)" })).toBeTruthy();
+            expect(screen.getByRole("button", { name: "Take over" })).toBeTruthy();
+            expect(strip.textContent).toContain("1 site");
+            expect(strip.textContent).toContain("42 min left");
+            // Stop keeps a word, red, and its full name for the tooltip.
+            const stop = screen.getByRole("button", { name: "Stop auto-approve" });
+            expect(stop.textContent?.trim()).toBe("Stop");
+            expect(stop.className).toContain("ui-tone-danger");
+            width(900);
+            expect(screen.getByText("Stop auto-approve").className).toContain("ui-tone-danger");
+        });
+
+        it("folds several powers into one chip when narrow, and lists them all in its tip", () => {
+            const { model, setBypassMeta } = fakeModel();
+            render(() => <DrivenByStrip model={model} agent="Naki" />);
+            setBypassMeta({ agent: "Naki", origins: ["https://github.com"], minutes: 60, expires_at: Date.now() + 3_600_000, powers: ["clicks", "terminal", "enter_space", "uploads"] });
+            const strip = screen.getByRole("status");
+            width(900);
+            expect(strip.textContent).toContain("Enter and Space");
+            width(480);
+            expect(strip.textContent).toContain("3 powers");
+            // The labels are folded away; each power is still said, in full, in the chip's description.
+            expect(strip.textContent).not.toContain("Terminal");
+            expect(strip.textContent).not.toContain("Uploads");
+            expect(strip.textContent).toContain("It presses Enter and Space, each as the click it is");
+            // One power stays as itself.
+            setBypassMeta({ agent: "Naki", origins: ["https://github.com"], minutes: 60, expires_at: Date.now() + 3_600_000, powers: ["clicks", "uploads"] });
+            expect(strip.textContent).toContain("Uploads");
+            expect(strip.textContent).not.toContain("1 power");
+        });
+
+        it("keeps the last look while the strip measures nothing, as in a hidden tab", () => {
+            const { model, setBypassMeta } = fakeModel();
+            render(() => <DrivenByStrip model={model} agent="Naki" />);
+            setBypassMeta({ agent: "Naki", origins: ["https://github.com"], minutes: 60, expires_at: Date.now() + 3_600_000 });
+            width(480);
+            width(0);
+            expect(screen.getByRole("status").className).toContain("browser-driven-by--narrow");
+        });
     });
 
     it("shows a failed Stop auto-approve in the red strip", async () => {

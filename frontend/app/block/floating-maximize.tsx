@@ -16,6 +16,7 @@ import { getApi } from "@/util/app-api";
 import * as MOS from "@/app/store/mos";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { PaneMaximizeGlyph } from "@/app/element/pane-control-glyphs";
 import { DeclIconButton } from "@/app/element/ui/DeclIconButton";
 import type { JSX } from "solid-js";
 import { createMemo, onCleanup, onMount } from "solid-js";
@@ -95,7 +96,7 @@ export function FloatingMaximizeButton(props: { label: string; blockId: string }
     );
     const decl = createMemo<IconButtonDecl>(() => ({
         elemtype: "iconbutton",
-        icon: maximized() ? "regular@window-restore" : "regular@window-maximize",
+        icon: maximized() ? "regular@window-restore" : <PaneMaximizeGlyph />,
         title: maximized() ? "Restore" : "Maximize",
         click: () => {
             getApi().windows.toggleFloatingMaximize(props.label, props.blockId).catch(console.error);
