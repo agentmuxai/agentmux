@@ -13,7 +13,8 @@
 //! A person's terminal keeps the key. A container agent has its own grant ([`super::container::credential`]); this one is
 //! kept apart from it so a handler that treats a container's grant as a container's never sees a host agent's.
 
-use sha2::{Digest, Sha256};
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -47,9 +48,19 @@ fn registry() -> &'static Mutex<Registry> {
     REGISTRY.get_or_init(Default::default)
 }
 
-// Looked up by digest, so the time a lookup takes depends on the digest and not on how much of a guess matches.
+// Looked up by a keyed digest (the key is this run's own), so the time a lookup takes depends on the digest and not on how much
+// of a guess matches.
 fn digest(grant: &str) -> [u8; 32] {
-    Sha256::digest(grant.as_bytes()).into()
+    static KEY: OnceLock<[u8; 32]> = OnceLock::new();
+    let key = KEY.get_or_init(|| {
+        let mut key = [0u8; 32];
+        key[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        key[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        key
+    });
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("an HMAC takes a key of any length");
+    mac.update(grant.as_bytes());
+    mac.finalize().into_bytes().into()
 }
 
 /// Who holds a block's grant in the transcript withhold registry: dropped with the grant ([`revoke_block`]).
@@ -103,6 +114,10 @@ pub fn swap_key_in(env: &mut HashMap<String, String>, block_id: &str) -> bool {
         (true, Some(token)) => {
             env.insert(KEY_VAR.to_string(), key_for_block(block_id, &token));
             true
+        }
+        (true, None) => {
+            tracing::warn!(block_id, "this agent has no token, so its environment keeps the instance key instead of a grant");
+            false
         }
         _ => false,
     }

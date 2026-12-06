@@ -251,20 +251,32 @@ impl ShellController {
     /// What a pane's processes hold where the instance key goes: the grant of the agent the pane is, or is a shell of; a
     /// person's terminal holds the key, as `muxsh` and `muxspect` there act as the person.
     pub(super) fn pane_key(&self, block_meta: &MetaMapType) -> String {
-        let named = obj::meta_get_string(block_meta, crate::backend::host_grant::META_KEY_SHELL_OF_AGENT_BLOCK, "");
-        // The agent a shell names is the agent only if that agent's block points back at this shell: a pane's own meta
-        // cannot name another agent's block and hold its grant.
-        let points_here = |agent_block: &str| {
-            self.mstore
-                .as_ref()
-                .and_then(|mstore| mstore.get::<obj::Block>(agent_block).ok().flatten())
-                .is_some_and(|b| obj::meta_get_string(&b.meta, super::super::META_KEY_SHELL_SUBBLOCK_ID, "") == self.block_id)
-        };
-        let agent_block = if !named.is_empty() && points_here(&named) { named.as_str() } else { self.block_id.as_str() };
+        let agent_block = self.agent_block_of_shell(block_meta).unwrap_or_else(|| self.block_id.clone());
         self.mstore
             .as_ref()
-            .and_then(|mstore| crate::backend::host_grant::key_for_agent_block(mstore, agent_block))
-            .unwrap_or_else(|| self.auth_key.clone())
+            .and_then(|mstore| crate::backend::host_grant::key_for_agent_block(mstore, &agent_block))
+            .unwrap_or_else(|| {
+                if agent_block != self.block_id {
+                    tracing::warn!(block_id = %self.block_id, agent_block, "an agent's shell has no grant for its agent, so it keeps the instance key");
+                }
+                self.auth_key.clone()
+            })
+    }
+
+    /// The agent block this pane is a shell of: the one its own meta names, or the one it is a sub-block of (the shell in an
+    /// agent's drawer, whoever created it). Either counts only when that block's own record points at this shell, which a pane's
+    /// meta cannot arrange: it cannot name another agent's block and hold its grant.
+    fn agent_block_of_shell(&self, block_meta: &MetaMapType) -> Option<String> {
+        let mstore = self.mstore.as_ref()?;
+        let named = obj::meta_get_string(block_meta, crate::backend::host_grant::META_KEY_SHELL_OF_AGENT_BLOCK, "");
+        let parent = mstore.get::<obj::Block>(&self.block_id).ok().flatten().and_then(|b| b.parentoref.strip_prefix("block:").map(str::to_string));
+        let points_here = |agent_block: &String| {
+            mstore.get::<obj::Block>(agent_block).ok().flatten().is_some_and(|b| {
+                obj::meta_get_string(&b.meta, super::super::META_KEY_SHELL_SUBBLOCK_ID, "") == self.block_id
+                    || b.subblockids.as_ref().is_some_and(|ids| ids.contains(&self.block_id))
+            })
+        };
+        [Some(named).filter(|n| !n.is_empty()), parent].into_iter().flatten().find(points_here)
     }
 
     /// The pane's endpoint and key, the sanitiser, and the PtyShell's gh and git guards,

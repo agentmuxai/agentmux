@@ -106,6 +106,17 @@ mod tests {
         assert_eq!(grant.block_id, "block-keyed-agent");
         // The shell srv runs the agent's commands in holds the same agent's grant.
         assert_eq!(controller_of(&store, "block-keyed-shell").pane_key(&shell_meta), agent);
+        // The shell in the agent's drawer, made by the window with no marker, is the agent's by being its sub-block.
+        let mut drawer = crate::backend::obj::Block { oid: "block-keyed-drawer".into(), parentoref: "block:block-keyed-agent".into(), ..Default::default() };
+        store.insert(&mut drawer).unwrap();
+        let mut parent = store.get::<crate::backend::obj::Block>("block-keyed-agent").unwrap().unwrap();
+        parent.subblockids = Some(vec!["block-keyed-drawer".to_string()]);
+        store.update(&mut parent).unwrap();
+        assert_eq!(controller_of(&store, "block-keyed-drawer").pane_key(&drawer.meta), agent);
+        // A pane that says it is a sub-block of the agent, which the agent's block does not list, is not.
+        let mut claimed = crate::backend::obj::Block { oid: "block-keyed-claimed".into(), parentoref: "block:block-keyed-agent".into(), ..Default::default() };
+        store.insert(&mut claimed).unwrap();
+        assert_eq!(controller_of(&store, "block-keyed-claimed").pane_key(&claimed.meta), "instance-key");
         // A pane whose meta names the agent's block, but that the agent's block does not point at, is not that agent's shell.
         assert_eq!(controller_of(&store, "block-keyed-other").pane_key(&other_meta), "instance-key");
         // A person's terminal keeps the key.
