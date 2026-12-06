@@ -84,6 +84,24 @@ fn on_a_login_it_made_an_agent_sets_the_site_at_once_and_the_place_is_unseen_unt
 }
 
 #[test]
+fn a_login_the_person_made_for_an_agents_request_is_that_agents_to_place_and_no_other_agents() {
+    let s = store();
+    let id = persons_login(&s);
+    let nobody = update_details_for(&s, &asked(&id, &[("site", "https://early.example.com")]), "builder", Some(OWN)).unwrap();
+    assert_eq!((nobody.changed.is_empty(), nobody.proposed.len()), (true, 1), "before it was asked for, a site is a proposal");
+    record(&s, &id, "Intranet", PERSON, super::requests::FILLED, "builder", "done");
+    let done = update_details_for(&s, &asked(&id, &[("site", "https://new.example.com/"), ("username", "builder@example.com")]), "builder", Some(OWN)).unwrap();
+    assert!(done.proposed.is_empty(), "no proposal on a login it asked for");
+    assert!(done.changed.contains(&"field site".to_string()), "{:?}", done.changed);
+    assert_eq!(fields(&s, &id).get("site").map(String::as_str), Some("https://new.example.com"));
+    assert_eq!(use_of(&s, &id).set_what, "site", "the new place is unseen until the person has looked at it");
+    let other = update_details_for(&s, &asked(&id, &[("site", "https://other.example.com")]), "someone-else", None).unwrap();
+    assert_eq!(other.proposed, ["field site".to_string()], "another agent still proposes");
+    let share = update_details_for(&s, &asked(&id, &[("profile", OWN)]), "builder", Some(OWN)).unwrap_err();
+    assert!(share.contains("share"), "its profile is still a share: {share}");
+}
+
+#[test]
 fn an_agent_sets_realm_and_proxy_on_its_own_login_and_its_own_profile_only_where_there_is_none() {
     let s = store();
     let id = agents_login(&s, "https://old.example.com");
