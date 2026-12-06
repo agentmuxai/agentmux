@@ -171,6 +171,24 @@ pub fn get_instance_number(state: &Arc<AppState>, args: &serde_json::Value) -> s
     serde_json::json!(state.instance_num(label).unwrap_or(1))
 }
 
+/// A page registered its srv window id, on a platform with no launcher (macOS, Linux).
+///
+/// There the `Event::BackendWindowIdRegistered` → `apply_event_to_shadow` round trip that fills
+/// `shadow_backend_window_ids` never runs (`report_backend_window_id_registered` no-ops without a
+/// launcher channel). The host is the sole authority, so populate the projection directly.
+/// `resolve_window_at_cursor` reads it via `backend_window_id(label)` to resolve a redock target's
+/// window_id; without this it is always `None` and redock silently fails. See
+/// docs/analysis/REPORT_MACOS_FLOATING_PANE_REDOCK_2026_05_30.md.
+///
+/// macOS also writes where the window is now: its row had no place yet, and the window's place is
+/// otherwise written only when it moves.
+#[cfg(not(target_os = "windows"))]
+fn note_registered_without_launcher(state: &Arc<AppState>, label: &str, window_id: &str) {
+    state.shadow_backend_window_ids.lock().insert(label.to_string(), window_id.to_string());
+    #[cfg(target_os = "macos")]
+    super::position_persist::report_initial_position(state, label);
+}
+
 /// Register the backend window ID for a window label.
 /// Called by the frontend after it has initialized its backend Window object.
 /// Used by `on_before_close` to notify the backend when a secondary window closes.
@@ -195,20 +213,8 @@ pub fn register_backend_window(state: &Arc<AppState>, args: &serde_json::Value) 
         // JS bridge) carries the label → windowId mapping change to
         // every renderer's reducer. No sync emit here.
         //
-        // On non-Windows there is NO launcher, so the
-        // `Event::BackendWindowIdRegistered` → `apply_event_to_shadow` round
-        // trip that fills `shadow_backend_window_ids` never runs
-        // (`report_backend_window_id_registered` no-ops without a launcher
-        // channel). The host is the sole authority here, so populate the
-        // projection directly. `resolve_window_at_cursor` reads it via
-        // `backend_window_id(label)` to resolve a redock target's window_id;
-        // without this it is always `None` on macOS/Linux and redock silently
-        // fails. See docs/analysis/REPORT_MACOS_FLOATING_PANE_REDOCK_2026_05_30.md.
         #[cfg(not(target_os = "windows"))]
-        state
-            .shadow_backend_window_ids
-            .lock()
-            .insert(label.to_string(), window_id.to_string());
+        note_registered_without_launcher(state, label, window_id);
 
         // SPEC_PILLAR1_STEP4 Phase 3 addendum (reagent P1, PR #2032,
         // 2026-07-08) — this label's own registration is exactly the

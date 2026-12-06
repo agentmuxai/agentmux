@@ -18,8 +18,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::HWND;
-
 use super::trailing_writer::TrailingWriter;
 use crate::state::AppState;
 
@@ -50,26 +48,55 @@ static POSITION_WRITER: TrailingWriter =
 /// (e.g. early in window creation, or a floating pane — floating panes
 /// have no srv `Window` row, see SPEC_PILLAR1_STEP2_WINDOW_TOPOLOGY_
 /// PERSISTENCE_2026_07_06.md §1.B).
-pub(crate) fn report_position_for_srv_writethrough(state: &Arc<AppState>, hwnd: HWND, rect: agentmux_common::ipc::Rect) {
-    // A test build's windows are off-screen on purpose: that place is never saved, for any window.
-    if agentmux_common::test_offscreen::active() {
-        return;
-    }
+#[cfg(target_os = "windows")]
+pub(crate) fn report_position_for_srv_writethrough(
+    state: &Arc<AppState>,
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    rect: agentmux_common::ipc::Rect,
+) {
     let Some(label) = state.label_for_hwnd(hwnd) else {
         return;
     };
-    if label == "main" {
+    if label == "main" && !agentmux_common::test_offscreen::active() {
         // The main window's own record, for the next start (`main_window_state`).
         let maximized = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsZoomed(hwnd) != 0 };
         super::main_window_state::note_position(maximized, rect);
     }
-    let Some(window_id) = state.backend_window_id(&label) else {
+    report_position_for_label(state, &label, rect);
+}
+
+/// The same write-through for a window known by its label: macOS has no HWND, its
+/// CEF window delegate (`on_window_bounds_changed`) reports the rect in points. The
+/// window's srv row keeps it so a restart, or a crash restart, reopens the window
+/// where it was (`reproject_from_srv`, `open_restored_window`).
+pub(crate) fn report_position_for_label(state: &Arc<AppState>, label: &str, rect: agentmux_common::ipc::Rect) {
+    // A test build's windows are off-screen on purpose: that place is never saved, for any window.
+    if agentmux_common::test_offscreen::active() {
+        return;
+    }
+    let Some(window_id) = state.backend_window_id(label) else {
         return;
     };
 
     let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
     let auth_key = state.auth_key.lock().clone();
-    POSITION_WRITER.schedule(label, move || {
+    POSITION_WRITER.schedule(label.to_string(), move || {
         crate::client::backend_set_window_pos_and_size(&web_endpoint, &auth_key, &window_id, rect);
+    });
+}
+
+/// macOS: the window's place is written when it moves (`on_window_bounds_changed`), but its row did
+/// not exist yet when it was placed. Write where it is now once it has registered, so a window that
+/// is never moved is still reopened there, and a recreated one keeps its place through a second crash.
+#[cfg(target_os = "macos")]
+pub(crate) fn report_initial_position(state: &Arc<AppState>, label: &str) {
+    let (state, label) = (state.clone(), label.to_string());
+    // A blocking read of the UI thread's view of the window: off this thread.
+    std::thread::spawn(move || {
+        if let Some((x, y, w, h)) = crate::ui_tasks::get_window_rect_blocking(&state, &label) {
+            if w > 0 && h > 0 {
+                report_position_for_label(&state, &label, agentmux_common::ipc::Rect { left: x, top: y, right: x + w, bottom: y + h });
+            }
+        }
     });
 }
