@@ -965,10 +965,11 @@ mod tests {
             Some("1"),
             "cmd:env kept"
         );
-        assert_eq!(
-            env.get("AGENTMUX_AUTH_KEY").map(String::as_str),
-            Some("test-key")
-        );
+        // The instance key is the person's: the agent holds its own grant in its place.
+        let grant = env.get("AGENTMUX_AUTH_KEY").expect("a credential");
+        assert_ne!(grant, "test-key");
+        let held = crate::backend::host_grant::grant_for(grant).expect("a host grant");
+        assert_eq!((held.block_id.as_str(), held.agent_token.as_str()), ("block-send-y", token.as_str()));
     }
 
     /// Plain-`gh` guard: a spawn built through `build_persistent_spawn_env` —

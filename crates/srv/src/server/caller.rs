@@ -118,6 +118,8 @@ pub(crate) async fn caller_middleware(
         .extensions()
         .get::<crate::backend::container::credential::ContainerGrant>()
         .map(|g| g.agent_token.clone());
+    // A host agent's grant names its agent the same way.
+    let host_grant = req.extensions().get::<crate::backend::host_grant::HostGrant>().cloned();
     let header = if req.uri().path() == "/ws" || req.method() == axum::http::Method::OPTIONS {
         None
     } else {
@@ -125,17 +127,26 @@ pub(crate) async fn caller_middleware(
             .get(AGENT_TOKEN_HEADER)
             .and_then(|v| v.to_str().ok())
     };
-    let token = match &pinned {
-        Some(agent_token) => agent_token.as_deref(),
-        None => header,
+    let token = match (&pinned, &host_grant) {
+        (Some(agent_token), _) => agent_token.as_deref(),
+        (None, Some(grant)) => Some(grant.agent_token.as_str()),
+        (None, None) => header,
     };
     let caller = derive_caller(token, full_key, |t| match state.mstore.token_index() {
         Some(index) => Lookup::Index(index.uid_for(t)),
         None => Lookup::NoIndex,
     });
+    // A grant whose token no longer names an agent is no credential at all: it must never be served as the person's own request.
+    if host_grant.is_some() && !matches!(caller, Caller::Agent { .. }) {
+        return (
+            axum::http::StatusCode::UNAUTHORIZED,
+            axum::Json(serde_json::json!({ "error": "unauthorized: this credential no longer names an agent" })),
+        )
+            .into_response();
+    }
     // A token is honoured only from the process tree of the agent it was issued to. A container's token is its own grant
     // (`pinned`), carried by its own credential, and is not read from here.
-    if let (Caller::Agent { uid }, None) = (&caller, &pinned) {
+    if let (Caller::Agent { uid }, None, None) = (&caller, &pinned, &host_grant) {
         let conn = req.extensions().get::<axum::extract::ConnectInfo<super::confirm_peer::Conn>>().map(|c| c.0);
         if super::token_origin::check(&state, conn, uid).await == super::token_origin::Verdict::Refuse {
             return (
