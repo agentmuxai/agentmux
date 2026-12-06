@@ -52,14 +52,14 @@ describe("choose", () => {
 });
 
 describe("a cache superseded by a newer one of its family", () => {
-    it("is removed once it is six hours idle, and the newest stays", () => {
+    it("is removed once it is an hour idle, and the newest stays", () => {
         const old = cache(1, "refs/heads/main", "v0-rust-rust-Linux-x64-3e565a64-aaaaaaaa", 0.5, 1e8, 2);
         const fresh = cache(2, "refs/heads/main", "v0-rust-rust-Linux-x64-3e565a64-bbbbbbbb", 0, 1e8, 0);
         expect(ids([old, fresh])).toEqual([1]);
     });
 
     it("is kept while it is still being read, and a family on another ref or of another job is its own", () => {
-        const old = cache(1, "refs/heads/main", "v0-rust-rust-Linux-x64-3e565a64-aaaaaaaa", 0.1, 1e8, 2);
+        const old = cache(1, "refs/heads/main", "v0-rust-rust-Linux-x64-3e565a64-aaaaaaaa", 0.02, 1e8, 2);
         const fresh = cache(2, "refs/heads/main", "v0-rust-rust-Linux-x64-3e565a64-bbbbbbbb", 0, 1e8, 0);
         const other = cache(3, "refs/heads/main", "v0-rust-rust-Windows_NT-x64-3e565a64-aaaaaaaa", 1, 1e8, 3);
         const pr = cache(4, "refs/pull/10/merge", "v0-rust-rust-Linux-x64-3e565a64-aaaaaaaa", 1, 1e8, 3);
