@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use crate::backend::remote::ConnTarget;
 
-use super::run::{self, Output, RunError, PROBE_TIMEOUT};
+use super::run::{self, Output, RunError, PROBE_ASKPASS_TIMEOUT, PROBE_TIMEOUT};
 use super::socket::Socket;
 use super::transport::Transport;
 use super::version::Version;
@@ -361,7 +361,8 @@ async fn find_path(
     let launch = transport
         .shell_with(FIND_SCRIPT, askpass)
         .map_err(|error| from_run_error(error, connection))?;
-    let output = run::execute(launch, PROBE_TIMEOUT)
+    let timeout = probe_timeout(&launch);
+    let output = run::execute(launch, timeout)
         .await
         .map_err(|error| from_run_error(error, connection))?;
     let found = last_nonempty_line(&output.stdout_lossy());
@@ -378,6 +379,16 @@ async fn find_path(
     Err(ProbeError::NotFound {
         connection: connection.to_string(),
     })
+}
+
+/// How long this probe command may run. An ssh that carries askpass can sit at a password
+/// prompt, so it gets two minutes. A command with nowhere to ask keeps the short limit.
+pub(super) fn probe_timeout(launch: &super::transport::Launch) -> std::time::Duration {
+    if launch.env.is_empty() {
+        PROBE_TIMEOUT
+    } else {
+        PROBE_ASKPASS_TIMEOUT
+    }
 }
 
 /// The last non-empty trimmed line. The search script prints the path last, and `tmux -V` prints
@@ -412,9 +423,9 @@ async fn read_version(
             program: path.to_string(),
             detail: error.to_string(),
         })?;
-    let output =
-        run::execute(launch, PROBE_TIMEOUT)
-            .await
+    let timeout = probe_timeout(&launch);
+    let output = run::execute(launch, timeout)
+        .await
             .map_err(|error| ProbeError::CannotRun {
                 program: path.to_string(),
                 detail: error.to_string(),

@@ -24,6 +24,10 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 /// is slower than the command itself.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// How long a probe may wait when its ssh can ask for a password or a passphrase. The ordinary
+/// probe limit kills ssh while the person is still answering, and the next probe asks again.
+pub const PROBE_ASKPASS_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Most bytes kept from each output stream.
 pub const MAX_OUTPUT: usize = 1024 * 1024;
 

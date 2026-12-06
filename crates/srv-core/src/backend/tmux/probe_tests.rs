@@ -7,7 +7,7 @@
 
 use super::probe::{
     forget_connection, known_missing, last_nonempty_line, normalize_override, note_missing, probe,
-    version_from_output, ProbeError, EXTRA_PATHS, FIND_SCRIPT,
+    probe_timeout, version_from_output, ProbeError, EXTRA_PATHS, FIND_SCRIPT,
 };
 
 #[test]
@@ -176,4 +176,30 @@ fn only_a_definite_answer_is_remembered_as_missing() {
         after: Duration::from_secs(15)
     }
     .is_definite_missing());
+}
+
+/// A probe ssh that can ask for a password waits long enough for the answer. The short limit
+/// kills that ssh while the person is still typing, and the next probe asks again.
+#[test]
+fn a_probe_that_can_ask_waits_for_the_password() {
+    use std::path::PathBuf;
+
+    use super::run::{PROBE_ASKPASS_TIMEOUT, PROBE_TIMEOUT};
+    use super::transport::Launch;
+
+    let quiet = Launch {
+        program: PathBuf::from("ssh"),
+        args: Vec::new(),
+        env: Vec::new(),
+    };
+    assert_eq!(probe_timeout(&quiet), PROBE_TIMEOUT);
+    let asking = Launch {
+        program: PathBuf::from("ssh"),
+        args: Vec::new(),
+        env: vec![(
+            "SSH_ASKPASS".to_string(),
+            "/opt/agentmux-bashwrap".to_string(),
+        )],
+    };
+    assert_eq!(probe_timeout(&asking), PROBE_ASKPASS_TIMEOUT);
 }
