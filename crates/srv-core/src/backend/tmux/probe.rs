@@ -211,7 +211,7 @@ async fn probe_with(
         Some(value) => normalize_override(value)?,
         None => find_path(&transport, &target.name(), askpass).await?,
     };
-    let version = read_version(&transport, &path, askpass).await?;
+    let version = read_version(&transport, &target.name(), &path, askpass).await?;
     if !version.supports_fallback() {
         return Err(ProbeError::TooOld {
             path,
@@ -243,6 +243,11 @@ pub async fn probe_cached_with(
     path_override: Option<&str>,
     askpass: &[(String, String)],
 ) -> Result<Probe, ProbeError> {
+    // A test supplies the failure, so a pane can be shown a refused login without a host.
+    #[cfg(test)]
+    if let Some(error) = scripted_error(connection) {
+        return Err(error);
+    }
     let wanted = path_override.map(normalize_override).transpose()?;
     let key = ConnTarget::parse(connection)
         .map_err(ProbeError::BadConnection)?
@@ -385,7 +390,7 @@ async fn find_path(
     } else if transport.is_ssh() && output.code == Some(255) {
         return Err(ProbeError::Connection {
             connection: connection.to_string(),
-            detail: last_line(&output),
+            detail: ssh_complaint(&output),
         });
     }
     Err(ProbeError::NotFound {
@@ -426,6 +431,7 @@ pub(super) fn version_from_output(stdout: &str, stderr: &str) -> Option<Version>
 
 async fn read_version(
     transport: &Transport,
+    connection: &str,
     path: &str,
     askpass: &[(String, String)],
 ) -> Result<Version, ProbeError> {
@@ -443,6 +449,14 @@ async fn read_version(
                 detail: error.to_string(),
             })?;
     if !output.success() {
+        // ssh exiting 255 never ran tmux. A refused or cancelled login is named even when a
+        // disconnect line follows it. Any other failure stays a retry for the pane.
+        if transport.is_ssh() && output.code == Some(255) {
+            return Err(ProbeError::Connection {
+                connection: connection.to_string(),
+                detail: ssh_complaint(&output),
+            });
+        }
         return Err(ProbeError::CannotRun {
             program: path.to_string(),
             detail: last_line(&output),
@@ -476,6 +490,37 @@ fn last_line(output: &Output) -> String {
         .to_string()
 }
 
+/// What ssh said, as one line. A refused or cancelled login is that line even when ssh prints a
+/// disconnect after it. Otherwise the last line (a timeout, a dropped link, no route).
+fn ssh_complaint(output: &Output) -> String {
+    let stderr = output.stderr_lossy();
+    refused_login_line(&stderr)
+        .map(str::to_string)
+        .unwrap_or_else(|| last_line(output))
+}
+
+/// Phrases ssh prints when another try would only fail, or open the password dialog again.
+const LOGIN_REFUSAL: &[&str] = &[
+    "Permission denied (",
+    "Too many authentication failures",
+    "No more authentication methods",
+    "Host key verification failed",
+    "REMOTE HOST IDENTIFICATION HAS CHANGED",
+];
+
+/// The last line of `text` that says the login was refused or cancelled.
+pub(crate) fn refused_login_line(text: &str) -> Option<&str> {
+    text.lines()
+        .map(str::trim)
+        .rev()
+        .find(|line| LOGIN_REFUSAL.iter().any(|mark| line.contains(mark)))
+}
+
+/// Whether `text` is a refused or cancelled login: ssh's stderr, or one line of it.
+pub(crate) fn refused_login(text: &str) -> bool {
+    refused_login_line(text).is_some()
+}
+
 fn from_run_error(error: RunError, connection: &str) -> ProbeError {
     match error {
         RunError::Timeout { after } => ProbeError::Timeout { after },
@@ -493,4 +538,57 @@ fn from_run_error(error: RunError, connection: &str) -> ProbeError {
             detail: other.to_string(),
         },
     }
+}
+
+/// A test's stand-in for a probe that failed, keyed by the connection string `begin` passes.
+#[cfg(test)]
+struct ScriptedProbe {
+    error: ProbeError,
+    calls: std::sync::Arc<std::sync::atomic::AtomicU32>,
+}
+
+#[cfg(test)]
+fn scripted_probes() -> &'static Mutex<HashMap<String, ScriptedProbe>> {
+    static SCRIPTED: OnceLock<Mutex<HashMap<String, ScriptedProbe>>> = OnceLock::new();
+    SCRIPTED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Make `probe_cached_with` fail with `error` for `connection`, and count each ask.
+#[cfg(test)]
+pub(crate) fn script_probe_failure(
+    connection: &str,
+    error: ProbeError,
+) -> std::sync::Arc<std::sync::atomic::AtomicU32> {
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    scripted_probes()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .insert(
+            connection.to_string(),
+            ScriptedProbe {
+                error,
+                calls: calls.clone(),
+            },
+        );
+    calls
+}
+
+/// Drop a failure installed by [`script_probe_failure`].
+#[cfg(test)]
+pub(crate) fn clear_scripted_probe(connection: &str) {
+    scripted_probes()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .remove(connection);
+}
+
+#[cfg(test)]
+fn scripted_error(connection: &str) -> Option<ProbeError> {
+    let mut probes = scripted_probes()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    let hit = probes.get_mut(connection)?;
+    hit.calls
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    Some(hit.error.clone())
 }

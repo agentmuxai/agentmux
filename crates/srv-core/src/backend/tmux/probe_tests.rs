@@ -203,3 +203,24 @@ fn a_probe_that_can_ask_waits_for_the_password() {
     };
     assert_eq!(probe_timeout(&asking), PROBE_ASKPASS_TIMEOUT);
 }
+
+/// ssh prints a disconnect after it gives up on authentication. The refusal line is the reason,
+/// not that trailing disconnect, so the pane stops instead of asking for the password again.
+#[test]
+fn a_disconnect_after_exhausted_auth_is_still_a_refusal() {
+    use super::probe::{refused_login, refused_login_line};
+
+    let stderr = "\
+Received disconnect from 10.0.0.1 port 22:2: Too many authentication failures
+Disconnected from 10.0.0.1 port 22
+";
+    assert_eq!(
+        refused_login_line(stderr),
+        Some("Received disconnect from 10.0.0.1 port 22:2: Too many authentication failures")
+    );
+    assert!(refused_login(
+        "user@h: Permission denied (publickey,password)."
+    ));
+    assert!(!refused_login("Disconnected from 10.0.0.1 port 22"));
+    assert!(!refused_login("Connection timed out"));
+}

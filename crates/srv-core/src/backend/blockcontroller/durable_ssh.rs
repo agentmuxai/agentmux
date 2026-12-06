@@ -169,15 +169,7 @@ const FIRST_REACH_TRIES: u32 = 3;
 /// ssh could not log in, and trying again would only fail (or ask) again:
 /// refused credentials, or a host key it will not accept.
 pub fn login_refused(stderr: &str) -> bool {
-    [
-        "Permission denied (",
-        "Too many authentication failures",
-        "No more authentication methods",
-        "Host key verification failed",
-        "REMOTE HOST IDENTIFICATION HAS CHANGED",
-    ]
-    .iter()
-    .any(|p| stderr.contains(p))
+    crate::backend::tmux::refused_login(stderr)
 }
 
 /// The host's shell is Windows' (`cmd` or PowerShell), which can't run the
