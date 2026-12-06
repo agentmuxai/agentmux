@@ -475,20 +475,19 @@ $kanban-narrow: 760px;
     cursor: default;
 }
 
+// The number runs inline at the start of the title, so the title wraps across the whole card instead of into
+// a strip beside a column of its own.
 .kanban-card__title {
-    display: flex;
-    gap: var(--space-1);
     line-height: 1.35;
+    overflow-wrap: anywhere;
 }
 
 .kanban-card__num {
     color: var(--secondary-text-color);
     font-family: monospace;
-    flex: none;
-}
-
-.kanban-card__text {
-    overflow-wrap: anywhere;
+    font-size: var(--text-xs);
+    // Never broken in the middle: "#49330" stays one word.
+    white-space: nowrap;
 }
 
 .kanban-card__reason {
