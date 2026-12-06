@@ -461,8 +461,6 @@ pub(crate) fn guard_client_meta_write(oref: &str, meta: &MetaMapType) -> Result<
         crate::server::app_api::agent_spawn::COACHED_BY_META_KEY,
         // The folder a container agent's Files pane is confined to: a client that could clear it would lift the limit.
         crate::server::files_root::FILES_ROOT_META_KEY,
-        // Whose shell this is: a client that could write it could name another agent's block.
-        crate::backend::host_grant::META_KEY_SHELL_OF_AGENT_BLOCK,
     ] {
         if meta.contains_key(key) {
             return Err(format!("{key} is written only by AgentMux itself"));

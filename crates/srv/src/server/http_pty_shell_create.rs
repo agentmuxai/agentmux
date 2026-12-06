@@ -161,8 +161,6 @@ pub(super) fn shell_block_meta(state: &AppState, req: &PtyShellCreateRequest, ta
     if !child_env.is_empty() {
         meta.insert(blockcontroller::META_KEY_CMD_ENV.to_string(), serde_json::Value::Object(child_env));
     }
-    // Whose shell it is: it holds that agent's grant where the instance key goes.
-    meta.insert(crate::backend::host_grant::META_KEY_SHELL_OF_AGENT_BLOCK.to_string(), json!(&req.agent_block_id));
     meta.insert(
         crate::backend::gh_guard::META_KEY_PTYSHELL_GH_CONFIG_DIR.to_string(),
         json!(crate::backend::gh_guard::guard_dir_for_target(&agent_env, remote)),

@@ -21,9 +21,6 @@ use std::sync::{Mutex, OnceLock};
 /// Prefix that marks a host agent's grant in logs and bug reports.
 pub const PREFIX: &str = "amxh_";
 
-/// Block meta on a shell srv starts for an agent (the shell it runs commands in): the agent's block, whose grant the shell holds.
-pub const META_KEY_SHELL_OF_AGENT_BLOCK: &str = "ptyshell:agentblock";
-
 const KEY_VAR: &str = "AGENTMUX_AUTH_KEY";
 const TOKEN_VAR: &str = "AGENTMUX_AGENT_TOKEN";
 

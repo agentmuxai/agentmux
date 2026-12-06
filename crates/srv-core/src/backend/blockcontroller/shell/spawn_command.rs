@@ -57,7 +57,7 @@ impl ShellController {
                 dest,
                 what,
                 askpass_secret,
-                &self.pane_key(block_meta),
+                &self.pane_key(),
                 &self.block_id,
             ));
         }
@@ -250,8 +250,8 @@ impl ShellController {
 
     /// What a pane's processes hold where the instance key goes: the grant of the agent the pane is, or is a shell of; a
     /// person's terminal holds the key, as `muxsh` and `muxspect` there act as the person.
-    pub(super) fn pane_key(&self, block_meta: &MetaMapType) -> String {
-        let agent_block = self.agent_block_of_shell(block_meta).unwrap_or_else(|| self.block_id.clone());
+    pub(super) fn pane_key(&self) -> String {
+        let agent_block = self.agent_block_of_shell().unwrap_or_else(|| self.block_id.clone());
         self.mstore
             .as_ref()
             .and_then(|mstore| crate::backend::host_grant::key_for_agent_block(mstore, &agent_block))
@@ -263,20 +263,14 @@ impl ShellController {
             })
     }
 
-    /// The agent block this pane is a shell of: the one its own meta names, or the one it is a sub-block of (the shell in an
-    /// agent's drawer, whoever created it). Either counts only when that block's own record points at this shell, which a pane's
-    /// meta cannot arrange: it cannot name another agent's block and hold its grant.
-    fn agent_block_of_shell(&self, block_meta: &MetaMapType) -> Option<String> {
+    /// The agent block this pane is a shell of: the block it is a sub-block of, when that block lists it among its own
+    /// sub-blocks. Both ends of that link are written only by srv (`createsubblock` and the shell's own create), never by a
+    /// client's meta write, so a pane cannot arrange to be taken for another agent's shell.
+    fn agent_block_of_shell(&self) -> Option<String> {
         let mstore = self.mstore.as_ref()?;
-        let named = obj::meta_get_string(block_meta, crate::backend::host_grant::META_KEY_SHELL_OF_AGENT_BLOCK, "");
-        let parent = mstore.get::<obj::Block>(&self.block_id).ok().flatten().and_then(|b| b.parentoref.strip_prefix("block:").map(str::to_string));
-        let points_here = |agent_block: &String| {
-            mstore.get::<obj::Block>(agent_block).ok().flatten().is_some_and(|b| {
-                obj::meta_get_string(&b.meta, super::super::META_KEY_SHELL_SUBBLOCK_ID, "") == self.block_id
-                    || b.subblockids.as_ref().is_some_and(|ids| ids.contains(&self.block_id))
-            })
-        };
-        [Some(named).filter(|n| !n.is_empty()), parent].into_iter().flatten().find(points_here)
+        let parent = mstore.get::<obj::Block>(&self.block_id).ok().flatten()?.parentoref.strip_prefix("block:")?.to_string();
+        let lists_this_shell = |b: obj::Block| b.subblockids.is_some_and(|ids| ids.contains(&self.block_id));
+        mstore.get::<obj::Block>(&parent).ok().flatten().is_some_and(lists_this_shell).then_some(parent)
     }
 
     /// The pane's endpoint and key, the sanitiser, and the PtyShell's gh and git guards,
@@ -289,7 +283,7 @@ impl ShellController {
         if let Ok(local_url) = std::env::var("AGENTMUX_LOCAL_URL") {
             cmd.env("AGENTMUX_LOCAL_URL", &local_url);
         }
-        let key = self.pane_key(block_meta);
+        let key = self.pane_key();
         if !key.is_empty() {
             cmd.env("AGENTMUX_AUTH_KEY", &key);
         }

@@ -93,33 +93,22 @@ mod tests {
         store.agent_def_insert(&mut def).unwrap();
         let agent_meta = block(&store, "block-keyed-agent", Some("uid-keyed"), serde_json::json!({}));
         let plain_meta = block(&store, "block-keyed-plain", None, serde_json::json!({}));
-        let mut shell_meta = block(&store, "block-keyed-shell", None, serde_json::json!({}));
-        let mut pointing = store.get::<crate::backend::obj::Block>("block-keyed-agent").unwrap().unwrap();
-        pointing.meta.insert(crate::backend::blockcontroller::META_KEY_SHELL_SUBBLOCK_ID.to_string(), serde_json::json!("block-keyed-shell"));
-        store.update(&mut pointing).unwrap();
-        let mut other_meta = block(&store, "block-keyed-other", None, serde_json::json!({}));
-        other_meta.insert(crate::backend::host_grant::META_KEY_SHELL_OF_AGENT_BLOCK.to_string(), serde_json::json!("block-keyed-agent"));
-        shell_meta.insert(crate::backend::host_grant::META_KEY_SHELL_OF_AGENT_BLOCK.to_string(), serde_json::json!("block-keyed-agent"));
 
-        let agent = controller_of(&store, "block-keyed-agent").pane_key(&agent_meta);
+        let agent = controller_of(&store, "block-keyed-agent").pane_key();
         let grant = crate::backend::host_grant::grant_for(&agent).expect("the agent's pane holds a grant");
         assert_eq!(grant.block_id, "block-keyed-agent");
-        // The shell srv runs the agent's commands in holds the same agent's grant.
-        assert_eq!(controller_of(&store, "block-keyed-shell").pane_key(&shell_meta), agent);
-        // The shell in the agent's drawer, made by the window with no marker, is the agent's by being its sub-block.
+        // A shell is the agent's by being its sub-block, whoever created it (a window's drawer, or the agent's own call).
         let mut drawer = crate::backend::obj::Block { oid: "block-keyed-drawer".into(), parentoref: "block:block-keyed-agent".into(), ..Default::default() };
         store.insert(&mut drawer).unwrap();
         let mut parent = store.get::<crate::backend::obj::Block>("block-keyed-agent").unwrap().unwrap();
         parent.subblockids = Some(vec!["block-keyed-drawer".to_string()]);
         store.update(&mut parent).unwrap();
-        assert_eq!(controller_of(&store, "block-keyed-drawer").pane_key(&drawer.meta), agent);
+        assert_eq!(controller_of(&store, "block-keyed-drawer").pane_key(), agent);
         // A pane that says it is a sub-block of the agent, which the agent's block does not list, is not.
         let mut claimed = crate::backend::obj::Block { oid: "block-keyed-claimed".into(), parentoref: "block:block-keyed-agent".into(), ..Default::default() };
         store.insert(&mut claimed).unwrap();
-        assert_eq!(controller_of(&store, "block-keyed-claimed").pane_key(&claimed.meta), "instance-key");
-        // A pane whose meta names the agent's block, but that the agent's block does not point at, is not that agent's shell.
-        assert_eq!(controller_of(&store, "block-keyed-other").pane_key(&other_meta), "instance-key");
+        assert_eq!(controller_of(&store, "block-keyed-claimed").pane_key(), "instance-key");
         // A person's terminal keeps the key.
-        assert_eq!(controller_of(&store, "block-keyed-plain").pane_key(&plain_meta), "instance-key");
+        assert_eq!(controller_of(&store, "block-keyed-plain").pane_key(), "instance-key");
     }
 }

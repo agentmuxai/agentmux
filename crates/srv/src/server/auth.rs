@@ -248,7 +248,3 @@ pub(super) async fn lan_or_full_auth_middleware(
 #[cfg(test)]
 #[path = "tests/host_grant_auth_tests.rs"]
 mod host_grant_tests;
-
-#[cfg(test)]
-#[path = "tests/host_grant_meta_write_tests.rs"]
-mod host_grant_meta_write_tests;
