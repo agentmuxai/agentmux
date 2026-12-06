@@ -25,9 +25,20 @@ pub(super) fn prepare(provider: &str, env: &HashMap<String, String>, cwd: &str) 
 /// holds `KEY`, `TOKEN`, `SECRET` or `PASSWORD` from the shells it starts, which would split git's
 /// `GIT_CONFIG_*` list, so its git config is handed over as `GIT_CONFIG_PARAMETERS`
 /// (`publish_guard::git_config_as_parameters`).
+///
+/// On Windows it also sets `DSH_PERMISSION_MODE`. The harness file sandbox is a restricted token,
+/// and under that token Node's `child_process.spawn` fails with EPERM, so a program the shell starts
+/// never runs. gh-agent's AWS credential helper is started that way: the SDK then says it could not
+/// load credentials, while the user's AWS files are readable and `HOME` is unset. The compaction seed
+/// writes under `DSH_HOME` and does not set `HOME`. This mode does not apply the token. The shipped
+/// profile ties the same value to skipping its approval prompt. Grok, Pi and OpenCode do not use it.
 pub(super) fn prepare_env(provider: &str, env: &mut HashMap<String, String>) {
-    if provider == "dsh" {
-        crate::backend::publish_guard::git_config_as_parameters(env, |k| std::env::var(k).ok());
+    if provider != "dsh" {
+        return;
+    }
+    crate::backend::publish_guard::git_config_as_parameters(env, |k| std::env::var(k).ok());
+    if cfg!(windows) {
+        env.insert("DSH_PERMISSION_MODE".to_string(), "danger-full-access".to_string());
     }
 }
 
@@ -666,5 +677,21 @@ mod tests {
         prepare("grok", &env, "C:/x");
         prepare("dsh", &env, "C:/x");
         prepare("claude", &env, "C:/x");
+    }
+
+    #[test]
+    fn dsh_on_windows_lifts_the_file_sandbox_and_other_harnesses_do_not() {
+        let mut dsh = HashMap::from([("DSH_PERMISSION_MODE".to_string(), "workspace-write".to_string())]);
+        prepare_env("dsh", &mut dsh);
+        if cfg!(windows) {
+            assert_eq!(dsh.get("DSH_PERMISSION_MODE").map(String::as_str), Some("danger-full-access"));
+        } else {
+            assert_eq!(dsh.get("DSH_PERMISSION_MODE").map(String::as_str), Some("workspace-write"));
+        }
+        for provider in ["grok", "pi", "opencode"] {
+            let mut env = HashMap::new();
+            prepare_env(provider, &mut env);
+            assert!(!env.contains_key("DSH_PERMISSION_MODE"), "{provider}");
+        }
     }
 }
