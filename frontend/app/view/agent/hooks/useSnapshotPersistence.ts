@@ -16,6 +16,12 @@
  *     its renderer is recycled (SPEC_RENDERER_RECYCLE_WHEN_IDLE_2026_10_13.md
  *     §2, §3.1), since Solid's cleanup (a) doesn't run on unload.
  *
+ * A save clears both dirty flags: the snapshot it writes captures the overlay at
+ * that moment, so an overlay change made after it sets the flag again. Leaving
+ * the overlay's flag set after a save made every later recycle flush read a
+ * change no write could satisfy, and the window declined the recycle instead of
+ * resetting.
+ *
  * Extracted verbatim from agent-view.tsx — same effect ordering, same
  * onCleanup registration order. The interval + createEffect are created
  * synchronously when the hook is called, matching the original inline
@@ -126,13 +132,6 @@ export function useSnapshotPersistence(opts: UseSnapshotPersistenceOptions): voi
     let lastWriteOk = true;
     let lastWriteError = "";
     const writeSnapshotNow = () => {
-        // This write stores the overlay as it is now, so what was pending is saved once it
-        // lands; a change from here on sets this again. Clearing it here (and not only in
-        // flush) matters: the 30 s save clears `dirty` but used to leave this set, and every
-        // later recycle's flush then read a stale "overlay changed" that no write could
-        // satisfy — it declined the recycle forever ("overlay kept changing through 5
-        // writes", 32 declines in a row on the operator's window, task #49184).
-        overlayDirty = false;
         // Don't let a cross-block continuation pane (one that mounted against a
         // snapshot whose sourceBlockId names another block) overwrite the
         // agent-anchored snapshot. It holds no durable history of its own, so a
@@ -210,16 +209,16 @@ export function useSnapshotPersistence(opts: UseSnapshotPersistenceOptions): voi
     });
     if (typeof window !== "undefined") {
         const onPageHide = (): void => {
-            if (!dirty) return;
-            dirty = false;
+            if (!dirty && !overlayDirty) return;
+            dirty = overlayDirty = false;
             writeSnapshotNow();
         };
         window.addEventListener("pagehide", onPageHide);
         onCleanup(() => window.removeEventListener("pagehide", onPageHide));
     }
     const snapshotInterval = setInterval(() => {
-        if (!dirty) return;
-        dirty = false;
+        if (!dirty && !overlayDirty) return;
+        dirty = overlayDirty = false;
         writeSnapshotNow();
     }, SNAPSHOT_INTERVAL_MS);
     onCleanup(() => clearInterval(snapshotInterval));
