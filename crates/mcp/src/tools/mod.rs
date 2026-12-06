@@ -38,6 +38,7 @@ mod global_memory;
 pub(crate) mod google_tool;
 mod history;
 mod identity_tool;
+mod inbox_tool;
 mod loops;
 mod memory;
 mod memory_tool;

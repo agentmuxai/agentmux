@@ -322,6 +322,51 @@ impl Store {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// One target's unexpired held messages, oldest first, at most `limit` — what `Message peek`
+    /// shows. Reads only: nothing is removed or marked read.
+    pub fn jekt_held_unread_for_target(&self, target_uid: &str, limit: usize, now_ms: i64) -> Result<Vec<HeldJekt>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT * FROM db_jekt_held
+              WHERE target_uid = ?1
+                AND expires_at_ms > ?2
+                AND (sender_expires_at_ms IS NULL OR sender_expires_at_ms > ?2)
+              ORDER BY sent_at_ms ASC, request_id ASC LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![target_uid, now_ms, limit as i64], row_to_held)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// `Message inbox`: one target's unexpired held messages, oldest first, at most `limit`. Every
+    /// row selected is returned; the ones `keep` does not name are deleted in the same transaction,
+    /// so reading a message consumes it and the replay loop cannot deliver one this call is handing
+    /// over. `keep` receives each row (the messages whose body must stay withheld) and must be pure.
+    pub fn jekt_held_take_unless<F>(&self, target_uid: &str, limit: usize, now_ms: i64, keep: F) -> Result<Vec<HeldJekt>, StoreError>
+    where
+        F: Fn(&HeldJekt) -> bool,
+    {
+        let mut conn = self.conn().lock().unwrap();
+        let tx = conn.transaction()?;
+        let rows: Vec<HeldJekt> = {
+            let mut stmt = tx.prepare(
+                "SELECT * FROM db_jekt_held
+                  WHERE target_uid = ?1
+                    AND expires_at_ms > ?2
+                    AND (sender_expires_at_ms IS NULL OR sender_expires_at_ms > ?2)
+                  ORDER BY sent_at_ms ASC, request_id ASC LIMIT ?3",
+            )?;
+            let rows = stmt.query_map(params![target_uid, now_ms, limit as i64], row_to_held)?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for row in &rows {
+            if !keep(row) {
+                tx.execute("DELETE FROM db_jekt_held WHERE request_id = ?1", params![row.request_id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(rows)
+    }
+
     /// Drop the held-for-cold and held-by-quota copies of a message the sender has now sent
     /// again to wake the agent (`urgent`), so it isn't delivered twice.
     /// Returns how many.
@@ -648,5 +693,43 @@ mod idle_tests {
         assert_eq!(s.jekt_held_delete_idle_copies("uid-y", "sender", "hello").unwrap(), 1);
         assert_eq!(s.jekt_held_delete_idle_copies("uid-y", "sender", "hello").unwrap(), 0);
         assert_eq!(s.jekt_held_for_target("uid-y", 10).unwrap()[0].request_id, "a1", "a not-running hold is left alone");
+    }
+
+    /// `peek` reads a target's messages and leaves every one of them held; `inbox` returns the same
+    /// rows and consumes all but the ones `keep` withholds. Only the target's own, unexpired rows.
+    #[test]
+    fn peek_leaves_them_and_take_consumes_all_but_the_withheld_ones() {
+        let s = Store::open_in_memory().unwrap();
+        s.jekt_held_insert(&held("old", "uid-y", 100)).unwrap();
+        s.jekt_held_insert(&held("new", "uid-y", 300)).unwrap();
+        s.jekt_held_insert(&held("other", "uid-z", 200)).unwrap();
+        s.jekt_held_insert(&HeldJekt { expires_at_ms: 50, ..held("expired", "uid-y", 40) }).unwrap();
+
+        let peeked = s.jekt_held_unread_for_target("uid-y", 10, 1_000).unwrap();
+        assert_eq!(peeked.iter().map(|r| r.request_id.as_str()).collect::<Vec<_>>(), ["old", "new"], "oldest first, only this target, not the expired one");
+        assert_eq!(s.jekt_held_unread_for_target("uid-y", 10, 1_000).unwrap().len(), 2, "peek marked nothing read");
+
+        let taken = s
+            .jekt_held_take_unless("uid-y", 10, 1_000, |row| row.request_id == "new")
+            .unwrap();
+        assert_eq!(taken.iter().map(|r| r.request_id.as_str()).collect::<Vec<_>>(), ["old", "new"], "the withheld row is still shown");
+        let left = s.jekt_held_unread_for_target("uid-y", 10, 1_000).unwrap();
+        assert_eq!(left.iter().map(|r| r.request_id.as_str()).collect::<Vec<_>>(), ["new"], "read ones are consumed, the withheld one is kept");
+        assert_eq!(s.jekt_held_unread_for_target("uid-z", 10, 1_000).unwrap().len(), 1, "another target's inbox is untouched");
+
+        // A sender's expiry removes a row from both calls, as it does from the replay.
+        s.jekt_held_insert(&HeldJekt { sender_expires_at_ms: Some(900), ..held("late", "uid-y", 800) }).unwrap();
+        assert!(s.jekt_held_unread_for_target("uid-y", 10, 1_000).unwrap().iter().all(|r| r.request_id != "late"));
+    }
+
+    /// The take and the delete happen under one connection lock: a row taken is gone by the time
+    /// the call returns, so a replay that starts after it finds nothing to deliver.
+    #[test]
+    fn a_taken_message_is_gone_before_the_call_returns() {
+        let s = Store::open_in_memory().unwrap();
+        s.jekt_held_insert(&held("r1", "uid-y", 100)).unwrap();
+        let taken = s.jekt_held_take_unless("uid-y", 10, 1_000, |_| false).unwrap();
+        assert_eq!(taken.len(), 1);
+        assert!(s.jekt_held_ready_for("uid-y", 10, &ReplayGate { now_ms: 1_000, warm: true, quota_open: true, active_at_ms: 0 }).unwrap().is_empty());
     }
 }

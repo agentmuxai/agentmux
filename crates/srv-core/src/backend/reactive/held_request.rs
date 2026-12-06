@@ -4,7 +4,7 @@
 //! A held jekt row turned back into the request it was accepted as, for the replay (`server/jekt_held.rs`, which
 //! re-exports it). It reads only the row and the ack policy, so the reactive tests reach it from the core.
 
-use crate::backend::reactive::types::{InjectionRequest, JektTier};
+use crate::backend::reactive::types::{FilesDelivery, InjectionRequest, JektTier};
 use crate::backend::storage::jekt_held::HeldJekt;
 
 /// The request a held row is delivered as: addressed by the target's UID,
@@ -55,4 +55,143 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
         .then(|| serde_json::from_str(&row.files_json).ok())
         .flatten();
     req
+}
+
+/// What `Message inbox` shows for one held message: the same marker block a
+/// delivery would render, and whether its body must stay withheld.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldMarker {
+    /// The `[JEKT:...]` block. For a message whose decision is `requires_stop`,
+    /// [`WITHHELD_BODY`] stands in place of the message text.
+    pub marker: String,
+    /// `ESCALATE=required`: `inbox` must not release the body until the person decides.
+    pub requires_stop: bool,
+    pub effective_tier: &'static str,
+}
+
+/// What a withheld `ESCALATE=required` message shows in place of its body. srv's
+/// own words: no part of the message, no request and nothing an agent could act on.
+pub const WITHHELD_BODY: &str = "[The message body is withheld: it is ESCALATE=required until the person decides.]";
+
+/// [`request_from_held`] plus the tier decision the delivery makes for it.
+fn decision(row: &HeldJekt) -> (InjectionRequest, String, &'static str, bool) {
+    let req = request_from_held(row);
+    let sanitized = crate::backend::reactive::sanitize::sanitize_message(&req.message);
+    let decided = crate::backend::reactive::handler::deliver_steps::decide_tier(&req, &sanitized);
+    (req, sanitized, decided.effective_tier, decided.requires_stop)
+}
+
+/// Whether `inbox` must withhold this message's body: the marker's
+/// `ESCALATE=required`, decided exactly as a delivery decides it.
+pub fn held_requires_stop(row: &HeldJekt) -> bool {
+    decision(row).3
+}
+
+/// The marker block for a held message, built the way `Handler::deliver_audited`
+/// builds it (`files` is what srv prepared for it, as the replay prepares it).
+///
+/// A message whose decision is `requires_stop` gets [`WITHHELD_BODY`] in place of
+/// its body and no WAN pin note, so `inbox` never releases it.
+pub fn held_marker(row: &HeldJekt, files: Option<&FilesDelivery>) -> HeldMarker {
+    let (req, sanitized, effective_tier, requires_stop) = decision(row);
+    let delivery_tier = req.delivery_tier.as_deref().unwrap_or("host");
+    let priority = req.priority.as_deref().unwrap_or("normal");
+    let body = if requires_stop {
+        WITHHELD_BODY.to_string()
+    } else {
+        crate::backend::reactive::sanitize::with_wan_pin_note(&sanitized, delivery_tier, &req)
+    };
+    let marker = crate::backend::reactive::sanitize::wrap_jekt_message_full(
+        &body,
+        req.source_agent.as_deref(),
+        req.marker_target.as_deref().unwrap_or(&req.target_agent),
+        effective_tier,
+        delivery_tier,
+        req.sig_verified,
+        req.reagent_verified,
+        req.reagent_expired,
+        req.lan_verified,
+        req.channel_verified,
+        req.wan_instance.as_ref().filter(|_| req.wan_verified == Some(true)),
+        req.wan_verified == Some(false),
+        requires_stop,
+        &row.request_id,
+        priority,
+        req.held_sent_at_ms,
+        files,
+        req.reply.as_deref() == Some("none"),
+        req.scheduler_fire.as_ref(),
+    );
+    HeldMarker { marker, requires_stop, effective_tier }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::storage::jekt_held::HeldJekt;
+
+    fn row(tier: &str, sig: Option<bool>, message: &str) -> HeldJekt {
+        HeldJekt {
+            request_id: "req-inbox-1".into(),
+            target_uid: "uid-y".into(),
+            target_agent: "agenty".into(),
+            source_agent: "sender".into(),
+            audit_source_uid: "uid-sender".into(),
+            message: message.into(),
+            priority: "normal".into(),
+            jekt_tier: tier.into(),
+            delivery_tier: "host".into(),
+            sig_verified: sig,
+            reagent_verified: None,
+            lan_verified: None,
+            channel_verified: None,
+            is_transcript_request: false,
+            transcript_request_escalate_forced: false,
+            files_json: String::new(),
+            sent_at_ms: 1_000,
+            expires_at_ms: 1_000 + crate::backend::storage::jekt_held::HELD_TTL_MS,
+            sender_expires_at_ms: None,
+            attempts: 0,
+            last_error: String::new(),
+            hold_reason: String::new(),
+            wan_json: String::new(),
+        }
+    }
+
+    /// A released message's inbox marker is the one a delivery renders: same tag, same TRUST, body included.
+    #[test]
+    fn a_released_marker_is_the_delivery_marker_with_its_body() {
+        let held = row("", Some(true), "the build is green");
+        let m = held_marker(&held, None);
+        assert!(!m.requires_stop);
+        assert!(m.marker.contains("TRUST=host-verified"), "{}", m.marker);
+        assert!(m.marker.contains("MSGID=req-inbox-1"), "{}", m.marker);
+        assert!(m.marker.contains("the build is green"), "{}", m.marker);
+        assert!(m.marker.contains("FROM=sender"), "{}", m.marker);
+    }
+
+    /// `ESCALATE=required` is withheld: the marker keeps the tag and the status fields, and srv's
+    /// fixed line stands in place of the message text.
+    #[test]
+    fn a_required_message_shows_its_marker_and_never_its_body() {
+        let held = row("sensitive", None, "the secret is hunter2");
+        let m = held_marker(&held, None);
+        assert!(m.requires_stop);
+        assert!(m.marker.contains("ESCALATE=required"), "{}", m.marker);
+        assert!(m.marker.contains(WITHHELD_BODY), "{}", m.marker);
+        assert!(!m.marker.contains("hunter2"), "the body is never in the marker: {}", m.marker);
+        assert!(held_requires_stop(&held));
+    }
+
+    /// A verified sender's sensitive message is tagged but not stopped (the existing delivery rule),
+    /// so `inbox` releases it exactly as a delivery would.
+    #[test]
+    fn a_verified_senders_sensitive_message_is_released_with_escalate_none() {
+        let held = row("sensitive", Some(true), "a plan we discussed");
+        let m = held_marker(&held, None);
+        assert!(!m.requires_stop);
+        assert!(m.marker.contains("ESCALATE=none"), "{}", m.marker);
+        assert!(m.marker.contains("a plan we discussed"), "{}", m.marker);
+        assert!(!held_requires_stop(&held));
+    }
 }

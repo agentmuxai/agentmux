@@ -13,6 +13,8 @@ use super::*;
 
 pub(super) const ACTS: &[Act] = &[
     Act { action: "send", tool: "SendMessage", rename: &[] },
+    Act { action: "inbox", tool: "MessageInbox", rename: &[] },
+    Act { action: "peek", tool: "MessagePeek", rename: &[] },
     Act { action: "broadcast", tool: "FleetBroadcast", rename: &[] },
     Act { action: "post", tool: "PostToChannel", rename: &[] },
     Act { action: "read", tool: "ReadChannel", rename: &[] },
@@ -27,6 +29,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
             let (act, args) = pick("Message", ACTS, arguments)?;
             let result = match act.tool {
                 "SendMessage" | "FleetBroadcast" => fleet::call(act.tool, &args, cx).await,
+                "MessageInbox" | "MessagePeek" => inbox_tool::call(act.tool, &args, cx).await,
                 _ => overlap::call(act.tool, &args, cx).await,
             };
             relabeled("Message", ACTS, result)
