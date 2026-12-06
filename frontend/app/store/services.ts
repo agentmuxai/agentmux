@@ -384,9 +384,9 @@ class WorkspaceServiceType {
         return MOS.callBackendService("workspace", "PinBlockToWindow", Array.from(arguments))
     }
 
-    // Unpin a pane: it is an ordinary pane of `showingTabId`, the tab that is showing (it moves there when that is not its own tab)
+    // Unpin a pane: nothing moves; it stays in its own tab, where that tab's layout has it
     // @returns object updates
-    UnpinBlockFromWindow(workspaceId: string, blockId: string, showingTabId: string): Promise<void> {
+    UnpinBlockFromWindow(workspaceId: string, blockId: string): Promise<void> {
         return MOS.callBackendService("workspace", "UnpinBlockFromWindow", Array.from(arguments))
     }
 

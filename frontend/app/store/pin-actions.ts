@@ -33,12 +33,12 @@ export async function pinPane(blockId: string): Promise<void> {
     }
 }
 
-/** Unpin `blockId`: it is an ordinary pane of the tab that is showing (it moves there when that is not its own tab). */
+/** Unpin `blockId`. Nothing moves: it stays in its own tab, where that tab's layout has it, whichever tab is showing. */
 export async function unpinPane(blockId: string): Promise<void> {
     const ws = atoms.workspace();
     if (!ws || !paneIsPinned(blockId)) return;
     try {
-        await services.WorkspaceService.UnpinBlockFromWindow(ws.oid, blockId, atoms.activeTabId() ?? "");
+        await services.WorkspaceService.UnpinBlockFromWindow(ws.oid, blockId);
     } catch (e) {
         say("Not unpinned", String(e instanceof Error ? e.message : e));
     }

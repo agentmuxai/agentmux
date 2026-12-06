@@ -596,7 +596,7 @@ pub(crate) fn backend_set_window_opacity(web_endpoint: &str, auth_key: &str, win
 /// `size: {width, height}` shape (`crates/srv-core/src/backend/obj.rs`'s
 /// `Point`/`WinSize`) since the two crates don't share these types directly
 /// — the wire format is plain JSON either way.
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 pub(crate) fn backend_set_window_pos_and_size(web_endpoint: &str, auth_key: &str, window_id: &str, rect: agentmux_common::ipc::Rect) {
     let Some(addr) = parse_web_endpoint(web_endpoint, "backend_set_window_pos_and_size") else {
         return;

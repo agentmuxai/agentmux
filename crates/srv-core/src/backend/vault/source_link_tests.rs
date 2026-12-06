@@ -73,7 +73,7 @@ fn nothing_leaked(s: &Store, texts: &[String]) {
 }
 
 fn asked(id: &str, f: &[(&str, &str)]) -> UpdateRequest {
-    UpdateRequest { id: id.into(), label: None, fields: fields(f), tags: None, reason: Some(REASON.into()) }
+    UpdateRequest { id: id.into(), label: None, fields: fields(f), tags: None, reason: Some(REASON.into()), pane: String::new() }
 }
 
 #[test]

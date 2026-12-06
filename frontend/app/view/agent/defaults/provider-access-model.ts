@@ -163,6 +163,8 @@ export function filterCounts(
 
 export interface FreeGuide {
     lead: string;
+    /** See `FreeAccess.titleKey`. Absent keeps the shared "Use {name} for free" heading. */
+    titleKey?: "account";
     limits: string;
     /** At most two, as the Free tag's tooltip shows them. */
     catches: string[];
@@ -189,6 +191,7 @@ export function freeGuideFor(provider: string, now: Date): FreeGuide | null {
     if (!tag || !free || free.route !== "signin") return null;
     return {
         lead: free.lead,
+        titleKey: free.titleKey,
         limits: free.limits.text,
         catches: free.catches.slice(0, 2).map((c) => c.text),
         signupUrl: free.signupUrl,

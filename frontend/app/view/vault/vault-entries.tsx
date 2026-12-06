@@ -22,11 +22,13 @@ import { CARD_BRANDS } from "./vault-card";
 import { kindsIn, SECTION_LABELS, vaultKind } from "./vault-kinds";
 import { kindIcon } from "./vault-kind-style";
 import { StatusPills } from "./vault-status-pills";
+import { createDetailsCard, DetailsButton, DetailsPanel, newPanelId, type DetailsCard } from "./vault-details-card";
+import { entrySubtitle } from "./vault-subtitle";
 import { copyCheck, machineCopy, MachineCopyLine } from "./vault-source";
 import { CopyPlaceButton, isBacked, isLinked, LinkedBadges, LinkedDetails } from "./vault-linked";
 import { ensureBrowserProfiles, profileById } from "@/app/view/browser/browser-profiles";
 import { EntryGrants } from "./vault-entry-grants";
-import { canShare, ShareButton } from "./vault-share";
+import { canShare, VaultShareDialog } from "./vault-share";
 import { checkSource, deleteEntry, revokeGrant, vaultEntries, vaultList } from "./vault-store";
 import { VaultSectionBox } from "./vault-section";
 import { vaultNameOf, VaultMoveDialog } from "./vault-vaults";
@@ -127,40 +129,106 @@ function EntryLabel(props: { entry: VaultEntryInfo }): JSX.Element {
     );
 }
 
-/** The main value's last characters, and a card's brand before them. A linked entry has no value to show. */
+/** The main value's last characters, a card's brand before them, and how many standing grants the entry has: the one place a
+ *  grant shows on the row (each one is in the panel). A linked entry has no value to show. */
 function EntryValue(props: { entry: VaultEntryInfo }): JSX.Element {
-    if (isLinked(props.entry.fields)) return <td class="warden-manager-dim vault-value">{isBacked(props.entry.fields) ? t("vault.backed.noValue") : t("vault.linked.noValue")}</td>;
+    const grants = () => props.entry.grants.length;
     return (
-        <td class="warden-manager-mono vault-value">
-            <Show when={props.entry.kind === "card" && CARD_BRANDS[props.entry.fields.brand ?? ""]}>
-                {(brand) => <Pill>{brand()}</Pill>}
-            </Show>{" "}
-            <span class="vault-last-four">{props.entry.tail ? `•••• ${props.entry.tail}` : "••••"}</span>
+        <td class={isLinked(props.entry.fields) ? "warden-manager-dim vault-value" : "warden-manager-mono vault-value"}>
+            <Show
+                when={!isLinked(props.entry.fields)}
+                fallback={isBacked(props.entry.fields) ? t("vault.backed.noValue") : t("vault.linked.noValue")}
+            >
+                <Show when={props.entry.kind === "card" && CARD_BRANDS[props.entry.fields.brand ?? ""]}>
+                    {(brand) => <Pill>{brand()}</Pill>}
+                </Show>{" "}
+                <span class="vault-last-four">{props.entry.tail ? `•••• ${props.entry.tail}` : "••••"}</span>
+            </Show>
+            <Show when={grants() > 0}>
+                <span class="vault-agents-count" {...tip(t("vault.agents.count", { count: grants() }))}>
+                    <i class="fa-solid fa-robot" aria-hidden="true" />
+                    <span class="vault-sr-only">{t("vault.agents.count", { count: grants() })}</span>
+                    <span aria-hidden="true">{grants()}</span>
+                </span>
+            </Show>
         </td>
     );
 }
 
-/** What a row offers: show or copy its value (a linked entry has none: its place is copied instead), change it, move
- *  it, read its history, put an earlier value back, delete it. */
-function EntryActions(props: { entry: VaultEntryInfo; on: (what: "reveal" | "change" | "move" | "history" | "versions" | "delete") => void; onError: (message: string | null) => void }): JSX.Element {
+type RowAction = "reveal" | "change" | "move" | "history" | "versions" | "delete" | "share";
+
+/** What a row keeps: show or copy its value (a linked entry has none: its place is copied instead), change it, and the Details
+ *  button that opens the rest. */
+function RowButtons(props: { entry: VaultEntryInfo; card: DetailsCard; panelId: string; on: (what: RowAction) => void; onError: (message: string | null) => void }): JSX.Element {
     return (
         <td class="vault-actions">
             <Show when={!isLinked(props.entry.fields)} fallback={<CopyPlaceButton entry={props.entry} onError={props.onError} />}>
                 <IconButton icon="eye" label={t("vault.entries.showCopy")} density="compact" onClick={() => props.on("reveal")} />
             </Show>
             <IconButton icon="pen" label={t("vault.entries.change")} density="compact" onClick={() => props.on("change")} />
+            <DetailsButton label={props.entry.label} card={props.card} panelId={props.panelId} />
+        </td>
+    );
+}
+
+/** What the panel offers besides the details: move it, share it, read its history, put an earlier value back, delete it. Each
+ *  closes the panel first, since its dialog belongs to the list, not to the panel. */
+function PanelFooter(props: { entry: VaultEntryInfo; on: (what: RowAction) => void }): JSX.Element {
+    return (
+        <div class="vault-details__footer">
+            <Button density="compact" icon="book" onClick={() => props.on("history")}>
+                {t("vault.entries.history")}
+            </Button>
+            <Show when={props.entry.versions > 0}>
+                <Button density="compact" icon="rotate-left" onClick={() => props.on("versions")}>
+                    {t("vault.entries.earlier")}
+                </Button>
+            </Show>
             <Show when={vaultList().length > 1}>
-                <IconButton icon="folder-open" label={t("vault.entries.move")} density="compact" onClick={() => props.on("move")} />
+                <Button density="compact" icon="folder-open" onClick={() => props.on("move")}>
+                    {t("vault.entries.move")}
+                </Button>
             </Show>
             <Show when={canShare(props.entry)}>
-                <ShareButton entry={props.entry} />
+                <Button density="compact" icon="share" onClick={() => props.on("share")}>
+                    {t("vault.share.button")}
+                </Button>
             </Show>
-            <IconButton icon="book" label={t("vault.entries.history")} density="compact" onClick={() => props.on("history")} />
-            <Show when={props.entry.versions > 0}>
-                <IconButton icon="rotate-left" label={t("vault.entries.earlier")} density="compact" onClick={() => props.on("versions")} />
-            </Show>
-            <IconButton icon="trash" label={t("vault.entries.delete")} density="compact" onClick={() => props.on("delete")} />
-        </td>
+            <Button density="compact" tone="danger" icon="trash" onClick={() => props.on("delete")}>
+                {t("vault.entries.delete")}
+            </Button>
+        </div>
+    );
+}
+
+/** What an entry's panel holds: its facts (id, Vault, dates), its plain details, its standing grants and shares, and the footer. */
+function PanelBody(props: { entry: VaultEntryInfo; revoke: (grant: string) => void; on: (what: RowAction) => void; onError: (message: string | null) => void }): JSX.Element {
+    const e = () => props.entry;
+    return (
+        <div class="vault-details">
+            <h4 class="vault-details__title">
+                {e().label} <Pill>{vaultKind(e().kind)?.label ?? e().kind}</Pill>
+            </h4>
+            <dl class="vault-details__facts">
+                <dt>{t("vault.details.id")}</dt>
+                <dd class="warden-manager-mono vault-id">{e().id}</dd>
+                <Show when={vaultList().length > 1}>
+                    <dt>{t("vault.details.vault")}</dt>
+                    <dd>{vaultNameOf(e().vault_id)}</dd>
+                </Show>
+                <dt>{t("vault.details.created")}</dt>
+                <dd>{formatWhen(e().created_at)}</dd>
+                <dt>{t("vault.details.changed")}</dt>
+                <dd>{formatWhen(e().updated_at)}</dd>
+                <dt>{t("vault.details.lastUsed")}</dt>
+                <dd>{formatWhen(e().last_used_at)}</dd>
+            </dl>
+            <div class="warden-manager-dim vault-details__more">
+                <EntryDetails entry={e()} showVault={false} onError={props.onError} />
+            </div>
+            <EntryGrants entry={e()} revoke={props.revoke} />
+            <PanelFooter entry={e()} on={props.on} />
+        </div>
     );
 }
 
@@ -198,7 +266,7 @@ export function narrowedEntries(entries: VaultEntryInfo[], filter: string, soonO
     return entries.filter((e) => entryMatches(e, filter) && (!soonOnly || expiringSoon(e)));
 }
 
-type EntryAction = "reveal" | "change" | "move" | "history" | "versions" | "delete";
+type EntryAction = RowAction;
 
 export interface VaultEntriesProps {
     section: VaultSection;
@@ -220,6 +288,7 @@ function createEntriesState(props: VaultEntriesProps) {
     const [versionsOf, setVersionsOf] = createSignal<VaultEntryInfo | null>(null);
     const [moving, setMoving] = createSignal<VaultEntryInfo | null>(null);
     const [historyOf, setHistoryOf] = createSignal<VaultEntryInfo | null>(null);
+    const [sharing, setSharing] = createSignal<VaultEntryInfo | null>(null);
     const [error, setError] = createSignal<string | null>(null);
     const inSection = createMemo(() => entriesOf(vaultEntries(), props.section, props.vault));
     const narrowing = () => isNarrowing(props.filter ?? "", !!props.soonOnly);
@@ -237,7 +306,7 @@ function createEntriesState(props: VaultEntriesProps) {
     };
     const revoke = (id: string, origin: string) => void guarded(() => revokeGrant(id, origin));
     const act = (what: EntryAction, e: VaultEntryInfo) => {
-        const open = { reveal: setRevealing, move: setMoving, history: setHistoryOf, versions: setVersionsOf, delete: setDeleting };
+        const open = { reveal: setRevealing, move: setMoving, history: setHistoryOf, versions: setVersionsOf, delete: setDeleting, share: setSharing };
         if (what === "change") setForm({ mode: "edit", entry: e });
         else open[what](e);
     };
@@ -247,64 +316,56 @@ function createEntriesState(props: VaultEntriesProps) {
         setDeleting(null);
     };
     const add = () => setForm({ mode: "new", section: props.section, vault: props.vault });
-    return { form, setForm, deleting, setDeleting, revealing, setRevealing, versionsOf, setVersionsOf, moving, setMoving, historyOf, setHistoryOf, error, setError, narrowing, rows, count, revoke, act, confirmDelete, add };
+    return { form, setForm, deleting, setDeleting, revealing, setRevealing, versionsOf, setVersionsOf, moving, setMoving, historyOf, setHistoryOf, sharing, setSharing, error, setError, narrowing, rows, count, revoke, act, confirmDelete, add };
 }
 
 type EntriesState = ReturnType<typeof createEntriesState>;
 
-/** A section's rows. The columns are named for a screen reader only: each section would repeat them, and a row
- *  reads without them. A section of one kind has no Kind column, since its name says it. */
-function EntryTable(props: { s: EntriesState; section: VaultSection; showVault: boolean }): JSX.Element {
+/** One entry's row: its chip, label, pills and subtitle, the masked tail and the agents count, and the buttons it keeps. The rest is in the
+ *  panel that the label block and the Details button open. */
+function EntryRow(props: { entry: VaultEntryInfo; s: EntriesState; containWithin: () => HTMLElement | null | undefined }): JSX.Element {
+    const e = props.entry;
     const s = props.s;
-    const kinds = () => kindsIn(props.section).length > 1;
+    const card = createDetailsCard(e.id);
+    const panelId = newPanelId();
+    // Each action opens a dialog the list owns, so the panel is closed first.
+    const on = (what: RowAction) => {
+        card.dismiss("outside");
+        s.act(what, e);
+    };
     return (
-        <table class="warden-manager-table vault-table vault-entry-table">
-            {/* In a wide pane these give every section the same column widths (vault-view.scss). */}
-            <colgroup>
-                <col class="vault-col-label" />
-                <Show when={kinds()}>
-                    <col class="vault-col-kind" />
-                </Show>
-                <col />
-                <col class="vault-col-value" />
-                <col class="vault-col-when" />
-                <col class="vault-col-actions" />
-            </colgroup>
+        <tr data-entry={e.id}>
+            <td class="vault-entry-main">
+                <div class="vault-entry-zone" onPointerEnter={card.zone.onPointerEnter} onPointerMove={card.zone.onPointerMove} onPointerLeave={card.zone.onPointerLeave}>
+                    <EntryLabel entry={e} />
+                    <div class="warden-manager-dim vault-entry-subtitle">{entrySubtitle(e, entryDetails(e))}</div>
+                </div>
+            </td>
+            <EntryValue entry={e} />
+            <RowButtons entry={e} card={card} panelId={panelId} on={on} onError={s.setError} />
+            <DetailsPanel label={e.label} card={card} panelId={panelId} containWithin={props.containWithin}>
+                <PanelBody entry={e} revoke={(grant) => s.revoke(e.id, grant)} on={on} onError={s.setError} />
+            </DetailsPanel>
+        </tr>
+    );
+}
+
+/** A section's rows. The columns are named for a screen reader only: each section would repeat them, and a row reads without them. */
+function EntryTable(props: { s: EntriesState }): JSX.Element {
+    let table: HTMLTableElement | undefined;
+    // The panel stays inside the Vault pane (at 200% zoom it would otherwise run off a narrow one).
+    const pane = () => table?.closest<HTMLElement>(".vault-view");
+    return (
+        <table class="warden-manager-table vault-table vault-entry-table" ref={table}>
             <thead class="vault-entry-columns">
                 <tr>
                     <th>{t("vault.entries.colLabel")}</th>
-                    <Show when={kinds()}>
-                        <th>{t("vault.entries.colKind")}</th>
-                    </Show>
-                    <th>{t("vault.entries.colDetails")}</th>
                     <th>{t("vault.entries.colValue")}</th>
-                    <th>{t("vault.entries.colChanged")}</th>
                     <th />
                 </tr>
             </thead>
             <tbody>
-                <For each={s.rows()}>
-                    {(e) => (
-                        <tr data-entry={e.id}>
-                            <td>
-                                <EntryLabel entry={e} />
-                                <span class="warden-manager-mono warden-manager-dim vault-id" {...tip(e.id)}>
-                                    {e.id}
-                                </span>
-                                <EntryGrants entry={e} revoke={(grant) => s.revoke(e.id, grant)} />
-                            </td>
-                            <Show when={kinds()}>
-                                <td class="vault-kind">{vaultKind(e.kind)?.label ?? e.kind}</td>
-                            </Show>
-                            <td class="warden-manager-dim vault-details">
-                                <EntryDetails entry={e} showVault={props.showVault} onError={s.setError} />
-                            </td>
-                            <EntryValue entry={e} />
-                            <td class="warden-manager-dim vault-when">{formatWhen(e.updated_at)}</td>
-                            <EntryActions entry={e} on={(what) => s.act(what, e)} onError={s.setError} />
-                        </tr>
-                    )}
-                </For>
+                <For each={props.s.rows()}>{(e) => <EntryRow entry={e} s={props.s} containWithin={pane} />}</For>
             </tbody>
         </table>
     );
@@ -319,6 +380,7 @@ function EntryDialogs(props: { s: EntriesState }): JSX.Element {
             <Show when={s.revealing()}>{(entry) => <VaultRevealDialog entry={entry()} onClose={() => s.setRevealing(null)} />}</Show>
             <Show when={s.moving()}>{(entry) => <VaultMoveDialog entry={entry()} onClose={() => s.setMoving(null)} />}</Show>
             <Show when={s.versionsOf()}>{(entry) => <VaultVersionsDialog entry={entry()} onClose={() => s.setVersionsOf(null)} />}</Show>
+            <Show when={s.sharing()}>{(entry) => <VaultShareDialog entry={entry()} onClose={() => s.setSharing(null)} />}</Show>
             <Show when={s.historyOf()}>{(e) => <VaultHistoryDialog entryId={e().id} label={e().label} onClose={() => s.setHistoryOf(null)} />}</Show>
             <Show when={s.deleting()}>{(e) => <DeleteEntryConfirm entry={e()} onConfirm={s.confirmDelete} onCancel={() => s.setDeleting(null)} />}</Show>
         </>
@@ -350,7 +412,7 @@ export function VaultEntries(props: VaultEntriesProps): JSX.Element {
                             ⚠ {s.error()}
                         </div>
                     </Show>
-                    <EntryTable s={s} section={props.section} showVault={!props.vault} />
+                    <EntryTable s={s} />
                 </VaultSectionBox>
             </Show>
             <EntryDialogs s={s} />

@@ -225,6 +225,12 @@ fn settle_pinned(state: &AppState, all: &[IdentityAccount], dup: &IdentityAccoun
             continue;
         }
         let Some(login) = linked_login(state, all, &agent, provider).filter(|l| l.id != dup.id) else { continue };
+        // Its old login's failure is not the new login's: cleared as a relink clears it, before the pane names
+        // another account (the episode scan charges a stored failure to the account the pane runs on).
+        if super::blocking_failure(&pane).is_some() {
+            crate::backend::blockcontroller::core::persist_last_failure(&pane.oid, None, &Some(state.mstore.clone()), &Some(state.event_bus.clone()));
+            super::after_clearing();
+        }
         if stopped(&pane) {
             super::switch::refresh_auth_env(state, &pane, login, provider);
             crate::server::prep::set_block_meta(state, &[pane.oid.as_str()], &[(crate::backend::agent_state::RUN_ACCOUNT_META_KEY, serde_json::json!(login.id))]);

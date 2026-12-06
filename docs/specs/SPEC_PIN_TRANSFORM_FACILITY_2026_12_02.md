@@ -92,7 +92,7 @@ The requirement: pinning a pane moves nothing on screen, for any pane of a tab (
 
 ### 9.3 Unpin in a tab that is not the pane's own
 
-The pane becomes an ordinary pane of the tab that is showing: its blocks move there, it leaves its own tab's layout and enters the other's as a band on the edge it was on, at its own thickness (both read from its own tab's layout before the move). This is the one place where panes move: the showing tab's panes make room. A pane that ran the length of an edge keeps its place and size; a pane from the middle of a split goes to its nearest edge. The transform removes this approximation.
+Nothing moves. The pane stays a pane of its own tab, at the place and size that tab's layout has it now (including a move or a resize made while it was pinned), and the pin goes: the tab that is showing stops drawing it, and switching back to the pane's own tab shows it there. Unpinning is the same one reducer command in every tab, so the page sends no tab and srv reads none. (Until 2026-12-05 the pane moved into the tab that was showing, onto the edge it was on; the operator replaced that, see section 14.)
 
 ### 9.4 Focus
 
@@ -124,7 +124,7 @@ The pin shelf tab, the `BlockPinned` and `BlockUnpinned` events (one `PinsChange
 ### 9.9 Tests
 
 - srv reducer: pin and unpin move nothing; one pin per window; the lone and maximized refusals; a pane left alone is unpinned; the pin follows a move inside the window and is dropped across windows, on close, park, tab close and tab move.
-- srv service: every tab's layout tree, block list and block parent are identical before and after a pin, and after an unpin in the pane's own tab; unpin in another tab moves the pane (and its whole stack) onto its edge; refusals change nothing.
+- srv service: every tab's layout tree, block list and block parent are identical before and after a pin, and after an unpin; an unpin changes no tab, layout or block whichever tab is showing, including for a pane moved or resized while it was pinned and for a pane with several pane tabs; refusals change nothing.
 - srv boot: a stored shelf becomes a tab; pins that name no pane of the workspace are dropped.
 - Page: the leaf moves into the slot and back, keeps the caret, and is removed with its pane; the slot has the tile's exact box; focus follows the rules of 9.4.
 
@@ -175,3 +175,7 @@ Section 9.9 lists them. Add per transform step the vectors named in 11. The stag
 - **launcher and mcp:** `launcher/src/{diag.rs,ipc/server.rs,reducer/mod.rs,reducer/tests.rs}`, `mcp/src/{tool_schemas.rs,tools/panes.rs,tests/tool_list.snapshot.json}`.
 - **Page:** `app/store/{pin-state,pin-actions,pin-focus,pin-region,services,command-registry,focusManager,keymodel-nav,keymodel-blockcreate,block-layout-actions}.ts`, `app/workspace/{pin-layer.tsx,pinned-pane-displayed.tsx,workspace.tsx,mounted-panes.ts}`, `app/block/{block-body-turn.ts,blockframe.tsx,pin-menu.ts,pin-to-window.tsx}`, `app/element/{pane-alone.ts,PaneChrome.tsx}`, `app/tab/{tabcontent.tsx,pane-leaf-members.tsx}`, `app/mixins.scss`, `layout/lib/{TileLayout.core.tsx,layoutModel.ts,tilelayout.scss}`, `types/srv-types.d.ts`; deleted `app/workspace/{pin-band.ts,pin-band-view.tsx,pin-band.test.ts}`.
 - **Docs and bookkeeping:** this spec, `SPEC_PIN_PANE_TO_WINDOW_2026_11_23.md` (superseded), `docs/specs/INDEX.md`, `scripts/function-sizes.baseline`, one changeset.
+
+## 14. Deferred: fitting the pinned pane into the other tabs' layouts (2026-12-05)
+
+Sections 3 to 5 (the transform: the other tabs lay themselves out around a pinned pane) are shelved. The operator's direction on 2026-12-05: a pinned pane stays what stage 0 built, a convenience overlay drawn over the other tabs of its window, and nothing tries to fit it into their layouts for now. The operator also changed unpinning: when a pane is pinned, another tab is shown, and the pane is then unpinned, it goes back to its own tab and its original place, simply disappears from the tab showing, and is there again when the person switches back to its own tab. Nothing moves into the tab that was showing. Section 9.3 is that rule; the transform stays here as an idea to take up again if the overlay is not enough.

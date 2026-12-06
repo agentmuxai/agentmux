@@ -159,6 +159,9 @@ pub struct UpdateRequest {
     pub tags: Option<Vec<String>>,
     #[serde(default)]
     pub reason: Option<String>,
+    /// The asking agent's own pane, set by srv from who asked and never read from the call: a proposal's card is drawn there.
+    #[serde(skip)]
+    pub pane: String,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -450,7 +453,7 @@ pub fn update_details_for(store: &Store, req: &UpdateRequest, agent: &str, own_p
     let mut proposed = Vec::new();
     let mut failed = Vec::new();
     for (field, value) in &proposals {
-        match super::proposals::propose(store, &id, field, value, agent, &reason) {
+        match super::proposals::propose(store, &id, field, value, agent, &req.pane, &reason) {
             Ok(()) => proposed.push(format!("field {field}")),
             Err(e) => failed.push(format!("{field}: {e}")),
         }

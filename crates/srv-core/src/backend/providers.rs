@@ -54,13 +54,11 @@ pub struct AppServerConfig {
     pub fallback_output_format: &'static str,
 }
 
-/// How far AgentMux stands behind a harness: the lab's own door (`FirstClass`), or one that is installable and works
-/// but is not promised (`Preview`). It decides the picker, the defaults and the docs, and nothing about containers.
-/// An agent already running a preview harness is unaffected.
+/// How a harness got here: built in (`FirstClass`, the standard harnesses: every built-in one) or registered by the
+/// person with a manifest (`Custom`). It decides nothing about containers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tier {
     FirstClass,
-    Preview,
     /// A harness the person registered with a manifest (`providers_custom.rs`): AgentMux promises nothing about it.
     Custom,
 }
@@ -70,7 +68,6 @@ impl Tier {
     pub fn as_str(self) -> &'static str {
         match self {
             Tier::FirstClass => "first_class",
-            Tier::Preview => "preview",
             Tier::Custom => "custom",
         }
     }
@@ -84,7 +81,7 @@ impl Tier {
 pub struct ProviderConfig {
     /// Canonical provider identifier (e.g. `"claude"`).
     pub id: &'static str,
-    /// First-class door or preview harness (`Tier`). Kept equal to the frontend catalog's `tier`.
+    /// Built in or registered by the person (`Tier`). Kept equal to the frontend catalog's `tier`.
     pub tier: Tier,
     /// Executable name on PATH (e.g. `"claude"`).
     pub cli_command: &'static str,

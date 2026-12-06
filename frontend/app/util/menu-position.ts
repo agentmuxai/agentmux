@@ -58,6 +58,11 @@ export interface MenuPositionRequest {
      * edge up with the container's right edge, not the button's.
      */
     alignToAnchorSide?: boolean;
+    /**
+     * With `containWithin`: when there is no room below the anchor but more above, open above it (a row near the bottom of a pane).
+     * Off by default: above a pane's bar is its header.
+     */
+    flipAbove?: boolean;
 }
 
 export interface MenuPositionResult {
@@ -389,6 +394,7 @@ async function computeContainedPosition(
                 crossAxis: request.offsetCrossAxis ?? 0,
                 alignmentAxis: request.offsetAlignmentAxis,
             }),
+            ...(request.flipAbove ? [flip({ boundary: viewport, padding: 0, crossAxis: false, fallbackStrategy: "bestFit" })] : []),
             shift({ boundary: { ...boundary } as DOMRect, padding: 0 }),
             size({
                 boundary: { ...boundary } as DOMRect,

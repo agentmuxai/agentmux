@@ -26,6 +26,7 @@ import { CLIP, clip } from "@/app/view/vault/vault-clip";
 import { Clipped, createUseAnswer, promptTitle, UseQuestion } from "@/app/view/vault/vault-use-question";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import type { VaultRequest } from "@/types/rpc/VaultRequest";
+import { startVaultProposalCards } from "./vault-proposal-cards";
 import "./vault-request-card.scss";
 
 function CardBody(props: { children: JSX.Element }): JSX.Element {
@@ -146,6 +147,8 @@ export function startVaultRequestCards(): void {
     // Requests made before this window started. Only the requests: reading the
     // entries could make the keychain ask the person at startup.
     void refreshVaultRequests();
+    // An agent's proposal to change where a login is offered is a card in its pane too.
+    startVaultProposalCards();
 }
 
 /** Tests only. */

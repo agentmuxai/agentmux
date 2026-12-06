@@ -14,7 +14,7 @@
 //! reconnect forgets it ([`forget_connection`]), so a tmux installed or removed in between is
 //! seen. A failed probe is never cached.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -119,6 +119,16 @@ pub enum ProbeError {
     Timeout { after: Duration },
     /// The `tmux:path` setting's value is not a value a command can carry.
     BadPathOverride,
+}
+
+impl ProbeError {
+    /// A definite "there is no usable tmux here" — it was not found, or it is too old. Only a
+    /// definite answer is remembered for the life of the connection ([`note_missing`]); a failure
+    /// that can pass (a timeout, a dropped connection, a program that could not be run) is not,
+    /// and the next pane asks again.
+    pub fn is_definite_missing(&self) -> bool {
+        matches!(self, ProbeError::NotFound { .. } | ProbeError::TooOld { .. })
+    }
 }
 
 impl std::fmt::Display for ProbeError {
@@ -233,6 +243,10 @@ pub fn forget_connection(connection: &str) {
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .remove(&key);
+    missing()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(&key);
 }
 
 /// Forget every cached probe (srv shutting down, or a test).
@@ -241,6 +255,42 @@ pub fn forget_all() {
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .clear();
+    missing()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clear();
+}
+
+/// Connections where tmux was found missing or too old since srv started (§4.5). A pane that
+/// needed it then becomes a plain SSH terminal, and a restart of that pane must not come back to
+/// the durable controller and the same failed probe (the fallback's guard and the start
+/// condition must agree, or the pane restarts for ever). Only a definite answer is recorded
+/// ([`ProbeError::is_definite_missing`]); it lasts until srv restarts or [`forget_connection`].
+pub fn note_missing(connection: &str) {
+    missing()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(canonical(connection));
+}
+
+/// Whether [`note_missing`] recorded this connection since srv started.
+pub fn known_missing(connection: &str) -> bool {
+    missing()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .contains(&canonical(connection))
+}
+
+/// The canonical name a connection is remembered under (the one `probe_cached` keys on too).
+fn canonical(connection: &str) -> String {
+    ConnTarget::parse(connection)
+        .map(|target| target.name())
+        .unwrap_or_else(|_| connection.trim().to_string())
+}
+
+fn missing() -> &'static Mutex<HashSet<String>> {
+    static MISSING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    MISSING.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
 struct Cached {

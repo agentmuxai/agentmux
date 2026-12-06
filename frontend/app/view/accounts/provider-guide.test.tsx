@@ -259,7 +259,9 @@ describe("the tile guides draw", () => {
     it("Grok Build's sign-in in plain view, with its docs page", () => {
         const { container } = render(() => <ProviderGuideInside guide={guideFor("xai")!} />);
         expect(container.querySelector("details")).toBeNull();
-        expect(screen.getByText("Grok Build signs in inside the agent")).toBeTruthy();
+        expect(screen.getByText("Sign in with your Grok or X account")).toBeTruthy();
+        expect(screen.getByText(/SuperGrok or X Premium subscription on it is used/)).toBeTruthy();
+        expect(screen.getByText("Free, Plus, Premium, Super, Ultra")).toBeTruthy();
         screen.getByRole("button", { name: "Grok Build docs" }).click();
         expect(openLink).toHaveBeenCalledWith("https://docs.x.ai/build/overview");
     });

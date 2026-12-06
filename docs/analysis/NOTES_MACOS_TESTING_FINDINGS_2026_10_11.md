@@ -143,7 +143,7 @@ After the tear-off crash (F1) the app restarted itself and restored its windows.
 Cleanup: the 15 extra windows were closed with `api.closeWindowByLabel`, leaving the main window.
 
 **To do (not built):**
-- Save window positions on macOS: a move/resize observer on each window's `NSWindow` feeding the same `SetWindowPosAndSize` write-through, plus `last_rect` in the launcher snapshot.
+- **Done:** save window positions on macOS. The CEF window delegate's `on_window_bounds_changed` (and one write at registration) feeds the same `SetWindowPosAndSize` write-through; a plain restart reopens each window from its row (`open_restored_window`), and a crash restart reads the row too, since the launcher is told no positions on macOS. A window saved on a display that is gone opens at the default place.
 - Find the source of the extra rows: log `Client.windowids` count at every launch and quit, then repeat crash restarts at different moments of a restore.
 - Read `backend_close_window`'s response with a longer timeout, or log a timeout as a timeout rather than as a failed close.
 

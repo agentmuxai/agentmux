@@ -28,6 +28,7 @@ import { VaultEntries } from "./vault-entries";
 import { VaultEntryForm } from "./vault-entry-form";
 import { isBacked, isLinked, linkFields, uncheckedDays } from "./vault-linked";
 import { sourceCheck } from "./vault-source";
+import { resetPinnedCard } from "./vault-details-card";
 import { refreshVault } from "./vault-store";
 
 const PLACE = { source_kind: "aws-secret", source_location: "prod/invoice-sync", source_key: "api.token", source_region: "eu-west-1" };
@@ -54,6 +55,11 @@ const entry = (over: Partial<VaultEntryInfo> = {}): VaultEntryInfo => ({
 
 const calls = (op: string) => vault.mock.calls.filter((c) => c[0] === op).map((c) => c[1] ?? {});
 const row = (id: string) => document.querySelector(`tr[data-entry="${id}"]`) as HTMLElement;
+/** Opens an entry's details panel (it lives in document.body, outside the row) and returns it. */
+const openPanel = (label: string): HTMLElement => {
+    fireEvent.click(screen.getByRole("button", { name: `Details of ${label}` }));
+    return document.querySelector<HTMLElement>(".vault-details")!;
+};
 
 beforeEach(() => {
     vault.mockClear();
@@ -61,7 +67,10 @@ beforeEach(() => {
     uses = [];
     entries = [];
 });
-afterEach(cleanup);
+afterEach(() => {
+    resetPinnedCard();
+    cleanup();
+});
 
 describe("a linked entry's fields and what a check of its place found", () => {
     it("is marked by link: only, and saves a date of last change for a link alone", () => {
@@ -106,18 +115,22 @@ describe("a linked entry in the list", () => {
         const line = row("api-key-invoice");
         expect(line.textContent).toContain("Linked");
         expect(line.textContent).toContain("Readable outside the Vault");
-        expect(line.textContent).toContain("Kept at: AWS secret prod/invoice-sync, key api.token");
-        expect(line.querySelector('[data-check="present"]')?.textContent).toContain("it is there, checked");
-        expect(line.querySelector("[data-unchecked]")?.textContent).toContain("unchecked for 45 days");
-        expect(line.querySelector('[data-said="readers"]')?.textContent).toBe("Read by: invoice-sync (lambda): at run time; release (workflow): on a tag");
-        expect(line.querySelector('[data-said="rotated"]')?.textContent).toBe("Last changed, as recorded: 2026-10-01");
-        expect(line.querySelector('[data-said="copies"]')?.textContent).toBe("Also kept at: github-secret: example-org/example-app#EXAMPLE_TOKEN");
         expect(line.querySelector(".vault-value")?.textContent).toBe("no value kept");
         expect(screen.queryByRole("button", { name: "Show or copy" })).toBeNull();
 
         fireEvent.click(screen.getByRole("button", { name: "Copy the place" }));
         await waitFor(() => expect(copied).toHaveBeenCalledWith("prod/invoice-sync"));
-        fireEvent.click(screen.getByRole("button", { name: "Check the place" }));
+
+        // Where the key is kept, who reads it and what a check found are in the entry's panel, not on the row.
+        const panel = openPanel("Invoice provider key");
+        expect(line.textContent).not.toContain("Kept at:");
+        expect(panel.textContent).toContain("Kept at: AWS secret prod/invoice-sync, key api.token");
+        expect(panel.querySelector('[data-check="present"]')?.textContent).toContain("it is there, checked");
+        expect(panel.querySelector("[data-unchecked]")?.textContent).toContain("unchecked for 45 days");
+        expect(panel.querySelector('[data-said="readers"]')?.textContent).toBe("Read by: invoice-sync (lambda): at run time; release (workflow): on a tag");
+        expect(panel.querySelector('[data-said="rotated"]')?.textContent).toBe("Last changed, as recorded: 2026-10-01");
+        expect(panel.querySelector('[data-said="copies"]')?.textContent).toBe("Also kept at: github-secret: example-org/example-app#EXAMPLE_TOKEN");
+        fireEvent.click(within(panel).getByRole("button", { name: "Check the place" }));
         await waitFor(() => expect(calls("check_source")).toEqual([{ id: "api-key-invoice" }]));
     });
 
@@ -125,7 +138,7 @@ describe("a linked entry in the list", () => {
         entries = [entry(), entry({ id: "api-key-staging", label: "Staging database", fields: { ...PLACE }, parts_set: ["value"], tail: "k4vz" })];
         await refreshVault();
         render(() => <VaultEntries section="api-keys" />);
-        fireEvent.click(within(row("api-key-invoice")).getByRole("button", { name: "Delete" }));
+        fireEvent.click(within(openPanel("Invoice provider key")).getByRole("button", { name: "Delete" }));
         const asked = await screen.findByRole("dialog");
         expect(asked.textContent).toContain("Delete Invoice provider key?");
         expect(asked.textContent).toContain("This entry holds no value. Deleting it removes the record of where the key lives from this computer. The key itself is not touched.");
@@ -133,7 +146,7 @@ describe("a linked entry in the list", () => {
         fireEvent.click(within(asked).getByRole("button", { name: "Cancel" }));
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-        fireEvent.click(within(row("api-key-staging")).getByRole("button", { name: "Delete" }));
+        fireEvent.click(within(openPanel("Staging database")).getByRole("button", { name: "Delete" }));
         const other = await screen.findByRole("dialog");
         expect(other.textContent).toContain("Its value is deleted from this computer.");
         expect(other.textContent).not.toContain("holds no value");
@@ -153,7 +166,7 @@ describe("a linked entry in the list", () => {
         ];
         await refreshVault();
         render(() => <VaultEntries section="api-keys" />);
-        const said = row("api-key-invoice").querySelector('[data-said="copies"]')!;
+        const said = openPanel("Invoice provider key").querySelector('[data-said="copies"]')!;
         const note = (place: string) => said.querySelector(`[data-copy-check="${place}"]`)!;
         expect(note(ci).textContent?.trim()).toBe("· can't be checked from here");
         expect(note(replica).textContent).toContain("the place last changed on 2026-11-02, after the 2026-10-01 recorded");
@@ -183,9 +196,12 @@ describe("a linked entry in the list", () => {
         render(() => <VaultEntries section="api-keys" />);
         const line = row("api-key-staging");
         expect(line.textContent).not.toContain("Linked");
-        expect(line.textContent).toContain("Machine copy: AWS secret prod/invoice-sync");
+        expect(line.textContent).toContain("•••• k4vz");
         expect(screen.getByRole("button", { name: "Show or copy" })).toBeTruthy();
-        expect(screen.getByRole("button", { name: "Check the machine copy" })).toBeTruthy();
+        const panel = openPanel("Staging database");
+        expect(panel.textContent).not.toContain("Linked");
+        expect(panel.textContent).toContain("Machine copy: AWS secret prod/invoice-sync");
+        expect(within(panel).getByRole("button", { name: "Check the machine copy" })).toBeTruthy();
     });
 });
 
