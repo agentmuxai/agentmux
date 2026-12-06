@@ -8,10 +8,11 @@
  * pane's page being a native window drawn under it (AnchoredPopover cuts it out) is the only care it needs.
  */
 
+import { hoverPanelMayOpen, onHoverPanelsBlocked } from "@/app/drag/drag-session";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { Button } from "@/app/element/ui";
 import { t as tr } from "@/app/i18n/i18n";
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 import { siteLabel } from "./bypass";
 
 export function SitesChip(props: { origins: readonly string[]; agent: string }): JSX.Element {
@@ -23,7 +24,9 @@ export function SitesChip(props: { origins: readonly string[]; agent: string }):
     // (a click focuses the button); the pointer coming back or the chip taking focus again opens it anew.
     const [dismissed, setDismissed] = createSignal(false);
     const [anchor, setAnchor] = createSignal<HTMLElement>();
-    const open = () => !dismissed() && (hover() || focus() || pinned());
+    // While a pane or a tab is dragged no hover panel opens (drag-session.ts); focus and a click are the person's own.
+    const open = () => !dismissed() && ((hover() && hoverPanelMayOpen()) || focus() || pinned());
+    onCleanup(onHoverPanelsBlocked(() => setHover(false)));
     const dismiss = () => {
         setPinned(false);
         setDismissed(true);
@@ -37,6 +40,7 @@ export function SitesChip(props: { origins: readonly string[]; agent: string }):
                 aria-haspopup="true"
                 aria-expanded={open()}
                 onPointerEnter={() => {
+                    if (!hoverPanelMayOpen()) return;
                     setDismissed(false);
                     setHover(true);
                 }}
@@ -46,7 +50,12 @@ export function SitesChip(props: { origins: readonly string[]; agent: string }):
                     setFocus(true);
                 }}
                 onBlur={() => setFocus(false)}
-                onClick={() => (pinned() ? dismiss() : setPinned(true))}
+                onClick={() => {
+                    if (pinned()) return dismiss();
+                    // An explicit click opens it again after Esc or a second click closed it.
+                    setDismissed(false);
+                    setPinned(true);
+                }}
             >
                 {tr("browser.driven.sites", { count: props.origins.length })}
             </Button>

@@ -194,6 +194,9 @@ describe("DrivenByStrip", () => {
         expect(isOpen()).toBe(true);
         fireEvent.mouseDown(document.body);
         expect(isOpen()).toBe(false);
+        // A click on the chip, still focused and under the pointer, opens it again.
+        fireEvent.click(chip);
+        expect(isOpen()).toBe(true);
     });
 
     it("says each power beyond clicks as a chip in the strip, not only in a list", () => {
