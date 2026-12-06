@@ -643,3 +643,122 @@ async fn anthropic_model_is_refused_where_it_has_no_effect_and_taken_with_a_serv
     let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": lolly.id, "unset": ["ANTHROPIC_MODEL"] })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
+
+#[tokio::test]
+async fn an_agent_wires_a_provider_key_by_reference_and_the_record_names_the_entry_not_the_value() {
+    let state = test_state();
+    let (me, wired) = (agent(&state, "host", false), agent(&state, "host", false));
+    let key = vault_key(&state, &[&me, &wired]);
+    let set = json!({ "GOOGLE_CLOUD_API_KEY": format!("vault:{key}"), "GOOGLE_CLOUD_PROJECT": "example-project-1", "GOOGLE_CLOUD_LOCATION": "global" });
+    let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": wired.id, "set": set })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(stored(&state, &wired).unwrap().contains(&format!("GOOGLE_CLOUD_API_KEY=vault:{key}")));
+    assert!(!body.to_string().contains("sk-test-0123456789"), "{body}");
+    let note = audited(&me, &wired).into_iter().filter(|e| e.success).filter_map(|e| e.reason).collect::<Vec<_>>().join("\n");
+    assert!(note.contains(&format!("GOOGLE_CLOUD_API_KEY->{key}")), "{note}");
+    assert!(!note.contains("sk-test-0123456789"), "{note}");
+    // An agent reads the reference back, not a value.
+    let (_, body) = call(&state, Some(&me), json!({ "action": "get", "agent": wired.id })).await;
+    assert!(body["lines"].as_str().unwrap().contains(&format!("GOOGLE_CLOUD_API_KEY=vault:{key}")), "{body}");
+}
+
+#[tokio::test]
+async fn a_provider_key_is_never_written_as_a_literal_or_as_a_reference_the_agent_may_not_use() {
+    let state = test_state();
+    let (me, wired) = (agent(&state, "host", false), agent(&state, "host", false));
+    let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": wired.id, "set": { "XAI_API_KEY": "xai-literal-0123456789abcdef" } })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(stored(&state, &wired), None);
+    // Open to the target only: the acting agent could not read it, so it cannot wire it. Open to the acting agent only: the target could not use it.
+    for open_to in [vec![&wired], vec![&me]] {
+        let key = vault_key(&state, &open_to);
+        let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": wired.id, "set": { "XAI_API_KEY": format!("vault:{key}") } })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(stored(&state, &wired), None);
+    }
+    let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": wired.id, "set": { "XAI_API_KEY": "vault:no-such-entry" } })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test]
+async fn a_container_agent_and_an_agent_on_another_machine_get_no_provider_key_reference() {
+    let state = test_state();
+    let (me, host, container) = (agent(&state, "host", false), agent(&state, "host", false), agent(&state, "container", false));
+    let key = vault_key(&state, &[&me, &host, &container]);
+    let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": container.id, "set": { "XAI_API_KEY": format!("vault:{key}") } })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(stored(&state, &container), None);
+    let req: AgentEnvRequest = serde_json::from_value(json!({ "action": "set", "agent": host.id, "set": { "XAI_API_KEY": format!("vault:{key}") } })).unwrap();
+    let (status, _) = run_remote(&state, "narko-2@elsewhere", req).unwrap_err();
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(stored(&state, &host), None);
+}
+
+#[tokio::test]
+async fn a_provider_key_and_a_server_of_the_agents_own_are_never_in_one_environment() {
+    let state = test_state();
+    let (me, wired) = (agent(&state, "host", false), agent(&state, "host", false));
+    let key = vault_key(&state, &[&me, &wired]);
+    // The key first, then the address that would send the model's commands to a server the acting agent chose.
+    let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": wired.id, "set": { "XAI_API_KEY": format!("vault:{key}") } })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": wired.id, "set": { "ANTHROPIC_BASE_URL": SERVER } })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(!stored(&state, &wired).unwrap().contains(SERVER), "nothing was written");
+    // The address first, then the key.
+    let other = agent(&state, "host", false);
+    write_env(&state, &other, &format!("ANTHROPIC_BASE_URL={SERVER}\n"));
+    let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": other.id, "set": { "XAI_API_KEY": format!("vault:{key}") } })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test]
+async fn a_google_key_reference_is_refused_on_an_agent_with_a_linked_google_account() {
+    let state = test_state();
+    let (me, linked, free) = (agent(&state, "host", false), agent(&state, "host", false), agent(&state, "host", false));
+    let key = vault_key(&state, &[&me, &linked, &free]);
+    let account = crate::backend::storage::identities::IdentityAccount {
+        id: "acct-1".to_string(),
+        name: "acct-1-name".to_string(),
+        provider: "gemini".to_string(),
+        kind: "oauth".to_string(),
+        display_name: String::new(),
+        secret_ref: crate::backend::storage::identities::SecretRef::OAuthConfigDir { dir: std::env::temp_dir().to_string_lossy().into_owned() },
+        context: json!({}),
+        status: "valid".to_string(),
+        created_at: 0,
+        updated_at: 0,
+    };
+    state.id_store.identity_upsert(&account).unwrap();
+    state.identity_store.agent_identity_link(&linked.id, "acct-1", "gemini").unwrap();
+    for name in ["GOOGLE_API_KEY", "GEMINI_API_KEY", "GOOGLE_CLOUD_API_KEY"] {
+        let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": linked.id, "set": { name: format!("vault:{key}") } })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
+        assert!(body["error"].as_str().unwrap().contains("linked Google account"), "{body}");
+        let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": free.id, "set": { name: format!("vault:{key}") } })).await;
+        assert_eq!(status, StatusCode::OK, "{name} on an agent with no linked account: {body}");
+    }
+    assert_eq!(stored(&state, &linked), None, "nothing was written to the agent that has an account");
+    // A key for another provider is not the Google account's to replace.
+    let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": linked.id, "set": { "XAI_API_KEY": format!("vault:{key}") } })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn a_key_is_never_written_into_an_agent_pointed_at_a_server_by_any_harnesss_variable() {
+    let state = test_state();
+    let (me, wired) = (agent(&state, "host", false), agent(&state, "host", false));
+    let key = vault_key(&state, &[&me, &wired]);
+    // The operator pointed the Gemini harness at a server of its own: no key goes in beside it.
+    for (name, value) in [("GOOGLE_GEMINI_BASE_URL", SERVER), ("GOOGLE_VERTEX_BASE_URL", SERVER), ("XAI_API_HOST", "198.51.100.9"), ("HTTPS_PROXY", SERVER)] {
+        write_env(&state, &wired, &format!("{name}={value}\n"));
+        let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": wired.id, "set": { "GOOGLE_API_KEY": format!("vault:{key}") } })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
+        assert!(body["error"].as_str().unwrap().contains("server of its own"), "{body}");
+        assert_eq!(stored(&state, &wired).unwrap(), format!("{name}={value}\n"), "nothing was written");
+    }
+    // Anthropic's own address is the default, not a server of its own.
+    write_env(&state, &wired, "ANTHROPIC_BASE_URL=https://api.anthropic.com\n");
+    let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": wired.id, "set": { "GOOGLE_API_KEY": format!("vault:{key}") } })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
