@@ -7,6 +7,7 @@
 
 @use "../../mixins.scss";
 @use "../../element/ui/color-section";
+@use "../../element/popover-frame";
 
 .vault-container {
     width: 100%;
@@ -97,14 +98,15 @@
 // accent tone. It wraps at any width, so it needs no sideways scroll; nothing in it is a modal. The count's badge is a
 // wash with the main text on it (as the kit's Pill is), so it reads on every theme; the tone is also in the words.
 .vault-changes {
-    // It shrinks with the pane: at most 45% of the list's height, the lists inside scrolling, so a pile of proposals
-    // never leaves the entries no room (a percentage of the list, not of the window: the pane may be a short split).
+    // It shrinks with the pane: at most 45% of the list's height, and the whole band scrolls (not a proposal squeezed to a sliver of its own),
+    // so a pile of proposals never leaves the entries no room and Accept and Dismiss are always reachable (a percentage of the list, not of
+    // the window: the pane may be a short split).
     flex: 0 1 auto;
     min-height: 0;
     max-height: 45%;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    overflow-y: auto;
     margin-top: var(--space-2);
     padding: var(--space-2);
     border: 1px solid var(--border-color);
@@ -165,9 +167,7 @@
 .vault-changes__list {
     display: flex;
     flex-direction: column;
-    flex: 0 1 auto;
-    min-height: 0;
-    overflow-y: auto;
+    flex: none;
     gap: var(--space-2);
     margin: var(--space-2) 0 0;
     padding: 0;
@@ -263,10 +263,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-1);
-}
-
-.vault-agent-mark {
-    margin-inline-start: var(--space-1);
 }
 
 .vault-use-unseen {
@@ -394,39 +390,6 @@
 // The columns' names are for a screen reader: every section would repeat them, and a row reads without them.
 .vault-entry-columns {
     @include mixins.sr-only;
-}
-
-// An entry's row reads as one unit at every width (the Vault list's three layouts, chosen by the list's room in em
-// of its own text, so they follow the pane's zoom and the text size):
-//  - wide (80em and more): one table, the same column widths in every section, the details taking what is left;
-//  - middle (52em to 80em): each row is a small grid, the label with its id and agents on the left, the details
-//    beside it, the value and the date, then the actions, columns aligned from row to row;
-//  - narrow (under 52em): the row stacks, the label across the top, then the details, value, date and actions.
-// A row is never squeezed to give the label a few letters' width: it changes layout first.
-@container vault (min-width: 80em) {
-    .vault-entry-table {
-        table-layout: fixed;
-    }
-
-    .vault-col-label {
-        width: 22%;
-    }
-
-    .vault-col-kind {
-        width: 9em;
-    }
-
-    .vault-col-value {
-        width: 13em;
-    }
-
-    .vault-col-when {
-        width: 8em;
-    }
-
-    .vault-col-actions {
-        width: 11em;
-    }
 }
 
 .vault-unavailable,
@@ -654,120 +617,166 @@
     }
 }
 
-// An entry's parts, whatever the layout. The label breaks between words, never inside one while it has room; the id is one
-// muted line, cut short (its full text is the tooltip); an agent's chip stays whole on one line, and a line of chips
-// wraps between chips.
-.vault-entry-table td:first-child {
-    overflow-wrap: break-word;
-}
-
-.vault-entry-table .vault-id {
+// An entry's row: the title block (chip, label, pills, subtitle), the masked tail with the agents count, and the buttons it keeps. One grid at
+// every width, so a row reads the same in any pane: wide, they sit on one line; in a narrow list (about 36em of room, which is where a pane lands
+// at 200% zoom) the tail, the count and the buttons wrap to a second line. The details are in the panel (`.vault-details`).
+.vault-table.vault-entry-table {
     display: block;
-    margin-left: 0;
-    overflow: hidden;
-    overflow-wrap: normal;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+
+    thead,
+    colgroup {
+        display: none;
+    }
+
+    tbody {
+        display: block;
+    }
+
+    tr {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 12em auto;
+        grid-template-areas: "main value actions";
+        align-items: center;
+        gap: var(--space-1) var(--space-3);
+        padding: var(--space-2);
+        border-bottom: 1px solid var(--border-color);
+    }
+
+    tbody td {
+        min-width: 0;
+        padding: 0;
+        border-bottom: 0;
+    }
+
+    td.vault-entry-main {
+        grid-area: main;
+    }
+
+    td.vault-value {
+        grid-area: value;
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: var(--space-1) var(--space-2);
+    }
+
+    td.vault-actions {
+        grid-area: actions;
+        display: flex;
+        flex-wrap: nowrap;
+        align-items: center;
+        justify-content: flex-end;
+        gap: var(--space-1);
+        white-space: nowrap;
+    }
 }
 
-.vault-entry-table .vault-grant {
+@container vault (max-width: 36em) {
+    .vault-table.vault-entry-table tr {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas:
+            "main main"
+            "value actions";
+    }
+}
+
+// A list this narrow (about 20em, a pane at 200% zoom and more) has no room for the tail and the buttons side by side: the tail gets a line
+// of its own, and a brand pill that is wider than the line wraps its words.
+@container vault (max-width: 20em) {
+    .vault-table.vault-entry-table tr {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas:
+            "main"
+            "value"
+            "actions";
+    }
+
+    .vault-table.vault-entry-table td.vault-value .ui-pill {
+        max-width: 100%;
+        white-space: normal;
+    }
+}
+
+// The label block: what the pointer rests on to open the panel. The subtitle is one muted line that wraps between words rather than cutting.
+.vault-entry-zone {
+    min-width: 0;
+}
+
+.vault-entry-subtitle {
+    margin-top: var(--space-1);
+    overflow-wrap: anywhere;
+}
+
+// How many standing grants an entry has: the one place a grant shows on the row.
+.vault-agents-count {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--main-text-color);
+    font-family: var(--font-sans);
+}
+
+// The details panel (vault-details-card.tsx). It is drawn outside the pane's own box, in a popover that follows chrome zoom; the surface is the
+// one the status bar's popovers stand on. It keeps to the room its pane leaves (`--popover-room-width`).
+.vault-details-panel {
+    @include popover-frame.popover-frame;
+    box-sizing: border-box;
+    width: min(28rem, var(--popover-room-width, 28rem));
+    padding: var(--space-3);
+    font-size: var(--text-sm);
+}
+
+.vault-details {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    overflow-wrap: anywhere;
+}
+
+.vault-details__title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    margin: 0;
+    font-size: var(--text-base);
+    font-weight: 600;
+}
+
+.vault-details__facts {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-1) var(--space-3);
+    margin: 0;
+
+    dt {
+        color: var(--secondary-text-color);
+    }
+
+    dd {
+        margin: 0;
+    }
+}
+
+.vault-details__footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--border-color);
+}
+
+// An agent's chip or a site's, inside the panel: whole on one line, a line of them wrapping between chips.
+.vault-details .vault-grant {
     flex: 0 0 auto;
     max-width: 100%;
 }
 
-.vault-entry-table .vault-grant__text {
+.vault-details .vault-grant__text {
     overflow: hidden;
     overflow-wrap: normal;
     text-overflow: ellipsis;
     white-space: nowrap;
-}
-
-// Middle: a grid per row. The label's column keeps at least 14em before the details take the rest; the value and the
-// date share a column, and the actions have one of their own that holds the most icons a row has (seven, 18px each)
-// on one line, wrapping between icons only below that, so none drops out of reach.
-@container vault (min-width: 52em) and (max-width: 79.99em) {
-    .vault-entry-table {
-        display: block;
-
-        thead,
-        colgroup {
-            display: none;
-        }
-
-        tbody {
-            display: block;
-        }
-
-        tr {
-            display: grid;
-            grid-template-columns: minmax(14em, 1.3fr) minmax(8em, 1.7fr) 10em max(13em, 152px);
-            align-items: start;
-            gap: var(--space-1) var(--space-3);
-            padding: var(--space-2);
-            border-bottom: 1px solid var(--border-color);
-        }
-
-        tbody td {
-            min-width: 0;
-            padding: 0;
-            border-bottom: 0;
-        }
-
-        td:first-child {
-            grid-column: 1;
-            grid-row: 1 / span 2;
-        }
-
-        td.vault-details {
-            grid-column: 2;
-            grid-row: 1;
-            min-width: 0;
-        }
-
-        td.vault-kind {
-            grid-column: 2;
-            grid-row: 2;
-        }
-
-        // A card's brand badge and its masked digits wrap between them (the digits stay whole, `.vault-last-four`).
-        td.vault-value {
-            grid-column: 3;
-            grid-row: 1;
-        }
-
-        td.vault-when {
-            grid-column: 3;
-            grid-row: 2;
-        }
-
-        td.vault-actions {
-            grid-column: 4;
-            grid-row: 1 / span 2;
-            display: flex;
-            flex-wrap: wrap;
-            justify-content: flex-end;
-            gap: var(--space-1);
-            white-space: normal;
-        }
-    }
-}
-
-// Narrow: the row stacks. The label has the whole line; the details take the rest of a line and wrap between words;
-// the value, the date and the actions share a line when they fit, and wrap whole when they do not.
-@container vault (max-width: 51.99em) {
-    .vault-entry-table {
-        @include stacked-rows;
-
-        td.vault-details {
-            flex: 1 1 12em;
-        }
-
-        td.vault-actions {
-            flex: 0 1 auto;
-            justify-content: flex-end;
-            margin-left: auto;
-        }
-    }
 }
 
 // A list under about 10rem (about 130px of room): nothing may push it sideways. The padding tightens, and a word wider
@@ -898,10 +907,6 @@
 // A card's last four stay whole; the brand badge may wrap above them in a narrow pane, so the table doesn't outgrow it.
 .vault-last-four {
     white-space: nowrap;
-}
-
-.vault-default-pill {
-    margin-left: var(--space-2);
 }
 
 .vault-card-expiry > * {
