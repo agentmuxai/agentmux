@@ -101,6 +101,19 @@ describe("useSnapshotPersistence: the overlay is saved, and can be flushed", () 
         pane.dispose();
     });
 
+    it("an overlay the 30 s save already wrote does not make a later recycle flush say it kept changing", async () => {
+        // The interval save stores the overlay and clears `dirty`. It must also clear the
+        // overlay's own flag: leaving it set made every later flush read a change no write
+        // could satisfy and decline the recycle forever (task #49184).
+        const pane = mountPane();
+        pane.setDocState((prev) => ({ ...prev, pinnedNodes: new Set(["n2"]) }));
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(written()).toHaveLength(1);
+        await expect(flushPaneSnapshots()).resolves.toBe(true);
+        expect(rpc.writeState).toHaveBeenCalledTimes(1);
+        pane.dispose();
+    });
+
     it("flushPaneSnapshots writes a pending change at once and resolves after the write", async () => {
         const pane = mountPane();
         pane.setDocState((prev) => ({ ...prev, pinnedNodes: new Set(["n2"]) }));

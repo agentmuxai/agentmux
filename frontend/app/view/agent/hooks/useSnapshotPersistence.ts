@@ -126,6 +126,13 @@ export function useSnapshotPersistence(opts: UseSnapshotPersistenceOptions): voi
     let lastWriteOk = true;
     let lastWriteError = "";
     const writeSnapshotNow = () => {
+        // This write stores the overlay as it is now, so what was pending is saved once it
+        // lands; a change from here on sets this again. Clearing it here (and not only in
+        // flush) matters: the 30 s save clears `dirty` but used to leave this set, and every
+        // later recycle's flush then read a stale "overlay changed" that no write could
+        // satisfy — it declined the recycle forever ("overlay kept changing through 5
+        // writes", 32 declines in a row on the operator's window, task #49184).
+        overlayDirty = false;
         // Don't let a cross-block continuation pane (one that mounted against a
         // snapshot whose sourceBlockId names another block) overwrite the
         // agent-anchored snapshot. It holds no durable history of its own, so a
@@ -222,7 +229,7 @@ export function useSnapshotPersistence(opts: UseSnapshotPersistenceOptions): voi
     const flush = async (): Promise<string | null> => {
         const who = `block ${opts.blockId.slice(0, 8)} agent ${opts.definitionId.slice(0, 8)}`;
         for (let pass = 0; pass < FLUSH_PASSES; pass++) {
-            if (dirty) {
+            if (dirty || overlayDirty) {
                 dirty = overlayDirty = false;
                 writeSnapshotNow();
             }
