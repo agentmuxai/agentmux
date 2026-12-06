@@ -46,7 +46,7 @@ const UNPROVEN_PER_TARGET_MINUTE: usize = 3;
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
 
-/// One request. Unknown fields are ignored, so a caller cannot set anything the server did not ask for.
+/// One request. Unknown fields are ignored, except `from`: an unproven message may not name a sender.
 #[derive(Debug, Deserialize)]
 struct Request {
     op: String,
@@ -57,7 +57,23 @@ struct Request {
     #[serde(default)]
     token: Option<String>,
     #[serde(default)]
+    from: Option<String>,
+    #[serde(default)]
     peek: bool,
+}
+
+/// A reply, and the messages to mark read once the reply has been written: the inbox marks nothing
+/// until the reader actually has the answer, so a lost answer leaves the messages for a retry.
+#[derive(Debug)]
+pub(crate) struct Answer {
+    pub(crate) reply: Value,
+    pub(crate) mark_read: Option<(String, Vec<String>)>,
+}
+
+impl Answer {
+    fn reply(reply: Value) -> Self {
+        Self { reply, mark_read: None }
+    }
 }
 
 /// What a running endpoint needs: the server, and the unproven-send budget.
@@ -131,37 +147,45 @@ fn resolve_token(state: &AppState, token: &str) -> Option<String> {
 }
 
 /// Handle one request line and answer with the reply object (the connection writes it as one line).
-pub(crate) async fn handle_line(ctx: &EndpointCtx, line: &[u8]) -> Value {
+pub(crate) async fn handle_line(ctx: &EndpointCtx, line: &[u8]) -> Answer {
     let request: Request = match serde_json::from_slice(line) {
         Ok(request) => request,
-        Err(e) => return error(&format!("bad request: {e}")),
+        Err(e) => return Answer::reply(error(&format!("bad request: {e}"))),
     };
     match request.op.as_str() {
         "send" => send(ctx, request).await,
         "inbox" => inbox(ctx, request).await,
-        other => error(&format!("unknown op {other:?}: this endpoint serves \"send\" and \"inbox\" only")),
+        other => Answer::reply(error(&format!("unknown op {other:?}: this endpoint serves \"send\" and \"inbox\" only"))),
     }
 }
 
-async fn send(ctx: &EndpointCtx, request: Request) -> Value {
+async fn send(ctx: &EndpointCtx, request: Request) -> Answer {
     let Some(to) = request.to.as_deref().map(str::trim).filter(|to| !to.is_empty()) else {
-        return error("send needs \"to\": the agent's name");
+        return Answer::reply(error("send needs \"to\": the agent's name"));
     };
     let Some(message) = request.message.as_deref().filter(|message| !message.trim().is_empty()) else {
-        return error("send needs \"message\": the text to send");
+        return Answer::reply(error("send needs \"message\": the text to send"));
     };
-    if message.len() > crate::backend::reactive::MAX_MESSAGE_LENGTH {
-        return error(&format!(
-            "the message is longer than {} bytes",
-            crate::backend::reactive::MAX_MESSAGE_LENGTH
-        ));
+    if message.len() > agentmux_common::jekt_local::MAX_MESSAGE_BYTES {
+        return Answer::reply(error(&format!("the message is longer than {} bytes", agentmux_common::jekt_local::MAX_MESSAGE_BYTES)));
     }
-    let token = request.token.as_deref().map(str::trim).filter(|token| !token.is_empty());
-    let uid = match token {
-        Some(token) => match resolve_token(&ctx.state, token) {
-            Some(uid) => uid,
-            None => return error("the token is not one this AgentMux issued (or it belongs to another channel); nothing was sent"),
-        },
+    // The sender is the token's agent, or nobody. A `from` field could only be a claim nothing proves.
+    if request.from.as_deref().is_some_and(|from| !from.trim().is_empty()) {
+        return Answer::reply(error("a send does not name its sender: with a token the sender is that agent, and without one it is unproven"));
+    }
+    // A token that is present must name an agent this AgentMux issued; unknown or empty is an error,
+    // never a silent downgrade to unproven.
+    let uid = match request.token.as_deref() {
+        Some(raw) => {
+            let token = raw.trim();
+            if token.is_empty() {
+                return Answer::reply(error("the token is empty; nothing was sent"));
+            }
+            match resolve_token(&ctx.state, token) {
+                Some(uid) => uid,
+                None => return Answer::reply(error("the token is not one this AgentMux issued (or it belongs to another channel); nothing was sent")),
+            }
+        }
         None => String::new(),
     };
     let unproven = uid.is_empty();
@@ -169,7 +193,7 @@ async fn send(ctx: &EndpointCtx, request: Request) -> Value {
         // A transcript request asks for an agent's conversation: it is never released as an unproven
         // message, because unproven is TIER=info by §7.2 while a transcript request is always sensitive.
         if crate::backend::reactive::transcript_request::parse_transcript_request(message).is_some() {
-            return error("a transcript request needs a token: without one the message is unproven, and a transcript request is never released as sensitive");
+            return Answer::reply(error("a transcript request needs a token: without one the message is unproven, and a transcript request is never released as sensitive"));
         }
         // The unproven label is server state on the held row; it does not ride a forwarding hop. So an
         // unproven send goes only to an agent of this channel, where the message is held here for its
@@ -180,11 +204,11 @@ async fn send(ctx: &EndpointCtx, request: Request) -> Value {
             .await
             .unwrap_or(false);
         if !known_here {
-            return error("an unproven message goes only to an agent on this computer; pass a token (--token-file or --token-fd) to send as an agent");
+            return Answer::reply(error("an unproven message goes only to an agent on this computer; pass a token (--token-file or --token-fd) to send as an agent"));
         }
         let mut limiter = ctx.unproven.lock().await;
         if let Err(why) = limiter.admit(to, Instant::now()) {
-            return error(&why);
+            return Answer::reply(error(&why));
         }
     }
 
@@ -202,20 +226,34 @@ async fn send(ctx: &EndpointCtx, request: Request) -> Value {
     }
     let answer = super::reactive::deliver(&ctx.state, super::ReactiveAuthVia::FullAuthKey, &uid, request).await;
     let id = answer.get("request_id").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string);
-    json!({ "ok": true, "id": id, "result": outcome_text(to, &answer) })
+    Answer::reply(json!({ "ok": true, "id": id, "result": outcome_text(to, &answer) }))
 }
 
-async fn inbox(ctx: &EndpointCtx, request: Request) -> Value {
+async fn inbox(ctx: &EndpointCtx, request: Request) -> Answer {
     let Some(token) = request.token.as_deref().map(str::trim).filter(|token| !token.is_empty()) else {
-        return error("inbox needs the agent's token (--token-file or --token-fd); without one there is no agent to read for");
+        return Answer::reply(error("inbox needs the agent's token (--token-file or --token-fd); without one there is no agent to read for"));
     };
     let Some(uid) = resolve_token(&ctx.state, token) else {
-        return error("the token is not one this AgentMux issued (or it belongs to another channel); the inbox was not read");
+        return Answer::reply(error("the token is not one this AgentMux issued (or it belongs to another channel); the inbox was not read"));
     };
-    match super::jekt_inbox::inbox(&ctx.state, &uid, request.peek).await {
-        Ok(inbox) => json!({ "ok": true, "count": inbox.count, "messages": inbox.messages }),
-        Err(why) => error(&why),
-    }
+    let inbox = match super::jekt_inbox::inbox(&ctx.state, &uid, request.peek).await {
+        Ok(inbox) => inbox,
+        Err(why) => return Answer::reply(error(&why)),
+    };
+    // The reader has these once this line is written; `handle_connection` marks them then. A withheld
+    // message has not been released, so it is not marked and stays for the person's decision.
+    let mark_ids: Vec<String> = if request.peek {
+        Vec::new()
+    } else {
+        inbox
+            .messages
+            .iter()
+            .filter(|message| message.status != "waiting for the person")
+            .map(|message| message.msgid.clone())
+            .collect()
+    };
+    let reply = json!({ "ok": true, "count": inbox.count, "messages": inbox.messages });
+    Answer { reply, mark_read: (!mark_ids.is_empty()).then(|| (uid, mark_ids)) }
 }
 
 /// What the sender is told a send did, from the delivery answer. The first word keeps the meaning every
@@ -316,7 +354,11 @@ fn create_pipe(name: &str, first: bool) -> std::io::Result<tokio::net::windows::
             bInheritHandle: 0,
         };
         let mut options = ServerOptions::new();
+        // The endpoint is for this machine only: no named-pipe client from another computer, ever.
+        options.reject_remote_clients(true);
         if first {
+            // FILE_FLAG_FIRST_PIPE_INSTANCE: the bind is the single-instance signal, and a second srv
+            // cannot quietly share the name. Later instances of the same pipe must not set it.
             options.first_pipe_instance(true);
         }
         let made = options.create_with_security_attributes_raw(name, &mut attributes as *mut SECURITY_ATTRIBUTES as *mut c_void);
@@ -390,6 +432,12 @@ async fn serve_socket(listener: tokio::net::UnixListener, ctx: Arc<EndpointCtx>)
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
+                // The socket's folder is 0700, but a wrong mode must not be the only guard: the peer
+                // must be this same operating-system user, checked on every connection.
+                if !peer_is_me(&stream) {
+                    tracing::warn!("jekt endpoint: refused a connection from another user");
+                    continue;
+                }
                 tokio::spawn(handle_connection(stream, ctx.clone()));
             }
             Err(e) => {
@@ -400,6 +448,31 @@ async fn serve_socket(listener: tokio::net::UnixListener, ctx: Arc<EndpointCtx>)
     }
 }
 
+/// Whether the process on the other end of `stream` runs as this server's own user (Linux
+/// `SO_PEERCRED`; `getpeereid` on macOS and the BSDs). A platform that cannot answer refuses.
+#[cfg(unix)]
+fn peer_is_me(stream: &tokio::net::UnixStream) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        return stream.peer_cred().map(|cred| is_our_uid(cred.uid())).unwrap_or(false);
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    {
+        use std::os::unix::io::AsRawFd;
+        let (mut uid, mut gid) = (0u32, 0u32);
+        // SAFETY: a plain `getpeereid` on this connection's own descriptor; the two out-pointers are ours.
+        let ok = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } == 0;
+        return ok && is_our_uid(uid);
+    }
+}
+
+/// The comparison itself, so it can be tested without a second user.
+#[cfg(unix)]
+fn is_our_uid(uid: u32) -> bool {
+    // SAFETY: `geteuid` has no preconditions.
+    uid == unsafe { libc::geteuid() }
+}
+
 /// One request and one answer on a connection. Nothing of the request is logged: it may be a message.
 async fn handle_connection<S>(stream: S, ctx: Arc<EndpointCtx>)
 where
@@ -408,15 +481,24 @@ where
     let (read_half, mut write_half) = tokio::io::split(stream);
     let mut reader = BufReader::new(read_half);
     let mut line = Vec::new();
-    let reply = match tokio::time::timeout(REQUEST_TIMEOUT, read_line_capped(&mut reader, &mut line)).await {
+    let answer = match tokio::time::timeout(REQUEST_TIMEOUT, read_line_capped(&mut reader, &mut line)).await {
         Ok(Ok(())) => handle_line(&ctx, &line).await,
-        Ok(Err(e)) => error(&format!("the request could not be read: {e}")),
-        Err(_) => error("the request timed out"),
+        Ok(Err(e)) => Answer::reply(error(&format!("the request could not be read: {e}"))),
+        Err(_) => Answer::reply(error("the request timed out")),
     };
+    let Answer { reply, mark_read } = answer;
     let mut out = serde_json::to_vec(&reply).unwrap_or_else(|_| b"{\"ok\":false,\"error\":\"the answer could not be made\"}".to_vec());
     out.push(b'\n');
-    let _ = write_half.write_all(&out).await;
-    let _ = write_half.flush().await;
+    // Mark only once the line is actually written: if the client never gets it, the messages stay
+    // unread and its next inbox returns the same ones.
+    let written = write_half.write_all(&out).await.is_ok() && write_half.flush().await.is_ok();
+    if written {
+        if let Some((uid, msgids)) = mark_read {
+            if let Err(e) = super::jekt_inbox::mark_read(&ctx.state, &uid, msgids).await {
+                tracing::warn!(error = %e, "jekt endpoint: the inbox answer was written but could not be marked read");
+            }
+        }
+    }
 }
 
 /// Read one line into `line`, refusing more than [`MAX_REQUEST`] bytes. EOF ends it as well.

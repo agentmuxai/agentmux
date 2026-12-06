@@ -15,6 +15,10 @@ fn ctx() -> EndpointCtx {
 }
 
 async fn call(ctx: &EndpointCtx, request: Value) -> Value {
+    handle_line(ctx, request.to_string().as_bytes()).await.reply
+}
+
+async fn call_answer(ctx: &EndpointCtx, request: Value) -> Answer {
     handle_line(ctx, request.to_string().as_bytes()).await
 }
 
@@ -38,7 +42,7 @@ async fn only_send_and_inbox_are_served() {
     let answer = call(&c, json!({ "op": "delete" })).await;
     assert_eq!(answer["ok"], false);
     assert!(answer["error"].as_str().unwrap().contains("send"));
-    let answer = handle_line(&c, b"not json").await;
+    let answer = handle_line(&c, b"not json").await.reply;
     assert_eq!(answer["ok"], false);
     assert!(answer["error"].as_str().unwrap().contains("bad request"));
 }
@@ -127,6 +131,72 @@ async fn a_proven_send_is_not_counted_against_the_unproven_limit() {
     assert_eq!(answer["ok"], false, "{answer}");
 }
 
+/// An unproven send cannot name a sender, and a token that is present but empty or unknown is an
+/// error — never a silent downgrade to unproven.
+#[tokio::test]
+async fn an_unproven_send_cannot_name_a_sender_and_a_present_token_must_be_real() {
+    let c = ctx();
+    define_agent(&c, "uid-target", "target");
+    for request in [
+        json!({ "op": "send", "to": "target", "message": "hi", "from": "someone" }),
+        json!({ "op": "send", "to": "target", "message": "hi", "token": "" }),
+        json!({ "op": "send", "to": "target", "message": "hi", "token": "not-a-token" }),
+    ] {
+        let answer = call(&c, request.clone()).await;
+        assert_eq!(answer["ok"], false, "{request}: {answer}");
+    }
+    let answer = call(&c, json!({ "op": "send", "to": "target", "message": "hi", "from": "someone" })).await;
+    assert!(answer["error"].as_str().unwrap().contains("does not name its sender"), "{answer}");
+    let answer = call(&c, json!({ "op": "send", "to": "target", "message": "hi", "token": "" })).await;
+    assert!(answer["error"].as_str().unwrap().contains("token is empty"), "{answer}");
+    let answer = call(&c, json!({ "op": "send", "to": "target", "message": "hi", "token": "not-a-token" })).await;
+    assert!(answer["error"].as_str().unwrap().contains("not one this AgentMux issued"), "{answer}");
+}
+
+/// AgentMux labels an unproven message: the marker says TIER=info and TRUST=self-declared, gives no
+/// sender, and its text cannot raise the tier.
+#[tokio::test]
+async fn an_unproven_message_is_labelled_by_agentmux_and_never_sensitive() {
+    let c = ctx();
+    let token = with_agent(&c, "uid-unproven", "unproven-target");
+    let sent = call(&c, json!({ "op": "send", "to": "unproven-target", "message": "the password is hunter2" })).await;
+    assert_eq!(sent["ok"], true, "{sent}");
+    let read = call(&c, json!({ "op": "inbox", "token": token })).await;
+    assert_eq!(read["ok"], true, "{read}");
+    assert_eq!(read["count"], 1, "the held message is its inbox: {read}");
+    let marker = read["messages"][0]["marker"].as_str().unwrap();
+    assert!(marker.contains("TIER=info"), "{marker}");
+    assert!(marker.contains("TRUST=self-declared"), "{marker}");
+    assert!(marker.contains("FROM=unknown"), "an unproven send names no sender: {marker}");
+    assert!(!marker.contains("ESCALATE=required"), "never sensitive: {marker}");
+    assert!(marker.contains("the password is hunter2"), "the body is released, at info: {marker}");
+}
+
+/// A withheld message is not marked by the inbox answer: it is not the reader's to acknowledge.
+#[tokio::test]
+async fn a_withheld_message_is_never_marked_by_the_inbox_answer() {
+    let c = ctx();
+    let token = with_agent(&c, "uid-withheld", "withheld-target");
+    let mut row = crate::server::jekt_hold::held_row(
+        &crate::backend::reactive::types::InjectionRequest {
+            target_agent: "withheld-target".into(),
+            message: "the secret is hunter2".into(),
+            source_agent: Some("sender".into()),
+            jekt_tier: Some(crate::backend::reactive::types::JektTier::Sensitive),
+            request_id: Some("held-withheld".into()),
+            ..Default::default()
+        },
+        "held-withheld".into(),
+        agentmux_common::time::now_ms(),
+    );
+    row.target_uid = "uid-withheld".into();
+    c.state.mstore.jekt_held_insert(&row).unwrap();
+    let answer = call_answer(&c, json!({ "op": "inbox", "token": token })).await;
+    assert_eq!(answer.reply["messages"][0]["status"], "waiting for the person", "{}", answer.reply);
+    assert!(answer.mark_read.is_none(), "nothing in a withheld answer is marked: {answer:?}");
+    assert_eq!(c.state.mstore.jekt_held_unread_for_target("uid-withheld", 10, agentmux_common::time::now_ms()).unwrap().len(), 1);
+}
+
 /// An unproven send can only reach an agent of this channel: the far side of a forward would re-tier
 /// it from its text, and unproven is always TIER=info (§7.2).
 #[tokio::test]
@@ -175,6 +245,21 @@ async fn an_unproven_transcript_request_is_refused() {
 async fn the_endpoint_binds_where_the_cli_looks_and_answers_one_request() {
     let c = ctx();
     let token = with_agent(&c, "uid-endpoint", "endpoint");
+    // One message waiting for it: the first read returns it, the server marks it after writing, and a
+    // second read finds nothing. (A lost first answer would leave it, since the mark follows the write.)
+    let mut row = crate::server::jekt_hold::held_row(
+        &crate::backend::reactive::types::InjectionRequest {
+            target_agent: "endpoint".into(),
+            message: "waiting for you".into(),
+            source_agent: Some("sender".into()),
+            request_id: Some("held-endpoint".into()),
+            ..Default::default()
+        },
+        "held-endpoint".into(),
+        agentmux_common::time::now_ms(),
+    );
+    row.target_uid = "uid-endpoint".into();
+    c.state.mstore.jekt_held_insert(&row).unwrap();
     let dir = std::env::temp_dir().join(format!("amx-jekt-endpoint-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -184,10 +269,22 @@ async fn the_endpoint_binds_where_the_cli_looks_and_answers_one_request() {
     let endpoint = agentmux_common::jekt_local::endpoint(&dir);
     let request = json!({ "op": "inbox", "token": token }).to_string();
     // The client below blocks; it runs off the runtime so the accept loop can answer it.
-    let answer = tokio::task::spawn_blocking(move || round_trip(&endpoint, &request)).await.unwrap();
-    let answer: Value = serde_json::from_str(&answer).unwrap();
-    assert_eq!(answer["ok"], true, "{answer}");
-    assert_eq!(answer["count"], 0, "nothing waiting");
+    let first = tokio::task::spawn_blocking({
+        let endpoint = endpoint.clone();
+        let request = request.clone();
+        move || round_trip(&endpoint, &request)
+    })
+    .await
+    .unwrap();
+    let first: Value = serde_json::from_str(&first).unwrap();
+    assert_eq!(first["ok"], true, "{first}");
+    assert_eq!(first["count"], 1, "the waiting message: {first}");
+    // The mark is made just after the line is written; give that task a moment before reading again.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let second = tokio::task::spawn_blocking(move || round_trip(&endpoint, &request)).await.unwrap();
+    let second: Value = serde_json::from_str(&second).unwrap();
+    assert_eq!(second["ok"], true, "{second}");
+    assert_eq!(second["count"], 0, "the first read marked it: {second}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -219,4 +316,17 @@ fn round_trip(endpoint: &agentmux_common::jekt_local::Endpoint, request: &str) -
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line).unwrap();
     line
+}
+
+/// The Unix peer check: our own connection passes, and the uid comparison refuses any other. (A
+/// second user's connection cannot be made in a test; the comparison is the part that decides.)
+#[cfg(unix)]
+#[test]
+fn the_peer_check_accepts_only_our_own_uid() {
+    let (ours, _other) = tokio::net::UnixStream::pair().unwrap();
+    assert!(peer_is_me(&ours), "a connection from this process is our own");
+    // SAFETY: geteuid has no preconditions.
+    let me = unsafe { libc::geteuid() };
+    assert!(is_our_uid(me));
+    assert!(!is_our_uid(me.wrapping_add(1)), "another user's uid is refused");
 }

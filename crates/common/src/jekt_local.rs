@@ -16,6 +16,10 @@ use std::path::{Path, PathBuf};
 
 use crate::hash16::fnv1a_64;
 
+/// The most a message body may be, the same limit `Message` send applies. The endpoint's request
+/// frame may be larger (a JSON envelope); this is the body.
+pub const MAX_MESSAGE_BYTES: usize = 10_000;
+
 /// Where the local endpoint is. Only the variant for this platform exists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Endpoint {

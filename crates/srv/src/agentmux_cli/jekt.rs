@@ -19,8 +19,8 @@ use agentmux_common::jekt_local;
 use agentmux_common::DataPaths;
 use clap::{Args, Subcommand};
 
-/// A message file is read whole; anything larger is refused before it is read.
-const MAX_MESSAGE_FILE: u64 = 1024 * 1024;
+/// A message is the same limit `Message` send applies; anything larger is refused before it is sent.
+const MAX_MESSAGE_BYTES: usize = agentmux_common::jekt_local::MAX_MESSAGE_BYTES;
 /// A token is small; a larger file is not one.
 const MAX_TOKEN_BYTES: u64 = 64 * 1024;
 
@@ -133,6 +133,8 @@ pub(super) fn cmd_jekt(paths: &DataPaths, args: JektArgs) -> i32 {
                     }
                     if !peek {
                         tell!("(Read: these messages are marked read and will not be delivered again. Use --peek to look without marking.)");
+                    } else {
+                        tell!("(Peek: these messages are not marked read and will be returned again.)");
                     }
                     0
                 }
@@ -174,17 +176,20 @@ fn message_text(message: Option<String>, file: Option<PathBuf>) -> Result<String
             if message.trim().is_empty() {
                 return Err("--message is empty; there is nothing to send".to_string());
             }
+            if message.len() > MAX_MESSAGE_BYTES {
+                return Err(format!("--message is longer than {} bytes; that is not a message", MAX_MESSAGE_BYTES));
+            }
             Ok(message)
         }
         (None, Some(path)) => {
             let file = std::fs::File::open(&path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
             let mut text = String::new();
-            let mut limited = file.take(MAX_MESSAGE_FILE + 1);
+            let mut limited = file.take(MAX_MESSAGE_BYTES as u64 + 1);
             limited
                 .read_to_string(&mut text)
                 .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-            if text.len() as u64 > MAX_MESSAGE_FILE {
-                return Err(format!("{} is larger than {} bytes; that is not a message", path.display(), MAX_MESSAGE_FILE));
+            if text.len() > MAX_MESSAGE_BYTES {
+                return Err(format!("{} is larger than {} bytes; that is not a message", path.display(), MAX_MESSAGE_BYTES));
             }
             if text.trim().is_empty() {
                 return Err(format!("{} is empty; there is nothing to send", path.display()));
