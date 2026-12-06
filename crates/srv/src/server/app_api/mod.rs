@@ -63,6 +63,7 @@ pub(crate) mod agent_move;
 pub(crate) mod agent_rename;
 pub(crate) mod agent_definition;
 pub(crate) mod agent_model;
+mod agent_harness_pick;
 mod agent_runtime_pick;
 pub(crate) mod agent_spend;
 pub(crate) mod agent_routes;
