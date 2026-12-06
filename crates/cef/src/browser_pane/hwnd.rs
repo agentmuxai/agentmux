@@ -195,6 +195,13 @@ fn find_context(mut hwnd: *mut std::ffi::c_void) -> Option<BrowserPaneContext> {
 /// A floating pane's window also carries this subclass (for the focus fix) but has no pane block id; its page is the
 /// app's own, whose zoom handlers need the wheel delivered to the DOM, so it is passed on to Chromium (#48454).
 pub(crate) fn takes_ctrl_wheel(block_id: &str) -> bool {
+    is_pane_block(block_id)
+}
+
+/// Whether a context's block id names a browser pane. A floating window's own page carries this subclass with an
+/// empty id (see `takes_ctrl_wheel`): a press or a key in it is the app's, not a pane's, so it has no pane to select,
+/// no window label to look up and no `browser-pane-clicked` to send.
+pub(crate) fn is_pane_block(block_id: &str) -> bool {
     !block_id.is_empty()
 }
 
@@ -207,7 +214,7 @@ pub fn pane_block_for_hwnd(hwnd: *mut std::ffi::c_void) -> Option<String> {
 /// `browser_api::last_input`). Also the diagnostic line for whether such input reaches the pane's window at all.
 fn note_person_input(hwnd: *mut std::ffi::c_void, msg: u32) {
     tracing::debug!("[pane-wndproc] wheel or key hwnd={:p} msg=0x{:x}", hwnd, msg);
-    if let Some(block_id) = pane_block_for_hwnd(hwnd) {
+    if let Some(block_id) = pane_block_for_hwnd(hwnd).filter(|b| is_pane_block(b)) {
         crate::browser_api::last_input::note(&block_id);
     }
 }
@@ -332,7 +339,7 @@ pub unsafe fn install_browser_pane_subclass(
         // owner selects it, so the focus Chromium takes next is the one asked
         // for. The DOM-level mousedown never fires for it: the pane's window
         // takes the click at the Win32 level.
-        if msg == WM_LBUTTONDOWN {
+        if msg == WM_LBUTTONDOWN && find_context(hwnd).is_some_and(|c| is_pane_block(&c.block_id)) {
             if let Some(ctx) = find_context(hwnd) {
                 if let Some(state) = ctx.state.upgrade() {
                     crate::input_owner::windows::pane_pointer_down(&state, &ctx.block_id);
@@ -466,11 +473,17 @@ pub unsafe fn install_browser_pane_subclass(
 
 #[cfg(test)]
 mod tests {
-    use super::takes_ctrl_wheel;
+    use super::{is_pane_block, takes_ctrl_wheel};
 
     #[test]
     fn a_floating_pane_window_passes_ctrl_wheel_on_to_its_page() {
         assert!(takes_ctrl_wheel("0c1f5a52-block"), "a browser pane steps its own page zoom");
         assert!(!takes_ctrl_wheel(""), "a floater's window has no pane block: the app's zoom handlers get the wheel");
+    }
+
+    #[test]
+    fn a_floating_windows_own_page_is_not_a_pane_for_a_press_or_a_key() {
+        assert!(is_pane_block("0c1f5a52-block"));
+        assert!(!is_pane_block(""), "the floater's own page has no pane block: no pane select, no browser-pane-clicked");
     }
 }

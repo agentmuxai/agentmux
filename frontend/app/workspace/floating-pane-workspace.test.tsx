@@ -307,8 +307,10 @@ describe("FloatingPaneWorkspace: closing an empty window when the watcher did no
 describe("FloatingPaneWorkspace: edge resize", () => {
     const down = (el: Element, x: number, y: number, screenX = 1000, screenY = 500) =>
         el.dispatchEvent(mouse("pointerdown", { clientX: x, clientY: y, screenX, screenY }));
-    const move = (el: Element, screenX: number, screenY: number, x = 2, y = 400) =>
-        el.dispatchEvent(mouse("pointermove", { clientX: x, clientY: y, screenX, screenY }));
+    // A move of the drag: the primary button is down (`buttons: 1`), as it is for every move of a real resize.
+    const move = (el: Element, screenX: number, screenY: number, x = 2, y = 400, buttons = 1) =>
+        el.dispatchEvent(mouse("pointermove", { clientX: x, clientY: y, screenX, screenY, buttons }));
+    const up = (el: Element) => el.dispatchEvent(mouse("pointerup", { clientX: 2, clientY: 400 }));
 
     it("takes a press in the left edge band, reads the window rect, and sends the resized rect on move", async () => {
         const { body } = mount();
@@ -418,6 +420,55 @@ describe("FloatingPaneWorkspace: edge resize", () => {
         expect(body.style.getPropertyValue("cursor")).toBe(FLOATER_RESIZE_CURSORS[1]);
         move(body, 0, 0, 500, 400);
         expect(body.style.getPropertyValue("cursor")).toBe("text");
+    });
+
+    it("does not start a resize for a press that was released before the window's rect came back (#49229)", async () => {
+        const rect = h.unresolved<{ x: number; y: number; width: number; height: number }>();
+        const { body } = mount();
+        h.api.windows.getRect.mockImplementationOnce(() => rect.promise);
+        down(body, 2, 400);
+        up(body);
+        rect.resolve({ x: 100, y: 200, width: 800, height: 600 });
+        await flush();
+        // The pointer leaves the window with no button down: it must not drag the window's edge along.
+        move(body, 100, 500, 2, 400, 0);
+        move(body, 50, 500, 2, 400, 1);
+        expect(h.api.windows.setRect).not.toHaveBeenCalled();
+        expect(document.documentElement.dataset.floaterEdge).toBeUndefined();
+    });
+
+    it("ends the resize at a move with no button down: the release never reached the page (#49229)", async () => {
+        const { body } = mount();
+        down(body, 2, 400);
+        await flush();
+        move(body, 990, 500);
+        expect(h.api.windows.setRect).toHaveBeenCalledTimes(1);
+        move(body, 100, 500, 2, 400, 0);
+        move(body, 100, 500);
+        await flush();
+        expect(h.api.windows.setRect).toHaveBeenCalledTimes(1);
+        expect(document.documentElement.dataset.floaterEdge).toBeUndefined();
+    });
+
+    it("ends the resize when the pointer is cancelled", async () => {
+        const { body } = mount();
+        down(body, 2, 400);
+        await flush();
+        body.dispatchEvent(mouse("pointercancel"));
+        move(body, 990, 500);
+        expect(h.api.windows.setRect).not.toHaveBeenCalled();
+    });
+
+    it("keeps resizing while the button is down, and ends at the release", async () => {
+        const { body } = mount();
+        down(body, 2, 400);
+        await flush();
+        move(body, 990, 500);
+        move(body, 980, 500);
+        up(body);
+        move(body, 900, 500);
+        await flush();
+        expect(h.api.windows.setRect).toHaveBeenCalledTimes(2);
     });
 
     it("gives up when the host returns an empty rect", async () => {
