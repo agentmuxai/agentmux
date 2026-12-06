@@ -290,11 +290,48 @@ function createRectSender(label: string): (r: { x: number; y: number; width: num
     return sendRect;
 }
 
+// The window's rect after dragging edge `dir` by (dx, dy) from `start`, clamped to the minimum size; when a
+// top/left edge reaches the minimum, the opposite edge stays put (the origin does not run past it).
+function edgeResizeRect(
+    start: { x: number; y: number; w: number; h: number },
+    dir: number,
+    dx: number,
+    dy: number,
+): { x: number; y: number; width: number; height: number } {
+    let { x, y, w, h } = start;
+    const left = dir === 1 || dir === 4 || dir === 7;
+    const right = dir === 2 || dir === 5 || dir === 8;
+    const top = dir === 3 || dir === 4 || dir === 5;
+    const bottom = dir === 6 || dir === 7 || dir === 8;
+    if (left) { x += dx; w -= dx; }
+    if (right) { w += dx; }
+    if (top) { y += dy; h -= dy; }
+    if (bottom) { h += dy; }
+    if (w < EDGE_RESIZE_MIN_W) { if (left) x -= EDGE_RESIZE_MIN_W - w; w = EDGE_RESIZE_MIN_W; }
+    if (h < EDGE_RESIZE_MIN_H) { if (top) y -= EDGE_RESIZE_MIN_H - h; h = EDGE_RESIZE_MIN_H; }
+    return { x, y, width: w, height: h };
+}
+
+// The window's rect at the press, or null when there is no drag to start: the button came up (or the pointer was
+// cancelled) while the rect was on its way, or the IPC returned zeros (a timeout or a lookup failure).
+async function fetchStartRect(
+    label: string,
+    stillPressed: () => boolean,
+): Promise<{ x: number; y: number; w: number; h: number } | null> {
+    const r = await getApi().windows.getRect(label);
+    if (!stillPressed() || !(r.width > 0 && r.height > 0)) return null;
+    return { x: r.x, y: r.y, w: r.width, h: r.height };
+}
+
+// `pressedPointer` in installEdgeResize is the press that is waiting for the window's start rect, or the one
+// resizing: its pointer id, or null when the button is up. A release that comes before the rect (the IPC takes
+// tens of ms under load) must not leave the resize on: it would follow the pointer, button up, and shrink the
+// window to its minimum the moment the pointer left it.
 function installEdgeResize(label: string): void {
     let resizing = false;
+    let pressedPointer: number | null = null;
     let dir = 0;
-    let startX = 0; // screen px at pointerdown
-    let startY = 0;
+    let startX = 0, startY = 0; // screen px at pointerdown
     let startRect = { x: 0, y: 0, w: 0, h: 0 }; // physical px (Windows) / DIP (macOS, Linux)
     const sendRect = createRectSender(label);
 
@@ -313,20 +350,31 @@ function installEdgeResize(label: string): void {
         startX = e.screenX;
         startY = e.screenY;
         const target = e.target as Element;
+        const pointerId = e.pointerId;
+        pressedPointer = pointerId;
         // Take capture synchronously so moves keep flowing even as the
         // cursor leaves the window; then fetch the start rect.
-        try { target.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-        getApi().windows.getRect(label).then((r) => {
-            if (r.width > 0 && r.height > 0) {
-                startRect = { x: r.x, y: r.y, w: r.width, h: r.height };
-                resizing = true;
-            } else {
-                // IPC returned zeros (timeout or lookup failure) — abort.
-                try { target.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
-            }
-        }).catch(() => {
-            try { target.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
-        });
+        try { target.setPointerCapture(pointerId); } catch { /* ignore */ }
+        const abandon = (): void => {
+            try { target.releasePointerCapture(pointerId); } catch { /* ignore */ }
+            if (pressedPointer === pointerId) pressedPointer = null;
+            clearEdgeCursor();
+        };
+        fetchStartRect(label, () => pressedPointer === pointerId).then((r) => {
+            if (!r) return abandon();
+            startRect = r;
+            resizing = true;
+        }).catch(abandon);
+    };
+
+    // The resize is over: the button came up, or the pointer was cancelled, or a move shows no button down (the
+    // release never reached the page). Not on `lostpointercapture` or a blur: a live re-render replaces the
+    // element holding the capture mid-drag, and the window blurs when the host moves focus.
+    const endResize = (pointerId?: number): void => {
+        if (pointerId !== undefined && pressedPointer !== null && pointerId !== pressedPointer) return;
+        resizing = false;
+        pressedPointer = null;
+        clearEdgeCursor();
     };
 
     const onPointerMove = (e: PointerEvent): void => {
@@ -335,27 +383,19 @@ function installEdgeResize(label: string): void {
             showHoverCursor(edgeDirection(e), e.target);
             return;
         }
+        // A move with no button down is not part of the drag: the release never reached the page (it went to a
+        // native child window over it, or outside the window), so the resize ends here instead of following the
+        // pointer on.
+        if (e.buttons === 0) {
+            endResize();
+            return;
+        }
         showDragCursor(dir);
         // screenX/Y are CSS px. Windows: rect is physical px → scale by DPR.
         // macOS / Linux: rect is DIP (1 CSS px == 1 DIP) → scale 1:1.
         // posScale() encodes this: DPR on Windows, 1 elsewhere (mirrors drag).
-        const scale = posScale();
-        const dx = Math.round((e.screenX - startX) * scale);
-        const dy = Math.round((e.screenY - startY) * scale);
-        let { x, y, w, h } = startRect;
-        const left = dir === 1 || dir === 4 || dir === 7;
-        const right = dir === 2 || dir === 5 || dir === 8;
-        const top = dir === 3 || dir === 4 || dir === 5;
-        const bottom = dir === 6 || dir === 7 || dir === 8;
-        if (left) { x += dx; w -= dx; }
-        if (right) { w += dx; }
-        if (top) { y += dy; h -= dy; }
-        if (bottom) { h += dy; }
-        // Clamp to a min size; when dragging a top/left edge, pin the
-        // opposite edge by not letting the origin run past the min.
-        if (w < EDGE_RESIZE_MIN_W) { if (left) x -= EDGE_RESIZE_MIN_W - w; w = EDGE_RESIZE_MIN_W; }
-        if (h < EDGE_RESIZE_MIN_H) { if (top) y -= EDGE_RESIZE_MIN_H - h; h = EDGE_RESIZE_MIN_H; }
-        sendRect({ x, y, width: w, height: h });
+        const dx = Math.round((e.screenX - startX) * posScale());
+        sendRect(edgeResizeRect(startRect, dir, dx, Math.round((e.screenY - startY) * posScale())));
     };
 
     // An element under a resting pointer that is replaced (a live chart rebuilds its overlay every second)
@@ -366,23 +406,24 @@ function installEdgeResize(label: string): void {
     };
 
     const onPointerUp = (e: PointerEvent): void => {
-        if (!resizing) return;
-        resizing = false;
+        if (!resizing && pressedPointer === null) return;
         try { (e.target as Element).releasePointerCapture(e.pointerId); } catch { /* ignore */ }
-        clearEdgeCursor();
+        endResize(e.pointerId);
     };
+    const onPointerEnd = (e: PointerEvent): void => endResize(e.pointerId);
 
     // Capture phase + registered before the header listener so the
     // edge wins (stopImmediatePropagation halts the header handler).
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("pointermove", onPointerMove, true);
-    document.addEventListener("pointerover", onPointerOver, true);
-    document.addEventListener("pointerup", onPointerUp, true);
+    const listeners: [string, (e: PointerEvent) => void][] = [
+        ["pointerdown", onPointerDown],
+        ["pointermove", onPointerMove],
+        ["pointerover", onPointerOver],
+        ["pointerup", onPointerUp],
+        ["pointercancel", onPointerEnd],
+    ];
+    for (const [type, fn] of listeners) document.addEventListener(type, fn as EventListener, true);
     onCleanup(() => {
-        document.removeEventListener("pointerdown", onPointerDown, true);
-        document.removeEventListener("pointermove", onPointerMove, true);
-        document.removeEventListener("pointerover", onPointerOver, true);
-        document.removeEventListener("pointerup", onPointerUp, true);
+        for (const [type, fn] of listeners) document.removeEventListener(type, fn as EventListener, true);
         clearEdgeCursor();
     });
 }

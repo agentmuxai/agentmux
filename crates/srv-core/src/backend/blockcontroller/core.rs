@@ -88,8 +88,10 @@ pub(crate) fn apply_working_dir(
 
     for (k, v) in env_vars {
         // A login variable the endpoint step emptied is taken out of the child itself: the inherited copy of
-        // srv's own environment is the person's, and must not reach a server the agent was pointed at.
-        if v.is_empty() && crate::backend::spawn_env::endpoint::is_account_variable(k) {
+        // srv's own environment is the person's, and must not reach a server the agent was pointed at. So is a
+        // credential-named variable whose Vault reference was refused (`spawn_env::vault_refs`): the child is left
+        // without that credential, not with srv's own.
+        if v.is_empty() && (crate::backend::spawn_env::endpoint::is_account_variable(k) || crate::backend::agent_env::is_credential_name(k)) {
             cmd.env_remove(k);
             continue;
         }
