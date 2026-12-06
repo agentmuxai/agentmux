@@ -866,6 +866,14 @@
           "description": "create: a 5-field cron expression for a persistent job (min hour dom month dow), read in tz (UTC by default). An agent job runs at most every 15 minutes",
           "type": "string"
         },
+        "drone_id": {
+          "description": "create: the id of a drone (Drone list gives it): the job runs that drone, with whatever started it as the run's {{trigger.*}}, instead of injecting a prompt. Takes name, one of cron or event, tz and policy; not prompt, to or every. The job is on when it is created; a drone that writes outside AgentMux or reads a credential is checked by the person before it first runs",
+          "type": "string"
+        },
+        "event": {
+          "description": "create with drone_id, instead of cron: what starts the drone: {source: webhook_local, file_watch, poll or app_event, filter: {...plain values the source reads}, delay (minutes), max_per_hour}",
+          "type": "object"
+        },
         "every": {
           "description": "create: an interval for a loop for this session (\"30s\", \"5m\", \"1h\")",
           "type": "string"
