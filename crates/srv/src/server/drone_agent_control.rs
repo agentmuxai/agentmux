@@ -10,7 +10,7 @@
 use serde_json::{json, Value};
 
 use super::read::{check_graph, payload_fields};
-use super::{text, why_not_fireable, AppState};
+use super::{text, why_not_fireable, AppState, DroneDefinition};
 use crate::backend::drone_decision;
 use crate::backend::storage::drone_store::DroneStore;
 use crate::backend::storage::drone_types::DroneRun;
@@ -141,8 +141,16 @@ fn would_repeat(state: &AppState, row: &DroneRun, from_step: u32) -> Vec<Value> 
 pub(super) async fn replay(state: &AppState, who: (&str, &str), body: &Value) -> Result<Value, String> {
     let row = run_of(state, body)?;
     let drone = state.id_store.drone_get(&row.drone_id).map_err(|e| format!("drone: {e}"))?.ok_or_else(|| format!("NOT_FOUND: drone {} of run {} no longer exists", row.drone_id, row.id))?;
-    if let Some(why) = why_not_fireable(&drone) {
-        return Err(format!("FORBIDDEN: an agent can't replay a run of {:?}: {why}. A person replays it from the Drone pane", drone.name));
+    // The graph a replay runs is the one the run ran on, which an edit since may have made a different one: both are held to the rule.
+    let ran_on = match newest(state, &row.id) {
+        Some(cp) => Some(graph_of(state, &row.drone_id, &cp.graph).map_err(|e| format!("CONFLICT: the graph run {} ran on is not available, so it can't be replayed: {e}", row.id))?),
+        None => None,
+    };
+    let held = std::iter::once(drone.clone()).chain(ran_on.map(|graph| DroneDefinition { graph, ..drone.clone() }));
+    for d in held {
+        if let Some(why) = why_not_fireable(&d) {
+            return Err(format!("FORBIDDEN: an agent can't replay a run of {:?}: {why}. A person replays it from the Drone pane", drone.name));
+        }
     }
     if !state.id_store.access_get(&drone.id).map_err(|e| format!("drone: {e}"))?.allows(who.1) {
         return Err(format!("FORBIDDEN: {:?} is not yours (you did not make it and were not given it); a replay starts a run of it, so ask the person, or fire it, which asks them", drone.name));

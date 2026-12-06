@@ -207,3 +207,19 @@ async fn a_replay_is_held_to_the_rule_of_fire_and_starts_a_run_recorded_as_the_a
     let new_id = said["run_id"].as_str().unwrap();
     status_of(&state, &drone, new_id, "done").await;
 }
+
+/// A replay runs the graph the run ran on: a drone edited clean since is not a way to replay what it did before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replay_is_held_to_the_graph_the_run_ran_on_and_not_only_the_one_saved_now() {
+    let state = crate::server::tests::test_state();
+    let (drone, run_id) = needing_attention(&state, "Edited clean").await;
+    call(&state, "cancel", json!({ "run_id": run_id })).await.unwrap();
+    status_of(&state, &drone, &run_id, "cancelled").await;
+    let clean = DroneGraph { nodes: vec![node("done", json!({ "kind": "response", "template": "ok" }))], edges: vec![] };
+    upsert_drone(&state, DroneDefinition { graph: clean, ..drone.clone() }).unwrap();
+    state.id_store.access_set_owner(&drone.id, "opaz", 1).unwrap();
+    for real in [false, true] {
+        let err = call(&state, "replay", json!({ "run_id": run_id, "from_step": 0, "do_it_for_real": real })).await.unwrap_err();
+        assert!(err.starts_with("FORBIDDEN") && err.contains("writes outside"), "real={real}: {err}");
+    }
+}
