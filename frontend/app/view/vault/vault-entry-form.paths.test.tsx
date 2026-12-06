@@ -614,6 +614,24 @@ describe("saving a new entry", () => {
         expect(h.updateEntry).not.toHaveBeenCalled();
     });
 
+    it("starts a login's form with the site and user name its request gave, and saves them or what the person made of them", async () => {
+        mountNew("logins", { request: req({ kind: "login", label: "Acme", fields: { site: "https://acme.example", username: "alex" } }) });
+        expect(field("Site").value).toBe("https://acme.example");
+        expect(field("Username").value).toBe("alex");
+        type(field("Username"), "alex@acme.example");
+        type(field("Password"), "pw-1");
+        fireEvent.click(btn("Save to Vault"));
+        await waitFor(() => expect(h.createEntry).toHaveBeenCalled());
+        expect(h.createEntry.mock.calls[0][0].fields).toMatchObject({ site: "https://acme.example", username: "alex@acme.example" });
+        expect(h.createEntry.mock.calls[0][0].request_id).toBe("r1");
+    });
+
+    it("starts with no details when the request gave none", () => {
+        mountNew("logins", { request: req({ kind: "login", label: "Acme" }) });
+        expect(field("Site").value).toBe("");
+        expect(field("Username").value).toBe("");
+    });
+
     it("sends no request id for an entry nobody asked for", async () => {
         mountNew();
         type(field("Key"), "sk-1");
