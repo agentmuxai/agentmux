@@ -68,7 +68,7 @@ export const FIREWALL_MESSAGES = {
     blocked:
         "LAN: Windows Firewall is blocking incoming connections to AgentMux, through a Block rule or the \"Block all incoming connections\" setting. Other devices can't reach this one",
     "needs-setup":
-        "LAN needs one-time setup: Windows Firewall has no rule letting other devices reach this AgentMux",
+        "Not on the LAN: Windows Firewall setup is needed so other devices can reach this AgentMux. Open this menu and choose Set up",
     "public-network":
         "LAN: Windows treats this network as Public, which blocks incoming connections. Mark it Private to use LAN",
     managed: "LAN: your administrator manages the firewall for this device, so AgentMux cannot open it",

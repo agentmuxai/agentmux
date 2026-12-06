@@ -117,6 +117,7 @@ describe("resolveLanIndicator", () => {
             expect(r.state).toBe("needs-setup");
             expect(r.glyph).toBe("◇");
             expect(r.label).toBe(FIREWALL_MESSAGES["needs-setup"]);
+            expect(r.label, "it says the machine is not on the LAN, not just that setup is available").toMatch(/^Not on the LAN:/);
         });
 
         // Codex P1 on #4151: a peer count proves only that we RECEIVED discovery

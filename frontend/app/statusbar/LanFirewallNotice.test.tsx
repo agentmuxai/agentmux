@@ -16,8 +16,8 @@ vi.mock("@/app/store/global", async () => {
     return { lanFirewallAtom, setLanFirewallAtom };
 });
 
-import { setLanFirewallAtom } from "@/app/store/global";
-import { LanFirewallNotice } from "./LanFirewallNotice";
+import { lanFirewallAtom, setLanFirewallAtom } from "@/app/store/global";
+import { createLanFirewallSetup, LanFirewallNotice } from "./LanFirewallNotice";
 
 const verdict = (status: string) => (setLanFirewallAtom as unknown as (v: { status: string } | null) => void)({ status });
 
@@ -98,5 +98,35 @@ describe("LanFirewallNotice", () => {
         await waitFor(() => expect(screen.getByTestId("lan-firewall-answer").textContent).toMatch(/now lets other computers/));
         verdict("ok");
         expect(container.textContent).toBe("");
+    });
+
+    it("a transport that never settles ends the click instead of spinning forever", async () => {
+        vi.useFakeTimers();
+        rpc.LanFirewallSetupCommand.mockReturnValue(new Promise(() => {}));
+        render(() => <LanFirewallNotice />);
+        verdict("needs-setup");
+        fireEvent.click(screen.getByTestId("lan-firewall-setup"));
+        await vi.advanceTimersByTimeAsync(6 * 60 * 1000);
+        expect(screen.getByTestId("lan-firewall-answer").textContent).toMatch(/didn't answer/);
+        vi.useRealTimers();
+    });
+
+    it("a verdict that turns ok while the click is open clears its busy state", async () => {
+        rpc.LanFirewallSetupCommand.mockReturnValue(new Promise(() => {}));
+        const Harness = () => {
+            const status = () => (lanFirewallAtom() as { status: string } | null)?.status;
+            const setup = createLanFirewallSetup(status);
+            return (
+                <button data-testid="probe" disabled={setup.busy()} onClick={setup.run}>
+                    probe
+                </button>
+            );
+        };
+        render(() => <Harness />);
+        verdict("needs-setup");
+        fireEvent.click(screen.getByTestId("probe"));
+        expect((screen.getByTestId("probe") as HTMLButtonElement).disabled).toBe(true);
+        verdict("ok");
+        await waitFor(() => expect((screen.getByTestId("probe") as HTMLButtonElement).disabled).toBe(false));
     });
 });

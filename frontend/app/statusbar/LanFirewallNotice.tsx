@@ -9,7 +9,7 @@
 // reactive-coverage: the verdict is `lanFirewallAtom`, which `laninstances:firewall` keeps current; the button's answer
 // is read once, when the call returns.
 
-import { createSignal, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, Show, type JSX } from "solid-js";
 import { Button, Notice } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { lanFirewallAtom } from "@/app/store/global";
@@ -29,20 +29,42 @@ function failure(e: unknown): string {
 }
 
 /** The click's state: whether Windows' prompt is open, and how the last setup ended. */
-export function createLanFirewallSetup() {
+export function createLanFirewallSetup(status?: () => string | null | undefined) {
     const [busy, setBusy] = createSignal(false);
     const [answer, setAnswer] = createSignal<string | null>(null);
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    // Longer than the call's own 330 s, so a legitimately open Windows prompt is not cut off, but
+    // finite: a transport that never settles must not leave the button spinning forever.
+    const STOP_AFTER_MS = 6 * 60 * 1000;
+    const stop = () => {
+        if (watchdog !== undefined) clearTimeout(watchdog);
+        watchdog = undefined;
+        setBusy(false);
+    };
     const run = () => {
         if (busy()) return;
         setBusy(true);
         setAnswer(null);
+        watchdog = setTimeout(() => {
+            watchdog = undefined;
+            setAnswer(t("lan.firewall.noAnswer"));
+            setBusy(false);
+        }, STOP_AFTER_MS);
         RpcApi.LanFirewallSetupCommand(TabRpcClient, {})
             .then(
                 (r) => setAnswer(r.message),
                 (e) => setAnswer(failure(e)),
             )
-            .finally(() => setBusy(false));
+            .finally(stop);
     };
+    // The watcher can prove LAN works while the helper is still open (another window ran it, or the
+    // person answered Windows late): the click ends on the outcome, it does not keep spinning.
+    createEffect(() => {
+        if (status?.() === "ok" && busy()) {
+            setAnswer(t("lan.firewall.on"));
+            stop();
+        }
+    });
     return { busy, answer, run };
 }
 export type LanFirewallSetup = ReturnType<typeof createLanFirewallSetup>;
@@ -70,7 +92,7 @@ export function LanFirewallSetupAnswer(props: { setup: LanFirewallSetup }): JSX.
 /** The whole verdict as a box, for Settings > Paired devices. */
 export function LanFirewallNotice(): JSX.Element {
     const status = () => lanFirewallAtom()?.status;
-    const setup = createLanFirewallSetup();
+    const setup = createLanFirewallSetup(status);
     return (
         <Show when={firewallMessage(status())}>
             {(message) => (
