@@ -9,7 +9,7 @@
 use super::*;
 
 /// What the tier rules decided for one message.
-pub(super) struct TierDecision {
+pub struct TierDecision {
     pub effective_tier: &'static str,
     pub requires_stop: bool,
 }
@@ -114,7 +114,12 @@ fn downgrade_untrusted_reagent(req: &mut InjectionRequest) {
 //      forgeable as ever); only whether that lack of proof alone
 //      is sufficient grounds to interrupt the human has changed.
 /// Decide the effective jekt tier and whether it stops the receiver.
-pub(super) fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
+///
+/// `pub` since P4a: `Message inbox` renders a held message's marker with the
+/// same decision a delivery makes (`reactive::held_request::held_marker`), so
+/// `ESCALATE=` in an inbox reply can never disagree with what a delivery would
+/// have shown.
+pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     let declared_tier = req.jekt_tier.as_ref();
     let delivery_tier = req.delivery_tier.as_deref().unwrap_or("host");
     let is_network_tier = delivery_tier == "wan" || delivery_tier == "lan";
