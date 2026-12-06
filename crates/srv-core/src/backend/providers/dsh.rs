@@ -11,7 +11,7 @@ use super::{Tier, ControllerType, ProviderConfig};
 // http MCP only), so a session is taken back with `session/resume` (blockcontroller/acp.rs).
 pub(super) static DSH: ProviderConfig = ProviderConfig {
     id: "dsh",
-    tier: Tier::Preview,
+    tier: Tier::FirstClass,
     cli_command: "dsh",
     controller_type: ControllerType::Acp,
     app_server: None,

@@ -75,6 +75,21 @@ RemoteHelperRemoveCommand {"connection":"db1","blockid":"blk-1"} {"timeout":4500
           "Always"
         <option>
           "Never"
+    <div class="remotes-setting remotes-durable-here">
+      <span>
+        "Durable sessions here"
+      <span class="remotes-durable-here-line">
+        "AgentMux helper, or tmux when the helper can't be used, or a plain terminal"
+    <label class="remotes-setting">
+      <span>
+        "Use tmux when the helper can't be used"
+      <select class="ui-input" value="default">
+        <option>
+          "As in Settings"
+        <option>
+          "On"
+        <option>
+          "Off"
 notice: Remove helper failed: ssh refusedDismiss
 -- press Connect
 ConnConnectCommand {"host":"db1","logblockid":"blk-1"} {"timeout":60000}
@@ -140,6 +155,21 @@ ConnConnectCommand {"host":"db1","logblockid":"blk-1"} {"timeout":60000}
           "Always"
         <option>
           "Never"
+    <div class="remotes-setting remotes-durable-here">
+      <span>
+        "Durable sessions here"
+      <span class="remotes-durable-here-line">
+        "AgentMux helper, or tmux when the helper can't be used, or a plain terminal"
+    <label class="remotes-setting">
+      <span>
+        "Use tmux when the helper can't be used"
+      <select class="ui-input" value="default">
+        <option>
+          "As in Settings"
+        <option>
+          "On"
+        <option>
+          "Off"
 notice: Connect failed: plain refusalDismiss
 -- press Forget
 RemoteForgetCommand {"connection":"db1"}

@@ -143,6 +143,11 @@ fn test_run(state: &crate::test_support::CoreParts, block: &str, conn: &str, ses
         _askpass_grant: None,
         plain: Arc::new(AtomicBool::new(false)),
         by_default: false,
+        backend_hint: crate::backend::blockcontroller::durable_mode::Backend::Helper,
+        tmux_allowed: false,
+        tmux_path: None,
+        mstore: Some(state.mstore.clone()),
+        event_bus: Some(state.event_bus.clone()),
     }
 }
 

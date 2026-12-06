@@ -160,15 +160,30 @@ impl ResyncCtx<'_> {
             return Err(why);
         }
         refresh_agent_skill_files(&self.block.meta, &self.mstore, &self.identity_store);
+        // A durable controller that just set `plain` asked for a plain shell next time; take it
+        // once so the restart cannot route back to the same failing probe.
+        let plain_next = durable_mode::take_plain_next(&self.block.oid);
         match controller_type {
             // A durable SSH pane: the shell lives in the helper's session on the
-            // host, reached over ssh (durable_ssh.rs). Same `shell` type and
-            // connection name as the meta says, so a resync keeps it.
+            // host, reached over ssh (durable_ssh.rs), or in a tmux session
+            // AgentMux owns there when the helper cannot be used (tmux support
+            // spec §4). Same `shell` type and connection name as the meta says,
+            // so a resync keeps it.
             BLOCK_CONTROLLER_SHELL
-                if durable_mode::wants(
-                    &self.block.meta,
-                    self.config.as_ref().map(|c| c.get_full_config()).as_deref(),
-                ) =>
+                if !plain_next
+                    && (durable_mode::wants(
+                        &self.block.meta,
+                        self.config.as_ref().map(|c| c.get_full_config()).as_deref(),
+                    ) || (durable_mode::tmux_fallback_on(
+                        &self.block.meta,
+                        self.config.as_ref().map(|c| c.get_full_config()).as_deref(),
+                    ) && !crate::backend::tmux::known_missing(
+                        &super::super::obj::meta_get_string(
+                            &self.block.meta,
+                            META_KEY_CONNECTION,
+                            "",
+                        ),
+                    ))) =>
             {
                 self.start_durable_ssh()
             }

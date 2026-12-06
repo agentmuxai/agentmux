@@ -93,6 +93,12 @@
           "x-section": "Terminal",
           "x-nodefault": "unset (auto): AgentMux decides"
         },
+        "term:tmuxfallback": {
+          "type": "boolean",
+          "description": "When AgentMux's helper cannot be used on an SSH host but the host has tmux (2.1 or newer), keep the session in tmux instead of ending it when the link drops. On unless false. Nothing is installed on the host and the person's own tmux configuration is not used. Connectors > Remotes can set it per host.",
+          "x-section": "Terminal",
+          "default": true
+        },
         "tmux:path": {
           "type": "string",
           "description": "Where tmux is, when a connection's login shell does not find it (a program name or an absolute path). Unset: AgentMux asks the connection's login shell, then tries the usual Homebrew and system directories. A connection can set its own.",

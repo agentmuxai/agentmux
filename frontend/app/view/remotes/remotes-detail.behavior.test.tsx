@@ -271,6 +271,10 @@ describe("the Remotes details, pinned", () => {
         await choose(1, "always");
         await choose(1, "never");
         await choose(1, "ask");
+        // The tmux fallback (§4.5) is the third ssh setting.
+        await choose(2, "on");
+        await choose(2, "off");
+        await choose(2, "default");
         await press("Revoke korp on db1");
         await flush(5000);
         look("settled");
