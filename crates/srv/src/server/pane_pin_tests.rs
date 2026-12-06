@@ -95,7 +95,7 @@ async fn a_floating_pane_is_not_pinnable() {
 }
 
 #[tokio::test]
-async fn pin_leaves_the_pane_in_its_tab_and_unpin_puts_it_in_the_tab_that_is_showing() {
+async fn pin_leaves_the_pane_in_its_tab_and_unpin_on_another_tab_leaves_it_there_too() {
     let state = test_state();
     let (ws, tabs, blocks) = two_tabs(&state).await;
     let agent = an_agent();
@@ -112,9 +112,10 @@ async fn pin_leaves_the_pane_in_its_tab_and_unpin_puts_it_in_the_tab_that_is_sho
 
     let (status, body) = said(unpin(&state, &agent, &request("unpin", &blocks[0])).await).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["tab_id"], json!(tabs[1]), "the tab that is showing");
+    assert_eq!(body["tab_id"], json!(tabs[0]), "its own tab, not the tab that is showing (Tab 2)");
     let s = state.srv_state.lock().await;
-    assert_eq!(s.blocks[&blocks[0]].tab_id, tabs[1]);
+    assert_eq!(s.workspaces[&ws].active_tab_id.as_deref(), Some(tabs[1].as_str()), "Tab 2 is the one showing");
+    assert_eq!(s.blocks[&blocks[0]].tab_id, tabs[0], "the pane did not move into it");
     assert!(s.workspaces[&ws].pins.is_empty());
 }
 
