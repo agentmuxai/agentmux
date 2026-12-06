@@ -126,6 +126,8 @@ describe("the scenes", () => {
             expect(paneCount(s), s.id).toBe(8);
             for (const k of s.keep) expect(Object.keys(DEFAULT_PANES), `${s.id} keeps ${k}`).toContain(k);
         }
+        // Only the research scene shows a picker, and each further agent needs a picker of its own to be started from.
+        expect(SCENES.filter((s) => s.picker).map((s) => s.id)).toEqual(["research"]);
     });
 
     it("open each pane a way srv accepts: pane.open for its views (against a pane opened before), the widget route for the rest", () => {
@@ -147,7 +149,7 @@ describe("the scenes", () => {
         // The views the scenes use that pane.open refuses are exactly the widgets.
         const used = new Set(SCENES.flatMap((s) => s.panes.map((p) => p.view)));
         expect([...used].filter((v) => !PANE_OPEN_VIEWS.has(v)).sort()).toEqual(["audit", "connectors", "kanban", "memory"]);
-        expect(Object.keys(WIDGETS).sort()).toEqual(["audit", "connectors", "kanban", "memory"]);
+        expect(Object.keys(WIDGETS).sort()).toEqual(["audit", "connectors", "kanban", "memory", "picker"]);
     });
 
     it("fill the paths in, and every file an editor opens or a terminal works in is one the projects write or demo-env makes", () => {

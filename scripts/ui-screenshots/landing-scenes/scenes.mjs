@@ -10,8 +10,9 @@
 // scene. Which slot of the site uses which scene or crop is decided in the site's own manifest, not here.
 //
 // How panes get there. A new window tab starts with the default layout: the agent picker, the CPU graph (sysinfo) and Swarm.
-// A scene says which of those it `keep`s (the runner closes the others). Agent panes come from the picker, as a person starts
-// them. Of the panes in `panes`, those whose view srv's `pane.open` accepts (PANE_OPEN_VIEWS) open with it and a split
+// A scene says which of the last two it `keep`s (the runner closes the other). Agent panes come from a picker, as a person
+// starts them; the first agent takes the tab's own picker, which becomes its pane, so each further agent is started from a new
+// picker, and `picker: true` leaves one picker open at the end. Of the panes in `panes`, those whose view srv's `pane.open` accepts (PANE_OPEN_VIEWS) open with it and a split
 // against another pane (`split: { of, dir }`); the rest are widgets (WIDGETS) and open as a person opens them, from the
 // widget bar or the palette, where the layout puts them. `layout` is the picture a capture should end up with; the runner
 // checks that every pane exists and is visible, not its exact place, and the capture is looked at before it is published.
@@ -31,10 +32,13 @@ export const WIDGETS = {
     kanban: { label: "Kanban", icon: "table-columns" },
     audit: { label: "Audit", icon: "list-check" },
     connectors: { label: "Connectors", icon: "plug" },
+    // A new agent picker: the tab's own picker becomes the first agent's pane when that agent is created, so each further agent
+    // is made from a picker opened the same way, and a scene that shows a picker opens one last.
+    picker: { label: "Agent", icon: "wand-magic-sparkles" },
 };
 
-/** What a new window tab starts with, and the title each of those panes carries. */
-export const DEFAULT_PANES = { picker: "Agent", sysinfo: "CPU", swarm: "Swarm" };
+/** What a new window tab starts with besides the picker, and the title each of those panes carries. */
+export const DEFAULT_PANES = { sysinfo: "CPU", swarm: "Swarm" };
 
 export const SCENES = [
     {
@@ -62,7 +66,8 @@ export const SCENES = [
         scenario:
             "Three agents compare three open-source job queues for a shop's order processing: one reads each queue's documentation, one fills in the comparison table in the team's notes, one benchmarks them. Two documentation pages are open in browser panes and the notes in the editor; Memory holds the note the agents read again after a restart, and the picker is the one the agents were started from.",
         agents: ["sources-reader", "compare-writer", "bench-runner"],
-        keep: ["picker"],
+        keep: [],
+        picker: true,
         panes: [
             { key: "browser-a", view: "browser", open: { url: siteUrl("queue-a.html") }, split: { of: "agents", dir: "right" } },
             { key: "browser-b", view: "browser", open: { url: siteUrl("queue-b.html") }, split: { of: "browser-a", dir: "right" } },
@@ -124,8 +129,8 @@ export const SCENES = [
 
 export const sceneById = (id) => SCENES.find((s) => s.id === id);
 
-/** How many panes a scene shows: its agents, the default panes it keeps, and the panes it opens. */
-export const paneCount = (scene) => scene.agents.length + scene.keep.length + scene.panes.length;
+/** How many panes a scene shows: its agents, the default panes it keeps, the picker it leaves open, and the panes it opens. */
+export const paneCount = (scene) => scene.agents.length + scene.keep.length + (scene.picker ? 1 : 0) + scene.panes.length;
 
 /** Pane arguments with `{ROOT}` replaced by the demo folder that holds the projects. */
 export function withRoot(value, root) {

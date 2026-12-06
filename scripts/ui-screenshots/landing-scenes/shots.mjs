@@ -146,8 +146,10 @@ function sceneShot(scene) {
 
             // The agents, started from the picker as a person does, then each given its prompt: every one works at once.
             const blocks = {};
-            for (const name of agentNames) {
+            for (const [i, name] of agentNames.entries()) {
                 await deleteAgent(session, name);
+                // The tab's own picker becomes the first agent's pane; each further agent is started from a picker opened beside it.
+                if (i > 0) await openWidgetPane(session, "picker");
                 const pane = await createAgent(session, name, { maximized: false });
                 blocks[name] = blockOf(pane);
             }
@@ -158,7 +160,7 @@ function sceneShot(scene) {
                 await send(session, pane, agent.prompt);
             }
 
-            // A new tab starts with the picker, the CPU graph and Swarm; the scene keeps some of them and closes the rest.
+            // A new tab starts with the CPU graph and Swarm beside the picker (now the first agent's pane); the scene keeps some and closes the rest.
             for (const [key, title] of Object.entries(DEFAULT_PANES)) {
                 if (scene.keep.includes(key)) continue;
                 const id = await session.evaluate(defaultPaneBlock(title));
@@ -183,6 +185,8 @@ function sceneShot(scene) {
                 blocks[p.key] = id;
                 if (p.run) terminals.push({ id, run: p.run });
             }
+            // A scene that shows the picker leaves one open, after the agents it started.
+            if (scene.picker) blocks.picker = await openWidgetPane(session, "picker");
             for (const t of terminals) {
                 await session.wait(2500);
                 await sendLine(session, t.id, "Clear-Host");

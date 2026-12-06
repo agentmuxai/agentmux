@@ -137,6 +137,10 @@ export function serveSite(port = SITE_PORT) {
     });
     return new Promise((resolve, reject) => {
         server.once("error", reject);
-        server.listen(port, "127.0.0.1", () => resolve({ port: server.address().port, stop: () => new Promise((done) => server.close(() => done())) }));
+        server.listen(port, "127.0.0.1", () => {
+            // The capture has no teardown step: a listener that kept the process alive would stop a run from ever ending.
+            server.unref();
+            resolve({ port: server.address().port, stop: () => new Promise((done) => server.close(() => done())) });
+        });
     });
 }
