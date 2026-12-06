@@ -255,8 +255,7 @@ mod tests {
         assert!(!route_matches("/", "/x"));
     }
 
-    /// Every entry names the capability it needs, or says it is the app's, so the boundary reads in
-    /// one pass.
+    /// What a host agent's grant is refused, and what its tools still reach.
     #[test]
     fn a_host_grant_is_refused_the_apps_plumbing_and_the_gateway_but_not_what_its_tools_call() {
         let served: Served = |_| true;
@@ -268,6 +267,8 @@ mod tests {
         }
     }
 
+    /// Every entry names the capability it needs, or says it is the app's, so the boundary reads in
+    /// one pass.
     #[test]
     fn the_boundary_in_one_table() {
         let mut table = String::new();
