@@ -9,11 +9,10 @@
 // cluster is a self-contained subsystem with its own state fields
 // (`AppState::cli_login_*`) and its own dedicated test modules.
 
-use agentmux_common::login_pty::{
-    extract_auth_url, strip_terminal_codes, DsrRespondingReader, DSR_CURSOR_POSITION_REPLY, LOGIN_PTY_COLS,
-};
+use agentmux_common::login_pty::{extract_auth_url, DsrRespondingReader, DSR_CURSOR_POSITION_REPLY, LOGIN_PTY_COLS};
 #[cfg(windows)]
 use agentmux_common::win32::NoWindow;
+use super::cli_login_device_code::{with_captured_code, DeviceCodeScan};
 use std::sync::Arc;
 
 use crate::state::AppState;
@@ -610,8 +609,7 @@ async fn run_cli_login_pty(
     // decides whether the agent is auto-authed via the dir (no env-persist needed)
     // or we must persist the captured CLAUDE_CODE_OAUTH_TOKEN into the spawn env.
     let cred_check_dir = auth_env.get("CLAUDE_CONFIG_DIR").cloned();
-    // A device-code login prints a code after the URL, and the page needs it.
-    let wants_device_code = login_args.iter().any(|a| a == "--device-auth");
+    let (mut scan, code_rx) = DeviceCodeScan::for_login(&login_args);
 
     #[cfg(windows)]
     let (child, child_pid, reader, writer, keepalive) = {
@@ -725,8 +723,6 @@ async fn run_cli_login_pty(
     // the frontend and let the wait task below reap the child whenever
     // it finishes naturally.
     let (url_tx, url_rx) = tokio::sync::oneshot::channel::<Option<String>>();
-    let (code_tx, code_rx) = tokio::sync::oneshot::channel::<Option<String>>();
-    let (code_tx, code_rx) = if wants_device_code { (Some(code_tx), Some(code_rx)) } else { (None, None) };
     let state_for_dsr = state.clone();
     tokio::task::spawn_blocking(move || {
         use std::io::BufRead;
@@ -744,9 +740,6 @@ async fn run_cli_login_pty(
         // set_provider_auth (success vs. an "invalid code" / error). Draining
         // also keeps the CLI from blocking on a full PTY output buffer.
         let mut url_tx = Some(url_tx);
-        // Device-code logins only: the prompt before the code was seen, then the code itself is sent once.
-        let mut code_tx = code_tx;
-        let mut awaiting_code = false;
         let mut line = String::new();
         loop {
             line.clear();
@@ -759,6 +752,7 @@ async fn run_cli_login_pty(
                     // printed a URL (Claude Code v2.1.x — the URL is clipboard-
                     // on-`c`, not a stdout line) was a black box: we couldn't
                     // tell capture-miss from no-browser from a silent exit.
+                    let is_code_line = scan.feed(&line);
                     let t = line.trim_end();
                     if !t.trim().is_empty() {
                         // SECURITY: `claude setup-token` (§5.1) prints a live
@@ -771,29 +765,11 @@ async fn run_cli_login_pty(
                         // §5) wherever it appears in the line, not just in the
                         // separate "captured auth URL" event below (codex P2 on
                         // PR #2410, second round).
-                        // A device code is single-use but is still the sign-in's own: keep it out of the host log.
-                        let is_code_line = awaiting_code && device_code_of(t).is_some();
-                        tracing::info!(
-                            target: "login_pty",
-                            "[login-pty] {}",
-                            if is_code_line {
-                                "<device code>".to_string()
-                            } else {
-                                redact_url_queries_in_line(&redact_secrets(t))
-                            }
-                        );
-                    }
-                    // Device-code logins: the code is on the line after the prompt (a blank line may come between).
-                    if code_tx.is_some() {
-                        if awaiting_code {
-                            if let Some(code) = device_code_of(&line) {
-                                if let Some(tx) = code_tx.take() {
-                                    let _ = tx.send(Some(code));
-                                }
-                            }
-                        } else if is_device_code_prompt(&line) {
-                            awaiting_code = true;
-                        }
+                        let shown = match is_code_line {
+                            true => "<device code>".to_string(),
+                            false => redact_url_queries_in_line(&redact_secrets(t)),
+                        };
+                        tracing::info!(target: "login_pty", "[login-pty] {}", shown);
                     }
                     // §5.1 (SPEC_HOST_CLI_LOGIN_CAPTURE): a CLAUDE_CODE_OAUTH_TOKEN /
                     // `sk-ant-oat…` line is the setup-token headless contract — the
@@ -830,9 +806,6 @@ async fn run_cli_login_pty(
         if let Some(tx) = url_tx.take() {
             let _ = tx.send(None);
         }
-        if let Some(tx) = code_tx.take() {
-            let _ = tx.send(None);
-        }
     });
 
     let auth_url: Option<String> = match tokio::time::timeout(
@@ -844,21 +817,7 @@ async fn run_cli_login_pty(
         Ok(Ok(u)) => u,
         Ok(Err(_)) | Err(_) => None,
     };
-    // A device-code login: wait a moment for the code Grok prints after the URL, and put it in the URL.
-    let auth_url = match (auth_url, code_rx) {
-        (Some(url), Some(rx)) => {
-            let wait = std::time::Duration::from_secs(DEVICE_CODE_WAIT_SECS);
-            let code = tokio::time::timeout(wait, rx).await.ok().and_then(|r| r.ok()).flatten();
-            if code.is_none() {
-                tracing::warn!("run_cli_login_pty: no device code seen after the URL; the page will ask for it");
-            }
-            Some(match code {
-                Some(code) => url_with_user_code(&url, &code),
-                None => url,
-            })
-        }
-        (url, _) => url,
-    };
+    let auth_url = with_captured_code(auth_url, code_rx).await;
     if let Some(ref url) = auth_url {
         tracing::info!(url = %redact_url_query(url), "run_cli_login_pty: captured auth URL");
     } else {
@@ -1065,43 +1024,10 @@ fn capture_cred_baseline(
     config_dir_env_var: &str,
 ) -> Option<(std::path::PathBuf, Option<std::time::SystemTime>)> {
     let dir = auth_env.get(config_dir_env_var)?;
-    // Codex and Grok Build keep their sign-in in `auth.json`; Claude and OpenClaw in `.credentials.json`.
     let file = if matches!(config_dir_env_var, "CODEX_HOME" | "GROK_HOME") { "auth.json" } else { ".credentials.json" };
     let path = std::path::Path::new(dir).join(file);
     let mtime = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
     Some((path, mtime))
-}
-
-/// A device-code login (`--device-auth`) prints its code on the line after one of these prompts
-/// (Grok Build, xai-grok-login `prompt_and_poll`).
-const DEVICE_CODE_PROMPTS: [&str; 2] = ["Confirm this code in your browser:", "Then enter this code:"];
-
-/// How long the capture waits for the code once it has the URL: Grok prints it a few lines later.
-const DEVICE_CODE_WAIT_SECS: u64 = 3;
-
-/// `line` is the prompt that comes before a device code.
-fn is_device_code_prompt(line: &str) -> bool {
-    let clean = strip_terminal_codes(line).text;
-    DEVICE_CODE_PROMPTS.iter().any(|p| clean.contains(p))
-}
-
-/// The device code on `line`: capital letters, digits and hyphens, 4 to 32 of them (what Grok accepts from the server).
-fn device_code_of(line: &str) -> Option<String> {
-    let clean = strip_terminal_codes(line).text;
-    let code = clean.trim();
-    let shaped = (4..=32).contains(&code.len())
-        && code.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-');
-    shaped.then(|| code.to_string())
-}
-
-/// The sign-in URL with the code in it when the URL doesn't carry it: the page then opens with the code filled in
-/// and nobody has to type one. Grok's own terminal UI does the same when the server sends no pre-filled URL.
-fn url_with_user_code(url: &str, code: &str) -> String {
-    if url.contains("user_code=") || url.contains(code) {
-        return url.to_string();
-    }
-    let sep = if url.contains('?') { '&' } else { '?' };
-    format!("{url}{sep}user_code={code}")
 }
 
 /// Report whether a CLI login child is still in flight.
@@ -1593,57 +1519,5 @@ mod spawn_login_pty_tests {
     fn child_stdin_is_a_tty() {
         let (out, _) = run_on_pty("test -t 0 && echo IS_TTY || echo NO_TTY");
         assert!(out.contains("IS_TTY"), "child stdin should be a tty, got {out:?}");
-    }
-}
-
-#[cfg(test)]
-mod device_code_tests {
-    use super::*;
-
-    #[test]
-    fn knows_the_two_prompts_grok_prints_before_its_code() {
-        assert!(is_device_code_prompt("Confirm this code in your browser:"));
-        assert!(is_device_code_prompt("\u{1b}[1mThen enter this code:\u{1b}[0m"));
-        assert!(!is_device_code_prompt("Waiting for authorization..."));
-    }
-
-    #[test]
-    fn reads_a_code_and_nothing_else_as_one() {
-        assert_eq!(device_code_of("  ABCD-EFGH  \r\n").as_deref(), Some("ABCD-EFGH"));
-        assert_eq!(device_code_of("\u{1b}[1m  WXYZ-1234\u{1b}[0m").as_deref(), Some("WXYZ-1234"));
-        for not_a_code in [
-            "",
-            "   ",
-            "abc",
-            "Waiting for authorization...",
-            "To sign in, open this URL in your browser:",
-            "https://auth.x.ai/device",
-            "abcd-efgh",
-        ] {
-            assert_eq!(device_code_of(not_a_code), None, "{not_a_code:?}");
-        }
-    }
-
-    #[test]
-    fn puts_the_code_in_a_url_that_lacks_it() {
-        assert_eq!(
-            url_with_user_code("https://auth.x.ai/device", "ABCD-EFGH"),
-            "https://auth.x.ai/device?user_code=ABCD-EFGH"
-        );
-        assert_eq!(
-            url_with_user_code("https://auth.x.ai/device?client=1", "ABCD-EFGH"),
-            "https://auth.x.ai/device?client=1&user_code=ABCD-EFGH"
-        );
-    }
-
-    #[test]
-    fn leaves_a_url_that_already_carries_the_code() {
-        for url in [
-            "https://auth.x.ai/device?user_code=ABCD-EFGH",
-            "https://auth.x.ai/device/ABCD-EFGH",
-            "https://auth.x.ai/device?code=ABCD-EFGH",
-        ] {
-            assert_eq!(url_with_user_code(url, "ABCD-EFGH"), url);
-        }
     }
 }
