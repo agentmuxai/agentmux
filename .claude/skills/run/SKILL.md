@@ -338,6 +338,33 @@ On Ubuntu with AppArmor's restriction on unprivileged user namespaces, a `task d
 - **Do not wait for a dialog.** If a check you accepted has shown nothing for 15 minutes, look at the build output and tell the requester once (the dialog was never going to be answered).
 - Older builds, before #610, show the dialog instead: a `zenity` window with that title in `ps` is the sign.
 
+## Linux: check a pull request branch (its own srv, host and frontend)
+
+A Linux look check that runs the packaged build cannot show a change to srv, so "Linux unchecked" is not a result: build the
+branch. `scripts/linux-branch-check.sh` does it for a pull request number or a branch name, from a clone of its own, on a
+private X display with no Wayland (a test window never lands on a person's desktop), a debug port of its own, and a marker
+on every process it starts (it stops by the marker, never by process name):
+
+```bash
+scripts/linux-branch-check.sh start 9108 [--clone DIR] [--scale 1.5]   # fetch the pull request head, check it out detached, task dev
+scripts/linux-branch-check.sh wait                                      # until the debug port answers (up to 60 minutes)
+scripts/linux-branch-check.sh status                                    # commit, display, port, processes
+scripts/linux-branch-check.sh eval 'document.title'                     # JavaScript in the app page, through the debug port
+scripts/linux-branch-check.sh shot /tmp/x.png                           # a PNG of the app page
+scripts/linux-branch-check.sh stop                                      # stop what start began, and the display
+```
+
+- **One build at a time.** `task dev` waits for the shared build slot itself. A first build in a new clone compiles everything
+  from nothing (tens of minutes and tens of GB), so tell the host's steward before it; later branches in the same clone build
+  only what changed. The default clone is `$AGENTMUX_AGENT_WORKDIR/agentmux-branchcheck`; it must have no tracked changes.
+- **Say what you checked.** The commit (`status` prints it), the display, the scale and whether the build ran unsandboxed
+  (the script sets `AGENTMUX_UNSAFE_NOSANDBOX=1` only where AppArmor restricts user namespaces: see the section above; say so in the report).
+- **Drive the page through the debug port** (`eval`, `shot`, or your own CDP calls on `status`'s port): the Browser and UI tools
+  drive the instance you run in, not this build. Real mouse input goes to this build's own Xvfb display only.
+- **Seed real content.** Panes that are empty measure clean: use `task dev:seed` or the data a defect needs (a long name, a
+  drilled-in state).
+- A pull request changes only its own files: a branch that conflicts with main is checked as it is; say so.
+
 ## Gotchas
 
 - **`cmd //c` argument quoting on Windows paths.** Pass the *entire* command
