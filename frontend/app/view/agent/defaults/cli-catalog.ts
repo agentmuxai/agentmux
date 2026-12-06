@@ -146,7 +146,7 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         primaryContextFile: "AGENTS.md",
         mcpSupport: "stdio+http",
         popoverMarkdown:
-            "xAI's coding agent, running Grok 4.6 by default. AgentMux installs it for you; then sign in with `grok login` (a Grok or X account: free to try, with limits that aren't published) or set XAI_API_KEY.",
+            "xAI's coding agent. AgentMux installs it for you; then sign in with `grok login` (a Grok or X account: a SuperGrok or X Premium subscription on it is used; without one, it is free to try, with limits) or set XAI_API_KEY.",
         hostSupported: true,
         // ACP runs on the host only (no container ACP path yet).
         containerSupported: false,

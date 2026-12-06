@@ -37,31 +37,37 @@ export const FreeStartGuide = (props: FreeStartGuideProps): JSX.Element => {
     const guide = () => freeGuideFor(props.provider, (props.now ?? (() => new Date()))());
     return (
         <Show when={guide()}>
-            {(g) => (
-                <section class="agent-free-guide" data-testid="agent-free-guide" aria-label={t("freeGuide.title", { name: props.name })}>
-                    <h4 class="agent-free-guide-title">{t("freeGuide.title", { name: props.name })}</h4>
-                    <p class="agent-free-guide-lead">
-                        {g().lead}. {g().limits}
-                    </p>
-                    <div class="agent-free-guide-open">
-                        <Button tone="accent" onClick={() => openLink(g().signupUrl)} data-testid="agent-free-guide-open">
-                            {t("freeGuide.open")}<span aria-hidden="true"> ↗</span>
-                        </Button>
-                    </div>
-                    <ol class="agent-free-guide-steps">
-                        <For each={g().steps}>{(s) => <li>{s}</li>}</For>
-                    </ol>
-                    <Show when={g().catches.length > 0}>
-                        <ul class="agent-free-guide-catches">
-                            <For each={g().catches}>{(c) => <li>{c}</li>}</For>
-                        </ul>
-                    </Show>
-                    <Show when={g().successor}>{(s) => <p class="agent-free-guide-note">{s()}</p>}</Show>
-                    <p class="agent-free-guide-checked" classList={{ "agent-free-guide-checked--stale": g().stale }} data-testid="agent-free-guide-checked">
-                        {g().checked.text}
-                    </p>
-                </section>
-            )}
+            {(g) => {
+                const title = () =>
+                    g().titleKey === "account"
+                        ? t("freeGuide.titleAccount", { name: props.name })
+                        : t("freeGuide.title", { name: props.name });
+                return (
+                    <section class="agent-free-guide" data-testid="agent-free-guide" aria-label={title()}>
+                        <h4 class="agent-free-guide-title">{title()}</h4>
+                        <p class="agent-free-guide-lead">
+                            {g().lead}. {g().limits}
+                        </p>
+                        <div class="agent-free-guide-open">
+                            <Button tone="accent" onClick={() => openLink(g().signupUrl)} data-testid="agent-free-guide-open">
+                                {t("freeGuide.open")}<span aria-hidden="true"> ↗</span>
+                            </Button>
+                        </div>
+                        <ol class="agent-free-guide-steps">
+                            <For each={g().steps}>{(s) => <li>{s}</li>}</For>
+                        </ol>
+                        <Show when={g().catches.length > 0}>
+                            <ul class="agent-free-guide-catches">
+                                <For each={g().catches}>{(c) => <li>{c}</li>}</For>
+                            </ul>
+                        </Show>
+                        <Show when={g().successor}>{(s) => <p class="agent-free-guide-note">{s()}</p>}</Show>
+                        <p class="agent-free-guide-checked" classList={{ "agent-free-guide-checked--stale": g().stale }} data-testid="agent-free-guide-checked">
+                            {g().checked.text}
+                        </p>
+                    </section>
+                );
+            }}
         </Show>
     );
 };

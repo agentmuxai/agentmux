@@ -208,6 +208,7 @@
     "skill.manager.saving": "Saving…",
     "skill.manager.save": "Save",
     "freeGuide.title": "Use {{name}} for free",
+    "freeGuide.titleAccount": "Sign in to {{name}}",
     "freeGuide.open": "Open the sign-up page",
     "access.checked.fresh": "checked {{date}}",
     "access.checked.aging.one": "checked {{count}} day ago, may have changed",

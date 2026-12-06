@@ -36,6 +36,20 @@ describe("FreeStartGuide", () => {
         expect(getByTestId("agent-free-guide-checked").textContent).toBe("Not re-checked since 2026-10-29");
     });
 
+    it("heads Grok with sign-in, names the subscription, and keeps the device-code step", () => {
+        window.api = makeTestHostApi({ openExternal: vi.fn() } as never);
+        const { getByTestId, container } = render(() => (
+            <FreeStartGuide provider="grok" name="Grok Build" now={() => new Date("2026-12-06T12:00:00Z")} />
+        ));
+        expect(container.querySelector(".agent-free-guide-title")?.textContent).toBe("Sign in to Grok Build");
+        expect(container.querySelector(".agent-free-guide-lead")?.textContent).toBe(
+            "Sign in with your Grok or X account. A SuperGrok or X Premium subscription on it is used; without one, Grok Build is free to try with limits."
+        );
+        expect(getByTestId("agent-free-guide").textContent).toMatch(/device-code/);
+        expect(getByTestId("agent-free-guide").textContent).not.toMatch(/for free|4\.5|aren't published/);
+        expect(getByTestId("agent-free-guide-checked").textContent).toBe("checked 2026-12-06");
+    });
+
     it("renders nothing for a provider without a free sign-in route", () => {
         const { queryByTestId } = renderGuide("codex");
         expect(queryByTestId("agent-free-guide")).toBeNull();
