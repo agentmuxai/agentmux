@@ -172,14 +172,14 @@ fn an_acp_spawn_env_puts_in_a_vault_key_for_a_credential_variable_and_leaves_a_r
         .with_identity_store(Some(store.clone()));
     let env = ctrl.spawn_env(&meta);
     assert_eq!(env.get("GOOGLE_CLOUD_API_KEY").map(String::as_str), Some("acp-launch-key-withhold-canary-3"));
-    assert!(!env.contains_key("OTHER_API_KEY"), "a reference to nothing leaves the variable out: {env:?}");
+    assert_eq!(env.get("OTHER_API_KEY").map(String::as_str), Some(""), "a reference to nothing leaves the variable empty: {env:?}");
     assert_eq!(env.get("GOOGLE_CLOUD_LOCATION").map(String::as_str), Some("global"));
     assert_eq!(env.get("NOTE").map(String::as_str).map(|v| v.starts_with("vault:")), Some(true), "no credential name, no change");
     assert_eq!(crate::backend::transcript::withhold::text("K=acp-launch-key-withhold-canary-3"), "K=[withheld]");
     // With no identity store behind the controller nothing can be put in, and nothing is passed as text.
     let bare = AcpController::new("tab".to_string(), "block-pi".to_string(), None, None, Some(store), None);
     let env = bare.spawn_env(&meta);
-    assert!(!env.contains_key("GOOGLE_CLOUD_API_KEY"), "{env:?}");
+    assert_eq!(env.get("GOOGLE_CLOUD_API_KEY").map(String::as_str), Some(""), "{env:?}");
 }
 
 /// Plain-`gh` guard on the ACP spawn path: `GH_CONFIG_DIR` from `cmd:env`

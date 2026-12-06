@@ -15,7 +15,8 @@
 //! - the entry must be an api-key in a Vault the person opened to this agent
 //!   (`vault::endpoint_key::for_launch`), and every launch it is put in is recorded under the
 //!   agent's name;
-//! - a reference that is refused leaves the variable out, never a fallback to another key;
+//! - a reference that is refused leaves the variable empty, which the launch takes out of the child, so it
+//!   never falls back to another key (not even one srv itself holds);
 //! - the value is registered with the transcript withholder, so it is never written down;
 //! - the Claude login variables of a Claude Code agent are left to the endpoint step: that step
 //!   decides whether the key may go where the agent points.
@@ -27,7 +28,7 @@ use crate::backend::agent_env;
 use crate::backend::storage::store::Store;
 
 /// Replaces each `vault:<id>` value of a credential-named variable of `env` by what `resolve`
-/// gives for the id, or takes the variable out when `resolve` gives nothing. `skip` names the
+/// gives for the id, or empties the variable when `resolve` gives nothing. `skip` names the
 /// variables another step owns. Returns how many were put in.
 pub fn apply(env: &mut HashMap<String, String>, skip: &dyn Fn(&str) -> bool, resolve: &dyn Fn(&str) -> Option<String>) -> usize {
     let refs: Vec<(String, String)> = env
@@ -43,8 +44,10 @@ pub fn apply(env: &mut HashMap<String, String>, skip: &dyn Fn(&str) -> bool, res
                 env.insert(name, value);
                 put_in += 1;
             }
+            // Emptied, not absent: the child would inherit srv's own copy of an absent name, and the launch
+            // takes an emptied credential out of the child (`core::apply_working_dir`).
             None => {
-                env.remove(&name);
+                env.insert(name, String::new());
             }
         }
     }
@@ -86,7 +89,11 @@ pub(crate) async fn resolve(
         // The step died: no reference goes to the process as text, and none is put in.
         Err(e) => {
             tracing::error!(block_id = %block_id, error = %e, "spawn env: the Vault reference step failed; the references were left out");
-            env_vars.retain(|name, value| !(agent_env::is_credential_name(name) && agent_env::vault_ref(value.trim()).is_some()));
+            for (name, value) in env_vars.iter_mut() {
+                if agent_env::is_credential_name(name) && agent_env::vault_ref(value.trim()).is_some() {
+                    value.clear();
+                }
+            }
         }
     }
 }
@@ -146,11 +153,11 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_reference_leaves_the_variable_out_and_never_falls_back() {
+    fn a_refused_reference_leaves_the_variable_empty_and_never_falls_back() {
         let mut e = env(&[("GOOGLE_CLOUD_API_KEY", "vault:nope"), ("OTHER_API_KEY", "vault:k1")]);
         let put = apply(&mut e, &never, &|id| (id == "k1").then(|| "value-1".to_string()));
         assert_eq!(put, 1);
-        assert!(!e.contains_key("GOOGLE_CLOUD_API_KEY"), "{e:?}");
+        assert_eq!(e["GOOGLE_CLOUD_API_KEY"], "", "emptied, not absent: an absent name is inherited from srv: {e:?}");
         assert!(!e.values().any(|v| v.contains("vault:")), "no reference reaches the process as text: {e:?}");
         assert_eq!(e["OTHER_API_KEY"], "value-1", "one refusal does not stop the others");
     }
@@ -200,6 +207,21 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_key_is_taken_out_of_the_child_so_srvs_own_copy_is_not_inherited() {
+        let mut e = env(&[("VAULT_REFS_TEST_API_KEY", "vault:nope"), ("GOOGLE_CLOUD_PROJECT", "p-1")]);
+        apply(&mut e, &never, &none);
+        let mut cmd = tokio::process::Command::new("pi-acp");
+        crate::backend::blockcontroller::core::apply_working_dir(&mut cmd, "block-1", "", &e);
+        let set: HashMap<String, Option<String>> = cmd
+            .as_std()
+            .get_envs()
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned())))
+            .collect();
+        assert_eq!(set.get("VAULT_REFS_TEST_API_KEY"), Some(&None), "removed from the child, not set empty and not inherited: {set:?}");
+        assert_eq!(set.get("GOOGLE_CLOUD_PROJECT"), Some(&Some("p-1".to_string())));
+    }
+
+    #[test]
     fn nothing_to_resolve_is_cheap_and_changes_nothing() {
         let plain = env(&[("GOOGLE_CLOUD_PROJECT", "p-1"), ("GOOGLE_CLOUD_API_KEY", "placeholder")]);
         assert!(!holds_reference(&plain));
@@ -232,7 +254,7 @@ mod tests {
         let mut e = env(&[("GOOGLE_CLOUD_API_KEY", reference.as_str()), ("AGENTMUX_AGENT_SLUG", "vexa")]);
         // No agent definition for the block: nobody to open the Vault to, so nothing goes in.
         resolve(&mut e, &meta("pi"), "block-pi", store.clone(), store.clone()).await;
-        assert!(!e.contains_key("GOOGLE_CLOUD_API_KEY"), "no agent, no key: {e:?}");
+        assert_eq!(e["GOOGLE_CLOUD_API_KEY"], "", "no agent, no key: {e:?}");
         assert_eq!(e["AGENTMUX_AGENT_SLUG"], "vexa");
     }
 
