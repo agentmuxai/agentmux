@@ -10,6 +10,8 @@
 //! on Windows and Linux is `views_clip`.
 
 use std::sync::Arc;
+#[cfg(target_os = "windows")]
+use std::{collections::HashMap, sync::LazyLock};
 
 use cef::*;
 
@@ -18,6 +20,12 @@ use crate::state::AppState;
 use super::BrowserPaneManager;
 #[cfg(target_os = "macos")]
 use super::overlay_holes;
+
+/// The overlay rects (main-window client px) last applied to each window's child-window panes. A pane that is
+/// resized or moved afterwards is clipped again from these (`reapply_hwnd_clip`), so the region it carries is
+/// never the one built for the size it had.
+#[cfg(target_os = "windows")]
+static HWND_OVERLAYS: LazyLock<parking_lot::Mutex<HashMap<String, Vec<(i32, i32, i32, i32)>>>> = LazyLock::new(Default::default);
 
 impl BrowserPaneManager {
     /// Tell every live pane browser it has lost focus, at the Chromium level.
@@ -63,6 +71,19 @@ impl BrowserPaneManager {
         state: &Arc<AppState>,
         window_label: &str,
         overlay_rects: &[(i32, i32, i32, i32)],
+    ) {
+        self.clip_hwnd_panes(state, window_label, overlay_rects, false);
+    }
+
+    /// `set_pane_overlay_clip_hwnd`'s body. `on_ui_thread`: the caller is the UI thread, which must never wait for
+    /// the clip cache (`lock_clip_cache`).
+    #[cfg(target_os = "windows")]
+    fn clip_hwnd_panes(
+        &self,
+        state: &Arc<AppState>,
+        window_label: &str,
+        overlay_rects: &[(i32, i32, i32, i32)],
+        on_ui_thread: bool,
     ) {
         use windows_sys::Win32::Foundation::{POINT, RECT};
         use windows_sys::Win32::Graphics::Gdi::{
@@ -174,7 +195,7 @@ impl BrowserPaneManager {
                     // vs cache.insert and leave the recorded sig disagreeing with
                     // the live region — a later wrong-skip.
                     let sig = clip_sig_whole(pane_hwnd as isize);
-                    let mut cache = state.pane_clip_cache.lock();
+                    let Some(mut cache) = lock_clip_cache(state, on_ui_thread) else { continue };
                     if cache.get(label).copied() == Some(sig) {
                         continue;
                     }
@@ -253,7 +274,7 @@ impl BrowserPaneManager {
                     pane_h,
                     overlay_rects,
                 );
-                let mut cache = state.pane_clip_cache.lock();
+                let Some(mut cache) = lock_clip_cache(state, on_ui_thread) else { continue };
                 if cache.get(label).copied() == Some(sig) {
                     continue;
                 }
@@ -341,8 +362,7 @@ impl BrowserPaneManager {
         // bounding the map. Labels are never reused for a different pane, so a
         // dropped entry only means the next clip for a (re)created pane applies
         // fresh — which is correct.
-        {
-            let mut cache = state.pane_clip_cache.lock();
+        if let Some(mut cache) = lock_clip_cache(state, on_ui_thread) {
             cache.retain(|k, _| labels.iter().any(|l| l == k));
         }
         tracing::info!(
@@ -391,8 +411,25 @@ impl BrowserPaneManager {
             self.set_pane_overlay_clip_views(state, window_label, overlay_rects, passive);
         } else {
             #[cfg(target_os = "windows")]
-            self.set_pane_overlay_clip_hwnd(state, window_label, overlay_rects);
+            {
+                HWND_OVERLAYS.lock().insert(window_label.to_string(), overlay_rects.to_vec());
+                self.set_pane_overlay_clip_hwnd(state, window_label, overlay_rects);
+            }
         }
+    }
+
+    /// Clip the window's child-window panes again with the overlays last applied, after panes were placed. A
+    /// pane's region is built from the pane's size when the clip is applied; a pane that grows or moves later
+    /// would keep the old one (its new area cut off) until the next clip message, which does not come when the
+    /// overlay itself did not change (the size tag's hole while the pointer rests). `set_pane_overlay_clip_hwnd`
+    /// skips a pane whose region would be the same, so this costs one `GetWindowRect` per pane when nothing moved.
+    #[cfg(target_os = "windows")]
+    pub(super) fn reapply_hwnd_clip(&self, state: &Arc<AppState>, window_label: &str) {
+        let rects = match HWND_OVERLAYS.lock().get(window_label) {
+            Some(r) if !r.is_empty() => r.clone(),
+            _ => return,
+        };
+        self.clip_hwnd_panes(state, window_label, &rects, true);
     }
 
     /// The Views body of `set_pane_overlay_clip` (Windows calls it in Views pane mode).
@@ -463,6 +500,21 @@ impl BrowserPaneManager {
                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(hwnd.0 as _);
             }
         }
+    }
+}
+
+/// The pane clip cache, which `clip_hwnd_panes` holds across `SetWindowRgn`. A worker thread may hold it while that
+/// call waits for the UI thread to handle a window message, so the UI thread never waits for it: it takes it only if
+/// it is free and otherwise skips this pane or pass (the next placement tries again). Other threads wait as before.
+#[cfg(target_os = "windows")]
+fn lock_clip_cache(
+    state: &AppState,
+    on_ui_thread: bool,
+) -> Option<parking_lot::MutexGuard<'_, HashMap<String, u64>>> {
+    if on_ui_thread {
+        state.pane_clip_cache.try_lock()
+    } else {
+        Some(state.pane_clip_cache.lock())
     }
 }
 
