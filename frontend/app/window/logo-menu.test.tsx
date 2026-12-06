@@ -47,7 +47,7 @@ const h = vi.hoisted(() => {
     // (window-appearance.ts / window-opacity-store.ts). A test can swap in
     // reactive sources.
     const win = {
-        theme: (): string => "default",
+        theme: (): string => "omarchy-anduril-bluechip",
         opacity: (): number => 1,
         live: (): number | undefined => undefined,
         setTheme: vi.fn((_: string) => Promise.resolve()),
@@ -428,7 +428,7 @@ describe("Theme and Opacity", () => {
     });
 
     it("move the checkmark when this window's theme changes, without rebuilding the items", () => {
-        const [theme, setTheme] = createSignal("default");
+        const [theme, setTheme] = createSignal("omarchy-anduril-bluechip");
         h.win.theme = theme;
         createRoot((dispose) => {
             render(() => <LogoMenu />);
@@ -440,7 +440,7 @@ describe("Theme and Opacity", () => {
             expect(sub("Theme").filter((i) => i.checked)).toHaveLength(0);
             dispose();
         });
-        h.win.theme = () => "default";
+        h.win.theme = () => "omarchy-anduril-bluechip";
         cleanup();
     });
 });
@@ -564,7 +564,7 @@ describe("DevTools follows dev mode", () => {
 
     it("appears when dev mode is turned on, and Theme is not rebuilt by anything else", () => {
         const [on, setOn] = createSignal(false);
-        const [theme, setTheme] = createSignal("default");
+        const [theme, setTheme] = createSignal("omarchy-anduril-bluechip");
         h.dev.read = on;
         h.win.theme = theme;
         createRoot((dispose) => {
@@ -578,7 +578,7 @@ describe("DevTools follows dev mode", () => {
             expect(h.menu.live().map((item) => item.label)).toContain("DevTools");
             dispose();
         });
-        h.win.theme = () => "default";
+        h.win.theme = () => "omarchy-anduril-bluechip";
     });
 });
 
@@ -604,32 +604,148 @@ describe("the menu button's glyph", () => {
 
     it("keeps its title, is one button, and draws the glyph for the eye only", () => {
         expect(button().getAttribute("title")).toBe("Menu");
-        const svg = button().querySelector("svg")!;
-        expect(svg.getAttribute("aria-hidden")).toBe("true");
-        expect(svg.getAttribute("fill")).toBe("currentColor");
+        const mark = button().querySelector(".logo-menu-mark")!;
+        expect(mark.getAttribute("aria-hidden")).toBe("true");
+        expect(scssText()).toMatch(/> span \{\s*position: absolute;\s*background: currentColor;/);
     });
 
-    it("is the app icon's four blocks on a 20 x 20 grid of 1 px units: 20 px, so every edge is on a whole pixel", () => {
-        const svg = button().querySelector("svg")!;
-        expect([svg.getAttribute("width"), svg.getAttribute("height"), svg.getAttribute("viewBox")]).toEqual(["20", "20", "0 0 20 20"]);
-        const drawn = [...svg.querySelectorAll("rect")].map((r) => ["x", "y", "width", "height"].map((a) => Number(r.getAttribute(a))));
-        expect(drawn).toHaveLength(4);
-        for (const rect of drawn) for (const v of rect) expect(Number.isInteger(v)).toBe(true);
-        // The icon's shape (frontend/app/asset/logo-mark.svg is the same four blocks on 512 units, a 14 x 14 grid of 32): a bar
-        // 4 of 14 tall, a left block 7 wide and 9 tall, two right blocks 6 wide and 4 tall, one unit between each.
-        expect(drawn).toEqual([
-            [0, 0, 20, 6],
-            [0, 7, 10, 13],
-            [11, 7, 9, 6],
-            [11, 14, 9, 6],
+    it("is the app icon's four blocks, as four boxes in one mark that is for the eye only", () => {
+        const mark = button().querySelector(".logo-menu-mark")!;
+        expect(mark.getAttribute("aria-hidden")).toBe("true");
+        expect([...mark.children].map((c) => c.className)).toEqual([
+            "logo-menu-mark-bar",
+            "logo-menu-mark-left",
+            "logo-menu-mark-upper",
+            "logo-menu-mark-lower",
         ]);
+        expect(button().querySelector("svg")).toBeNull();
     });
 
     it("sizes its cell in whole device pixels at any chrome zoom, so no edge of the mark drifts against another", () => {
         const scss = readFileSync(join(process.cwd(), "frontend/app/window/logo-menu.scss"), "utf8");
         expect(scss).toMatch(/--mark-cell: max\(var\(--snap-chrome\), round\(nearest, 4px, var\(--snap-chrome\)\)\);/);
-        expect(scss).toMatch(/width: calc\(5 \* var\(--mark-cell\)\);/);
-        expect(scss).toMatch(/height: calc\(5 \* var\(--mark-cell\)\);/);
+        expect(scss).toMatch(/--mark-size: calc\(5 \* var\(--mark-cell\)\);/);
+        expect(scss).toMatch(/\.logo-menu-mark \{[^}]*\n {8}width: var\(--mark-size\);\n {8}height: var\(--mark-size\);/);
+    });
+
+    const scssText = () => readFileSync(join(process.cwd(), "frontend/app/window/logo-menu.scss"), "utf8");
+
+    /** The value of a custom property declared in the stylesheet, with the line breaks and comments of the source gone. */
+    function declared(scss: string, name: string): string {
+        const m = scss.match(new RegExp(`${name}:\\s*([^;]+);`));
+        expect(m, name).not.toBeNull();
+        return m![1].replace(/\s+/g, " ").trim();
+    }
+
+    /** Evaluates the CSS math the stylesheet writes (calc, max, min, round(nearest|down), sign, var, + - * /), in px. */
+    function evaluate(expr: string, vars: Record<string, string>): number {
+        const tokens = expr.match(/var\(--[a-z-]+\)|[a-z]+\(|\d*\.?\d+(?:px)?|[-+*/(),]|[a-z]+/g)!;
+        let at = 0;
+        const next = () => tokens[at++];
+        const peek = () => tokens[at];
+        const list = (): number[] => {
+            const values = [sum()];
+            while (peek() === ",") (next(), values.push(sum()));
+            expect(next()).toBe(")");
+            return values;
+        };
+        const atom = (): number => {
+            const token = next();
+            if (token === "(") return list()[0];
+            if (token.startsWith("var(")) return evaluate(vars[token.slice(4, -1)], vars);
+            if (/^[a-z]+\($/.test(token)) {
+                const name = token.slice(0, -1);
+                if (name === "calc") return list()[0];
+                if (name === "round") {
+                    const strategy = next();
+                    expect(next()).toBe(",");
+                    const [value, step] = list();
+                    const q = value / step;
+                    return (strategy === "down" ? Math.floor(q + 1e-9) : Math.floor(q + 0.5 + 1e-9)) * step;
+                }
+                const args = list();
+                if (name === "max") return Math.max(...args);
+                if (name === "min") return Math.min(...args);
+                if (name === "sign") return Math.sign(args[0]);
+                throw new Error(`unknown function ${name}`);
+            }
+            return parseFloat(token);
+        };
+        const product = (): number => {
+            let value = atom();
+            while (peek() === "*" || peek() === "/") value = next() === "*" ? value * atom() : value / atom();
+            return value;
+        };
+        function sum(): number {
+            let value = product();
+            while (peek() === "+" || peek() === "-") value = next() === "+" ? value + product() : value - product();
+            return value;
+        }
+        return sum();
+    }
+
+    it("places each of the four blocks on whole device pixels with one gap between them, at every chrome zoom and pixel ratio", () => {
+        const scss = readFileSync(join(process.cwd(), "frontend/app/window/logo-menu.scss"), "utf8");
+        const vars: Record<string, string> = {};
+        for (const name of ["--mark-cell", "--mark-size", "--mark-gap", "--mark-bar", "--mark-left", "--mark-right-block"]) vars[name] = declared(scss, name);
+        // Each rect's x, y, width and height, as the stylesheet writes them.
+        const rects = [1, 2, 3, 4].map((n) => {
+            const name = ["bar", "left", "upper", "lower"][n - 1];
+            const block = scss.match(new RegExp(`\\.logo-menu-mark-${name} \\{([^}]*)\\}`))?.[1];
+            expect(block, `block ${name}`).toBeTruthy();
+            return Object.fromEntries(
+                [["x", "left"], ["y", "top"], ["width", "width"], ["height", "height"]].map(([k, p]) => [k, block!.match(new RegExp(`${p}: ([^;]+);`))![1].trim()]),
+            );
+        });
+        const whole = (v: number, snap: number) => Math.abs(v / snap - Math.round(v / snap)) < 1e-6;
+        for (const dpr of [1, 1.25, 1.5, 2, 3]) {
+            for (const zoom of [0.5, 0.6, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.33, 1.5, 1.75, 2]) {
+                const snap = 1 / (dpr * zoom);
+                const at = `dpr ${dpr}, zoom ${zoom}`;
+                const env = { ...vars, "--snap-chrome": `${snap}px` };
+                const size = evaluate("var(--mark-size)", env);
+                const gap = evaluate("var(--mark-gap)", env);
+                const [bar, left, upper, lower] = rects.map((r) => ({
+                    x: evaluate(r.x, env),
+                    y: evaluate(r.y, env),
+                    w: evaluate(r.width, env),
+                    h: evaluate(r.height, env),
+                }));
+                // The mark is what it was: 20px, rounded to whole device pixels (never over 2.5 device pixels off).
+                expect(whole(size, snap), at).toBe(true);
+                expect(Math.abs(size - 20), at).toBeLessThanOrEqual(2.5 * snap + 1e-6);
+                // Every edge of every block is on a whole device pixel, and no block is empty.
+                for (const r of [bar, left, upper, lower]) {
+                    for (const v of [r.x, r.y, r.x + r.w, r.y + r.h]) expect(whole(v, snap), at).toBe(true);
+                    expect(r.w, at).toBeGreaterThan(0);
+                    expect(r.h, at).toBeGreaterThan(0);
+                }
+                // One gap, a whole number of device pixels and at least one, between the bar and the blocks under it, the left
+                // and right blocks, and the two right blocks.
+                expect(whole(gap, snap) && gap >= snap - 1e-6, at).toBe(true);
+                expect(left.y - (bar.y + bar.h), at).toBeCloseTo(gap, 6);
+                expect(upper.y - (bar.y + bar.h), at).toBeCloseTo(gap, 6);
+                expect(upper.x - (left.x + left.w), at).toBeCloseTo(gap, 6);
+                expect(lower.y - (upper.y + upper.h), at).toBeCloseTo(gap, 6);
+                // They tile the mark's square: the bar spans it, the left block and the lower right block reach its foot and
+                // its right edge.
+                expect(bar.w, at).toBeCloseTo(size, 6);
+                expect(left.y + left.h, at).toBeCloseTo(size, 6);
+                expect(lower.y + lower.h, at).toBeCloseTo(size, 6);
+                expect(upper.x + upper.w, at).toBeCloseTo(size, 6);
+                // Each is within a device pixel and a half of the 20 x 20 grid's shape at that size.
+                const unit = size / 20;
+                for (const [r, shape] of [
+                    [bar, [0, 0, 20, 6]],
+                    [left, [0, 7, 10, 13]],
+                    [upper, [11, 7, 9, 6]],
+                    [lower, [11, 14, 9, 6]],
+                ] as const) {
+                    const got = [r.x, r.y, r.w, r.h];
+                    shape.forEach((s, i) => expect(Math.abs(got[i] - s * unit), `${at} ${shape}`).toBeLessThanOrEqual(1.5 * snap + gap));
+                }
+            }
+        }
     });
 
     it("leaves an even number of device pixels around the mark, so centring it never lands on half a pixel (1x at 150%)", () => {

@@ -22,9 +22,15 @@
  */
 
 import { isViewsPanesOnWindows } from "@/app/platform/pane-backend";
+import type { PanePanelSpec } from "@/app/platform/pane-panel-registry";
+import { PanePanel } from "./PanePanel";
 import { getPaneRect } from "@/app/platform/pane-rect-registry";
 import { getApi } from "@/util/app-api";
 import { createEffect, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+
+/** The size tag as a pane panel: bottom-left, 8 CSS px in (`--space-2`), about 21 CSS px tall (a 12px mono line with
+ *  its padding and border). The strip a browser page leaves free during a drag derives from this one declaration. */
+export const SIZE_TAG_PANEL: PanePanelSpec = { anchor: "bottom-left", size: { w: 60, h: 21 }, inset: 8 };
 
 interface PaneSizeBadgeProps {
     /** Accessor for the pane's outer frame. Measured via ResizeObserver. */
@@ -82,9 +88,18 @@ export const PaneSizeBadge = (props: PaneSizeBadgeProps): JSX.Element => {
     });
 
     return (
-        <div class="pane-size-badge" aria-hidden="true" ref={(el) => (badgeEl = el)} style={size().w === 0 ? { visibility: "hidden" } : undefined}>
+        <PanePanel
+            id="size-tag"
+            blockId={props.blockId}
+            {...SIZE_TAG_PANEL}
+            class="pane-size-badge"
+            ariaHidden
+            ready={size().w !== 0}
+            ref={(el) => (badgeEl = el)}
+            style={size().w === 0 ? { visibility: "hidden" } : undefined}
+        >
             {size().w}×{size().h}
-        </div>
+        </PanePanel>
     );
 };
 

@@ -18,7 +18,7 @@ import { ApprovalFields } from "./drone-approval-fields";
 import type { BlockKind, FlowEdge, FlowNode } from "./drone-types";
 import "./drone-view.scss";
 import type { Bundle } from "@/app/store/rpc-api";
-import { Button, CloseButton, TextArea, TextInput } from "@/app/element/ui";
+import { Button, CloseButton, Field, TextArea, TextInput, useField } from "@/app/element/ui";
 import { focusWhenRendered } from "@/util/focusutil";
 import { isModKey } from "@/util/platformutil";
 import { tip } from "@/app/element/tip";
@@ -863,12 +863,11 @@ const NodeFields = (p: { model: DroneViewModel; node: FlowNode }): JSX.Element =
         <div class="drone-node-fields">
             <Show when={p.node.data.kind === "agent"}>
                 <AgentRefEditor node={p.node} update={update} />
-                <NodeField label="Task">
+                <NodeField label="Task" description="{{...}} interpolation supported">
                     <TextArea
                         variant="plain" class="drone-input drone-input--grow nodrag nowheel"
                         ref={(el) => autoGrow(el)}
                         value={(p.node.data["task"] as string) ?? ""}
-                        placeholder="{{...}} interpolation supported"
                         onInput={(e) => {
                             update({ task: e.currentTarget.value });
                             autoGrow(e.currentTarget);
@@ -899,24 +898,23 @@ const NodeFields = (p: { model: DroneViewModel; node: FlowNode }): JSX.Element =
                 <ApiFields node={p.node} update={update} />
             </Show>
             <Show when={p.node.data.kind === "condition"}>
-                <NodeField label="if">
+                <NodeField label="if" description="{{var.count}} > 0">
                     <TextInput
                         variant="plain" class="drone-input nodrag"
                         value={(p.node.data["expr"] as string) ?? ""}
                         onInput={(e) => update({ expr: e.currentTarget.value })}
                         onContextMenu={showTextInputContextMenu}
-                        placeholder="{{var.count}} > 0"
                     />
                 </NodeField>
             </Show>
             <Show when={p.node.data.kind === "approval"}><ApprovalFields node={p.node} update={update} /></Show>
             <Show when={p.node.data.kind === "once"}>
-                <NodeField label={t("drone.once.key")}>
-                    <TextInput variant="plain" class="drone-input nodrag" value={(p.node.data["key"] as string) ?? ""} onInput={(e) => update({ key: e.currentTarget.value })} onContextMenu={showTextInputContextMenu} placeholder={t("drone.once.keyPlaceholder")} />
+                <NodeField label={t("drone.once.key")} description={t("drone.once.keyPlaceholder")}>
+                    <TextInput variant="plain" class="drone-input nodrag" value={(p.node.data["key"] as string) ?? ""} onInput={(e) => update({ key: e.currentTarget.value })} onContextMenu={showTextInputContextMenu}/>
                 </NodeField>
             </Show>
             <Show when={p.node.data.kind === "response"}>
-                <NodeLongText node={p.node} update={update} label="Template" key="template" placeholder="Hello {{var.name}}!" />
+                <NodeLongText node={p.node} update={update} label="Template" key="template" description="Hello {{var.name}}!" />
             </Show>
             <Show when={p.node.data.kind === "variables"}>
                 <VariablesEditor
@@ -958,8 +956,8 @@ const ApiFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>)
     return (
         <>
             <NodeField label="Method">
-                <select
-                    class="drone-input nodrag"
+                <NodeSelect
+                    
                     value={(p.node.data["method"] as string) ?? "GET"}
                     onChange={(e) => update({ method: e.currentTarget.value })}
                 >
@@ -968,25 +966,23 @@ const ApiFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>)
                     <option>PUT</option>
                     <option>PATCH</option>
                     <option>DELETE</option>
-                </select>
+                </NodeSelect>
             </NodeField>
-            <NodeField label="URL">
+            <NodeField label="URL" description="https://…/{{var.path}}">
                 <TextInput
                     variant="plain" class="drone-input nodrag"
                     value={(p.node.data["url"] as string) ?? ""}
                     onInput={(e) => update({ url: e.currentTarget.value })}
                     onContextMenu={showTextInputContextMenu}
-                    placeholder="https://…/{{var.path}}"
                 />
             </NodeField>
             <GithubPresetPicker node={p.node} update={update} />
             <ApiAuthFieldsView node={p.node} update={update} />
-            <NodeField label="Body">
+            <NodeField label="Body" description={'{"key": "{{var.x}}"}'}>
                 <TextArea
                     variant="plain" class="drone-input drone-input--grow nodrag nowheel"
                     ref={(el) => autoGrow(el)}
                     value={(p.node.data["body"] as string) ?? ""}
-                    placeholder='{"key": "{{var.x}}"}'
                     onInput={(e) => {
                         update({ body: e.currentTarget.value });
                         autoGrow(e.currentTarget);
@@ -1021,18 +1017,17 @@ const GithubPresetPicker = (p: { node: FlowNode; update: (patch: Record<string, 
     };
     return (
         <>
-            <NodeField label={PRESET_TEXT.repoLabel}>
+            <NodeField label={PRESET_TEXT.repoLabel} description={PRESET_TEXT.repoPlaceholder}>
                 <TextInput
                     variant="plain" class="drone-input nodrag"
                     value={repo()}
                     onInput={(e) => setRepo(e.currentTarget.value)}
                     onContextMenu={showTextInputContextMenu}
-                    placeholder={PRESET_TEXT.repoPlaceholder}
                 />
             </NodeField>
             <NodeField label={PRESET_TEXT.presetLabel}>
-                <select
-                    class="drone-input nodrag"
+                <NodeSelect
+                    
                     value=""
                     onChange={(e) => {
                         choose(e.currentTarget.value);
@@ -1041,7 +1036,7 @@ const GithubPresetPicker = (p: { node: FlowNode; update: (patch: Record<string, 
                 >
                     <option value="">{PRESET_TEXT.fill}</option>
                     <For each={GITHUB_PRESETS}>{(g) => <option value={g.id}>{presetOptionLabel(g)}</option>}</For>
-                </select>
+                </NodeSelect>
             </NodeField>
             <Show when={problem()}>
                 <div class="drone-field-note drone-field-note--error">{problem()}</div>
@@ -1067,34 +1062,32 @@ const ApiAuthFieldsView = (p: { node: FlowNode; update: (patch: Record<string, u
     const write = (patch: Partial<ApiAuthFields>) => p.update(apiAuthPatch({ ...fields(), ...patch }));
     return (
         <>
-            <NodeField label="Vault entry">
+            <NodeField label="Vault entry" description="api-key-github (none)">
                 <TextInput
                     variant="plain" class="drone-input nodrag"
                     value={fields().vault}
                     onInput={(e) => write({ vault: e.currentTarget.value })}
                     onContextMenu={showTextInputContextMenu}
-                    placeholder="api-key-github (none)"
                 />
             </NodeField>
             <Show when={fields().vault.trim() !== ""}>
                 <NodeField label="Send as">
-                    <select
-                        class="drone-input nodrag"
+                    <NodeSelect
+                        
                         value={fields().how}
                         onChange={(e) => write({ how: e.currentTarget.value as ApiAuthHow })}
                     >
                         <option value="bearer">Authorization: Bearer</option>
                         <option value="header">A header</option>
-                    </select>
+                    </NodeSelect>
                 </NodeField>
                 <Show when={fields().how === "header"}>
-                    <NodeField label="Header">
+                    <NodeField label="Header" description="X-Api-Key">
                         <TextInput
                             variant="plain" class="drone-input nodrag"
                             value={fields().header}
                             onInput={(e) => write({ header: e.currentTarget.value })}
                             onContextMenu={showTextInputContextMenu}
-                            placeholder="X-Api-Key"
                         />
                     </NodeField>
                 </Show>
@@ -1104,26 +1097,24 @@ const ApiAuthFieldsView = (p: { node: FlowNode; update: (patch: Record<string, u
 };
 
 /** A single-line text field of a node, written to `key` as it is typed. */
-const NodeText = (p: { node: FlowNode; update: (patch: Record<string, unknown>) => void; label: string; key: string; placeholder: string }): JSX.Element => (
-    <NodeField label={p.label}>
+const NodeText = (p: { node: FlowNode; update: (patch: Record<string, unknown>) => void; label: string; key: string; description: string }): JSX.Element => (
+    <NodeField label={p.label} description={p.description}>
         <TextInput
             variant="plain" class="drone-input nodrag"
             value={(p.node.data[p.key] as string) ?? ""}
             onInput={(e) => p.update({ [p.key]: e.currentTarget.value })}
             onContextMenu={showTextInputContextMenu}
-            placeholder={p.placeholder}
         />
     </NodeField>
 );
 
 /** A multi-line text field of a node, written to `key` as it is typed. */
-const NodeLongText = (p: { node: FlowNode; update: (patch: Record<string, unknown>) => void; label: string; key: string; placeholder: string }): JSX.Element => (
-    <NodeField label={p.label}>
+const NodeLongText = (p: { node: FlowNode; update: (patch: Record<string, unknown>) => void; label: string; key: string; description: string }): JSX.Element => (
+    <NodeField label={p.label} description={p.description}>
         <TextArea
             variant="plain" class="drone-input drone-input--grow nodrag nowheel"
             ref={(el) => autoGrow(el)}
             value={(p.node.data[p.key] as string) ?? ""}
-            placeholder={p.placeholder}
             onInput={(e) => {
                 p.update({ [p.key]: e.currentTarget.value });
                 autoGrow(e.currentTarget);
@@ -1137,30 +1128,30 @@ const NodeLongText = (p: { node: FlowNode; update: (patch: Record<string, unknow
 /** The Message block's fields: who gets it, and the text. */
 const MessageFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>) => void }): JSX.Element => (
     <>
-        <NodeText node={p.node} update={p.update} label="To" key="to" placeholder="an agent's id (not a {{reference}})" />
-        <NodeLongText node={p.node} update={p.update} label="Message" key="body" placeholder="Run {{trigger.run}} failed" />
+        <NodeText node={p.node} update={p.update} label="To" key="to" description="an agent's id (not a {{reference}})" />
+        <NodeLongText node={p.node} update={p.update} label="Message" key="body" description="Run {{trigger.run}} failed" />
     </>
 );
 
 /** The Task block's fields: the title, the text, who it is for, and the key that makes it one task per incident. */
 const TaskFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>) => void }): JSX.Element => (
     <>
-        <NodeText node={p.node} update={p.update} label="Title" key="title" placeholder="Nightly failed at {{a.step}}" />
-        <NodeLongText node={p.node} update={p.update} label="Text" key="body" placeholder="What to look at" />
-        <NodeText node={p.node} update={p.update} label="For" key="target" placeholder="an agent's id; empty is the backlog" />
-        <NodeText node={p.node} update={p.update} label="Key" key="dedupe" placeholder="one task per key, e.g. {{a.workflow}}" />
-        <NodeText node={p.node} update={p.update} label={t("drone.node.noteTask")} key="note_task" placeholder={t("drone.node.noteTaskHint")} />
-        <NodeLongText node={p.node} update={p.update} label={t("drone.node.note")} key="note" placeholder={t("drone.node.noteHint")} />
+        <NodeText node={p.node} update={p.update} label="Title" key="title" description="Nightly failed at {{a.step}}" />
+        <NodeLongText node={p.node} update={p.update} label="Text" key="body" description="What to look at" />
+        <NodeText node={p.node} update={p.update} label="For" key="target" description="an agent's id; empty is the backlog" />
+        <NodeText node={p.node} update={p.update} label="Key" key="dedupe" description="one task per key, e.g. {{a.workflow}}" />
+        <NodeText node={p.node} update={p.update} label={t("drone.node.noteTask")} key="note_task" description={t("drone.node.noteTaskHint")} />
+        <NodeLongText node={p.node} update={p.update} label={t("drone.node.note")} key="note" description={t("drone.node.noteHint")} />
     </>
 );
 
 /** The Spawn block's fields: whose worker it is, the brief, and the model and account it runs on. */
 const SpawnFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>) => void }): JSX.Element => (
     <>
-        <NodeText node={p.node} update={p.update} label="Leader" key="leader" placeholder="an agent's name or id (not a {{reference}})" />
-        <NodeLongText node={p.node} update={p.update} label="Brief" key="brief" placeholder="Find out why {{trigger.run}} failed" />
-        <NodeText node={p.node} update={p.update} label="Model" key="model" placeholder="empty is the leader's own (not a {{reference}})" />
-        <NodeText node={p.node} update={p.update} label="Account" key="account" placeholder="empty is the leader's own (not a {{reference}})" />
+        <NodeText node={p.node} update={p.update} label="Leader" key="leader" description="an agent's name or id (not a {{reference}})" />
+        <NodeLongText node={p.node} update={p.update} label="Brief" key="brief" description="Find out why {{trigger.run}} failed" />
+        <NodeText node={p.node} update={p.update} label="Model" key="model" description="empty is the leader's own (not a {{reference}})" />
+        <NodeText node={p.node} update={p.update} label="Account" key="account" description="empty is the leader's own (not a {{reference}})" />
     </>
 );
 
@@ -1170,8 +1161,8 @@ const AppQueryFields = (p: { node: FlowNode; update: (patch: Record<string, unkn
     return (
         <>
             <NodeField label="Query">
-                <select
-                    class="drone-input nodrag"
+                <NodeSelect
+                    
                     value={query()}
                     onChange={(e) => p.update({ query: e.currentTarget.value })}
                 >
@@ -1183,27 +1174,27 @@ const AppQueryFields = (p: { node: FlowNode; update: (patch: Record<string, unkn
                     <option value="jobs">Job runs</option>
                     <option value="memory">{t("drone.node.queryMemory")}</option>
                     <option value="presence">{t("drone.node.queryPresence")}</option>
-                </select>
+                </NodeSelect>
             </NodeField>
             <Show when={query() === "agent"}>
-                <NodeText node={p.node} update={p.update} label="Agent" key="agent" placeholder="an agent's name (not a {{reference}})" />
+                <NodeText node={p.node} update={p.update} label="Agent" key="agent" description="an agent's name (not a {{reference}})" />
             </Show>
             <Show when={query() === "tasks"}>
-                <NodeText node={p.node} update={p.update} label="Holder" key="holder" placeholder="an agent's name; empty is anyone" />
-                <NodeText node={p.node} update={p.update} label="State" key="state" placeholder="claimed, open, done...; empty is any" />
-                <NodeText node={p.node} update={p.update} label="PR link" key="pr" placeholder="{{trigger.url}}; empty is any" />
+                <NodeText node={p.node} update={p.update} label="Holder" key="holder" description="an agent's name; empty is anyone" />
+                <NodeText node={p.node} update={p.update} label="State" key="state" description="claimed, open, done...; empty is any" />
+                <NodeText node={p.node} update={p.update} label="PR link" key="pr" description="{{trigger.url}}; empty is any" />
             </Show>
             <Show when={query() === "jobs"}>
-                <NodeText node={p.node} update={p.update} label="Job" key="job" placeholder="a job's name or id (not a {{reference}}); empty is every job's newest run" />
+                <NodeText node={p.node} update={p.update} label="Job" key="job" description="a job's name or id (not a {{reference}}); empty is every job's newest run" />
             </Show>
             <Show when={query() === "memory"}>
-                <NodeText node={p.node} update={p.update} label={t("drone.node.memoryEntry")} key="entry" placeholder={t("drone.node.memoryEntryHint")} />
-                <NodeText node={p.node} update={p.update} label={t("drone.node.memoryChars")} key="max_chars" placeholder={t("drone.node.memoryCharsHint")} />
+                <NodeText node={p.node} update={p.update} label={t("drone.node.memoryEntry")} key="entry" description={t("drone.node.memoryEntryHint")} />
+                <NodeText node={p.node} update={p.update} label={t("drone.node.memoryChars")} key="max_chars" description={t("drone.node.memoryCharsHint")} />
             </Show>
             <Show when={query() === "presence"}>
-                <NodeText node={p.node} update={p.update} label={t("drone.node.presenceRepo")} key="repo" placeholder={t("drone.node.presenceRepoHint")} />
-                <NodeText node={p.node} update={p.update} label={t("drone.node.presencePath")} key="path" placeholder={t("drone.node.presencePathHint")} />
-                <NodeText node={p.node} update={p.update} label={t("drone.node.presenceBranch")} key="branch" placeholder={t("drone.node.presenceBranchHint")} />
+                <NodeText node={p.node} update={p.update} label={t("drone.node.presenceRepo")} key="repo" description={t("drone.node.presenceRepoHint")} />
+                <NodeText node={p.node} update={p.update} label={t("drone.node.presencePath")} key="path" description={t("drone.node.presencePathHint")} />
+                <NodeText node={p.node} update={p.update} label={t("drone.node.presenceBranch")} key="branch" description={t("drone.node.presenceBranchHint")} />
             </Show>
         </>
     );
@@ -1212,18 +1203,27 @@ const AppQueryFields = (p: { node: FlowNode; update: (patch: Record<string, unkn
 /** The Notify block's fields: the heading (the graph's own words) and the text. */
 const NotifyFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>) => void }): JSX.Element => (
     <>
-        <NodeText node={p.node} update={p.update} label="Title" key="title" placeholder="Backup is late (not a {{reference}})" />
-        <NodeLongText node={p.node} update={p.update} label="Text" key="body" placeholder="Last good run: {{a.finished}}" />
+        <NodeText node={p.node} update={p.update} label="Title" key="title" description="Backup is late (not a {{reference}})" />
+        <NodeLongText node={p.node} update={p.update} label="Text" key="body" description="Last good run: {{a.finished}}" />
     </>
 );
 
-/** Compact label + control row rendered inside a node. */
-const NodeField = (p: { label: string; children: JSX.Element }): JSX.Element => (
-    <label class="drone-node-field">
-        <span class="drone-node-field-label">{p.label}</span>
+/**
+ * A compact row rendered inside a node: a text control shows the heading as its ghost text, any other control keeps the
+ * heading beside it, and the example or note (`description`) is an instant hover. `nodrag` keeps a press on the row, or on
+ * its info mark, from dragging the node.
+ */
+const NodeField = (p: { label: string; description?: string; children: JSX.Element }): JSX.Element => (
+    <Field class="drone-node-field nodrag" layout="compact" label={p.label} description={p.description}>
         {p.children}
-    </label>
+    </Field>
 );
+
+/** A node row's native select: named by the row's heading (the compact Field points its label at this id). */
+const NodeSelect = (p: JSX.SelectHTMLAttributes<HTMLSelectElement>): JSX.Element => {
+    const field = useField();
+    return <select class="drone-input nodrag" id={field?.id} aria-describedby={field?.describedBy()} {...p} />;
+};
 
 /** Auto-grow a textarea up to a CSS max-height cap. */
 function autoGrow(el: HTMLTextAreaElement): void {
@@ -1354,12 +1354,11 @@ const AgentOutputField = (p: { node: FlowNode; update: (patch: Record<string, un
         }
     };
     return (
-        <NodeField label="Reply fields">
+        <NodeField label="Reply fields" description={'{"verdict": {"enum": ["ok", "findings"]}, "cause": "string"}'}>
             <TextArea
                 variant="plain" class="drone-input drone-input--grow nodrag nowheel"
                 ref={(el) => autoGrow(el)}
                 value={text()}
-                placeholder='{"verdict": {"enum": ["ok", "findings"]}, "cause": "string"}'
                 onInput={(e) => {
                     onText(e.currentTarget.value);
                     autoGrow(e.currentTarget);
@@ -1388,8 +1387,8 @@ const AgentRefEditor = (p: {
     return (
         <>
             <NodeField label="Bundle">
-                <select
-                    class="drone-input nodrag"
+                <NodeSelect
+                    
                     value={ref().memoryId}
                     onChange={(e) => setRef({ memoryId: e.currentTarget.value })}
                 >
@@ -1399,15 +1398,14 @@ const AgentRefEditor = (p: {
                     <For each={(bundles() ?? []).filter((m) => !m.is_blank && !m.is_system)}>
                         {(memory) => <option value={memory.id}>{memory.name}</option>}
                     </For>
-                </select>
+                </NodeSelect>
             </NodeField>
-            <NodeField label="Instance">
+            <NodeField label="Instance" description="blank = one-shot">
                 <TextInput
                     variant="plain" class="drone-input nodrag"
                     value={ref().instanceName}
                     onInput={(e) => setRef({ instanceName: e.currentTarget.value })}
                     onContextMenu={showTextInputContextMenu}
-                    placeholder="blank = one-shot"
                 />
             </NodeField>
         </>

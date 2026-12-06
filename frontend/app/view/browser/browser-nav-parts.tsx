@@ -7,6 +7,7 @@
  */
 
 import { Show, type JSX } from "solid-js";
+import { BrainSpinner } from "@/app/element/BrainSpinner";
 import clsx from "clsx";
 import { getApi } from "@/util/app-api";
 import { showTextInputContextMenu } from "@/app/store/contextmenu";
@@ -261,6 +262,20 @@ export function AddressInput(props: {
                     onChoose={props.nav.chooseSuggestion}
                 />
             </Show>
+        </div>
+    );
+}
+
+/**
+ * The page-is-loading mark: the AgentMux mark, four blocks, with no background, at 90% opacity, at the right end of the
+ * bar. It lives in the bar, not over the page: the page is a native surface above the DOM, so a mark over it needs a hole
+ * cut in the page, and the hole shows the pane's own colour as a square. The slot is always there (so the bar does not
+ * shift while a page loads) and the mark fades in and out with the model's loading flag.
+ */
+export function LoadMark(props: { model: BrowserViewModel }): JSX.Element {
+    return (
+        <div class="browser-load-mark" classList={{ "is-loading": props.model.loadingAtom() }} aria-hidden="true">
+            <BrainSpinner />
         </div>
     );
 }

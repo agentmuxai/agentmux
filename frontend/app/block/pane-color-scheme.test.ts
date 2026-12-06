@@ -37,8 +37,8 @@ const IDENTITIES: Identity[] = [...HUE_IDENTITIES, ...NEUTRAL_IDENTITIES];
 // (blockframe.tsx NON_AGENT_DEFAULT_HEADER_BG, hsl(220, 12%, 16%)).
 const DARK_NEUTRAL_HEADER = "#24272e";
 
-// The top bar's opaque background, under its translucency (theme.scss and
-// themes/light.scss --main-bg-color).
+// The top bar's opaque background, under its translucency (theme.scss and the
+// light themes' --main-bg-color).
 const TOP_BAR_BG = { dark: "#222222", light: "#f6f6f7" };
 // The monochrome widget icon the tint replaces (--secondary-text-color).
 const MONO_ICON = { dark: "#c3c8c2", light: "#4b535c" };
@@ -148,7 +148,7 @@ describe("pane colour scheme", () => {
 // theme, since a black line cannot be seen on dark chrome nor a white one on light chrome.
 describe("Black and White", () => {
     // The chrome a pane's ring and a tab's underline are drawn on: the window, the tab strip, the pane, and the
-    // neutral header (theme.scss and themes/light.scss; blockframe.tsx NON_AGENT_DEFAULT_HEADER_BG).
+    // neutral header (theme.scss and the light themes; blockframe.tsx NON_AGENT_DEFAULT_HEADER_BG).
     const CHROME = { dark: ["#222222", "#292929", "#111111", DARK_NEUTRAL_HEADER], light: ["#f6f6f7", "#eeeeef", "#fbfbfc", "#ffffff"] };
     // The theme's own text (--main-text-color).
     const TEXT = { dark: "#f7f7f7", light: "#0d0f11" };

@@ -173,9 +173,22 @@ fn start_lan_services(
     // we never advertise an address nothing is listening on, and it performs the boot-time setting
     // read too (via `main.rs`).
     lan_listeners.set_discovery(lan_discovery.clone());
+    // The firewall gate (spec 4.2): LAN listeners bind only on adapters the OS
+    // firewall covers. It starts empty (fail closed) and the watcher fills it on
+    // the first enable; a verdict change wakes the supervisor at once.
+    let firewall_gate = std::sync::Arc::new(backend::lan::firewall::FirewallGate::new());
+    if cfg!(windows) {
+        lan_listeners.set_firewall_gate(firewall_gate.clone());
+    }
     // Tells the status bar whether the OS firewall would let LAN peers in
-    // (Windows only for now). Read-only.
-    backend::lan::firewall::spawn_watcher(lan_discovery.clone(), web_port, ws_port, event_bus.clone());
+    // (Windows only for now), and fills the same gate the listeners use.
+    backend::lan::firewall::spawn_watcher(
+        lan_listeners.clone(),
+        web_port,
+        ws_port,
+        event_bus.clone(),
+        firewall_gate,
+    );
     (hostname, lan_discovery, lan_listeners)
 }
 

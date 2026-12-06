@@ -29,9 +29,11 @@ vi.mock("@/util/host-caps", () => ({
 }));
 vi.mock("@/app/menu/base-menus", () => ({
     THEME_OPTIONS: [
-        { id: "default", label: "Default" },
-        { id: "dark", label: "Dark" },
+        { id: "omarchy-a", label: "A" },
+        { id: "omarchy-b", label: "B" },
     ],
+    DEFAULT_THEME_ID: "omarchy-a",
+    isKnownTheme: (id: unknown) => id === "omarchy-a" || id === "omarchy-b",
 }));
 vi.mock("@/app/element/ui", () => ({
     SegmentedControl: (p: { value: string; options: Array<{ value: string }>; onChange: (v: string) => void }) => (
@@ -159,6 +161,8 @@ const look = (label: string) => {
 };
 const control = (id: string) => host.querySelector<HTMLElement>(`[data-id='${id}'] [data-stand]`)!;
 const click = (id: string) => fireEvent.click(control(id));
+/** The row's n-th control: the Theme row has two, the skin first and then the theme. */
+const clickNth = (id: string, n: number) => fireEvent.click(host.querySelectorAll<HTMLElement>(`[data-id='${id}'] [data-stand]`)[n]);
 const blurWith = (id: string, value: string) => {
     const input = control(id) as HTMLInputElement;
     input.value = value;
@@ -201,7 +205,7 @@ describe("AppearanceSection, pinned", () => {
 
     it("reads each row's value from the settings: the theme, the splash off, transparency on with its opacity and blur, the pane gap, the background color and the hover-magnify numbers", () => {
         setSettings({
-            "window:theme": "dark",
+            "window:theme": "omarchy-b",
             "splash:disabled": true,
             "window:transparent": true,
             "window:opacity": 0.5,
@@ -222,7 +226,7 @@ describe("AppearanceSection, pinned", () => {
 
     it("writes each row's setting back: the theme, the splash inverted, transparency, opacity and blur, the pane gap, the background color (blank as none) and the four hover-magnify numbers", () => {
         mount();
-        click("appearance.theme");
+        click("appearance.theme"); // the theme: the stand-in picks "dark"
         click("appearance.splash");
         click("appearance.transparency");
         setSettings({ "window:transparent": true });

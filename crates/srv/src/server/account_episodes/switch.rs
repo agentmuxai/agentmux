@@ -50,7 +50,7 @@ pub struct AgentAccountSwitchReq {
     /// The agent (slug or definition id). An agent connection may leave it out for itself.
     #[serde(default)]
     pub agent_id: Option<String>,
-    /// The account: its stable or local id, the label the pane shows (`email ·2`), an email
+    /// The account: its stable or local id, the label the pane shows (`email (Acme Team)` when two share an email), an email
     /// that names exactly one account with quota, or `any with quota` (another account of the
     /// agent's provider that can run now).
     pub account: String,
@@ -104,7 +104,7 @@ fn set_pending(state: &AppState, blocks: &[Block], pending: Option<(&str, &str)>
 
 /// Point the pane's own `cmd:env` config-dir variable at `to`. The spawn injects the linked
 /// account over it, but the window's auth re-check and login recovery read `cmd:env` as it is.
-fn refresh_auth_env(state: &AppState, block: &Block, to: &IdentityAccount, provider: &str) {
+pub(super) fn refresh_auth_env(state: &AppState, block: &Block, to: &IdentityAccount, provider: &str) {
     let SecretRef::OAuthConfigDir { dir } = &to.secret_ref else { return };
     let Some(var) = crate::backend::providers::get_provider(provider).map(|p| p.auth_config_dir_env_var).filter(|v| !v.is_empty()) else { return };
     let mut env = blockcontroller::cmd_env_of(&block.meta);
@@ -362,7 +362,7 @@ pub(super) fn switch_to(state: &AppState, actor: &str, def_id: &str, to: &Identi
 /// its window is the window's, a failover never asks (AgentMux acts because the account failed, and the
 /// agent can seldom answer), and any other agent is asked when it has something to lose.
 fn is_asked(state: &AppState, actor: &str, def_id: &str, blocks: &[Block], to: &IdentityAccount, label: &str, when: AccountSwitchWhen) -> bool {
-    if super::failover::is_actor(actor) || blocks.is_empty() {
+    if super::failover::is_actor(actor) || super::merge::is_actor(actor) || blocks.is_empty() {
         return false;
     }
     crate::server::prep::is_open(def_id) || crate::server::prep::decide(state, &prep_of(state, actor, def_id, blocks, to, label, when)) == crate::server::prep::Decision::Ask

@@ -13,7 +13,7 @@ vi.mock("@/app/store/block-atom-cache", () => ({
 }));
 // A window with no theme of its own shows the default theme setting.
 vi.mock("@/app/store/window-appearance", () => ({
-    currentWindowTheme: () => (settings()["window:theme"] as string) ?? "default",
+    currentWindowTheme: () => (settings()["window:theme"] as string) ?? "omarchy-anduril-bluechip",
 }));
 
 import { paneRoleColor } from "@/app/block/pane-color-scheme";
@@ -58,7 +58,7 @@ describe("widgetEntryColor", () => {
     it("follows the user's color for the view, and its theme", () => {
         setSettings({ "pane:colors": { "t-term": 120 } });
         expect(widgetEntryColor(widget({}), "widgetTint")).toBe(paneRoleColor(120, undefined, false, "widgetTint"));
-        setSettings({ "pane:colors": { "t-term": 120 }, "window:theme": "light" });
+        setSettings({ "pane:colors": { "t-term": 120 }, "window:theme": "omarchy-white" });
         expect(widgetEntryColor(widget({}), "widgetTint")).toBe(paneRoleColor(120, undefined, true, "widgetTint"));
         setSettings({ "pane:colors": { "t-term": null } });
         expect(widgetEntryColor(widget({}), "widgetTint")).toBeUndefined();
@@ -114,7 +114,7 @@ describe("the colour of a widget's icon in the \"+\" menus", () => {
     });
 
     it("follows the theme", () => {
-        setSettings({ "window:theme": "light" });
+        setSettings({ "window:theme": "omarchy-white" });
         const light = byLabel("Terminal").iconColor;
         setSettings({});
         expect(light).toBeDefined();

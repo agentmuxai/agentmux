@@ -4,7 +4,6 @@
 //! The steps of one container turn (`spawn_container_turn`): ready the container, upload the prompt, start the
 //! exec, read its output, and settle the turn from the exit code, then hand the container to the next message.
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use futures_util::StreamExt as _;
@@ -71,6 +70,11 @@ pub(super) struct Read {
     /// The CLI's `result` came and its exec is still alive (a command the model sent to the background keeps it
     /// up): the pass is over. A `system/init` after a finished background task's notice starts the next one.
     pass_over: bool,
+    /// The exec was ended for a message waiting behind a command in the background (yield_to_queue.rs), so the
+    /// turn, whose answer was complete, counts as completed.
+    yielded: bool,
+    /// ...and the exec had not exited after the TERM and the KILL.
+    alive: bool,
 }
 
 /// Run one container turn to its end.
@@ -280,6 +284,7 @@ impl Turn {
         {
             let mut inner = inner_arc.lock().unwrap();
             inner.kill_tx = Some(kill_tx);
+            inner.pass.begin_turn();
             SubprocessController::set_status(&mut inner, STATUS_RUNNING);
         }
         // turn_active=true on the start publish — the start edge the
@@ -373,16 +378,11 @@ impl Turn {
     /// The exec never started: tell the pane, end the turn as failed and hand the container to the next message.
     async fn fail_exec(&self, e: Option<ContainerError>) {
         let inner_arc = &self.inner_arc;
-        let run_lock = &self.run_lock;
         let broker = &self.broker;
         let mstore = &self.mstore;
         let filestore = &self.filestore;
         let health_monitor = &self.health_monitor;
         let block_id = &self.block_id;
-        let self_ref_done = &self.self_ref_done;
-        let cm_for_drain = &self.cm_for_drain;
-        let container_name_for_drain = &self.container_name_for_drain;
-        let base_cmd_for_drain = &self.base_cmd_for_drain;
         // `None`: the start-up step failed and already told the pane.
         if let Some(e) = &e {
             tracing::warn!(block_id = %block_id, error = %e, "container exec failed");
@@ -429,31 +429,7 @@ impl Turn {
             };
             publish_controller_status(b, &status);
         }
-        run_lock.store(false, Ordering::SeqCst);
-        let next_config = {
-            let mut inner = inner_arc.lock().unwrap();
-            inner.pending_messages.pop_front()
-        };
-        if let Some(cfg) = next_config {
-            if let Some(ctrl) = self_ref_done.upgrade() {
-                tracing::info!(block_id = %block_id, "draining queued container message after exec failure");
-                if let Err(e) = ctrl.spawn_container_turn(
-                    cm_for_drain.clone(),
-                    container_name_for_drain.clone(),
-                    base_cmd_for_drain.clone(),
-                    cfg,
-                ) {
-                    tracing::warn!(error = %e, "failed to spawn queued container turn");
-                    SubprocessController::publish_queued_spawn_error(
-                        block_id,
-                        &e,
-                        broker,
-                        filestore,
-                        mstore,
-                    );
-                }
-            }
-        }
+        self.release_and_drain();
     }
 
     /// Read the exec's output until it ends, errors or is interrupted, publishing each line.
@@ -497,8 +473,10 @@ impl Turn {
                 biased;
                 kill = &mut kill_rx => {
                     let force = kill.unwrap_or(false);
+                    let yield_requested = std::mem::take(&mut inner_arc.lock().unwrap().pass.yield_requested);
                     self.interrupt(force, prompt_path_for_kill).await;
                     read.killed = true;
+                    read.yielded = yield_requested && read.pass_over;
                     break;
                 }
                 item = pinned.next() => {
@@ -569,7 +547,9 @@ impl Turn {
             (Some("result"), _) if frame.get("is_error").and_then(|v| v.as_bool()) == Some(true) || read.last_inband_error.is_some() => false,
             (Some("result"), _) => {
                 read.pass_over = true;
+                self.inner_arc.lock().unwrap().pass.ended();
                 self.health_monitor.end_pass(None);
+                super::super::yield_to_queue::watch(&self.inner_arc, &self.block_id);
                 true
             }
             (Some("system"), Some("task_notification")) => {
@@ -578,6 +558,7 @@ impl Turn {
             }
             (Some("system"), Some("init")) if read.pass_over && self.health_monitor.mark_turn_active_from_cli() => {
                 read.pass_over = false;
+                self.inner_arc.lock().unwrap().pass.over = false;
                 true
             }
             _ => false,
@@ -636,13 +617,68 @@ impl Turn {
     }
 
     /// The exec has ended: settle the turn from its exit code and what the CLI said.
-    async fn finish(&self, exec_id: String, read: Read, oom_before: Option<u64>) {
+    async fn finish(&self, exec_id: String, mut read: Read, oom_before: Option<u64>) {
+        // An exec ended for a waiting message is gone before this turn lets go of the session (the next turn resumes it).
+        if read.yielded {
+            read.alive = !self.wait_exec_ended(&exec_id).await;
+        }
         let exit_code = self.exit_code_of(&exec_id, &read).await;
         let mut run_failure = classify_failure(exit_code, &read);
         self.note_memory_kill(read.killed, oom_before, &mut run_failure).await;
         self.mark_done(exit_code, &run_failure);
         self.record_outcome(&run_failure);
+        if read.alive {
+            self.wait_exec_gone(&exec_id).await;
+        }
         self.release_and_drain();
+    }
+
+    /// Wait for the exec ended for a waiting message to exit, TERM first and then KILL, each for a bounded time. The queue
+    /// runs the next turn on the same session, so it must not start while this process can still write to it.
+    async fn wait_exec_ended(&self, exec_id: &str) -> bool {
+        let waits = self.inner_arc.lock().unwrap().pass.exit_waits;
+        for (round, wait) in waits.into_iter().enumerate() {
+            if round > 0 {
+                if let Err(e) = self.cm.signal_exec_process(&self.container_name, &self.kill_pattern, true).await {
+                    tracing::warn!(block_id = %self.block_id, error = %e, "container exec kill after a yield failed");
+                }
+            }
+            let deadline = tokio::time::Instant::now() + wait;
+            loop {
+                match self.cm.exec_running(exec_id).await {
+                    Ok(false) => return true,
+                    Ok(true) => {}
+                    Err(e) => tracing::warn!(block_id = %self.block_id, error = %e, "container exec inspect after a yield failed"),
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        }
+        false
+    }
+
+    /// The exec ended for a waiting message did not exit on TERM or KILL. The run lock stays held, so a message sent now
+    /// queues as it does behind any running turn, until the exec is gone: a second process on the session forks its history.
+    /// This is what a waiting message met before this change (it waited for the exec), so it is never worse. A daemon that
+    /// cannot be asked, as when the container has been removed, ends the wait.
+    async fn wait_exec_gone(&self, exec_id: &str) {
+        tracing::warn!(block_id = %self.block_id, "the exec ended for a waiting message did not exit: the session stays held until it does");
+        let mut errors = 0;
+        loop {
+            match self.cm.exec_running(exec_id).await {
+                Ok(false) => return,
+                Ok(true) => errors = 0,
+                Err(_) => {
+                    errors += 1;
+                    if errors >= 5 {
+                        return;
+                    }
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
     }
 
     /// The turn's real exit code: the output ending is not the process ending, so ask the daemon.
@@ -656,7 +692,10 @@ impl Turn {
         // unavailable code, or a failed inspect is treated as a failure so a
         // crashed / non-zero in-container CLI is never misreported to the
         // client and to the health monitor as a successful (Idle) turn.
-        let exit_code: i32 = if killed {
+        let exit_code: i32 = if read.yielded {
+            // Ended for a waiting message after the CLI had answered: the turn is complete once its process is gone.
+            if read.alive { -1 } else { 0 }
+        } else if killed {
             // Interrupted by stop_subprocess — report non-zero (matches the
             // host spawn_turn kill path) so health treats it as not-Idle.
             -1
@@ -721,6 +760,7 @@ impl Turn {
             SubprocessController::set_status(&mut inner, STATUS_DONE);
             inner.current_pid = None;
             inner.kill_tx = None;
+            inner.pass.over = false;
         }
 
         {
@@ -793,18 +833,62 @@ impl Turn {
         }
     }
 
-    /// Free the run lock and start the message queued behind this turn, if any.
+    /// The boundary of a turn, a normal end or a failed exec: free the run lock and start the message queued behind it, if any.
+    /// An update of the container asked for while this turn ran (`drift::defer_update_to_turn_end`) comes first: the run lock
+    /// stays held (a message sent meanwhile queues behind it, as behind a turn), the update takes the container's gate once this
+    /// turn's hold on it is gone, and only then is the queue's first message started, so it starts the new container.
     fn release_and_drain(&self) {
-        let inner_arc = &self.inner_arc;
-        let run_lock = &self.run_lock;
-        let broker = &self.broker;
-        let mstore = &self.mstore;
-        let filestore = &self.filestore;
-        let block_id = &self.block_id;
-        let self_ref_done = &self.self_ref_done;
-        let cm_for_drain = &self.cm_for_drain;
-        let container_name_for_drain = &self.container_name_for_drain;
-        let base_cmd_for_drain = &self.base_cmd_for_drain;
+        let drain = QueueDrain {
+            inner_arc: Arc::clone(&self.inner_arc),
+            run_lock: Arc::clone(&self.run_lock),
+            broker: self.broker.clone(),
+            mstore: self.mstore.clone(),
+            filestore: self.filestore.clone(),
+            block_id: self.block_id.clone(),
+            self_ref_done: self.self_ref_done.clone(),
+            cm: self.cm_for_drain.clone(),
+            container_name: self.container_name_for_drain.clone(),
+            base_cmd: self.base_cmd_for_drain.clone(),
+        };
+        if let Some(action) = crate::backend::container::drift::take_deferred_update(&drain.container_name) {
+            tracing::info!(block_id = %drain.block_id, container = %drain.container_name, "updating the container at the end of the turn, before the next queued message");
+            tokio::spawn(async move {
+                let gate = crate::backend::container::drift::update_gate(&drain.container_name);
+                // Waits for this turn's own hold, released as its task returns; a turn that tries to start meanwhile is turned away,
+                // and a message that arrives meanwhile finds the run lock held and queues.
+                let updating = gate.write_owned().await;
+                action().await;
+                drop(updating);
+                drain.run();
+            });
+            return;
+        }
+        drain.run();
+    }
+}
+
+/// What starting the message queued behind a finished turn needs, owned, so it can wait for an update of the container first.
+struct QueueDrain {
+    inner_arc: Arc<std::sync::Mutex<SubprocessControllerInner>>,
+    run_lock: Arc<std::sync::atomic::AtomicBool>,
+    broker: Option<Arc<super::super::mps::Broker>>,
+    mstore: Option<Arc<super::super::Store>>,
+    filestore: Option<Arc<super::super::FileStore>>,
+    block_id: String,
+    self_ref_done: std::sync::Weak<SubprocessController>,
+    cm: ContainerManager,
+    container_name: String,
+    base_cmd: Vec<String>,
+}
+
+impl QueueDrain {
+    /// Frees the run lock and starts the message queued behind the finished turn, if any.
+    fn run(self) {
+        let QueueDrain { inner_arc, run_lock, broker, mstore, filestore, block_id, self_ref_done, cm, container_name, base_cmd } = self;
+        let (broker, mstore, filestore, block_id) = (&broker, &mstore, &filestore, &block_id);
+        let cm_for_drain = &cm;
+        let container_name_for_drain = &container_name;
+        let base_cmd_for_drain = &base_cmd;
         run_lock.store(false, std::sync::atomic::Ordering::SeqCst);
 
         // Drain queued messages via spawn_container_turn so the container

@@ -262,6 +262,16 @@ CPU a pass, which is affordable but pointless to pay).
   its live window alone.
 - **Final-at-cut** is in `run_zone`: every compacted window passes `WindowEnd::Final` (§8(a)); the
   `Open` around a line that is not UTF-8 stays.
+- **A gap larger than `max_compacted_bytes` is built whole (2026-12-05, #49179).** The in-place
+  transaction truncates `output` at the boundary and appends the compacted turns *and* everything
+  after them, so its size is the appends since the last pass, and it cannot be split: advancing the
+  boundary by one chunk would still carry the rest of the gap through the same transaction. One in-place
+  pass therefore rewrites at most `Options::max_compacted_bytes` (16 MiB); a larger gap (passes skipped
+  or failing for days, a store opened after a long pause) is built whole and swapped, as every pass
+  was before this design, in one bounded-buffer pass, and the next pass is in place again. That is the
+  cap: the in-place rewrite and its `output.next` buffer never grow past the limit. A hard bound of the
+  pass's writer hold for the oversized case would need design 1's flip and chunked reclaim (§3), which
+  the whole-file fallback stands in for.
 - **The invariant audit.** The file is edited in place, atomically and under a new generation.
   Copy (`copy.rs`), repair (`repair.rs`) and the archive read one committed state, so they see the
   old file or the new one; a reader holding the old generation gets `Stale`. The archive now reads

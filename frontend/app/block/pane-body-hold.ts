@@ -9,9 +9,15 @@
  * in what a growing pane gains), so none of that happens during the drag; on release the hold is dropped and each
  * body lays out once at the final size, which is when a terminal refits and the pty hears of it.
  *
- * Which panes: every pane of the tab whose layout is being dragged (a pane that does not change size holds the
- * size it already has). Not a browser pane: its page is a native window that follows the pane's rect, so a held
- * body would leave it at the old size over its neighbour (it settles as it did).
+ * Which panes: the panes the drag resizes (with Shift, every sibling; a pane the drag does not resize is not held).
+ * Not a browser pane: its page is a native window that follows the pane's rect, so a held body would leave it at the
+ * old size over its neighbour (it settles as it did).
+ *
+ * How fresh a held body is: a body is held so that a pointer move does not cost it a layout, not so that it is stale.
+ * A body whose catch-up costs the next frame no more than a frame (CHEAP_FRAME_MS) follows its frame on every frame,
+ * as a window resize does, several to a frame while that stays free (a tab of many light panes is not a ring of frames);
+ * the rest wait for the pace or a pause. The reasoning, the measurements and the history are
+ * in docs/specs/SPEC_PANE_RESIZE_LIVE_CONTENT_2026_12_04.md; the transcript, the one body that stays heavy, is task 48765.
  */
 
 import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
@@ -26,7 +32,11 @@ export interface BodyHold {
 /** Views whose body is never held: a native window follows the pane's rect. */
 const NEVER_HELD_VIEWS: ReadonlySet<string> = new Set(["browser"]);
 
-/** Views whose body is known to cost a layout a frame cannot spare (a transcript re-measures its rows): heavy from the start. */
+/**
+ * Views whose body is taken to cost a layout a frame cannot spare (a long transcript re-measures its rows), whatever it
+ * holds: heavy from the start. This is by kind, so an empty agent picker is held as a transcript is; measuring it is
+ * the second step of the spec above.
+ */
 const HEAVY_VIEWS: ReadonlySet<string> = new Set(["agent"]);
 
 /** Whether a pane showing `view` holds its body during a splitter drag. */
@@ -62,6 +72,13 @@ export const DRAG_PAUSE_MS = 80;
 export const BEHIND_FRAME_MS = 28;
 /** Unless the bodies have waited this many paces: a page that is always behind is not left held until release. */
 export const STARVED_ROUNDS = 3;
+/**
+ * A body whose catch-up was followed by a frame that began this long or less after it, in ms, cost the page about
+ * nothing (a frame is 16.7 ms at 60 Hz): it is cheap, and catches up on every frame its size has changed, as a window
+ * resize lays it out. It sits under BEHIND_FRAME_MS so that the margin between "cheap" and "made the page late" is a
+ * frame's jitter.
+ */
+export const CHEAP_FRAME_MS = 24;
 
 export function dragRefreshMs(): number {
     try {
@@ -95,9 +112,22 @@ let lastFrameAt = 0;
 let lastRoundAt = 0;
 let round: CatchUp[] | null = null;
 // A body whose catch-up was followed by a frame that began late is heavy: it waits for a pause (or the release), never
-// for the pace, because its layout (80 to 100 ms for a long transcript) is a late frame for the border each time.
+// for the pace, because its layout (33 to 117 ms for a long transcript, measured in task 48765) is a late frame for the
+// border each time.
 const heavy = new WeakSet<CatchUp>();
-let lastRan: { run: CatchUp; at: number } | null = null;
+// A body whose catch-up cost the frame after it no more than a frame (CHEAP_FRAME_MS) is cheap: it follows its frame on
+// every frame, not on the pace. A body that has not caught up yet in this drag is tried once, and the cost says which.
+const cheap = new WeakSet<CatchUp>();
+const tried = new WeakSet<CatchUp>();
+let fastRound = false;
+// The bodies a quick round lays out in one frame: they share it while that costs the next frame no more than a frame, the
+// way TCP shares a link (up one after a good frame, halved after a late one). A frame with a single body is as before.
+const MAX_SHARED = 6;
+let quickBudget = 1;
+// After a late shared frame the budget stays down until this time: the group is served in smaller ones (alone, at one)
+// for a pace first, so that the next growth is not made at once on the strength of one quiet frame.
+let growAfter = 0;
+let lastRan: { runs: CatchUp[]; at: number } | null = null;
 
 
 /**
@@ -186,8 +216,34 @@ function clockStep(t: number): void {
     clockFrame = undefined;
     if (catchUps.size === 0) return;
     const behind = lastFrameAt > 0 && t - lastFrameAt > BEHIND_FRAME_MS;
-    if (lastRan && behind && t - lastRan.at > BEHIND_FRAME_MS) heavy.add(lastRan.run);
-    if (lastFrameAt > 0) noteFrameGap(lastRan?.run, t - lastFrameAt);
+    if (lastRan) {
+        // What the catch-up cost: how long the frame after it took to begin.
+        const cost = t - lastRan.at;
+        const runs = lastRan.runs;
+        if (runs.length > 1) {
+            // Which of several cost it is unknown: none is blamed, the group is made smaller.
+            if (cost > CHEAP_FRAME_MS) {
+                quickBudget = Math.max(1, Math.floor(runs.length / 2));
+                growAfter = t + dragRefreshMs();
+                // A body not known to be cheap is tried again on its own, so that its own cost is what is measured.
+                for (const run of runs) if (!cheap.has(run)) tried.delete(run);
+            } else {
+                for (const run of runs) cheap.add(run);
+                if (t >= growAfter && runs.length >= quickBudget) quickBudget = Math.min(MAX_SHARED, quickBudget + 1);
+            }
+        } else {
+            const run = runs[0];
+            if (behind && cost > BEHIND_FRAME_MS) heavy.add(run);
+            if (cost <= CHEAP_FRAME_MS) {
+                cheap.add(run);
+                // A body that made one late frame is not heavy for the rest of the drag: a quiet frame after it says so,
+                // unless it is a kind that is known to be heavy.
+                if (heavy.has(run) && !HEAVY_VIEWS.has(bodyOf.get(run)?.view ?? "")) heavy.delete(run);
+                if (quickBudget === 1 && t >= growAfter) quickBudget = 2;
+            } else cheap.delete(run);
+        }
+    }
+    if (lastFrameAt > 0) noteFrameGap(lastRan?.runs[0], t - lastFrameAt);
     lastRan = null;
     lastFrameAt = t;
     const pace = dragRefreshMs();
@@ -196,21 +252,41 @@ function clockStep(t: number): void {
     if ((!behind || starved) && pace > 0) {
         const paused = t - lastMoveAt >= DRAG_PAUSE_MS;
         if (!round && (paused || t - lastRoundAt >= pace)) {
-            round = [...catchUps].filter((run) => paused || !heavy.has(run));
+            // The pace's round is for the bodies the quick rounds do not serve: a cheap body follows its frame already.
+            round = [...catchUps].filter((run) => paused || (!heavy.has(run) && !cheap.has(run)));
+            fastRound = false;
+        }
+        if (!round) {
+            // Between rounds, the bodies that cost a frame nothing (or are not known to yet) follow their frames.
+            const quick = [...catchUps].filter((run) => !heavy.has(run) && (cheap.has(run) || !tried.has(run)));
+            if (quick.length > 0) {
+                round = quick;
+                fastRound = true;
+            }
         }
         if (round) {
             // The bodies that have nothing to do cost nothing: the frame is spent on the first that lays out.
-            while (round.length > 0) {
+            const share = fastRound ? quickBudget : 1;
+            const ran: CatchUp[] = [];
+            while (round.length > 0 && ran.length < share) {
+                // A body whose cost is not known is laid out alone in its frame, so that the cost is its own.
+                if (ran.length > 0 && !tried.has(round[0])) break;
                 const next = round.shift()!;
+                const known = tried.has(next);
                 if (catchUps.has(next) && next()) {
-                    lastRan = { run: next, at: t };
-                    break;
+                    ran.push(next);
+                    tried.add(next);
+                    if (!known) break;
                 }
             }
+            if (ran.length > 0) lastRan = { runs: ran, at: t };
             if (round.length === 0) {
                 round = null;
-                lastRoundAt = t;
-                setHoldTick((n) => n + 1);
+                // A quick round is not the pace's round: the pace's wait and the browser pages' clock are not touched by it.
+                if (!fastRound) {
+                    lastRoundAt = t;
+                    setHoldTick((n) => n + 1);
+                }
             }
         }
     }
@@ -222,6 +298,8 @@ function addCatchUp(run: CatchUp, body: { view: string; el: HTMLElement | null |
     if (catchUps.size === 0) {
         stats = { moves: 0, firstMoveAt: 0, lastMoveAt: 0, byView: new Map(), atRelease: [], frameGaps: [] };
         lastFrameAt = 0;
+        quickBudget = 1;
+        growAfter = 0;
         lastRoundAt = performance.now();
         lastMoveAt = lastRoundAt;
         window.addEventListener("pointermove", onDragPointerMove, { capture: true, passive: true });

@@ -19,6 +19,16 @@ function fieldAttrs(explicitId: () => string | undefined, invalid: () => boolean
     };
 }
 
+/**
+ * The ghost text a text control shows: its own `placeholder`, else the heading of a compact Field it sits in (which then
+ * drops its label row: the control tells the Field it will show the heading). Registers once, when the control is made.
+ */
+function ghostText(explicit: () => string | undefined, detached: () => boolean | undefined = () => false): () => string | undefined {
+    const field = detached() ? undefined : useField();
+    if (field && explicit() === undefined) field.registerGhost();
+    return () => explicit() ?? field?.placeholder();
+}
+
 // ── TextInput ─────────────────────────────────────────────────────────────────
 
 export interface TextInputProps extends Omit<JSX.InputHTMLAttributes<HTMLInputElement>, "class" | "classList"> {
@@ -40,10 +50,12 @@ export interface TextInputProps extends Omit<JSX.InputHTMLAttributes<HTMLInputEl
 }
 
 export function TextInput(props: TextInputProps): JSX.Element {
-    const [local, rest] = splitProps(props, ["density", "variant", "invalid", "detached", "class", "id", "type", "autofocus", "ref"]);
+    const [local, rest] = splitProps(props, ["density", "variant", "invalid", "detached", "class", "id", "type", "autofocus", "ref", "placeholder"]);
     const field = fieldAttrs(() => local.id, () => local.invalid);
+    const ghost = ghostText(() => local.placeholder, () => local.detached);
     return (
         <input
+            placeholder={ghost()}
             // The Field's description and invalid state, which an `aria-describedby` or `aria-invalid` of the caller's own replaces.
             aria-describedby={local.detached ? undefined : field.describedBy()}
             aria-invalid={field.invalid()}
@@ -74,10 +86,12 @@ export interface TextAreaProps extends Omit<JSX.TextareaHTMLAttributes<HTMLTextA
 
 /** A multi-line text box in the line style of TextInput. */
 export function TextArea(props: TextAreaProps): JSX.Element {
-    const [local, rest] = splitProps(props, ["density", "variant", "invalid", "mono", "class", "id"]);
+    const [local, rest] = splitProps(props, ["density", "variant", "invalid", "mono", "class", "id", "placeholder"]);
     const field = fieldAttrs(() => local.id, () => local.invalid);
+    const ghost = ghostText(() => local.placeholder);
     return (
         <textarea
+            placeholder={ghost()}
             aria-describedby={field.describedBy()}
             aria-invalid={field.invalid()}
             {...rest}

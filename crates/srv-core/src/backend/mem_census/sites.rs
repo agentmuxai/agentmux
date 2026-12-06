@@ -78,6 +78,12 @@ impl Drop for Scope {
 ///
 /// The site is this call's own `file:line`, so no name is written by hand and moving the line moves
 /// the name with it. Must not span an `await` (see the module docs).
+///
+/// **Do not call it directly inside a `#[track_caller]` function.** `#[track_caller]` propagates
+/// that function's caller location into the call, so the site would be named for each *caller* of
+/// the function instead — one slot per call site, which fills [`SITES`] and leaves everything after
+/// it untagged. Put one small function that is not `#[track_caller]` at the place to name and call
+/// `enter()` there (`filestore::core::enter_write_site`).
 #[track_caller]
 pub fn enter() -> Scope {
     let location = std::panic::Location::caller();
@@ -137,6 +143,26 @@ pub fn record_large(bytes: usize) {
         s.bytes.fetch_add(bytes as u64, Relaxed);
         s.count.fetch_add(1, Relaxed);
     }
+}
+
+/// The sites registered so far, by name. A site registers on `enter()`, before it allocates
+/// anything, so [`totals`] cannot show a zero-byte one; this is for a test that checks which line a
+/// code path names.
+#[cfg(test)]
+pub fn registered() -> Vec<String> {
+    SLOTS
+        .iter()
+        .filter_map(|slot| {
+            let pointer = slot.location.load(Relaxed);
+            if pointer == 0 {
+                return None;
+            }
+            // SAFETY: as in `totals`: a `&'static Location<'static>` stored by `slot_for`.
+            let location: &'static std::panic::Location<'static> =
+                unsafe { &*(pointer as *const std::panic::Location<'static>) };
+            Some(site_name(location.file(), location.line()))
+        })
+        .collect()
 }
 
 /// Every site's total so far, largest first, with [`UNTAGGED`] last (it is always present).
@@ -239,7 +265,15 @@ mod tests {
         record_large(super::super::alloc::LARGE_BYTES);
         let totals = totals();
         assert!(totals.iter().any(|t| t.site == UNTAGGED && t.bytes >= 1024 * 1024), "{totals:?}");
-        assert!(totals.iter().filter(|t| t.site != UNTAGGED).count() >= 2, "{totals:?}");
+        // A shared process (a whole-workspace `cargo test`, not one test per process) must still
+        // see two named sites here. If it does not, either the 32-slot table is full or `enter()`
+        // is being called inside a `#[track_caller]` function, which names one site per caller and
+        // is how this test came out untagged in the nightly (`filestore::core::enter_write_site`).
+        assert!(
+            totals.iter().filter(|t| t.site != UNTAGGED).count() >= 2,
+            "the scope's allocations came out untagged: the site table is full, or `enter()` is \
+             called inside a `#[track_caller]` function (see `enter`): {totals:?}"
+        );
     }
 
     #[test]

@@ -1,5 +1,87 @@
 # AgentMux Version History
 
+## 0.60.59 — 2026-12-05
+
+- feat(build-slot): a light lane for short frontend runs, and a waiting run that says so
+- AgentMux now has the Omarchy look, in all 24 Omarchy themes: flat, hard-cornered and monospace across the whole app. They are the only themes, Anduril Bluechip is the default and first on the list, and a theme saved by an earlier version opens as Anduril Bluechip. The Kanban section heading size is a setting (18px by default). Omarchy by David Heinemeier Hansson is credited in the README and the notices
+- Splitter drag: a pane whose layout costs a frame nothing now follows the border on every frame, as a window resize does, instead of waiting up to half a second
+- Docs: dated corrections on the pane resize, window resize and layout docs that no longer match the code
+- every pull request gets the Rust code scanning analysis again: skipping it for a PR with no Rust left the code scanning rule without a result for that configuration
+- AgentMux Headless that upgrades itself removes version folders older than the previous one a day after an upgrade held, and agentmux doctor shows the folders' size, the previous version and any instance still on an older version
+- srv: build_app_state is split into helpers for the viewer, HTTP client, auth sessions and container runtime, with tests
+- srv: handle_register_dev_server is split into helpers for the project name, the kept server, the start and the route refusals, with tests
+- srv: spawn_system_install_task is split into helpers for the install events, the command, the output forwarding and the exit report, with tests
+- A Headless upgrade no longer stops at a server that hangs in its shutdown: the helper ends it and goes on, the server ends itself after a deadline and gives up its place among the writers of the shared folder, and each shutdown step is logged
+- The desktop app tells the person when another version of AgentMux is using the shared folder and this one cannot start yet, naming it and saying to close it, instead of ending on "interrupted"
+- srv: handle_create_tab is split into helpers for persisting the new tab, activating it and building the answer, with tests
+- Accounts: one login per email per provider. Signing in again to an account no longer adds a second login; duplicate logins merge into the one that works, their agents move to it after their turn, and an account is shown by its email alone (no ·N numbers).
+- the nightly's macOS test leg compiles and runs in two steps, and runs under nextest, so a cold-cache night reads as a compile timeout
+- Linux notifications: the installed logo is also sent as the image-path hint, so a shell that draws the toast's picture from the image (Omarchy's) shows it
+- forms are compact: a text field's heading is its ghost text and its explanation an instant hover; Settings rows use it
+- A turn the quit cut off before the model wrote anything no longer shows as an error in the agent pane
+- mem_census: a store write or read is one site, not one per caller (nightly test fix)
+- A message to a container agent no longer waits for as long as a command the agent left running in the background: after 20 seconds the command is ended and the message runs
+- agentmux update --check names the other instances of the install that stay on their old version until they restart
+- Splitter drag: light panes share a frame, so a tab of many follows the border (macOS look check of #9084)
+- A reply restored from saved history after a restart shows in the agent pane when the store kept it only as a complete line
+- A CI check upgrades a Headless install with agentmux update --yes: the published previous release to the latest, and test builds for the refusals and the rollback
+- Accounts: merging duplicate logins now keeps a switch queued to a removed login, and points a stopped agent's sign-in folder at the login kept.
+- Settings: a pinned explanation's own links stay clickable
+- Splitter drag: a shared frame that ran late is not grown again for a pace (follow-up to the shared frames)
+- history: the compact pass rebuilds the whole file when the compacted part still holds pending reply fragments
+- Drone: a node's fields and a template's parameters are compact, the heading is ghost text and the example an instant hover
+- agentmux update --check also names the other instances that lag when this server is up to date, and counts an instance only while its own process runs its program
+- The release workflow runs the Headless upgrade check after publishing and only reports its result
+- Bash: a call that starts a job with & now says the job ends with the call, and to use run_in_background
+- A message to an agent on a LAN peer no longer goes to the cloud relay for a minute after one peer was slow to answer
+- Forms: one field's open explanation no longer holds another's open
+- fix(agents): update_container during a turn is queued and runs at the turn's end, before the next queued message, instead of being refused
+- history: the in-place compact pass caps the appends it rewrites and builds a larger gap whole
+- Vault: the add and edit forms and the machine-copy source are compact; consent cards and warnings keep their text
+- fix(terminal): a program in a terminal pane (tmux's copy mode) can set the clipboard with OSC 52, write only
+- fix(remote): the shell of an SSH or durable pane is told COLORTERM=truecolor, so tmux there keeps 24-bit colour
+- A tmux test harness for CI: scripted sessions and control-mode clients on a private server, run on Linux and macOS
+- srv: host_ipc Register is split into helpers for the arguments, the secret check, the liveness probe and the reset, with tests
+- Bash & hint: no false hint for a comment after a here-document marker or an (( )) arithmetic command
+- tmux control-mode protocol parser, command builders and a reply-matching client (building block for tmux support, no UI yet)
+- feat(terminal): a setting makes the Option key work as Meta in a terminal on macOS (term:macoptionismeta, off by default), for tmux, readline and Emacs
+- Browser pane HTTP sign-in prompts: the realm is captured automatically, a login with no realm answers its first prompt once (https only, Allow once), and a refusal now says why
+- the in-place compact pass rechecks its cap as the transcript grows during the pass
+- srv: the Slack socket's run_session is split into helpers for the cutover connect, its promotion, the dead-connection timer and the retiring socket, with tests
+- fix(terminal): a pane started with no locale gets a UTF-8 character set (LC_CTYPE), so tmux in it draws non-ASCII text instead of underscores
+- Bash & hint: a nested subshell such as ((sleep 30) &) is again seen as a background job
+- fix(terminal): while a program in a terminal asked for mouse reports (tmux with mouse on), a right-click goes to it and Shift+right-click opens the pane menu
+- Fix: a message to a renamed agent's current name is no longer refused as an identity mismatch while its pane has not had a turn since a respawn
+- the tmux harness keeps notifications after the one a wait matched and cites task #49260 for the spec
+- srv: shell secrets inject is split into helpers for the targets, the questions, the value reads and the use records
+- Vault: a login's realm is edited under Advanced in the add and change form, out of the main rows (AgentMux fills it in at first use)
+- Rewords the Option as Meta setting's help to say tmux, shell and Emacs word moves need it on
+- Split the CloseWindow handler into smaller helpers, with tests
+- tmux control-mode parser keeps the closing guard of a reply whose last body line is over the line limit
+- Split the close-pane saga's run_inner into helpers
+
+## 0.60.58 — 2026-12-05
+
+- A Windows service's install and update refuse a package whose programs are not signed by AgentMux Corp, and release programs are scanned for the test-only switches
+- A test-only build can read a local signed release (checked by a test key and a test publisher); release builds refuse the feature and are scanned for it
+- A pull request's server package run replaces the old head's run and builds one macOS leg, so release signing is not queued behind it
+- A virtual GPU that cannot scan out under Wayland (VMware SVGA3D) starts in software on a Wayland session, so the window process does not crash on its first start
+- When AgentMux's window process cannot start and the desktop has no dialog tool, the failure shows as a desktop notification instead of on the terminal only
+- The menu button's mark uses the new app icon's thick-bar proportions
+- agentmux update on a Headless install now follows the server's own record after the version changes, so it reports the upgrade instead of waiting on the old version's key
+- A Browser pane no longer keeps drawing the loading logo over a page that has loaded after its view is rebuilt (for example after Take over)
+- A Browser pane keeps the icon its page declares after its view is rebuilt, and its loading mark is the four blocks alone in the nav bar at 90% opacity, with no square behind it and nothing drawn over the page
+- The token hover on the agent pane's context reading shows the latest compaction (when, why, and the sizes before and after) and the one running now, and says where the auto-compact number comes from and that a running agent may hold the old one
+- a pull request that changes no Rust skips the Rust code scanning analysis, so it no longer waits about 23 minutes for it
+- the menu button's mark keeps crisp, even gaps at fractional chrome zoom: its four blocks are boxes on whole device pixels, with one gap between them
+- Minimize and Maximize on a pane dim it in the click's own frame, and make their layout change after that frame, as Close does
+- Linux portable: agentmux --uninstall removes the app-launcher entries, icons, link handler and command link that installing made, and keeps your data and keyring unless --purge
+- Linux: desktop notifications carry the installed AgentMux icon as a file path, so the icon shows on a first install without restarting the shell
+- Recovery notices: a notice that happened again (a window restarted several times) shows once with its count, and a restart notice left unread for a day is closed at the next start
+- The token hover names the agent as the cause of a compaction it scheduled itself (Agents compact), instead of saying you ran /compact
+- agentmux update and account on a Windows service no longer follow a stale per-user server record left by an earlier server
+- The token hover says the CLI does not tell who ran a manual compaction, unless the agent scheduled it itself
+
 ## 0.60.57 — 2026-12-04
 
 - A message waiting behind an agent's turn says it is delivered when the turn ends, not that a command is still running

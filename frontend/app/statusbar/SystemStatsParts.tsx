@@ -19,6 +19,25 @@ function formatMemBytes(gb: number): string {
     return `${Math.round(mb)}M`;
 }
 
+/** The same, whole units, for a bar that is short of room ("11G/32G"). */
+function formatMemShort(gb: number): string {
+    return gb >= 1 ? `${Math.round(gb)}G` : formatMemBytes(gb);
+}
+
+/** A memory figure in both forms; StatusBar.scss shows the short one once the bar is short of room (status-bar-fit.ts). */
+function MemFigure(props: { used: number; total: number }): JSX.Element {
+    return (
+        <>
+            <span class="stat-long">
+                {formatMemBytes(props.used)}/{formatMemBytes(props.total)}
+            </span>
+            <span class="stat-short">
+                {formatMemShort(props.used)}/{formatMemShort(props.total)}
+            </span>
+        </>
+    );
+}
+
 function formatRate(mbps: number): string {
     if (mbps >= 1000) return `${(mbps / 1024).toFixed(1)}G`;
     if (mbps >= 1) return `${mbps.toFixed(1)}M`;
@@ -87,7 +106,7 @@ export function MemReadouts(props: Reading): JSX.Element {
                 data-tip="Memory used and total"
                 aria-label="Memory usage"
             >
-                Mem {formatMemBytes(s().memUsed)}/{formatMemBytes(s().memTotal)}
+                Mem <MemFigure used={s().memUsed} total={s().memTotal} />
             </span>
             <Show when={s().commitTotal > 0}>
                 <span class="stat-separator">|</span>
@@ -97,7 +116,7 @@ export function MemReadouts(props: Reading): JSX.Element {
                     data-tip="Commit charge used and total (RAM + page file budget)."
                     aria-label="Commit charge"
                 >
-                    PF {formatMemBytes(s().commitUsed)}/{formatMemBytes(s().commitTotal)}
+                    PF <MemFigure used={s().commitUsed} total={s().commitTotal} />
                 </span>
             </Show>
         </>
@@ -138,8 +157,8 @@ export function RateReadouts(props: Reading): JSX.Element {
                 data-tip="Disk read and write"
                 aria-label="Disk I/O"
             >
-                <span class="stat-disk-arrow">R</span>
-                {formatRate(s().diskRead)} <span class="stat-disk-arrow">W</span>
+                <span class="stat-disk-arrow stat-label">R</span>
+                {formatRate(s().diskRead)} <span class="stat-disk-arrow stat-label">W</span>
                 {formatRate(s().diskWrite)}
             </span>
         </>

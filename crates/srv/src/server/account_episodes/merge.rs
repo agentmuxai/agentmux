@@ -1,0 +1,246 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//! One login per email per provider: carrying out the merge `identity::account_merge` plans.
+//!
+//! Signing in again to an account used to add a second login slot, and two logins of one account
+//! share a refresh token, so using one signed the other out. Each pass finds the logins of one
+//! account, keeps the one with a valid sign-in (the newest, if several) and removes the others:
+//!
+//! - the agents on a removed login move to the one kept, after their turn, like any account switch
+//!   (`AfterTurn`): an agent in a turn is never restarted under it;
+//! - the removed login goes only once no agent is linked to it and no pane runs on it. Until then it
+//!   stays, and the next pass finishes the job;
+//! - nothing is revoked at the provider: a copy of a login shares the refresh token, so revoking the
+//!   copy would sign the login kept out;
+//! - the removed login's credentials folder is removed only while the one kept holds a valid
+//!   sign-in, through the same containment-guarded cleanup an account delete uses, which keeps the
+//!   conversation history. Nothing here prints a path from the credential store.
+
+use crate::backend::storage::store::{IdentityAccount, SecretRef};
+use crate::identity::account_merge::{plan, Merge};
+use crate::identity::account_email::identity_key_from_oauth_dir;
+use crate::server::AppState;
+
+use super::switch::AccountSwitchWhen;
+use super::{canonical, fresh, moves::signed_in, tab_blocks};
+
+/// Recorded as the one who moved the agents (`agent.account.switch` audit).
+pub(super) const ACTOR: &str = "account merge";
+
+/// Whether `actor` is the merge: it moves agents without asking them to prepare, since there is
+/// nothing for them to save and each moves only after its turn.
+pub(super) fn is_actor(actor: &str) -> bool {
+    actor == ACTOR
+}
+
+fn key_of(a: &IdentityAccount) -> Option<String> {
+    match &a.secret_ref {
+        SecretRef::OAuthConfigDir { dir } => identity_key_from_oauth_dir(&a.provider, dir),
+        _ => None,
+    }
+}
+
+/// The logins to merge now. The cheap look at the stored statuses finds nothing in the common case
+/// (one login per account), so the sign-in files are read only when a pair of logins may be copies.
+fn planned(state: &AppState) -> (Vec<IdentityAccount>, Vec<Merge>) {
+    let all: Vec<IdentityAccount> = state
+        .id_store
+        .identity_list(None)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|a| crate::backend::providers::get_provider(&canonical(&a.provider)).is_some())
+        .collect();
+    if plan(&all, key_of, |a| signed_in(&a.status)).is_empty() {
+        return (all, Vec::new());
+    }
+    let all = fresh::refreshed(all, agentmux_common::time::now_ms());
+    let merges = plan(&all, key_of, |a| signed_in(&a.status));
+    (all, merges)
+}
+
+/// One pass. BLOCKING (store and file reads). Safe to run again at any time: it does what is left.
+pub(super) fn run(state: &AppState) {
+    let root = agentmux_common::DataPaths::from_env().map(|p| p.identities_dir());
+    run_in(state, root.as_deref());
+}
+
+/// [`run`], with the folder a removed login's credentials must be inside (`None`: none is removed).
+pub(super) fn run_in(state: &AppState, identities_root: Option<&std::path::Path>) {
+    let (all, merges) = planned(state);
+    for m in merges {
+        merge(state, identities_root, &all, &m);
+    }
+}
+
+fn merge(state: &AppState, root: Option<&std::path::Path>, all: &[IdentityAccount], m: &Merge) {
+    let Some(keep) = all.iter().find(|a| a.id == m.keep) else { return };
+    let provider = canonical(&keep.provider);
+    let same_provider: Vec<IdentityAccount> = all.iter().filter(|a| canonical(&a.provider) == provider).cloned().collect();
+    for dup in m.drop.iter().filter_map(|id| all.iter().find(|a| a.id == *id)) {
+        retarget_queued_switches(state, &dup.id, &keep.id);
+        let linked = agents_on(state, &dup.id);
+        let mut moved = Vec::new();
+        for agent in &linked {
+            match standing(state, agent, &keep.id) {
+                // Someone asked for a move to another account and it hasn't landed: it stays theirs,
+                // and the next pass tries again.
+                Standing::Asked => {}
+                // No pane wants to run: link it and leave it stopped (a switch would start it).
+                Standing::Idle => match super::moves::relink(state, agent, keep, &provider) {
+                    Ok(_) => {
+                        follow_to(state, agent, dup, keep, &provider);
+                        moved.push(agent.clone());
+                    }
+                    Err(e) => tracing::warn!(target: "identity", agent = %agent, error = %e, "identity.merge: could not link an agent to the login kept"),
+                },
+                Standing::Running => {
+                    match super::switch::switch_to(state, ACTOR, agent, keep, &provider, &same_provider, AccountSwitchWhen::AfterTurn) {
+                        Ok(_) => moved.push(agent.clone()),
+                        Err(e) => tracing::warn!(target: "identity", agent = %agent, error = %e, "identity.merge: could not move an agent to the login kept"),
+                    }
+                }
+            }
+        }
+        // Still wanted: an agent not moved yet (its turn runs), or a pane launched on it.
+        if !agents_on(state, &dup.id).is_empty() || pane_runs_on(state, &dup.id) {
+            continue;
+        }
+        remove(state, root, keep, dup, &provider, moved.len());
+    }
+}
+
+/// The agents linked to account `id`.
+fn agents_on(state: &AppState, id: &str) -> Vec<String> {
+    let mut agents: Vec<String> =
+        state.identity_store.agent_identity_list_all().unwrap_or_default().into_iter().filter(|l| l.account_id == id).map(|l| l.agent_id).collect();
+    agents.sort();
+    agents.dedup();
+    agents
+}
+
+/// How an agent's panes stand towards a move to the login kept.
+enum Standing {
+    /// A switch to another account is queued on one of its panes (`agent:pending_account`).
+    Asked,
+    /// Every pane was stopped on purpose, or it has none open: nothing runs.
+    Idle,
+    /// A pane runs, or is meant to: it moves after its turn.
+    Running,
+}
+
+/// A pane the person (or an agent) stopped on purpose stays stopped.
+fn stopped(block: &crate::backend::obj::Block) -> bool {
+    crate::server::app_api::agent_attach::desired_of(block).as_deref() == Some(crate::server::app_api::agent_attach::DESIRED_STOPPED)
+        || crate::server::app_api::agent_attach::stopped_this_run(&block.oid)
+}
+
+fn standing(state: &AppState, agent: &str, keep_id: &str) -> Standing {
+    let panes = super::switch::open_panes(state, agent);
+    let queued_elsewhere =
+        |b: &crate::backend::obj::Block| b.meta.get(super::switch::META_PENDING_ACCOUNT).and_then(|v| v.as_str()).is_some_and(|to| to != keep_id);
+    if panes.iter().any(queued_elsewhere) {
+        Standing::Asked
+    } else if panes.iter().all(stopped) {
+        Standing::Idle
+    } else {
+        Standing::Running
+    }
+}
+
+/// A switch someone queued to the login removed (`agent:pending_account`, for an agent mid-turn on another
+/// account) lands on the login kept, so the removal doesn't drop it.
+fn retarget_queued_switches(state: &AppState, from: &str, to: &str) {
+    let ids: Vec<String> = tab_blocks(&state.mstore)
+        .into_iter()
+        .filter(|b| b.meta.get(super::switch::META_PENDING_ACCOUNT).and_then(|v| v.as_str()) == Some(from))
+        .map(|b| b.oid)
+        .collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    crate::server::prep::set_block_meta(state, &ids, &[(super::switch::META_PENDING_ACCOUNT, serde_json::json!(to))]);
+}
+
+/// An agent's stopped panes that launched on, or are set to use, the login removed follow it to the login
+/// kept without starting: the pane names the login kept, and its config-dir variable points at that login's
+/// folder, so a later sign-in check or recovery doesn't look in a folder that is gone.
+fn follow_to(state: &AppState, agent: &str, dup: &IdentityAccount, keep: &IdentityAccount, provider: &str) {
+    let dup_dir = match &dup.secret_ref {
+        SecretRef::OAuthConfigDir { dir } => Some(dir.as_str()),
+        _ => None,
+    };
+    let env_var = crate::backend::providers::get_provider(provider).map(|p| p.auth_config_dir_env_var).filter(|v| !v.is_empty());
+    for pane in super::switch::open_panes(state, agent) {
+        let launched_on_dup = pane.meta.get(crate::backend::agent_state::RUN_ACCOUNT_META_KEY).and_then(|v| v.as_str()) == Some(dup.id.as_str());
+        let env_on_dup = match (dup_dir, env_var) {
+            (Some(dir), Some(var)) => crate::backend::blockcontroller::cmd_env_of(&pane.meta).get(var).is_some_and(|v| v == dir),
+            _ => false,
+        };
+        if !launched_on_dup && !env_on_dup {
+            continue;
+        }
+        super::switch::refresh_auth_env(state, &pane, keep, provider);
+        if launched_on_dup {
+            crate::server::prep::set_block_meta(state, &[pane.oid.as_str()], &[(crate::backend::agent_state::RUN_ACCOUNT_META_KEY, serde_json::json!(keep.id))]);
+        }
+    }
+}
+
+/// Whether a pane that may run launched on account `id` (`agent:run_account`).
+fn pane_runs_on(state: &AppState, id: &str) -> bool {
+    tab_blocks(&state.mstore)
+        .iter()
+        .filter(|b| !stopped(b))
+        .any(|b| b.meta.get(crate::backend::agent_state::RUN_ACCOUNT_META_KEY).and_then(|v| v.as_str()) == Some(id))
+}
+
+/// Remove the login `dup`, a copy of `keep`: its credentials (while `keep` holds a valid sign-in, and
+/// never `keep`'s own folder), then its rows. Logs the provider, the address and how many agents moved.
+fn remove(state: &AppState, root: Option<&std::path::Path>, keep: &IdentityAccount, dup: &IdentityAccount, provider: &str, agents_moved: usize) {
+    let keep_valid = signed_in(&keep.status);
+    let same_dir = match (&keep.secret_ref, &dup.secret_ref) {
+        (SecretRef::OAuthConfigDir { dir: a }, SecretRef::OAuthConfigDir { dir: b }) => same_path(a, b),
+        _ => false,
+    };
+    let mut credentials = "kept";
+    if keep_valid && !same_dir {
+        let outcome = crate::identity::cleanup::cleanup_account_secrets(dup, root);
+        credentials = if matches!(outcome, crate::identity::cleanup::SecretCleanup::OAuthDirRemoved(_) | crate::identity::cleanup::SecretCleanup::OAuthDirHistoryKept { .. }) {
+            if let SecretRef::OAuthConfigDir { dir } = &dup.secret_ref {
+                crate::identity::resolver::release_sign_in(dir);
+            }
+            "removed"
+        } else {
+            "kept"
+        };
+    }
+    // The person's "never fail over to this" survives the merge: the login kept takes the mark.
+    if super::failover::is_never(dup) && !super::failover::is_never(keep) {
+        for store in [&state.id_store, &state.identity_store] {
+            if let Err(e) = store.identity_set_never_failover(&keep.id, true) {
+                tracing::warn!(target: "identity", error = %e, "identity.merge: could not carry the never-fail-over mark to the login kept");
+            }
+        }
+    }
+    for store in [&state.id_store, &state.identity_store] {
+        if let Err(e) = store.identity_delete(&dup.id) {
+            tracing::warn!(target: "identity", error = %e, "identity.merge: could not remove a duplicate login's row");
+            return;
+        }
+    }
+    let email = dup.context.get("email").and_then(|e| e.as_str()).unwrap_or("");
+    tracing::info!(
+        target: "identity",
+        provider = %provider,
+        email = %email,
+        agents_moved,
+        credentials,
+        "identity.merge: a duplicate login of one account was merged into the one kept"
+    );
+    state.broker.publish_event::<crate::backend::mps_events::IdentityAccountsChanged>(&(), vec![], 0);
+    super::refresh_soon();
+}
+
+/// Whether two config dirs are the same folder.
+fn same_path(a: &str, b: &str) -> bool {
+    let canon = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| std::path::PathBuf::from(p));
+    canon(a) == canon(b)
+}

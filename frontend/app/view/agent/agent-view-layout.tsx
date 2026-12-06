@@ -43,6 +43,7 @@ import { compactThenSwitch } from "./compact-then-switch";
 import { dismissModelUndone, readModelUndone, type ModelUndone } from "./model-undone";
 import { createSpendCards, dismissSpendStopped, resetSpendToday, setSpendCap } from "./spend-stopped";
 import { openOrFocusHistoryTab } from "./open-history-tab";
+import { latestCompaction } from "./components/compaction-hover";
 import { countImages } from "./components/runtime-dropup-routes";
 import { AgentTopBand } from "./top-band/AgentTopBand";
 import { BeingViewedStrip } from "./BeingViewedStrip";
@@ -294,8 +295,7 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
     const spendCards = createSpendCards(() => block()?.meta);
     return (
         <>
-            {/* Login, decisions, questions, queue, recovery banners, activity dock,
-                working row and session notices (components/AgentBottomPanels.tsx). */}
+            {/* Login, decisions, questions, queue, recovery banners, activity dock, working row, notices (AgentBottomPanels.tsx). */}
             <AgentBottomPanels
                 blockId={model.blockId}
                 agentId={agentId}
@@ -348,6 +348,7 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
                 contextWindow={context.reading()?.window ?? undefined}
                 contextNote={context.note()}
                 autoCompact={context.autoCompact()}
+                lastCompaction={latestCompaction(paneModel.document())}
                 lastReplyModel={paneModel.state.context?.switchedTo != null ? null : paneModel.state.lastContextModel}
                 authStatus={turn.loginStatus()}
                 authEmail={account.authEmail()}

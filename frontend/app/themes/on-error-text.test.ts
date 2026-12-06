@@ -8,8 +8,9 @@
  * Read from the theme files, so a later tweak can't drop one below the bar.
  */
 
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { bundledThemeIds, paletteBlock } from "@/app/element/ui/theme-test-utils";
 
 type Rgb = [number, number, number];
 
@@ -44,14 +45,12 @@ const token = (scss: string, name: string) => scss.match(new RegExp(`--${name}:\
 
 const base = read("../theme.scss");
 
-const themes = readdirSync(new URL("./", import.meta.url))
-    .filter((f) => f.endsWith(".scss") && f !== "index.scss")
-    .map((f) => f.replace(/\.scss$/, ""));
+const themes = bundledThemeIds();
 
 describe("the words on an error fill", () => {
-    for (const id of ["default", ...themes]) {
+    for (const id of themes) {
         it(`read at 3:1 on ${id}`, () => {
-            const own = id === "default" ? "" : read(`./${id}.scss`);
+            const own = paletteBlock(id);
             const pick = (name: string) => parse(token(own, name)) ?? parse(token(base, name));
             const words = pick("on-error-color");
             const fill = pick("error-color");
@@ -61,8 +60,8 @@ describe("the words on an error fill", () => {
     }
 
     it("has a lighter edge wherever the words are dark, and a dark one where they are white", () => {
-        for (const id of ["default", ...themes]) {
-            const own = id === "default" ? "" : read(`./${id}.scss`);
+        for (const id of themes) {
+            const own = paletteBlock(id);
             const pick = (name: string) => parse(token(own, name)) ?? parse(token(base, name));
             const [words, edge] = [pick("on-error-color")!, pick("on-error-edge")!];
             expect(luminance(words) > 0.5, id).toBe(luminance(edge) < 0.5);

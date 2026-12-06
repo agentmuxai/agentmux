@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
-import { commandFiles, commandProblems, resolvedProblems } from "./check-test-support-off.mjs";
+import { TEST_BUILD_SCRIPTS, commandFiles, commandProblems, resolvedProblems } from "./check-test-support-off.mjs";
 
 const tree = (srvFeatures, extra = "") =>
     `agentmux-common v0.60.27 (/w/crates/common) features=[ts,tls-provider]\n` +
@@ -76,6 +76,24 @@ describe("check-test-support-off: the files", () => {
                 "scripts/build.sh",
                 "scripts/sub/pack.ps1",
             ]);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+});
+
+describe("check-test-support-off: the one script that builds test programs", () => {
+    it("is the Headless upgrade harness's own build script and nothing else", () => {
+        expect(TEST_BUILD_SCRIPTS).toEqual(["scripts/headless-upgrade-harness/build-test-packages.sh"]);
+        const root = mkdtempSync(join(tmpdir(), "tso-"));
+        try {
+            for (const rel of ["scripts/headless-upgrade-harness/build-test-packages.sh", "scripts/headless-upgrade-harness/run.sh", ".github/workflows/headless-upgrade-check.yml"]) {
+                const full = join(root, rel);
+                mkdirSync(join(full, ".."), { recursive: true });
+                writeFileSync(full, "x\n");
+            }
+            const found = commandFiles(root).map((f) => relative(root, f).replaceAll("\\", "/")).sort();
+            expect(found).toEqual([".github/workflows/headless-upgrade-check.yml", "scripts/headless-upgrade-harness/run.sh"]);
         } finally {
             rmSync(root, { recursive: true, force: true });
         }

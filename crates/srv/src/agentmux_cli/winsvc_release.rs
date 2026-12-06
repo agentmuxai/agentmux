@@ -182,7 +182,7 @@ fn unpack_zip(package: &Path, into: &Path) -> Result<(), String> {
 }
 
 /// Every `.exe` under `dir`, a link refused.
-fn programs_under(dir: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn programs_under(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let (mut out, mut todo) = (Vec::new(), vec![dir.to_path_buf()]);
     while let Some(folder) = todo.pop() {
         for item in std::fs::read_dir(&folder).map_err(|e| format!("cannot read {}: {e}", folder.display()))? {
@@ -220,12 +220,18 @@ fn unpack_then_check(package: &Path, into: &Path, version: &str, signed_by_us: &
         return Err(format!("what was unpacked is not an AgentMux Headless {version} package (its VERSION says another)"));
     }
     drop(held);
-    let programs = programs_under(into)?;
+    every_program_signed(into, signed_by_us)
+}
+
+/// Every program (`.exe`) under `dir` must pass `signed_by_us` (Windows's check of the program's signature and its publisher), and
+/// there must be one. The error names the first that does not.
+pub fn every_program_signed(dir: &Path, signed_by_us: &dyn Fn(&Path) -> Result<(), String>) -> Result<(), String> {
+    let programs = programs_under(dir)?;
     if programs.is_empty() {
         return Err("the package has no programs".to_string());
     }
     for program in programs {
-        signed_by_us(&program).map_err(|e| format!("{}: {e}", program.strip_prefix(into).unwrap_or(&program).display()))?;
+        signed_by_us(&program).map_err(|e| format!("{}: {e}", program.strip_prefix(dir).unwrap_or(&program).display()))?;
     }
     Ok(())
 }
@@ -353,6 +359,20 @@ mod tests {
         let said = unpack_and_check(&package, &into, VERSION, &|p| if p.ends_with("agentmux-srv.exe") { Err("signed by someone else".to_string()) } else { Ok(()) }).unwrap_err();
         assert!(said.contains("agentmux-srv.exe") && said.contains("signed by someone else"), "{said}");
         assert!(!into.exists(), "nothing is left");
+    }
+
+    #[test]
+    fn every_program_of_a_folder_is_checked_and_a_folder_with_none_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in ["bin/agentmux.exe", "bin/agentmux-srv.exe", "web/index.html"] {
+            std::fs::create_dir_all(tmp.path().join(name).parent().unwrap()).unwrap();
+            std::fs::write(tmp.path().join(name), "x").unwrap();
+        }
+        every_program_signed(tmp.path(), &|_| Ok(())).unwrap();
+        let said = every_program_signed(tmp.path(), &|p| if p.ends_with("agentmux.exe") { Err("it carries no signature".to_string()) } else { Ok(()) }).unwrap_err();
+        assert!(said.contains("agentmux.exe") && said.contains("no signature"), "{said}");
+        let empty = tempfile::tempdir().unwrap();
+        assert!(every_program_signed(empty.path(), &|_| Ok(())).unwrap_err().contains("no programs"));
     }
 
     #[test]

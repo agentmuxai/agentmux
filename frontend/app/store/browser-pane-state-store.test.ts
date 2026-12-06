@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
     __resetAllSlots,
+    ownsPane,
     type BrowserPaneProjections,
     dispatch,
     registerPane,
@@ -320,5 +321,29 @@ describe("browser-pane-state-store (slice #9 — Phase 1A multi-tab)", () => {
         dispatch("blk-b", { type: "OpenTab", url: "https://b" });
         expect(a.calls.url).toEqual(["https://a"]);
         expect(b.calls.url).toEqual(["https://b"]);
+    });
+});
+
+describe("ownership of a block's slot", () => {
+    afterEach(() => __resetAllSlots());
+
+    it("the model that registered last owns it, and the earlier one's unregister leaves it alone", () => {
+        const first = mkProj();
+        const second = mkProj();
+        registerPane("b", first);
+        registerPane("b", second);
+        expect(ownsPane("b", first)).toBe(false);
+        expect(ownsPane("b", second)).toBe(true);
+        unregisterPane("b", first);
+        expect(snapshot("b")).not.toBeNull();
+        unregisterPane("b", second);
+        expect(snapshot("b")).toBeNull();
+        expect(ownsPane("b", second)).toBe(false);
+    });
+
+    it("an unregister with no owner named still drops the slot, as before", () => {
+        registerPane("b", mkProj());
+        unregisterPane("b");
+        expect(snapshot("b")).toBeNull();
     });
 });

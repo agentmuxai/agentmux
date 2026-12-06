@@ -136,6 +136,12 @@ pub struct SettingsType {
     #[serde(rename = "term:scrollback", default, skip_serializing_if = "Option::is_none")]
     pub term_scrollback: Option<i64>,
 
+    /// Where tmux is, when a connection's login shell does not find it (the tmux support spec,
+    /// docs/specs/SPEC_TMUX_SUPPORT_2026_12_05.md §3.1). Unset: search the login shell's PATH,
+    /// then the usual Homebrew and system directories. A connection's own `tmux:path` wins.
+    #[serde(rename = "tmux:path", default, skip_serializing_if = "String::is_empty")]
+    pub tmux_path: String,
+
     /// SSH terminal panes durable (their shell kept on the host by AgentMux's
     /// helper) or not, unless a pane or its connection says otherwise. Unset:
     /// durable, asking before the helper is installed on a host without it,
@@ -157,6 +163,9 @@ pub struct SettingsType {
 
     #[serde(rename = "term:shiftenternewline", default, skip_serializing_if = "Option::is_none")]
     pub term_shift_enter_newline: Option<bool>,
+
+    #[serde(rename = "term:macoptionismeta", default, skip_serializing_if = "Option::is_none")]
+    pub term_mac_option_is_meta: Option<bool>,
 
     /// A browser pane's address bar also asks the default search engine for
     /// suggestions while you type (each edit is sent to it before you submit),
@@ -1003,6 +1012,11 @@ pub struct ConnKeywords {
     /// This connection's panes durable or not (over the global `term:durable`).
     #[serde(rename = "term:durable", default, skip_serializing_if = "Option::is_none")]
     pub term_durable: Option<bool>,
+
+    /// Where tmux is on this connection, over the global `tmux:path`
+    /// (docs/specs/SPEC_TMUX_SUPPORT_2026_12_05.md §3.1). Unset: search the connection.
+    #[serde(rename = "tmux:path", default, skip_serializing_if = "String::is_empty")]
+    pub tmux_path: String,
 
     // -- Command settings --
     #[serde(rename = "cmd:env", default, skip_serializing_if = "HashMap::is_empty")]

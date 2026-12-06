@@ -125,6 +125,39 @@ unsafe fn signer_of_state(state: windows_sys::Win32::Foundation::HANDLE) -> Resu
 mod tests {
     use super::*;
 
+    fn copy_tree(from: &Path, to: &Path) {
+        for item in std::fs::read_dir(from).unwrap() {
+            let item = item.unwrap();
+            let target = to.join(item.file_name());
+            if item.file_type().unwrap().is_dir() {
+                std::fs::create_dir_all(&target).unwrap();
+                copy_tree(&item.path(), &target);
+            } else {
+                std::fs::copy(item.path(), &target).unwrap();
+            }
+        }
+    }
+
+    /// The proof on a real release, run by hand in a Windows machine that may be changed (a test VM), with the release's Windows
+    /// Headless package unpacked: `AGENTMUX_TEST_REAL_PACKAGE=<the folder holding bingentmux.exe> cargo test -p agentmux-srv
+    /// a_real_signed_package -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs a real release's Windows Headless package: AGENTMUX_TEST_REAL_PACKAGE=<its unpacked folder>"]
+    fn a_real_signed_package_passes_and_one_program_swapped_for_an_unsigned_one_is_refused() {
+        let real = std::path::PathBuf::from(std::env::var("AGENTMUX_TEST_REAL_PACKAGE").expect("AGENTMUX_TEST_REAL_PACKAGE"));
+        for program in super::super::winsvc_release::programs_under(&real).unwrap() {
+            println!("{}: {:?}", program.display(), signed_by_us(&program));
+        }
+        super::super::winsvc_release::every_program_signed(&real, &signed_by_us).unwrap();
+        let copy = tempfile::tempdir().unwrap();
+        copy_tree(&real, copy.path());
+        // This test program is built here and carries no signature.
+        std::fs::copy(std::env::current_exe().unwrap(), copy.path().join("bin").join("agentmux-srv.exe")).unwrap();
+        let said = super::super::winsvc_release::every_program_signed(copy.path(), &signed_by_us).unwrap_err();
+        println!("{said}");
+        assert!(said.contains("agentmux-srv.exe") && (said.contains("no signature") || said.contains("does not trust")), "{said}");
+    }
+
     #[test]
     fn a_program_with_no_signature_is_refused_in_words() {
         let dir = tempfile::tempdir().unwrap();

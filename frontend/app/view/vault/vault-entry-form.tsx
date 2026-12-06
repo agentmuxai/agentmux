@@ -265,7 +265,7 @@ function FormFields({ s }: { s: FormState }) {
             }}
         >
             <Show when={!s.editing && s.kindOptions().length > 1}>
-                <Field label={t("vault.form.kind")} layout="stacked">
+                <Field label={t("vault.form.kind")} layout="compact">
                     <Select value={s.kindName()} onChange={s.setKindName} options={s.kindOptions()} />
                 </Field>
             </Show>
@@ -278,7 +278,7 @@ function FormFields({ s }: { s: FormState }) {
             </Show>
             <Field
                 label={t("vault.form.label")}
-                layout="stacked"
+                layout="compact"
                 description={t("vault.form.labelHelp")}
             >
                 <TextInput
@@ -296,6 +296,9 @@ function FormFields({ s }: { s: FormState }) {
             <For each={(s.kind()?.fields ?? []).filter((f) => !f.kept && (!f.profile || !!s.fields.site?.trim()))}>
                 {(f) => <FieldRow s={s} f={f} />}
             </For>
+            <Show when={s.kind()?.name === "login"}>
+                <AdvancedLoginFields s={s} />
+            </Show>
             <Show when={offersSource(s.kind()?.section, s.fields)}>
                 <MachineCopyFields fields={s.fields} setFields={s.setFields} />
                 <LinkedFields fields={s.fields} setFields={s.setFields} isNew={!s.editing && !s.request} />
@@ -304,6 +307,49 @@ function FormFields({ s }: { s: FormState }) {
             <input type="submit" hidden />
         </form>
     );
+}
+
+/**
+ * A login's realm, kept out of the form's main rows: AgentMux records it itself the first time a site's sign-in box
+ * accepts the login, so a person has no reason to type one. It is here for the two cases that can't be decided for
+ * them: several logins for one site that name no realm, and a login that is also used on the site's forms.
+ * A realm that is already set starts open, so it is not hidden from the person who has to change it.
+ */
+function AdvancedLoginFields({ s }: { s: FormState }) {
+    const [open, setOpen] = createSignal(!!s.fields.realm?.trim());
+    return (
+        <>
+            <div class="vault-advanced-toggle">
+                <Button
+                    density="compact"
+                    tone="quiet"
+                    aria-expanded={open()}
+                    aria-controls="vault-advanced-login"
+                    onClick={() => setOpen(!open())}
+                >
+                    {t("vault.form.advanced")}
+                </Button>
+            </div>
+            <Show when={open()}>
+                <div id="vault-advanced-login" class="vault-advanced">
+                    <Field label={t("vault.form.realm")} layout="compact" description={t("vault.form.realmHelp")}>
+                        <TextInput
+                            value={s.fields.realm ?? ""}
+                            spellcheck={false}
+                            autocomplete="off"
+                            maxLength={200}
+                            onInput={(e) => s.setFields("realm", e.currentTarget.value)}
+                        />
+                    </Field>
+                </div>
+            </Show>
+        </>
+    );
+}
+
+/** A part's example, shown as its explanation (a hover) while the part is not set; a set part shows its mask instead. */
+function partExample(s: FormState, p: VaultInput): string | undefined {
+    return s.editing && s.isSet(p.name) ? undefined : p.placeholder;
 }
 
 function partHint(s: FormState, p: VaultInput): string | undefined {
@@ -320,14 +366,14 @@ function cardBrandOf(s: FormState): string {
 function CardNumberRow({ s, p }: { s: FormState; p: VaultInput }) {
     const digits = () => cardDigits(s.parts.number ?? "");
     return (
-        <Field label={p.label} layout="stacked" hint={partHint(s, p)}>
+        <Field label={p.label} layout="compact" hint={partHint(s, p)} description={partExample(s, p)}>
             <div class="vault-part vault-card-number">
                 <TextInput
                     inputmode="numeric"
                     autocomplete="off"
                     spellcheck={false}
                     value={s.parts.number ?? ""}
-                    placeholder={s.editing && s.isSet(p.name) ? "•••• •••• •••• ••••" : p.placeholder}
+                    placeholder={s.editing && s.isSet(p.name) ? "•••• •••• •••• ••••" : undefined}
                     autofocus={!!s.request}
                     onInput={(e) => s.setParts("number", cardGroup(e.currentTarget.value))}
                 />
@@ -349,8 +395,9 @@ function CardCodeRow({ s, p }: { s: FormState; p: VaultInput }) {
     return (
         <Field
             label={length() === 4 ? t("vault.form.cid") : t("vault.form.cvc")}
-            layout="stacked"
+            layout="compact"
             hint={partHint(s, p)}
+            description={partExample(s, p)}
         >
             <div class="vault-part">
                 <PartControl s={s} p={p} maxLength={length()} numeric />
@@ -389,7 +436,7 @@ function CardExpiryRow({ s }: { s: FormState }) {
         if (on) choose("", "");
     };
     return (
-        <Field label={t("vault.form.expiry")} layout="stacked" hint={cleared() ? t("vault.form.willClear") : undefined}>
+        <Field label={t("vault.form.expiry")} layout="compact" hint={cleared() ? t("vault.form.willClear") : undefined}>
             <div class="vault-part vault-card-expiry">
                 <ExpirySelects
                     month={cleared() ? "" : month()}
@@ -417,7 +464,7 @@ function PartRow({ s, p }: { s: FormState; p: VaultInput }) {
         if (p.name === "cvc") return <CardCodeRow s={s} p={p} />;
     }
     return (
-        <Field label={p.label} layout="stacked" hint={partHint(s, p)}>
+        <Field label={p.label} layout="compact" hint={partHint(s, p)} description={partExample(s, p)}>
             <div class="vault-part">
                 <PartControl s={s} p={p} />
                 <Show when={s.editing && s.isSet(p.name) && p.name !== s.main()}>
@@ -449,7 +496,7 @@ function PartControl(props: { s: FormState; p: VaultInput; maxLength?: number; n
                     maxLength={props.maxLength}
                     inputmode={props.numeric ? "numeric" : undefined}
                     value={s.parts[p.name] ?? ""}
-                    placeholder={s.editing && s.isSet(p.name) ? "••••••••" : p.placeholder}
+                    placeholder={s.editing && s.isSet(p.name) ? "••••••••" : undefined}
                     disabled={s.clear[p.name]}
                     autofocus={!!s.request && p.name === s.main()}
                     onInput={(e) => s.setParts(p.name, e.currentTarget.value)}
@@ -461,7 +508,7 @@ function PartControl(props: { s: FormState; p: VaultInput; maxLength?: number; n
                 label={p.label}
                 value={s.parts[p.name] ?? ""}
                 onInput={(v) => s.setParts(p.name, v)}
-                placeholder={s.editing && s.isSet(p.name) ? t("vault.form.partSet") : p.placeholder}
+                placeholder={s.editing && s.isSet(p.name) ? t("vault.form.partSet") : undefined}
             />
         </Show>
     );
@@ -471,13 +518,14 @@ function FieldRow({ s, f }: { s: FormState; f: VaultInput }) {
     return (
         <Field
             label={f.label}
-            layout="stacked"
+            // The profile row says whose tabs are offered a login: that stays written out. The other rows' notes are hovers.
+            layout={f.profile ? "stacked" : "compact"}
             description={
                 f.profile
                     ? t("vault.form.profileHelp")
                     : f.toggle
                       ? t("vault.form.defaultCardHelp")
-                      : undefined
+                      : f.placeholder
             }
         >
             <Show
@@ -504,7 +552,6 @@ function FieldRow({ s, f }: { s: FormState; f: VaultInput }) {
                         fallback={
                             <TextInput
                                 value={s.fields[f.name] ?? ""}
-                                placeholder={f.placeholder}
                                 onInput={(e) => s.setFields(f.name, e.currentTarget.value)}
                             />
                         }

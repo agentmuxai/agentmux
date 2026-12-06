@@ -299,6 +299,14 @@ fn display_route_owner_uses_a_forks_current_title_and_skips_forgotten_agents() {
     assert_eq!(store.display_route_owner("Loap-Renamed").unwrap().map(|o| o.uid).as_deref(), Some("uid-fork"));
     assert!(store.display_route_owner("Loap").unwrap().is_none(), "not by the title it was forked with");
 
+    // The pane's own record of its name (the identity check of a delivery): a fork's current title, a root's name.
+    assert_eq!(store.current_title_of("uid-fork").as_deref(), Some("Loap Renamed"));
+    let mut root = test_agent_def("uid-root-title", "Lolly", "claude", "host", 5, "");
+    root.slug = "fenna".into();
+    store.agent_def_insert(&mut root).unwrap();
+    assert_eq!(store.current_title_of("uid-root-title").as_deref(), Some("Lolly"));
+    assert!(store.current_title_of("uid-nobody").is_none());
+
     let mut gone = test_agent_def("uid-gone", "Gone #1", "claude", "host", 2, "");
     gone.slug = "gone-gone-1".into();
     gone.user_hidden = 1;

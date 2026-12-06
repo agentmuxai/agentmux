@@ -477,7 +477,10 @@ jobs:
           # of installing libgtk-3-dev (a CEF-only need, dropped with this
           # split; GTK pulls in the X11/xcb stack transitively), not because
           # anything here actually needs GTK itself.
-          bash scripts/ci-apt.sh install -y libwayland-dev libxkbcommon-dev libdbus-1-dev pkg-config libxcb1-dev
+          # tmux: the tmux tests (the tmux support spec, #49260 §12.1); ubuntu-latest ships 3.4, and
+          # the install is explicit so an image change cannot silently drop it. The harness's own job
+          # (.github/workflows/tmux-tests.yml) covers macOS and the pinned versions.
+          bash scripts/ci-apt.sh install -y libwayland-dev libxkbcommon-dev libdbus-1-dev pkg-config libxcb1-dev tmux
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -502,7 +505,7 @@ jobs:
       # tests it runs (the nextest step below), and checks the other crates there.
       - name: cargo check --tests (CEF-free crates)
         if: matrix.os == 'windows-latest'
-        run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats
+        run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats -p agentmux-tmux-testkit
 
       # Catches stale-assertion breaks (e.g. #1876's pre-JEKT expectations)
       # in the same CEF-free scope.
@@ -589,10 +592,11 @@ jobs:
           path: ${{ runner.temp }}/resource-trace.log
           retention-days: 7
           if-no-files-found: ignore
-      # nextest does not run doctests. Only these three have a library target.
+      # nextest does not run doctests. These four are the CEF-free crates with a library target (the nightly runs
+      # the same four).
       - name: cargo test --doc (CEF-free crates)
         if: matrix.os != 'windows-latest' && needs.changes.outputs.queue != 'true'
-        run: cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats
+        run: cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats -p agentmux-srv-core
 
       # frontend/types/rpc/*.ts is generated from the Rust request/response
       # types by ts-rs. This turns the audit's "keep in sync with the
@@ -655,7 +659,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
       # Keep this crate list identical to the `rust` job's.
       - name: cargo check --tests (CEF-free crates)
-        run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats
+        run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats -p agentmux-tmux-testkit
 
   # Windows test EXECUTION on the PR (SPEC_CI_CHECK_PLACEMENT_PROTOCOL_2026_09_21.md
   # §6 said to restore a targeted Windows subset if Windows-only runtime
@@ -685,10 +689,14 @@ jobs:
     # when it failed, so the shards test this output, set only after the upload.
     outputs:
       archived: ${{ steps.archived.outputs.archived }}
-    timeout-minutes: 35
+    timeout-minutes: 45
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      # The runner has 4 cores and about 16 GB; four rustc processes compiling the large crates together ran out of
+      # memory twice (`rustc-LLVM ERROR: out of memory`), on a main commit and on a pull request. Three at a time
+      # trades some build time (the job has 45 minutes, a cold build about 18) for headroom.
+      CARGO_BUILD_JOBS: 3
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -717,6 +725,18 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
+      # The server's two big compiles one after the other, then the rest. The runner has 16 GB and no swap, and one rustc of
+      # the server (its unit test binary, the binary itself) grows to ~8 GB or more; two at once, which `CARGO_BUILD_JOBS: 3`
+      # allows, ran it out of memory on small pull requests (`rustc-LLVM ERROR: out of memory`, 2026-12-05, four of them,
+      # after the cap above was already in). The nightly builds them in this order for the same reason. The same package list
+      # as the archive below, so cargo resolves the same features and the archive reuses these builds.
+      - name: Build the server's test binaries one at a time
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkgs=(-p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats)
+          cargo test --no-run "${pkgs[@]}" --lib
+          cargo test --no-run "${pkgs[@]}" --bin agentmux-srv
       # The same crate list as the `rust` job's.
       - name: cargo nextest archive (CEF-free crates)
         run: cargo nextest archive -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats --archive-file "$env:RUNNER_TEMP\nextest-windows.tar.zst"

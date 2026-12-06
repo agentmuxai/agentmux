@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import { fitToWidth } from "@/app/element/width-fit";
-import { barOverrun, FIT_TIERS } from "./status-bar-fit";
+import { barOverrun, FIT_ORDER, FIT_TIERS, ROW_TIERS } from "./status-bar-fit";
 
 describe("the fit tiers", () => {
     // jsdom has no layout: the bar overflows while its `data-fit` is not yet one of `fits`.
@@ -15,25 +15,29 @@ describe("the fit tiers", () => {
         return bar;
     };
 
-    it("begins with the rows, which shed nothing, and then a tier that sheds only the slots that drop at 0", () => {
-        expect(FIT_TIERS[0]).toBe("rows");
-        expect(FIT_TIERS[1]).toBe("0");
-        const bar = barFittingFrom(["0", "1", "2", "3", "4"]);
-        fitToWidth(bar, FIT_TIERS);
-        expect(bar.getAttribute("data-fit")).toBe("0");
+    it("gives up the least first: short forms, then the slots that drop at 0, then rows, then the shed tiers", () => {
+        expect([...FIT_ORDER]).toEqual(["short", "low", "rows", "1", "2", "3", "4"]);
+        expect(FIT_TIERS).toEqual([...FIT_ORDER]);
+        expect(ROW_TIERS).toEqual(["rows", "1", "2", "3", "4"]);
     });
 
-    it("takes the rows, and sheds nothing, when rows are enough", () => {
-        const bar = barFittingFrom(["rows", "0", "1", "2", "3", "4"]);
-        fitToWidth(bar, FIT_TIERS);
-        expect(bar.getAttribute("data-fit")).toBe("rows");
+    it("stops at the first step the content fits: short forms before anything is hidden, hiding before a row", () => {
+        const short = barFittingFrom(["short", "low", "rows", "1", "2", "3", "4"]);
+        fitToWidth(short, FIT_TIERS);
+        expect(short.getAttribute("data-fit")).toBe("short");
+        const low = barFittingFrom(["low", "rows", "1", "2", "3", "4"]);
+        fitToWidth(low, FIT_TIERS);
+        expect(low.getAttribute("data-fit")).toBe("low");
+        const rows = barFittingFrom(["rows", "1", "2", "3", "4"]);
+        fitToWidth(rows, FIT_TIERS);
+        expect(rows.getAttribute("data-fit")).toBe("rows");
     });
 
     it("goes on to the next tier when that is not enough, and leaves the bar whole when it fits", () => {
         const next = barFittingFrom(["1", "2", "3", "4"]);
         fitToWidth(next, FIT_TIERS);
         expect(next.getAttribute("data-fit")).toBe("1");
-        const whole = barFittingFrom(["", "rows", "0", "1", "2", "3", "4"]);
+        const whole = barFittingFrom(["", "short", "low", "rows", "1", "2", "3", "4"]);
         fitToWidth(whole, FIT_TIERS);
         expect(whole.hasAttribute("data-fit")).toBe(false);
     });

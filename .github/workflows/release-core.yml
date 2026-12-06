@@ -172,14 +172,15 @@ jobs:
         run: |
           sudo rm -f /etc/apt/sources.list.d/google-chrome*
           bash scripts/ci-apt.sh update
-          bash scripts/ci-apt.sh install -y libwayland-dev libxkbcommon-dev libdbus-1-dev pkg-config libxcb1-dev
+          # tmux: the suite runs the tmux harness's real-tmux tests (the tmux support spec, #49260 §12.1).
+          bash scripts/ci-apt.sh install -y libwayland-dev libxkbcommon-dev libdbus-1-dev pkg-config libxcb1-dev tmux
       # A release run reads the cache main's pushes saved and writes none: its key would be this tag's alone.
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: false
       - name: cargo check --tests (CEF-free crates)
         if: matrix.os == 'windows-latest'
-        run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats
+        run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats -p agentmux-tmux-testkit
       - name: A shipped build never has the test-only feature
         if: matrix.os == 'ubuntu-latest'
         run: node scripts/check-test-support-off.mjs --resolved
@@ -209,7 +210,7 @@ jobs:
           if-no-files-found: ignore
       - name: cargo test --doc (CEF-free crates)
         if: matrix.os == 'ubuntu-latest'
-        run: cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats
+        run: cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats -p agentmux-srv-core
       - name: RPC bindings are current
         if: matrix.os == 'ubuntu-latest'
         run: bash scripts/check-rpc-bindings.sh --check-only
@@ -760,7 +761,7 @@ jobs:
   # not require, and why a release may go out without each:
   #   - container-image: the agent image is pushed to a registry, not attached to the release; the signed manifest names
   #     it by digest when there is one, and without one the app pulls the image's version tag (see sign-release).
-  #   - linux-upgrade-check, publish-linux-repo, winget, ms-store: they run after publish and need it, so they can't hold it.
+  #   - linux-upgrade-check, headless-upgrade-check, publish-linux-repo, winget, ms-store: they run after publish and need it, so they can't hold it.
   # Skipped is accepted only where a switch turns the job off on purpose: gate (a run that is not a release), check-macos,
   # cef-runtime-pins, build-macos (no Apple identity set up) and sign-release (RELEASE_SIGNING_ENABLED is not 'true').
   # scripts/release-publish-needs.test.mjs fails when a package job stops being required here.
@@ -957,6 +958,21 @@ jobs:
     uses: agentmuxai/agentmux/.github/workflows/linux-upgrade-check.yml@main
     with:
       to-version: ${{ needs.gate.outputs.version }}
+
+  # After the release is out: the previous release's Headless upgrades to this one with `agentmux update --yes`, and test builds prove the
+  # refusals and the rollback (scripts/headless-upgrade-harness). It only reports (`report-only`: an error annotation and the job summary on
+  # a failure); the release is already published. It shares no build output with the release: it uploads no artifact the release or publish
+  # jobs download, and its cargo cache key is its own.
+  headless-upgrade-check:
+    name: Headless upgrade check
+    needs: [gate, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    permissions:
+      contents: read
+    uses: agentmuxai/agentmux/.github/workflows/headless-upgrade-check.yml@main
+    with:
+      to-version: ${{ needs.gate.outputs.version }}
+      report-only: true
 
   # After the release is out: its .deb and .rpm go into the signed apt and dnf repository, which is then read back
   # from containers. Does nothing until the repository's variables are set (publish-linux-repo.yml has the list).
@@ -1433,9 +1449,8 @@ jobs:
   # still behind after 30 minutes (scripts/release-channels.mjs; docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 1).
   # It only reads: no secret, no environment, a read-only token for the GitHub API's rate limit. The release is already out when
   # it runs, so a red result means "a channel is behind, say which", never "the release failed".
-  # Homebrew is advisory until the dispatch of the `follow` job above has been seen to start the tap's bump on a real release (a
-  # merge of the bump's pull request needs its review, which can take a while): then remove the flag. WinGet and the Store have their
-  # own lines above.
+  # Homebrew is a required channel: the `follow` job above starts the tap's bump, whose pull request merges itself once its checks
+  # pass (seen on v0.60.57 and v0.60.58, within minutes of the publish). WinGet and the Store have their own lines above.
   channels:
     name: Every channel serves this release
     needs: [gate, publish, publish-linux-repo, follow]
@@ -1469,7 +1484,7 @@ jobs:
           # A channel switched off on purpose is reported as off (the Linux repositories publish only when LINUX_REPO_ROLE is set).
           off=()
           if [ -z "$LINUX_REPO_ROLE" ]; then off+=(--off linux-repositories=LINUX_REPO_ROLE); fi
-          node scripts/release-channels.mjs --tag "v${VERSION}" --repo "$GITHUB_REPOSITORY" --wait-minutes 30 --advisory homebrew "${off[@]}" | tee channels.txt || status=$?
+          node scripts/release-channels.mjs --tag "v${VERSION}" --repo "$GITHUB_REPOSITORY" --wait-minutes 30 "${off[@]}" | tee channels.txt || status=$?
           {
             echo "### Channels for v${VERSION}"
             echo

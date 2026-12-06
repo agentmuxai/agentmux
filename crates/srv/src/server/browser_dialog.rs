@@ -311,7 +311,7 @@ fn notice_words(notice: &str, shown: &str) -> (String, &'static str) {
         // A sign-in prompt (HTTP Basic or Digest) the site raised. `shown` is the site and the realm's name, never a value.
         "auth_required" => (
             format!("{shown} asks for a sign-in and the page waits for it, blank until it is answered"),
-            "No saved sign-in of this pane's profile could be used. If Vault list shows a login for this site and realm, ask for it with Vault share (the entry and a reason) from a tab of your own profile, then load the page again. Otherwise the person can type it into the prompt shown in the pane, or save one in Vault; nothing the agent can do types it. The prompt gives up after 5 minutes. Tell the person which site you need",
+            "No saved sign-in answered it. If Vault list shows a login for this site and realm, ask for it with Vault share (the entry and a reason) from a tab of your own profile, then load the page again. Otherwise the person can type it into the prompt shown in the pane, or save one in Vault; nothing the agent can do types it. The prompt gives up after 5 minutes. Tell the person which site you need",
         ),
         "auth_waiting_approval" => (
             format!("{shown} asks for a sign-in; this profile has a saved one, and the person is asked to approve using it"),
@@ -331,6 +331,19 @@ fn notice_words(notice: &str, shown: &str) -> (String, &'static str) {
         ),
         _ => (format!("the host refused something: {shown}"), "the host refused it"),
     }
+}
+
+/// For `auth_required`: why no saved sign-in answered the prompt, when the host said which prompt it was (its origin, realm
+/// and whether it is a proxy's). Words only, never a user name or a value; `None` leaves the general text.
+fn auth_required_reason(state: &AppState, notice: &str, target: &str, body: &Value) -> Option<String> {
+    if notice != "auth_required" {
+        return None;
+    }
+    let origin = body.get("origin").and_then(|v| v.as_str()).filter(|o| !o.is_empty())?;
+    let realm = body.get("realm").and_then(|v| v.as_str()).unwrap_or("");
+    let proxy = body.get("proxy").and_then(|v| v.as_bool()) == Some(true);
+    let why = crate::server::vault_prompt_share::why_not(state, target, origin, realm, proxy)?;
+    Some(format!("{why} The person can type it into the prompt shown in the pane, or save one in Vault; nothing the agent can do types it. The prompt gives up after 5 minutes. Tell the person which site you need"))
 }
 
 /// What the log says became of a notice: saved or answered are not refusals, and waiting is not either.
@@ -380,7 +393,10 @@ pub(crate) async fn handle_host_browser_dialog(
         // Something the host refused in the pane (a link to a program, an untrusted certificate): the agent is told.
         let (what, reason) = notice_words(notice, &message);
         let saved = notice == "download_saved";
-        record(&agent, &target, notice, &what, notice_decision(notice), reason);
+        // A sign-in prompt nothing could answer: the reason is the actual one (no login for the site, none shared with
+        // this profile, several, another realm...), not one sentence for every case.
+        let reason = auth_required_reason(&state, notice, &target, &body).unwrap_or_else(|| reason.to_string());
+        record(&agent, &target, notice, &what, notice_decision(notice), &reason);
         if notice.starts_with("download_") {
             audit_download(&state, &agent, &banner_at, saved, &message);
             // A download is also an action in the pane's log, with the person's header.

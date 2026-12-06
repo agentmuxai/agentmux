@@ -101,6 +101,10 @@ pub enum SrvSpawnError {
     /// (`DATA_DIR_HELD_EXIT`): a desktop app opened while a headless server runs on the same channel, or
     /// two servers started at once. The supervisor says so plainly instead of letting the splash fail.
     DataDirHeld,
+    /// Another version of AgentMux holds the shared folder and this version's data needs preparing first
+    /// (`SHARED_FOLDER_HELD_EXIT`, from srv or from `migrate --prepare`): it does not clear until that AgentMux is
+    /// closed. Carries who holds it, empty when srv did not say.
+    SharedFolderHeld(String),
 }
 
 impl std::fmt::Display for SrvSpawnError {
@@ -119,6 +123,7 @@ impl std::fmt::Display for SrvSpawnError {
             Self::MigrationFailed(s) => write!(f, "database migration failed: {}", s),
             Self::NeedsPrepare(s) => write!(f, "srv's data needs preparing: {}", s),
             Self::DataDirHeld => write!(f, "another AgentMux server is already using this data folder"),
+            Self::SharedFolderHeld(_) => write!(f, "another version of AgentMux is using the shared folder"),
         }
     }
 }
@@ -136,6 +141,24 @@ pub fn data_dir_held_dialog_body(data_dir: &std::path::Path) -> String {
          browser with `agentmux open`, or stop it with `agentmux stop` and then open AgentMux again. Only \
          one AgentMux can use a data folder at a time.",
         data_dir.display()
+    )
+}
+
+/// Title for the fatal dialog both supervisors show on `SharedFolderHeld`.
+pub const SHARED_FOLDER_HELD_DIALOG_TITLE: &str = "AgentMux cannot start yet";
+
+/// Body for that dialog: another version uses the shared agents, accounts and history, and this one has to
+/// update them before it starts. Says who and what to do, never the splash's bare "interrupted".
+pub fn shared_folder_held_dialog_body(owner: &str) -> String {
+    let (who, other) = if owner.is_empty() {
+        ("Another version of AgentMux".to_string(), "the other AgentMux".to_string())
+    } else {
+        (owner.to_string(), owner.to_string())
+    };
+    format!(
+        "{who} is running and using your shared agents, accounts and history. This version has to update them \
+         before it starts, and cannot while that one is open.\n\n\
+         Close {other}, then open AgentMux again."
     )
 }
 
@@ -289,9 +312,13 @@ async fn run_prepare(
         });
     }
     let mut failure = None;
+    let mut held = None;
     let mut handle_line = |line: String| {
         if let Some(reason) = agentmux_common::srv_stderr::parse_migration_failed_line(&line) {
             failure = Some(reason);
+        } else if let Some((owner, _)) = agentmux_common::srv_stderr::parse_shared_folder_held_line(&line) {
+            crate::log(&format!("[prepare] the shared folder is held by {owner}"));
+            held = Some(owner);
         } else if !forward_progress_line(&line, "prepare", sink) {
             crate::log(&format!("[prepare stderr] {line}"));
         }
@@ -331,6 +358,10 @@ async fn run_prepare(
         sink.stage_end("prepare", ms, crate::startup_events::StartupStatus::Ok, None);
         crate::log(&format!("prepare: done in {ms} ms"));
         Ok(())
+    } else if held.is_some() || status.code() == Some(agentmux_common::srv_stderr::SHARED_FOLDER_HELD_EXIT) {
+        let why = "another version holds the shared folder";
+        sink.stage_end("prepare", ms, crate::startup_events::StartupStatus::Error, Some(why.into()));
+        Err(SrvSpawnError::SharedFolderHeld(held.unwrap_or_default()))
     } else {
         sink.stage_end("prepare", ms, crate::startup_events::StartupStatus::Error, Some("failed".into()));
         Err(SrvSpawnError::MigrationFailed(
@@ -538,15 +569,13 @@ async fn spawn_srv_once(
             {
                 crate::log(&format!("[srv {} MIGRATION FAILED] {}", pid_for_log, reason));
                 let _ = failure_tx.send(reason).await;
+            } else if note_shared_folder_held(&line, pid_for_log) {
             } else if agentmux_common::srv_stderr::is_migrating_line(&line) {
                 crate::log(&format!("[srv {} migrating] {}", pid_for_log, line));
                 let _ = migration_tx.send(()).await;
             } else if forward_progress_line(&line, "backend", &sink_for_migrations) {
-                // A migration, or a copy-forward / snapshot / lock wait / backup
-                // step: a sub-row of the already-open "backend" stage, not a
-                // stage of its own. See
-                // docs/reports/REPORT_SPLASH_SCREEN_ARCHITECTURE_RETHINK_2026_09_14.md
-                // §2.1/§4 Phase 3.1.
+                // A migration or copy-forward / snapshot / lock-wait / backup step: a sub-row of the open
+                // "backend" stage (docs/reports/REPORT_SPLASH_SCREEN_ARCHITECTURE_RETHINK_2026_09_14.md §2.1/§4).
             } else if let Some(req) = agentmux_common::srv_stderr::parse_upgrade_line(&line) {
                 crate::log(&format!("[srv {} upgrade] {}", pid_for_log, line));
                 crate::upgrade_restart::forward(req);
@@ -626,13 +655,33 @@ async fn spawn_srv_once(
     }
 }
 
-/// The error for an srv that exited before ESTART: another server holding this data folder has its own
-/// code, so the supervisor can say that plainly; anything else is the generic closed channel.
-fn failure_before_ready(code: Option<i32>) -> SrvSpawnError {
-    if code == Some(agentmux_common::srv_stderr::DATA_DIR_HELD_EXIT) {
-        SrvSpawnError::DataDirHeld
-    } else {
-        SrvSpawnError::EstartChannelClosed
+/// Who holds the shared folder, as srv's last stderr line said just before it exited `SHARED_FOLDER_HELD_EXIT`. The launcher
+/// starts one srv at a time, and the reader of its stderr and the one that reaps it are in different tasks.
+static SHARED_FOLDER_HOLDER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Log and remember srv's "shared folder held" line; `false` for any other line.
+fn note_shared_folder_held(line: &str, pid: u32) -> bool {
+    let Some((owner, reason)) = agentmux_common::srv_stderr::parse_shared_folder_held_line(line) else { return false };
+    crate::log(&format!("[srv {pid} shared folder held] by {owner}: {reason}"));
+    if let Ok(mut held) = SHARED_FOLDER_HOLDER.lock() {
+        *held = owner;
+    }
+    true
+}
+
+/// The holder recorded by [`note_shared_folder_held`], once: the next refusal starts from nothing.
+fn take_shared_folder_holder() -> String {
+    SHARED_FOLDER_HOLDER.lock().map(|mut held| std::mem::take(&mut *held)).unwrap_or_default()
+}
+
+/// The error for an srv that exited before ESTART: another server holding this data folder, and another version
+/// holding the shared folder, have their own codes, so the supervisor can say that plainly; anything else is the
+/// generic closed channel.
+fn failure_before_ready(code: Option<i32>, held_by: &str) -> SrvSpawnError {
+    match code {
+        Some(agentmux_common::srv_stderr::DATA_DIR_HELD_EXIT) => SrvSpawnError::DataDirHeld,
+        Some(agentmux_common::srv_stderr::SHARED_FOLDER_HELD_EXIT) => SrvSpawnError::SharedFolderHeld(held_by.to_string()),
+        _ => SrvSpawnError::EstartChannelClosed,
     }
 }
 
@@ -652,14 +701,13 @@ async fn closed_before_ready(
             None
         }
     };
-    let error = failure_before_ready(code);
-    let held = matches!(error, SrvSpawnError::DataDirHeld);
-    sink.stage_end(
-        "backend",
-        elapsed.as_millis() as u64,
-        crate::startup_events::StartupStatus::Error,
-        Some(if held { "another server holds this data folder".to_string() } else { "backend exited before it was ready".to_string() }),
-    );
+    let error = failure_before_ready(code, &take_shared_folder_holder());
+    let why = match error {
+        SrvSpawnError::DataDirHeld => "another server holds this data folder",
+        SrvSpawnError::SharedFolderHeld(_) => "another version holds the shared folder",
+        _ => "backend exited before it was ready",
+    };
+    sink.stage_end("backend", elapsed.as_millis() as u64, crate::startup_events::StartupStatus::Error, Some(why.to_string()));
     error
 }
 
@@ -677,6 +725,11 @@ pub fn show_spawn_failure(e: &SrvSpawnError, data_dir: &std::path::Path) {
             // Another server (a headless one, or another launch) holds this channel's data folder:
             // say so plainly rather than let the splash end on a failed start (task #49109).
             crate::show_fatal_dialog(DATA_DIR_HELD_DIALOG_TITLE, &data_dir_held_dialog_body(data_dir));
+        }
+        SrvSpawnError::SharedFolderHeld(owner) => {
+            // Another version uses the shared folder and this one has to update it first: say who, and to close
+            // it, instead of a splash that ends on "interrupted".
+            crate::show_fatal_dialog(SHARED_FOLDER_HELD_DIALOG_TITLE, &shared_folder_held_dialog_body(owner));
         }
         _ => {}
     }
@@ -792,13 +845,34 @@ mod migration_failed_tests {
     #[test]
     fn an_srv_refused_because_another_holds_the_data_folder_is_told_apart_from_a_closed_channel() {
         assert!(matches!(
-            failure_before_ready(Some(agentmux_common::srv_stderr::DATA_DIR_HELD_EXIT)),
+            failure_before_ready(Some(agentmux_common::srv_stderr::DATA_DIR_HELD_EXIT), ""),
             SrvSpawnError::DataDirHeld
         ));
-        for code in [None, Some(1), Some(agentmux_common::srv_stderr::SHARED_FOLDER_HELD_EXIT)] {
-            assert!(matches!(failure_before_ready(code), SrvSpawnError::EstartChannelClosed), "{code:?}");
+        for code in [None, Some(1)] {
+            assert!(matches!(failure_before_ready(code, ""), SrvSpawnError::EstartChannelClosed), "{code:?}");
         }
         assert_eq!(SrvSpawnError::DataDirHeld.to_string(), "another AgentMux server is already using this data folder");
+    }
+
+    #[test]
+    fn an_srv_refused_because_another_version_holds_the_shared_folder_says_so_and_by_whom() {
+        let code = Some(agentmux_common::srv_stderr::SHARED_FOLDER_HELD_EXIT);
+        assert!(matches!(failure_before_ready(code, "AgentMux 0.60.56 (stable)"), SrvSpawnError::SharedFolderHeld(o) if o == "AgentMux 0.60.56 (stable)"));
+        assert_eq!(SrvSpawnError::SharedFolderHeld(String::new()).to_string(), "another version of AgentMux is using the shared folder");
+        let line = agentmux_common::srv_stderr::shared_folder_held_line("AgentMux 0.60.56 (stable)", "this version has no data yet");
+        assert_eq!(agentmux_common::srv_stderr::parse_shared_folder_held_line(&line).unwrap().0, "AgentMux 0.60.56 (stable)");
+    }
+
+    #[test]
+    fn the_shared_folder_dialog_names_the_holder_and_says_to_close_it_and_never_interrupted() {
+        let named = shared_folder_held_dialog_body("AgentMux 0.60.56 (stable)");
+        assert!(named.contains("AgentMux 0.60.56 (stable) is running"), "{named}");
+        assert!(named.contains("Close AgentMux 0.60.56 (stable), then open AgentMux again"), "{named}");
+        let unnamed = shared_folder_held_dialog_body("");
+        assert!(unnamed.contains("Another version of AgentMux is running") && unnamed.contains("Close the other AgentMux"), "{unnamed}");
+        for body in [named, unnamed] {
+            assert!(!body.to_lowercase().contains("interrupted"), "{body}");
+        }
     }
 
     #[test]

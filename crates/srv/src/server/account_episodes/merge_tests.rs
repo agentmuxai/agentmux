@@ -1,0 +1,270 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! One login per email per provider (`merge.rs`): the logins of one account merge into one, the
+//! agents and their history go with it, and a valid credential is never the one removed.
+
+use super::*;
+
+/// The folder the removed logins' credentials must be inside, as the data root is in production.
+fn identities_root() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("am-episodes-tests-{}", std::process::id()))
+}
+
+/// A login of `email` whose config dir records the provider account `who` in organisation `org`:
+/// the same two are one account, whatever the slot.
+fn login(state: &AppState, id: &str, status: &str, email: &str, who: &str, org: &str, created_at: i64) {
+    let mut a = account(id, "claude", status);
+    a.context = json!({ "email": email });
+    a.created_at = created_at;
+    let dir = match &a.secret_ref {
+        SecretRef::OAuthConfigDir { dir } => dir.clone(),
+        _ => unreachable!(),
+    };
+    let recorded = json!({ "oauthAccount": { "emailAddress": email, "accountUuid": who, "organizationUuid": org } });
+    std::fs::write(std::path::Path::new(&dir).join(".claude.json"), recorded.to_string()).unwrap();
+    // A conversation in the login's own config dir.
+    std::fs::create_dir_all(std::path::Path::new(&dir).join("projects")).unwrap();
+    std::fs::write(std::path::Path::new(&dir).join("projects").join("chat.jsonl"), "{}").unwrap();
+    state.id_store.identity_upsert(&a).unwrap();
+}
+
+fn ids(state: &AppState) -> Vec<String> {
+    let mut ids: Vec<String> = state.id_store.identity_list(None).unwrap().into_iter().map(|a| a.id).collect();
+    ids.sort();
+    ids
+}
+
+fn signed_in_file(state: &AppState, id: &str) -> bool {
+    std::path::Path::new(&dir_of(state, id)).join(".credentials.json").exists()
+}
+
+fn history_kept(state: &AppState, id: &str) -> bool {
+    std::path::Path::new(&dir_of(state, id)).join("projects").join("chat.jsonl").exists()
+}
+
+#[tokio::test]
+async fn signing_in_again_to_an_account_leaves_one_login_and_its_agents_move_to_it() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "ME@example.com", "u1", "o1", 2);
+    for agent in ["a1", "a2"] {
+        agent_def(&state, agent);
+        state.identity_store.agent_identity_link(agent, "old", "claude").unwrap();
+    }
+    let old_dir = dir_of(&state, "old");
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["new"], "the newest valid login is kept, the copy is gone");
+    assert_eq!(linked_account(&state, "a1"), ["new"]);
+    assert_eq!(linked_account(&state, "a2"), ["new"]);
+    assert!(state.identity_store.identity_get("old").unwrap().is_none(), "and its mirror row");
+    assert!(!std::path::Path::new(&old_dir).join(".credentials.json").exists(), "the copy's credentials are removed");
+    assert!(signed_in_file(&state, "new"), "the login kept still has its credentials");
+    assert!(std::path::Path::new(&old_dir).join("projects").join("chat.jsonl").exists(), "conversations stay");
+    assert!(history_kept(&state, "new"));
+}
+
+#[tokio::test]
+async fn the_login_with_a_valid_sign_in_is_kept_over_a_newer_signed_out_one() {
+    let state = test_state();
+    login(&state, "good", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "dead", "needs_reauth", "me@example.com", "u1", "o1", 2);
+    agent_def(&state, "ag");
+    state.identity_store.agent_identity_link("ag", "dead", "claude").unwrap();
+    let dead_dir = dir_of(&state, "dead");
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["good"], "the signed-out duplicate is removed");
+    assert_eq!(linked_account(&state, "ag"), ["good"], "its agent moved onto the login that works");
+    assert!(signed_in_file(&state, "good"));
+    assert!(!std::path::Path::new(&dead_dir).join(".credentials.json").exists());
+}
+
+#[tokio::test]
+async fn the_last_valid_credential_of_an_account_is_never_removed() {
+    let state = test_state();
+    // Neither login is signed in: the newest stays, and nothing of the other's folder is deleted
+    // while the one kept has no valid sign-in to stand in for it.
+    login(&state, "a", "needs_reauth", "me@example.com", "u1", "o1", 1);
+    login(&state, "b", "needs_reauth", "me@example.com", "u1", "o1", 2);
+    let a_dir = dir_of(&state, "a");
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["b"]);
+    assert!(std::path::Path::new(&a_dir).join(".credentials.json").exists(), "its folder waits for the orphan sweep");
+}
+
+#[tokio::test]
+async fn two_rows_on_one_folder_never_remove_the_folder_the_login_kept_uses() {
+    let state = test_state();
+    login(&state, "one", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "two", "valid", "me@example.com", "u1", "o1", 2);
+    let shared = dir_of(&state, "two");
+    let mut one = state.id_store.identity_get("one").unwrap().unwrap();
+    one.secret_ref = SecretRef::OAuthConfigDir { dir: shared.clone() };
+    state.id_store.identity_upsert(&one).unwrap();
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["two"]);
+    assert!(signed_in_file(&state, "two"), "the folder both rows named is the login kept's");
+}
+
+#[tokio::test]
+async fn a_different_email_of_the_same_provider_stays_a_separate_account() {
+    let state = test_state();
+    login(&state, "mine", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "yours", "valid", "you@example.com", "u2", "o2", 2);
+    merge::run_in(&state, Some(&identities_root()));
+    assert_eq!(ids(&state), ["mine", "yours"]);
+    assert!(signed_in_file(&state, "mine") && signed_in_file(&state, "yours"));
+}
+
+#[tokio::test]
+async fn one_email_in_a_personal_and_a_team_organisation_stays_two_accounts() {
+    let state = test_state();
+    login(&state, "personal", "valid", "me@example.com", "u1", "personal-org", 1);
+    login(&state, "team", "valid", "me@example.com", "u1", "team-org", 2);
+    merge::run_in(&state, Some(&identities_root()));
+    assert_eq!(ids(&state), ["personal", "team"]);
+}
+
+#[tokio::test]
+async fn another_providers_login_with_the_same_email_is_not_a_copy() {
+    let state = test_state();
+    login(&state, "claude-one", "valid", "me@example.com", "u1", "o1", 1);
+    let mut other = account("codex-one", "codex", "valid");
+    other.context = json!({ "email": "me@example.com" });
+    state.id_store.identity_upsert(&other).unwrap();
+    merge::run_in(&state, Some(&identities_root()));
+    assert_eq!(ids(&state), ["claude-one", "codex-one"]);
+}
+
+#[tokio::test]
+async fn a_pass_with_nothing_to_merge_changes_nothing_and_a_second_pass_does_nothing() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    merge::run_in(&state, Some(&identities_root()));
+    let after = ids(&state);
+    merge::run_in(&state, Some(&identities_root()));
+    assert_eq!(ids(&state), after);
+    assert_eq!(after, ["new"]);
+}
+
+#[tokio::test]
+async fn a_login_outside_the_identities_root_keeps_its_folder() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    let old_dir = dir_of(&state, "old");
+    // No root, or one the folder isn't in (the user's own `~/.claude`): the row goes, the folder is never deleted.
+    merge::run_in(&state, Some(&std::env::temp_dir().join("an-unrelated-root")));
+    assert_eq!(ids(&state), ["new"]);
+    assert!(std::path::Path::new(&old_dir).join(".credentials.json").exists());
+}
+
+fn meta_of(state: &AppState, block: &str, key: &str) -> serde_json::Value {
+    state.mstore.get::<Block>(block).unwrap().unwrap().meta.get(key).cloned().unwrap_or(serde_json::Value::Null)
+}
+
+#[tokio::test]
+async fn the_never_fail_over_mark_goes_to_the_login_kept() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    state.id_store.identity_set_never_failover("old", true).unwrap();
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["new"]);
+    let kept = state.id_store.identity_get("new").unwrap().unwrap();
+    assert!(failover::is_never(&kept), "the person's mark survives the merge");
+}
+
+#[tokio::test]
+async fn an_agent_stopped_on_purpose_is_linked_to_the_login_kept_and_stays_stopped() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    agent_def(&state, "ag");
+    state.identity_store.agent_identity_link("ag", "old", "claude").unwrap();
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "ag", "Agent ag", "old", None, false).await;
+    crate::server::prep::set_block_meta(&state, &[block.as_str()], &[("agent:desired", json!("stopped"))]);
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["new"], "the login is removed: no pane that may run is on it");
+    assert_eq!(linked_account(&state, "ag"), ["new"]);
+    assert_eq!(meta_of(&state, &block, "agent:desired"), json!("stopped"), "a merge never starts an agent");
+    assert_eq!(meta_of(&state, &block, "agent:run_account"), json!("new"), "its pane no longer names a login that is gone");
+    cleanup(&[&block]);
+}
+
+#[tokio::test]
+async fn a_switch_someone_queued_to_another_account_is_not_overwritten() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    login(&state, "third", "valid", "other@example.com", "u9", "o9", 3);
+    agent_def(&state, "ag");
+    state.identity_store.agent_identity_link("ag", "old", "claude").unwrap();
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "ag", "Agent ag", "old", None, true).await;
+    crate::server::prep::set_block_meta(&state, &[block.as_str()], &[("agent:pending_account", json!("third")), ("agent:pending_by", json!("operator"))]);
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(meta_of(&state, &block, "agent:pending_account"), json!("third"), "the queued choice stays");
+    assert_eq!(linked_account(&state, "ag"), ["old"], "the agent is left for its own switch");
+    assert!(ids(&state).contains(&"old".to_string()), "so is the login it is on, until it has moved");
+    cleanup(&[&block]);
+}
+
+#[tokio::test]
+async fn a_switch_queued_to_a_duplicate_lands_on_the_login_kept() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    login(&state, "third", "valid", "other@example.com", "u9", "o9", 3);
+    agent_def(&state, "ag");
+    state.identity_store.agent_identity_link("ag", "third", "claude").unwrap();
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "ag", "Agent ag", "third", None, true).await;
+    // The agent is mid-turn on another account, and a move to the duplicate waits for the turn to end.
+    crate::server::prep::set_block_meta(&state, &[block.as_str()], &[("agent:pending_account", json!("old")), ("agent:pending_by", json!("operator"))]);
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["new", "third"], "the duplicate is removed");
+    assert_eq!(meta_of(&state, &block, "agent:pending_account"), json!("new"), "the queued move goes to the login kept, not to a login that is gone");
+    assert_eq!(linked_account(&state, "ag"), ["third"], "the agent stays where it is until its turn ends");
+    cleanup(&[&block]);
+}
+
+#[tokio::test]
+async fn a_stopped_panes_auth_env_follows_it_to_the_login_kept() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    agent_def(&state, "ag");
+    state.identity_store.agent_identity_link("ag", "old", "claude").unwrap();
+    let var = crate::backend::providers::get_provider("claude").unwrap().auth_config_dir_env_var;
+    let (old_dir, new_dir) = (dir_of(&state, "old"), dir_of(&state, "new"));
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "ag", "Agent ag", "old", None, false).await;
+    crate::server::prep::set_block_meta(&state, &[block.as_str()], &[("agent:desired", json!("stopped")), ("cmd:env", json!({ var: old_dir }))]);
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(ids(&state), ["new"]);
+    assert_eq!(meta_of(&state, &block, "cmd:env")[var], json!(new_dir), "a later sign-in check or recovery looks in the folder that is kept");
+    assert_eq!(meta_of(&state, &block, "agent:desired"), json!("stopped"), "and the pane is not started");
+    assert_eq!(meta_of(&state, &block, "agent:run_account"), json!("new"));
+    cleanup(&[&block]);
+}

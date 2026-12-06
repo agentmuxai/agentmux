@@ -7,40 +7,10 @@
 //! tunnel (it carries forwarding headers) are refused, and the refusal says what works. Every confirm is recorded by
 //! [`super::local_session`].
 
-use std::net::SocketAddr;
-
-use axum::extract::connect_info::{ConnectInfo, Connected};
-use axum::serve::IncomingStream;
-
 use super::local_session::ConfirmHow;
 use super::AppState;
 
-/// Both ends of a connection as the listener accepted it. The peer alone is not enough to find who holds the other end: the
-/// server's own end is whichever listener took the connection, not always the web port.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Conn {
-    pub peer: SocketAddr,
-    /// The listener's address for this connection; `None` when the system did not say.
-    pub local: Option<SocketAddr>,
-}
-
-impl Connected<IncomingStream<'_>> for Conn {
-    fn connect_info(stream: IncomingStream<'_>) -> Self {
-        Conn { peer: stream.remote_addr(), local: stream.local_addr().ok() }
-    }
-}
-
-/// Make the plain peer address (`ConnectInfo<SocketAddr>`, which the other routes read) available beside [`Conn`].
-pub(crate) fn with_plain_peer(router: axum::Router) -> axum::Router {
-    router.layer(axum::middleware::from_fn(plain_peer))
-}
-
-async fn plain_peer(mut req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
-    if let Some(ConnectInfo(conn)) = req.extensions().get::<ConnectInfo<Conn>>().copied() {
-        req.extensions_mut().insert(ConnectInfo(conn.peer));
-    }
-    next.run(req).await
-}
+pub(crate) use agentmux_srv_core::backend::conn_info::{with_plain_peer, Conn};
 
 /// What an agent that sent a confirm is told.
 pub(crate) const REFUSED_TEXT: &str = "this confirm is the person's own answer to their sign-in: ask the person to answer it in their terminal";
@@ -92,8 +62,13 @@ fn classify_now(state: &AppState, conn: Conn) -> ConfirmHow {
 /// `pid` and its parents, nearest first, as the process table records them (a parent that started after its child is a
 /// reused id and ends the chain).
 pub(crate) fn with_ancestors(pid: u32) -> Vec<u32> {
+    ancestors_of(pid).unwrap_or_else(|| vec![pid])
+}
+
+/// [`with_ancestors`], or `None` when the process table could not be read (the chain is then not known, not just short).
+pub(crate) fn ancestors_of(pid: u32) -> Option<Vec<u32>> {
     let mut chain = vec![pid];
-    let Ok(all) = agentmux_procstats::snapshot() else { return chain };
+    let all = agentmux_procstats::snapshot().ok()?;
     let mut current = all.iter().find(|p| p.pid == pid);
     while let Some(p) = current {
         let Some(parent) = p.ppid.and_then(|pp| all.iter().find(|q| q.pid == pp)) else { break };
@@ -103,7 +78,7 @@ pub(crate) fn with_ancestors(pid: u32) -> Vec<u32> {
         chain.push(parent.pid);
         current = Some(parent);
     }
-    chain
+    Some(chain)
 }
 
 /// What a test makes the next confirm's classification: no process lookup, no tracker.

@@ -38,7 +38,7 @@ export function JobParamsForm(props: {
                                 ? "The Vault can't be read here: type the entry's id, never a secret itself."
                                 : undefined
                         }
-                        layout="stacked"
+                        layout="compact"
                         error={props.errors[name]}
                     >
                         <Show when={kind === "boolean"}>

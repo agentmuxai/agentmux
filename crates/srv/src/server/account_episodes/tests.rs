@@ -734,61 +734,17 @@ async fn an_unlink_clears_the_limit_unless_it_is_the_silent_half_of_a_rebind() {
     cleanup(&[&limited]);
 }
 
-/// Listing the accounts numbers a group that shares a provider and an email, in
-/// the order its accounts were made, keeps a number once given, and drops it when
-/// the email changes (#4936 §3.3).
+/// Listing the accounts carries no number: a row from before one login per email still holds `seq` and
+/// `seqmax` in its context, and the list leaves them out.
 #[tokio::test]
-async fn listing_accounts_numbers_same_email_groups_and_keeps_the_numbers() {
+async fn listing_accounts_shows_no_numbers() {
     let state = test_state();
-    let with_email = |id: &str, email: &str, created_at: i64| {
-        let mut a = account(id, "claude", "valid");
-        a.context = json!({ "email": email });
-        a.created_at = created_at;
-        a
-    };
-    for a in [with_email("second", "Me@example.com", 20), with_email("first", "me@example.com", 10), with_email("other", "x@example.com", 5)] {
-        state.id_store.identity_upsert(&a).unwrap();
-    }
-    let list = || async { call_agent_handlers(&state, "listidentityaccounts", json!({})).await.unwrap() };
-    let seq = |v: &serde_json::Value, id: &str| v.as_array().unwrap().iter().find(|a| a["id"] == id).map(|a| a["context"]["seq"].clone());
-    let r = list().await;
-    assert_eq!((seq(&r, "first"), seq(&r, "second"), seq(&r, "other")), (Some(json!(1)), Some(json!(2)), Some(json!(1))));
-
-    // `first` is removed and a third sign-in arrives: `second` stays 2, the new one is 3.
-    state.id_store.identity_delete("first").unwrap();
-    state.id_store.identity_upsert(&with_email("third", "me@example.com", 30)).unwrap();
-    let r = list().await;
-    assert_eq!((seq(&r, "second"), seq(&r, "third")), (Some(json!(2)), Some(json!(3))));
-
-    // A provider filter doesn't renumber the group.
-    let r = call_agent_handlers(&state, "listidentityaccounts", json!({ "provider": "claude" })).await.unwrap();
-    assert_eq!(seq(&r, "third"), Some(json!(3)));
-
-    // A different address is a different group: the old number goes.
-    state.id_store.identity_set_context_email("third", "new@example.com").unwrap();
-    let r = list().await;
-    assert_eq!(seq(&r, "third"), Some(json!(1)), "numbered afresh in its new group");
-
-    // A change of case only is the same group and keeps its number.
-    state.id_store.identity_set_context_email("second", "ME@Example.com ").unwrap();
-    let r = list().await;
-    assert_eq!(seq(&r, "second"), Some(json!(2)));
-
-    // The highest number is deleted: the next sign-in is not given it again.
-    for (id, at) in [("zed1", 1), ("zed2", 2)] {
-        state.id_store.identity_upsert(&with_email(id, "z@example.com", at)).unwrap();
-    }
-    let r = list().await;
-    assert_eq!((seq(&r, "zed1"), seq(&r, "zed2")), (Some(json!(1)), Some(json!(2))));
-    state.id_store.identity_delete("zed2").unwrap();
-    state.id_store.identity_upsert(&with_email("zed3", "z@example.com", 3)).unwrap();
-    let r = list().await;
-    assert_eq!(seq(&r, "zed3"), Some(json!(3)), "2 was handed out and is not reused");
-
-    // A re-login that rebuilds the context from the email alone keeps it too.
-    state.id_store.identity_upsert(&with_email("second", "me@example.com", 20)).unwrap();
-    let r = list().await;
-    assert_eq!(seq(&r, "second"), Some(json!(2)));
+    let mut old = account("old", "claude", "valid");
+    old.context = json!({ "email": "me@example.com", "seq": 2, "seqmax": 3 });
+    state.id_store.identity_upsert(&old).unwrap();
+    let r = call_agent_handlers(&state, "listidentityaccounts", json!({})).await.unwrap();
+    let listed = r.as_array().unwrap().iter().find(|a| a["id"] == "old").unwrap();
+    assert_eq!(listed["context"], json!({ "email": "me@example.com" }));
 }
 
 /// Wait until the agent's window for a switch has ended and its closure has run. Nothing answers the
@@ -963,43 +919,47 @@ async fn an_unproven_connection_cannot_switch_an_agents_account() {
     assert_eq!(linked_account(&state, "idle"), ["new"]);
 }
 
-/// The account must be a signed-in one of the agent's provider, named by id or by
-/// the label the pane shows; a bare email two accounts share is refused (#4936 §3.3).
+/// The account must be a signed-in one of the agent's provider, named by id or by its email; a bare
+/// email two accounts share (one email in two organisations) is refused, and a number names nothing.
 #[tokio::test]
-async fn a_switch_names_the_account_by_id_or_numbered_label_and_refuses_what_cant_run() {
+async fn a_switch_names_the_account_by_id_or_email_and_refuses_what_cant_run() {
     use switch::AccountSwitchWhen::AfterTurn;
     let state = test_state();
-    let with_email = |id: &str, status: &str, seq: Option<u32>| {
+    let with_email = |id: &str, status: &str, email: &str| {
         let mut a = account(id, "claude", status);
-        a.context = json!({ "email": "me@example.com" });
-        if let Some(n) = seq {
-            a.context["seq"] = json!(n);
-        }
+        a.context = json!({ "email": email });
         a
     };
-    for a in [with_email("one", "valid", Some(1)), with_email("two", "valid", Some(2)), with_email("out", "expired", Some(3)), account("gh", "github", "valid")] {
+    for a in [
+        with_email("one", "valid", "me@example.com"),
+        with_email("two", "valid", "me@example.com"),
+        with_email("solo", "valid", "solo@example.com"),
+        with_email("out", "expired", "out@example.com"),
+        account("gh", "github", "valid"),
+    ] {
         state.id_store.identity_upsert(&a).unwrap();
     }
     agent_def(&state, "ag");
     state.identity_store.agent_identity_link("ag", "one", "claude").unwrap();
-
-    // The agent is on one of the sign-ins sharing the email: the bare email is that one, unchanged.
+    // The agent is on one of the logins sharing the email: the bare email is that one, unchanged.
     let r = switch::switch(&state, "", &switch_req("ag", "me@example.com", AfterTurn)).unwrap();
     assert_eq!((r.account_id.as_str(), r.status), ("one", switch::AccountSwitchStatus::Unchanged));
     agent_def(&state, "elsewhere");
     let e = switch::switch(&state, "", &switch_req("elsewhere", "me@example.com", AfterTurn)).unwrap_err().to_string();
-    assert!(e.starts_with("AMBIGUOUS_ACCOUNT") && e.contains("me@example.com \u{b7}2"), "two with quota share the email: {e}");
+    assert!(e.starts_with("AMBIGUOUS_ACCOUNT"), "two with quota share the email: {e}");
     let e = switch::switch(&state, "", &switch_req("ag", "out", AfterTurn)).unwrap_err().to_string();
     assert!(e.starts_with("ACCOUNT_CANT_RUN"), "{e}");
     let e = switch::switch(&state, "", &switch_req("ag", "gh", AfterTurn)).unwrap_err().to_string();
     assert!(e.starts_with("UNKNOWN_ACCOUNT"), "another provider's account isn't offered: {e}");
+    let e = switch::switch(&state, "", &switch_req("ag", "solo@example.com \u{b7}2", AfterTurn)).unwrap_err().to_string();
+    assert!(e.starts_with("UNKNOWN_ACCOUNT"), "a number names no account: {e}");
     let e = switch::switch(&state, "", &switch::AgentAccountSwitchReq { agent_id: None, account: "two".into(), when: AfterTurn }).unwrap_err().to_string();
     assert!(e.contains("say which agent"), "{e}");
 
-    let r = switch::switch(&state, "", &switch_req("ag", "me@example.com \u{b7}2", AfterTurn)).unwrap();
-    assert_eq!((r.account_id.as_str(), r.status), ("two", switch::AccountSwitchStatus::Switched));
-    assert_eq!(r.account_label, "me@example.com \u{b7}2");
-    assert_eq!(linked_account(&state, "ag"), ["two"]);
+    let r = switch::switch(&state, "", &switch_req("ag", "solo@example.com", AfterTurn)).unwrap();
+    assert_eq!((r.account_id.as_str(), r.status), ("solo", switch::AccountSwitchStatus::Switched));
+    assert_eq!(r.account_label, "solo@example.com");
+    assert_eq!(linked_account(&state, "ag"), ["solo"]);
 }
 
 /// A sign-in the store still calls `valid` but whose file has been emptied is shown as signed out and
@@ -1215,6 +1175,10 @@ mod failover_tests;
 #[cfg(test)]
 #[path = "login_expiry_tests.rs"]
 mod login_expiry_tests;
+
+#[cfg(test)]
+#[path = "merge_tests.rs"]
+mod merge_tests;
 
 /// An agent is named by the display name the panes show as well as by its id; two agents with one name
 /// are not guessed between.

@@ -123,6 +123,33 @@ impl Pace for Script {
     }
 }
 
+#[tokio::test]
+async fn check_names_the_other_instances_that_stay_on_the_old_version() {
+    let mut with = plan("0.60.54", "available");
+    with.behind = vec!["play runs 0.60.54".into(), "work runs 0.60.54".into()];
+    let mut screen = Screen::default();
+    assert_eq!(run(&Fake::new(with), &mut screen, &mut Script::default(), &Options { check: true, ..Options::default() }).await, 0);
+    assert!(screen.said_has("play runs 0.60.54, work runs 0.60.54"));
+    assert!(screen.said_has("`agentmux --channel play restart`"));
+    let mut alone = Screen::default();
+    assert_eq!(run(&Fake::new(plan("0.60.54", "available")), &mut alone, &mut Script::default(), &Options { check: true, ..Options::default() }).await, 0);
+    assert!(!alone.said_has("stay on their old version"));
+}
+
+#[tokio::test]
+async fn an_up_to_date_server_still_names_the_instances_that_lag() {
+    let mut current = plan("0.60.55", "up-to-date");
+    current.behind = vec!["work runs 0.60.54".into()];
+    let mut screen = Screen::default();
+    assert_eq!(run(&Fake::new(current), &mut screen, &mut Script::default(), &Options { check: true, ..Options::default() }).await, 0);
+    assert!(screen.said_has("AgentMux Headless 0.60.55 is up to date."));
+    assert!(screen.said_has("work runs 0.60.54"));
+    assert!(screen.said_has("`agentmux --channel work restart`"));
+    let mut alone = Screen::default();
+    assert_eq!(run(&Fake::new(plan("0.60.55", "up-to-date")), &mut alone, &mut Script::default(), &Options { check: true, ..Options::default() }).await, 0);
+    assert!(!alone.said_has("stay on their old version"));
+}
+
 fn yes() -> Options {
     Options { yes: true, ..Options::default() }
 }
@@ -414,4 +441,39 @@ async fn ctrl_c_while_a_rollback_waits_for_agents_cancels_it() {
     assert_eq!(run(&server, &mut screen, &mut pace, &rollback_options()).await, 1);
     assert!(server.cancelled.get());
     assert!(screen.said_has("Cancelled. The server keeps running"));
+}
+
+// ---- Following the server's record after an upgrade ----
+
+fn record(dir: &std::path::Path, key_file: &str, port: u64) -> std::path::PathBuf {
+    let path = dir.join("server.json");
+    std::fs::write(&path, serde_json::json!({ "pid": 9, "version": "0.60.58", "key_file": key_file, "web_port": port }).to_string()).unwrap();
+    path
+}
+
+#[test]
+fn the_next_ask_uses_the_key_file_and_port_in_the_servers_record_not_the_ones_the_client_started_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = record(dir.path(), "/data/0.60.58/srv-auth-key", 7391);
+    let old = Some(std::path::PathBuf::from("/data/0.60.57/srv-auth-key"));
+    assert_eq!(follow_record(Some(&state), Some(7390), old), (Some(7391), Some(std::path::PathBuf::from("/data/0.60.58/srv-auth-key"))));
+}
+
+#[test]
+fn what_the_client_was_given_stands_without_a_usable_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let given = (Some(7390u16), Some(std::path::PathBuf::from("/data/0.60.57/srv-auth-key")));
+    assert_eq!(follow_record(None, given.0, given.1.clone()), given, "no variable");
+    assert_eq!(follow_record(Some(&dir.path().join("server.json")), given.0, given.1.clone()), given, "no file");
+    std::fs::write(dir.path().join("server.json"), "{ not json").unwrap();
+    assert_eq!(follow_record(Some(&dir.path().join("server.json")), given.0, given.1.clone()), given, "not json");
+    assert_eq!(follow_record(Some(&record(dir.path(), "", 7391)), given.0, given.1.clone()), given, "no key file");
+    assert_eq!(follow_record(Some(&record(dir.path(), "/k", 0)), given.0, given.1.clone()), given, "no port");
+    assert_eq!(follow_record(Some(&record(dir.path(), "/k", 70000)), given.0, given.1.clone()), given, "a port that is not one");
+}
+
+#[test]
+fn the_agentmux_command_sets_the_variable_the_client_reads() {
+    let main = include_str!("agentmux_cli/main.rs");
+    assert!(main.contains(&format!("\"{STATE_FILE_ENV}\"")), "run_client must set {STATE_FILE_ENV} for the client it runs");
 }

@@ -1,0 +1,90 @@
+# owner: product (AgentX's seat)
+# Omarchy watch: has omacom/omarchy changed a palette since the commit the Omarchy themes were generated from?
+#
+# Once a week this compares the palettes at the head of Omarchy's `quattro` branch with schema/omarchy-themes.json (the pinned
+# snapshot) through scripts/update-omarchy-skin.mjs --check, and keeps ONE issue up to date naming the themes that differ. When
+# nothing differs it closes the issue by itself. It only reads, holds no secret and changes nothing in the repository: a person
+# or agent runs `node scripts/update-omarchy-skin.mjs <commit>` and `node scripts/gen-omarchy-skin.mjs` and opens one PR.
+# docs/specs/SPEC_OMARCHY_THEMES_2026_12_04.md section 4.
+name: Omarchy watch
+
+on:
+  schedule:
+    - cron: '23 6 * * 1' # Mondays, 06:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: omarchy-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ISSUE_TITLE: 'Omarchy has changed palettes since the themes were generated (auto-updated)'
+      ISSUE_LABEL: omarchy-watch
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          sparse-checkout: |
+            scripts/update-omarchy-skin.mjs
+            scripts/gen-omarchy-skin.mjs
+            schema/omarchy-themes.json
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: Compare Omarchy's palettes with the snapshot
+        run: |
+          set -uo pipefail
+          # A failed lookup or an error in the script fails the job; only a real difference (exit 1 and its "changed since"
+          # line) opens or updates the standing issue.
+          head="$(curl -fsSL https://api.github.com/repos/omacom/omarchy/commits/quattro --header "Authorization: Bearer $GH_TOKEN" | jq -r .sha)" || { echo "could not read Omarchy's quattro branch"; exit 1; }
+          case "$head" in ([0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;; (*) echo "unexpected commit from Omarchy: $head"; exit 1 ;; esac
+          pinned="$(jq -r .commit schema/omarchy-themes.json)"
+          status=0
+          node scripts/update-omarchy-skin.mjs "$head" --check > report.txt || status=$?
+          cat report.txt
+          if [ "$status" -ne 0 ] && { [ "$status" -ne 1 ] || ! grep -q 'changed since' report.txt; }; then
+            echo "the compare step failed (exit $status), which is not a palette difference"
+            exit 1
+          fi
+          if [ "$status" -eq 0 ]; then : > body.md; else
+            {
+              echo "Omarchy's \`quattro\` branch is at \`$head\`; the themes were generated from \`$pinned\`."
+              echo
+              echo '```'
+              cat report.txt
+              echo '```'
+              echo
+              echo "To bring the themes up to date: \`node scripts/update-omarchy-skin.mjs $head\`, then \`node scripts/gen-omarchy-skin.mjs\`, and open one PR."
+              echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            } > body.md
+          fi
+
+      - name: Keep the standing issue up to date, or close it
+        run: |
+          set -euo pipefail
+          gh label create "$ISSUE_LABEL" --force --description 'Kept by omarchy-watch.yml' --color 'c5def5'
+          existing="$(gh issue list --label "$ISSUE_LABEL" --state open --json number --jq '.[0].number // empty')"
+          if [ -s body.md ]; then
+            if [ -n "$existing" ]; then
+              gh issue edit "$existing" --body-file body.md
+              echo "updated issue #$existing"
+            else
+              gh issue create --title "$ISSUE_TITLE" --label "$ISSUE_LABEL" --body-file body.md
+            fi
+          elif [ -n "$existing" ]; then
+            gh issue close "$existing" --comment "Omarchy's palettes match the themes' snapshot again."
+            echo "closed issue #$existing"
+          fi

@@ -260,6 +260,12 @@ partial list.
 |---|---|---|---|---|
 | [`SPEC_AGENT_WAITING_AMBIENT_SOUND_2026_06_19`](SPEC_AGENT_WAITING_AMBIENT_SOUND_2026_06_19.md) | SPEC: Agent Waiting Ambient Sound | proposed | 2026-06-19 |  |
 
+### themes
+
+| Spec | Title | Status | Date | Replaces / replaced by |
+|---|---|---|---|---|
+| [`SPEC_OMARCHY_THEMES_2026_12_04`](SPEC_OMARCHY_THEMES_2026_12_04.md) | SPEC: The Omarchy themes for AgentMux (2026-12-04) | implemented | 2026-12-04 |  |
+
 ### unsorted
 
 No `**Area:**` line yet (or one that is not a short plain name), newest
@@ -268,10 +274,15 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_PANE_ATTACHED_PANEL_SIZE_TAG_2026_12_05`](SPEC_PANE_ATTACHED_PANEL_SIZE_TAG_2026_12_05.md) | A small panel over a browser page: the size tag, as a reusable "pane-attached panel" | active | 2026-12-05 |  |
+| [`SPEC_TMUX_SUPPORT_2026_12_05`](SPEC_TMUX_SUPPORT_2026_12_05.md) | SPEC: tmux support: a durable-SSH fallback, tmux sessions as AgentMux tabs and panes, and messages for agents that live in tmux | active | 2026-12-05 |  |
+| [`SPEC_VAULT_PANE_READABILITY_COLOUR_ESSENTIALS_AND_INSTANT_DETAILS_2026_12_05`](SPEC_VAULT_PANE_READABILITY_COLOUR_ESSENTIALS_AND_INSTANT_DETAILS_2026_12_05.md) | Spec: The Vault pane is easy to scan: colour, only the essentials on a row, the rest in an instant panel, and a changes strip nobody misses | active | 2026-12-05 |  |
+| [`SPEC_PANE_RESIZE_LIVE_CONTENT_2026_12_04`](SPEC_PANE_RESIZE_LIVE_CONTENT_2026_12_04.md) | Pane resize: content that follows the border | active | 2026-12-04 |  |
 | [`SPEC_SERVER_KINDS_DESKTOP_HEADLESS_WEB_2026_12_04`](SPEC_SERVER_KINDS_DESKTOP_HEADLESS_WEB_2026_12_04.md) | Spec: Desktop, Headless and AgentMux Web: one table of where they differ, and one place in the code that decides it | active | 2026-12-04 |  |
 | [`REPORT_APP_ICON_FINAL_2026_12_03`](REPORT_APP_ICON_FINAL_2026_12_03.md) | REPORT: the AgentMux app icon, final form (#49133, #49136, #49191) | implemented | 2026-12-03 |  |
 | [`REPORT_TYPING_AT_THE_DISPLAY_FLOOR_2026_12_03`](REPORT_TYPING_AT_THE_DISPLAY_FLOOR_2026_12_03.md) | Report: typing at the display floor | analysis | 2026-12-03 |  |
 | [`SPEC_ACP_INTELLIGENT_COMPACTION_2026_12_03`](SPEC_ACP_INTELLIGENT_COMPACTION_2026_12_03.md) | Spec: Intelligent compaction for ACP harnesses: the agent is told when and what to do, and `Agents compact` / `Agents fresh` work for every ACP agent | active | 2026-12-03 |  |
+| [`SPEC_BUILD_SLOT_LIGHT_LANE_2026_12_03`](SPEC_BUILD_SLOT_LIGHT_LANE_2026_12_03.md) | Spec: Build slot — a light lane for short frontend runs, and a waiting run that says so | active | 2026-12-03 |  |
 | [`SPEC_FIRST_RUN_GUIDED_SETUP_2026_12_03`](SPEC_FIRST_RUN_GUIDED_SETUP_2026_12_03.md) | SPEC: First run on a fresh machine: AgentMux is installed first and guides the person through everything else it needs | active | 2026-12-03 |  |
 | [`SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03`](SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md) | Spec: AgentMux Headless upgrades itself, from its web page and from `agentmux update`, the way the desktop does (task #2793; build #2794) | active | 2026-12-03 |  |
 | [`SPEC_INSTANT_TAB_SWITCH_FEEDBACK_2026_12_03`](SPEC_INSTANT_TAB_SWITCH_FEEDBACK_2026_12_03.md) | SPEC: Instant feedback on a window tab switch, cold or warm: show the destination in the click frame, finish the work after | active | 2026-12-03 |  |

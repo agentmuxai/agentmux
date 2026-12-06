@@ -955,6 +955,7 @@ fn facts(paths: &DataPaths, port: u16, srv_flag: Option<&Path>, web_dir_flag: Op
         service_installed: service_text.is_some(),
         service_names_exe: service_text.zip(exe).map(|(text, exe)| service::file_names_exe(&text, &exe)),
         windows_service: winsvc_cli::doctor_facts(&paths.channel),
+        install_folders: doctor::install_folders(exe_dir().ok().map(|d| d.join("agentmux")).as_deref(), &paths.instance_dir, VERSION),
     }
 }
 
@@ -971,7 +972,8 @@ fn cmd_client(paths: &DataPaths, name: &str, extra: &[String]) -> i32 {
 /// Runs a client command of `agentmux-srv`. With `capture` its output comes back to the caller and nothing is shown;
 /// without, it keeps the person's terminal. The code is the command's exit code.
 fn run_client(paths: &DataPaths, name: &str, extra: &[String], capture: bool) -> (i32, String) {
-    let target = match running(paths) {
+    let live = running(paths);
+    let target = match &live {
         Some(record) => {
             let srv = if record.srv.is_file() { record.srv.clone() } else { exe_dir().and_then(|d| find_srv_in(&d, None)).unwrap_or(record.srv.clone()) };
             Some((srv, record.web_port, record.key_file.clone()))
@@ -987,6 +989,9 @@ fn run_client(paths: &DataPaths, name: &str, extra: &[String], capture: bool) ->
     };
     let mut command = Command::new(&srv);
     command.arg(name).args(["--port", &port.to_string(), "--key-file"]).arg(&key_file).args(extra);
+    if let Some(state_file) = state::client_state_file(live.is_some(), &paths.instance_dir) {
+        command.env("AGENTMUX_SERVER_STATE_FILE", state_file);
+    }
     if capture {
         return match command.stdin(Stdio::null()).stderr(Stdio::null()).output() {
             Ok(out) => (out.status.code().unwrap_or(3), String::from_utf8_lossy(&out.stdout).into_owned()),

@@ -54,6 +54,13 @@ export const TERMINAL_SETTINGS = {
         section: "terminal",
         keywords: ["newline", "multiline input", "terminal keybinding", "term:shiftenternewline"],
     }),
+    macOptionIsMeta: settingEntry({
+        id: "terminal.mac_option_is_meta",
+        labelKey: "settings.terminal.macOptionIsMeta.label",
+        descriptionKey: "settings.terminal.macOptionIsMeta.description",
+        section: "terminal",
+        keywords: ["option key", "alt key", "meta key", "esc plus", "tmux", "term:macoptionismeta"],
+    }),
     durableSsh: settingEntry({
         id: "terminal.durable_ssh",
         labelKey: "settings.terminal.durableSsh.label",

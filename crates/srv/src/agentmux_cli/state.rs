@@ -47,6 +47,13 @@ pub fn state_path(channel_dir: &Path) -> PathBuf {
     channel_dir.join(STATE_FILE)
 }
 
+/// The server's record the client follows after an upgrade, when the client's target came from that record. The server writes a new key
+/// at every start, in its own version's folder, so the client re-reads the record to find the new one. A target that came from
+/// elsewhere (a Windows service's) is not the record's: a stale record left by another server must not replace it.
+pub fn client_state_file(target_is_the_live_record: bool, channel_dir: &Path) -> Option<PathBuf> {
+    target_is_the_live_record.then(|| state_path(channel_dir))
+}
+
 pub fn log_path(channel_dir: &Path) -> PathBuf {
     channel_dir.join(LOG_FILE)
 }
@@ -163,6 +170,13 @@ mod tests {
             srv: "/i/bin/agentmux-srv".into(),
             supervisor: None,
         }
+    }
+
+    #[test]
+    fn a_client_follows_the_servers_record_only_when_its_target_came_from_it() {
+        let dir = Path::new("/c/channels/headless");
+        assert_eq!(client_state_file(true, dir), Some(state_path(dir)));
+        assert_eq!(client_state_file(false, dir), None, "a service's target is not replaced by a stale record");
     }
 
     #[test]

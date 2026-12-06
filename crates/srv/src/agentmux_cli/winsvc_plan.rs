@@ -589,9 +589,11 @@ mod tests {
     fn the_test_switch_is_compiled_only_into_debug_builds_and_no_release_build_turns_debug_assertions_on() {
         let source = include_str!("winsvc_apply.rs");
         let lines: Vec<&str> = source.lines().collect();
-        let uses: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.contains("AGENTMUX_TEST_SKIP_ABOVE_CHECK")).map(|(i, _)| i).collect();
-        assert_eq!(uses.len(), 1, "the name is used in one place");
-        assert_eq!(lines[uses[0] - 2].trim(), "#[cfg(debug_assertions)]", "and only where debug assertions are on");
+        for name in ["AGENTMUX_TEST_SKIP_ABOVE_CHECK", "AGENTMUX_TEST_SKIP_SIGNATURE_CHECK"] {
+            let uses: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.contains(&format!("\"{name}\""))).map(|(i, _)| i).collect();
+            assert_eq!(uses.len(), 1, "{name} is used in one place");
+            assert_eq!(lines[uses[0] - 2].trim(), "#[cfg(debug_assertions)]", "{name} only where debug assertions are on");
+        }
         let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
         let mut texts = vec![std::fs::read_to_string(workspace.join("Cargo.toml")).unwrap_or_default()];
         texts.extend(["config.toml", "config"].iter().filter_map(|f| std::fs::read_to_string(workspace.join(".cargo").join(f)).ok()));

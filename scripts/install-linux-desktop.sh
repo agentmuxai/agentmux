@@ -32,8 +32,124 @@
 #                    advertise (see linux_app_id() above). Defaults to the
 #                    legacy static "agentmux" for callers that don't know
 #                    their channel/version at install time.
+#
+#   bash scripts/install-linux-desktop.sh --uninstall <exec-path> [<exec-path>...]
+#       The opposite: removes what an install of those exec paths put in the
+#       user's folders, and nothing else (see the block below). Set
+#       AGENTMUX_DRY_RUN=1 to only list what it would remove.
 
 set -euo pipefail
+
+# Per the Desktop Entry Specification (§Exec): paths containing spaces or
+# any reserved character — space, tab, newline, " ` $ \ < > ~ | & ; * ? # ( ) —
+# must be enclosed in double quotes, with each ", `, $, \ inside the path
+# backslash-escaped. AppImages frequently end up under paths with spaces
+# (e.g. "~/My Apps/AgentMux.AppImage"); without quoting, launcher clicks
+# silently fail because the parser splits the path into multiple arg tokens.
+#
+# Always quote (cheap and never wrong) and escape the four special chars.
+# Use bash string substitution rather than sed for the template replacement
+# so reserved path chars don't get re-interpreted as sed metacharacters.
+escape_for_desktop_exec() {
+    local s="$1"
+    s="${s//\\/\\\\}"   # \ → \\
+    s="${s//\"/\\\"}"   # " → \"
+    s="${s//\$/\\\$}"   # $ → \$
+    s="${s//\`/\\\`}"   # ` → \`
+    printf '"%s"' "$s"
+}
+
+# --uninstall <exec-path>...: removes what an install of those exec paths put in the user's folders (the portable's
+# `agentmux.sh --uninstall` calls it with its own file and with ~/.local/bin/agentmux when that links to it):
+#   - the app-menu entries (agentmux.desktop, agentmux-*.desktop, agentmux-links.desktop) whose Exec= starts one of those
+#     files. An entry that starts another file (a dev build, another install, an AppImage) stays;
+#   - the agentmux:// default handler in mimeapps.list, when it names agentmux-links.desktop and that entry is gone (a
+#     handler pointing at a missing entry makes the desktop offer to open links with nothing);
+#   - the icons, when no other agentmux*.desktop entry is left (they are one set for every install, so another install or
+#     a dev build still needs them).
+# It never touches ~/.agentmux or the keyring: they are the person's data, not the install's. AGENTMUX_DRY_RUN=1 lists
+# what it would remove and changes nothing.
+if [ "${1:-}" = "--uninstall" ]; then
+    shift
+    [ "$#" -gt 0 ] || { echo "usage: $0 --uninstall <absolute-exec-path>..." >&2; exit 1; }
+    for e in "$@"; do
+        case "$e" in /*) ;; *) echo "ERROR: <exec-path> must be absolute, got: $e" >&2; exit 1 ;; esac
+    done
+    U_APPS="$HOME/.local/share/applications"
+    U_ICONS="$HOME/.local/share/icons/hicolor"
+    U_DRY="${AGENTMUX_DRY_RUN:-}"
+    u_removed=0
+    u_links_gone=0
+    u_left=0
+    for f in "$U_APPS"/agentmux.desktop "$U_APPS"/agentmux-*.desktop; do
+        [ -f "$f" ] || continue
+        line="$(grep -m1 '^Exec=' "$f" 2> /dev/null || true)"
+        mine=0
+        for e in "$@"; do
+            q="$(escape_for_desktop_exec "$e")"
+            case "$line" in "Exec=$q "*) mine=1 ;; esac
+        done
+        if [ "$mine" = 1 ]; then
+            if [ "$U_DRY" = 1 ]; then echo "would remove $f"; else rm -f "$f" && echo "removed $f"; fi
+            u_removed=$((u_removed + 1))
+            [ "$(basename "$f")" = agentmux-links.desktop ] && u_links_gone=1
+        else
+            u_left=$((u_left + 1))
+        fi
+    done
+    # The start-at-login entry the app writes (one file, whichever install turned it on): removed when it starts one of
+    # these files, so it does not run a program that is gone at every login. The launcher's own
+    # --remove-autostart-for-this-install is not used: it matches files under usr/bin, and the entry runs agentmux.sh.
+    as="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/agentmux.desktop"
+    if [ -f "$as" ]; then
+        line="$(grep -m1 '^Exec=' "$as" 2> /dev/null || true)"
+        for e in "$@"; do
+            q="$(escape_for_desktop_exec "$e")"
+            case "$line" in
+                "Exec=$q "*)
+                    if [ "$U_DRY" = 1 ]; then echo "would remove $as"; else rm -f "$as" && echo "removed $as"; fi
+                    break ;;
+            esac
+        done
+    fi
+    [ -e "$U_APPS/agentmux-links.desktop" ] || u_links_gone=1
+    if [ "$u_links_gone" = 1 ]; then
+        for ml in "${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list" "$U_APPS/mimeapps.list"; do
+            [ -f "$ml" ] || continue
+            grep -qE '^x-scheme-handler/agentmux=(.*;)?agentmux-links\.desktop(;|$)' "$ml" 2> /dev/null || continue
+            if [ "$U_DRY" = 1 ]; then echo "would drop agentmux-links.desktop from the agentmux:// handler in $ml"; continue; fi
+            tmp="$(mktemp)"
+            awk -v key='x-scheme-handler/agentmux' -v desk='agentmux-links.desktop' '
+                index($0, key "=") == 1 {
+                    n = split(substr($0, length(key) + 2), a, ";"); out = ""
+                    for (i = 1; i <= n; i++) if (a[i] != "" && a[i] != desk) out = out a[i] ";"
+                    if (out != "") print key "=" out
+                    next
+                }
+                { print }' "$ml" > "$tmp" && cat "$tmp" > "$ml"
+            rm -f "$tmp"
+            echo "dropped agentmux-links.desktop from the agentmux:// handler in $ml"
+        done
+    fi
+    if [ "$u_left" = 0 ]; then
+        for size in 16 32 48 64 128 256 512; do
+            i="$U_ICONS/${size}x${size}/apps/agentmux.png"
+            [ -f "$i" ] || continue
+            if [ "$U_DRY" = 1 ]; then echo "would remove $i"; else rm -f "$i" && echo "removed $i"; fi
+        done
+        i="$U_ICONS/scalable/apps/agentmux.svg"
+        if [ -f "$i" ]; then
+            if [ "$U_DRY" = 1 ]; then echo "would remove $i"; else rm -f "$i" && echo "removed $i"; fi
+        fi
+    elif [ "$u_removed" -gt 0 ] || [ -f "$U_ICONS/256x256/apps/agentmux.png" ]; then
+        echo "kept the icons: $u_left other AgentMux entr$([ "$u_left" = 1 ] && echo y || echo ies) in $U_APPS still use them"
+    fi
+    if [ "$U_DRY" != 1 ]; then
+        update-desktop-database "$U_APPS" 2> /dev/null || true
+        gtk-update-icon-cache -f "$U_ICONS" 2> /dev/null || true
+    fi
+    exit 0
+fi
 
 EXEC_PATH="${1:?usage: $0 <absolute-exec-path> [app-id]}"
 case "$EXEC_PATH" in
@@ -88,26 +204,7 @@ if [ -f "$svg_src" ]; then
     cp -f "$svg_src" "$ICONS_ROOT/scalable/apps/agentmux.svg"
 fi
 
-# 3. Render .desktop with Exec= substituted.
-#
-# Per the Desktop Entry Specification (§Exec): paths containing spaces or
-# any reserved character — space, tab, newline, " ` $ \ < > ~ | & ; * ? # ( ) —
-# must be enclosed in double quotes, with each ", `, $, \ inside the path
-# backslash-escaped. AppImages frequently end up under paths with spaces
-# (e.g. "~/My Apps/AgentMux.AppImage"); without quoting, launcher clicks
-# silently fail because the parser splits the path into multiple arg tokens.
-#
-# Always quote (cheap and never wrong) and escape the four special chars.
-# Use bash string substitution rather than sed for the template replacement
-# so reserved path chars don't get re-interpreted as sed metacharacters.
-escape_for_desktop_exec() {
-    local s="$1"
-    s="${s//\\/\\\\}"   # \ → \\
-    s="${s//\"/\\\"}"   # " → \"
-    s="${s//\$/\\\$}"   # $ → \$
-    s="${s//\`/\\\`}"   # ` → \`
-    printf '"%s"' "$s"
-}
+# 3. Render .desktop with Exec= substituted (quoted by escape_for_desktop_exec, above).
 quoted_exec="$(escape_for_desktop_exec "$EXEC_PATH")"
 
 desktop="$APPS_DIR/${APP_ID}.desktop"

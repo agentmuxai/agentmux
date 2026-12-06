@@ -28,8 +28,12 @@ describe("ci-nightly-build.yml: the macOS leg saves its cache", () => {
         expect(jobLimit).toBeGreaterThan(0);
     });
 
-    it("cuts each compiling step before the job: together they leave at least 30 minutes for the upload", () => {
-        const names = ["cargo test --workspace", "cargo test -p agentmux-cef --features test-authfile"];
+    it("cuts each compiling and running step before the job: together they leave at least 30 minutes for the upload", () => {
+        const names = [
+            "cargo nextest compile (macOS; a timeout here is a cold cache)",
+            "cargo nextest run (macOS)",
+            "cargo test -p agentmux-cef --features test-authfile",
+        ];
         let sum = 0;
         for (const name of names) {
             const at = job.indexOf(`- name: ${name}\n`);
@@ -45,5 +49,30 @@ describe("ci-nightly-build.yml: the macOS leg saves its cache", () => {
     it("keeps the cache on a failed run, and only on macOS", () => {
         expect(source).toMatch(/cache-on-failure: true/);
         expect(source).toMatch(/save-if: \$\{\{ matrix\.os == 'macos-latest' \}\}/);
+    });
+});
+
+describe("the macOS test leg's compile step, when it is cut", () => {
+    const text = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", ".github/workflows/ci-nightly-build.yml"), "utf8").replace(/\r\n/g, "\n");
+    const compile = text.indexOf("      - name: cargo nextest compile (macOS");
+    const end = text.indexOf("\n      - name: cargo nextest run (macOS)", compile);
+    const between = text.slice(compile, end);
+    const cef = text.slice(text.indexOf("      - name: cargo test -p agentmux-cef --features test-authfile"));
+
+    it("has an id the later steps read", () => {
+        expect(compile).toBeGreaterThan(0);
+        expect(between).toMatch(/^ {8}id: compile$/m);
+    });
+
+    it("is followed by a step that ends the cargo and rustc a cut leaves running, when the compile failed", () => {
+        expect(between).toMatch(/- name: End what the cut compile left running \(macOS\)/);
+        expect(between).toMatch(/steps\.compile\.outcome == 'failure'/);
+        expect(between).toMatch(/pkill -x cargo \|\| true/);
+        expect(between).toMatch(/pkill -x rustc \|\| true/);
+    });
+
+    it("keeps the agentmux-cef step from waiting on that lock", () => {
+        const condition = /^ {8}if: (.*)$/m.exec(cef)?.[1] ?? "";
+        expect(condition).toMatch(/matrix\.os == 'macos-latest' && steps\.compile\.outcome == 'failure'/);
     });
 });

@@ -51,3 +51,23 @@ export function hidesPaneUnderOverlay(): boolean {
     const ua = navigator.userAgent;
     return (ua.includes("Linux") && !ua.includes("Windows")) || isViewsPanesOnWindows();
 }
+
+/** How a small panel attached to a browser pane (the size tag, `PanePanel`) is shown over the pane's native page:
+ *  - `hole`: the host cuts the panel's box out of the page, which keeps the pane's full height;
+ *  - `in-page`: the page draws its own copy (a Views pane on Windows, until `hole` is proven there);
+ *  - `strip`: the page stops short of the pane's bottom, and the panel sits in the band left free.
+ *  The one place that decides it (docs/specs/SPEC_PANE_ATTACHED_PANEL_SIZE_TAG_2026_12_05.md, section 6.1). */
+export type PanePanelMode = "hole" | "in-page" | "strip";
+
+/** Whether the host cuts an attached panel out of a pane's page, so the page keeps the pane's full height. Windows
+ *  child windows only for now: a probe on Windows showed the hole clean at 100% and 150%
+ *  (docs/specs/SPEC_PANE_ATTACHED_PANEL_SIZE_TAG_2026_12_05.md, section 10). macOS, Linux and Views panes stay on the
+ *  strip until the same probe has run on them (phase 3): macOS's mask is not recomputed when a pane moves. */
+function holeSupported(): boolean {
+    return navigator.userAgent.includes("Windows") && !isViewsPanesOnWindows() && !hidesPaneUnderOverlay();
+}
+
+export function panePanelMode(): PanePanelMode {
+    if (holeSupported()) return "hole";
+    return isViewsPanesOnWindows() ? "in-page" : "strip";
+}

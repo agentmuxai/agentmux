@@ -8,8 +8,8 @@
  * Not imported by app code.
  */
 
-import { readdirSync, readFileSync } from "node:fs";
-import { LIGHT_THEME_IDS } from "@/app/menu/base-menus";
+import { readFileSync } from "node:fs";
+import { LIGHT_THEME_IDS, THEME_OPTIONS } from "@/app/menu/base-menus";
 
 export type Rgb = [number, number, number];
 
@@ -71,11 +71,17 @@ function token(scss: string, name: string): string | undefined {
     return scss.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1];
 }
 
-/** Every bundled theme's id (the files in themes/ except the barrel), without `default`. */
+/** Every theme's id: the Omarchy palettes. */
 export function bundledThemeIds(): string[] {
-    return readdirSync(new URL("../../themes/", import.meta.url))
-        .filter((f) => f.endsWith(".scss") && f !== "index.scss")
-        .map((f) => f.replace(/\.scss$/, ""));
+    return THEME_OPTIONS.map((t) => t.id);
+}
+
+/** The block of themes/omarchy/_generated.scss that sets palette `id`'s tokens. */
+export function paletteBlock(id: string): string {
+    const generated = read("../../themes/omarchy/_generated.scss");
+    const start = generated.indexOf(`[data-theme="${id}"] {`);
+    if (start < 0) throw new Error(`no palette block for ${id} in themes/omarchy/_generated.scss`);
+    return generated.slice(start, generated.indexOf("}", start) + 1);
 }
 
 export interface ResolvedTheme {
@@ -89,11 +95,11 @@ export interface ResolvedTheme {
     washOf: (name: string, surface: Rgb) => Rgb;
 }
 
-/** Resolve the tokens of `id` (`"default"` for the unthemed `:root`). */
+/** Resolve the tokens of palette `id` (`"default"` for the unthemed `:root`, which no window shows). */
 export function resolveTheme(id: string): ResolvedTheme {
     const base = read("../../theme.scss");
     const lightBlock = base.slice(base.indexOf('[data-theme-polarity="light"]'));
-    const own = id === "default" ? "" : read(`../../themes/${id}.scss`);
+    const own = id === "default" ? "" : paletteBlock(id);
     const light = LIGHT_THEME_IDS.has(id);
     const layers = [own, ...(light ? [lightBlock] : []), base];
     const raw = (name: string): string | undefined => {

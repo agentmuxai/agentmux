@@ -93,7 +93,18 @@ fn plan_lines(plan: &UpdatePlan) -> Vec<String> {
     for line in &plan.stopping {
         lines.push(format!("  The restart stops: {line}"));
     }
+    lines.extend(behind_line(plan));
     lines
+}
+
+/// The other instances of this install still on an older version, and the command that moves one; nothing when there are none. Said
+/// for a plan that upgrades and for one that is up to date alike: after one channel upgrades, the others are what is left to do.
+pub(crate) fn behind_line(plan: &UpdatePlan) -> Option<String> {
+    let channel = plan.behind.first()?.split(' ').next().unwrap_or_default();
+    Some(format!(
+        "  Other instances on this install stay on their old version until they restart: {}. `agentmux --channel {channel} restart` moves one.",
+        plan.behind.join(", ")
+    ))
 }
 
 pub(crate) async fn run<S: UpdateServer, T: Terminal, P: Pace>(server: &S, terminal: &mut T, pace: &mut P, options: &Options) -> i32 {
@@ -109,6 +120,11 @@ pub(crate) async fn run<S: UpdateServer, T: Terminal, P: Pace>(server: &S, termi
     };
     if let Some((code, line)) = settled_by_plan(&plan) {
         terminal.say(&line);
+        if plan.state == "up-to-date" {
+            if let Some(behind) = behind_line(&plan) {
+                terminal.say(&behind);
+            }
+        }
         return code;
     }
     for line in plan_lines(&plan) {
@@ -369,6 +385,25 @@ pub(crate) struct Remote {
     pub key_file: Option<std::path::PathBuf>,
 }
 
+/// The variable the `agentmux` command sets for the client it runs (`agentmux_cli::main::run_client`): the path of the server's own
+/// record, `server.json` in the channel's folder. A server writes a new key at every start, into its own version's data folder, so
+/// after an upgrade the key file the client was started with is the old version's and no longer opens the new server.
+pub(crate) const STATE_FILE_ENV: &str = "AGENTMUX_SERVER_STATE_FILE";
+
+/// The port and key file to use for the next ask: the ones in the server's record when it has one that reads and names both (the
+/// record is rewritten by each server as it starts, so it leads to the new version after an upgrade), else the ones given.
+pub(crate) fn follow_record(state: Option<&std::path::Path>, port: Option<u16>, key_file: Option<std::path::PathBuf>) -> (Option<u16>, Option<std::path::PathBuf>) {
+    let record = state
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    let file = record.as_ref().and_then(|v| v["key_file"].as_str()).filter(|f| !f.is_empty()).map(std::path::PathBuf::from);
+    let web = record.as_ref().and_then(|v| v["web_port"].as_u64()).and_then(|p| u16::try_from(p).ok()).filter(|p| *p != 0);
+    match (file, web) {
+        (Some(file), Some(web)) => (Some(web), Some(file)),
+        _ => (port, key_file),
+    }
+}
+
 impl Remote {
     async fn ask(&self, body: serde_json::Value) -> Result<serde_json::Value, String> {
         self.ask_at("/auth/update", body).await
@@ -380,7 +415,9 @@ impl Remote {
 
     /// [`Self::ask_at`] for an ask the server takes longer than an ordinary one to answer.
     pub(crate) async fn ask_at_patiently(&self, route: &str, body: serde_json::Value, patience: std::time::Duration) -> Result<serde_json::Value, String> {
-        let target = crate::open_cli::prepare(self.wavedata.as_deref(), self.port, self.key_file.clone(), None)?;
+        let state = std::env::var_os(STATE_FILE_ENV).map(std::path::PathBuf::from);
+        let (port, key_file) = follow_record(state.as_deref(), self.port, self.key_file.clone());
+        let target = crate::open_cli::prepare(self.wavedata.as_deref(), port, key_file, None)?;
         let server = crate::open_cli::HttpServer::connect(&target).await?.waiting_up_to(patience);
         server.post(route, body).await
     }

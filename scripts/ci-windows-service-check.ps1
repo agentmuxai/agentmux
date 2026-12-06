@@ -93,6 +93,10 @@ if ($already.Count -gt 0) { throw "the channel $Channel is already in use here (
 $otherServices = @(Get-Service -Name 'AgentMuxHeadless*' -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne $name })
 $installed = $false
 
+# This is a debug build, which is not signed by AgentMux Corp: the install's check that the programs are would refuse it. Only a debug
+# build reads this variable; a release build does not contain it.
+$env:AGENTMUX_TEST_SKIP_SIGNATURE_CHECK = '1'
+
 try {
   Write-Host "== install =="
   $installed = $true

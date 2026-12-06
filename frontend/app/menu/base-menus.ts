@@ -2,46 +2,37 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * Theme list shown in the AgentMux logo menu Theme submenu. Order matters
- * for muscle memory — don't reshuffle. Ids must match the schema enum
- * at schema/settings.json `window:theme`, and each theme's SCSS file
- * at frontend/app/themes/<id>.scss.
- */
-export const THEME_OPTIONS: ReadonlyArray<{ id: string; label: string }> = [
-    { id: "default", label: "Default" },
-    { id: "midnight", label: "Midnight" },
-    { id: "high-contrast", label: "High Contrast" },
-    { id: "monokai", label: "Monokai" },
-    { id: "nord", label: "Nord" },
-    { id: "dracula", label: "Dracula" },
-    { id: "catppuccin", label: "Catppuccin" },
-    { id: "tokyo-night", label: "Tokyo Night" },
-    { id: "gruvbox", label: "Gruvbox" },
-    { id: "light", label: "Light" },
-    { id: "catppuccin-latte", label: "Catppuccin Latte" },
-    { id: "solarized-light", label: "Solarized Light" },
-    { id: "gruvbox-light", label: "Gruvbox Light" },
-];
+import { OMARCHY_THEMES } from "@/app/themes/omarchy/omarchy-themes";
 
 /**
- * Theme ids that are light-background (the inverse of every other theme's
- * dark-background convention). Consumed by app.tsx to additionally set
- * `data-theme-polarity="light"` on <html> alongside `data-theme="<id>"`.
- *
- * Why a separate polarity marker instead of gating CSS on the specific
- * theme id: a handful of chrome elements (e.g. the Windows caption-button
- * hover/press tint, window-controls.win32.scss) need a light-vs-dark
- * decision but don't have (and shouldn't need) per-theme tuning — one
- * `[data-theme-polarity="light"]` selector covers every light theme
- * without hardcoding N theme ids into N call sites, and covers whatever
- * light theme is added next for free.
- * See docs/specs/SPEC_LIGHT_THEME_DEPTH_AND_MORE_THEMES_2026_07_13.md.
+ * The themes: the Omarchy palettes (themes/omarchy/_generated.scss), in the order Omarchy lists them, the first being the
+ * default. Shown in the AgentMux logo menu's Theme submenu and in Settings > Appearance. Ids must match the schema enum at
+ * schema/settings.json `window:theme`. There is no other theme: the Omarchy look is the app's look.
  */
-export const LIGHT_THEME_IDS: ReadonlySet<string> = new Set([
-    "light",
-    "catppuccin-latte",
-    "solarized-light",
-    "gruvbox-light",
-]);
+export const THEME_OPTIONS: ReadonlyArray<{ id: string; label: string }> = OMARCHY_THEMES.map(({ id, label }) => ({ id, label }));
 
+/** The theme a window has when it has none of its own and the setting names none (or names one that is gone): the first of the list. */
+export const DEFAULT_THEME_ID: string = THEME_OPTIONS[0].id;
+
+/** Whether `themeId` is one of the themes (an id left over from a theme that was dropped is not). */
+export function isKnownTheme(themeId: string | undefined | null): themeId is string {
+    return typeof themeId === "string" && THEME_OPTIONS.some((t) => t.id === themeId);
+}
+
+/**
+ * Theme ids that are light-background (the inverse of every other theme's dark-background convention). Consumed by app.tsx
+ * to additionally set `data-theme-polarity="light"` on <html> alongside `data-theme="<id>"`: a handful of chrome elements
+ * (the Windows caption-button hover tint, the editor and code highlighting) need a light-versus-dark decision without
+ * per-theme tuning, and one `[data-theme-polarity="light"]` selector covers every light theme.
+ */
+export const LIGHT_THEME_IDS: ReadonlySet<string> = new Set(OMARCHY_THEMES.filter((t) => t.light).map((t) => t.id));
+
+/** Whether a theme id is one of the Omarchy palettes, which carry the Omarchy skin (`data-skin="omarchy"`): every theme does. */
+export function isOmarchyTheme(themeId: string | undefined | null): boolean {
+    return typeof themeId === "string" && themeId.startsWith("omarchy-");
+}
+
+/** Whether a theme is a light one. */
+export function isLightTheme(themeId: string | undefined | null): boolean {
+    return typeof themeId === "string" && LIGHT_THEME_IDS.has(themeId);
+}

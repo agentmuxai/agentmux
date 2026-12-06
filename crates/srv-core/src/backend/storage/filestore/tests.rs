@@ -877,3 +877,35 @@ fn a_slow_write_names_the_phase_that_took_longest() {
     assert_eq!(slowest_phase(ms(1), ms(700), ms(20)), "body", "the work inside the transaction");
     assert_eq!(slowest_phase(ms(0), ms(0), ms(0)), "begin", "a tie goes to the earlier phase");
 }
+
+/// A store write is one `srv memory` site, named for `core.rs` — not one site per caller of
+/// `write_txn`. `write_txn`/`read_conn` are `#[track_caller]`, and a `#[track_caller]` function
+/// propagates its caller's location into an `enter()` inside it, so the census used to name the
+/// line of every call site that wrote or read (hundreds), fill its 32-slot table, and count every
+/// later site as untagged: in a whole-workspace test run that made
+/// `mem_census::sites::tests::a_scope_names_its_own_line_and_nests` fail. `enter_write_site` stops
+/// the propagation at its own line.
+///
+/// The registered table is the process's, and a shared process (a whole-workspace `cargo test`, not
+/// one process per test) has already used the store, so this asserts on the NAMES registered, not on
+/// what this call added: no site may be named for a caller line, and the store may not have more
+/// than its one write and one read site however many distinct call sites drive it.
+#[test]
+fn a_store_write_and_read_name_core_rs_not_their_caller() {
+    use crate::backend::mem_census::sites::registered;
+    let store = make_store();
+    store.make_file("zone-site", "f", FileMeta::new(), FileOpts::default()).unwrap();
+    // Two writes and a read, each from its own line: before the fix each line was a new site.
+    store.write_file("zone-site", "f", b"hello").unwrap();
+    store.write_file("zone-site", "f", b"hello again").unwrap();
+    let _ = store.read_file("zone-site", "f").unwrap();
+    let sites = registered();
+    let callers: Vec<&str> = sites.iter().filter(|s| s.starts_with("tests")).map(String::as_str).collect();
+    assert!(callers.is_empty(), "a store call is named for its caller's line, not core.rs: {callers:?}");
+    let store_sites: Vec<&str> = sites.iter().filter(|s| s.starts_with("core.rs:")).map(String::as_str).collect();
+    assert!(!store_sites.is_empty(), "the store's write and read registered no core.rs site: {sites:?}");
+    assert!(
+        store_sites.len() <= 2,
+        "the store has one site per caller, not one for its write and one for its read: {store_sites:?}"
+    );
+}

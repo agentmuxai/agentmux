@@ -8,6 +8,7 @@
 
 import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
 
+import { markPlace } from "@/app/deeplinks/place-mark";
 import { Button, FilterInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import type { VaultSection } from "@/types/rpc/VaultSection";
@@ -28,6 +29,7 @@ function createSectionFolds(model: VaultViewModel, scroller: () => HTMLElement |
     const [folded, setFolded] = createSignal<VaultPaneSection[]>(["kept", "activity"]);
     const isOpen = (id: VaultPaneSection) => !folded().includes(id);
     const toggle = (id: VaultPaneSection) => setFolded((was) => (was.includes(id) ? was.filter((s) => s !== id) : [...was, id]));
+    const open = (id: VaultPaneSection) => setFolded((was) => was.filter((s) => s !== id));
     // The request is taken off the pane once shown, so the same section can be asked for again (the default one too).
     createEffect(
         on(model.sectionAsked, (id) => {
@@ -37,11 +39,11 @@ function createSectionFolds(model: VaultViewModel, scroller: () => HTMLElement |
             model.setMeta({ "vault:section": null });
         })
     );
-    return { isOpen, toggle };
+    return { isOpen, toggle, open };
 }
 
 /** `vault` narrows the list to one Vault (its id); empty shows every Vault's entries. */
-export function VaultList(props: { model: VaultViewModel; vault?: string }): JSX.Element {
+export function VaultList(props: { model: VaultViewModel; vault?: string; onShowVault?: (vault: string) => void }): JSX.Element {
     const [filter, setFilter] = createSignal("");
     const [soonAsked, setSoonAsked] = createSignal(false);
     let scroller: HTMLDivElement | undefined;
@@ -52,6 +54,21 @@ export function VaultList(props: { model: VaultViewModel; vault?: string }): JSX
     const soonOnly = () => soonAsked() && dated();
     const narrowing = () => isNarrowing(filter(), soonOnly());
     const found = createMemo(() => narrowedEntries(entries(), filter(), soonOnly()).length);
+    /** Takes the person to an entry's row from the changes strip: the filter is cleared and its section opened, so the row is
+     *  there, then it is scrolled to and marked (the mark a link to an entry leaves). */
+    const showEntry = (entryId: string) => {
+        const entry = (vaultEntries() ?? []).find((e) => e.id === entryId);
+        if (!entry) return;
+        setFilter("");
+        setSoonAsked(false);
+        folds.open(entry.section);
+        // A list narrowed to another Vault has no such row: show the entry's own Vault.
+        if (props.vault && entry.vault_id !== props.vault) props.onShowVault?.(entry.vault_id);
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            const row = [...(scroller?.querySelectorAll<HTMLElement>("[data-entry]") ?? [])].find((r) => r.dataset.entry === entryId);
+            if (row) markPlace(row, { focus: true });
+        }));
+    };
     // An open Kept by AgentMux or Activity section can match the filter when no entry does.
     const [keptMatched, setKeptMatched] = createSignal(false);
     const [activityMatched, setActivityMatched] = createSignal(false);
@@ -70,7 +87,7 @@ export function VaultList(props: { model: VaultViewModel; vault?: string }): JSX
                     </Button>
                 </Show>
             </div>
-            <VaultChangesStrip />
+            <VaultChangesStrip onShowEntry={showEntry} />
             <div class="vault-list__sections" ref={scroller} aria-label={t("vault.list.sections")}>
                 <Show when={note()}>{(text) => <div class="warden-section-stub vault-list__note">{text()}</div>}</Show>
                 <For each={ENTRY_SECTIONS}>

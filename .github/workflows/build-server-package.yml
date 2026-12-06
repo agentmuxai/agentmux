@@ -84,6 +84,13 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request replaces the run of its old head: a run for a commit nobody will merge must not hold or wait
+# for a macOS runner while a release's signing proof waits behind it. Every other run (a dispatch, or a call from a release)
+# has a group of its own and is never cancelled.
+concurrency:
+  group: server-package-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   plan:
     name: Plan the legs
@@ -99,12 +106,14 @@ jobs:
       - id: legs
         env:
           LEGS: ${{ inputs.legs }}
+          EVENT: ${{ github.event_name }}
         run: |
           # timeout: the leg's limit in minutes, about three times what it takes cold (a release builds with no cache).
           # Windows measured cold on PR 7552: 28.5 min from start to the packed zip (cargo build 24.7), so 85; the macOS DMG leg already holds a release longer.
           release='[{"os":"linux","arch":"x64","runner":"ubuntu-22.04","timeout":50},{"os":"linux","arch":"arm64","runner":"ubuntu-22.04-arm","timeout":50},{"os":"macos","arch":"arm64","runner":"macos-latest","timeout":140},{"os":"windows","arch":"x64","runner":"windows-latest","timeout":85}]'
           late='[{"os":"macos","arch":"x64","runner":"macos-15-intel","timeout":160}]'
-          if [ "$LEGS" = release ]; then
+          # A pull request builds the four legs too: the Intel macOS runner is the scarce one, and the package script is the same on both macOS arches.
+          if [ "$LEGS" = release ] || [ "$EVENT" = pull_request ]; then
             legs="$release"
           else
             legs=$(jq -cn --argjson a "$release" --argjson b "$late" '$a + $b')

@@ -1,0 +1,95 @@
+%begin 1796491962 259 0
+%end 1796491962 259 0
+%window-add @0
+%sessions-changed
+%session-changed $0 fx
+%begin 1796491962 265 1
+0: bash* (1 panes) [80x24] [layout b25d,80x24,0,0,0] @0 (active)
+%end 1796491962 265 1
+%output %0 \033[?2004hroot@732025ac5486:/# 
+%begin 1796491963 266 1
+%end 1796491963 266 1
+%output %0 echo hello\015\012\033[?2004l\015hello\015\012\033[?2004hroot@732025ac5486:/# 
+%begin 1796491963 267 1
+%end 1796491963 267 1
+%output %0 printf "caf\134303\134251 \134001 \134\134 end\134n"\015\012\033[?2004l\015
+%output %0 café \001 \134 end\015\012
+%output %0 \033[?2004hroot@732025ac5486:/# 
+%begin 1796491963 268 1
+%end 1796491963 268 1
+%session-window-changed $0 @1
+%window-add @1
+%output %1 \033[?2004hroot@732025ac5486:/# 
+%begin 1796491964 271 1
+%end 1796491964 271 1
+%window-renamed @1 renamed
+%begin 1796491964 273 1
+%end 1796491964 273 1
+%window-pane-changed @1 %2
+%layout-change @1 020a,80x24,0,0{40x24,0,0,1,39x24,41,0,2} 020a,80x24,0,0{40x24,0,0,1,39x24,41,0,2} *
+%output %1 \015\033[K\015root@732025ac5486:/# 
+%output %2 \033[?2004hroot@732025ac5486:/# 
+%begin 1796491965 276 1
+%end 1796491965 276 1
+%layout-change @1 f829,80x24,0,0{20x24,0,0,1,59x24,21,0,2} f829,80x24,0,0{20x24,0,0,1,59x24,21,0,2} *
+%output %1 \015\033[K\015root@732025ac5486:/# 
+%output %2 \015\033[K\015root@732025ac5486:/# 
+%begin 1796491965 278 1
+%end 1796491965 278 1
+%layout-change @0 a87d,100x30,0,0,0 a87d,100x30,0,0,0 -
+%layout-change @1 e1af,100x30,0,0{30x30,0,0,1,69x30,31,0,2} e1af,100x30,0,0{30x30,0,0,1,69x30,31,0,2} *
+%output %0 \015\033[K\015root@732025ac5486:/# 
+%output %2 \015\033[K\015root@732025ac5486:/# 
+%output %1 \015\033[K\015\033M\033[K\015root@732025ac5486:/# 
+%begin 1796491965 283 1
+root@732025ac5486:/# echo hello
+hello
+root@732025ac5486:/# printf "caf\303\251 \001 \\ end\n"
+café  \ end
+root@732025ac5486:/#
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+%end 1796491965 283 1
+%begin 1796491966 284 1
+fx:0.0: [100x30] [history 0/2000, 1904 bytes] %0 (active)
+fx:1.0: [30x30] [history 0/2000, 1110 bytes] %1
+fx:1.1: [69x30] [history 0/2000, 1130 bytes] %2 (active)
+%end 1796491966 284 1
+%begin 1796491966 285 1
+fx:@1
+%end 1796491966 285 1
+%begin 1796491967 286 1
+parse error: unknown command: no-such-command
+%error 1796491967 286 1
+%begin 1796491967 287 1
+%end 1796491967 287 1
+%session-window-changed $0 @0
+%begin 1796491967 289 1
+%end 1796491967 289 1
+%unlinked-window-close @1
+%begin 1796491968 291 1
+%end 1796491968 291 1
+%exit

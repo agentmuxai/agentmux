@@ -103,6 +103,33 @@ pub fn lan_bind_addresses() -> Vec<std::net::IpAddr> {
     out
 }
 
+/// Which enumerated addresses may be bound, given the firewall gate.
+///
+/// No gate: every address (macOS, Linux, tests) — unchanged behaviour. A gate
+/// with no verdict, or one that does not cover an address: nothing is bound, so
+/// a listener never appears on an adapter whose coverage could not be proven.
+/// IPv6 is dropped while a gate is active: the firewall snapshot carries IPv4
+/// only, so IPv6 coverage cannot be proven, and a dual-stack LAN still works
+/// over IPv4.
+fn gate_bind_addresses(
+    addrs: Vec<std::net::IpAddr>,
+    gate: Option<&super::firewall::FirewallGate>,
+) -> std::collections::HashSet<std::net::IpAddr> {
+    let Some(gate) = gate else {
+        return addrs.into_iter().collect();
+    };
+    let Some(covered) = gate.covered() else {
+        return std::collections::HashSet::new();
+    };
+    addrs
+        .into_iter()
+        .filter(|ip| match ip {
+            std::net::IpAddr::V4(v4) => covered.contains(v4),
+            std::net::IpAddr::V6(_) => false,
+        })
+        .collect()
+}
+
 /// **Every** address this host answers on — loopback and IPv6 link-local
 /// included.
 ///
@@ -256,6 +283,10 @@ pub struct LanListenerSupervisor {
     viewer_active: std::sync::Mutex<
         std::collections::HashMap<std::net::IpAddr, tokio_util::sync::CancellationToken>,
     >,
+    /// Windows' firewall verdict, from `firewall::spawn_watcher`: LAN listeners
+    /// bind only on the addresses it covers (spec 4.2). `None` when no gate is
+    /// wired (macOS, Linux, tests): every address is bound, as before.
+    gate: std::sync::OnceLock<std::sync::Arc<super::firewall::FirewallGate>>,
 }
 
 /// What the supervisor needs to serve the viewer routes.
@@ -282,6 +313,7 @@ impl LanListenerSupervisor {
             discovery: std::sync::OnceLock::new(),
             viewer: std::sync::OnceLock::new(),
             viewer_active: std::sync::Mutex::new(std::collections::HashMap::new()),
+            gate: std::sync::OnceLock::new(),
         }
     }
 
@@ -319,6 +351,14 @@ impl LanListenerSupervisor {
         let _ = self.discovery.set(discovery);
     }
 
+    /// Hand the supervisor the firewall gate (spec 4.2): from then on LAN
+    /// listeners bind only on the addresses it covers, and none while it has no
+    /// verdict. Called once at startup, Windows only; without it every address is
+    /// bound, as before.
+    pub fn set_firewall_gate(&self, gate: std::sync::Arc<super::firewall::FirewallGate>) {
+        let _ = self.gate.set(gate);
+    }
+
     /// Hand the supervisor the LAN router (`SrvRouters::lan`). Called once
     /// from `main.rs` after `build_routers`. Until this lands, `apply(true)` logs and defers — there
     /// is nothing to serve yet, and the next sweep picks it up.
@@ -326,11 +366,26 @@ impl LanListenerSupervisor {
         let _ = self.router.set(router);
     }
 
+    /// True when the LAN setting is on (the firewall watcher reads the verdict
+    /// while this is true, before any listener exists).
+    pub fn wants_lan(&self) -> bool {
+        self.enabled.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// Idempotent live toggle, mirroring `LanDiscoveryController::apply` so both
     /// can be driven from one call site and cannot drift apart.
     pub fn apply(&self, enabled: bool) {
         let enabled = enabled && self.lan_allowed.load(std::sync::atomic::Ordering::SeqCst);
-        self.enabled.store(enabled, std::sync::atomic::Ordering::SeqCst);
+        let was = self.enabled.swap(enabled, std::sync::atomic::Ordering::SeqCst);
+        if enabled && !was {
+            // A new enable must not bind on a verdict read before the network
+            // may have changed: drop it and have the watcher read now, so
+            // listeners appear as soon as the verdict does (or not at all).
+            if let Some(gate) = self.gate.get() {
+                gate.clear();
+                super::firewall::read_again_now();
+            }
+        }
         self.reconcile();
     }
 
@@ -348,7 +403,7 @@ impl LanListenerSupervisor {
     pub fn reconcile(&self) {
         let enabled = self.enabled.load(std::sync::atomic::Ordering::SeqCst);
         let desired: std::collections::HashSet<std::net::IpAddr> = if enabled {
-            lan_bind_addresses().into_iter().collect()
+            gate_bind_addresses(lan_bind_addresses(), self.gate.get().map(|g| g.as_ref()))
         } else {
             std::collections::HashSet::new()
         };
@@ -583,8 +638,10 @@ impl LanListenerSupervisor {
                 tracing::warn!("could not adopt LAN listener into the tokio runtime");
                 return;
             };
-            // With the peer's address as `ConnectInfo`: a remote operation names the machine it came from.
-            let served = axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>())
+            // The same connection info the loopback listeners give (`conn_info::Conn`, with the plain peer address beside it),
+            // so what is decided from the other end of a connection sees the same thing on every listener.
+            let router = crate::backend::conn_info::with_plain_peer(router);
+            let served = axum::serve(listener, router.into_make_service_with_connect_info::<crate::backend::conn_info::Conn>())
                 .with_graceful_shutdown(async move { token.cancelled().await })
                 .await;
             if let Err(e) = served {
@@ -601,7 +658,18 @@ impl LanListenerSupervisor {
                 tokio::time::interval(std::time::Duration::from_secs(RECONCILE_INTERVAL_SECS));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
-                tick.tick().await;
+                let gate = self.gate.get().cloned();
+                match &gate {
+                    // A new firewall verdict (the person ran Set up, or a rule or
+                    // network changed) binds at once rather than at the next tick.
+                    Some(gate) => tokio::select! {
+                        _ = tick.tick() => {}
+                        _ = gate.changed() => {}
+                    },
+                    None => {
+                        tick.tick().await;
+                    }
+                }
                 self.reconcile();
             }
         });
@@ -612,6 +680,45 @@ impl LanListenerSupervisor {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[test]
+    fn the_firewall_gate_limits_listeners_and_fails_closed() {        use std::net::{IpAddr, Ipv4Addr};
+        let lan: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 26));
+        let other: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 1, 2, 3));
+        let v6: IpAddr = "2001:db8::1".parse().unwrap();
+        assert_eq!(
+            gate_bind_addresses(vec![lan, other, v6], None).len(),
+            3,
+            "no gate (macOS, Linux, tests): every address, as before"
+        );
+        let gate = super::super::firewall::FirewallGate::new();
+        assert!(
+            gate_bind_addresses(vec![lan, other], Some(&gate)).is_empty(),
+            "no verdict yet: bind nothing rather than an unchecked adapter"
+        );
+        gate.set([Ipv4Addr::new(192, 168, 1, 26)].into_iter().collect());
+        assert_eq!(
+            gate_bind_addresses(vec![lan, other, v6], Some(&gate)),
+            std::collections::HashSet::from([lan]),
+            "only the covered IPv4 address; IPv6 coverage cannot be proven"
+        );
+        gate.set(Default::default());
+        assert!(gate_bind_addresses(vec![lan], Some(&gate)).is_empty(), "an empty verdict binds nothing");
+    }
+
+    #[test]
+    fn enabling_lan_drops_a_stale_firewall_verdict() {
+        let s = LanListenerSupervisor::new(0, 0);
+        let gate = std::sync::Arc::new(super::super::firewall::FirewallGate::new());
+        gate.set([std::net::Ipv4Addr::new(203, 0, 113, 9)].into_iter().collect());
+        s.set_firewall_gate(gate.clone());
+        s.apply(true);
+        assert_eq!(
+            gate.covered(),
+            None,
+            "a new enable waits for a fresh verdict instead of binding on one read before the network may have changed"
+        );
+    }
 
     /// **The one assumption the LAN-listener design rests on:** a specific
     /// non-loopback address can be bound on a port already held by loopback.

@@ -13,6 +13,7 @@
 import { createMemo, createRoot, createSignal } from "solid-js";
 
 import { settingsAtom } from "./config-signals";
+import { DEFAULT_THEME_ID, isKnownTheme } from "@/app/menu/base-menus";
 import { getApi } from "@/util/app-api";
 import { makeORef } from "./mos";
 import { ObjectService, WindowService } from "./services";
@@ -20,18 +21,18 @@ import { muxWindow, windowId } from "./window-identity";
 
 type Meta = Record<string, unknown> | null | undefined;
 
-/** A window's theme: its own, else the channel default, else "default". */
+/** A window's theme: its own, else the channel default, else the first theme; an id that is not a theme (one that was dropped) is the first theme too. */
 export function themeFor(windowMeta: Meta, settings: Meta): string {
     const own = windowMeta?.["window:theme"];
-    if (typeof own === "string" && own) return own;
+    if (isKnownTheme(own as string | undefined)) return own as string;
     const dflt = settings?.["window:theme"];
-    return typeof dflt === "string" && dflt ? dflt : "default";
+    return isKnownTheme(dflt as string | undefined) ? (dflt as string) : DEFAULT_THEME_ID;
 }
 
 /** Whether a window has a theme of its own (its `window:theme`), which wins over the channel default. */
 export function hasOwnTheme(windowMeta: Meta): boolean {
     const own = windowMeta?.["window:theme"];
-    return typeof own === "string" && own !== "";
+    return isKnownTheme(own as string | undefined);
 }
 
 /**
@@ -71,7 +72,7 @@ export const currentWindowOpacity = (): number => getMemos().opacity();
 // AppSettingsUpdater after it changes the attribute, so code that reads the
 // theme's CSS variables (the terminal palette) recomputes after the change,
 // not before it.
-const [appliedTheme, setAppliedTheme] = createSignal<string>("default");
+const [appliedTheme, setAppliedTheme] = createSignal<string>(DEFAULT_THEME_ID);
 export const appliedWindowTheme = appliedTheme;
 export const markWindowThemeApplied = setAppliedTheme;
 

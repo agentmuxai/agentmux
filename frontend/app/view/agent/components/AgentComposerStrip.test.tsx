@@ -112,7 +112,8 @@ describe("AgentComposerStrip — the CLI's own auto-compact point", () => {
         ));
         expect(screen.getByText(/~57k to auto-compact/)).toBeInTheDocument();
         const reading = screen.getByRole("button", { name: "210k / 1.0m" });
-        expect(reading.getAttribute("title")).toMatch(/Auto-compacts at 267,000 tokens \(≈57,000 tokens left\), as the CLI reports it\./);
+        expect(reading.getAttribute("title")).toMatch(/Auto-compacts at 267,000 tokens \(≈57,000 tokens left\)\. The running agent reports this number\./);
+        expect(reading.getAttribute("title")).toMatch(/an agent that is already running may keep the old number until it next starts/);
         expect(reading.className).toMatch(/agent-composer-strip-ctx--high/);
     });
 
@@ -689,5 +690,136 @@ describe("AgentComposerStrip — the View eye (SPEC_AGENT_PANE_VERBOSITY_MODES_2
         expect(eye.getAttribute("aria-expanded")).toBe("false");
         await userEvent.click(eye);
         expect(onOpenView).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("AgentComposerStrip — the reading's hover reports compactions", () => {
+    const NOON = new Date(2026, 11, 5, 12, 5).getTime();
+    const real = (over: Record<string, unknown> = {}) =>
+        ({
+            type: "context_compacted",
+            id: "c1",
+            tokensBefore: 267_000,
+            tokensAfter: 5_000,
+            contextAfter: 44_000,
+            timestamp: NOON,
+            source: "real",
+            trigger: "auto",
+            ...over,
+        }) as never;
+    const hover = (extra: Record<string, unknown>) => {
+        render(() => (
+            <AgentComposerStrip
+                {...baseProps}
+                contextTokens={210_000}
+                contextWindow={1_000_000}
+                autoCompact={{ kind: "at", tokens: 267_000, source: "reported" }}
+                {...extra}
+            />
+        ));
+        return screen.getByRole("button", { name: "210k / 1.0m" }).getAttribute("title") ?? "";
+    };
+
+    it("names the latest compaction: when, why, and the sizes before and after", () => {
+        const title = hover({ lastCompaction: real() });
+        expect(title).toContain("Last compaction: ");
+        expect(title).toContain("auto-compaction");
+        expect(title).toContain("The context went from 267,000 to 44,000 tokens.");
+    });
+
+    it("says the CLI does not tell who ran a manual compaction when srv marked none", () => {
+        expect(hover({ lastCompaction: real({ trigger: "manual" }) })).toContain("a /compact, and the CLI does not say who ran it");
+    });
+
+    it("gives the summary's size when the context's own size after it is not known yet", () => {
+        const title = hover({ lastCompaction: real({ contextAfter: undefined }) });
+        expect(title).toContain("The context was 267,000 tokens; the summary that replaced it is 5,000 tokens.");
+    });
+
+    it("reads an inferred compaction's sizes as the context before and after, with no trigger known", () => {
+        const title = hover({ lastCompaction: real({ source: "heuristic", trigger: undefined, contextAfter: undefined, tokensAfter: 41_000 }) });
+        expect(title).toContain("found from a drop in the context size");
+        expect(title).toContain("went from 267,000 to 41,000 tokens");
+    });
+
+    it("says there has been none when the conversation holds no compaction", () => {
+        expect(hover({ lastCompaction: null })).toContain("No compaction yet in this conversation.");
+    });
+
+    it("says nothing about compactions when the strip is not given the history", () => {
+        const title = hover({});
+        expect(title).not.toContain("compaction yet");
+        expect(title).not.toContain("Last compaction");
+    });
+
+    it("names the one running now, beside the last one that finished", () => {
+        const title = hover({ lastCompaction: real(), compacting: { trigger: "manual", startedAt: NOON } });
+        expect(title).toContain("Compacting now (a /compact, and the CLI does not say who ran it), started ");
+        expect(title).toContain("Last compaction: ");
+    });
+
+    it("says where the threshold's number comes from, and that a running agent may hold the old one", () => {
+        const reported = hover({});
+        expect(reported).toContain("The running agent reports this number.");
+        expect(reported).toContain('If you change "Compact agents at" in Settings, an agent that is already running may keep the old number until it next starts.');
+        cleanup();
+        render(() => <AgentComposerStrip {...baseProps} contextTokens={210_000} contextWindow={1_000_000} />);
+        const assumed = screen.getByRole("button", { name: "210k / 1.0m" }).getAttribute("title") ?? "";
+        expect(assumed).toContain("Claude Code's default for the window, assumed");
+        expect(assumed).toContain('"Compact agents at" in Settings changes it when an agent next starts.');
+    });
+
+    it("keeps the provenance note last", () => {
+        const title = hover({ lastCompaction: real(), contextNote: "Window reported by the CLI." });
+        expect(title.endsWith("Window reported by the CLI.")).toBe(true);
+    });
+});
+
+describe("AgentComposerStrip — the hover with no context reading (a compaction clears it until the next call)", () => {
+    it("still reports the compaction that just happened", () => {
+        render(() => (
+            <AgentComposerStrip
+                {...baseProps}
+                contextTokens={null}
+                sessionTotals={{ input_tokens: 90_000, output_tokens: 3_000 }}
+                lastCompaction={
+                    { type: "context_compacted", id: "c1", tokensBefore: 267_000, tokensAfter: 5_000, timestamp: Date.now(), source: "real", trigger: "manual" } as never
+                }
+            />
+        ));
+        const title = screen.getByRole("button", { name: "session" }).getAttribute("title") ?? "";
+        expect(title).toContain("Last compaction: ");
+        expect(title).toContain("a /compact, and the CLI does not say who ran it");
+        expect(title).toContain("the summary that replaced it is 5,000 tokens");
+    });
+
+    it("has no hover when the strip is not given the history", () => {
+        render(() => <AgentComposerStrip {...baseProps} contextTokens={null} sessionTotals={{ input_tokens: 90_000, output_tokens: 3_000 }} />);
+        expect(screen.getByRole("button", { name: "session" }).hasAttribute("title")).toBe(false);
+    });
+});
+
+describe("AgentComposerStrip — the hover names the agent as the cause of a compaction it scheduled itself", () => {
+    const sentAt = Date.now() - 60_000;
+    const manual = { type: "context_compacted", id: "c1", tokensBefore: 267_000, tokensAfter: 5_000, contextAfter: 44_000, timestamp: Date.now(), source: "real", trigger: "manual" } as never;
+    const hover = (meta: Record<string, unknown>) => {
+        render(() => (
+            <AgentComposerStrip
+                {...baseProps}
+                contextTokens={210_000}
+                contextWindow={1_000_000}
+                lastCompaction={manual}
+                blockAtom={(() => ({ meta })) as never}
+            />
+        ));
+        return screen.getByRole("button", { name: "210k / 1.0m" }).getAttribute("title") ?? "";
+    };
+
+    it("says the agent chose it when srv marked the pane", () => {
+        expect(hover({ "agent:compact_by_agent": { at: sentAt } })).toContain("the agent chose to compact (Agents compact)");
+    });
+
+    it("says the CLI does not tell who ran it when the pane carries no mark", () => {
+        expect(hover({})).toContain("a /compact, and the CLI does not say who ran it");
     });
 });

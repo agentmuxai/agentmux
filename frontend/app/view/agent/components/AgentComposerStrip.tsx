@@ -42,6 +42,8 @@
 
 import type { AutoCompactPoint } from "@/app/store/agent-pane-state/auto-compact";
 import type { CompactionState } from "@/app/store/agent-pane-state/types";
+import type { ContextCompactedNode } from "../../../agent-model/types";
+import { compactionOnlyTitle, readAgentCompactAt, type CompactionHistory } from "./compaction-hover";
 import { formatCompactNumber } from "@/util/format-count";
 import clsx from "clsx";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, type Accessor, type JSX } from "solid-js";
@@ -86,6 +88,8 @@ interface AgentComposerStripProps {
     /** Where auto-compaction happens (auto-compact.ts): the CLI's own point,
      *  "off", or — when absent — the default window − 33K, assumed. */
     autoCompact?: AutoCompactPoint | null;
+    /** The latest compaction in the conversation, for the reading's hover; null: none yet. Left out, the hover says nothing about compactions. */
+    lastCompaction?: ContextCompactedNode | null;
     /** Resolved model id on the last main-agent reply (the Runtime menu shows it). */
     lastReplyModel?: string | null;
     /** Durable logged-in/out state (useAgentControllerStatus's authStatus) —
@@ -209,6 +213,13 @@ interface StripRefs {
     // after the DOM it describes has committed — no other reactive
     // consumer needs it directly.
     measureRefs: Record<string, HTMLElement | undefined>;
+}
+
+/** What the reading's hover says about compactions; undefined when the strip is not given the history. */
+function compactionHistoryOf(props: AgentComposerStripProps): CompactionHistory | undefined {
+    return props.lastCompaction === undefined
+        ? undefined
+        : { last: props.lastCompaction, running: props.compacting, agentSentAt: readAgentCompactAt(props.blockAtom?.()?.meta) };
 }
 
 function createStripDerived(props: AgentComposerStripProps): StripDerived {
@@ -472,10 +483,16 @@ function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
                         ctxClass={d.ctxClass()}
                         title={
                             props.contextTokens != null
-                                ? contextTitle(props.contextTokens, props.contextWindow, props.contextNote, props.autoCompact) +
+                                ? contextTitle(
+                                      props.contextTokens,
+                                      props.contextWindow,
+                                      props.contextNote,
+                                      props.autoCompact,
+                                      compactionHistoryOf(props),
+                                  ) +
                                   // The countdown is not drawn when tight: the tooltip has it.
                                   (compact() && d.ctxCountdownText() ? ` ${d.ctxCountdownText()}` : "")
-                                : undefined
+                                : compactionOnlyTitle(compactionHistoryOf(props))
                         }
                         label={compact() ? shortContextText(d.ctxText() ?? t("composerStrip.session")) : (d.ctxText() ?? t("composerStrip.session"))}
                     />

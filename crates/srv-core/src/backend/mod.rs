@@ -79,6 +79,7 @@ pub mod desktop_gate;
 pub mod dock_snapshot;
 pub mod fleet_feed;
 pub mod fleet_source;
+pub mod conn_info;
 pub mod instance_registry;
 pub mod narrated_events;
 pub mod pending_background_pids;
@@ -215,6 +216,11 @@ pub mod posix_shell;
 pub mod shellintegration;
 pub mod shellintegration_prune;
 pub mod shells;
+/// tmux control mode: the protocol parser, the commands and a client without I/O.
+pub mod tmux_control;
+/// tmux reach layer (B0): find tmux on a connection, check its version, run one command on a
+/// socket, name sockets, quote an argument (docs/specs/SPEC_TMUX_SUPPORT_2026_12_05.md §3).
+pub mod tmux;
 pub mod swarm_cloud;
 pub mod swarm_remote;
 pub mod sampler;

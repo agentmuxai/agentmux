@@ -6,7 +6,7 @@
 1962 crates/cef/src/client/lifecycle.rs
 1519 crates/cef/src/commands/cli_login.rs
 2213 crates/cef/src/commands/window_pool.rs
-1606 crates/cef/src/state/mod.rs
+1612 crates/cef/src/state/mod.rs
 2033 crates/cef/src/ui_tasks/window.rs
 1867 crates/launcher/src/saga/mod.rs
 3209 crates/srv-core/src/backend/agent_config.rs
@@ -17,11 +17,11 @@
 1774 crates/srv-core/src/backend/fs_ops/host_jobs.rs
 2291 crates/srv-core/src/backend/history/index.rs
 1820 crates/srv-core/src/backend/history/mod.rs
-3199 crates/srv-core/src/backend/lan/discovery.rs
+3161 crates/srv-core/src/backend/lan/discovery.rs
 2507 crates/srv-core/src/identity/resolver/inject.rs
 2148 crates/srv-core/src/muxbus/cloud_subscriber.rs
 2085 crates/srv-core/src/persist_subscriber.rs
 1509 crates/srv-core/src/registry/migrate.rs
-2107 crates/srv/src/server/muxspect_handlers.rs
+2016 crates/srv/src/server/muxspect_handlers.rs
 1621 crates/srv/src/server/reactive.rs
 1849 frontend/app/view/swarm/swarm-model.ts

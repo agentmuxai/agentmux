@@ -1,0 +1,150 @@
+# owner: platform (AgentY's seat)
+name: tmux tests
+
+# The tmux work's real-tmux harness: the scripted sessions and control-mode clients of
+# crates/tmux-testkit, on real tmux, on Linux and macOS.
+# The tmux support spec (#49260) §12.1.
+#
+# On a PR it runs only when the change can reach the tmux or terminal code (the path filter below),
+# so an ordinary PR pays nothing for it. Nightly it runs whole, plus the version matrix: tmux 3.2a
+# (the control-mode floor), 3.3a, 3.4 and the newest release, each built from source and cached,
+# because the three parts' code must work on every version in scope, not only the runner image's.
+#
+# The PR lane uses each runner image's tmux (ubuntu-latest 24.04 ships 3.4; Homebrew's is the newest
+# release) and `scripts/tmux-tests.sh` fails there, by name, if it is missing or older than 3.2.
+# A developer machine without tmux skips the tests visibly instead.
+#
+# The per-PR lane runs on Linux only. The main rust job installs tmux and already runs srv-core's
+# tmux tests on ubuntu; this job runs them again against the harness's own guaranteed tmux, plus the
+# testkit. macOS joins on the nightly (spec §12.1), where its much larger cold build is cached for
+# the next run; on a PR it outgrew the job's cap and was cancelled, which is why the lane split and
+# the timeout below exist.
+
+on:
+  pull_request:
+    paths:
+      - "crates/tmux-testkit/**"
+      # Where the tmux and terminal work lands as it is built (spec §3, §4, §5, §12).
+      - "crates/srv-core/src/backend/tmux/**"
+      - "crates/srv-core/src/backend/tmux_control/**"
+      - "crates/srv-core/src/backend/blockcontroller/shell/**"
+      - "crates/srv-core/src/backend/blockcontroller/durable_*.rs"
+      - "crates/srv-core/src/backend/blockcontroller/resync_steps.rs"
+      - "crates/srv-core/src/backend/blockcontroller/mod.rs"
+      - "crates/srv-core/src/backend/remote/**"
+      - "crates/remote/**"
+      - "scripts/tmux-tests.sh"
+      - "scripts/install-tmux.sh"
+      - ".github/workflows/tmux-tests.yml"
+      - ".config/nextest.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  schedule:
+    # Nightly, after the 07:00 build's compile: the version matrix is what needs the wall time.
+    - cron: "37 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new push cancels the PR's run; a nightly run is never cancelled by the next one.
+  group: tmux-tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  harness:
+    name: tmux harness (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux on a PR; both platforms on the nightly (spec §12.1). A pull request does not build
+        # srv-core's test binary on macOS: its cold build ran past the old 20-minute cap, and the
+        # nightly is where that cost is paid once and then served from the cache.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    # The nightly's first macOS run is cold and builds srv-core's whole test binary (the filter
+    # below); 20 minutes was set before this job ran srv-core and is not enough for that, so the cap
+    # leaves room for a cold macOS build. Later runs restore the cache the successful one saves.
+    timeout-minutes: 60
+    env:
+      # Test binaries with line tables only, not full debug info (ci-pr.yml's `rust` job says why).
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # A PR restores; the nightly saves the build of the run's dependencies.
+          save-if: ${{ github.event_name == 'schedule' }}
+      - name: Install tmux (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          CI_APT_BUDGET: 300
+        run: |
+          bash scripts/ci-apt.sh update
+          bash scripts/ci-apt.sh install -y tmux
+      - name: Install tmux (macOS)
+        if: matrix.os == 'macos-latest'
+        timeout-minutes: 10
+        run: brew install tmux || brew upgrade tmux
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+      # The harness's own smoke tests, plus the reach layer's (B0) real-tmux tests in srv-core. A
+      # part adds its package and a filter through the script's environment; the filter keeps the
+      # harness's own package by name, since the filter applies to every package in the run.
+      - name: Run the tmux harness
+        env:
+          AGENTMUX_TMUX_TEST_PACKAGES: agentmux-srv-core
+          AGENTMUX_TMUX_TEST_FILTER: test(/^backend::tmux/) | package(agentmux-tmux-testkit)
+        run: bash scripts/tmux-tests.sh
+
+  versions:
+    # Nightly only: a tmux built from source at each version in scope, cached between runs.
+    name: tmux ${{ matrix.version }}
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["3.2a", "3.3a", "3.4", "latest"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Two compiler jobs is plenty for tmux's own few hundred files, and keeps the runner's memory for cargo.
+      TMUX_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: true
+      - uses: actions/cache@v4
+        with:
+          path: ~/.local/tmux
+          key: tmux-src-${{ runner.os }}-${{ matrix.version }}-${{ hashFiles('scripts/install-tmux.sh') }}
+          restore-keys: tmux-src-${{ runner.os }}-${{ matrix.version }}-
+      - name: Install the tmux build dependencies
+        timeout-minutes: 10
+        env:
+          CI_APT_BUDGET: 300
+        run: |
+          bash scripts/ci-apt.sh update
+          bash scripts/ci-apt.sh install -y build-essential bison libevent-dev libncurses-dev pkg-config
+      - name: Build tmux ${{ matrix.version }}
+        id: tmux
+        run: echo "bin=$(bash scripts/install-tmux.sh '${{ matrix.version }}')" >> "$GITHUB_OUTPUT"
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+      - name: Run the tmux harness against tmux ${{ matrix.version }}
+        env:
+          AGENTMUX_TMUX_BIN: ${{ steps.tmux.outputs.bin }}
+          AGENTMUX_TMUX_TEST_PACKAGES: agentmux-srv-core
+          AGENTMUX_TMUX_TEST_FILTER: test(/^backend::tmux/) | package(agentmux-tmux-testkit)
+        run: |
+          "$AGENTMUX_TMUX_BIN" -V
+          bash scripts/tmux-tests.sh

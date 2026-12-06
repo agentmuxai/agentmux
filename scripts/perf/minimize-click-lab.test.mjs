@@ -19,6 +19,15 @@ describe("summarizeClick", () => {
         expect(summarizeClick({ events: [click], downAt: 1000 })).toMatchObject({ animAfter: null, pressMs: 0 });
     });
 
+    it("reads when the motion began from the press, and the first frame after it, for any control", () => {
+        const raw = { events: [click], downAt: 1000, moveAt: 1052, frames: [984, 1000, 1017, 1034, 1051, 1068, 1085] };
+        expect(summarizeClick(raw)).toMatchObject({ moveAfter: 52, movedFrameAfter: 68 });
+        // No motion seen (a probe that found none): null, not 0.
+        expect(summarizeClick({ ...raw, moveAt: null })).toMatchObject({ moveAfter: null, movedFrameAfter: null });
+        // The event of the last frame: no frame followed it.
+        expect(summarizeClick({ ...raw, moveAt: 1090 })).toMatchObject({ moveAfter: 90, movedFrameAfter: null });
+    });
+
     it("takes the slowest click entry when the page reported several", () => {
         const fast = { name: "click", start: 5000, procStart: 5001, procEnd: 5002, dur: 16 };
         expect(summarizeClick({ events: [fast, click], downAt: 1000 }).inputDelay).toBe(180);

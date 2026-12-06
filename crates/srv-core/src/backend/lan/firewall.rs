@@ -710,18 +710,24 @@ pub fn read_again_now() {
     READ_NOW.notify_one();
 }
 
-/// Watch the OS firewall while LAN discovery is wanted and tell the windows what
-/// it found, via `laninstances:firewall`. Only Windows can read its firewall
-/// today (macOS and Linux are later PRs): elsewhere this does nothing, so the
-/// status bar simply has no firewall verdict.
+/// The listener gate lives in its own module (spec 4.2); re-exported here so
+/// `lan::firewall::FirewallGate` stays the one path callers use.
+pub use super::firewall_gate::{covered_addresses, FirewallGate};
+
+/// Watch the OS firewall while the LAN setting is on and tell the windows what it
+/// found, via `laninstances:firewall`; it also fills `gate`, which the LAN
+/// listener supervisor uses to decide where to bind (spec 4.2). Only Windows can
+/// read its firewall today (macOS and Linux are later PRs): elsewhere this does
+/// nothing, so the status bar simply has no firewall verdict.
 ///
-/// Read-only. It changes no rule and gates nothing: the indicator tells the
-/// truth first (spec 4.3); acting on it is a later step.
+/// Read-only: it changes no rule. It publishes the verdict (spec 4.3) and gates
+/// the listeners on it (spec 4.2).
 pub fn spawn_watcher(
-    lan: std::sync::Arc<super::discovery::LanDiscoveryController>,
+    lan_listeners: std::sync::Arc<super::listeners::LanListenerSupervisor>,
     web_port: u16,
     ws_port: u16,
     event_bus: std::sync::Arc<crate::backend::eventbus::EventBus>,
+    gate: std::sync::Arc<FirewallGate>,
 ) {
     if !cfg!(windows) {
         return;
@@ -735,8 +741,14 @@ pub fn spawn_watcher(
                 _ = tick.tick() => {}
                 _ = READ_NOW.notified() => {}
             }
-            if !lan.is_wanted() {
-                // LAN went off: clear whatever the indicator was showing.
+            // Read while the LAN *setting* is on, not while listeners are
+            // reachable: the verdict decides whether listeners may bind at all,
+            // so waiting for them would deadlock, and needs-setup must show
+            // before anything is listening (spec 4.3).
+            if !lan_listeners.wants_lan() {
+                // LAN went off: clear whatever the indicator was showing, and the
+                // gate, so no LAN listener binds before a fresh verdict.
+                gate.clear();
                 if last.as_deref().is_some_and(|s| s != "off") {
                     event_bus.broadcast_event(&crate::backend::eventbus::EventBus::typed_ws_event::<crate::backend::mps_events::LanInstancesFirewall>(&LanFirewall::bare("off"), String::new()));
                     last = Some("off".to_string());
@@ -747,6 +759,7 @@ pub fn spawn_watcher(
                 Ok(p) => p.to_string_lossy().to_string(),
                 Err(e) => {
                     tracing::warn!("firewall check: cannot find our own executable: {e}");
+                    gate.clear();
                     continue;
                 }
             };
@@ -762,15 +775,24 @@ pub fn spawn_watcher(
                         event_bus.broadcast_event(&crate::backend::eventbus::EventBus::typed_ws_event::<crate::backend::mps_events::LanInstancesFirewall>(&LanFirewall::bare("unknown"), String::new()));
                         last = Some("unknown".to_string());
                     }
+                    gate.clear();
                     continue;
                 }
                 Err(e) => {
                     tracing::warn!("firewall reader task failed: {e}");
+                    gate.clear();
                     continue;
                 }
             };
-            // The viewer's port is read every tick: it comes and goes with the viewer listener.
-            let report = report(&snapshot, &exe, &lan_needs(web_port, ws_port, super::super::viewer::advertised_viewer_port()));
+            // The viewer's port belongs in the status verdict, which must tell the
+            // truth about a viewer a paired phone cannot reach — but not in the
+            // gate: a gate that waited for a port only the viewer creates would
+            // stop the listeners, clear the port, and re-enable them on the next
+            // tick. The gate asks only for the ports the LAN listeners bind.
+            let report_needs = lan_needs(web_port, ws_port, super::super::viewer::advertised_viewer_port());
+            // The listener gate follows the same verdict the status bar shows.
+            gate.set(covered_addresses(&snapshot, &exe, &lan_needs(web_port, ws_port, None)));
+            let report = report(&snapshot, &exe, &report_needs);
             let wire = report.status.wire().to_string();
             let changed = last.as_deref() != Some(wire.as_str());
             if changed && report.status != FirewallStatus::Ok {
@@ -803,6 +825,7 @@ pub fn read_snapshot() -> Result<Snapshot, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     const ALL: u32 = 0x7FFF_FFFF;
     const EXE: &str = r"C:\Users\user\Desktop\agentmux-0.59.1\runtime\agentmux-srv-0.59.1-windows.x64.exe";
@@ -1188,6 +1211,87 @@ mod tests {
         assert_eq!(r.per_adapter[0].1, AdapterState::Covered, "Private firewall is off");
         assert_eq!(r.per_adapter[1].1, AdapterState::PublicNotTrusted, "Public still defaults to block");
         assert_eq!(r.status, FirewallStatus::Ok);
+    }
+
+    #[test]
+    fn the_gate_covers_only_addresses_the_firewall_proves() {
+        let private = adapter("Ethernet", Some(Category::Private));
+        let public = Adapter { ipv4: vec!["203.0.113.7".parse().unwrap()], ..adapter("Wi-Fi", Some(Category::Public)) };
+        let snap = Snapshot {
+            rules: vec![
+                FwRule { proto: Proto::Tcp, local_ports: PortSpec::parse("29700-29799"), ..rule("tcp") },
+                FwRule { proto: Proto::Udp, local_ports: PortSpec::parse("5353,29700,47891"), ..rule("udp") },
+            ],
+            adapters: vec![private.clone(), public.clone()],
+            ..Snapshot::default()
+        };
+        let covered = covered_addresses(&snap, EXE, &needs());
+        assert_eq!(covered, HashSet::from([private.ipv4[0]]));
+        assert!(!covered.contains(&public.ipv4[0]), "a Public adapter with no allow rule must not be bound");
+    }
+
+    #[test]
+    fn the_gate_checks_each_address_against_an_address_scoped_rule() {
+        let mut multi = adapter("Ethernet", Some(Category::Private));
+        multi.ipv4 = vec!["203.0.113.7".parse().unwrap(), "203.0.113.8".parse().unwrap()];
+        let snap = Snapshot {
+            rules: vec![
+                FwRule {
+                    proto: Proto::Tcp,
+                    local_ports: PortSpec::parse("29700-29799"),
+                    local_addresses: LocalScope::parse("203.0.113.7"),
+                    ..rule("tcp")
+                },
+                FwRule { proto: Proto::Udp, local_ports: PortSpec::parse("5353,29700,47891"), ..rule("udp") },
+            ],
+            adapters: vec![multi],
+            ..Snapshot::default()
+        };
+        let covered = covered_addresses(&snap, EXE, &needs());
+        assert!(
+            covered.contains(&"203.0.113.7".parse().unwrap()),
+            "the address the rule names is covered"
+        );
+        assert!(
+            !covered.contains(&"203.0.113.8".parse().unwrap()),
+            "an address outside the rule's local scope must not be bound"
+        );
+    }
+
+    #[test]
+    fn the_gate_fails_closed_when_coverage_cannot_be_proven() {
+        let a = adapter("Ethernet", Some(Category::Private));
+        let covered = Snapshot {
+            rules: vec![
+                FwRule { proto: Proto::Tcp, local_ports: PortSpec::parse("29700-29799"), ..rule("tcp") },
+                FwRule { proto: Proto::Udp, local_ports: PortSpec::parse("5353,29700,47891"), ..rule("udp") },
+            ],
+            adapters: vec![a],
+            ..Snapshot::default()
+        };
+        assert_eq!(covered_addresses(&covered, EXE, &needs()).len(), 1);
+        assert!(
+            covered_addresses(&Snapshot { local_rules_ignored: true, ..covered.clone() }, EXE, &needs()).is_empty(),
+            "a managed policy makes local rules ineffective"
+        );
+        assert!(
+            covered_addresses(&Snapshot { unreadable_rules: 1, ..covered.clone() }, EXE, &needs()).is_empty(),
+            "an unreadable rule could be the block that decides it"
+        );
+        assert!(
+            covered_addresses(&Snapshot { rules: vec![], ..covered }, EXE, &needs()).is_empty(),
+            "no rule: nothing is covered"
+        );
+    }
+
+    #[test]
+    fn the_gate_is_none_until_a_verdict() {
+        let gate = FirewallGate::new();
+        assert_eq!(gate.covered(), None);
+        gate.set(HashSet::from(["203.0.113.9".parse().unwrap()]));
+        assert_eq!(gate.covered().map(|s| s.len()), Some(1));
+        gate.clear();
+        assert_eq!(gate.covered(), None);
     }
 
     // Codex P2 on #4151: the UDP broadcast responder is a need too.

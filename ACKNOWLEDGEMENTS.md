@@ -31,6 +31,10 @@ The shipped binaries include or link against, among others:
 - Windows packages also include jq (MIT, with Oniguruma, BSD-2-Clause) and
   ripgrep (MIT or Unlicense)
 
+**Look and palettes**
+
+- [Omarchy](https://omarchy.org) — MIT, Copyright (c) David Heinemeier Hansson. AgentMux's default look (its styles and concept) is inspired by and adapted from Omarchy, and its 24 colour palettes are Omarchy's themes (omacom/omarchy, commit 2898423976d5), used under the MIT licence; the notice is in [`licenses/bundled/omarchy-themes.txt`](licenses/bundled/omarchy-themes.txt) and in `THIRD_PARTY_NOTICES.txt`. The palettes inside Omarchy's themes come from other projects (Catppuccin, Tokyo Night, Gruvbox, Nord, Rose Pine, Kanagawa, Everforest, Flexoki and others) under their own licences. AgentMux is not affiliated with or endorsed by Omarchy. JetBrainsMono Nerd Font (SIL OFL 1.1) is named first in the font stack and used when it is installed; it is not bundled.
+
 **Rust backend**
 
 - Tokio, Axum, SQLx, portable-pty, serde, tracing, and many others — see

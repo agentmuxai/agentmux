@@ -36,18 +36,17 @@ export function LogoMenu(props: LogoMenuProps): JSX.Element {
                 data-drag-region="false"
             >
                 {/*
-                 * The AgentMux mark (frontend/app/asset/logo-mark.svg, the app icon's four blocks) as inline
-                 * rects, not an image or an icon font: they scale evenly with chrome zoom. The mark is the
-                 * icon's shape snapped to a 20 x 20 grid of 1 px units (20 px at 100%), so every edge lands on a
-                 * whole pixel there: a bar 6 tall, gaps of 1, a left block 10 wide, right blocks 9 wide and 6 tall.
-                 * Colour comes from `--accent-color` (logo-menu.scss).
+                 * The AgentMux mark (frontend/app/asset/logo-mark.svg, the app icon's four blocks) as four boxes,
+                 * not an image, an svg or an icon font: the stylesheet (logo-menu.scss) places each on whole device
+                 * pixels at any chrome zoom, which a browser lays out again on every zoom step (an svg's geometry
+                 * properties are not always). Colour comes from `--accent-color`.
                  */}
-                <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                    <rect x="0" y="0" width="20" height="6" />
-                    <rect x="0" y="7" width="10" height="13" />
-                    <rect x="11" y="7" width="9" height="6" />
-                    <rect x="11" y="14" width="9" height="6" />
-                </svg>
+                <span class="logo-menu-mark" aria-hidden="true">
+                    <span class="logo-menu-mark-bar" />
+                    <span class="logo-menu-mark-left" />
+                    <span class="logo-menu-mark-upper" />
+                    <span class="logo-menu-mark-lower" />
+                </span>
             </button>
         </FlyoutMenu>
     );

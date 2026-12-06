@@ -6,7 +6,7 @@
 
 import { createSignal, type JSX } from "solid-js";
 
-import { TextArea, TextInput } from "@/app/element/ui";
+import { Field, TextArea, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { showTextInputContextMenu } from "@/app/store/contextmenu";
 import type { FlowNode } from "./drone-types";
@@ -30,11 +30,10 @@ export function textToShow(text: string): Item[] {
         });
 }
 
-const Row = (p: { label: string; children: JSX.Element }): JSX.Element => (
-    <label class="drone-node-field">
-        <span class="drone-node-field-label">{p.label}</span>
+const Row = (p: { label: string; description?: string; children: JSX.Element }): JSX.Element => (
+    <Field class="drone-node-field nodrag" layout="compact" label={p.label} description={p.description}>
         {p.children}
-    </label>
+    </Field>
 );
 
 export const ApprovalFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>) => void }): JSX.Element => {
@@ -42,17 +41,16 @@ export const ApprovalFields = (p: { node: FlowNode; update: (patch: Record<strin
     const [text, setText] = createSignal(showToText(p.node.data["show"]));
     return (
     <>
-        <Row label={t("drone.approval.proposed")}>
+        <Row label={t("drone.approval.proposed")} description={t("drone.approval.proposedPlaceholder")}>
             <TextInput
                 variant="plain"
                 class="drone-input nodrag"
                 value={(p.node.data["title"] as string) ?? ""}
                 onInput={(e) => p.update({ title: e.currentTarget.value })}
                 onContextMenu={showTextInputContextMenu}
-                placeholder={t("drone.approval.proposedPlaceholder")}
             />
         </Row>
-        <Row label={t("drone.approval.shows")}>
+        <Row label={t("drone.approval.shows")} description={t("drone.approval.showsPlaceholder")}>
             <TextArea
                 variant="plain"
                 class="drone-input drone-input--grow nodrag nowheel"
@@ -62,7 +60,6 @@ export const ApprovalFields = (p: { node: FlowNode; update: (patch: Record<strin
                     p.update({ show: textToShow(e.currentTarget.value) });
                 }}
                 onContextMenu={showTextInputContextMenu}
-                placeholder={t("drone.approval.showsPlaceholder")}
             />
         </Row>
     </>

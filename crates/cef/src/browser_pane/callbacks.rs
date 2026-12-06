@@ -404,6 +404,14 @@ pub fn on_before_close_browser_pane(state: &Arc<AppState>, label: &str, browser_
                 map.remove(block_id);
             }
         }
+        // The icon list is dropped by the browser that reported it, whether or not its page had finished loading (the
+        // loading entry above is gone by then); a replacement browser's own list stays.
+        {
+            let mut map = state.browser_pane_favicons.lock();
+            if map.get(block_id).map(|(owner, _, _)| owner.as_str()) == Some(label) {
+                map.remove(block_id);
+            }
+        }
 
         // If this pane closes mid-navigation, its load watchdog is still
         // armed holding a cloned `Browser`. Without this removal,
@@ -633,6 +641,66 @@ pub(crate) fn emit_current_nav_state(state: &Arc<AppState>, block_id: &str, brow
             "is_loading": is_pane_main_frame_loading(state, block_id),
         }),
     );
+    emit_current_favicons(state, block_id, browser);
+}
+
+/// The icon URLs the page declares, for a view that attached to it without a load: CEF told the earlier view when the
+/// list changed and will not say it again for the same page, so the new view would show the icon it derives from the
+/// page's address (`/favicon.ico`, which a site that has changed its icon still serves from the browser's old cache).
+/// Only while the list is for the page the pane shows now.
+fn emit_current_favicons(state: &Arc<AppState>, block_id: &str, browser: &Browser) {
+    let stored = state.browser_pane_favicons.lock().get(block_id).cloned();
+    let current = browser
+        .main_frame()
+        .map(|f| cef::CefString::from(&cef::ImplFrame::url(&f)).to_string())
+        .unwrap_or_default();
+    let Some(urls) = favicons_to_replay(stored.as_ref().map(|(_, page, urls)| (page.as_str(), urls.as_slice())), &current)
+    else {
+        return;
+    };
+    crate::events::emit_browser_pane_event(
+        state,
+        block_id,
+        "browser-pane-favicon-urls",
+        &serde_json::json!({ "block_id": block_id, "urls": urls }),
+    );
+}
+
+/// The icon list to tell a view that attaches to the page at `current`: the stored list when it was reported for that very
+/// page and is not empty; nothing for a list of an earlier page or an empty one (the view then derives its icon).
+fn favicons_to_replay(stored: Option<(&str, &[String])>, current: &str) -> Option<Vec<String>> {
+    let (page, urls) = stored?;
+    (page == current && !urls.is_empty()).then(|| urls.to_vec())
+}
+
+#[cfg(test)]
+mod favicon_replay_tests {
+    use super::favicons_to_replay;
+
+    fn stored(page: &str, urls: &[&str]) -> (String, Vec<String>) {
+        (page.to_string(), urls.iter().map(|u| u.to_string()).collect())
+    }
+
+    fn view(s: &(String, Vec<String>)) -> Option<(&str, &[String])> {
+        Some((s.0.as_str(), s.1.as_slice()))
+    }
+
+    #[test]
+    fn a_view_attaching_to_the_page_gets_the_list_the_page_declared() {
+        let s = stored("https://example.org/", &["https://example.org/icon.svg?v=4", "https://example.org/icon.ico?v=4"]);
+        assert_eq!(
+            favicons_to_replay(view(&s), "https://example.org/"),
+            Some(vec!["https://example.org/icon.svg?v=4".to_string(), "https://example.org/icon.ico?v=4".to_string()])
+        );
+    }
+
+    #[test]
+    fn a_list_for_an_earlier_page_an_empty_list_or_no_list_is_not_replayed() {
+        let s = stored("https://example.org/", &["https://example.org/icon.svg"]);
+        assert_eq!(favicons_to_replay(view(&s), "https://example.org/other"), None);
+        assert_eq!(favicons_to_replay(view(&stored("https://example.org/", &[])), "https://example.org/"), None);
+        assert_eq!(favicons_to_replay(None, "https://example.org/"), None);
+    }
 }
 
 /// The main frame's current URL, or empty when the browser has no main frame.
