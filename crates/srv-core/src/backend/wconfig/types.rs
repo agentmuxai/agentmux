@@ -149,6 +149,13 @@ pub struct SettingsType {
     #[serde(rename = "term:durable", default, skip_serializing_if = "Option::is_none")]
     pub term_durable: Option<bool>,
 
+    /// Use tmux as the fallback for an SSH terminal when AgentMux's helper cannot be used on the
+    /// host (the tmux support spec, docs/specs/SPEC_TMUX_SUPPORT_2026_12_05.md §4.5). On unless
+    /// false. A connection's own `term:tmuxfallback` wins, and Connectors > Remotes sets it per
+    /// host; without tmux nothing changes.
+    #[serde(rename = "term:tmuxfallback", default, skip_serializing_if = "Option::is_none")]
+    pub term_tmux_fallback: Option<bool>,
+
     #[serde(rename = "term:copyonselect", default, skip_serializing_if = "Option::is_none")]
     pub term_copy_on_select: Option<bool>,
 
@@ -1012,6 +1019,11 @@ pub struct ConnKeywords {
     /// This connection's panes durable or not (over the global `term:durable`).
     #[serde(rename = "term:durable", default, skip_serializing_if = "Option::is_none")]
     pub term_durable: Option<bool>,
+
+    /// Use tmux for this connection's panes when the helper cannot be used (over the global
+    /// `term:tmuxfallback`; docs/specs/SPEC_TMUX_SUPPORT_2026_12_05.md §4.5).
+    #[serde(rename = "term:tmuxfallback", default, skip_serializing_if = "Option::is_none")]
+    pub term_tmux_fallback: Option<bool>,
 
     /// Where tmux is on this connection, over the global `tmux:path`
     /// (docs/specs/SPEC_TMUX_SUPPORT_2026_12_05.md §3.1). Unset: search the connection.

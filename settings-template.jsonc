@@ -28,6 +28,12 @@
     // Lines a terminal keeps in its scrollback (1000 to 100000).
     // "term:scrollback": 2000,
 
+    // When AgentMux's helper cannot be used on an SSH host but the host has tmux (2.1 or
+    // newer), keep the session in tmux instead of ending it when the link drops. On unless
+    // false. Nothing is installed on the host and the person's own tmux configuration is not
+    // used. Connectors > Remotes can set it per host.
+    // "term:tmuxfallback": true,
+
     // Copy selected text to the clipboard as you select it.
     // "term:copyonselect": false,
 
