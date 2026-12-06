@@ -59,6 +59,14 @@ export const DEVICES_SETTINGS = {
         groupKey: "settings.devices.group.pairedDevices",
         keywords: ["terminal", "shell", "mobile", "device", "share", "watch", "viewer", "viewer:shareterminals"],
     }),
+    tokenlessJekts: settingEntry({
+        id: "devices.tokenless_jekts",
+        labelKey: "settings.devices.tokenlessJekts.label",
+        descriptionKey: "settings.devices.tokenlessJekts.description",
+        section: "devices",
+        groupKey: "settings.devices.group.pairedDevices",
+        keywords: ["jekt", "message", "token", "local program", "unproven", "agentmux jekt", "tmux", "command line", "jekt:tokenless_sends"],
+    }),
     hiddenAgents: HIDDEN_AGENTS_SETTING,
     muxbus: MUXBUS_SIGN_IN_SETTING,
     cloudPresence: CLOUD_PRESENCE_SETTING,
@@ -123,6 +131,19 @@ export function DevicesSection(): JSX.Element {
                         checked={!!settingsAtom()?.["viewer:shareterminals"]}
                         // Off is the absent key, not false: off by default.
                         onChange={(v) => set("viewer:shareterminals", v ? true : null)}
+                    />
+                }
+            />
+            <SettingRow
+                settingKey="jekt:tokenless_sends"
+                id={DEVICES_SETTINGS.tokenlessJekts.id}
+                label={DEVICES_SETTINGS.tokenlessJekts.label}
+                description={DEVICES_SETTINGS.tokenlessJekts.description}
+                control={
+                    <ToggleControl
+                        checked={settingsAtom()?.["jekt:tokenless_sends"] !== false}
+                        // On is the absent key, not true: on by default (the tmux tool's use is why it exists).
+                        onChange={(v) => set("jekt:tokenless_sends", v ? null : false)}
                     />
                 }
             />

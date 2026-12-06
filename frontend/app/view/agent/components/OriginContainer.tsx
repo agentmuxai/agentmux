@@ -29,6 +29,7 @@ import { JektMeta, JektTags } from "./JektParts";
 import { sigLabel, sigTone } from "./jekt-trust-wording";
 import { PreviewLines } from "./PreviewLines";
 import { previewBox } from "./scroll-handoff";
+import { jektSenderLabel } from "../stream-parser";
 
 /** srv marks a message delivered more than two minutes after it was sent (`DELAYED_AFTER_MS`). */
 const DELAYED_AFTER_MS = 120_000;
@@ -193,7 +194,7 @@ function JektVariant(props: {
                 <>
                     <span class="agent-origin__label agent-origin__peer">
                         <i class={`fa-solid fa-${incoming() ? "arrow-down-long" : "arrow-up-long"}`} aria-hidden="true" />{" "}
-                        {incoming() ? `Jekt from ${props.node.from}` : `Jekt to ${props.node.to}`}
+                        {incoming() ? `Jekt from ${jektSenderLabel(props.node.from)}` : `Jekt to ${props.node.to}`}
                     </span>
                     <JektTags node={props.node} />
                 </>

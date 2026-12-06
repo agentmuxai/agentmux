@@ -907,6 +907,7 @@ impl Handler {
             req.files_delivery.as_ref(),
             req.reply.as_deref() == Some("none"),
             req.scheduler_fire.as_ref(),
+            req.unproven,
         );
 
         // Legacy source-prefix format preserved for PTY controllers that don't
