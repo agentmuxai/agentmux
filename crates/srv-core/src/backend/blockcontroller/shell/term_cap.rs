@@ -33,7 +33,7 @@ pub const TERM_FILE: &str = "term";
 
 /// Written into the stream once, when the first output is dropped, so the pane
 /// (live and on reload, until it scrolls out of the window) says so.
-pub const TRIMMED_NOTICE: &[u8] = b"\r\n\x1b[2m[earlier output trimmed: AgentMux keeps a limited amount of each terminal's output]\x1b[0m\r\n";
+pub const TRIMMED_NOTICE: &[u8] = b"\r\n\x1b[90m[earlier output trimmed: AgentMux keeps a limited amount of each terminal's output]\x1b[0m\r\n";
 
 static CAP_BYTES: AtomicI64 = AtomicI64::new(DEFAULT_MB * MIB);
 /// Log the terminal writers have put in since one of them last checkpointed.

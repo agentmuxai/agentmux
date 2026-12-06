@@ -117,10 +117,13 @@ pub fn cmd_env_of(meta: &MetaMapType) -> HashMap<String, String> {
     meta_string_map(meta, META_KEY_CMD_ENV)
 }
 
-/// A line from AgentMux in a terminal pane's output: dimmed, in brackets, on a
-/// line of its own, so it reads as AgentMux's and not the shell's.
+/// A line from AgentMux in a terminal pane's output: in the theme's muted
+/// colour (bright black), in brackets, on a line of its own, so it reads as
+/// AgentMux's and not the shell's. Not SGR 2 (dim): the terminal's WebGL
+/// renderer draws a dim cell on an opaque band in the theme's background
+/// colour, which shows as a black bar in a light theme.
 pub fn pane_note(text: &str) -> Vec<u8> {
-    format!("\r\n\x1b[2m[{text}]\x1b[0m\r\n").into_bytes()
+    format!("\r\n\x1b[90m[{text}]\x1b[0m\r\n").into_bytes()
 }
 
 /// The agent id an env map names: `AGENTMUX_AGENT_ID`, else the legacy
@@ -1154,6 +1157,15 @@ pub(crate) fn publish_message_queued(broker: &super::mps::Broker, block_id: &str
 #[cfg(test)]
 mod cmd_env_tests {
     use super::{cmd_env_of, MetaMapType, META_KEY_CMD_ENV};
+
+    #[test]
+    fn pane_notes_use_the_muted_colour_not_dim() {
+        let note = String::from_utf8(super::pane_note("Disconnected; reconnecting")).unwrap();
+        assert_eq!(note, "\r\n\x1b[90m[Disconnected; reconnecting]\x1b[0m\r\n");
+        let trimmed = String::from_utf8(super::shell::term_cap::TRIMMED_NOTICE.to_vec()).unwrap();
+        assert!(trimmed.contains("\x1b[90m[") && !trimmed.contains("\x1b[2m"));
+    }
+
 
     #[test]
     fn cmd_env_reads_the_object_form_and_the_json_string_form() {
