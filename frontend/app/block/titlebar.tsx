@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { DeclIconButton } from "@/app/element/ui/DeclIconButton";
+import { Tag } from "@/app/element/ui";
 import { atoms } from "@/store/global";
 import { fireAndForget, isBlank, makeIconClass } from "@/util/util";
 import clsx from "clsx";
@@ -105,6 +106,15 @@ function TitleBar(props: TitleBarProps): JSX.Element {
                             ref={(el) => focusOnOpen(el, { select: true })}
                             placeholder="Enter pane title..."
                         />
+                    </Show>
+                    {/* A tmux-backed durable pane says so in its header (tmux support spec §4.1). */}
+                    <Show when={props.blockMeta?.["remote:backend"] === "tmux"}>
+                        <Tag
+                            size="xs"
+                            title="This session is kept in tmux on the host, because AgentMux's helper isn't available there"
+                        >
+                            tmux
+                        </Tag>
                     </Show>
                     <Show when={isHovered() && !isEditing()}>
                         <DeclIconButton

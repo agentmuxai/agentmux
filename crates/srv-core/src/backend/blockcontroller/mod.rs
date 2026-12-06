@@ -22,6 +22,7 @@ pub mod app_server_protocol;
 pub mod core;
 pub mod durable_mode;
 pub mod durable_ssh;
+pub mod durable_tmux;
 pub mod health;
 pub mod loop_stop;
 pub mod msp;

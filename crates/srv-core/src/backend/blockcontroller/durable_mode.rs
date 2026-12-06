@@ -29,6 +29,78 @@ pub fn wants(meta: &MetaMapType, config: Option<&crate::backend::wconfig::FullCo
     mode(meta, config) != Mode::Plain
 }
 
+/// Which backend holds a pane's session (§4.5 of the tmux support spec,
+/// docs/specs/SPEC_TMUX_SUPPORT_2026_12_05.md), recorded in the pane's `remote:backend` meta
+/// and shown in Connectors > Remotes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    /// AgentMux's helper on the host (the durable controller's usual path).
+    Helper,
+    /// A tmux session AgentMux owns on the host, when the helper cannot be used (§4.2).
+    Tmux,
+    /// A plain SSH terminal: no session outlives the link.
+    Plain,
+}
+
+impl Backend {
+    /// The value `remote:backend` carries.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Backend::Helper => "helper",
+            Backend::Tmux => "tmux",
+            Backend::Plain => "plain",
+        }
+    }
+}
+
+/// The connection of an SSH shell pane that may be durable at all: an SSH connection, and not an
+/// agent's own shell (`PtyShell`, whose ssh prompts must stay the agent's) — the same conditions
+/// [`mode`] starts with.
+fn ssh_shell_connection(meta: &MetaMapType) -> Option<String> {
+    let conn = obj::meta_get_string(meta, super::META_KEY_CONNECTION, "");
+    if !matches!(
+        crate::backend::remote::ConnTarget::parse(&conn),
+        Ok(crate::backend::remote::ConnTarget::Ssh(_))
+    ) {
+        return None;
+    }
+    if !obj::meta_get_string(
+        meta,
+        crate::backend::remote::askpass::META_KEY_AGENT_BLOCK,
+        "",
+    )
+    .is_empty()
+    {
+        return None;
+    }
+    Some(conn)
+}
+
+/// Whether the person allows tmux as the fallback on this pane's connection (§4.5): the
+/// connection's own `term:tmuxfallback` over the global one, on unless false. A host that refused
+/// the helper ("Never") is still eligible: that refusal was about installing AgentMux software,
+/// and tmux is not that. A host found to be Windows is not (it has no tmux AgentMux can use).
+pub fn tmux_fallback_on(
+    meta: &MetaMapType,
+    config: Option<&crate::backend::wconfig::FullConfigType>,
+) -> bool {
+    let Some(conn) = ssh_shell_connection(meta) else {
+        return false;
+    };
+    if crate::backend::remote::helper_consent::unsupported_host(&conn) {
+        return false;
+    }
+    let conn_setting = config.and_then(|c| {
+        c.connections
+            .iter()
+            .find(|(name, _)| crate::backend::remote::conn::same_connection(name, &conn))
+            .and_then(|(_, k)| k.term_tmux_fallback)
+    });
+    conn_setting
+        .or_else(|| config.and_then(|c| c.settings.term_tmux_fallback))
+        .unwrap_or(true)
+}
+
 /// How a shell pane runs. Durable only on an SSH connection: the pane's own
 /// `term:durable` first, then its connection's settings, then the global
 /// setting; with none of them set, durable by default, unless the helper
@@ -188,5 +260,63 @@ mod tests {
         meta.insert(super::super::META_KEY_CONNECTION.into(), serde_json::json!("me@offered-host"));
         assert_eq!(mode(&meta, None), Mode::Default);
         assert!(wants(&meta, None));
+    }
+
+    #[test]
+    fn tmux_is_a_fallback_for_ssh_panes_unless_it_is_turned_off() {
+        use crate::backend::remote::helper_consent::{install_answering_yes, note_answer, Answer};
+        install_answering_yes();
+        let meta = |conn: &str| {
+            let mut m = MetaMapType::new();
+            m.insert(
+                super::super::META_KEY_CONNECTION.into(),
+                serde_json::json!(conn),
+            );
+            m
+        };
+        // On by default for an SSH pane; never for a local or a WSL one.
+        assert!(tmux_fallback_on(&meta("tmux-fallback-test-host"), None));
+        assert!(!tmux_fallback_on(&meta("local"), None));
+        assert!(!tmux_fallback_on(&meta("wsl://Ubuntu"), None));
+
+        // The global setting, then the connection's own over it (§3.6).
+        let mut config = crate::backend::wconfig::FullConfigType::default();
+        config.settings.term_tmux_fallback = Some(false);
+        assert!(!tmux_fallback_on(
+            &meta("tmux-fallback-test-host"),
+            Some(&config)
+        ));
+        config.connections.insert(
+            "tmux-fallback-test-host".into(),
+            crate::backend::wconfig::ConnKeywords {
+                term_tmux_fallback: Some(true),
+                ..Default::default()
+            },
+        );
+        assert!(tmux_fallback_on(
+            &meta("tmux-fallback-test-host"),
+            Some(&config)
+        ));
+
+        // A host whose helper the person refused is still eligible (§4.5):
+        // that answer was about installing AgentMux software, and tmux is not
+        // that.
+        note_answer(
+            "tmux-refused-test-host",
+            Answer {
+                answered: true,
+                approve: false,
+                remember: false,
+            },
+        );
+        assert!(tmux_fallback_on(&meta("tmux-refused-test-host"), None));
+
+        // An agent's own shell is never durable, so it has no fallback either.
+        let mut agent = meta("tmux-fallback-test-host");
+        agent.insert(
+            crate::backend::remote::askpass::META_KEY_AGENT_BLOCK.into(),
+            serde_json::json!("agent-block"),
+        );
+        assert!(!tmux_fallback_on(&agent, None));
     }
 }

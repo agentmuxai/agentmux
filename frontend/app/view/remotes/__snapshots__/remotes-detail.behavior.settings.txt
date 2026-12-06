@@ -80,6 +80,21 @@ RemotesListCommand
           "Always"
         <option>
           "Never"
+    <div class="remotes-setting remotes-durable-here">
+      <span>
+        "Durable sessions here"
+      <span class="remotes-durable-here-line">
+        "AgentMux helper, or tmux when the helper can't be used, or a plain terminal"
+    <label class="remotes-setting">
+      <span>
+        "Use tmux when the helper can't be used"
+      <select class="ui-input" value="default">
+        <option>
+          "As in Settings"
+        <option>
+          "On"
+        <option>
+          "Off"
   <div class="remotes-agents">
     <span>
       "Agents always allowed here (as you, with your SSH keys):"

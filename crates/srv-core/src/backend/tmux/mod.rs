@@ -34,6 +34,7 @@
 mod probe;
 mod quote;
 mod run;
+mod session;
 mod settings;
 mod socket;
 mod transport;
@@ -45,6 +46,8 @@ mod probe_tests;
 mod quote_tests;
 #[cfg(test)]
 mod run_tests;
+#[cfg(test)]
+mod session_tests;
 #[cfg(test)]
 mod settings_tests;
 #[cfg(test)]
@@ -60,6 +63,9 @@ mod real_tests;
 pub use probe::{forget_all, forget_connection, probe, probe_cached, Probe, ProbeError};
 pub use quote::quote_argv;
 pub use run::{run, Output, RunError, DEFAULT_TIMEOUT, MAX_OUTPUT, PROBE_TIMEOUT};
+pub use session::{
+    attach_argv, kill_session_argv, valid_term, SessionName, SessionNameError, PANE_TERM,
+};
 pub use settings::path_override;
 pub use socket::{Socket, SocketError, AGENTMUX_SOCKET};
 pub use version::{Version, CONTROL_MIN, FALLBACK_MIN};

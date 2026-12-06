@@ -1,0 +1,92 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! `session`: the name and the attach/kill commands of a tmux-backed durable pane (§4.2, §4.3).
+
+use super::session::*;
+use super::version::Version;
+
+fn v(major: u32, minor: u32) -> Version {
+    Version::parse(&format!("tmux {major}.{minor}")).expect("a version")
+}
+
+fn name() -> SessionName {
+    SessionName::from_id("amx-0b7c1f").expect("a name")
+}
+
+/// The words of one option command, so a test says what it expects without the separators.
+fn command(args: &[String], from: usize, len: usize) -> Vec<String> {
+    args[from..from + len].to_vec()
+}
+
+#[test]
+fn a_session_name_is_the_helper_id_grammar_and_nothing_else() {
+    assert_eq!(SessionName::from_id("amx-0b7c1f").unwrap().as_str(), "amx-0b7c1f");
+    assert!(SessionName::from_id("amx_a-B9").is_ok());
+    let too_long = "x".repeat(65);
+    for bad in ["", "amx one", "amx;1", "amx/1", "amx\n1", too_long.as_str()] {
+        assert!(SessionName::from_id(bad).is_err(), "{bad:?}");
+    }
+    assert_eq!(SessionName::from_id(&"x".repeat(64)).unwrap().as_str().len(), 64);
+}
+
+#[test]
+fn the_attach_command_creates_or_attaches_and_sets_the_specs_options() {
+    let args = attach_argv(&name(), PANE_TERM, v(3, 4));
+    // -u: UTF-8 whatever the client's locale; -f /dev/null: no person's config.
+    assert_eq!(
+        command(&args, 0, 8),
+        ["-u", "-f", "/dev/null", "new-session", "-A", "-D", "-s", "amx-0b7c1f"]
+    );
+    let joined = args.join(" ");
+    for wanted in [
+        "set-option -t amx-0b7c1f status off",
+        "set-option -t amx-0b7c1f prefix None",
+        "set-option -t amx-0b7c1f mouse off",
+        "set-option -t amx-0b7c1f history-limit 50000",
+        "set-option -t amx-0b7c1f prefix2 None",
+        "set-option -s escape-time 0",
+        "set-option -s default-terminal xterm-256color",
+        "set-option -s set-titles on",
+        "set-option -s focus-events on",
+    ] {
+        assert!(joined.contains(wanted), "missing {wanted:?} in {joined}");
+    }
+    // Every command after the first is preceded by one separator word, and nothing else is `;`.
+    let separators = args.iter().filter(|a| *a == ";").count();
+    assert_eq!(separators, 9, "{args:?}");
+}
+
+#[test]
+fn an_old_tmux_does_not_get_the_option_it_does_not_know() {
+    // prefix2 arrived with 3.1; a 2.1 server must not be sent it.
+    for old in [v(2, 1), v(3, 0)] {
+        let args = attach_argv(&name(), PANE_TERM, old);
+        assert!(!args.join(" ").contains("prefix2"), "{old:?}");
+    }
+    assert!(attach_argv(&name(), PANE_TERM, v(3, 1)).join(" ").contains("prefix2 None"));
+}
+
+#[test]
+fn the_kill_command_names_the_session_and_nothing_else() {
+    let args = kill_session_argv(&name());
+    assert_eq!(args, ["kill-session", "-t", "amx-0b7c1f"]);
+}
+
+#[test]
+fn a_terminal_name_is_a_name_not_a_command() {
+    assert!(valid_term("xterm-256color"));
+    assert!(valid_term("screen.xterm-256color"));
+    for bad in ["", "xterm;rm -rf /", "xterm 256", "xterm\n256", &"t".repeat(65)] {
+        assert!(!valid_term(bad), "{bad:?}");
+    }
+}
+
+/// The separator is a word of its own: `quote_argv` leaves it as `;` so tmux reads it as the
+/// command separator (§3.4).
+#[test]
+fn the_separator_word_is_never_quoted_into_a_literal() {
+    let args = attach_argv(&name(), PANE_TERM, v(3, 4));
+    assert!(args.iter().filter(|a| *a == ";").count() > 0);
+    assert!(!args.iter().any(|a| a.contains("\\;")));
+}

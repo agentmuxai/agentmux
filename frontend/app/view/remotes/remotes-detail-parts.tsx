@@ -79,6 +79,8 @@ export function TestResult(props: Pick<DetailProps, "r" | "model">): JSX.Element
 export function DetailSettings(props: DetailProps): JSX.Element {
     const { r, model, run } = props;
     const durable = () => r().settings?.["term:durable"];
+    // On unless the person turned it off (tmux support spec §4.5).
+    const tmuxFallback = () => r().settings?.["term:tmuxfallback"] !== false;
 
     const commitNickname = (value: string) => {
         const current = (r().settings?.["display:name"] as string | undefined) ?? "";
@@ -154,6 +156,34 @@ export function DetailSettings(props: DetailProps): JSX.Element {
                             { value: "ask", label: t("remotes.detail.asInSettings") },
                             { value: "always", label: t("remotes.detail.always") },
                             { value: "never", label: t("remotes.detail.never") },
+                        ]}
+                    />
+                </label>
+                <div class="remotes-setting remotes-durable-here">
+                    <span>{t("remotes.detail.durableHere")}</span>
+                    <span class="remotes-durable-here-line">
+                        {t(tmuxFallback() ? "remotes.detail.durableHere.helperOrTmux" : "remotes.detail.durableHere.helperOnly")}
+                    </span>
+                </div>
+                <label class="remotes-setting">
+                    <span>{t("remotes.detail.useTmux")}</span>
+                    <Select
+                        value={
+                            r().settings?.["term:tmuxfallback"] === true
+                                ? "on"
+                                : r().settings?.["term:tmuxfallback"] === false
+                                  ? "off"
+                                  : "default"
+                        }
+                        onChange={(v) =>
+                            void model.run("Use tmux when the helper can't be used", () =>
+                                model.setTmuxFallback(r().name, v === "on" ? true : v === "off" ? false : null)
+                            )
+                        }
+                        options={[
+                            { value: "default", label: t("remotes.detail.asInSettings") },
+                            { value: "on", label: t("remotes.detail.on") },
+                            { value: "off", label: t("remotes.detail.off") },
                         ]}
                     />
                 </label>
