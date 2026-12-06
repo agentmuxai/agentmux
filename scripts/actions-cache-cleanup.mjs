@@ -11,7 +11,8 @@
 //   - caches of any other ref (main, tags) not used for eight days;
 //   - on one ref, a cache superseded by a newer one of the same family (the same key but for its last eight hex digits, which
 //     follow the lockfile and the manifests: a release changes them, and every push after one saves a new copy) once it is
-//     six hours idle;
+//     an hour idle (a lockfile change saves a second copy of main's caches, and until the old one goes the pair pushes the
+//     repository past 10 GB, where GitHub evicts the nightly's cache);
 //   - then, if the caches still pass the budget (8 GB, under GitHub's 10 GB cap), the least recently used, until they fit.
 //     GitHub evicts the least recently used at 10 GB, and that is the nightly's macOS cache, read once a day while main's
 //     caches are read on every push; the budget keeps room so that GitHub never has to.
@@ -59,7 +60,7 @@ export function choose(caches, pullState, now) {
     for (const cache of caches) {
         if (isNightlyKey(cache.key) || gone.has(cache.id)) continue;
         const slot = `${cache.ref} ${cache.key.replace(/-[0-9a-f]{8}$/, "")}`;
-        if (newest.get(slot) !== cache && now - Date.parse(cache.last_accessed_at) > 6 * HOUR) {
+        if (newest.get(slot) !== cache && now - Date.parse(cache.last_accessed_at) > HOUR) {
             out.push({ cache, why: "superseded by a newer cache of the same family" });
             gone.add(cache.id);
         }
