@@ -1,0 +1,82 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! A host agent's grant through the router: admitted where the instance key is, attributed to its own agent whatever header
+//! the request carries, refused on the app's own socket and on a route that acts for the person, and ended with its block.
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use tower::ServiceExt;
+
+use crate::backend::host_grant;
+use crate::server::tests::{test_state, token_for};
+use crate::server::{build_router, AppState};
+
+async fn send(state: &AppState, method: &str, uri: &str, key: &str, agent_token: Option<&str>, body: Option<serde_json::Value>) -> (StatusCode, serde_json::Value) {
+    let mut req = Request::builder().uri(uri).method(method).header("X-AuthKey", key);
+    if let Some(token) = agent_token {
+        req = req.header("X-Agent-Token", token);
+    }
+    let body = match body {
+        Some(v) => {
+            req = req.header("content-type", "application/json");
+            Body::from(v.to_string())
+        }
+        None => Body::empty(),
+    };
+    let resp = build_router(state.clone()).oneshot(req.body(body).unwrap()).await.unwrap();
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+}
+
+async fn caller_of(state: &AppState, key: &str, agent_token: Option<&str>) -> (StatusCode, Option<String>) {
+    let (status, v) = send(state, "GET", "/agentmux/identity/fallbacks", key, agent_token, None).await;
+    (status, v["caller"].as_str().map(str::to_string))
+}
+
+#[tokio::test]
+async fn a_grant_is_admitted_and_attributed_to_its_agent_whatever_header_the_request_carries() {
+    let state = test_state();
+    let (aria, bea) = (token_for(&state, "aria"), token_for(&state, "bea"));
+    let grant = host_grant::key_for_block("hg-route-aria", &aria);
+
+    assert_eq!(caller_of(&state, &grant, None).await, (StatusCode::OK, Some("uid-aria".into())));
+    assert_eq!(caller_of(&state, &grant, Some(&bea)).await, (StatusCode::OK, Some("uid-aria".into())), "a header cannot re-point a grant");
+    // The instance key is still the person's: attributed to nobody.
+    assert_eq!(caller_of(&state, &state.auth_key, None).await, (StatusCode::OK, None));
+}
+
+#[tokio::test]
+async fn a_grant_is_refused_on_the_app_socket_and_on_a_route_that_acts_for_the_person() {
+    let state = test_state();
+    let aria = token_for(&state, "aria");
+    let grant = host_grant::key_for_block("hg-route-refused", &aria);
+
+    let (status, v) = send(&state, "GET", "/ws", &grant, None, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{v}");
+    assert!(v["error"].as_str().unwrap_or("").contains("app's own"), "{v}");
+
+    let body = serde_json::json!({ "block_id": "hg-no-such-block", "body": "x", "msg_id": "m", "recipients": 1 });
+    let (status, v) = send(&state, "POST", "/agentmux/agent/broadcast", &grant, None, Some(body)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{v}");
+}
+
+#[tokio::test]
+async fn a_grant_that_names_no_agent_or_is_not_held_is_not_served() {
+    let state = test_state();
+    // Its token is no agent's: it must not be served as the person's own request.
+    let stale = host_grant::key_for_block("hg-route-stale", "no-such-agent-token");
+    assert_eq!(caller_of(&state, &stale, None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(caller_of(&state, "amxh_not-a-grant-srv-holds", None).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_grant_ends_with_its_block() {
+    let state = test_state();
+    let aria = token_for(&state, "aria");
+    let grant = host_grant::key_for_block("hg-route-ends", &aria);
+    assert_eq!(caller_of(&state, &grant, None).await.0, StatusCode::OK);
+    host_grant::revoke_block("hg-route-ends");
+    assert_eq!(caller_of(&state, &grant, None).await.0, StatusCode::UNAUTHORIZED);
+}

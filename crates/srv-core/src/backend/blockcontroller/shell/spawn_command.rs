@@ -57,7 +57,7 @@ impl ShellController {
                 dest,
                 what,
                 askpass_secret,
-                &self.auth_key,
+                &self.pane_key(),
                 &self.block_id,
             ));
         }
@@ -248,6 +248,31 @@ impl ShellController {
         c
     }
 
+    /// What a pane's processes hold where the instance key goes: the grant of the agent the pane is, or is a shell of; a
+    /// person's terminal holds the key, as `muxsh` and `muxspect` there act as the person.
+    pub(super) fn pane_key(&self) -> String {
+        let agent_block = self.agent_block_of_shell().unwrap_or_else(|| self.block_id.clone());
+        self.mstore
+            .as_ref()
+            .and_then(|mstore| crate::backend::host_grant::key_for_agent_block(mstore, &agent_block))
+            .unwrap_or_else(|| {
+                if agent_block != self.block_id {
+                    tracing::warn!(block_id = %self.block_id, agent_block, "an agent's shell has no grant for its agent, so it keeps the instance key");
+                }
+                self.auth_key.clone()
+            })
+    }
+
+    /// The agent block this pane is a shell of: the block it is a sub-block of, when that block lists it among its own
+    /// sub-blocks. Both ends of that link are written only by srv (`createsubblock` and the shell's own create), never by a
+    /// client's meta write, so a pane cannot arrange to be taken for another agent's shell.
+    fn agent_block_of_shell(&self) -> Option<String> {
+        let mstore = self.mstore.as_ref()?;
+        let parent = mstore.get::<obj::Block>(&self.block_id).ok().flatten()?.parentoref.strip_prefix("block:")?.to_string();
+        let lists_this_shell = |b: obj::Block| b.subblockids.is_some_and(|ids| ids.contains(&self.block_id));
+        mstore.get::<obj::Block>(&parent).ok().flatten().is_some_and(lists_this_shell).then_some(parent)
+    }
+
     /// The pane's endpoint and key, the sanitiser, and the PtyShell's gh and git guards,
     /// applied to every kind of command.
     pub(super) fn apply_pane_env(&self, cmd: &mut CommandBuilder, block_meta: &MetaMapType) {
@@ -258,8 +283,9 @@ impl ShellController {
         if let Ok(local_url) = std::env::var("AGENTMUX_LOCAL_URL") {
             cmd.env("AGENTMUX_LOCAL_URL", &local_url);
         }
-        if !self.auth_key.is_empty() {
-            cmd.env("AGENTMUX_AUTH_KEY", &self.auth_key);
+        let key = self.pane_key();
+        if !key.is_empty() {
+            cmd.env("AGENTMUX_AUTH_KEY", &key);
         }
 
         // For every kind of command, not just the interactive shell: a direct-spawn

@@ -17,10 +17,11 @@ import { VaultEntryForm, type VaultFormTarget } from "./vault-entry-form";
 import { VaultHistoryDialog } from "./vault-history";
 import { VaultRevealDialog } from "./vault-reveal";
 import { VaultVersionsDialog } from "./vault-versions";
-import { markOf, proposalWaiting } from "./vault-changes";
 import { EXPIRING_SOON_DAYS, expiryOf, formatWhen } from "./vault-format";
 import { CARD_BRANDS } from "./vault-card";
 import { kindsIn, SECTION_LABELS, vaultKind } from "./vault-kinds";
+import { kindIcon } from "./vault-kind-style";
+import { StatusPills } from "./vault-status-pills";
 import { copyCheck, machineCopy, MachineCopyLine } from "./vault-source";
 import { CopyPlaceButton, isBacked, isLinked, LinkedBadges, LinkedDetails } from "./vault-linked";
 import { ensureBrowserProfiles, profileById } from "@/app/view/browser/browser-profiles";
@@ -99,11 +100,6 @@ function EntryDetails(props: { entry: VaultEntryInfo; showVault: boolean; onErro
             <Show when={expiryOf(props.entry.fields.expires)}>
                 {(x) => (
                     <div class={x().warn ? "vault-expiry vault-expiry-warn" : "vault-expiry"} {...tip(props.entry.fields.expires)}>
-                        <Show when={props.entry.kind === "card" && x().days < 0}>
-                            <Pill tone="error" icon="triangle-exclamation">
-                                {t("vault.entries.expired")}
-                            </Pill>{" "}
-                        </Show>
                         {x().text}
                     </div>
                 )}
@@ -116,24 +112,18 @@ function EntryDetails(props: { entry: VaultEntryInfo; showVault: boolean; onErro
     );
 }
 
-/** An entry's label, a card's Default pill, and a linked entry's badges. */
+/** An entry's kind chip (in its section's colour, with the kind's icon), its label, its status pills (vault-status-pills.tsx), and a
+ *  linked entry's badges. The chip is decoration: the kind is in its own column, or its section's name. */
 function EntryLabel(props: { entry: VaultEntryInfo }): JSX.Element {
     return (
-        <>
-            <span>{props.entry.label}</span>
-            <Show when={proposalWaiting(props.entry.id)}>
-                <Pill tone="warn" icon="triangle-exclamation" class="vault-agent-mark">
-                    {t("vault.changes.proposalWaiting")}
-                </Pill>
-            </Show>
-            <Show when={markOf(props.entry.id)}>{(mark) => <Pill tone="accent" class="vault-agent-mark">{mark()}</Pill>}</Show>
-            <Show when={props.entry.kind === "card" && props.entry.fields.default === "yes"}>
-                <Pill tone="accent" class="vault-default-pill">
-                    {t("vault.entries.default")}
-                </Pill>
-            </Show>
+        <span class="vault-entry-title">
+            <span class="vault-kind-chip" aria-hidden="true" {...tip(vaultKind(props.entry.kind)?.label)}>
+                <i class={`fa-solid fa-${kindIcon(props.entry.kind)}`} />
+            </span>
+            <span class="vault-entry-label">{props.entry.label}</span>
+            <StatusPills entry={props.entry} />
             <LinkedBadges entry={props.entry} />
-        </>
+        </span>
     );
 }
 

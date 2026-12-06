@@ -209,8 +209,12 @@
 }
 
 .vault-change__from {
-    color: var(--secondary-text-color);
+    color: var(--error-text-color);
     text-decoration: line-through;
+}
+
+.vault-change__to {
+    color: var(--success-text-color);
 }
 
 .vault-change__reason {
@@ -223,6 +227,42 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
+}
+
+// A row's title: the kind chip, the label and the status pills, wrapping together. The chip takes its section's colour
+// (`--vault-type`, set by `.vault-section--*`): a wash of it with a line, and the icon in the colour mixed toward the text, so the
+// icon is what says the kind and the hue only repeats the section. Colour never carries a status: that is the pills, with words.
+.vault-entry-title {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    vertical-align: middle;
+}
+
+.vault-kind-chip {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 1.9em;
+    height: 1.9em;
+    border: 1px solid color-mix(in srgb, var(--vault-type, var(--secondary-text-color)) 55%, transparent);
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--vault-type, var(--secondary-text-color)) 20%, transparent);
+    color: color-mix(in srgb, var(--vault-type, var(--secondary-text-color)) 50%, var(--main-text-color));
+    font-size: var(--text-sm);
+}
+
+.vault-entry-label {
+    font-weight: 600;
+    min-width: 0;
+}
+
+.vault-status-pills {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
 }
 
 .vault-agent-mark {
