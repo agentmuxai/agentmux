@@ -307,7 +307,9 @@ declared_routes! {
     /// The routes of `agent_routes`, each with what is decided about it.
     fn agent_routes_declared, AGENT_ROUTES;
     // An agent's own waiting messages, pulled instead of typed into a pane (SPEC_TMUX_SUPPORT §7.2).
+    // `inbox` reads unread messages and marks nothing; `ack` marks what the reader has.
     POST "/agentmux/reactive/inbox", Always => jekt_inbox::handle_inbox;
+    POST "/agentmux/reactive/inbox/ack", Always => jekt_inbox::handle_ack;
     POST "/agentmux/jobs", Always => cron::handle_cron_create;
     DELETE "/agentmux/jobs/:id", Always => cron::handle_cron_delete;
     PATCH "/agentmux/jobs/:id", Always => cron::handle_cron_patch;

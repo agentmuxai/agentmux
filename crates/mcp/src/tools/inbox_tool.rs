@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! `Message inbox` and `Message peek` — the tmux support spec §7.2: an agent's
-//! waiting messages, each with the marker block a delivery would render. `inbox` marks what
-//! it returns read (the message leaves the inbox); `peek` does not. A message whose marker is
-//! `ESCALATE=required` comes back as its marker with the body withheld and the status
-//! "waiting for the person": nothing here releases it (§7.5; the card is P4b).
+//! waiting messages, each with the marker block a delivery would render. `inbox` reads the
+//! unread messages and then acknowledges them (a second call) so they are marked read; if the
+//! acknowledgement is lost the next `inbox` returns them again rather than losing one. `peek`
+//! marks nothing. A message whose marker is `ESCALATE=required` comes back as its marker with
+//! the body withheld and the status "waiting for the person": nothing here releases it (§7.5;
+//! the card is P4b), and it is never acknowledged.
 
 use super::*;
 
@@ -15,9 +17,9 @@ pub(super) async fn call(name: &str, _arguments: &Value, cx: &ToolCtx<'_>) -> Re
     if local_url.is_empty() || auth_key.is_empty() {
         anyhow::bail!("AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. Is this agent pane opened via AgentMux?");
     }
-    let url = format!("{}/agentmux/reactive/inbox", local_url.trim_end_matches('/'));
+    let base = local_url.trim_end_matches('/');
     let resp = client
-        .post(&url)
+        .post(format!("{base}/agentmux/reactive/inbox"))
         .header(AUTH_KEY_HEADER, auth_key)
         .json(&serde_json::json!({ "peek": peek }))
         .timeout(crate::tool_helpers::INJECT_TIMEOUT)
@@ -46,7 +48,33 @@ pub(super) async fn call(name: &str, _arguments: &Value, cx: &ToolCtx<'_>) -> Re
         }
     }
     if !peek {
-        out.push_str("\n\n(Read: these messages are marked read and will not be delivered again. Use action \"peek\" to look without marking.)");
+        // Mark after the answer is in hand: a lost acknowledgement leaves them unread, so the next
+        // inbox returns them again rather than losing the message. A withheld one is never marked.
+        let msgids: Vec<&str> = messages
+            .iter()
+            .filter(|message| message.get("status").and_then(Value::as_str) != Some("waiting for the person"))
+            .filter_map(|message| message.get("msgid").and_then(Value::as_str))
+            .collect();
+        let marked = if msgids.is_empty() {
+            true
+        } else {
+            match client
+                .post(format!("{base}/agentmux/reactive/inbox/ack"))
+                .header(AUTH_KEY_HEADER, auth_key)
+                .json(&serde_json::json!({ "msgids": msgids }))
+                .timeout(crate::tool_helpers::INJECT_TIMEOUT)
+                .send()
+                .await
+            {
+                Ok(answer) => answer.status().is_success(),
+                Err(_) => false,
+            }
+        };
+        if marked {
+            out.push_str("\n\n(Read: these messages are marked read and will not be delivered again. Use action \"peek\" to look without marking.)");
+        } else {
+            out.push_str("\n\n(These could not be marked read; they will be returned again by the next inbox. Use action \"peek\" to look without marking.)");
+        }
     }
     Ok(out)
 }

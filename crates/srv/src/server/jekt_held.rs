@@ -184,6 +184,9 @@ pub(crate) enum ReplayOutcome {
     /// at delivery time with one log line instead of delivered stale
     /// (issue #3894).
     Expired,
+    /// The inbox marked it read, or another pass claimed it, between this pass
+    /// fetching it and its turn: nothing is delivered here.
+    Taken,
 }
 
 /// One pass: drop expired rows, then deliver to every target that is now
@@ -280,7 +283,9 @@ pub(crate) async fn replay_pass(state: &AppState) -> Vec<(String, ReplayOutcome)
                 // An expired row is gone — it cannot be retried — but it
                 // took a fetch slot, so it spends like a delivery: a target
                 // with a backlog of expired notices cannot crowd the pass.
-                ReplayOutcome::Expired | ReplayOutcome::Delivered => spent += 1,
+                // A row the inbox took (or another pass claimed) likewise
+                // spends its slot and does not stop the target's other rows.
+                ReplayOutcome::Expired | ReplayOutcome::Delivered | ReplayOutcome::Taken => spent += 1,
             }
         }
     }
@@ -308,6 +313,18 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
         );
         return ReplayOutcome::Expired;
     }
+    // The batch was fetched a moment ago; the inbox may have marked this row read since, or another
+    // pass may have claimed it. Claim it before touching the conversation, so a message is never both
+    // delivered here and handed to the inbox (a read row is never replayed either way).
+    let claimed = {
+        let mstore = state.mstore.clone();
+        let id = row.request_id.clone();
+        let now = agentmux_common::time::now_ms();
+        tokio::task::spawn_blocking(move || mstore.jekt_held_claim_for_replay(&id, now)).await.ok().and_then(Result::ok).unwrap_or(false)
+    };
+    if !claimed {
+        return ReplayOutcome::Taken;
+    }
     // The transcript-request fields are restored as accepted, never
     // recomputed: the replay addresses the target by UID, and the slug-keyed
     // recompute would lose a forced escalation.
@@ -328,12 +345,14 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
     // starting, restarting or stopping ("… try again shortly"), or its
     // controller gone between the look above and the delivery.
     if crate::backend::reactive::is_transient_delivery_error(&error) {
+        release_claim(state, &row.request_id).await;
         return ReplayOutcome::Deferred;
     }
     // Not signed in: wait for sign-in, uncounted (G6 counted it, so a
     // signed-out receiver lost its messages after 20 tries).
     if is_spawn_gate_refusal(&error) {
         mark_needs_login(&row.target_uid);
+        release_claim(state, &row.request_id).await;
         return ReplayOutcome::Deferred;
     }
     let attempts = tokio::task::spawn_blocking({
@@ -351,7 +370,16 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
         tracing::warn!(target_uid = %row.target_uid, error = %error, "durable jekt: dropped after repeated failures");
         return ReplayOutcome::Dropped;
     }
+    release_claim(state, &row.request_id).await;
     ReplayOutcome::Failed
+}
+
+/// Give back a replay pass's claim after a delivery that did not happen, so the row can be replayed
+/// (or read through the inbox) again.
+async fn release_claim(state: &AppState, request_id: &str) {
+    let mstore = state.mstore.clone();
+    let id = request_id.to_string();
+    let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_release_claim(&id)).await;
 }
 
 #[cfg(test)]
@@ -465,6 +493,34 @@ mod tests {
 
         row.target_agent = row.target_uid.clone();
         assert_eq!(request_from_held(&row).marker_target, None, "nothing to add when the name is the UID");
+    }
+
+    /// The race, the pass's side: a row the inbox marked read, or one another pass claimed, is skipped
+    /// before anything reaches a conversation — it is never both delivered and handed to the inbox.
+    #[tokio::test]
+    async fn a_read_or_claimed_row_is_skipped_by_the_replay() {
+        use crate::backend::reactive::types::InjectionRequest;
+        let state = crate::server::tests::test_state();
+        let now = agentmux_common::time::now_ms();
+        let req = InjectionRequest {
+            target_agent: "agenty".to_string(),
+            message: "hello".to_string(),
+            source_agent: Some("sender".to_string()),
+            request_id: Some("req-taken".to_string()),
+            ..Default::default()
+        };
+
+        let mut read = crate::server::jekt_hold::held_row(&req, "req-taken".to_string(), now);
+        read.target_uid = "uid-taken".to_string();
+        state.mstore.jekt_held_insert(&read).unwrap();
+        state.mstore.jekt_held_mark_read("uid-taken", &["req-taken".to_string()], now).unwrap();
+        assert_eq!(replay_one(&state, read).await, ReplayOutcome::Taken, "a read row is never delivered");
+
+        let mut claimed = crate::server::jekt_hold::held_row(&req, "req-taken-2".to_string(), now);
+        claimed.target_uid = "uid-taken".to_string();
+        state.mstore.jekt_held_insert(&claimed).unwrap();
+        assert!(state.mstore.jekt_held_claim_for_replay("req-taken-2", now).unwrap());
+        assert_eq!(replay_one(&state, claimed).await, ReplayOutcome::Taken, "a claimed row is not delivered twice");
     }
 }
 

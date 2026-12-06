@@ -403,6 +403,8 @@ pub(super) fn held_row(req: &InjectionRequest, request_id: String, now: i64) -> 
         channel_verified: req.channel_verified,
         is_transcript_request: req.is_transcript_request,
         transcript_request_escalate_forced: req.transcript_request_escalate_forced,
+        read_at_ms: 0,
+        claimed_at_ms: 0,
         files_json: req
             .files
             .as_ref()

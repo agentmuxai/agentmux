@@ -3992,6 +3992,8 @@ async fn a_held_delivery_keeps_its_verdict_and_shows_it_was_held() {
         channel_verified: None,
         is_transcript_request: false,
         transcript_request_escalate_forced: false,
+        read_at_ms: 0,
+        claimed_at_ms: 0,
         files_json: String::new(),
         sent_at_ms,
         expires_at_ms: sent_at_ms + 1,

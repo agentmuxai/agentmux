@@ -18,6 +18,9 @@ pub const HELD_PER_TARGET: i64 = 64;
 pub const HELD_PER_CHANNEL: i64 = 1000;
 /// How long a message is held (§2.1).
 pub const HELD_TTL_MS: i64 = 24 * 60 * 60 * 1000;
+/// How long a replay pass's claim on a row holds before the inbox (or another pass) may take it: a
+/// delivery in flight is far shorter than this, and a claim left by a crashed srv clears on its own.
+pub const CLAIM_TTL_MS: i64 = 5 * 60 * 1000;
 /// The most file bytes held for one agent for messages from other machines: the held rows keep the
 /// files in the attachment store for the hold, so what a verified peer can park there is bounded.
 pub const HELD_PEER_FILE_BYTES_PER_TARGET: u64 = 512 * 1024 * 1024;
@@ -42,6 +45,12 @@ pub struct HeldJekt {
     /// would lose a forced escalation (review of #3632).
     pub is_transcript_request: bool,
     pub transcript_request_escalate_forced: bool,
+    /// When `Message inbox` returned it, epoch ms (0 = unread). A read message is kept for its 24 h
+    /// expiry, is never replayed into a conversation, and `inbox`/`peek` no longer return it.
+    pub read_at_ms: i64,
+    /// When a replay pass claimed it for delivery (0 = free): the inbox skips it meanwhile, and a claim
+    /// older than [`CLAIM_TTL_MS`] is treated as gone so a crashed pass cannot strand a row.
+    pub claimed_at_ms: i64,
     /// The files sent with it, as the request's manifest JSON; '' for a
     /// text-only jekt (SPEC_JEKT_FILE_TRANSFER_2026_10_05.md §4.5). The
     /// files stay in this instance's attachment store meanwhile: a held
@@ -139,6 +148,8 @@ fn row_to_held(row: &Row) -> rusqlite::Result<HeldJekt> {
         channel_verified: verdict_from_sql(row.get("channel_verified")?),
         is_transcript_request: row.get::<_, i64>("is_transcript_request")? != 0,
         transcript_request_escalate_forced: row.get::<_, i64>("transcript_request_escalate_forced")? != 0,
+        read_at_ms: row.get("read_at_ms")?,
+        claimed_at_ms: row.get("claimed_at_ms")?,
         files_json: row.get("files_json")?,
         sent_at_ms: row.get("sent_at_ms")?,
         expires_at_ms: row.get("expires_at_ms")?,
@@ -190,8 +201,9 @@ impl Store {
                  message, priority, jekt_tier, delivery_tier,
                  sig_verified, reagent_verified, lan_verified, channel_verified,
                  is_transcript_request, transcript_request_escalate_forced, files_json,
-                 sent_at_ms, expires_at_ms, sender_expires_at_ms, attempts, last_error, hold_reason, wan_json)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?18, ?19, ?20, ?14, ?15, ?23, 0, '', ?21, ?22
+                 sent_at_ms, expires_at_ms, sender_expires_at_ms, attempts, last_error, hold_reason, wan_json,
+                 read_at_ms, claimed_at_ms)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?18, ?19, ?20, ?14, ?15, ?23, 0, '', ?21, ?22, 0, 0
               WHERE (SELECT COUNT(*) FROM db_jekt_held WHERE target_uid = ?2) < ?16
                 AND (SELECT COUNT(*) FROM db_jekt_held) < ?17",
             params![
@@ -233,7 +245,7 @@ impl Store {
                 "SELECT request_id FROM db_jekt_held
                   WHERE target_uid = ?1 AND source_agent = ?2 AND audit_source_uid = ?3
                     AND message = ?4 AND files_json = ?5 AND request_id != ?6
-                    AND attempts = 0 AND hold_reason = ''
+                    AND attempts = 0 AND hold_reason = '' AND read_at_ms = 0
                   ORDER BY sent_at_ms LIMIT 1",
                 params![held.target_uid, held.source_agent, held.audit_source_uid, held.message, held.files_json, held.request_id],
                 |r| r.get(0),
@@ -252,7 +264,8 @@ impl Store {
         let conn = self.conn().lock().unwrap();
         Ok(conn.execute(
             "DELETE FROM db_jekt_held
-              WHERE (hold_reason NOT IN (?2, ?4) AND expires_at_ms <= ?1)
+              WHERE (read_at_ms > 0 AND expires_at_ms <= ?1)
+                 OR (hold_reason NOT IN (?2, ?4) AND expires_at_ms <= ?1)
                  OR expires_at_ms + ?3 <= ?1
                  OR sender_expires_at_ms <= ?1",
             params![now_ms, crate::backend::cold_hold::REASON_IDLE, HELD_TTL_MS, crate::backend::cold_hold::REASON_QUOTA],
@@ -263,7 +276,7 @@ impl Store {
     pub fn jekt_held_targets(&self) -> Result<Vec<String>, StoreError> {
         let conn = self.conn().lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT target_uid FROM db_jekt_held GROUP BY target_uid ORDER BY MIN(sent_at_ms)",
+            "SELECT target_uid FROM db_jekt_held WHERE read_at_ms = 0 GROUP BY target_uid ORDER BY MIN(sent_at_ms)",
         )?;
         let rows = stmt.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<Result<Vec<String>, _>>()?)
@@ -275,7 +288,7 @@ impl Store {
         let conn = self.conn().lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT target_uid, MAX(target_agent), hold_reason, COUNT(*), MIN(sent_at_ms)
-               FROM db_jekt_held GROUP BY target_uid, hold_reason ORDER BY MIN(sent_at_ms)",
+               FROM db_jekt_held WHERE read_at_ms = 0 GROUP BY target_uid, hold_reason ORDER BY MIN(sent_at_ms)",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(HeldSummaryRow {
@@ -304,67 +317,83 @@ impl Store {
 
     /// [`Self::jekt_held_ready`] with the quota gate: a row held by quota mode goes when
     /// `gate.quota_open`, when the agent wrote output after it was sent, or at its expiry.
+    ///
+    /// Never a row `Message inbox` marked read (it is kept for its expiry, not replayed), and never one
+    /// a replay pass has claimed (it is being delivered now).
     pub fn jekt_held_ready_for(&self, target_uid: &str, limit: usize, gate: &ReplayGate) -> Result<Vec<HeldJekt>, StoreError> {
         use crate::backend::cold_hold::{REASON_IDLE, REASON_QUOTA};
         let conn = self.conn().lock().unwrap();
+        let stale_claim = gate.now_ms.saturating_sub(CLAIM_TTL_MS);
         let mut stmt = conn.prepare(
             "SELECT * FROM db_jekt_held
               WHERE target_uid = ?1
+                AND read_at_ms = 0
+                AND (claimed_at_ms = 0 OR claimed_at_ms < ?9)
                 AND (hold_reason NOT IN (?5, ?6)
                      OR (hold_reason = ?5 AND (?3 OR expires_at_ms <= ?4))
                      OR (hold_reason = ?6 AND (?7 OR sent_at_ms <= ?8 OR expires_at_ms <= ?4)))
               ORDER BY sent_at_ms ASC, request_id ASC LIMIT ?2",
         )?;
         let rows = stmt.query_map(
-            params![target_uid, limit as i64, gate.warm, gate.now_ms, REASON_IDLE, REASON_QUOTA, gate.quota_open, gate.active_at_ms],
+            params![target_uid, limit as i64, gate.warm, gate.now_ms, REASON_IDLE, REASON_QUOTA, gate.quota_open, gate.active_at_ms, stale_claim],
             row_to_held,
         )?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// One target's unexpired held messages, oldest first, at most `limit` — what `Message peek`
-    /// shows. Reads only: nothing is removed or marked read.
+    /// One target's unread, unexpired messages, oldest first, at most `limit` — what `Message inbox`
+    /// and `Message peek` show. Reads only: nothing is marked or removed. A message a replay pass has
+    /// claimed is skipped (it is being delivered to a conversation now).
     pub fn jekt_held_unread_for_target(&self, target_uid: &str, limit: usize, now_ms: i64) -> Result<Vec<HeldJekt>, StoreError> {
         let conn = self.conn().lock().unwrap();
+        let stale_claim = now_ms.saturating_sub(CLAIM_TTL_MS);
         let mut stmt = conn.prepare(
             "SELECT * FROM db_jekt_held
               WHERE target_uid = ?1
+                AND read_at_ms = 0
+                AND (claimed_at_ms = 0 OR claimed_at_ms < ?4)
                 AND expires_at_ms > ?2
                 AND (sender_expires_at_ms IS NULL OR sender_expires_at_ms > ?2)
               ORDER BY sent_at_ms ASC, request_id ASC LIMIT ?3",
         )?;
-        let rows = stmt.query_map(params![target_uid, now_ms, limit as i64], row_to_held)?;
+        let rows = stmt.query_map(params![target_uid, now_ms, limit as i64, stale_claim], row_to_held)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// `Message inbox`: one target's unexpired held messages, oldest first, at most `limit`. Every
-    /// row selected is returned; the ones `keep` does not name are deleted in the same transaction,
-    /// so reading a message consumes it and the replay loop cannot deliver one this call is handing
-    /// over. `keep` receives each row (the messages whose body must stay withheld) and must be pure.
-    pub fn jekt_held_take_unless<F>(&self, target_uid: &str, limit: usize, now_ms: i64, keep: F) -> Result<Vec<HeldJekt>, StoreError>
-    where
-        F: Fn(&HeldJekt) -> bool,
-    {
-        let mut conn = self.conn().lock().unwrap();
-        let tx = conn.transaction()?;
-        let rows: Vec<HeldJekt> = {
-            let mut stmt = tx.prepare(
-                "SELECT * FROM db_jekt_held
-                  WHERE target_uid = ?1
-                    AND expires_at_ms > ?2
-                    AND (sender_expires_at_ms IS NULL OR sender_expires_at_ms > ?2)
-                  ORDER BY sent_at_ms ASC, request_id ASC LIMIT ?3",
+    /// Mark messages read, as `Message inbox` does after it has written its answer: each row must be
+    /// `target_uid`'s and still unread. They are kept for their 24 h expiry (read rows are never
+    /// replayed) and are no longer returned by `inbox` or `peek`. Idempotent.
+    pub fn jekt_held_mark_read(&self, target_uid: &str, request_ids: &[String], now_ms: i64) -> Result<usize, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut changed = 0;
+        for request_id in request_ids {
+            changed += conn.execute(
+                "UPDATE db_jekt_held SET read_at_ms = ?3 WHERE request_id = ?1 AND target_uid = ?2 AND read_at_ms = 0",
+                params![request_id, target_uid, now_ms],
             )?;
-            let rows = stmt.query_map(params![target_uid, now_ms, limit as i64], row_to_held)?;
-            rows.collect::<Result<Vec<_>, _>>()?
-        };
-        for row in &rows {
-            if !keep(row) {
-                tx.execute("DELETE FROM db_jekt_held WHERE request_id = ?1", params![row.request_id])?;
-            }
         }
-        tx.commit()?;
-        Ok(rows)
+        Ok(changed)
+    }
+
+    /// Claim a row for one replay pass (`true` when this call got it). `inbox`/`peek` skip a claimed
+    /// row, and a claim older than [`CLAIM_TTL_MS`] is free again, so a crash cannot strand a message.
+    /// A row already marked read is never claimed.
+    pub fn jekt_held_claim_for_replay(&self, request_id: &str, now_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let stale_claim = now_ms.saturating_sub(CLAIM_TTL_MS);
+        let changed = conn.execute(
+            "UPDATE db_jekt_held SET claimed_at_ms = ?2
+              WHERE request_id = ?1 AND read_at_ms = 0 AND (claimed_at_ms = 0 OR claimed_at_ms < ?3)",
+            params![request_id, now_ms, stale_claim],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Give a claim back (the delivery did not happen), so the row can be replayed or read again.
+    pub fn jekt_held_release_claim(&self, request_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute("UPDATE db_jekt_held SET claimed_at_ms = 0 WHERE request_id = ?1", params![request_id])?;
+        Ok(())
     }
 
     /// Drop the held-for-cold and held-by-quota copies of a message the sender has now sent
@@ -441,6 +470,8 @@ mod tests {
             channel_verified: Some(true),
             is_transcript_request: true,
             transcript_request_escalate_forced: true,
+            read_at_ms: 0,
+            claimed_at_ms: 0,
             files_json: String::new(),
             sent_at_ms,
             expires_at_ms: sent_at_ms + HELD_TTL_MS,
@@ -695,10 +726,10 @@ mod idle_tests {
         assert_eq!(s.jekt_held_for_target("uid-y", 10).unwrap()[0].request_id, "a1", "a not-running hold is left alone");
     }
 
-    /// `peek` reads a target's messages and leaves every one of them held; `inbox` returns the same
-    /// rows and consumes all but the ones `keep` withholds. Only the target's own, unexpired rows.
+    /// `inbox` and `peek` read the same unread rows; marking read keeps the message for its expiry,
+    /// out of both calls and out of the replay. Only the target's own, unexpired rows.
     #[test]
-    fn peek_leaves_them_and_take_consumes_all_but_the_withheld_ones() {
+    fn marking_read_keeps_the_message_for_its_expiry_and_out_of_the_replay() {
         let s = Store::open_in_memory().unwrap();
         s.jekt_held_insert(&held("old", "uid-y", 100)).unwrap();
         s.jekt_held_insert(&held("new", "uid-y", 300)).unwrap();
@@ -709,27 +740,51 @@ mod idle_tests {
         assert_eq!(peeked.iter().map(|r| r.request_id.as_str()).collect::<Vec<_>>(), ["old", "new"], "oldest first, only this target, not the expired one");
         assert_eq!(s.jekt_held_unread_for_target("uid-y", 10, 1_000).unwrap().len(), 2, "peek marked nothing read");
 
-        let taken = s
-            .jekt_held_take_unless("uid-y", 10, 1_000, |row| row.request_id == "new")
-            .unwrap();
-        assert_eq!(taken.iter().map(|r| r.request_id.as_str()).collect::<Vec<_>>(), ["old", "new"], "the withheld row is still shown");
+        assert_eq!(s.jekt_held_mark_read("uid-y", &["old".to_string()], 1_000).unwrap(), 1);
+        assert_eq!(s.jekt_held_mark_read("uid-y", &["old".to_string()], 1_001).unwrap(), 0, "idempotent");
         let left = s.jekt_held_unread_for_target("uid-y", 10, 1_000).unwrap();
-        assert_eq!(left.iter().map(|r| r.request_id.as_str()).collect::<Vec<_>>(), ["new"], "read ones are consumed, the withheld one is kept");
-        assert_eq!(s.jekt_held_unread_for_target("uid-z", 10, 1_000).unwrap().len(), 1, "another target's inbox is untouched");
+        assert_eq!(left.iter().map(|r| r.request_id.as_str()).collect::<Vec<_>>(), ["new"], "a read one is out of the inbox");
+        let gate = ReplayGate { now_ms: 1_000, warm: true, quota_open: true, active_at_ms: 0 };
+        assert!(s.jekt_held_ready_for("uid-y", 10, &gate).unwrap().iter().all(|r| r.request_id != "old"), "and never replayed");
+
+        // A read row is kept in the table until its 24 h expiry, then dropped (an idle/quota row that
+        // was never read waits a whole TTL longer; a read one does not).
+        assert_eq!(s.jekt_held_delete_expired(100 + HELD_TTL_MS).unwrap(), 2, "the read one and the expired one");
+        assert_eq!(s.jekt_held_unread_for_target("uid-y", 10, 100 + HELD_TTL_MS).unwrap().len(), 1, "the unread one is still there");
 
         // A sender's expiry removes a row from both calls, as it does from the replay.
         s.jekt_held_insert(&HeldJekt { sender_expires_at_ms: Some(900), ..held("late", "uid-y", 800) }).unwrap();
         assert!(s.jekt_held_unread_for_target("uid-y", 10, 1_000).unwrap().iter().all(|r| r.request_id != "late"));
     }
 
-    /// The take and the delete happen under one connection lock: a row taken is gone by the time
-    /// the call returns, so a replay that starts after it finds nothing to deliver.
+    /// The race, both ways: a row a pass claimed is not handed to the inbox, and a row the inbox
+    /// marked read is never claimed by a pass.
     #[test]
-    fn a_taken_message_is_gone_before_the_call_returns() {
+    fn a_replay_claim_and_the_inbox_never_hand_out_the_same_row() {
         let s = Store::open_in_memory().unwrap();
         s.jekt_held_insert(&held("r1", "uid-y", 100)).unwrap();
-        let taken = s.jekt_held_take_unless("uid-y", 10, 1_000, |_| false).unwrap();
-        assert_eq!(taken.len(), 1);
-        assert!(s.jekt_held_ready_for("uid-y", 10, &ReplayGate { now_ms: 1_000, warm: true, quota_open: true, active_at_ms: 0 }).unwrap().is_empty());
+        let gate = ReplayGate { now_ms: 1_000, warm: true, quota_open: true, active_at_ms: 0 };
+
+        assert!(s.jekt_held_claim_for_replay("r1", 1_000).unwrap());
+        assert!(s.jekt_held_unread_for_target("uid-y", 10, 1_000).unwrap().is_empty(), "the inbox skips a row being delivered");
+        assert!(s.jekt_held_ready_for("uid-y", 10, &gate).unwrap().is_empty(), "and another pass does not take it");
+        s.jekt_held_release_claim("r1").unwrap();
+        assert_eq!(s.jekt_held_unread_for_target("uid-y", 10, 1_000).unwrap().len(), 1, "released, it is readable again");
+
+        s.jekt_held_mark_read("uid-y", &["r1".to_string()], 1_000).unwrap();
+        assert!(!s.jekt_held_claim_for_replay("r1", 1_000).unwrap(), "a read row is never replayed");
+        assert!(s.jekt_held_ready_for("uid-y", 10, &gate).unwrap().is_empty());
+    }
+
+    /// A claim left by a pass that crashed mid-delivery frees after `CLAIM_TTL_MS`, so no message is
+    /// stranded in the table.
+    #[test]
+    fn a_claim_left_by_a_crashed_pass_frees_after_its_ttl() {
+        let s = Store::open_in_memory().unwrap();
+        s.jekt_held_insert(&held("r1", "uid-y", 100)).unwrap();
+        assert!(s.jekt_held_claim_for_replay("r1", 1_000).unwrap());
+        let later = 1_000 + CLAIM_TTL_MS + 1;
+        assert_eq!(s.jekt_held_unread_for_target("uid-y", 10, later).unwrap().len(), 1, "the stale claim is ignored");
+        assert!(s.jekt_held_claim_for_replay("r1", later).unwrap(), "and can be taken again");
     }
 }

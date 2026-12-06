@@ -150,6 +150,8 @@ mod tests {
             channel_verified: None,
             is_transcript_request: false,
             transcript_request_escalate_forced: false,
+            read_at_ms: 0,
+            claimed_at_ms: 0,
             files_json: String::new(),
             sent_at_ms: 1_000,
             expires_at_ms: 1_000 + crate::backend::storage::jekt_held::HELD_TTL_MS,

@@ -21,6 +21,7 @@ POST /agentmux/notify	Always
 POST /agentmux/old-versions	Always
 POST /agentmux/reactive/ensure-signing-key	Always
 POST /agentmux/reactive/inbox	Always
+POST /agentmux/reactive/inbox/ack	Always
 POST /agentmux/reactive/inject	Handler
 POST /agentmux/reactive/inject-files	Handler
 POST /agentmux/reactive/poller/config	Always
