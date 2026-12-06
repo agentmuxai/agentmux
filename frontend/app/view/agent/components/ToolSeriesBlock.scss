@@ -1,0 +1,130 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+.tool-series {
+    min-height: 32px;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+
+    // The line is a row button of the kit: no frame of its own, the colour of the state it shows.
+    .tool-series-line {
+        display: flex;
+        align-items: center;
+        gap: var(--space-1);
+        width: 100%;
+        min-width: 0;
+        min-height: 32px;
+        padding: 0 var(--space-3);
+        border: 0;
+        background: none;
+        font: inherit;
+        font-size: var(--text-sm);
+        color: var(--secondary-text-color);
+        text-align: left;
+        white-space: nowrap;
+        cursor: pointer;
+    }
+
+    .tool-series-chevron,
+    .tool-series-icon {
+        flex-shrink: 0;
+        font-size: var(--text-xs);
+    }
+
+    .tool-series-name {
+        flex-shrink: 0;
+        color: var(--main-text-color);
+    }
+
+    .tool-series-site,
+    .tool-series-count,
+    .tool-series-failed {
+        flex-shrink: 0;
+
+        &::before {
+            content: "·";
+            margin-right: var(--space-1);
+        }
+    }
+
+    .tool-series-failed {
+        color: var(--error-text-color);
+    }
+
+    // The latest step takes the rest of the line and is cut from the right.
+    .tool-series-latest {
+        flex: 1 1 0;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+
+        &::before {
+            content: "·";
+            margin-right: var(--space-1);
+        }
+
+        &.tool-series-latest--running {
+            color: var(--warning-text-color);
+        }
+
+        &.tool-series-latest--failed {
+            color: var(--error-text-color);
+        }
+
+        &.tool-series-latest--waiting {
+            color: var(--warning-text-color);
+            font-weight: 600;
+        }
+    }
+
+    &.tool-series--failed .tool-series-icon {
+        color: var(--error-text-color);
+    }
+
+    &.tool-series--waiting .tool-series-icon,
+    &.tool-series--waiting .tool-series-name {
+        color: var(--warning-text-color);
+    }
+}
+
+// The hover list, in the peek panel (a portal: outside .tool-series).
+.tool-series-peek .tool-series-steps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    column-gap: var(--space-2);
+    font-size: var(--text-sm);
+
+    .tool-series-step {
+        display: contents;
+    }
+
+    .tool-series-step-n {
+        text-align: right;
+        color: var(--secondary-text-color);
+    }
+
+    .tool-series-step-label {
+        overflow-wrap: anywhere;
+    }
+
+    .tool-series-step-state {
+        color: var(--secondary-text-color);
+    }
+
+    .tool-series-step--failed .tool-series-step-state {
+        color: var(--error-text-color);
+    }
+
+    .tool-series-step--running .tool-series-step-state,
+    .tool-series-step--waiting .tool-series-step-state {
+        color: var(--warning-text-color);
+    }
+
+    .tool-series-step--success .tool-series-step-state {
+        color: var(--success-text-color);
+    }
+}

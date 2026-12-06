@@ -47,6 +47,30 @@ export interface HiddenRunNode {
     open: boolean;
     /** The ids it hides, in order. */
     hiddenIds: string[];
+    /**
+     * Set when the run is not rows a switch hides but a series of Browser calls folded into one live line
+     * (virtualization/tool-series.ts); the line is drawn from this, and `counts`/`failed` still describe the run.
+     */
+    series?: ToolSeries;
+}
+
+/** One Browser call in a series, as the hover list shows it. */
+export interface ToolSeriesStep {
+    id: string;
+    /** The call as the row says it: "click · e12". */
+    label: string;
+    status: ToolNode["status"];
+    /** The call waits on the person (a hand-off, a click approval): its answer says so, or the provider gated it. */
+    waiting: boolean;
+}
+
+/** A run of two or more consecutive Browser calls, folded into one line that follows the latest call. */
+export interface ToolSeries {
+    /** The page's host, from the latest call that named a URL; null until one does. */
+    site: string | null;
+    steps: ToolSeriesStep[];
+    /** What the line itself must show whatever the latest step is: a step that failed, or one waiting on the person. */
+    attention: "failed" | "waiting" | null;
 }
 
 export type HiddenKind = "tool" | "thinking" | "jekt" | "agent_message" | "note" | "setup";
