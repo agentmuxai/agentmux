@@ -32,7 +32,7 @@ pub const DESKTOP: &str = "desktop control can launch programs on the host, so c
 /// Generic gateways that reach everything else.
 pub const GATEWAY: &str = "this is a generic gateway to the host that container agents can't use. Use the specific tool for what you need.";
 /// A streamed Browser pane runs its page in the server's own network position.
-pub const STREAMED_BROWSER: &str = "a streamed page runs with the server's own network reach, which a container agent does not have. Use your own Browser tool.";
+pub const STREAMED_BROWSER: &str = "a streamed page runs with the server's own network reach, which an agent does not have. Use your own Browser tool.";
 /// Reading host files for the windows.
 pub const HOST_FILES: &str = "this reads files on the host for the app's windows. A container agent reads its own files in /workspace directly; \
                           to show one in a pane, open it with the editor.";
@@ -47,6 +47,8 @@ pub const SRV_DOES_IT: &str = "srv does this for container agents itself.";
 pub const INSTANCE_ONLY: &str = "this route is for other AgentMux instances, not for agents.";
 /// The local hook an event job offers to scripts on this computer.
 pub const LOCAL_SCRIPTS: &str = "this is the hook a job offers to scripts on this computer, with its own secret; an agent starts a job with Run now.";
+/// The generic gateway that writes any object, as a host agent's grant meets it.
+pub const HOST_GATEWAY: &str = "this is the generic gateway that writes any object, so a host agent's credential is not accepted on it. Use the specific tool for what you need.";
 /// What a path with no entry is told.
 pub const UNCLASSIFIED: &str = "this route has not been classified for container agents yet. Ask your leader to have its audience set.";
 
@@ -156,6 +158,25 @@ pub fn audience_of(path: &str, served: Served) -> Option<Audience> {
     }
 }
 
+/// The app-only routes a host agent's own tools call (key fetch, health beat, pane binding): open to its grant.
+const HOST_KEEPS: [&str; 3] = ["/agentmux/agents/self/keys", "/api/v1/agent/self/mcp-beat", "/agentmux/reactive/register"];
+
+/// Why a host agent's grant may not call `path`, or `None` when it may. The grant reaches what the instance key reached, minus the
+/// app's own plumbing ([`Audience::AppOnly`], except [`HOST_KEEPS`]) and the generic gateway. It reads the same entries as a
+/// container agent's list, so the two cannot drift.
+pub fn host_grant_refusal(path: &str, served: Served) -> Option<&'static str> {
+    if path == "/agentmux/service" {
+        return Some(HOST_GATEWAY);
+    }
+    if HOST_KEEPS.contains(&path) {
+        return None;
+    }
+    match audience_of(path, served) {
+        Some(Audience::AppOnly(why)) => Some(why),
+        _ => None,
+    }
+}
+
 /// Where srv's own routes live. A path under one that is neither served nor named might be a route the
 /// table does not know, so it is refused.
 const ROUTE_NAMESPACES: [&str; 2] = ["/api/", "/agentmux/"];
@@ -232,6 +253,18 @@ mod tests {
         assert!(!route_matches("/docsite/*path", "/docsite/"));
         assert!(route_matches("/", "/"));
         assert!(!route_matches("/", "/x"));
+    }
+
+    /// What a host agent's grant is refused, and what its tools still reach.
+    #[test]
+    fn a_host_grant_is_refused_the_apps_plumbing_and_the_gateway_but_not_what_its_tools_call() {
+        let served: Served = |_| true;
+        for path in ["/agentmux/service", "/api/v1/host/vault", "/api/messaging/discord/send", "/agentmux/reactive/ensure-signing-key", "/webhook/x"] {
+            assert!(host_grant_refusal(path, served).is_some(), "{path}");
+        }
+        for path in HOST_KEEPS.iter().copied().chain(["/api/v1/shell/create", "/api/v1/askpass", "/agentmux/wps/publish", "/agentmux/file", "/agentmux/work"]) {
+            assert_eq!(host_grant_refusal(path, served), None, "{path}");
+        }
     }
 
     /// Every entry names the capability it needs, or says it is the app's, so the boundary reads in
