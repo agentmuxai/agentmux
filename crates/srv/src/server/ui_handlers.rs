@@ -791,7 +791,8 @@ pub(crate) async fn proxy_value(
     let host = get_host_ipc(state).await.map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))?;
     // Noted again as the input goes out: a click that waited for the person's approval
     // opens its popup long after the call resolved its pane (browser_agent_calls.rs).
-    if let Some(pane) = body.get("block_id").and_then(|v| v.as_str()) {
+    let body_pane = body.get("block_id").and_then(|v| v.as_str()).map(str::to_string);
+    if let Some(pane) = body_pane.as_deref() {
         crate::server::browser_agent_calls::note(&banner_for(pane).0);
     }
     let host_resp = proxy_to_host_timeout(state, &host, route, body, Some(timeout))
@@ -803,6 +804,11 @@ pub(crate) async fn proxy_value(
             .and_then(|v| v.as_str())
             .unwrap_or("unknown host error")
             .to_string();
+        // A click refused because its page is not being shown says which tab the pane is in.
+        let err = match body_pane {
+            Some(pane) => crate::server::browser_hidden_pane::with_tab(&state.mstore, &banner_for(&pane).0, err),
+            None => err,
+        };
         return Err((StatusCode::BAD_REQUEST, err));
     }
     Ok(host_resp.get("data").cloned().unwrap_or(serde_json::Value::Null))
