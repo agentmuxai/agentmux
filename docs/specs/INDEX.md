@@ -276,6 +276,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 |---|---|---|---|---|
 | [`SPEC_PANE_ATTACHED_PANEL_SIZE_TAG_2026_12_05`](SPEC_PANE_ATTACHED_PANEL_SIZE_TAG_2026_12_05.md) | A small panel over a browser page: the size tag, as a reusable "pane-attached panel" | active | 2026-12-05 |  |
 | [`SPEC_TMUX_SUPPORT_2026_12_05`](SPEC_TMUX_SUPPORT_2026_12_05.md) | SPEC: tmux support: a durable-SSH fallback, tmux sessions as AgentMux tabs and panes, and messages for agents that live in tmux | active | 2026-12-05 |  |
+| [`SPEC_VAULT_PANE_READABILITY_COLOUR_ESSENTIALS_AND_INSTANT_DETAILS_2026_12_05`](SPEC_VAULT_PANE_READABILITY_COLOUR_ESSENTIALS_AND_INSTANT_DETAILS_2026_12_05.md) | Spec: The Vault pane is easy to scan: colour, only the essentials on a row, the rest in an instant panel, and a changes strip nobody misses | active | 2026-12-05 |  |
 | [`SPEC_PANE_RESIZE_LIVE_CONTENT_2026_12_04`](SPEC_PANE_RESIZE_LIVE_CONTENT_2026_12_04.md) | Pane resize: content that follows the border | active | 2026-12-04 |  |
 | [`SPEC_SERVER_KINDS_DESKTOP_HEADLESS_WEB_2026_12_04`](SPEC_SERVER_KINDS_DESKTOP_HEADLESS_WEB_2026_12_04.md) | Spec: Desktop, Headless and AgentMux Web: one table of where they differ, and one place in the code that decides it | active | 2026-12-04 |  |
 | [`REPORT_APP_ICON_FINAL_2026_12_03`](REPORT_APP_ICON_FINAL_2026_12_03.md) | REPORT: the AgentMux app icon, final form (#49133, #49136, #49191) | implemented | 2026-12-03 |  |
