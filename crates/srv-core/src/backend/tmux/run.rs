@@ -123,6 +123,10 @@ pub(crate) async fn execute(launch: Launch, timeout: Duration) -> Result<Output,
         command.no_window();
     }
     crate::backend::pane_env::sanitize_process_command(&mut command);
+    // After the sanitizing, as `HostSsh` does: askpass needs srv's address and its own key.
+    for (key, value) in &launch.env {
+        command.env(key, value);
+    }
     let mut child = command.spawn().map_err(|error| RunError::Spawn {
         program: launch.program.display().to_string(),
         detail: error.to_string(),

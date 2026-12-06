@@ -57,6 +57,7 @@ fn a_program_that_is_not_there_is_reported_where_it_was() {
     let launch = Launch {
         program: PathBuf::from("amx-no-such-program-xyz"),
         args: Vec::new(),
+        env: Vec::new(),
     };
     let error = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -73,6 +74,7 @@ fn sh(line: &str) -> Launch {
     Launch {
         program: PathBuf::from("/bin/sh"),
         args: vec!["-c".to_string(), line.to_string()],
+        env: Vec::new(),
     }
 }
 

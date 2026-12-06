@@ -103,6 +103,11 @@ fn ssh_gets_one_quote_per_word_and_no_terminal() {
         "never wait at a prompt: {:?}",
         launch.args
     );
+    assert!(
+        launch.env.is_empty(),
+        "no pane, so no askpass: {:?}",
+        launch.env
+    );
     let remote = launch.args.last().expect("a remote command");
     assert!(remote.contains("'/opt/my tmux'"), "{remote}");
     assert!(remote.contains(r#"'a'\''b\;'"#), "{remote}");
@@ -152,6 +157,12 @@ fn ssh_gets_the_same_search_as_one_quoted_command() {
         return;
     }
     let launch = Transport::Ssh(ssh_dest()).shell(FIND_SCRIPT).unwrap();
+    assert!(
+        launch.args.iter().any(|arg| arg == "-oBatchMode=yes"),
+        "a probe with nowhere to ask stays in BatchMode: {:?}",
+        launch.args
+    );
+    assert!(launch.env.is_empty());
     let remote = launch.args.last().expect("a remote command");
     assert!(remote.starts_with("sh -c 's=${SHELL:-}"), "{remote}");
     // The wrapper and the script are quoted whole, so the remote login shell hands them to `sh`
@@ -161,4 +172,34 @@ fn ssh_gets_the_same_search_as_one_quoted_command() {
         remote.ends_with(&format!("tmux-probe {script}")),
         "{remote}"
     );
+}
+
+#[test]
+fn a_panes_askpass_environment_is_what_the_probe_ssh_runs_with() {
+    if ssh::binary().is_none() {
+        eprintln!("skipped: no ssh on this machine");
+        return;
+    }
+    let askpass = [
+        (
+            "SSH_ASKPASS".to_string(),
+            "/opt/agentmux-bashwrap".to_string(),
+        ),
+        ("SSH_ASKPASS_REQUIRE".to_string(), "force".to_string()),
+    ];
+    let launch = Transport::Ssh(ssh_dest())
+        .shell_with(FIND_SCRIPT, &askpass)
+        .unwrap();
+    assert!(
+        !launch.args.iter().any(|arg| arg == "-oBatchMode=yes"),
+        "the pane can be asked, so BatchMode stays off: {:?}",
+        launch.args
+    );
+    assert_eq!(launch.env, askpass);
+    assert_eq!(launch.args.first().map(String::as_str), Some("-T"));
+    let version = Transport::Ssh(ssh_dest())
+        .tmux_with("/opt/tmux", None, &["-V"], &askpass)
+        .unwrap();
+    assert!(!version.args.iter().any(|arg| arg == "-oBatchMode=yes"));
+    assert_eq!(version.env, askpass);
 }

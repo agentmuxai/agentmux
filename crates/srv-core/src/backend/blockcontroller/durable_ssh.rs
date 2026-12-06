@@ -1336,7 +1336,13 @@ impl Run {
         let Ok(name) = tmux::SessionName::from_id(&self.session) else {
             return false;
         };
-        let probe = match tmux::probe_cached(&self.conn, self.tmux_path.as_deref()).await {
+        let probe = match tmux::probe_cached_with(
+            &self.conn,
+            self.tmux_path.as_deref(),
+            &self.host.env,
+        )
+        .await
+        {
             Ok(probe) => probe,
             // No tmux on the host (or too old): there is nothing to reattach, so the backend may
             // be chosen again. A failure that can pass keeps tmux, as above.
@@ -1360,7 +1366,13 @@ impl Run {
         if !self.tmux_allowed || tmux::known_missing(&self.conn) {
             return false;
         }
-        match tmux::probe_cached(&self.conn, self.tmux_path.as_deref()).await {
+        match tmux::probe_cached_with(
+            &self.conn,
+            self.tmux_path.as_deref(),
+            &self.host.env,
+        )
+        .await
+        {
             Ok(probe) if probe.version().supports_fallback() => true,
             // A definite answer (not found, too old) is remembered, so the pane's restart becomes
             // a plain terminal instead of asking again. A failure that can pass (a timeout, a

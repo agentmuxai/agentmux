@@ -27,6 +27,9 @@ use super::socket::Socket;
 pub(crate) struct Launch {
     pub program: PathBuf,
     pub args: Vec<String>,
+    /// Askpass variables for this ssh, applied after the usual sanitizing. Empty means the
+    /// command has nowhere to ask, so it runs with `BatchMode` and does not wait at a prompt.
+    pub env: Vec<(String, String)>,
 }
 
 /// The wrapper a fixed script of ours runs under: `sh -c <wrapper> tmux-probe <script>`.
@@ -99,8 +102,20 @@ impl Transport {
         socket: Option<&Socket>,
         args: &[&str],
     ) -> Result<Launch, RunError> {
+        self.tmux_with(tmux_path, socket, args, &[])
+    }
+
+    /// [`tmux`] for a person's pane: `askpass` is that pane's askpass environment, and an SSH
+    /// command then asks there instead of refusing the login. Empty `askpass` is [`tmux`].
+    pub(crate) fn tmux_with(
+        &self,
+        tmux_path: &str,
+        socket: Option<&Socket>,
+        args: &[&str],
+        askpass: &[(String, String)],
+    ) -> Result<Launch, RunError> {
         let words = words(socket, args);
-        self.command(PathBuf::from(tmux_path), &words)
+        self.command(PathBuf::from(tmux_path), &words, askpass)
     }
 
     /// A fixed POSIX script on the connection, run through the connection's login shell when it
@@ -108,6 +123,15 @@ impl Transport {
     /// of ours (the probe's search), never text from outside, and it reaches the shell as an
     /// argument rather than inside a command line.
     pub(crate) fn shell(&self, script: &str) -> Result<Launch, RunError> {
+        self.shell_with(script, &[])
+    }
+
+    /// [`shell`] for a person's pane. See [`Transport::tmux_with`].
+    pub(crate) fn shell_with(
+        &self,
+        script: &str,
+        askpass: &[(String, String)],
+    ) -> Result<Launch, RunError> {
         self.command(
             PathBuf::from("sh"),
             &[
@@ -116,20 +140,28 @@ impl Transport {
                 "tmux-probe".to_string(),
                 script.to_string(),
             ],
+            askpass,
         )
     }
 
-    fn command(&self, program: PathBuf, words: &[String]) -> Result<Launch, RunError> {
+    fn command(
+        &self,
+        program: PathBuf,
+        words: &[String],
+        askpass: &[(String, String)],
+    ) -> Result<Launch, RunError> {
         match self {
             Transport::Local => Ok(Launch {
                 program,
                 args: words.to_vec(),
+                env: Vec::new(),
             }),
             Transport::Wsl(distro) => {
                 let launch = wsl::launch(distro, &program.to_string_lossy(), words, "");
                 Ok(Launch {
                     program: PathBuf::from("wsl.exe"),
                     args: launch.args,
+                    env: Vec::new(),
                 })
             }
             Transport::Ssh(dest) => {
@@ -141,16 +173,19 @@ impl Transport {
                     "",
                     ssh::shared_control_dir().as_deref(),
                 );
-                // `launch` asks for a terminal (`-tt`) for a pane; a command read here wants none,
-                // and no login that would ask a question: a caller with a person's pane supplies
-                // its askpass environment (module docs).
+                // `launch` asks for a terminal (`-tt`) for a pane; a command read here wants none.
+                // With nowhere to ask, never prompt. A person's pane passes its askpass environment,
+                // and then ssh asks in that pane (as `HostSsh::command`).
                 if let Some(first) = args.first_mut() {
                     *first = "-T".to_string();
                 }
-                args.insert(1, "-oBatchMode=yes".to_string());
+                if askpass.is_empty() {
+                    args.insert(1, "-oBatchMode=yes".to_string());
+                }
                 Ok(Launch {
                     program: ssh_path,
                     args,
+                    env: askpass.to_vec(),
                 })
             }
         }
