@@ -14,6 +14,9 @@
 //! running anything. The result is cached per connection for the life of the connection; a
 //! reconnect forgets it ([`forget_connection`]), so a tmux installed or removed in between is
 //! seen. A failed probe is never cached.
+//!
+//! `<path> -V` is read from its last non-empty line, and from stderr only when stdout is empty,
+//! so a banner printed ahead of the version is not part of it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
@@ -337,7 +340,7 @@ async fn find_path(transport: &Transport, connection: &str) -> Result<String, Pr
     let output = run::execute(launch, PROBE_TIMEOUT)
         .await
         .map_err(|error| from_run_error(error, connection))?;
-    let found = last_path_line(&output.stdout_lossy());
+    let found = last_nonempty_line(&output.stdout_lossy());
     if output.success() {
         if let Some(found) = found.filter(|line| !line.chars().any(char::is_control)) {
             return Ok(found);
@@ -353,15 +356,25 @@ async fn find_path(transport: &Transport, connection: &str) -> Result<String, Pr
     })
 }
 
-/// The last non-empty line of the search's output. The script prints the path last, so a login
-/// profile that prints a banner on stdout cannot be mistaken for tmux.
-pub(super) fn last_path_line(stdout: &str) -> Option<String> {
-    stdout
-        .lines()
+/// The last non-empty trimmed line. The search script prints the path last, and `tmux -V` prints
+/// the version last, so a login profile that writes a banner on stdout is not the answer.
+pub(super) fn last_nonempty_line(text: &str) -> Option<String> {
+    text.lines()
         .map(str::trim)
         .rev()
         .find(|line| !line.is_empty())
         .map(str::to_string)
+}
+
+/// The version `tmux -V` printed. Stdout wins; stderr is used only when stdout is empty, and only
+/// the last non-empty line of that text is parsed.
+pub(super) fn version_from_output(stdout: &str, stderr: &str) -> Option<Version> {
+    let text = if stdout.trim().is_empty() {
+        stderr
+    } else {
+        stdout
+    };
+    Version::parse(&last_nonempty_line(text)?)
 }
 
 async fn read_version(transport: &Transport, path: &str) -> Result<Version, ProbeError> {
@@ -384,15 +397,17 @@ async fn read_version(transport: &Transport, path: &str) -> Result<Version, Prob
             detail: last_line(&output),
         });
     }
-    // `tmux -V` prints on stdout; a build that prints to stderr is read too rather than called
-    // unparseable over where the line went.
     let stdout = output.stdout_lossy();
+    let stderr = output.stderr_lossy();
+    if let Some(version) = version_from_output(&stdout, &stderr) {
+        return Ok(version);
+    }
     let text = if stdout.trim().is_empty() {
-        output.stderr_lossy()
+        stderr
     } else {
         stdout
     };
-    Version::parse(&text).ok_or_else(|| ProbeError::UnparseableVersion {
+    Err(ProbeError::UnparseableVersion {
         path: path.to_string(),
         output: text.trim().to_string(),
     })

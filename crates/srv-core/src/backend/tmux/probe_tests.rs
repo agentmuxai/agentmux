@@ -6,8 +6,8 @@
 //! `real_tests.rs`, against a real tmux; these run everywhere.
 
 use super::probe::{
-    forget_connection, known_missing, last_path_line, normalize_override, note_missing, probe,
-    ProbeError, EXTRA_PATHS, FIND_SCRIPT,
+    forget_connection, known_missing, last_nonempty_line, normalize_override, note_missing, probe,
+    version_from_output, ProbeError, EXTRA_PATHS, FIND_SCRIPT,
 };
 
 #[test]
@@ -96,15 +96,30 @@ fn the_search_takes_the_path_that_is_printed_last() {
     // The script prints the path last; a login profile that writes a banner first must not be
     // taken for tmux.
     assert_eq!(
-        last_path_line("Welcome to this host\n/opt/homebrew/bin/tmux\n\n"),
+        last_nonempty_line("Welcome to this host\n/opt/homebrew/bin/tmux\n\n"),
         Some("/opt/homebrew/bin/tmux".to_string())
     );
     assert_eq!(
-        last_path_line("/usr/bin/tmux\n"),
+        last_nonempty_line("/usr/bin/tmux\n"),
         Some("/usr/bin/tmux".to_string())
     );
-    assert_eq!(last_path_line("\n  \n"), None);
-    assert_eq!(last_path_line(""), None);
+    assert_eq!(last_nonempty_line("\n  \n"), None);
+    assert_eq!(last_nonempty_line(""), None);
+}
+
+#[test]
+fn the_version_is_the_line_printed_last() {
+    // A banner before `tmux -V` is not part of the version. Stdout wins over stderr.
+    let version = version_from_output("Welcome to this host\ntmux 3.3a\n\n", "tmux 9.9\n")
+        .expect("version line");
+    assert_eq!(version.major, 3);
+    assert_eq!(version.minor, 3);
+    assert_eq!(version.suffix, Some('a'));
+    assert_eq!(
+        version_from_output(" \n", "Welcome to this host\ntmux 3.3a\n"),
+        Some(version)
+    );
+    assert_eq!(version_from_output("Welcome to this host\n", ""), None);
 }
 
 #[tokio::test]
