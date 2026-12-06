@@ -145,32 +145,58 @@ pub(crate) fn float_default(on: bool, asked: Option<bool>, split: bool, open: us
     on && asked.is_none() && !split && open < MAX_FLOATERS
 }
 
-/// Make a browser open float when `agent:floatbrowsers` says so ([`float_default`], and under the shared rate limit
-/// of an agent's floating opens), with a floating browser's defaults. A background session is refused here when it
-/// would pass a cap ([`background_limit`]) or the shared rate limit.
-pub(crate) async fn float_by_setting(state: &crate::server::AppState, cmd: &mut CommandPaneOpenData, asked: Option<bool>) -> Result<(), String> {
-    let Some(agent) = cmd.opener.clone() else { return Ok(()) };
+/// Whether the agent's own pane is in a tab that is behind another: its workspace is open in a window, and that window
+/// shows another tab. A browser docked there is not shown to the person, and a click on it is refused (#49384). False
+/// when the pane or its workspace is unknown, and when no window has the workspace open (nothing shows any tab).
+pub(crate) fn own_tab_is_behind(mstore: &crate::backend::storage::store::Store, own: &str) -> bool {
+    use crate::backend::obj::{Window, Workspace};
+    let Some(target) = crate::backend::notify::router::resolve_click_target(mstore, own) else { return false };
+    let Some(workspace) = target.workspace_id.and_then(|w| mstore.get::<Workspace>(&w).ok().flatten()) else { return false };
+    !target.window_ids.is_empty()
+        && target.window_ids.iter().any(|w| mstore.get::<Window>(w).ok().flatten().is_some())
+        && !workspace.activetabid.is_empty()
+        && workspace.activetabid != target.tab_id
+}
+
+/// What a browser open that names no placement says when it floated because the agent's own tab is behind another.
+const FLOATED_BECAUSE_BEHIND: &str = "your own tab is behind another one, so this browser opened floating: a pane the person sees without it taking their focus, where you can click. Pass split or floating: false to dock it in your tab instead";
+
+/// Make a browser open float when it names no placement and either `agent:floatbrowsers` says so
+/// ([`float_default`], and under the shared rate limit of an agent's floating opens) or the agent's own tab is behind
+/// another (a docked browser would be in a tab nobody sees). A floating browser has its defaults. Whether it floated
+/// only because the tab is behind is the `Ok` value, for the answer to say so. A background session is refused here
+/// when it would pass a cap ([`background_limit`]) or the shared rate limit.
+pub(crate) async fn float_by_setting(state: &crate::server::AppState, cmd: &mut CommandPaneOpenData, asked: Option<bool>) -> Result<bool, String> {
+    let Some(agent) = cmd.opener.clone() else { return Ok(false) };
     if cmd.background {
         let (mine, all) = (live_background(state, Some(&agent)).await, live_background(state, None).await.len());
-        return background_limit(&mine, all).map_or_else(|| crate::server::deeplink_guard::check_place_rate(&agent), Err);
+        return background_limit(&mine, all).map_or_else(|| crate::server::deeplink_guard::check_place_rate(&agent).map(|()| false), Err);
     }
     let on = state.config_watcher.get_settings().extra.get(SETTING_FLOAT_BROWSERS).and_then(serde_json::Value::as_bool).unwrap_or(false);
     let split = cmd.split_direction.as_deref().is_some_and(|d| !d.is_empty());
     // The cheap checks first: the rate limit counts only an open that goes on to float.
-    if !on || asked.is_some() || split {
-        return Ok(());
+    if asked.is_some() || split || names_placement(cmd) {
+        return Ok(false);
+    }
+    let behind = !on && cmd.split_reference_block_id.as_deref().is_some_and(|own| own_tab_is_behind(&state.mstore, own));
+    if !on && !behind {
+        return Ok(false);
     }
     let open = live_floaters(state, &agent).await.len();
-    if float_default(on, asked, split, open) && crate::server::deeplink_guard::check_place_rate(&agent).is_ok() {
+    if float_default(true, asked, split, open) && crate::server::deeplink_guard::check_place_rate(&agent).is_ok() {
         cmd.floating = Some(true);
         cmd.floater_max_share = browser_defaults(cmd);
+        return Ok(behind);
     }
-    Ok(())
+    Ok(false)
 }
 
 /// The `data` of a browser open's answer: the pane, what it browses as, and for a floating open where its window went.
-pub(crate) fn open_answer(result: &crate::backend::rpc_types::PaneOpenResult, browsing_as: &str) -> serde_json::Value {
+pub(crate) fn open_answer(result: &crate::backend::rpc_types::PaneOpenResult, browsing_as: &str, floated_behind: bool) -> serde_json::Value {
     let mut data = serde_json::json!({ "pane": result.block_id, "browsing_as": browsing_as });
+    if floated_behind {
+        data["floated_because"] = serde_json::json!(FLOATED_BECAUSE_BEHIND);
+    }
     if let Some(placed) = &result.placed {
         data["placed"] = serde_json::json!(placed);
     }

@@ -746,7 +746,7 @@ pub(crate) async fn handle_ui_browser_open(
     if let Err(e) = crate::server::app_api::floater_place::for_browser(&mut cmd, &req, caller.as_ref().map(|c| &c.0)) {
         return err_response(StatusCode::BAD_REQUEST, e);
     }
-    if let Err(e) = crate::server::app_api::floater_place::float_by_setting(&state, &mut cmd, req.floating).await { return err_response(StatusCode::TOO_MANY_REQUESTS, e); }
+    let floated_behind = match crate::server::app_api::floater_place::float_by_setting(&state, &mut cmd, req.floating).await { Ok(f) => f, Err(e) => return err_response(StatusCode::TOO_MANY_REQUESTS, e) };
     let opener = cmd.opener.clone();
     crate::server::app_api::agent_tab_default::apply(&state, true, opener.as_deref(), &mut cmd);
     let mut meta = match crate::server::app_api::pane::build_pane_meta(&cmd) {
@@ -773,7 +773,7 @@ pub(crate) async fn handle_ui_browser_open(
         agent_id = %req.auth.agent_id, own_block = %own, pane = %result.block_id, url = %url, browsing_as = %browsing_as, from_container = grant.is_some(),
         "[ui-automation] browser open (agent-owned)"
     );
-    let mut data = crate::server::app_api::floater_place::open_answer(&result, &browsing_as);
+    let mut data = crate::server::app_api::floater_place::open_answer(&result, &browsing_as, floated_behind);
     if let (false, Some(o)) = (already.is_empty(), data.as_object_mut()) {
         o.insert("already_on_site".to_string(), json!(already));
     }
