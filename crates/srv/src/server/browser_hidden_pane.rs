@@ -10,13 +10,21 @@ use agentmux_common::browser_control_types::PAGE_NOT_SHOWN;
 use crate::backend::obj::{Block, Tab};
 use crate::backend::storage::store::Store;
 
+/// The pane a host request is about (its `block_id`), noted as an agent's call on it (see `browser_agent_calls`).
+pub(crate) fn noted_pane(body: &serde_json::Value) -> Option<String> {
+    let pane = body.get("block_id").and_then(|v| v.as_str())?.to_string();
+    crate::server::browser_agent_calls::note(&super::ui_handlers::banner_for(&pane).0);
+    Some(pane)
+}
+
 /// `refusal` with the pane's tab added, when it is the answer for a page that is not being shown and the pane's tab is
 /// known. Any other answer, and a pane whose tab is gone, comes back as it was.
-pub(crate) fn with_tab(mstore: &Store, pane: &str, refusal: String) -> String {
+pub(crate) fn with_tab(mstore: &Store, pane: Option<&str>, refusal: String) -> String {
     if !refusal.starts_with(PAGE_NOT_SHOWN) {
         return refusal;
     }
-    match tab_of(mstore, pane) {
+    let Some(pane) = pane else { return refusal };
+    match tab_of(mstore, &super::ui_handlers::banner_for(pane).0) {
         Some((tab_id, name)) => format!("{refusal}. The pane is in {}", tab_words(&tab_id, &name)),
         None => refusal,
     }
@@ -56,7 +64,7 @@ mod tests {
         let mut tab = store.get::<Tab>(&tab_id).unwrap().expect("its tab");
         tab.name = "Research".to_string();
         store.update(&mut tab).unwrap();
-        let answer = with_tab(&store, &block.oid, format!("{PAGE_NOT_SHOWN} (its tab is in the background), so it takes no clicks"));
+        let answer = with_tab(&store, Some(&block.oid), format!("{PAGE_NOT_SHOWN} (its tab is in the background), so it takes no clicks"));
         assert!(answer.ends_with(&format!(". The pane is in the tab \"Research\" (tab_id {tab_id})")), "{answer}");
     }
 
@@ -64,7 +72,7 @@ mod tests {
     fn another_answer_is_left_alone() {
         let store = Store::open_in_memory().unwrap();
         for other in ["the click was sent but the page never received it", "pane \"x\" is paused", ""] {
-            assert_eq!(with_tab(&store, "b1", other.to_string()), other);
+            assert_eq!(with_tab(&store, Some("b1"), other.to_string()), other);
         }
     }
 
@@ -72,6 +80,6 @@ mod tests {
     fn a_pane_whose_tab_is_unknown_gets_the_answer_as_it_was() {
         let store = Store::open_in_memory().unwrap();
         let answer = format!("{PAGE_NOT_SHOWN} (its tab is in the background)");
-        assert_eq!(with_tab(&store, "gone", answer.clone()), answer);
+        assert_eq!(with_tab(&store, Some("gone"), answer.clone()), answer);
     }
 }
