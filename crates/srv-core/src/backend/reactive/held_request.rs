@@ -101,6 +101,9 @@ pub fn held_marker(row: &HeldJekt, files: Option<&FilesDelivery>) -> HeldMarker 
     } else {
         crate::backend::reactive::sanitize::with_wan_pin_note(&sanitized, delivery_tier, &req)
     };
+    // A withheld body takes no file list either: `files.text` is built from sender-chosen names and
+    // local attachment-store paths, which is part of what the person has not released yet.
+    let files = if requires_stop { None } else { files };
     let marker = crate::backend::reactive::sanitize::wrap_jekt_message_full(
         &body,
         req.source_agent.as_deref(),
@@ -171,16 +174,35 @@ mod tests {
     }
 
     /// `ESCALATE=required` is withheld: the marker keeps the tag and the status fields, and srv's
-    /// fixed line stands in place of the message text.
+    /// fixed line stands in place of the message text. A file list is withheld with it.
     #[test]
-    fn a_required_message_shows_its_marker_and_never_its_body() {
+    fn a_required_message_shows_its_marker_and_never_its_body_or_files() {
         let held = row("sensitive", None, "the secret is hunter2");
-        let m = held_marker(&held, None);
+        let files = FilesDelivery {
+            delivered: 1,
+            text: "<attached_files>\n- sender-controlled-name.txt (/tmp/agentmux/attachments/abc)\n</attached_files>".to_string(),
+            ..Default::default()
+        };
+        let m = held_marker(&held, Some(&files));
         assert!(m.requires_stop);
         assert!(m.marker.contains("ESCALATE=required"), "{}", m.marker);
         assert!(m.marker.contains(WITHHELD_BODY), "{}", m.marker);
         assert!(!m.marker.contains("hunter2"), "the body is never in the marker: {}", m.marker);
+        assert!(!m.marker.contains("sender-controlled-name"), "nor a sender-chosen file name: {}", m.marker);
+        assert!(!m.marker.contains("/tmp/agentmux/attachments"), "nor a local path: {}", m.marker);
+        assert!(!m.marker.contains("FILES="), "nor a file count: {}", m.marker);
         assert!(held_requires_stop(&held));
+    }
+
+    /// A released message keeps its file list, as a delivery shows it.
+    #[test]
+    fn a_released_message_keeps_its_file_list() {
+        let held = row("", Some(true), "the build is green");
+        let files = FilesDelivery { delivered: 1, text: "<attached_files>\n- shot.png\n</attached_files>".to_string(), ..Default::default() };
+        let m = held_marker(&held, Some(&files));
+        assert!(!m.requires_stop);
+        assert!(m.marker.contains("FILES=1"), "{}", m.marker);
+        assert!(m.marker.contains("shot.png"), "{}", m.marker);
     }
 
     /// A verified sender's sensitive message is tagged but not stopped (the existing delivery rule),

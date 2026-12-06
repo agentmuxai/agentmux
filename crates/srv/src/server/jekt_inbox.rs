@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! `Message inbox` and `Message peek` — SPEC_TMUX_SUPPORT_2026_12_05.md §7.2 and
+//! `Message inbox` and `Message peek` — the tmux support spec §7.2 and
 //! §7.5, which agents that live in a tmux pane pull through their own tool
 //! instead of having a message typed into the pane.
 //!
@@ -66,12 +66,19 @@ pub(crate) async fn inbox(state: &AppState, uid: &str, peek: bool) -> Result<Inb
 
     let mut messages = Vec::with_capacity(rows.len());
     for row in &rows {
-        // The file list is prepared as the replay prepares it, then given back: reading a message
-        // must not charge the agent's next turn for files it has not been sent yet.
-        let mut req = request_from_held(row);
-        super::jekt_files::prepare(&mut req).await;
-        super::jekt_files::settle(&req, false);
-        let held = held_marker(row, req.files_delivery.as_ref());
+        // A withheld message releases nothing, not even its file list, so its files are not prepared.
+        let withheld = held_requires_stop(row);
+        let files = if withheld {
+            None
+        } else {
+            // The file list is prepared as the replay prepares it, then given back: reading a message
+            // must not charge the agent's next turn for files it has not been sent yet.
+            let mut req = request_from_held(row);
+            super::jekt_files::prepare(&mut req).await;
+            super::jekt_files::settle(&req, false);
+            req.files_delivery
+        };
+        let held = held_marker(row, files.as_ref());
         let status = if held.requires_stop {
             "waiting for the person"
         } else if peek {

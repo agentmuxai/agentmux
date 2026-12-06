@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! `Message inbox` and `Message peek` — SPEC_TMUX_SUPPORT_2026_12_05.md §7.2: an agent's
+//! `Message inbox` and `Message peek` — the tmux support spec §7.2: an agent's
 //! waiting messages, each with the marker block a delivery would render. `inbox` marks what
 //! it returns read (the message leaves the inbox); `peek` does not. A message whose marker is
 //! `ESCALATE=required` comes back as its marker with the body withheld and the status

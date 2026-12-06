@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! `Message inbox` / `Message peek` — the pull side of SPEC_TMUX_SUPPORT_2026_12_05.md
+//! `Message inbox` / `Message peek` — the pull side of the tmux support spec
 //! §7.2 and §7.5 (`server::jekt_inbox`).
 
 use super::*;
@@ -71,6 +71,28 @@ async fn an_escalate_required_message_is_withheld_and_kept_for_the_person() {
     let again = inbox(&state, "uid-req", false).await.unwrap();
     assert_eq!(again.count, 1, "inbox shows it again, still withheld");
     assert!(!again.messages[0].marker.contains("hunter2"));
+}
+
+/// A withheld message's file list is withheld too: it is built from sender-chosen names and local
+/// paths, and the person has released neither.
+#[tokio::test]
+async fn a_withheld_message_with_files_shows_neither_its_body_nor_its_files() {
+    let state = crate::server::tests::test_state();
+    let mut row = held("requ-files", "uid-req", "the secret is hunter2", "sensitive", None);
+    row.files_json = serde_json::to_string(&vec![agentmux_common::jekt_files::JektFile {
+        sha256: "ab".repeat(32),
+        name: "sender-controlled-name.txt".into(),
+        size: 3,
+    }])
+    .unwrap();
+    state.mstore.jekt_held_insert(&row).unwrap();
+
+    let inbox = inbox(&state, "uid-req", false).await.unwrap();
+    assert_eq!(inbox.count, 1);
+    assert_eq!(inbox.messages[0].status, "waiting for the person");
+    assert!(!inbox.messages[0].marker.contains("hunter2"), "{}", inbox.messages[0].marker);
+    assert!(!inbox.messages[0].marker.contains("sender-controlled-name"), "{}", inbox.messages[0].marker);
+    assert!(!inbox.messages[0].marker.contains("FILES="), "{}", inbox.messages[0].marker);
 }
 
 #[tokio::test]
