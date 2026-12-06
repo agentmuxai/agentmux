@@ -110,7 +110,9 @@ pub(crate) async fn handle_vault_update(State(state): State<AppState>, caller: O
     if pane.is_none() {
         return error(StatusCode::FORBIDDEN, "update needs to know which agent asks (its token or its signed identity, neither of which verified): the Vault records who changed each entry; respawn the agent if it has neither");
     }
-    let request = body.request;
+    // The pane a proposal's card is drawn in is the asking agent's own, as srv knows it: never a field of the call.
+    let mut request = body.request;
+    request.pane = pane.unwrap_or_default();
     // The call is checked before the pace is spent, and before a refusal is written for it: an invalid call costs nothing and
     // leaves nothing on an entry.
     let own_profile = state.reactive_handler.get_agent(&agent).and_then(|a| a.uid).map(|uid| format!("profile:{}", crate::backend::browser_profiles_store::agent_profile_id(&uid)));

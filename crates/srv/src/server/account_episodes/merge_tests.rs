@@ -366,3 +366,22 @@ async fn a_switch_by_stable_id_lands_on_the_login_the_merge_keeps() {
     let accounts = state.id_store.identity_list(None).unwrap();
     assert_eq!(accounts::pick(&state, &accounts, &stable, &[], "claude").unwrap().id, "old", "a signed-in login still beats a newer signed-out one");
 }
+
+#[tokio::test]
+async fn a_failure_from_the_duplicate_is_not_charged_to_the_login_kept() {
+    let state = test_state();
+    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
+    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
+    agent_def(&state, "ag");
+    state.identity_store.agent_identity_link("ag", "new", "claude").unwrap();
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "ag", "Agent ag", "old", Some(failure("auth", None, None)), false).await;
+    crate::server::prep::set_block_meta(&state, &[block.as_str()], &[("agent:desired", json!("stopped"))]);
+    assert!(stored_failure(&state, &block).is_some_and(|f| !f.is_null()), "the pane starts with its failure");
+
+    merge::run_in(&state, Some(&identities_root()));
+
+    assert_eq!(meta_of(&state, &block, "agent:run_account"), json!("new"));
+    assert!(stored_failure(&state, &block).is_none_or(|f| f.is_null()), "the old login's failure does not follow the pane to the login kept");
+    cleanup(&[&block]);
+}

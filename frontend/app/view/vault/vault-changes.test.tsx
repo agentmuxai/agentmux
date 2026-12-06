@@ -52,7 +52,7 @@ const proposal = change({
     action: "proposed a change",
     target: "field site",
     undo: "",
-    proposal: { field: "site", at: 1700000000000, value: "https://intranet2.example.com", current: "https://intranet.example.com" },
+    proposal: { field: "site", at: 1700000000000, value: "https://intranet2.example.com", current: "https://intranet.example.com", pane: "" },
 });
 const replaced = change({ seq: 2, kind: "new value", action: "captured", entry_label: "GitHub", entry_id: "api-key-github", undo: "restore value", replaces_yours: true });
 const added = change({ seq: 1 });

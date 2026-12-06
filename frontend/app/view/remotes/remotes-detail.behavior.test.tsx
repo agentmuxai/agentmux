@@ -52,6 +52,7 @@ vi.mock("@/app/view/term/hostSessions", () => ({
     showHostSessions: (name: string, blockId: string) => (log(`showHostSessions ${name} ${blockId}`), Promise.resolve()),
 }));
 
+import { setFullConfigAtom } from "@/app/store/config-signals";
 import { RemotesViewModel } from "./remotes-model";
 import { RemotesView } from "./remotes-view";
 
@@ -143,6 +144,7 @@ beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 });
 afterEach(() => {
+    setFullConfigAtom(null as never);
     model?.dispose();
     cleanup();
     vi.useRealTimers();
@@ -279,5 +281,19 @@ describe("the Remotes details, pinned", () => {
         await flush(5000);
         look("settled");
         return snapshot("settings");
+    });
+
+    it("follows the global term:tmuxfallback when the connection leaves it as in Settings, and the connection's On wins over a global Off", async () => {
+        setFullConfigAtom({ settings: { "term:tmuxfallback": false } } as never);
+        await open([remote("db1")]);
+        const line = () => host.querySelector(".remotes-durable-here-line")?.textContent;
+        const tmuxSelect = () => host.querySelectorAll<HTMLSelectElement>(".remotes-detail select")[2];
+        expect(line()).toBe("AgentMux helper, or a plain terminal (tmux fallback is off here)");
+        expect(tmuxSelect().value).toBe("default");
+        h.state.records = [remote("db1", { settings: { "term:tmuxfallback": true } })];
+        await model.refresh();
+        await flush();
+        expect(line()).toBe("AgentMux helper, or tmux when the helper can't be used, or a plain terminal");
+        expect(tmuxSelect().value).toBe("on");
     });
 });
