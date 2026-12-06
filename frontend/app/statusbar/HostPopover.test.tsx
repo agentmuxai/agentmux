@@ -38,6 +38,8 @@ vi.mock("@/store/global", () => ({
     viewerPairedAtom: () => null,
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
+const hostFacts = vi.hoisted(() => ({ value: null as unknown }));
+vi.mock("./host-facts", () => ({ useHostFacts: () => () => hostFacts.value }));
 const openSettingsAt = vi.hoisted(() => vi.fn(async (_section: string) => {}));
 vi.mock("@/app/view/settings/open-settings", () => ({ openSettingsAt }));
 const devMode = vi.hoisted(() => ({ on: true }));
@@ -482,6 +484,20 @@ describe("HostPopoverPanel — the network block without the host's facts (the H
     afterEach(() => {
         cleanup();
         openSettingsAt.mockClear();
+        hostFacts.value = null;
+    });
+
+    it("says which addresses and port it announces on once the daemon runs, and nothing before", () => {
+        renderPanel(muxbus, { lanDiscoveryEnabled: () => true });
+        expect(screen.queryByTestId("lan-announced")).toBeNull();
+        cleanup();
+        hostFacts.value = { lan: { wanted: true, running: true, port: 7001, addresses: ["203.0.113.20", "203.0.113.4"], health: "healthy", missing: [] }, installed_ms: null, shared_folder: null };
+        renderPanel(muxbus, { lanDiscoveryEnabled: () => true });
+        expect(screen.getByTestId("lan-announced")).toHaveTextContent("Announces on203.0.113.20, 203.0.113.4 · port 7001");
+        cleanup();
+        hostFacts.value = { lan: { wanted: true, running: false, port: null, addresses: [], health: "down", missing: [] }, installed_ms: null, shared_folder: null };
+        renderPanel(muxbus, { lanDiscoveryEnabled: () => true });
+        expect(screen.queryByTestId("lan-announced")).toBeNull();
     });
 
     it("still offers the LAN switch, the publish switch and the settings link when no host facts came", () => {
