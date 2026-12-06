@@ -365,7 +365,8 @@ impl ResyncCtx<'_> {
             self.event_bus,
             self.mstore,
             self.filestore,
-        );
+        )
+        .with_identity_store(self.identity_store.clone());
         let ctrl = Arc::new(ctrl);
         ctrl.set_self_ref();
         register_controller(&self.block.oid, ctrl.clone());
