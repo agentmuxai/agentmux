@@ -4,11 +4,12 @@
 //! The routes of the `Drone` tool (`SPEC_DRONE_REAL_WORLD_JOBS_2026_11_11.md` §6.5): an agent lists the
 //! drones on this computer, reads one, fires one with a payload, and reads its runs.
 //!
-//!   POST /api/v1/drone/{list,get,fire,runs,run,schema,validate,versions,templates,create,update,delete}  { agent_id, drone_id?, input?, limit?, ... }
+//!   POST /api/v1/drone/{list,get,fire,runs,run,schema,validate,versions,templates,create,update,delete,cancel,resume,skip,rerun_step,replay}  { agent_id, drone_id?, input?, limit?, ... }
 //!
 //! `schema`, `validate`, `versions`, `templates` and `run` only read (`drone_agent_read.rs`); they store nothing,
 //! start nothing and change no permission (docs/specs/SPEC_DRONE_AGENT_FIRST_2026_12_05.md, slice 1).
-//! `create`, `update` and `delete` (`drone_agent_write.rs`) store a drone only when the check passes (slice 2).
+//! `create`, `update` and `delete` (`drone_agent_write.rs`) store a drone only when the check passes (slice 2); `cancel`, `resume`,
+//! `skip`, `rerun_step` and `replay` (`drone_agent_control.rs`) steer a run (slice 3).
 //!
 //! The agent's token decides who acts; the body's `agent_id` must be a name that agent answers to. A
 //! fired run is recorded in the ledger as that agent, never as the operator.
@@ -38,6 +39,8 @@ mod read;
 pub(crate) use read::cards;
 #[path = "drone_agent_write.rs"]
 mod write;
+#[path = "drone_agent_control.rs"]
+mod control;
 
 /// The most runs `runs` returns, and how many it returns when `limit` is left out.
 const MAX_RUNS: i64 = 50;
@@ -169,7 +172,12 @@ async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) ->
         "create" => write::create(state, who, body),
         "update" => write::update(state, who, body),
         "delete" => write::delete(state, who, body),
-        other => Err(format!("INVALID_ARG: unknown action {other:?}; use list, get, fire, runs, run, schema, validate, versions, templates, create, update or delete")),
+        "cancel" => control::cancel(state, who, body),
+        "resume" => control::resume(state, who, body),
+        "skip" => control::skip(state, who, body),
+        "rerun_step" => control::rerun_step(state, who, body),
+        "replay" => control::replay(state, who, body).await,
+        other => Err(format!("INVALID_ARG: unknown action {other:?}; use list, get, fire, runs, run, schema, validate, versions, templates, create, update, delete, cancel, resume, skip, rerun_step or replay")),
     }
 }
 
