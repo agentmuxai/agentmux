@@ -93,6 +93,12 @@
           "x-section": "Terminal",
           "x-nodefault": "unset (auto): AgentMux decides"
         },
+        "tmux:path": {
+          "type": "string",
+          "description": "Where tmux is, when a connection's login shell does not find it (a program name or an absolute path). Unset: AgentMux asks the connection's login shell, then tries the usual Homebrew and system directories. A connection can set its own.",
+          "x-section": "Terminal",
+          "x-nodefault": "unset (auto): the login shell, then the usual install directories"
+        },
         "term:copyonselect": {
           "type": "boolean",
           "description": "Copy selected text to the clipboard as you select it.",

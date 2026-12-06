@@ -1,0 +1,361 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Finding tmux on a connection (§3.1): the path and version, or the reason there is none.
+//!
+//! On a connection (`local`, `wsl://<distro>`, an SSH destination) the probe runs, in a login
+//! shell of that connection, `command -v tmux`; when that finds nothing it tries the directories
+//! the macOS app's own `PATH` lacks (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`). It then
+//! runs `<path> -V` and reads the version. A setting `tmux:path` (`super::path_override`) skips
+//! the search and names the program directly.
+//!
+//! A local connection on Windows reports "tmux runs in WSL or on another computer" without
+//! running anything. The result is cached per connection for the life of the connection; a
+//! reconnect forgets it ([`forget_connection`]), so a tmux installed or removed in between is
+//! seen. A failed probe is never cached.
+
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+use crate::backend::remote::ConnTarget;
+
+use super::run::{self, Output, RunError, PROBE_TIMEOUT};
+use super::socket::Socket;
+use super::transport::Transport;
+use super::version::Version;
+
+/// The directories the search tries after the login shell, in the order the spec names them.
+pub(crate) const EXTRA_PATHS: [&str; 3] = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"];
+
+/// The search, as one POSIX `sh` script. Nothing from outside is in it, so it is safe to run in
+/// a login shell of any connection.
+pub(crate) const FIND_SCRIPT: &str = "\
+if p=$(command -v tmux 2>/dev/null) && [ -n \"$p\" ]; then printf '%s\\n' \"$p\"; exit 0; fi
+for p in /opt/homebrew/bin/tmux /usr/local/bin/tmux /usr/bin/tmux; do
+  if [ -x \"$p\" ]; then printf '%s\\n' \"$p\"; exit 0; fi
+done
+exit 127
+";
+
+/// tmux found on a connection: where it is and what version it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Probe {
+    connection: ConnTarget,
+    path: String,
+    version: Version,
+}
+
+impl Probe {
+    /// The connection, as a canonical name (`local`, `wsl://Ubuntu`, `user@host:22`).
+    pub fn connection(&self) -> String {
+        self.connection.name()
+    }
+
+    /// The connection as parsed.
+    pub fn target(&self) -> &ConnTarget {
+        &self.connection
+    }
+
+    /// The tmux program the connection runs: an absolute path, or the `tmux:path` setting's
+    /// value as given.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn version(&self) -> Version {
+        self.version
+    }
+
+    /// Whether this tmux is new enough for control mode (3.2+). Below it, the fallback (2.1+)
+    /// may still work and a caller says so in words (§3.3).
+    pub fn supports_control_mode(&self) -> bool {
+        self.version.supports_control_mode()
+    }
+
+    /// One tmux command on `socket`, with the default timeout and the output cap (§3.2).
+    pub async fn run(&self, socket: &Socket, args: &[&str]) -> Result<Output, RunError> {
+        self.run_with_timeout(socket, args, run::DEFAULT_TIMEOUT)
+            .await
+    }
+
+    /// [`Probe::run`] with a caller's timeout (tests use a short one).
+    pub(crate) async fn run_with_timeout(
+        &self,
+        socket: &Socket,
+        args: &[&str],
+        timeout: Duration,
+    ) -> Result<Output, RunError> {
+        if !run::arguments_are_passed(args) {
+            return Err(RunError::InvalidArgument);
+        }
+        let launch = Transport::of(&self.connection).tmux(&self.path, Some(socket), args)?;
+        run::execute(launch, timeout).await
+    }
+}
+
+/// Why tmux cannot be used on a connection, in words a pane or a settings row can show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProbeError {
+    /// A local connection on Windows: tmux does not run there.
+    UnsupportedOnWindows,
+    /// The connection name is not one this module can reach.
+    BadConnection(String),
+    /// The search found no tmux.
+    NotFound { connection: String },
+    /// tmux is there but older than the fallback floor (2.1).
+    TooOld {
+        path: String,
+        found: Version,
+        need: (u32, u32),
+    },
+    /// `tmux -V` printed something that is not a version.
+    UnparseableVersion { path: String, output: String },
+    /// The program is there but could not be run.
+    CannotRun { program: String, detail: String },
+    /// The connection could not be made, or dropped (`ssh` 255).
+    Connection { connection: String, detail: String },
+    /// Finding tmux took too long.
+    Timeout { after: Duration },
+    /// The `tmux:path` setting's value is not a value a command can carry.
+    BadPathOverride,
+}
+
+impl std::fmt::Display for ProbeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ProbeError::UnsupportedOnWindows => {
+                f.write_str("tmux runs in WSL or on another computer")
+            }
+            ProbeError::BadConnection(detail) => f.write_str(detail),
+            ProbeError::NotFound { connection } => {
+                write!(
+                    f,
+                    "tmux was not found on {connection}; install tmux 2.1 or newer"
+                )
+            }
+            ProbeError::TooOld { path, found, need } => write!(
+                f,
+                "{path} is tmux {found}; tmux {}.{} or newer is needed",
+                need.0, need.1
+            ),
+            ProbeError::UnparseableVersion { path, output } => write!(
+                f,
+                "`{path} -V` printed {output:?}, which is not a tmux version"
+            ),
+            ProbeError::CannotRun { program, detail } => {
+                write!(f, "`{program}` could not be run: {detail}")
+            }
+            ProbeError::Connection { connection, detail } => {
+                write!(f, "could not reach {connection}: {detail}")
+            }
+            ProbeError::Timeout { after } => write!(
+                f,
+                "finding tmux did not finish within {} s",
+                after.as_secs()
+            ),
+            ProbeError::BadPathOverride => {
+                f.write_str("the tmux:path setting is not a program name or path")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ProbeError {}
+
+/// Find tmux on `connection`, or say why not. A `path_override` (the `tmux:path` setting) names
+/// the program and skips the search.
+pub async fn probe(connection: &str, path_override: Option<&str>) -> Result<Probe, ProbeError> {
+    let target = ConnTarget::parse(connection).map_err(ProbeError::BadConnection)?;
+    if matches!(target, ConnTarget::Local) && cfg!(windows) {
+        return Err(ProbeError::UnsupportedOnWindows);
+    }
+    let transport = Transport::of(&target);
+    let path = match path_override {
+        Some(value) => normalize_override(value)?,
+        None => find_path(&transport, &target.name()).await?,
+    };
+    let version = read_version(&transport, &path).await?;
+    if !version.supports_fallback() {
+        return Err(ProbeError::TooOld {
+            path,
+            found: version,
+            need: super::version::FALLBACK_MIN,
+        });
+    }
+    Ok(Probe {
+        connection: target,
+        path,
+        version,
+    })
+}
+
+/// [`probe`] with the per-connection cache (§3.1): the same answer for the life of the
+/// connection, re-probed only after [`forget_connection`] (a reconnect) or when the `tmux:path`
+/// override differs from the one the cached answer was found with.
+pub async fn probe_cached(
+    connection: &str,
+    path_override: Option<&str>,
+) -> Result<Probe, ProbeError> {
+    let wanted = path_override.map(normalize_override).transpose()?;
+    let key = ConnTarget::parse(connection)
+        .map_err(ProbeError::BadConnection)?
+        .name();
+    if let Some(hit) = cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&key)
+    {
+        if hit.path_override == wanted {
+            return Ok(hit.probe.clone());
+        }
+    }
+    let probe = probe(connection, wanted.as_deref()).await?;
+    cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(
+            key,
+            Cached {
+                probe: probe.clone(),
+                path_override: wanted,
+            },
+        );
+    Ok(probe)
+}
+
+/// Forget a connection's cached probe: its connection was re-made, so tmux may have changed.
+pub fn forget_connection(connection: &str) {
+    let key = ConnTarget::parse(connection)
+        .map(|target| target.name())
+        .unwrap_or_else(|_| connection.trim().to_string());
+    cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(&key);
+}
+
+/// Forget every cached probe (srv shutting down, or a test).
+pub fn forget_all() {
+    cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clear();
+}
+
+struct Cached {
+    probe: Probe,
+    path_override: Option<String>,
+}
+
+fn cache() -> &'static Mutex<HashMap<String, Cached>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Cached>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// A `tmux:path` value as a program name: trimmed, not empty, one line, no control bytes. A value
+/// that is only whitespace is no value at all; anything a command cannot carry is refused.
+pub(super) fn normalize_override(value: &str) -> Result<String, ProbeError> {
+    let value = value.trim();
+    let ok = !value.is_empty()
+        && !value.contains(['\0', '\n', '\r'])
+        && !value.chars().any(char::is_control);
+    if ok {
+        Ok(value.to_string())
+    } else {
+        Err(ProbeError::BadPathOverride)
+    }
+}
+
+async fn find_path(transport: &Transport, connection: &str) -> Result<String, ProbeError> {
+    let launch = transport
+        .shell(FIND_SCRIPT)
+        .map_err(|error| from_run_error(error, connection))?;
+    let output = run::execute(launch, PROBE_TIMEOUT)
+        .await
+        .map_err(|error| from_run_error(error, connection))?;
+    let found = output
+        .stdout_lossy()
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_string);
+    if output.success() {
+        if let Some(found) = found.filter(|line| !line.chars().any(char::is_control)) {
+            return Ok(found);
+        }
+    } else if transport.is_ssh() && output.code == Some(255) {
+        return Err(ProbeError::Connection {
+            connection: connection.to_string(),
+            detail: last_line(&output),
+        });
+    }
+    Err(ProbeError::NotFound {
+        connection: connection.to_string(),
+    })
+}
+
+async fn read_version(transport: &Transport, path: &str) -> Result<Version, ProbeError> {
+    let launch = transport
+        .tmux(path, None, &["-V"])
+        .map_err(|error| ProbeError::CannotRun {
+            program: path.to_string(),
+            detail: error.to_string(),
+        })?;
+    let output =
+        run::execute(launch, PROBE_TIMEOUT)
+            .await
+            .map_err(|error| ProbeError::CannotRun {
+                program: path.to_string(),
+                detail: error.to_string(),
+            })?;
+    if !output.success() {
+        return Err(ProbeError::CannotRun {
+            program: path.to_string(),
+            detail: last_line(&output),
+        });
+    }
+    // `tmux -V` prints on stdout; a build that prints to stderr is read too rather than called
+    // unparseable over where the line went.
+    let stdout = output.stdout_lossy();
+    let text = if stdout.trim().is_empty() {
+        output.stderr_lossy()
+    } else {
+        stdout
+    };
+    Version::parse(&text).ok_or_else(|| ProbeError::UnparseableVersion {
+        path: path.to_string(),
+        output: text.trim().to_string(),
+    })
+}
+
+/// The last non-empty line of a command's complaint.
+fn last_line(output: &Output) -> String {
+    output
+        .stderr_lossy()
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("no reason given")
+        .trim()
+        .to_string()
+}
+
+fn from_run_error(error: RunError, connection: &str) -> ProbeError {
+    match error {
+        RunError::Timeout { after } => ProbeError::Timeout { after },
+        RunError::MissingProgram(program) => ProbeError::CannotRun {
+            program: program.to_string(),
+            detail: "not found on this machine".to_string(),
+        },
+        RunError::Spawn { program, detail } => ProbeError::CannotRun { program, detail },
+        RunError::BadConnection(detail) => ProbeError::Connection {
+            connection: connection.to_string(),
+            detail,
+        },
+        other => ProbeError::Connection {
+            connection: connection.to_string(),
+            detail: other.to_string(),
+        },
+    }
+}

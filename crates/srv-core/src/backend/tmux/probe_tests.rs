@@ -1,0 +1,90 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! `probe`: the search the spec asks for, the check on the `tmux:path` override, and the words a
+//! person or an agent is shown when tmux is not usable. The real search and its cache run in
+//! `real_tests.rs`, against a real tmux; these run everywhere.
+
+use super::probe::{normalize_override, probe, ProbeError, EXTRA_PATHS, FIND_SCRIPT};
+
+#[test]
+fn the_search_is_the_login_shell_then_the_usual_directories() {
+    assert!(FIND_SCRIPT.contains("command -v tmux"), "{FIND_SCRIPT}");
+    for directory in EXTRA_PATHS {
+        assert!(
+            FIND_SCRIPT.contains(&format!("{directory}/tmux")),
+            "{directory} missing from {FIND_SCRIPT}"
+        );
+    }
+    // The three the spec names, and in its order.
+    assert_eq!(
+        EXTRA_PATHS,
+        ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
+    );
+}
+
+#[test]
+fn a_path_override_is_one_line_or_refused() {
+    assert_eq!(normalize_override("tmux"), Ok("tmux".to_string()));
+    assert_eq!(
+        normalize_override("  /opt/homebrew/bin/tmux  "),
+        Ok("/opt/homebrew/bin/tmux".to_string())
+    );
+    for bad in ["", "   ", "a\nb", "a\rb", "a\0b"] {
+        assert_eq!(
+            normalize_override(bad),
+            Err(ProbeError::BadPathOverride),
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn the_errors_say_what_is_wrong_in_words_a_person_can_act_on() {
+    assert_eq!(
+        ProbeError::UnsupportedOnWindows.to_string(),
+        "tmux runs in WSL or on another computer"
+    );
+    let missing = ProbeError::NotFound {
+        connection: "me@host".to_string(),
+    };
+    assert!(missing.to_string().contains("me@host"), "{missing}");
+    assert!(
+        missing.to_string().contains("install tmux 2.1"),
+        "{missing}"
+    );
+    let old = ProbeError::TooOld {
+        path: "/usr/bin/tmux".to_string(),
+        found: super::version::Version::parse("tmux 2.0").unwrap(),
+        need: super::version::FALLBACK_MIN,
+    };
+    assert_eq!(
+        old.to_string(),
+        "/usr/bin/tmux is tmux 2.0; tmux 2.1 or newer is needed"
+    );
+    let bad = ProbeError::UnparseableVersion {
+        path: "/x/tmux".to_string(),
+        output: "what".to_string(),
+    };
+    assert!(bad.to_string().contains("not a tmux version"), "{bad}");
+    assert_eq!(
+        ProbeError::BadPathOverride.to_string(),
+        "the tmux:path setting is not a program name or path"
+    );
+}
+
+#[tokio::test]
+async fn a_connection_name_that_is_not_parseable_is_refused_before_anything_runs() {
+    let error = probe("not a connection name", None).await.unwrap_err();
+    assert!(matches!(error, ProbeError::BadConnection(_)), "{error:?}");
+    let error = super::probe_cached("bad\nname", None).await.unwrap_err();
+    assert!(matches!(error, ProbeError::BadConnection(_)), "{error:?}");
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_local_windows_connection_is_told_where_tmux_runs_instead() {
+    let error = probe("local", None).await.unwrap_err();
+    assert_eq!(error, ProbeError::UnsupportedOnWindows);
+    assert_eq!(error.to_string(), "tmux runs in WSL or on another computer");
+}

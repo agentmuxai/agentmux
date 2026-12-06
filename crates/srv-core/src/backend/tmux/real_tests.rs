@@ -1,0 +1,365 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! B0 against a real tmux, on the harness of the tmux work (crates/tmux-testkit, §12.1).
+//!
+//! Each test gets its own server on its own socket and its own `TMUX_TMPDIR`, and reaches it by
+//! the socket's path (`tmux -S`), so the test process's own `TMUX*` environment never matters.
+//! `scripts/tmux-tests.sh` runs these with `AGENTMUX_TMUX_TEST_PACKAGES=agentmux-srv-core` and
+//! `AGENTMUX_TMUX_TEST_FILTER='test(/^backend::tmux/) | package(agentmux-tmux-testkit)'`; a
+//! missing tmux fails them in CI and skips them visibly elsewhere ([`agentmux_tmux_testkit::require_tmux!`]).
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use agentmux_tmux_testkit::{require_tmux, TmuxServer};
+
+use crate::backend::remote::conn::SshDest;
+use crate::backend::remote::ssh;
+
+use super::probe::{forget_all, forget_connection, probe, probe_cached, Probe, ProbeError};
+use super::run::{RunError, MAX_OUTPUT};
+use super::socket::Socket;
+use super::transport;
+
+fn tmux_bin() -> PathBuf {
+    let bin = agentmux_tmux_testkit::tmux_bin();
+    which::which(&bin).unwrap_or(bin)
+}
+
+fn bin_text() -> String {
+    tmux_bin()
+        .to_str()
+        .expect("the test's tmux path is UTF-8")
+        .to_string()
+}
+
+async fn test_probe() -> Probe {
+    let bin = bin_text();
+    probe("local", Some(&bin)).await.expect("the test's tmux")
+}
+
+/// The socket path of a testkit server: `$TMUX_TMPDIR/tmux-<uid>/<name>` (§3.5).
+fn socket_path(server: &TmuxServer) -> String {
+    let uid = unsafe { libc::getuid() };
+    server
+        .tmpdir()
+        .join(format!("tmux-{uid}"))
+        .join(server.socket())
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn test_socket(server: &TmuxServer) -> Socket {
+    Socket::at_path(&socket_path(server)).expect("the testkit socket path is absolute")
+}
+
+/// A window name's format-expanded text, read back between markers so a newline or `]` in the
+/// name cannot be mistaken for the end of the reply.
+async fn window_name(probe: &Probe, socket: &Socket, window: &str) -> String {
+    let output = probe
+        .run(
+            socket,
+            &[
+                "display-message",
+                "-p",
+                "-t",
+                window,
+                "--",
+                "[#{window_name}]",
+            ],
+        )
+        .await
+        .expect("display-message runs");
+    assert!(output.success(), "{}", output.stderr_lossy());
+    let text = output.stdout_lossy();
+    assert!(
+        text.starts_with('[') && text.ends_with("]\n"),
+        "unexpected reply {text:?}"
+    );
+    text[1..text.len() - 2].to_string()
+}
+
+#[tokio::test]
+async fn the_probe_reads_a_real_tmux_and_its_version() {
+    let version = require_tmux!();
+    let bin = bin_text();
+    let found = probe("local", Some(&bin)).await.expect("tmux is there");
+    assert_eq!(found.path(), bin.as_str());
+    assert_eq!(
+        (found.version().major, found.version().minor),
+        (version.major, version.minor)
+    );
+    assert!(found.version().supports_fallback());
+    assert_eq!(found.connection(), "local");
+
+    // The search itself: the login shell, then the directories of §3.1. Only where tmux is on
+    // this machine's PATH, so a nightly matrix build outside it does not fail here.
+    if which::which("tmux").is_ok() {
+        let searched = probe("local", None).await.expect("the search finds tmux");
+        assert!(searched.path().starts_with('/'), "{}", searched.path());
+    }
+}
+
+#[tokio::test]
+async fn a_missing_or_unrunnable_tmux_is_reported_not_guessed() {
+    let _version = require_tmux!();
+    let missing = probe("local", Some("/nonexistent/amx-tmux-for-the-test"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(missing, ProbeError::CannotRun { .. }),
+        "{missing:?}"
+    );
+    assert!(
+        missing.to_string().contains("could not be run"),
+        "{missing}"
+    );
+}
+
+#[tokio::test]
+async fn the_cache_answers_for_the_connection_and_the_reconnect_forgets_it() {
+    let _version = require_tmux!();
+    forget_all();
+    let bin = bin_text();
+    let first = probe_cached("local", Some(&bin))
+        .await
+        .expect("cached probe");
+    let second = probe_cached("local", Some(&bin))
+        .await
+        .expect("cached probe");
+    assert_eq!(first, second);
+    // A different override is a different answer, not the cached one.
+    let other = probe_cached("local", Some("/nonexistent/amx-tmux-for-the-test"))
+        .await
+        .unwrap_err();
+    assert!(matches!(other, ProbeError::CannotRun { .. }), "{other:?}");
+    forget_connection("local");
+    let after = probe_cached("local", Some("/nonexistent/amx-tmux-for-the-test"))
+        .await
+        .unwrap_err();
+    assert!(matches!(after, ProbeError::CannotRun { .. }), "{after:?}");
+    forget_all();
+}
+
+#[tokio::test]
+async fn run_reaches_a_real_server_by_its_socket() {
+    let _version = require_tmux!();
+    let server = TmuxServer::start();
+    server.new_session("work");
+    let probe = test_probe().await;
+    let socket = test_socket(&server);
+    let output = probe
+        .run(&socket, &["list-sessions", "-F", "#{session_name}"])
+        .await
+        .expect("list-sessions runs");
+    assert!(output.success(), "{}", output.stderr_lossy());
+    assert!(
+        output.stdout_lossy().contains("work"),
+        "{:?}",
+        output.stdout_lossy()
+    );
+    assert!(!output.truncated);
+}
+
+/// The texts of §3.4/§12.2: `;`, quotes, backslashes, newlines, `$()`, backticks, a leading `-`,
+/// and long text.
+fn hostile_texts() -> Vec<String> {
+    let mut texts: Vec<String> = [
+        ";",
+        "a;b",
+        "a;",
+        "a; kill-server ;b",
+        "a b",
+        "a\tb",
+        "a\nb",
+        "a\rb",
+        "x\ny\n",
+        "'",
+        "\"",
+        "a'b\"c",
+        "a\\b",
+        "a\\;",
+        "$(id)",
+        "`id`",
+        "#(id)",
+        "#{window_name}",
+        "--",
+        "-t%9 -la --help",
+        "é 日本 🙂",
+        "",
+    ]
+    .iter()
+    .map(|text| text.to_string())
+    .collect();
+    texts.push("x".repeat(10 * 1024));
+    texts
+}
+
+/// The same, without the bytes tmux's own `window_set_name` escapes (`\t`, `\n`, `\`, as
+/// `utf8_stravis`): a window name is not the vehicle for them; the user option below is.
+fn window_names() -> Vec<String> {
+    hostile_texts()
+        .into_iter()
+        .filter(|name| !name.chars().any(char::is_control) && !name.contains('\\'))
+        .collect()
+}
+
+/// A user option stores and prints text exactly as it was given (no format expansion), which is
+/// what a quote test needs; tmux's window names escape control characters on the way in.
+const FUZZ_OPTION: &str = "@amx-b0-fuzz";
+
+async fn read_option(probe: &Probe, socket: &Socket) -> String {
+    let output = probe
+        .run(socket, &["show-options", "-gv", FUZZ_OPTION])
+        .await
+        .expect("show-options runs");
+    assert!(output.success(), "{}", output.stderr_lossy());
+    let text = output.stdout_lossy();
+    text.strip_suffix('\n').unwrap_or(&text).to_string()
+}
+
+#[tokio::test]
+async fn any_text_arrives_unchanged_and_runs_no_second_command() {
+    let _version = require_tmux!();
+    let server = TmuxServer::start();
+    server.new_session("work");
+    let probe = test_probe().await;
+    let socket = test_socket(&server);
+
+    for text in hostile_texts() {
+        let output = probe
+            .run(&socket, &["set-option", "-g", FUZZ_OPTION, text.as_str()])
+            .await
+            .expect("set-option runs");
+        assert!(output.success(), "{text:?}: {}", output.stderr_lossy());
+        assert_eq!(read_option(&probe, &socket).await, text, "{text:?}");
+        assert!(
+            server.is_alive(),
+            "a value ended the command and ran another one: {text:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_window_name_with_free_text_arrives_unchanged_and_runs_no_second_command() {
+    let _version = require_tmux!();
+    let server = TmuxServer::start();
+    server.new_session("work");
+    let window = server.display("work", "#{window_id}");
+    let probe = test_probe().await;
+    let socket = test_socket(&server);
+
+    for name in window_names() {
+        // `rename-window` expands formats, so `#` is doubled first (the command builders of
+        // tmux_control do the same); the value itself is then one quoted word.
+        let escaped = crate::backend::tmux_control::escape_format(&name);
+        let output = probe
+            .run(
+                &socket,
+                &[
+                    "rename-window",
+                    "-t",
+                    window.as_str(),
+                    "--",
+                    escaped.as_str(),
+                ],
+            )
+            .await
+            .expect("rename-window runs");
+        assert!(output.success(), "{name:?}: {}", output.stderr_lossy());
+        assert_eq!(
+            window_name(&probe, &socket, &window).await,
+            name,
+            "{name:?}"
+        );
+        assert!(
+            server.is_alive(),
+            "a value ended the command and ran another one: {name:?}"
+        );
+    }
+}
+
+/// The SSH transport's words, put through a POSIX shell as sshd would (`ssh::launch`'s last
+/// argument is the command line the remote shell receives), reach tmux unchanged: the layers are
+/// `quote_argv` for tmux, then `ssh::quote` for the shell.
+#[tokio::test]
+async fn the_same_words_through_a_remote_shell_reach_tmux_unchanged() {
+    let _version = require_tmux!();
+    let server = TmuxServer::start();
+    server.new_session("work");
+    let probe = test_probe().await;
+    let socket = test_socket(&server);
+    let path = bin_text();
+    let dest = SshDest {
+        destination: "amx-shell-test.invalid".to_string(),
+        port: None,
+    };
+
+    for text in hostile_texts() {
+        let words = transport::words(
+            Some(&socket),
+            &["set-option", "-g", FUZZ_OPTION, text.as_str()],
+        );
+        let mut ssh_argv = ssh::launch(&dest, &path, &words, "", None);
+        let remote = ssh_argv.pop().expect("the remote command line");
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&remote)
+            .output()
+            .expect("the shell runs");
+        assert!(
+            output.status.success(),
+            "{text:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(read_option(&probe, &socket).await, text, "{text:?}");
+        assert!(server.is_alive(), "{text:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_capture_over_the_cap_is_cut_and_the_command_ends() {
+    let _version = require_tmux!();
+    let server = TmuxServer::start();
+    // The server starts with the first session, not with a global option: a client that only
+    // sets one has no server to talk to.
+    server.new_session("start");
+    server.run_ok(&["set-option", "-g", "history-limit", "20000"]);
+    // 80 columns of `A` per line, 20 000 lines of history: well over 1 MiB.
+    server.new_session_running(
+        "big",
+        "yes AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    );
+    std::thread::sleep(Duration::from_millis(800));
+    let probe = test_probe().await;
+    let socket = test_socket(&server);
+    let output = probe
+        .run(&socket, &["capture-pane", "-p", "-S", "-", "-t", "big"])
+        .await
+        .expect("capture-pane runs");
+    assert!(
+        output.truncated,
+        "{} bytes were not over the cap",
+        output.stdout.len()
+    );
+    assert_eq!(output.stdout.len(), MAX_OUTPUT);
+}
+
+#[tokio::test]
+async fn a_command_that_never_answers_is_killed_at_the_timeout() {
+    let _version = require_tmux!();
+    let server = TmuxServer::start();
+    server.new_session("work");
+    let probe = test_probe().await;
+    let socket = test_socket(&server);
+    let error = probe
+        .run_with_timeout(
+            &socket,
+            &["wait-for", "amx-never-signalled"],
+            Duration::from_millis(250),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, RunError::Timeout { .. }), "{error:?}");
+}

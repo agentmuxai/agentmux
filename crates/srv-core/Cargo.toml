@@ -252,6 +252,10 @@ libc = "0.2"
 # that doesn't play nicely with our existing test runner; we only
 # need the strategy combinators + `proptest!` macro.
 proptest = { version = "1", default-features = false, features = ["std"] }
+# The tmux reach layer's real-tmux tests (B0): the one harness every part of the
+# tmux work tests on, on a private server (docs/specs/SPEC_TMUX_SUPPORT_2026_12_05.md
+# §12.1; scripts/tmux-tests.sh runs it). Test-only: the crate is `publish = false`.
+agentmux-tmux-testkit = { path = "../tmux-testkit" }
 
 # `cargo machete` (CI gate, ci-pr.yml) can't see use that depends on the target:
 # objc2 is macOS-only (backend/fs_ops/trash_worker.rs) and unverifiable from a

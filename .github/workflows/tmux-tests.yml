@@ -85,12 +85,13 @@ jobs:
         run: brew install tmux || brew upgrade tmux
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
-      # The harness's own smoke tests. A part whose tests live in srv-core adds its package and a
-      # filter through the script's environment, e.g.
-      #   AGENTMUX_TMUX_TEST_PACKAGES: agentmux-srv-core
-      #   AGENTMUX_TMUX_TEST_FILTER: test(/^backend::tmux/)
-      # The script's own package is what proves the harness on both platforms meanwhile.
+      # The harness's own smoke tests, plus the reach layer's (B0) real-tmux tests in srv-core. A
+      # part adds its package and a filter through the script's environment; the filter keeps the
+      # harness's own package by name, since the filter applies to every package in the run.
       - name: Run the tmux harness
+        env:
+          AGENTMUX_TMUX_TEST_PACKAGES: agentmux-srv-core
+          AGENTMUX_TMUX_TEST_FILTER: test(/^backend::tmux/) | package(agentmux-tmux-testkit)
         run: bash scripts/tmux-tests.sh
 
   versions:
@@ -134,6 +135,8 @@ jobs:
       - name: Run the tmux harness against tmux ${{ matrix.version }}
         env:
           AGENTMUX_TMUX_BIN: ${{ steps.tmux.outputs.bin }}
+          AGENTMUX_TMUX_TEST_PACKAGES: agentmux-srv-core
+          AGENTMUX_TMUX_TEST_FILTER: test(/^backend::tmux/) | package(agentmux-tmux-testkit)
         run: |
           "$AGENTMUX_TMUX_BIN" -V
           bash scripts/tmux-tests.sh
