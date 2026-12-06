@@ -16,15 +16,21 @@ import { agentDisplayName } from "@/app/store/agent-names";
 import { For, Show, type JSX } from "solid-js";
 import { actionFailed, actionKind, actionTime, shortUrl } from "./action-log";
 import type { BrowserViewModel } from "./browser-model";
-import { BYPASS_MINUTES, leftLabel, minutesLabel, powersNote, siteLabel } from "./bypass";
+import { BYPASS_MINUTES, leftLabel, minutesLabel, powerChips, siteLabel } from "./bypass";
+import { SitesChip } from "./driven-by-sites";
 import type { DrivenByProps, DrivenByState } from "./driven-by-strip-state";
 
 type Part = { t: DrivenByState; p: DrivenByProps };
 
-/** The Log and Pause buttons, in both strips. */
-function StripControls(props: Part): JSX.Element {
+/**
+ * The Log and Pause buttons, in both strips. `compact` (a narrow pane): an icon each, the Log's count beside its icon;
+ * the title says what it does and the accessible name is the word the wide strip shows.
+ */
+function StripControls(props: Part & { compact?: boolean }): JSX.Element {
     const { t, p } = props;
     const model = t.model;
+    const logText = () => tr("browser.driven.log", { n: model.actionsAtom().count });
+    const pauseText = () => (model.pausedAtom() ? tr("browser.driven.resume") : tr("browser.driven.pause"));
     return (
         <>
             <Button
@@ -32,9 +38,12 @@ function StripControls(props: Part): JSX.Element {
                 class="browser-actions-log-button"
                 pressed={t.showLog()}
                 title={tr("browser.driven.logTitle", { agent: p.agent })}
+                aria-label={props.compact ? logText() : undefined}
                 onClick={() => t.setShowLog(!t.showLog())}
             >
-                {tr("browser.driven.log", { n: model.actionsAtom().count })}
+                <Show when={props.compact} fallback={logText()}>
+                    <i class="fa-solid fa-list" aria-hidden="true" /> {model.actionsAtom().count}
+                </Show>
             </Button>
             <Button
                 density="compact"
@@ -47,9 +56,12 @@ function StripControls(props: Part): JSX.Element {
                             : tr("browser.driven.resumeHere", { agent: p.agent })
                         : tr("browser.driven.pauseTitle", { agent: p.agent })
                 }
+                aria-label={props.compact ? pauseText() : undefined}
                 onClick={t.togglePause}
             >
-                {model.pausedAtom() ? tr("browser.driven.resume") : tr("browser.driven.pause")}
+                <Show when={props.compact} fallback={pauseText()}>
+                    <i class={model.pausedAtom() ? "fa-solid fa-play" : "fa-solid fa-pause"} aria-hidden="true" />
+                </Show>
             </Button>
         </>
     );
@@ -141,8 +153,10 @@ export function BypassStrip(props: Part & { grant: () => BrowserBypass }): JSX.E
             class="browser-driven-by browser-driven-by--bypass"
             classList={{
                 "browser-driven-by--paused": model.bypassPaused() || model.pausedAtom(),
+                "browser-driven-by--narrow": t.narrow(),
             }}
             role="status"
+            ref={t.watch}
         >
             <i class={model.pausedAtom() ? "fa-solid fa-pause" : "fa-solid fa-bolt"} aria-hidden="true" />
             <div class="browser-driven-by-message">
@@ -165,25 +179,26 @@ export function BypassStrip(props: Part & { grant: () => BrowserBypass }): JSX.E
                     <Show
                         when={!model.bypassPaused()}
                         fallback={
-                            <span>
-                                <Rich
-                                    k="browser.driven.pageLeft"
-                                    params={{ sites: b().origins.map(siteLabel).join(", "), agent: agentDisplayName(b().agent) }}
-                                />
-                            </span>
+                            <>
+                                <span>
+                                    <Rich k="browser.driven.pageLeft" params={{ agent: agentDisplayName(b().agent) }} />
+                                </span>
+                                <SitesChip origins={b().origins} agent={agentDisplayName(b().agent)} />
+                            </>
                         }
                     >
                         <span>
-                            <Rich
-                                k="browser.driven.bypassOn"
-                                params={{
-                                    agent: agentDisplayName(b().agent),
-                                    sites: b().origins.map(siteLabel).join(", "),
-                                    powers: powersNote(b().powers),
-                                    left: leftLabel(b().always, model.bypassMinutesLeft()),
-                                }}
-                            />
+                            <Rich k="browser.driven.bypassOn" params={{ agent: agentDisplayName(b().agent) }} />
                         </span>
+                        <SitesChip origins={b().origins} agent={agentDisplayName(b().agent)} />
+                        <For each={powerChips(b().powers)}>
+                            {(c) => (
+                                <span class="browser-power-chip" tabindex="0" {...tip(c.tip, { instant: true })}>
+                                    {c.label}
+                                </span>
+                            )}
+                        </For>
+                        <span class="browser-bypass-left">{leftLabel(b().always, model.bypassMinutesLeft())}</span>
                     </Show>
                 </Show>
                 <Show when={t.error()}>
@@ -194,17 +209,28 @@ export function BypassStrip(props: Part & { grant: () => BrowserBypass }): JSX.E
                 <PauseErrorLine {...props} />
             </div>
             <div class="browser-driven-by-actions">
-                <StripControls {...props} />
-                <Button density="compact" tone="danger" class="browser-bypass-end" onClick={t.end}>
-                    {tr("browser.driven.stopAutoApprove")}
+                <StripControls {...props} compact={t.narrow()} />
+                {/* Stop is never an icon: it is the red way out, so it keeps a word, shortened when narrow. */}
+                <Button
+                    density="compact"
+                    tone="danger"
+                    class="browser-bypass-end"
+                    title={t.narrow() ? tr("browser.driven.stopAutoApprove") : undefined}
+                    aria-label={t.narrow() ? tr("browser.driven.stopAutoApprove") : undefined}
+                    onClick={t.end}
+                >
+                    {t.narrow() ? tr("browser.driven.stop") : tr("browser.driven.stopAutoApprove")}
                 </Button>
                 <Button
                     density="compact"
                     class="browser-take-over-inline"
                     title={tr("browser.driven.takeOverTitle")}
+                    aria-label={t.narrow() ? tr("browser.driven.takeOver") : undefined}
                     onClick={() => model.takeOver().catch(() => {})}
                 >
-                    {tr("browser.driven.takeOver")}
+                    <Show when={t.narrow()} fallback={tr("browser.driven.takeOver")}>
+                        <i class="fa-solid fa-hand" aria-hidden="true" />
+                    </Show>
                 </Button>
             </div>
         </div>

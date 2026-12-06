@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { hasEnterSpacePower, hasTerminalPower, hasUploadsPower, leftLabel, minutesLabel, originCovered, pageOrigin, powersNote, siteLabel } from "./bypass";
+import { hasEnterSpacePower, hasTerminalPower, hasUploadsPower, leftLabel, minutesLabel, originCovered, pageOrigin, powerChips, siteLabel } from "./bypass";
 
 describe("bypass sites", () => {
     it("reads a page's site, and none for pages without one", () => {
@@ -47,11 +47,9 @@ describe("the Enter and Space power", () => {
         expect(hasEnterSpacePower(["clicks", "enter_space"])).toBe(true);
         expect(hasEnterSpacePower(["clicks", "terminal"])).toBe(false);
         expect(hasEnterSpacePower(undefined)).toBe(false);
-        expect(powersNote(["clicks"])).toBe("");
-        expect(powersNote(["clicks", "enter_space"])).toBe(" and it presses Enter and Space, each as the click it is");
-        expect(powersNote(["clicks", "terminal_ask", "enter_space"])).toBe(
-            " and it types in the terminal, asking you before each line runs, and it presses Enter and Space, each as the click it is"
-        );
+        expect(powerChips(["clicks"])).toEqual([]);
+        expect(powerChips(["clicks", "enter_space"]).map((c) => c.label)).toEqual(["Enter and Space"]);
+        expect(powerChips(["clicks", "terminal_ask", "enter_space"]).map((c) => c.label)).toEqual(["Terminal, asks", "Enter and Space"]);
     });
 });
 
@@ -60,10 +58,10 @@ describe("the uploads power", () => {
         expect(hasUploadsPower(["clicks", "uploads"])).toBe(true);
         expect(hasUploadsPower(["clicks", "enter_space"])).toBe(false);
         expect(hasUploadsPower(undefined)).toBe(false);
-        expect(powersNote(["clicks", "uploads"])).toBe(" and it fills a file chooser the page opens, from files in its workspace");
-        expect(powersNote(["clicks", "terminal", "enter_space", "uploads"])).toBe(
-            " and it runs commands in the terminal, and it presses Enter and Space, each as the click it is, and it fills a file chooser the page opens, from files in its workspace"
-        );
+        expect(powerChips(["clicks", "uploads"]).map((c) => c.label)).toEqual(["Uploads"]);
+        expect(powerChips(["clicks", "terminal", "enter_space", "uploads"]).map((c) => c.label)).toEqual(["Terminal", "Enter and Space", "Uploads"]);
+        // The stricter terminal form wins when both are there.
+        expect(powerChips(["terminal", "terminal_ask"]).map((c) => c.label)).toEqual(["Terminal, asks"]);
     });
 });
 

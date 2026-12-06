@@ -8,7 +8,10 @@
           "Auto-approve on:"
         <strong>
           "Naki"
-        "'s clicks go through without asking on github.com, *.example.com · 42 min left"
+      <button type="button" class="browser-sites-chip" aria-haspopup="true" aria-expanded="false">
+        "2 sites"
+      <span class="browser-bypass-left">
+        "42 min left"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="true">
         "Log (1)"

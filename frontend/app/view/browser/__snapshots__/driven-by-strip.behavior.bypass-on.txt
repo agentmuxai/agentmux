@@ -8,7 +8,10 @@
           "Auto-approve on:"
         <strong>
           "Naki"
-        "'s clicks go through without asking on github.com, *.example.com · 42 min left"
+      <button type="button" class="browser-sites-chip" aria-haspopup="true" aria-expanded="false">
+        "2 sites"
+      <span class="browser-bypass-left">
+        "42 min left"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"
@@ -28,7 +31,12 @@
           "Auto-approve on:"
         <strong>
           "Naki"
-        "'s clicks go through without asking on github.com, *.example.com and it runs commands in the terminal · always, until you revoke it in Settings"
+      <button type="button" class="browser-sites-chip" aria-haspopup="true" aria-expanded="false">
+        "2 sites"
+      <span class="browser-power-chip" data-hover-tip="It runs commands in the terminal" aria-description="It runs commands in the terminal" data-hover-tip-instant="">
+        "Terminal"
+      <span class="browser-bypass-left">
+        "always, until you revoke it in Settings"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"
@@ -48,7 +56,12 @@
           "Auto-approve on:"
         <strong>
           "Naki"
-        "'s clicks go through without asking on github.com, *.example.com and it types in the terminal, asking you before each line runs · 42 min left"
+      <button type="button" class="browser-sites-chip" aria-haspopup="true" aria-expanded="false">
+        "2 sites"
+      <span class="browser-power-chip" data-hover-tip="It types in the terminal, asking you before each line runs" aria-description="It types in the terminal, asking you before each line runs" data-hover-tip-instant="">
+        "Terminal, asks"
+      <span class="browser-bypass-left">
+        "42 min left"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"
@@ -66,10 +79,12 @@
       <span>
         <strong>
           "Auto-approve paused:"
-        "the page left github.com, *.example.com, so"
+        "the page left these sites, so"
         <strong>
           "Naki"
         "asks again here"
+      <button type="button" class="browser-sites-chip" aria-haspopup="true" aria-expanded="false">
+        "2 sites"
     <div class="browser-driven-by-actions">
       <button title="What Naki did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
         "Log (0)"
