@@ -94,7 +94,7 @@ mod tests {
         let agent_meta = block(&store, "block-keyed-agent", Some("uid-keyed"), serde_json::json!({}));
         let plain_meta = block(&store, "block-keyed-plain", None, serde_json::json!({}));
 
-        let agent = controller_of(&store, "block-keyed-agent").pane_key();
+        let agent = controller_of(&store, "block-keyed-agent").pane_key(&Default::default());
         let grant = crate::backend::host_grant::grant_for(&agent).expect("the agent's pane holds a grant");
         assert_eq!(grant.block_id, "block-keyed-agent");
         // A shell is the agent's by being its sub-block, whoever created it (a window's drawer, or the agent's own call).
@@ -103,12 +103,20 @@ mod tests {
         let mut parent = store.get::<crate::backend::obj::Block>("block-keyed-agent").unwrap().unwrap();
         parent.subblockids = Some(vec!["block-keyed-drawer".to_string()]);
         store.update(&mut parent).unwrap();
-        assert_eq!(controller_of(&store, "block-keyed-drawer").pane_key(), agent);
+        assert_eq!(controller_of(&store, "block-keyed-drawer").pane_key(&Default::default()), agent);
         // A pane that says it is a sub-block of the agent, which the agent's block does not list, is not.
         let mut claimed = crate::backend::obj::Block { oid: "block-keyed-claimed".into(), parentoref: "block:block-keyed-agent".into(), ..Default::default() };
         store.insert(&mut claimed).unwrap();
-        assert_eq!(controller_of(&store, "block-keyed-claimed").pane_key(), "instance-key");
+        assert_eq!(controller_of(&store, "block-keyed-claimed").pane_key(&Default::default()), "instance-key");
+        // A pane an agent opened (srv wrote the opener) holds that agent's grant; one that names nobody known holds the key.
+        let mut opened = crate::backend::obj::MetaMapType::new();
+        let uid = store.instance_get_active_for_block("block-keyed-agent").unwrap().unwrap().id;
+        crate::backend::host_grant::note_opener(&mut opened, Some(&uid));
+        assert_eq!(controller_of(&store, "block-keyed-plain").pane_key(&opened), agent);
+        let mut unknown = crate::backend::obj::MetaMapType::new();
+        crate::backend::host_grant::note_opener(&mut unknown, Some("uid-nobody"));
+        assert_eq!(controller_of(&store, "block-keyed-plain").pane_key(&unknown), "instance-key");
         // A person's terminal keeps the key.
-        assert_eq!(controller_of(&store, "block-keyed-plain").pane_key(), "instance-key");
+        assert_eq!(controller_of(&store, "block-keyed-plain").pane_key(&Default::default()), "instance-key");
     }
 }

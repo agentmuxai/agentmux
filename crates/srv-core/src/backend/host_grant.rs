@@ -21,6 +21,10 @@ use std::sync::{Mutex, OnceLock};
 /// Prefix that marks a host agent's grant in logs and bug reports.
 pub const PREFIX: &str = "amxh_";
 
+/// Block meta on a pane an agent opened: the agent's uid, written only by srv at open time (a client's meta write and a
+/// client-supplied meta are refused it). The pane holds that agent's grant, not the instance key.
+pub const META_KEY_OPENED_BY_AGENT: &str = "pane:openedbyagent";
+
 const KEY_VAR: &str = "AGENTMUX_AUTH_KEY";
 const TOKEN_VAR: &str = "AGENTMUX_AGENT_TOKEN";
 
@@ -136,6 +140,26 @@ pub fn key_for_agent_block(mstore: &crate::backend::storage::store::Store, agent
     Some(key_for_block(agent_block_id, &token))
 }
 
+/// Records on a new pane's meta which agent opened it (`opener`, the uid srv verified from the caller), and nothing a client
+/// wrote there.
+pub fn note_opener(meta: &mut crate::backend::obj::MetaMapType, opener: Option<&str>) {
+    meta.remove(META_KEY_OPENED_BY_AGENT);
+    if let Some(uid) = opener.map(str::trim).filter(|u| !u.is_empty()) {
+        meta.insert(META_KEY_OPENED_BY_AGENT.to_string(), serde_json::json!(uid));
+    }
+}
+
+/// The grant for the agent with `agent_uid`, through the block it last launched in. `None` when it has none.
+pub fn key_for_agent_uid(mstore: &crate::backend::storage::store::Store, agent_uid: &str) -> Option<String> {
+    let agent_uid = agent_uid.trim();
+    let launched = mstore.instance_get(agent_uid).ok().flatten().map(|i| i.block_id).filter(|b| !b.is_empty());
+    let lives_on = || {
+        let blocks = mstore.get_all::<crate::backend::obj::Block>().ok()?;
+        blocks.into_iter().find(|b| crate::backend::obj::block_meta_agent_id(&b.meta) == Some(agent_uid)).map(|b| b.oid)
+    };
+    key_for_agent_block(mstore, &launched.or_else(lives_on)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,6 +187,19 @@ mod tests {
         assert_eq!(grant_for("amxc_whatever"), None);
         assert_eq!(grant_for("0b8e0c52-1b4e-4d3f-9a53-8a0c1d2e3f40"), None);
         assert_eq!(grant_for(""), None);
+    }
+
+    #[test]
+    fn the_opener_is_what_srv_verified_and_never_what_a_client_wrote() {
+        let mut meta = crate::backend::obj::MetaMapType::new();
+        meta.insert(META_KEY_OPENED_BY_AGENT.to_string(), serde_json::json!("uid-someone-else"));
+        note_opener(&mut meta, None);
+        assert!(!meta.contains_key(META_KEY_OPENED_BY_AGENT), "a client-supplied opener is dropped");
+        meta.insert(META_KEY_OPENED_BY_AGENT.to_string(), serde_json::json!("uid-someone-else"));
+        note_opener(&mut meta, Some(" uid-opener "));
+        assert_eq!(meta[META_KEY_OPENED_BY_AGENT], serde_json::json!("uid-opener"));
+        note_opener(&mut meta, Some(" "));
+        assert!(!meta.contains_key(META_KEY_OPENED_BY_AGENT));
     }
 
     #[test]
