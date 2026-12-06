@@ -209,7 +209,7 @@ async fn an_unproven_send_cannot_name_a_sender_and_a_present_token_must_be_real(
 async fn an_unproven_message_is_labelled_by_agentmux_and_never_sensitive() {
     let c = ctx();
     let token = with_agent(&c, "uid-unproven", "unproven-target");
-    let sent = call(&c, json!({ "op": "send", "to": "unproven-target", "message": "the password is hunter2" })).await;
+    let sent = send_paced(&c, json!({ "op": "send", "to": "unproven-target", "message": "the password is hunter2" })).await;
     assert_eq!(sent["ok"], true, "{sent}");
     let result = sent["result"].as_str().unwrap_or_default();
     assert!(result.contains("held for delivery"), "an unproven send waits for the agent's next turn: {sent}");
@@ -242,11 +242,11 @@ async fn tokenless_sends_can_be_turned_off_and_a_token_still_works() {
     assert!(why.contains("--token-file"), "and the way that still works: {answer}");
     // A token proves the sender, so the setting is not its to refuse.
     let token = with_agent(&c, "uid-off-proven", "off-proven");
-    let answer = call(&c, json!({ "op": "send", "to": "off-proven", "message": "hi", "token": token })).await;
+    let answer = send_paced(&c, json!({ "op": "send", "to": "off-proven", "message": "hi", "token": token })).await;
     assert_eq!(answer["ok"], true, "{answer}");
     // Back on: the unproven send goes again (nothing about it was queued or remembered).
     c.state.config_watcher.update_settings(serde_json::from_value(json!({ "jekt:tokenless_sends": true })).unwrap());
-    let answer = call(&c, json!({ "op": "send", "to": "off-target", "message": "hi" })).await;
+    let answer = send_paced(&c, json!({ "op": "send", "to": "off-target", "message": "hi" })).await;
     assert_eq!(answer["ok"], true, "{answer}");
 }
 
