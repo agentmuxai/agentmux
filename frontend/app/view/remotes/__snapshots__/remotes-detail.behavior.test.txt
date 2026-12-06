@@ -58,6 +58,21 @@ RemoteTestCommand {"connection":"db1","blockid":"blk-1"} {"timeout":200000}
           "Always"
         <option>
           "Never"
+    <div class="remotes-setting remotes-durable-here">
+      <span>
+        "Durable sessions here"
+      <span class="remotes-durable-here-line">
+        "AgentMux helper, or tmux when the helper can't be used, or a plain terminal"
+    <label class="remotes-setting">
+      <span>
+        "Use tmux when the helper can't be used"
+      <select class="ui-input" value="default">
+        <option>
+          "As in Settings"
+        <option>
+          "On"
+        <option>
+          "Off"
 -- press Testing…
 -- test passed
 <div class="remotes-detail">
@@ -119,6 +134,21 @@ RemoteTestCommand {"connection":"db1","blockid":"blk-1"} {"timeout":200000}
           "Always"
         <option>
           "Never"
+    <div class="remotes-setting remotes-durable-here">
+      <span>
+        "Durable sessions here"
+      <span class="remotes-durable-here-line">
+        "AgentMux helper, or tmux when the helper can't be used, or a plain terminal"
+    <label class="remotes-setting">
+      <span>
+        "Use tmux when the helper can't be used"
+      <select class="ui-input" value="default">
+        <option>
+          "As in Settings"
+        <option>
+          "On"
+        <option>
+          "Off"
 -- press Test connection
 RemoteTestCommand {"connection":"db1","blockid":"blk-1"} {"timeout":200000}
 -- test failed
@@ -181,6 +211,21 @@ RemoteTestCommand {"connection":"db1","blockid":"blk-1"} {"timeout":200000}
           "Always"
         <option>
           "Never"
+    <div class="remotes-setting remotes-durable-here">
+      <span>
+        "Durable sessions here"
+      <span class="remotes-durable-here-line">
+        "AgentMux helper, or tmux when the helper can't be used, or a plain terminal"
+    <label class="remotes-setting">
+      <span>
+        "Use tmux when the helper can't be used"
+      <select class="ui-input" value="default">
+        <option>
+          "As in Settings"
+        <option>
+          "On"
+        <option>
+          "Off"
 -- press Test connection
 RemoteTestCommand {"connection":"db1","blockid":"blk-1"} {"timeout":200000}
 -- test failed with no message
@@ -243,6 +288,21 @@ RemoteTestCommand {"connection":"db1","blockid":"blk-1"} {"timeout":200000}
           "Always"
         <option>
           "Never"
+    <div class="remotes-setting remotes-durable-here">
+      <span>
+        "Durable sessions here"
+      <span class="remotes-durable-here-line">
+        "AgentMux helper, or tmux when the helper can't be used, or a plain terminal"
+    <label class="remotes-setting">
+      <span>
+        "Use tmux when the helper can't be used"
+      <select class="ui-input" value="default">
+        <option>
+          "As in Settings"
+        <option>
+          "On"
+        <option>
+          "Off"
 -- press Edit in ssh config
 RemoteSshLocateCommand {"connection":"db1"}
 PaneOpenCommand {"view":"editor","file":"/home/u/.ssh/config","line":12,"split_direction":"right","split_reference_block_id":"blk-1"} {}
@@ -308,6 +368,21 @@ RemoteSshLocateCommand {"connection":"db1"}
           "Always"
         <option>
           "Never"
+    <div class="remotes-setting remotes-durable-here">
+      <span>
+        "Durable sessions here"
+      <span class="remotes-durable-here-line">
+        "AgentMux helper, or tmux when the helper can't be used, or a plain terminal"
+    <label class="remotes-setting">
+      <span>
+        "Use tmux when the helper can't be used"
+      <select class="ui-input" value="default">
+        <option>
+          "As in Settings"
+        <option>
+          "On"
+        <option>
+          "Off"
 notice: Edit in ssh config failed: your ssh config doesn't define db1Dismiss
 RemotesListCommand
 -- press Disconnect
