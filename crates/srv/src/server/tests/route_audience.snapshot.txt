@@ -56,7 +56,7 @@
 /agentmux/stream-file	everyone	open
 /agentmux/stream-file/x	everyone	open
 /agentmux/stream-local-file	native only (host_read)	refused: this reads files on the host for the app's windows. A container agent reads its own files in /workspace directly; to show one in a pane, open it with the editor.
-/agentmux/streamed-browser	app only	refused: a streamed page runs with the server's own network reach, which a container agent does not have. Use your own Browser tool.
+/agentmux/streamed-browser	app only	refused: a streamed page runs with the server's own network reach, which an agent does not have. Use your own Browser tool.
 /agentmux/viewer/	app only	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/viewer/agents	app only	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/viewer/agents/x/feed	app only	refused: this route is for other AgentMux instances, not for agents.

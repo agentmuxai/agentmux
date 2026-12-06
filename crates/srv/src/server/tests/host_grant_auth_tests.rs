@@ -100,3 +100,15 @@ async fn a_grant_is_refused_the_apps_plumbing_and_the_generic_gateway_but_not_wh
         assert!(!v["error"].as_str().unwrap_or("").contains("host agent's credential"), "{path}: {status} {v}");
     }
 }
+
+/// The gateway is named by its exact path: another spelling of it reaches no handler, whatever the grant.
+#[tokio::test]
+async fn another_spelling_of_the_gateway_path_reaches_no_handler() {
+    let state = test_state();
+    let aria = token_for(&state, "aria");
+    let grant = host_grant::key_for_block("hg-route-spellings", &aria);
+    for path in ["/agentmux/service/", "//agentmux/service", "/agentmux//service", "/agentmux/%73ervice", "/agentmux/service%2F", "/AgentMux/service", "/agentmux/./service", "/agentmux/x/../service"] {
+        let (status, v) = send(&state, "POST", path, &grant, None, Some(serde_json::json!({}))).await;
+        assert!(status == StatusCode::FORBIDDEN || status == StatusCode::NOT_FOUND || status == StatusCode::UNAUTHORIZED, "{path}: {status} {v}");
+    }
+}

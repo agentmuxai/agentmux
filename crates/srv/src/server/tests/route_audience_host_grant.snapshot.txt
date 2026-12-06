@@ -56,7 +56,7 @@
 /agentmux/stream-file	open
 /agentmux/stream-file/x	open
 /agentmux/stream-local-file	open
-/agentmux/streamed-browser	refused: a streamed page runs with the server's own network reach, which a container agent does not have. Use your own Browser tool.
+/agentmux/streamed-browser	refused: a streamed page runs with the server's own network reach, which an agent does not have. Use your own Browser tool.
 /agentmux/viewer/	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/viewer/agents	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/viewer/agents/x/feed	refused: this route is for other AgentMux instances, not for agents.

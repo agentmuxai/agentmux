@@ -32,7 +32,7 @@ pub const DESKTOP: &str = "desktop control can launch programs on the host, so c
 /// Generic gateways that reach everything else.
 pub const GATEWAY: &str = "this is a generic gateway to the host that container agents can't use. Use the specific tool for what you need.";
 /// A streamed Browser pane runs its page in the server's own network position.
-pub const STREAMED_BROWSER: &str = "a streamed page runs with the server's own network reach, which a container agent does not have. Use your own Browser tool.";
+pub const STREAMED_BROWSER: &str = "a streamed page runs with the server's own network reach, which an agent does not have. Use your own Browser tool.";
 /// Reading host files for the windows.
 pub const HOST_FILES: &str = "this reads files on the host for the app's windows. A container agent reads its own files in /workspace directly; \
                           to show one in a pane, open it with the editor.";
