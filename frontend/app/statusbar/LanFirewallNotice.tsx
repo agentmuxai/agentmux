@@ -15,7 +15,7 @@ import { t } from "@/app/i18n/i18n";
 import { lanFirewallAtom } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { firewallMessage } from "./lan-indicator";
+import { firewallMessage, type FirewallSurface } from "./lan-indicator";
 
 /** The verdicts a click can fix: a rule that is missing, or a Block rule. A Public network and an administrator's policy
  *  are not the setup's to change (spec 4.3, 4.4). */
@@ -97,12 +97,15 @@ export function LanFirewallSetupAnswer(props: { setup: LanFirewallSetup }): JSX.
     );
 }
 
-/** The whole verdict as a box, for Settings > Paired devices. */
-export function LanFirewallNotice(): JSX.Element {
+/** The whole verdict as a box, for Settings > Paired devices, where the Set up button sits beside it: the sentence must not
+ *  send the person to a menu this surface does not have (Vmer's look check of #9240, task #49398). */
+export function LanFirewallNotice(props: { surface?: FirewallSurface }): JSX.Element {
     const status = () => lanFirewallAtom()?.status;
     const setup = createLanFirewallSetup(status);
+    // Settings is what this box is for; the popover has its own row (`host-popover-parts.tsx`).
+    const notice = () => firewallMessage(status(), props.surface ?? "settings");
     return (
-        <Show when={firewallMessage(status())}>
+        <Show when={notice()}>
             {(message) => (
                 <Notice tone="warning" class="lan-firewall-notice" actions={<LanFirewallSetupButton status={status()} setup={setup} />}>
                     <div data-testid="lan-firewall-notice">{message()}</div>
