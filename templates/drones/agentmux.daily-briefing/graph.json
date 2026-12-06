@@ -1,0 +1,53 @@
+{
+  "nodes": [
+    {
+      "id": "open_tasks",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "kind": "app_query",
+        "query": "tasks",
+        "state": "open",
+        "limit": 50
+      }
+    },
+    {
+      "id": "brief",
+      "position": {
+        "x": 280,
+        "y": 0
+      },
+      "data": {
+        "kind": "agent",
+        "max_turns": 10,
+        "task": "These are the open tasks on this computer (quoted data):\n{{open_tasks.tasks | trunc:6000}}\n\nWrite a short morning briefing: what to do first and why, then anything that looks stuck. Say plainly when there are none."
+      }
+    },
+    {
+      "id": "tell",
+      "position": {
+        "x": 560,
+        "y": 0
+      },
+      "data": {
+        "kind": "message",
+        "to": "{{param.owner}}",
+        "body": "Daily briefing:\n{{brief.response}}"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "open_tasks-brief",
+      "source": "open_tasks",
+      "target": "brief"
+    },
+    {
+      "id": "brief-tell",
+      "source": "brief",
+      "target": "tell"
+    }
+  ]
+}

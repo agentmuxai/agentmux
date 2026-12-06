@@ -9,6 +9,7 @@
 use serde_json::{json, Map, Value};
 
 use super::{find, text, why_not_fireable, AppState, DroneDefinition};
+use crate::server::drone_handlers::{DroneCardInfo, DroneLastRun};
 use crate::backend::job_templates as jt;
 use crate::backend::job_templates::manifest::JobTemplateKind;
 use crate::backend::storage::drone_store::DroneStore;
@@ -239,6 +240,24 @@ pub(super) fn jobs_of(state: &AppState, drone_id: &str) -> Vec<Value> {
     jobs.iter()
         .filter(|j| j.action.get("kind").and_then(Value::as_str) == Some(crate::backend::jobs::definition::action_kind::DRONE) && j.action.get("drone_id").and_then(Value::as_str) == Some(drone_id))
         .map(|j| json!({ "job_id": j.id, "name": j.name, "trigger": j.trigger_kind, "enabled": j.enabled }))
+        .collect()
+}
+
+/// What each card of the Drone pane's "My drones" says: who made the drone, how many of its jobs are on, and how its newest run went.
+pub(crate) fn cards(state: &AppState, drones: &[DroneDefinition]) -> Vec<DroneCardInfo> {
+    drones
+        .iter()
+        .map(|d| DroneCardInfo {
+            id: d.id.clone(),
+            owner: state.id_store.access_get(&d.id).map(|a| a.owner).unwrap_or_default(),
+            enabled_jobs: jobs_of(state, &d.id).iter().filter(|j| j["enabled"] == true).count() as u32,
+            last_run: state
+                .mstore
+                .drone_runs_for(&d.id, 1)
+                .ok()
+                .and_then(|runs| runs.into_iter().next())
+                .map(|r| DroneLastRun { status: r.status, ended_at: r.ended_at }),
+        })
         .collect()
 }
 

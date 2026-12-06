@@ -1011,6 +1011,10 @@
             "method": "GetDronePayloadSchemaCommand"
         },
         {
+            "command": "listdronecards",
+            "method": "ListDroneCardsCommand"
+        },
+        {
             "command": "listdroneruns",
             "method": "ListDroneRunsCommand"
         },

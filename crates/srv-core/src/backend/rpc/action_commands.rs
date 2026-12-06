@@ -480,6 +480,7 @@ pub const READ_ONLY: &[&str] = &[
     "listallagentidentities",
     "listbackgroundtasks",
     "listdroneapprovals",
+    "listdronecards",
     "listdroneruns",
     "listdrones",
     "listeditordir",

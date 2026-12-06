@@ -47,6 +47,7 @@ const field = (path: string, clean: boolean) => ({ path, kind: "text", clean, no
 
 function mount(jobs: { job_id: string; job_name: string; trigger: string }[]) {
     model = new DroneViewModel({ blockId: "drone-test-block", meta: () => ({}) } as any);
+    model.showCanvas();
     model.setPayloadSchema({ by_hand: [field("*", false)], jobs: jobs.map((j) => ({ ...j, fields: [field("*", false)] })) });
     return render(() => <DroneView model={model!} />);
 }

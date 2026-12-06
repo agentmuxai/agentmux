@@ -69,6 +69,7 @@ afterEach(() => {
 
 function mount() {
     model = new DroneViewModel({ blockId: "drone-canvas-block", meta: () => ({}) } as unknown as PaneTabHostContext);
+    model.showCanvas();
     const m = model;
     const result = render(() => <DroneView model={m} />);
     const q = <T extends HTMLElement | SVGElement = HTMLElement>(sel: string) =>

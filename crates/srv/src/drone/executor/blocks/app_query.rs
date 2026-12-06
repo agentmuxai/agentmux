@@ -121,6 +121,8 @@ pub(crate) struct TaskFilter {
     pub holder: String,
     pub state: String,
     pub pr: String,
+    /// Only the tasks nobody has touched for this many days; 0 asks no such thing.
+    pub idle_days: u64,
     pub limit: usize,
 }
 
@@ -175,7 +177,7 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
                 .await
                 .map_err(|e| format!("app query: {e}"))?
                 .map_err(|e| format!("app query: couldn't read the tasks: {e}"))?;
-            Ok(tasks_answer(&all, &filter))
+            Ok(tasks_answer(&all, &filter, now))
         }
     }
 }
@@ -217,7 +219,13 @@ pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, Str
                 None => DEFAULT_LIMIT,
             };
             let resolved = |key: &str| scope.resolve(text(key)).trim().to_string();
-            Ok(Query::Tasks(TaskFilter { holder: resolved("holder"), state: resolved("state"), pr: resolved("pr"), limit }))
+            // A number, or the text of one: a template's setting arrives as text.
+            let idle_days = match node.data.get("idle_days") {
+                Some(Value::Number(n)) => n.as_u64().unwrap_or(0),
+                Some(Value::String(_)) => resolved("idle_days").parse().unwrap_or(0),
+                _ => 0,
+            };
+            Ok(Query::Tasks(TaskFilter { holder: resolved("holder"), state: resolved("state"), pr: resolved("pr"), idle_days, limit }))
         }
         "lan_peers" => Ok(Query::LanPeers),
         "jobs" => {
@@ -317,12 +325,14 @@ pub(crate) fn agents_answer(rows: &[crate::backend::agent_runtime_state::AgentRu
 }
 
 /// `tasks`: the tasks that match, newest first as the board lists them, cut to the limit.
-pub(crate) fn tasks_answer(all: &[BoardTask], f: &TaskFilter) -> Value {
+pub(crate) fn tasks_answer(all: &[BoardTask], f: &TaskFilter, now_ms: i64) -> Value {
+    let idle_since = now_ms.saturating_sub(i64::try_from(f.idle_days).unwrap_or(i64::MAX).saturating_mul(24 * 3_600_000));
     let hits: Vec<Value> = all
         .iter()
         .filter(|t| f.holder.is_empty() || t.item.claimed_by == f.holder)
         .filter(|t| f.state.is_empty() || t.item.state == f.state)
         .filter(|t| f.pr.is_empty() || t.card.pr_url == f.pr)
+        .filter(|t| f.idle_days == 0 || t.item.updated_at <= idle_since)
         .take(f.limit)
         .map(|t| {
             json!({
@@ -332,6 +342,8 @@ pub(crate) fn tasks_answer(all: &[BoardTask], f: &TaskFilter) -> Value {
                 "holder": t.item.claimed_by,
                 "pr": t.card.pr_url,
                 "branch": t.card.branch,
+                "updated_at": t.item.updated_at,
+                "idle_days": (now_ms.saturating_sub(t.item.updated_at) / (24 * 3_600_000)).max(0),
             })
         })
         .collect();
@@ -499,7 +511,7 @@ mod tests {
         let q = plan(&node(json!({ "query": "tasks", "pr": "{{trigger.url}}", "state": "claimed", "limit": 9999 })), &s).unwrap();
         assert_eq!(
             q,
-            Query::Tasks(TaskFilter { holder: String::new(), state: "claimed".to_string(), pr: "https://github.com/o/r/pull/7".to_string(), limit: MAX_LIMIT })
+            Query::Tasks(TaskFilter { holder: String::new(), state: "claimed".to_string(), pr: "https://github.com/o/r/pull/7".to_string(), idle_days: 0, limit: MAX_LIMIT })
         );
         let q = plan(&node(json!({ "query": "tasks" })), &s).unwrap();
         assert_eq!(q, Query::Tasks(TaskFilter { limit: DEFAULT_LIMIT, ..Default::default() }));
@@ -619,14 +631,34 @@ mod tests {
     #[test]
     fn tasks_are_found_by_holder_state_and_pr_link() {
         let all = vec![task(1, "claimed", "masty", "https://x/pull/1"), task(2, "done", "masty", "https://x/pull/2"), task(3, "claimed", "maop", "https://x/pull/1")];
-        let f = |holder: &str, state: &str, pr: &str| TaskFilter { holder: holder.into(), state: state.into(), pr: pr.into(), limit: 50 };
-        assert_eq!(tasks_answer(&all, &f("masty", "", ""))["count"], 2);
-        assert_eq!(tasks_answer(&all, &f("", "claimed", "https://x/pull/1"))["count"], 2);
-        let one = tasks_answer(&all, &f("masty", "claimed", "https://x/pull/1"));
+        let f = |holder: &str, state: &str, pr: &str| TaskFilter { holder: holder.into(), state: state.into(), pr: pr.into(), idle_days: 0, limit: 50 };
+        assert_eq!(tasks_answer(&all, &f("masty", "", ""), 0)["count"], 2);
+        assert_eq!(tasks_answer(&all, &f("", "claimed", "https://x/pull/1"), 0)["count"], 2);
+        let one = tasks_answer(&all, &f("masty", "claimed", "https://x/pull/1"), 0);
         assert_eq!(one["count"], 1);
         assert_eq!(one["tasks"][0]["num"], 1);
-        assert_eq!(tasks_answer(&all, &f("nobody", "", ""))["count"], 0);
-        assert_eq!(tasks_answer(&all, &TaskFilter { limit: 1, ..Default::default() })["count"], 1);
+        assert_eq!(tasks_answer(&all, &f("nobody", "", ""), 0)["count"], 0);
+        assert_eq!(tasks_answer(&all, &TaskFilter { limit: 1, ..Default::default() }, 0)["count"], 1);
+    }
+
+    #[test]
+    fn tasks_untouched_for_some_days_are_found_by_idle_days() {
+        const DAY: i64 = 24 * 3_600_000;
+        let mut all = vec![task(1, "claimed", "masty", ""), task(2, "claimed", "maop", "")];
+        all[0].item.updated_at = 10 * DAY;
+        all[1].item.updated_at = 2 * DAY;
+        let now = 12 * DAY;
+        let f = |idle_days| TaskFilter { idle_days, limit: 50, ..Default::default() };
+        let none = tasks_answer(&all, &f(0), now);
+        assert_eq!(none["count"], 2, "0 asks no such thing");
+        assert_eq!(none["tasks"][0]["idle_days"], 2);
+        let old = tasks_answer(&all, &f(5), now);
+        assert_eq!((old["count"].clone(), old["tasks"][0]["num"].clone()), (json!(1), json!(2)), "only the one idle for 10 days");
+        assert_eq!(tasks_answer(&all, &f(11), now)["count"], 0);
+        // A setting that arrives as text counts the same.
+        let s = ExecutionScope::new();
+        let q = plan(&node(json!({ "query": "tasks", "idle_days": "3" })), &s).unwrap();
+        assert_eq!(q, Query::Tasks(TaskFilter { idle_days: 3, limit: DEFAULT_LIMIT, ..Default::default() }));
     }
 
     fn peer(host: &str, address: &str, last_seen: u64, polled: u64) -> crate::backend::lan::discovery::LanInstance {
