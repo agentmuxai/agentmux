@@ -460,7 +460,10 @@ mod tests {
     fn an_agents_plain_shell_gets_the_no_credential_prompt_values() {
         // What a host hands a shell, and the pair that would look like AgentMux's own ssh grant if
         // the values were guessed from the environment: without the pane's grant, all are replaced.
-        let mut cmd = CommandBuilder::new("bash");
+        // Never spawned: the program name is only there so the builder can hold an environment. It is
+        // not a real shell name on purpose — the spawn inventories require a test that builds a `bash`
+        // or `sh` to hide it with `no_window()`, and this one never runs.
+        let mut cmd = CommandBuilder::new("agentmux-test-shell");
         cmd.env("SSH_ASKPASS", "C:/Program Files/Git/mingw64/bin/git-askpass.exe");
         cmd.env("SSH_ASKPASS_REQUIRE", "force");
         cmd.env("GIT_TERMINAL_PROMPT", "1");
@@ -474,7 +477,7 @@ mod tests {
     /// `apply_pane_env` runs, and that grant must survive — ssh would have nothing to ask through.
     #[test]
     fn an_agents_ssh_pane_keeps_the_askpass_grant() {
-        let mut cmd = CommandBuilder::new("ssh");
+        let mut cmd = CommandBuilder::new("agentmux-test-ssh");
         cmd.env("SSH_ASKPASS", "/opt/agentmux-bashwrap");
         cmd.env("SSH_ASKPASS_REQUIRE", "force");
         apply_credential_prompt_values(&mut cmd, true);
