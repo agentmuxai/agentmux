@@ -210,7 +210,7 @@ jobs:
           if-no-files-found: ignore
       - name: cargo test --doc (CEF-free crates)
         if: matrix.os == 'ubuntu-latest'
-        run: cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats
+        run: cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats -p agentmux-srv-core
       - name: RPC bindings are current
         if: matrix.os == 'ubuntu-latest'
         run: bash scripts/check-rpc-bindings.sh --check-only
