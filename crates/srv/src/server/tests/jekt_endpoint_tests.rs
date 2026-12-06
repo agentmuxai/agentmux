@@ -4,6 +4,9 @@
 //! The `agentmux jekt` local endpoint: its two calls, the unproven label and the per-host rate limit
 //! (the tmux support spec §7.2 and §11).
 
+use std::collections::{HashMap, VecDeque};
+use std::time::Instant;
+
 use super::*;
 use crate::backend::storage::agents::test_agent_def;
 
@@ -22,18 +25,47 @@ async fn call_answer(ctx: &EndpointCtx, request: Value) -> Answer {
     handle_line(ctx, request.to_string().as_bytes()).await
 }
 
-/// The handler's own limiter allows ten deliveries a second (shared when every test runs in one
-/// process); a test that sends in a burst retries when that, not the unproven budget, answered.
+/// The handler's own limiter allows ten deliveries a second, and it is shared by every test in this process: when a
+/// test sends in a burst it retries after that refusal. A retry is the same send, but the unproven budget is spent
+/// before the handler's check, so a plain retry would spend it twice — under `cargo test` (every test in one process,
+/// threads) the shared limiter refuses often enough to empty a test's ten before its tenth send, which is how the
+/// 11th-send test went red in the nightly while nextest (one process per test) stayed green (task #49400). So the
+/// budget is put back before a retry: the same send never costs two admissions.
 async fn send_paced(ctx: &EndpointCtx, request: Value) -> Value {
     for _ in 0..40 {
+        let saved = {
+            let limiter = ctx.unproven.lock().await;
+            Budget::of(&limiter)
+        };
         let answer = call(ctx, request.clone()).await;
         if answer["error"].as_str().is_some_and(|e| e.contains("rate limit exceeded")) {
+            let mut limiter = ctx.unproven.lock().await;
+            saved.restore(&mut limiter);
             tokio::time::sleep(Duration::from_millis(120)).await;
             continue;
         }
         return answer;
     }
     panic!("the handler's rate limiter never let a send through");
+}
+
+/// What one send spent of the unproven budget, so a retry can put it back (see [`send_paced`]).
+struct Budget {
+    minute: VecDeque<Instant>,
+    hour: VecDeque<Instant>,
+    per_target: HashMap<String, VecDeque<Instant>>,
+}
+
+impl Budget {
+    fn of(limiter: &UnprovenLimiter) -> Self {
+        Self { minute: limiter.minute.clone(), hour: limiter.hour.clone(), per_target: limiter.per_target.clone() }
+    }
+
+    fn restore(self, limiter: &mut UnprovenLimiter) {
+        limiter.minute = self.minute;
+        limiter.hour = self.hour;
+        limiter.per_target = self.per_target;
+    }
 }
 
 /// An agent the store knows by `slug`, with no token.
@@ -136,20 +168,16 @@ async fn a_proven_send_is_not_counted_against_the_unproven_limit() {
         let why = answer["error"].as_str().unwrap_or_default().to_string();
         assert!(!why.contains("unproven sends"), "a proven send is never rate limited by the unproven budget: {answer}");
     }
-    // The handler's own limiter refills a second at a time; start the unproven part on a full bucket.
-    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
-    // The unproven budget is untouched: ten still go, and the eleventh meets the limit.
+    // The unproven budget is untouched: ten still go, and the eleventh meets the limit. Paced like the tenth-send test
+    // above: the shared handler limiter must not turn one of these into a failure (task #49400).
     for i in 0..=UNPROVEN_PER_MINUTE {
         define_agent(&c, &format!("uid-budget{i}"), &format!("budget{i}"));
     }
     for i in 0..UNPROVEN_PER_MINUTE {
-        let answer = call(&c, json!({ "op": "send", "to": format!("budget{i}"), "message": "hi" })).await;
+        let answer = send_paced(&c, json!({ "op": "send", "to": format!("budget{i}"), "message": "hi" })).await;
         assert_eq!(answer["ok"], true, "{answer}");
-        // The handler's own limiter is 10 deliveries a second; keep this test about the unproven
-        // budget by letting its bucket refill.
-        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
     }
-    let answer = call(&c, json!({ "op": "send", "to": "budget10", "message": "hi" })).await;
+    let answer = send_paced(&c, json!({ "op": "send", "to": "budget10", "message": "hi" })).await;
     assert_eq!(answer["ok"], false, "{answer}");
 }
 
@@ -181,7 +209,7 @@ async fn an_unproven_send_cannot_name_a_sender_and_a_present_token_must_be_real(
 async fn an_unproven_message_is_labelled_by_agentmux_and_never_sensitive() {
     let c = ctx();
     let token = with_agent(&c, "uid-unproven", "unproven-target");
-    let sent = call(&c, json!({ "op": "send", "to": "unproven-target", "message": "the password is hunter2" })).await;
+    let sent = send_paced(&c, json!({ "op": "send", "to": "unproven-target", "message": "the password is hunter2" })).await;
     assert_eq!(sent["ok"], true, "{sent}");
     let result = sent["result"].as_str().unwrap_or_default();
     assert!(result.contains("held for delivery"), "an unproven send waits for the agent's next turn: {sent}");
@@ -214,11 +242,11 @@ async fn tokenless_sends_can_be_turned_off_and_a_token_still_works() {
     assert!(why.contains("--token-file"), "and the way that still works: {answer}");
     // A token proves the sender, so the setting is not its to refuse.
     let token = with_agent(&c, "uid-off-proven", "off-proven");
-    let answer = call(&c, json!({ "op": "send", "to": "off-proven", "message": "hi", "token": token })).await;
+    let answer = send_paced(&c, json!({ "op": "send", "to": "off-proven", "message": "hi", "token": token })).await;
     assert_eq!(answer["ok"], true, "{answer}");
     // Back on: the unproven send goes again (nothing about it was queued or remembered).
     c.state.config_watcher.update_settings(serde_json::from_value(json!({ "jekt:tokenless_sends": true })).unwrap());
-    let answer = call(&c, json!({ "op": "send", "to": "off-target", "message": "hi" })).await;
+    let answer = send_paced(&c, json!({ "op": "send", "to": "off-target", "message": "hi" })).await;
     assert_eq!(answer["ok"], true, "{answer}");
 }
 
