@@ -99,7 +99,7 @@ async function main() {
     }
     if (parsed.error) fail(`${parsed.error}\n\n${HELP}`);
 
-    const { url, authKey } = readAgentmuxEnv();
+    const { url, authKey, agentToken } = readAgentmuxEnv();
     if (!url || !authKey) {
         fail(
             "AGENTMUX_LOCAL_URL / AGENTMUX_AUTH_KEY not set — run from a pane " +
@@ -112,6 +112,8 @@ async function main() {
         result = await agentmuxFetch(url, authKey, "/api/v1/agent/open", {
             method: "POST",
             body: { agent_id: parsed.agent, tab_id: parsed.tabId, focus: parsed.focus },
+            // In an agent's own shell the call is the agent's: srv refuses an agent's request that carries no token.
+            agentToken,
         });
     } catch (e) {
         fail(`cannot reach ${url}: ${e.message ?? e}`, 2);

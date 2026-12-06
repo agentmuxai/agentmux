@@ -253,6 +253,8 @@ declared_routes! {
 /// comment for why this can't just be nested inside `authed_routes`.
 fn lan_forward_routes(state: &AppState) -> Router<AppState> {
     lan_forward_routes_declared()
+        // A request with the full key and no token that acts for an agent: refused from an agent's own tree. Inner to the caller layer.
+        .route_layer(middleware::from_fn_with_state(state.clone(), super::agent_acting_guard::refuse_untokened_from_an_agent_tree))
         // Who did what (`http_action`): inner to the caller layer, which names the caller.
         .route_layer(middleware::from_fn_with_state(state.clone(), super::http_action::record_action))
         // Identity M4a: inner to the auth layer (route_layer order: the
@@ -396,6 +398,8 @@ fn authed_routes(state: &AppState) -> Router<AppState> {
         .merge(os_link_routes())
         .merge(agent_routes(state))
         .merge(reactive_routes())
+        // Inside `caller_middleware`: a request with no token that acts for an agent is refused from an agent's own tree.
+        .route_layer(middleware::from_fn_with_state(state.clone(), super::agent_acting_guard::refuse_untokened_from_an_agent_tree))
         .route_layer(middleware::from_fn_with_state(state.clone(), super::http_action::record_action))
         // Identity M4a: attribute the (already authenticated) request.
         .route_layer(middleware::from_fn_with_state(
