@@ -82,6 +82,26 @@ function loadHackNerdFont() {
     }
 }
 
+/**
+ * JetBrains Mono NL, the no-ligatures build, for the Omarchy skin (its stack in themes/omarchy/_skin.scss). The face is
+ * only registered, never loaded eagerly: the browser fetches a file when a glyph first needs it, so a window that does not
+ * wear the skin never downloads them. Icons (Nerd Font code points) are not in these files and fall through to the next
+ * family in the stack, `Hack`. scripts/check-ligature-fonts.sh allows exactly this family name, and
+ * jetbrains-mono-nl.test.ts proves the files carry no ligature substitutions.
+ */
+const JETBRAINS_MONO_NL_FACES: { file: string; style: string; weight: string }[] = [
+    { file: "jetbrainsmononl-regular", style: "normal", weight: "400" },
+    { file: "jetbrainsmononl-bold", style: "normal", weight: "700" },
+    { file: "jetbrainsmononl-italic", style: "italic", weight: "400" },
+    { file: "jetbrainsmononl-bolditalic", style: "italic", weight: "700" },
+];
+
+function registerJetBrainsMonoNl() {
+    for (const { file, style, weight } of JETBRAINS_MONO_NL_FACES) {
+        addToFontFaceSet(document.fonts, new FontFace("JetBrains Mono NL", `url('/fonts/${file}.woff2')`, { style, weight }));
+    }
+}
+
 function loadInterFont() {
     if (isInterFontLoaded) {
         return;
@@ -98,6 +118,7 @@ function loadInterFont() {
 function loadFonts() {
     loadInterFont();
     loadHackNerdFont();
+    registerJetBrainsMonoNl();
 }
 
 export { loadFonts };
