@@ -49,6 +49,9 @@ pub(super) enum JektCmd {
         /// A descriptor (Unix) or pipe handle (Windows; 0 is stdin) holding this agent's token.
         #[arg(long, value_name = "N", conflicts_with = "token_file")]
         token_fd: Option<i64>,
+        /// Refused: a token on the command line is visible to every process on this machine.
+        #[arg(long, hide = true, value_name = "TOKEN")]
+        token: Option<String>,
     },
     /// Read the messages waiting for you.
     Inbox {
@@ -61,13 +64,20 @@ pub(super) enum JektCmd {
         /// Show the waiting messages without marking them read.
         #[arg(long)]
         peek: bool,
+        /// Refused: a token on the command line is visible to every process on this machine.
+        #[arg(long, hide = true, value_name = "TOKEN")]
+        token: Option<String>,
     },
 }
 
 pub(super) fn cmd_jekt(paths: &DataPaths, args: JektArgs) -> i32 {
     let endpoint = jekt_local::endpoint(&paths.instance_runtime_dir);
     match args.command {
-        JektCmd::Send { to, message, file, token_file, token_fd } => {
+        JektCmd::Send { to, message, file, token, token_file, token_fd } => {
+            if token.is_some() {
+                warn!("a token on the command line is visible to every process on this machine; pass it with --token-file or --token-fd");
+                return 2;
+            }
             let text = match message_text(message, file) {
                 Ok(text) => text,
                 Err(why) => {
@@ -102,7 +112,11 @@ pub(super) fn cmd_jekt(paths: &DataPaths, args: JektArgs) -> i32 {
                 }
             }
         }
-        JektCmd::Inbox { token_file, token_fd, peek } => {
+        JektCmd::Inbox { token, token_file, token_fd, peek } => {
+            if token.is_some() {
+                warn!("a token on the command line is visible to every process on this machine; pass it with --token-file or --token-fd");
+                return 2;
+            }
             let token = match read_token(token_file.as_deref(), token_fd) {
                 Ok(Some(token)) => token,
                 Ok(None) => {
@@ -293,6 +307,7 @@ fn ask(endpoint: &jekt_local::Endpoint, request: &serde_json::Value) -> Result<s
 #[cfg(unix)]
 fn round_trip(endpoint: &jekt_local::Endpoint, request: &str) -> Result<String, String> {
     use std::time::Duration;
+    verify_the_endpoint_socket(endpoint)?;
     let mut stream = std::os::unix::net::UnixStream::connect(endpoint.socket_path()).map_err(|e| format!("{e}"))?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(300)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
@@ -301,6 +316,83 @@ fn round_trip(endpoint: &jekt_local::Endpoint, request: &str) -> Result<String, 
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line).map_err(|e| format!("{e}"))?;
     Ok(line)
+}
+
+/// Before anything is written: the runtime folder is this user's and private, and the socket is this
+/// user's. A socket another account owns is not this AgentMux, whatever it calls itself.
+#[cfg(unix)]
+fn verify_the_endpoint_socket(endpoint: &jekt_local::Endpoint) -> Result<(), String> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let path = endpoint.socket_path();
+    let dir = path.parent().ok_or_else(|| "the AgentMux endpoint path has no folder".to_string())?;
+    let dir_meta = std::fs::metadata(dir).map_err(|e| format!("cannot read the AgentMux runtime folder: {e}"))?;
+    // SAFETY: geteuid has no preconditions.
+    let me = unsafe { libc::geteuid() };
+    if dir_meta.uid() != me || dir_meta.mode() & 0o077 != 0 {
+        return Err("the AgentMux runtime folder is not private to this user; refusing to connect".to_string());
+    }
+    let meta = std::fs::metadata(path).map_err(|e| format!("cannot read the AgentMux endpoint socket: {e}"))?;
+    if !meta.file_type().is_socket() || meta.uid() != me {
+        return Err("the AgentMux endpoint is not this user's socket; refusing to connect".to_string());
+    }
+    Ok(())
+}
+
+/// Before anything is written: the process on the other end of the pipe must run as this user. A pipe
+/// another account created is not this AgentMux, whatever it calls itself, and the token must not go
+/// to it.
+#[cfg(windows)]
+fn verify_the_endpoint_pipe(stream: &std::fs::File) -> Result<(), String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+    use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
+    use windows_sys::Win32::System::Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    const NOT_OURS: &str = "the program on the AgentMux endpoint is not running as you, so it is not this AgentMux; nothing was sent";
+    // SAFETY: every handle is closed on the paths below; the token buffer is as long as the call asked
+    // for, and it is read as TOKEN_USER only after that call succeeded.
+    unsafe {
+        let mut pid = 0u32;
+        if GetNamedPipeServerProcessId(stream.as_raw_handle() as HANDLE, &mut pid) == 0 {
+            return Err(NOT_OURS.to_string());
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return Err(NOT_OURS.to_string());
+        }
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+            CloseHandle(process);
+            return Err(NOT_OURS.to_string());
+        }
+        let mut size = 0u32;
+        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut size);
+        let mut buf = vec![0u8; size.max(std::mem::size_of::<TOKEN_USER>() as u32) as usize];
+        let mut got = 0u32;
+        let ok = GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), buf.len() as u32, &mut got) != 0;
+        CloseHandle(token);
+        CloseHandle(process);
+        if !ok {
+            return Err(NOT_OURS.to_string());
+        }
+        let user = &*(buf.as_ptr() as *const TOKEN_USER);
+        let mut raw: *mut u16 = std::ptr::null_mut();
+        if ConvertSidToStringSidW(user.User.Sid, &mut raw) == 0 || raw.is_null() {
+            return Err(NOT_OURS.to_string());
+        }
+        let mut len = 0usize;
+        while *raw.add(len) != 0 {
+            len += 1;
+        }
+        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(raw, len));
+        LocalFree(raw as *mut _);
+        match agentmux_common::owner_only::user_sid() {
+            Some(ours) if ours.eq_ignore_ascii_case(&sid) => Ok(()),
+            _ => Err(NOT_OURS.to_string()),
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -318,6 +410,7 @@ fn round_trip(endpoint: &jekt_local::Endpoint, request: &str) -> Result<String, 
             Err(e) => return Err(format!("{e}")),
         }
     };
+    verify_the_endpoint_pipe(&stream)?;
     writeln!(stream, "{request}").map_err(|e| format!("{e}"))?;
     stream.flush().map_err(|e| format!("{e}"))?;
     let mut line = String::new();
@@ -372,6 +465,29 @@ mod tests {
         assert_eq!(token, Some("tok-fd".to_string()));
         // The reader left the descriptor open, so closing it here is safe (a double close could hit another's number).
         unsafe { libc::close(fd) };
+    }
+
+    /// The socket path is only this AgentMux if its folder is this user's and private, and the socket is
+    /// this user's: a socket another account owns is refused before anything is written.
+    #[cfg(unix)]
+    #[test]
+    fn the_endpoint_socket_must_be_this_users_and_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("amx-jekt-owner-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let socket = dir.join("jekt.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let endpoint = jekt_local::Endpoint::Socket(socket.clone());
+        assert!(verify_the_endpoint_socket(&endpoint).is_ok());
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(verify_the_endpoint_socket(&endpoint).is_err(), "a shared folder is refused");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::remove_file(&socket).unwrap();
+        std::fs::write(&socket, b"not a socket").unwrap();
+        assert!(verify_the_endpoint_socket(&endpoint).is_err(), "a plain file is refused");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

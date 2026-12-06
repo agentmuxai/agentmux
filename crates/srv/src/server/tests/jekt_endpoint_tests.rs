@@ -183,6 +183,9 @@ async fn an_unproven_message_is_labelled_by_agentmux_and_never_sensitive() {
     let token = with_agent(&c, "uid-unproven", "unproven-target");
     let sent = call(&c, json!({ "op": "send", "to": "unproven-target", "message": "the password is hunter2" })).await;
     assert_eq!(sent["ok"], true, "{sent}");
+    let result = sent["result"].as_str().unwrap_or_default();
+    assert!(result.contains("held for delivery"), "an unproven send waits for the agent's next turn: {sent}");
+    assert!(!result.contains("starting it"), "an unproven message never starts the agent: {sent}");
     let read = call(&c, json!({ "op": "inbox", "token": token })).await;
     assert_eq!(read["ok"], true, "{read}");
     assert_eq!(read["count"], 1, "the held message is its inbox: {read}");
