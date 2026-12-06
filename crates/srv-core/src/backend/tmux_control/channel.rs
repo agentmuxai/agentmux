@@ -222,7 +222,6 @@ async fn run<R, W>(
         if handles_gone && !can_take {
             // With the queue backed up and nobody left to read an answer, waiting out the
             // timeout would only report a wedged server.
-            forward(&events, &mut waiting, client.finish());
             break CloseReason::Requested;
         }
         let deadline = waiting.front().map(|w| w.sent + config.reply_timeout);
@@ -238,10 +237,7 @@ async fn run<R, W>(
         tokio::select! {
             biased;
             read = reader.read(&mut buf) => match read {
-                Ok(0) => {
-                    forward(&events, &mut waiting, client.finish());
-                    break CloseReason::EndOfStream;
-                }
+                Ok(0) => break CloseReason::EndOfStream,
                 Ok(n) => {
                     let produced = client.feed(&buf[..n]);
                     if let Some(reason) = forward(&events, &mut waiting, produced) {
@@ -249,7 +245,6 @@ async fn run<R, W>(
                     }
                 }
                 Err(e) => {
-                    forward(&events, &mut waiting, client.finish());
                     break CloseReason::Io(e.to_string());
                 }
             },
@@ -269,7 +264,6 @@ async fn run<R, W>(
                 }
                 Ok(None) => needs_flush = false,
                 Err(e) => {
-                    forward(&events, &mut waiting, client.finish());
                     break CloseReason::Io(e.to_string());
                 }
             },
@@ -277,7 +271,6 @@ async fn run<R, W>(
                 // `Ok`: `Channel::close`. `Err`: the last handle was dropped, which ends the channel
                 // once the commands it left in the queue have been taken (`requests` says so).
                 if changed.is_ok() {
-                    forward(&events, &mut waiting, client.finish());
                     break CloseReason::Requested;
                 }
                 handles_gone = true;
@@ -285,18 +278,16 @@ async fn run<R, W>(
             request = requests.recv(), if can_take => match request {
                 Some(request) => queue_command(&mut client, &mut waiting, &mut out, request),
                 None => {
-                    forward(&events, &mut waiting, client.finish());
                     break CloseReason::Requested;
                 }
             },
             _ = timeout => {
-                forward(&events, &mut waiting, client.finish());
                 break CloseReason::ReplyTimeout;
             }
         }
     };
 
-    end(&events, waiting, reason);
+    end(&events, &mut waiting, &mut client, reason);
     // The stream is dropped here. Flushing first would hold a wedged server's channel open.
     drop(writer);
 }
@@ -318,9 +309,18 @@ fn queue_command(client: &mut Client, waiting: &mut VecDeque<Waiter>, out: &mut 
     }
 }
 
-/// Fails every command still waiting and says why the channel ended.
-fn end(events: &mpsc::UnboundedSender<ChannelEvent>, waiting: VecDeque<Waiter>, reason: CloseReason) {
-    for waiter in waiting {
+/// Ends the client, fails every command still waiting and says why the channel ended.
+fn end(
+    events: &mpsc::UnboundedSender<ChannelEvent>,
+    waiting: &mut VecDeque<Waiter>,
+    client: &mut Client,
+    reason: CloseReason,
+) {
+    // The server's own `%exit` has already ended the client.
+    if !matches!(reason, CloseReason::Exit(_)) {
+        forward(events, waiting, client.finish());
+    }
+    for waiter in waiting.drain(..) {
         if let Some(tx) = waiter.reply {
             let _ = tx.send(Err(ChannelError::Closed));
         }
