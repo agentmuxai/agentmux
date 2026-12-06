@@ -11,6 +11,7 @@ import { abbreviateText } from "@/util/format-text";
 import { t } from "@/app/i18n/i18n";
 import { BLOCK_KINDS, blockMeta } from "./block-registry";
 import type { DroneViewModel } from "./drone-model";
+import { DroneChangedNotice } from "./drone-changed-notice";
 import { DroneLanding } from "./drone-landing";
 import { DroneTemplatePicker } from "./drone-template-picker";
 import { TriggerCard } from "./drone-trigger-card";
@@ -120,28 +121,7 @@ const NodeTypeBar = (p: { model: DroneViewModel; onTemplates: () => void }): JSX
                 </Button>
             </div>
 
-            <Show when={m.changedAtom()}>
-                {(c) => (
-                    <div class="drone-changed" role="status" data-testid="drone-changed">
-                        <span>{t(c().reloaded ? "drone.changed.reloaded" : "drone.changed.conflict", { by: c().by })}</span>
-                        <Show
-                            when={!c().reloaded}
-                            fallback={
-                                <Button class="drone-btn" onClick={() => m.dismissChanged()}>
-                                    {t("drone.changed.ok")}
-                                </Button>
-                            }
-                        >
-                            <Button class="drone-btn" onClick={() => m.reloadChanged()}>
-                                {t("drone.changed.reload")}
-                            </Button>
-                            <Button class="drone-btn" onClick={() => m.keepMine()}>
-                                {t("drone.changed.keepMine")}
-                            </Button>
-                        </Show>
-                    </div>
-                )}
-            </Show>
+            <DroneChangedNotice model={m} />
 
             <Show when={m.errorAtom()}>
                 <div class="drone-error" role="alert">
