@@ -93,6 +93,38 @@ describe("the proposal card in the asking agent's pane", () => {
         expect((screen.getByRole("region").getAttribute("aria-label") ?? "").length).toBeLessThan(220);
     });
 
+    it("shows a proposed site whole, however long, and cuts none of it", () => {
+        const long = `https://${"a-very-long-name.".repeat(20)}example.com/sign-in`;
+        render(() => <ProposalCard change={proposal({ proposal: { field: "site", at: 1, value: long, current: "https://old.example.com", pane: "pane-1" } })} close={() => {}} />);
+        expect(screen.getByTestId("vault-proposal-after").textContent).toContain(long);
+        expect(screen.getByTestId("vault-proposal-after").textContent).not.toContain("…");
+    });
+
+    it("says in words what is wrong with a proposed site, and nothing when nothing is", () => {
+        const asked = (value: string, current = "https://old.example.com") => proposal({ proposal: { field: "site", at: 1, value, current, pane: "pane-1" } });
+        render(() => <ProposalCard change={asked("https://new.example.com")} close={() => {}} />);
+        expect(screen.queryByTestId("vault-origin-warnings")).toBeNull();
+        cleanup();
+        render(() => <ProposalCard change={asked("http://new.example.com")} close={() => {}} />);
+        expect(screen.getByTestId("vault-origin-warnings").textContent).toContain("Warning: Not https");
+        cleanup();
+        render(() => <ProposalCard change={asked("https://xn--cme-bank-06g.example")} close={() => {}} />);
+        const idn = screen.getByTestId("vault-origin-warnings").textContent ?? "";
+        expect(idn).toContain("Warning: The name uses letters from another alphabet. In plain letters it is xn--cme-bank-06g.example");
+        cleanup();
+        render(() => <ProposalCard change={asked("https://olb.example.com")} close={() => {}} />);
+        expect(screen.queryByTestId("vault-origin-warnings")).toBeNull();
+        cleanup();
+        render(() => <ProposalCard change={asked("https://0ld.example.com", "https://old.example.com")} close={() => {}} />);
+        expect(screen.getByTestId("vault-origin-warnings").textContent).toContain("Warning: It looks almost like the login's own site, old.example.com, but it is a different address.");
+    });
+
+    it("checks only a site: a realm or a proxy is the agent's words, cut like any", () => {
+        render(() => <ProposalCard change={proposal({ proposal: { field: "realm", at: 1, value: "http://not-a-site", current: "", pane: "pane-1" } })} close={() => {}} />);
+        expect(screen.queryByTestId("vault-origin-warnings")).toBeNull();
+        expect(screen.queryByTestId("vault-origin")).toBeNull();
+    });
+
     it("answers Accept and Dismiss by the entry, the field and the time of the proposal that was shown", async () => {
         const close = vi.fn();
         render(() => <ProposalCard change={proposal({}, 4242)} close={close} />);
