@@ -56,8 +56,10 @@ export interface ProviderGuide {
 /** The day the PR 1 pages were read, and the day the pages added after them were. */
 const CHECKED = "2026-11-14";
 const CHECKED_2 = "2026-11-16";
+const CHECKED_3 = "2026-12-06";
 const fact = <T>(value: T, source: string, checked = CHECKED): Fact<T> => ({ value, source, checked });
 const read2 = <T>(value: T, source: string): Fact<T> => fact(value, source, CHECKED_2);
+const read3 = <T>(value: T, source: string): Fact<T> => fact(value, source, CHECKED_3);
 
 const CLAUDE_PLAN_HELP = "https://support.claude.com/en/articles/11145838-using-claude-code-with-your-pro-or-max-plan";
 const CLAUDE_PRICING = "https://claude.com/pricing";
@@ -71,9 +73,8 @@ const GEMINI_README = "https://github.com/google-gemini/gemini-cli";
 const GEMINI_AUTH = "https://geminicli.com/docs/get-started/authentication/";
 const COPILOT_PLANS = "https://docs.github.com/en/copilot/get-started/plans";
 const COPILOT_SIGN_IN = "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli";
-const GROK_AUTH =
-    "https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/02-authentication.md";
 const GROK_DOCS = "https://docs.x.ai/build/overview";
+const GROK_PRICING = "https://grok.com/pricing";
 const DEEPSEEK_DOCS = "https://api-docs.deepseek.com";
 const DEEPSEEK_PRICING = "https://api-docs.deepseek.com/quick_start/pricing";
 
@@ -206,15 +207,21 @@ export const PROVIDER_GUIDES: ProviderGuide[] = [
         options: [
             {
                 kind: "inside",
-                title: "Grok Build signs in inside the agent",
-                what: read2(
-                    "Grok Build opens your browser to sign in the first time it runs, or shows a code to enter on a remote machine. Open a Grok agent and it asks you.",
-                    GROK_AUTH
+                title: "Sign in with your Grok or X account",
+                what: read3(
+                    "A SuperGrok or X Premium subscription on it is used; without one, Grok Build is free to try with limits.",
+                    GROK_PRICING
                 ),
+                plans: read3(["Free", "Plus", "Premium", "Super", "Ultra"], GROK_PRICING),
+                plansNote: read3("Paid plans include Grok Build. The Free plan includes it with limits.", GROK_PRICING),
+                billedAgainst: read3("Your Grok or X subscription.", GROK_PRICING),
                 drives: ["Grok Build"],
             },
         ],
-        pointers: [{ label: "Grok Build docs", url: read2(GROK_DOCS, GROK_DOCS) }],
+        pointers: [
+            { label: "Grok Build docs", url: read2(GROK_DOCS, GROK_DOCS) },
+            { label: "Plans", url: read3(GROK_PRICING, GROK_PRICING) },
+        ],
     },
 ];
 

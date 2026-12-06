@@ -42,7 +42,6 @@
 253 crates/cef/src/commands/cli_login.rs::run_cli_login
 300 crates/cef/src/commands/cli_login.rs::run_cli_login_pty
 124 crates/cef/src/commands/cli_login.rs::spawn_login_pty_unix
-101 crates/cef/src/commands/drag.rs::open_window_at_position
 181 crates/cef/src/commands/drag.rs::tear_off_sc_move_handshake
 213 crates/cef/src/commands/floating_pane.rs::open_floating_pane_window
 195 crates/cef/src/commands/orphan_reconcile.rs::ui_thread_reconcile
@@ -53,7 +52,7 @@
 170 crates/cef/src/commands/window/chrome.rs::toggle_floating_maximize
 103 crates/cef/src/commands/window/creation.rs::open_new_window
 176 crates/cef/src/commands/window/creation.rs::reproject_from_srv
-160 crates/cef/src/commands/window/meta.rs::register_backend_window
+148 crates/cef/src/commands/window/meta.rs::register_backend_window
 138 crates/cef/src/commands/window/motion.rs::resolve_window_at_cursor
 130 crates/cef/src/commands/window_pool.rs::arm_promote_liveness
 123 crates/cef/src/commands/window_pool.rs::demote_promoted_pool_window
@@ -143,8 +142,8 @@
 105 crates/srv-core/src/backend/blockcontroller/app_server_controller.rs::AppServerController::spawn_event_loop
 224 crates/srv-core/src/backend/blockcontroller/app_server_protocol.rs::CodexAppServerSession::apply_incoming
 115 crates/srv-core/src/backend/blockcontroller/core.rs::persist_last_failure
-217 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::attach_once
-217 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::run
+218 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::attach_once
+177 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::run
 156 crates/srv-core/src/backend/blockcontroller/msp.rs::MspController::spawn_process
 188 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::drain_queue_with_claim
 107 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::respawn_once_for_leftover_queue

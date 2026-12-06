@@ -141,6 +141,8 @@ export function KeysGroup(): JSX.Element {
 
 /** Durable SSH sessions and the helper install. */
 export function SshGroup(): JSX.Element {
+    // On unless the person turned it off (the setting is a kill switch).
+    const tmuxFallback = () => s()["term:tmuxfallback"] !== false;
     return (
         <>
             <SettingRow
@@ -159,10 +161,29 @@ export function SshGroup(): JSX.Element {
                             set("term:durable", v === "on" ? true : v === "off" ? false : null);
                         }}
                     >
-                        <option value="auto">{t("settings.terminal.durable.auto")}</option>
-                        <option value="on">{t("settings.terminal.durable.on")}</option>
+                        <option value="auto">
+                            {t(tmuxFallback() ? "settings.terminal.durable.auto.tmux" : "settings.terminal.durable.auto")}
+                        </option>
+                        <option value="on">
+                            {t(tmuxFallback() ? "settings.terminal.durable.on.tmux" : "settings.terminal.durable.on")}
+                        </option>
                         <option value="off">{t("settings.terminal.durable.off")}</option>
                     </Select>
+                }
+            />
+            <SettingRow
+                settingKey="term:tmuxfallback"
+                id={TERMINAL_SETTINGS.tmuxFallback.id}
+                label={TERMINAL_SETTINGS.tmuxFallback.label}
+                description={TERMINAL_SETTINGS.tmuxFallback.description}
+                control={
+                    <ToggleControl
+                        checked={tmuxFallback()}
+                        onChange={(v) => {
+                            // On is the default, so clearing the key is "on".
+                            set("term:tmuxfallback", v ? null : false);
+                        }}
+                    />
                 }
             />
             <SettingRow

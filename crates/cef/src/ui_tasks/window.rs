@@ -1128,8 +1128,9 @@ wrap_task! {
                 tracing::info!(label = %self.label, alpha = self.alpha, "[opacity] applied page fade (native Wayland)");
                 return;
             }
-            let window = get_window_on_ui(&self.state, &self.label)
-                .or_else(|| self.state.windows.lock().get(&self.label).cloned());
+            let window = get_window_on_ui(&self.state, &self.label);
+            #[cfg(not(target_os = "windows"))]
+            let window = window.or_else(|| self.state.windows.lock().get(&self.label).cloned());
             let Some(window) = window else {
                 tracing::warn!(label = %self.label, "[opacity] SetWindowAlphaTask: no window for label");
                 return;
@@ -1366,7 +1367,12 @@ wrap_task! {
 
     impl Task {
         fn execute(&self) {
-            let rect = get_window_on_ui(&self.state, &self.label).map(|w| {
+            // As `GetWindowPositionTask`: on Linux/macOS the BrowserView loses its Window reference
+            // after the page loads, so fall back to the `state.windows` registry.
+            let window = get_window_on_ui(&self.state, &self.label);
+            #[cfg(not(target_os = "windows"))]
+            let window = window.or_else(|| self.state.windows.lock().get(&self.label).cloned());
+            let rect = window.map(|w| {
                 let b = w.bounds();
                 (b.x, b.y, b.width, b.height)
             });
@@ -1586,6 +1592,7 @@ wrap_task! {
         w: i32,
         h: i32,
         frameless: bool,
+        keep_on_a_display: bool,
     }
 
     impl Task {
@@ -1716,7 +1723,7 @@ wrap_task! {
 
             let mut wd = crate::app::AgentMuxWindowDelegate::new(
                 RefCell::new(browser_view),
-                Some((self.x, self.y, self.w, self.h)),
+                Some(super::create_window::bounds_for_new_window((self.x, self.y, self.w, self.h), self.keep_on_a_display)),
                 self.frameless,
                 RuntimeStyle::ALLOY,
                 Some((self.state.clone(), self.label.clone())),
@@ -1731,26 +1738,6 @@ wrap_task! {
             );
         }
     }
-}
-
-pub fn post_create_window(
-    state: &Arc<AppState>,
-    url: &str,
-    label: &str,
-    x: i32, y: i32, w: i32, h: i32,
-    frameless: bool,
-) {
-    let mut task = CreateWindowTask::new(
-        state.clone(), url.to_string(), label.to_string(),
-        x, y, w, h, frameless,
-    );
-    tracing::info!(
-        label = %label,
-        on_ui_thread = currently_on(ThreadId::UI) != 0,
-        "[create-window] post_create_window: calling post_task"
-    );
-    post_task(ThreadId::UI, Some(&mut task));
-    tracing::info!(label = %label, "[create-window] post_create_window: post_task returned");
 }
 
 // ── DevTools (toggle) ─────────────────────────────────────────────────────

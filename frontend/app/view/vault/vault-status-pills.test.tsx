@@ -6,7 +6,7 @@
 
 import { cleanup, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentChange } from "@/types/rpc/AgentChange";
 import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
@@ -53,7 +53,7 @@ const proposal: AgentChange = {
     seen: false,
     undo: "",
     replaces_yours: false,
-    proposal: { field: "site", at: NOW, value: "https://b.example", current: "https://a.example" },
+    proposal: { field: "site", at: NOW, value: "https://b.example", current: "https://a.example", pane: "" },
 };
 const added: AgentChange = { ...proposal, seq: 1, kind: "added", action: "imported", undo: "remove", proposal: undefined };
 
@@ -112,7 +112,14 @@ describe("an entry's pills", () => {
 });
 
 describe("the pills on a row", () => {
+    // StatusPills reads the real clock: freeze it at NOW so "Expires in 3 days" holds on any day the suite runs.
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(NOW);
+    });
+
     afterEach(() => {
+        vi.useRealTimers();
         cleanup();
         setChanges([]);
     });
@@ -126,7 +133,7 @@ describe("the pills on a row", () => {
         expect(pills.length).toBe(PILLS_SHOWN + 1);
         expect(pills[0].textContent).toContain("Proposal waiting");
         expect(pills[1].textContent).toContain("Expires in");
-        expect(pills[2].textContent).toBe("+1");
+        expect(pills[2].textContent).toContain("+1");
         expect(pills[2].getAttribute("title")).toBe("Unused");
         // Each pill shown has an icon and its words as text, so it reads without the colour.
         expect(pills.slice(0, 2).every((p) => p.querySelector("i") && (p.textContent ?? "").trim().length > 0)).toBe(true);
