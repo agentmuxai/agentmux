@@ -11,6 +11,7 @@
 
 import { Button } from "@/app/element/ui/Button";
 import { UiIcon } from "@/app/element/ui/shared";
+import { t } from "@/app/i18n/i18n";
 import clsx from "clsx";
 import { For, Show, createSignal, type JSX } from "solid-js";
 import type { HiddenRunNode, ToolSeries, ToolSeriesStep } from "../../../agent-model/types";
@@ -37,9 +38,9 @@ export function ToolSeriesBlock(props: ToolSeriesBlockProps): JSX.Element {
     const series = () => props.node.series;
     const latest = () => series().steps[series().steps.length - 1];
     const failed = () => series().steps.filter((s) => s.status === "failed").length;
-    const stepCount = () => `${series().steps.length} steps`;
+    const stepCount = () => t("browserSeries.steps", { count: series().steps.length });
     const label = () =>
-        ["Browser", series().site, stepCount(), stepText(latest())].filter((part): part is string => !!part).join(", ");
+        [t("browserSeries.name"), series().site, stepCount(), stepText(latest())].filter((part): part is string => !!part).join(", ");
 
     return (
         <div
@@ -68,13 +69,13 @@ export function ToolSeriesBlock(props: ToolSeriesBlockProps): JSX.Element {
                 <span class="tool-series-icon">
                     <UiIcon name="globe" />
                 </span>
-                <span class="tool-series-name">Browser</span>
+                <span class="tool-series-name">{t("browserSeries.name")}</span>
                 <Show when={series().site}>
                     <span class="tool-series-site">{series().site}</span>
                 </Show>
                 <span class="tool-series-count">{stepCount()}</span>
                 <Show when={failed() > 0}>
-                    <span class="tool-series-failed">{`${failed()} failed`}</span>
+                    <span class="tool-series-failed">{t("browserSeries.failed", { count: failed() })}</span>
                 </Show>
                 <span class={clsx("tool-series-latest", `tool-series-latest--${stepClass(latest())}`)}>
                     {stepText(latest())}
