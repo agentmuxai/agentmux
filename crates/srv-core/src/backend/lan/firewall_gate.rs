@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::net::Ipv4Addr;
 use std::path::Path;
 
-use super::firewall::{coverage_with, Category, Coverage, FirewallStatus, Need, Snapshot};
+use super::firewall::{coverage_with, Adapter, Category, Coverage, FirewallStatus, Need, Snapshot};
 
 /// The addresses LAN listeners may bind on: the IPv4 addresses of adapters whose
 /// firewall state is `Covered`. Shared between the firewall watcher (writer) and
@@ -160,6 +160,12 @@ pub(crate) fn remember_covered(
     }
 }
 
+/// An adapter whose network category Windows read as a LAN one. An unknown category is not: the
+/// address may be on a Public network, and a lookup that failed must never open one.
+fn is_lan_category(adapter: &Adapter) -> bool {
+    matches!(adapter.category, Some(Category::Private) | Some(Category::Domain))
+}
+
 /// Addresses of this machine's non-Public adapters, used once to seed the last-good set on a host
 /// upgrading from a build that bound them without a proof (0.60.58 and earlier). A Public network is
 /// never seeded: opening one is the person's decision.
@@ -167,7 +173,7 @@ pub(crate) fn seed_addresses(snapshot: &Snapshot) -> HashSet<Ipv4Addr> {
     snapshot
         .adapters
         .iter()
-        .filter(|a| a.category != Some(Category::Public))
+        .filter(|a| is_lan_category(a))
         .flat_map(|a| a.ipv4.iter().copied())
         .collect()
 }
@@ -197,7 +203,7 @@ pub fn fallback_addresses(
     let present: HashSet<Ipv4Addr> = snapshot
         .adapters
         .iter()
-        .filter(|a| a.category != Some(Category::Public))
+        .filter(|a| is_lan_category(a))
         .flat_map(|a| a.ipv4.iter().copied())
         .collect();
     addresses.intersection(&present).copied().collect()
@@ -240,11 +246,13 @@ mod tests {
 
     #[test]
     fn a_seed_uses_private_and_domain_adapters_only() {
+        let mut unknown = adapter("203.0.113.7", Category::Private);
+        unknown.category = None;
         let snapshot = Snapshot {
-            adapters: vec![adapter("203.0.113.5", Category::Private), adapter("203.0.113.6", Category::Public)],
+            adapters: vec![adapter("203.0.113.5", Category::Private), adapter("203.0.113.6", Category::Public), unknown],
             ..Default::default()
         };
-        assert_eq!(seed_addresses(&snapshot), set(&["203.0.113.5"]));
+        assert_eq!(seed_addresses(&snapshot), set(&["203.0.113.5"]), "an unknown category may be Public");
         assert!(seed_addresses(&Snapshot::default()).is_empty(), "nothing to seed from");
     }
 
@@ -276,6 +284,13 @@ mod tests {
         assert!(
             fallback_addresses(Some(&good), &public, FirewallStatus::NeedsSetup, 2_000, 24 * 3_600_000).is_empty(),
             "a Public network is the person's decision"
+        );
+        let mut unknown = adapter("203.0.113.5", Category::Private);
+        unknown.category = None;
+        let unknown = Snapshot { adapters: vec![unknown], ..Default::default() };
+        assert!(
+            fallback_addresses(Some(&good), &unknown, FirewallStatus::NeedsSetup, 2_000, 24 * 3_600_000).is_empty(),
+            "a failed category lookup may be Public"
         );
     }
 }
