@@ -269,6 +269,8 @@ jobs:
         if: github.ref_type != 'tag'
         with:
           key: server-package-${{ matrix.os }}-${{ matrix.arch }}
+          # A PR restores; a run on main saves.
+          save-if: ${{ github.event_name != 'pull_request' }}
 
       - run: npm ci
 

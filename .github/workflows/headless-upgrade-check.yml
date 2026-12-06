@@ -140,6 +140,8 @@ jobs:
         continue-on-error: ${{ inputs.report-only == true }}
         with:
           key: headless-upgrade-harness
+          # A PR restores; a release's call and a dispatch on main save.
+          save-if: ${{ github.event_name != 'pull_request' }}
       - name: Build the test-only packages
         id: build
         continue-on-error: ${{ inputs.report-only == true }}
