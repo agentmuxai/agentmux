@@ -175,7 +175,13 @@ impl TmuxClient {
             if let Some(found) = &self.tmux {
                 break Some(found.clone());
             }
-            match tmux::probe_cached(&self.conn, self.path_override.as_deref()).await {
+            match tmux::probe_cached_with(
+                &self.conn,
+                self.path_override.as_deref(),
+                &self.host.env,
+            )
+            .await
+            {
                 Ok(probe) if probe.version().supports_fallback() => {
                     let found = (probe.path().to_string(), probe.version());
                     self.tmux = Some(found.clone());

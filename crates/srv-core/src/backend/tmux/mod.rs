@@ -21,12 +21,12 @@
 //! * [`path_override`]: the `tmux:path` setting (global and per connection) that says where tmux
 //!   is when the login shell does not find it.
 //!
-//! Nothing here changes a person's behaviour on its own: no part outside this module calls it
-//! yet. Consent (which agent may use a host) is the caller's, the rules of
-//! `backend::remote::agent_access`; these functions never prompt. An SSH command here runs with
+//! Consent (which agent may use a host) is the caller's, the rules of
+//! `backend::remote::agent_access`. An SSH command with no askpass environment runs with
 //! `BatchMode=yes`, so a login that would ask a question fails with ssh's reason instead of
-//! waiting; a caller that may ask the person (a pane they opened) supplies its own askpass
-//! environment when the channel build needs it.
+//! waiting. A person's pane passes its askpass environment into the probe ([`probe_cached_with`]),
+//! and that probe's ssh asks in the pane. An agent's shell is not a durable pane, so it never
+//! takes this path.
 //!
 //! The control-mode parser, the command builders and the client are `backend::tmux_control`;
 //! this module is the transport beside them, not a second copy.
@@ -63,8 +63,8 @@ mod login_shell_tests;
 mod real_tests;
 
 pub use probe::{
-    forget_all, forget_connection, known_missing, note_missing, probe, probe_cached, Probe,
-    ProbeError,
+    forget_all, forget_connection, known_missing, note_missing, probe, probe_cached,
+    probe_cached_with, Probe, ProbeError,
 };
 pub use quote::quote_argv;
 pub use run::{run, Output, RunError, DEFAULT_TIMEOUT, MAX_OUTPUT, PROBE_TIMEOUT};
