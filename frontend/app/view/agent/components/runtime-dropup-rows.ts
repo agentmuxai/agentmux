@@ -4,6 +4,7 @@
 /** The panel's rows and what the keyboard and the mouse do with them: build the list, move, apply, open. */
 
 import { getProvider } from "../providers";
+import { refreshClaudeModels } from "../providers/claude-models-refresh";
 import { refreshCodexModels } from "../providers/codex-models-refresh";
 import { refreshHarnessModels } from "../harness-options";
 import { dismissModelUndone } from "../model-undone";
@@ -299,6 +300,7 @@ export function createDropupActions(s: DropupState, a: DropupAgreement) {
         const w = s.referenceEl ? parseFloat(getComputedStyle(s.referenceEl).width) : NaN;
         s.setHeldWidth(Number.isFinite(w) && w > 0 ? w : null);
         if (s.isCodex()) refreshCodexModels();
+        if (s.props.providerId === "claude") refreshClaudeModels();
         if (s.isHarness()) refreshHarnessModels(s.props.providerId);
         else void s.routes.refresh();
         s.setOpen(true);
