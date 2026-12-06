@@ -1247,10 +1247,11 @@ async fn open_checked(state: &AppState, mut cmd: CommandPaneOpenData) -> Result<
 
     // Use caller-supplied meta when present (widget bar path: full blockdef.meta
     // already known); otherwise derive from view + args via build_pane_meta.
-    let meta = match cmd.meta.take() {
+    let mut meta = match cmd.meta.take() {
         Some(m) => m,
         None => pane::build_pane_meta(&cmd)?,
     };
+    crate::backend::host_grant::note_opener(&mut meta, cmd.opener.as_deref());
 
     // Reuse of an open Editor pane (`reuse_editor_pane`), or the one a `target_id` names.
     let named = steps::named_editor_target(&cmd)?;

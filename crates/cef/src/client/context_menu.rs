@@ -18,15 +18,41 @@ use cef::*;
 
 use super::AgentMuxHandler;
 
+/// Whether CEF's own menu may open for a right-click no frontend menu answers. Not with dev mode off (its menu has an
+/// Inspect item), and never in a test build that runs off-screen (`AGENTMUX_TEST_OFFSCREEN`): there the native menu
+/// opens where nobody can see or dismiss it, and on macOS it runs a modal loop on the UI thread, so the whole host
+/// stops answering until the process is killed.
+pub(crate) fn native_menu_allowed(dev_mode_on: bool, offscreen: bool) -> bool {
+    dev_mode_on && !offscreen
+}
+
+/// Whether a window gets a context-menu handler at all: a browser pane always (its menu is the frontend's), any other
+/// window only in an off-screen test build, to keep the native menu from opening there ([`native_menu_allowed`]).
+pub(crate) fn installs_handler(is_browser_pane: bool, offscreen: bool) -> bool {
+    is_browser_pane || offscreen
+}
+
 /// The answer when no frontend menu will show for this right-click. CEF's own
 /// menu has an Inspect item, so with dev mode off the click shows no menu at
 /// all instead (0 = let CEF show its menu, 1 = handled).
 fn native_menu_unless_it_inspects(cb: &mut RunContextMenuCallback) -> ::std::os::raw::c_int {
-    if crate::dev_mode::dev_mode_on() {
+    if native_menu_allowed(crate::dev_mode::dev_mode_on(), agentmux_common::test_offscreen::active()) {
         return 0;
     }
     cb.cancel();
     1
+}
+
+/// The handler of a window that is not a browser pane, in an off-screen test build: no native menu, ever. (A real
+/// window never gets it: its right-click is the page's own, as before.)
+pub(crate) fn no_native_menu(callback: Option<&mut RunContextMenuCallback>) -> ::std::os::raw::c_int {
+    match callback {
+        Some(cb) => {
+            cb.cancel();
+            1
+        }
+        None => 0,
+    }
 }
 
 impl AgentMuxHandler {
@@ -136,5 +162,33 @@ impl AgentMuxHandler {
 
         cb.cancel();
         1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_native_menu_never_opens_in_an_offscreen_test_build() {
+        // Where a person can see and close it, it opens only with dev mode on (it has Inspect), as before.
+        assert!(native_menu_allowed(true, false));
+        assert!(!native_menu_allowed(false, false));
+        // Off-screen nobody can close it, and on macOS it blocks the UI thread: never, dev mode or not.
+        assert!(!native_menu_allowed(true, true));
+        assert!(!native_menu_allowed(false, true));
+    }
+
+    #[test]
+    fn only_a_browser_pane_or_an_offscreen_test_build_gets_a_context_menu_handler() {
+        assert!(installs_handler(true, false), "a browser pane's menu is the frontend's, as before");
+        assert!(installs_handler(true, true));
+        assert!(!installs_handler(false, false), "a real main window keeps its own DOM right-click, untouched");
+        assert!(installs_handler(false, true), "an off-screen test window cancels the native menu");
+    }
+
+    #[test]
+    fn a_window_without_a_callback_is_left_alone() {
+        assert_eq!(no_native_menu(None), 0);
     }
 }

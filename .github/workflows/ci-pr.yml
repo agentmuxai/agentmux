@@ -884,10 +884,12 @@ jobs:
         run: bash scripts/ci-require-tools.sh ninja cmake
       - uses: Swatinem/rust-cache@v2
         with:
-          # This job never runs on a push to main (the nightly owns the crate's tests there), so there is no main cache
-          # for it to restore: a PR run writes the one a later PR of the crate can read, but a queue group's copy would
-          # only be another gigabyte to evict.
-          save-if: ${{ github.event_name == 'pull_request' }}
+          # Nothing saves here. This job never runs on a push to main (the nightly owns the crate's tests there), so main has
+          # no cache for it, and a cache a pull request run saves is readable by that pull request alone (a cache is scoped to
+          # its ref): saving put a gigabyte for each pull request into the repository's 10 GB of caches and pushed the
+          # nightly's macOS cache out. The job builds the crate from nothing and blocks nothing; if that ever outgrows its 40
+          # minutes, the fix is a push-to-main run that saves (the classifier sets `cef` false on a push today).
+          save-if: false
       - name: cargo test -p agentmux-cef
         run: cargo test -p agentmux-cef --features test-authfile --no-fail-fast -- --test-threads=1
 

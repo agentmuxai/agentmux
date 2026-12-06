@@ -67,10 +67,12 @@ wrap_client! {
             // The main app client's own right-click menu is DOM-level
             // (app.tsx's onContextMenu={showTextInputContextMenu}) and needs
             // no CEF-level override.
-            if !self.is_browser_pane {
+            // A test build that runs off-screen also gets it on any other window, which only cancels: a native menu
+            // opened there cannot be seen or closed, and on macOS it blocks the UI thread.
+            if !super::context_menu::installs_handler(self.is_browser_pane, agentmux_common::test_offscreen::active()) {
                 return None;
             }
-            Some(AgentMuxContextMenuHandler::new(self.inner.clone()))
+            Some(AgentMuxContextMenuHandler::new(self.inner.clone(), self.is_browser_pane))
         }
 
         fn drag_handler(&self) -> Option<DragHandler> {
@@ -1026,6 +1028,7 @@ wrap_request_handler! {
 wrap_context_menu_handler! {
     struct AgentMuxContextMenuHandler {
         inner: Arc<Mutex<AgentMuxHandler>>,
+        is_browser_pane: bool,
     }
 
     impl ContextMenuHandler {
@@ -1037,6 +1040,9 @@ wrap_context_menu_handler! {
             _model: Option<&mut MenuModel>,
             callback: Option<&mut RunContextMenuCallback>,
         ) -> ::std::os::raw::c_int {
+            if !self.is_browser_pane {
+                return super::context_menu::no_native_menu(callback);
+            }
             let mut inner = self.inner.lock();
             inner.run_context_menu(browser, frame, params, callback)
         }

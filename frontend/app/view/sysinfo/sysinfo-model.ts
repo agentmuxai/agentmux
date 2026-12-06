@@ -264,6 +264,8 @@ class SysinfoViewModel {
     windowSecs: () => number;
     /** Counts history loads, so one overtaken by a newer load is dropped. */
     private loadGeneration = 0;
+    /** When the last live sample arrived (`performance.now()`), taken or not; `null` before the first. For the stall line (sysinfo-stall.ts). */
+    lastSampleAt: number | null = null;
     /** The area the pane shows (`sysinfo:focus`): one alone, or every area (`everything`). */
     focus: () => AreaChoice;
     /** Whether the pane is on screen: a hidden one takes no samples and draws nothing. */

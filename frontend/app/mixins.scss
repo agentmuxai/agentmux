@@ -275,6 +275,11 @@
             padding: 0;
         }
 
+        // Maximize / Restore: hard corners, the glyph's and the button's (the pane-control-glyphs).
+        .block-frame-magnify {
+            border-radius: 0;
+        }
+
         // Close: the kit's CloseButton, `size="header"` (element/ui/CloseButton.tsx). The class stays so the
         // fit rules above can single it out.
 

@@ -393,7 +393,7 @@ pub(crate) fn check(
 /// banner that asks the person something, the bypass the person granted,
 /// what the agent did and whether the person paused it, what opened a
 /// popup, the sites a pane is limited to, and which agent coaches a worker.
-pub(crate) fn srv_only_keys() -> [&'static str; 13] {
+pub(crate) fn srv_only_keys() -> [&'static str; 14] {
     [
         OWNER_META_KEY,
         LAST_DRIVER_META_KEY,
@@ -408,6 +408,7 @@ pub(crate) fn srv_only_keys() -> [&'static str; 13] {
         crate::server::browser_popup::POPUP_FROM_META_KEY,
         crate::server::browser_popup::POPUP_WINDOWS_META_KEY,
         crate::server::app_api::agent_spawn::COACHED_BY_META_KEY,
+        crate::backend::host_grant::META_KEY_OPENED_BY_AGENT,
     ]
 }
 
@@ -461,6 +462,8 @@ pub(crate) fn guard_client_meta_write(oref: &str, meta: &MetaMapType) -> Result<
         crate::server::app_api::agent_spawn::COACHED_BY_META_KEY,
         // The folder a container agent's Files pane is confined to: a client that could clear it would lift the limit.
         crate::server::files_root::FILES_ROOT_META_KEY,
+        // Which agent opened a pane, and so whose grant it holds: a client that could write it could hold another agent's.
+        crate::backend::host_grant::META_KEY_OPENED_BY_AGENT,
     ] {
         if meta.contains_key(key) {
             return Err(format!("{key} is written only by AgentMux itself"));

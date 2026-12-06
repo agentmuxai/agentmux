@@ -4,7 +4,7 @@
 import { cleanup, render } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it } from "vitest";
 import { DeclIconButton } from "./ui/DeclIconButton";
-import { PaneRestoreGlyph } from "./pane-control-glyphs";
+import { PaneMaximizeGlyph, PaneRestoreGlyph } from "./pane-control-glyphs";
 
 afterEach(cleanup);
 
@@ -50,5 +50,36 @@ describe("PaneRestoreGlyph", () => {
         expect(btn.querySelector("svg.pane-restore-glyph")).not.toBeNull();
         expect(btn.querySelector("i")).toBeNull();
         expect(btn.innerHTML).not.toContain("fa-window-restore");
+    });
+});
+
+describe("PaneMaximizeGlyph and PaneRestoreGlyph: hard corners", () => {
+    it.each([
+        ["maximize", () => <PaneMaximizeGlyph />],
+        ["restore", () => <PaneRestoreGlyph />],
+    ])("the %s glyph rounds nothing: mitred joins, butt caps, no rx", (_name, glyph) => {
+        const { container } = render(glyph);
+        const svg = container.querySelector("svg")!;
+        expect(svg.getAttribute("stroke-linejoin")).toBe("miter");
+        expect(svg.getAttribute("stroke-linecap")).toBe("butt");
+        expect(container.querySelectorAll("[rx], [ry]")).toHaveLength(0);
+    });
+
+    it("the maximize glyph keeps the ink extent of regular@window-maximize (17.7 x 15.7, centred) and stays on currentColor", () => {
+        const { container } = render(() => <PaneMaximizeGlyph />);
+        const svg = container.querySelector("svg")!;
+        const frame = container.querySelector("rect")!;
+        const sw = Number(svg.getAttribute("stroke-width"));
+        const [x, y, w, h] = ["x", "y", "width", "height"].map((a) => Number(frame.getAttribute(a)));
+        expect(w + sw).toBeCloseTo(17.7, 0);
+        expect(h + sw).toBeCloseTo(15.7, 0);
+        expect(y - sw / 2 + (y + h + sw / 2)).toBeCloseTo(18, 1);
+        expect(x - sw / 2).toBeGreaterThanOrEqual(0);
+        for (const el of Array.from(svg.querySelectorAll("*"))) {
+            for (const attr of ["fill", "stroke"]) {
+                const v = el.getAttribute(attr);
+                if (v !== null) expect(["currentColor", "none"]).toContain(v);
+            }
+        }
     });
 });

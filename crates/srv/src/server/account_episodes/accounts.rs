@@ -156,6 +156,17 @@ fn has_quota(a: &IdentityAccount, blocked: &HashMap<String, String>) -> bool {
     can_receive(&a.status) && !blocked.contains_key(&a.id)
 }
 
+/// How well a login serves its account, smaller is better: one that can run, then one signed in, then the
+/// newest, as `account_merge::plan` chooses the login to keep.
+fn serves_best(a: &IdentityAccount, blocked: &HashMap<String, String>) -> (bool, bool, std::cmp::Reverse<i64>, String) {
+    (!has_quota(a, blocked), !signed_in(&a.status), std::cmp::Reverse(a.created_at), a.id.clone())
+}
+
+/// Whether two logins are sign-ins of one provider account (the same stable id).
+fn same_account(a: &IdentityAccount, b: &IdentityAccount) -> bool {
+    matches!((stable_account_id(a), stable_account_id(b)), (Some(x), Some(y)) if x == y)
+}
+
 /// `"any with quota"`, in the words an agent may type.
 pub(super) fn is_any_with_quota(wanted: &str) -> bool {
     let w = wanted.trim().to_lowercase().replace(['_', '-'], " ");
@@ -197,14 +208,17 @@ pub(super) fn pick<'a>(
             .iter()
             // Never a key: moving onto one is a person's choice of who pays, not what `any` stands for.
             .filter(|a| has_quota(a, &blocked) && !skip.contains(&a.id) && !super::key_account::is_key(a))
+            // Never a copy of an account that has a better login (`merge` is about to remove it).
+            .filter(|a| !accounts.iter().any(|o| o.id != a.id && same_account(o, a) && serves_best(o, &blocked) < serves_best(a, &blocked)))
             .min_by_key(|a| (!signed_in(&a.status), a.created_at, a.id.clone()))
             .ok_or_else(|| SwitchError::new(SwitchRefusal::NoQuota, format!("NO_ACCOUNT_WITH_QUOTA: no {provider} account has quota now; the accounts are: {}", list(false))));
     }
-    // Sign-ins of one provider account share the id and its quota: the one that can run wins.
+    // Sign-ins of one provider account share the id and its quota: the one that can run wins, then the
+    // one `merge` keeps (the newest), so a switch never lands on the copy that is about to go.
     if let Some(a) = accounts
         .iter()
         .filter(|a| stable_account_id(a).is_some_and(|s| s.eq_ignore_ascii_case(wanted)))
-        .min_by_key(|a| (!has_quota(a, &blocked), !signed_in(&a.status), a.created_at, a.id.clone()))
+        .min_by_key(|a| serves_best(a, &blocked))
     {
         return Ok(a);
     }
