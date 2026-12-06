@@ -151,7 +151,7 @@
     min-width: 1.5em;
     padding: 0 var(--space-1);
     border: 1px solid var(--accent-line-vivid);
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     background: var(--accent-bg-strong);
     color: var(--main-text-color);
     font-weight: 700;
