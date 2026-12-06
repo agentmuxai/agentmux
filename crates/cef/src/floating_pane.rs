@@ -1315,6 +1315,24 @@ unsafe extern "system" fn floating_pane_wndproc(
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
+/// Ask DWM not to round `hwnd`'s corners (`DWMWCP_DONOTROUND`). True when DWM took it; false on Windows 10, whose windows
+/// are square already and which does not know the attribute.
+fn set_square_corners(hwnd: isize) -> bool {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+    };
+    let preference: i32 = DWMWCP_DONOTROUND;
+    let hr = unsafe {
+        DwmSetWindowAttribute(
+            hwnd as *mut std::ffi::c_void,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            &preference as *const i32 as *const std::ffi::c_void,
+            std::mem::size_of::<i32>() as u32,
+        )
+    };
+    hr == 0
+}
+
 /// CreateWindowExW wrapper that produces an unowned `WS_POPUP +
 /// WS_EX_TOOLWINDOW` HWND used as the floating-pane outer shell.
 /// No Win32 owner — cascade behavior is implemented in the main-window
@@ -1464,6 +1482,12 @@ fn create_popup(
         }
     }
 
+    // Square corners. Windows 11 rounds the corners of a restored top-level window, a maximized one is square; the
+    // app's own surfaces are hard-cornered (`--radius-*` are 0 in theme.scss, SPEC_HARD_CORNERS_2026_05_26), so the
+    // floater's outer frame is told not to round either. Windows 10 does not know the attribute and answers an error,
+    // which only means its windows were square already.
+    set_square_corners(hwnd as isize);
+
     // A cold floater is shown cloaked until its page paints (no white frame
     // before the browser's first one); see `reveal`.
     if cloak_until_painted {
@@ -1496,5 +1520,50 @@ mod tests {
     fn escape_encodes_multibyte_utf8() {
         // U+00E9 'é' is 0xC3 0xA9 in UTF-8.
         assert_eq!(escape_query_value("é"), "%C3%A9");
+    }
+
+    /// A floater's outer window asks DWM for square corners: a hidden popup with the floater's styles takes the
+    /// preference and reads it back. (Windows 10 answers an error for the attribute, so there only the call is checked.)
+    #[test]
+    fn floater_frame_asks_dwm_for_square_corners() {
+        use windows_sys::Win32::Graphics::Dwm::{
+            DwmGetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WS_EX_TOOLWINDOW, WS_POPUP, WS_THICKFRAME,
+        };
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_POPUP | WS_THICKFRAME,
+                0,
+                0,
+                100,
+                100,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!hwnd.is_null(), "the test window was not created");
+        let took = super::set_square_corners(hwnd as isize);
+        let mut preference: i32 = -1;
+        let hr = unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                &mut preference as *mut i32 as *mut std::ffi::c_void,
+                std::mem::size_of::<i32>() as u32,
+            )
+        };
+        unsafe { DestroyWindow(hwnd) };
+        if took {
+            assert_eq!(hr, 0, "DWM would not read the preference back");
+            assert_eq!(preference, DWMWCP_DONOTROUND);
+        }
     }
 }
