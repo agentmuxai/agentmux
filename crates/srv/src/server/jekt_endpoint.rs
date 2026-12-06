@@ -200,14 +200,14 @@ async fn send(ctx: &EndpointCtx, request: Request) -> Answer {
         // inbox rather than forwarded to another install (where it would be re-tiered from its text).
         let mstore = ctx.state.mstore.clone();
         let target = to.to_string();
-        let known_here = tokio::task::spawn_blocking(move || super::reactive::defined_here(&mstore, &target).is_some())
-            .await
-            .unwrap_or(false);
-        if !known_here {
+        let resolved = tokio::task::spawn_blocking(move || super::reactive::defined_here(&mstore, &target)).await.unwrap_or(None);
+        let Some((uid_key, _)) = resolved else {
             return Answer::reply(error("an unproven message goes only to an agent on this computer; pass a token (--token-file or --token-fd) to send as an agent"));
-        }
+        };
         let mut limiter = ctx.unproven.lock().await;
-        if let Err(why) = limiter.admit(to, Instant::now()) {
+        // Keyed by the resolved agent, not the spelling the caller used: its other names are the
+        // same agent and must not open another budget.
+        if let Err(why) = limiter.admit(&uid_key, Instant::now()) {
             return Answer::reply(error(&why));
         }
     }

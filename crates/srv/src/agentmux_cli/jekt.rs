@@ -360,10 +360,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_token_from_a_descriptor_is_read() {
+        use std::io::{Seek, SeekFrom};
         use std::os::unix::io::IntoRawFd;
         let mut file = tempfile::tempfile().unwrap();
         file.write_all(b"tok-fd\n").unwrap();
         file.flush().unwrap();
+        // The write left the offset at EOF; the reader reads from the descriptor's position.
+        file.seek(SeekFrom::Start(0)).unwrap();
         let fd = file.into_raw_fd();
         let token = read_token(None, Some(fd as i64)).unwrap();
         assert_eq!(token, Some("tok-fd".to_string()));
