@@ -1,0 +1,16 @@
+{
+  "note": "ECIES on P-256, push seal v1. Test keys only. Every implementation must reproduce `sealed` from these inputs and open it to `plaintext_utf8`.",
+  "recipient_private_hex": "0000000000000000000000000000000000000000000000000000000000000001",
+  "recipient_public_b64": "BGsX0fLhLEJH+Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT+NC4v4af5uO5+tKfA+eFivOM1drMV7Oy7ZAaDe/UfU=",
+  "ephemeral_private_hex": "0000000000000000000000000000000000000000000000000000000000000002",
+  "nonce_hex": "000102030405060708090a0b",
+  "device_id": "11111111-aaaa-bbbb-cccc-222222222222",
+  "kind": "info",
+  "plaintext_utf8": "{\"v\":1,\"kind\":\"info\",\"from\":\"loap@narko\",\"title\":\"PR #9 is ready\",\"body\":\"Merge when you are.\",\"sent_at\":1800000000000}",
+  "sealed": {
+    "v": 1,
+    "epk": "BHzyexiNA09-ilI4AwS1GsPAiWnid_IbNaYLSPxHZpl4B3dVENuO0EApPZrGn3Qw27p9reY86YIpngS3nSJ4c9E",
+    "nonce": "AAECAwQFBgcICQoL",
+    "ct": "AZSCr8_2S3P9s4pX06HOTnq5Hl1ODTIF8Dy-UdOrPnW3UHcI3uqe9Chb4vYGwT08xMb4_gTWu2fxIgIb1VHVB8LaZygidxsDPZ5rb59OlKs1hi6exagwNoCHqXFBtXvQ32qRUhbZyX0h_aBntSrZ7SOmpG1_s80HGIJuxio6qzbWjkqK7zvXk5XOU0CZ03Mj_i5skIKIGJJPjkFPWRJDwZbCLE18x8ggadtO_KP3KSy3UVvRiX2X0EItOtCqcq0WHs3a_s-7OdqwnsnZpDyE3ZIqXceuGxuof_eHwoW3d4-p7iQOivnfGTqLdBgtFaJwr3GvhYbnAGhM8xeIk1p6Ozak89ZOUBarcik42QigNVk"
+  }
+}

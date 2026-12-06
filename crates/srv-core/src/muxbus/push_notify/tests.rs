@@ -21,7 +21,7 @@ fn phone(id: &str, enabled: bool, scalar: u8) -> Phone {
     let mut bytes = [0u8; 32];
     bytes[31] = scalar;
     let secret = SecretKey::from_slice(&bytes).unwrap();
-    let public = STANDARD.encode(secret.public_key().to_encoded_point(false).as_bytes());
+    let public = STANDARD.encode(secret.public_key().to_sec1_point(false).as_bytes());
     Phone { secret, device: Device { device_id: id.into(), name: "Phone".into(), push_pub: public, enabled } }
 }
 
