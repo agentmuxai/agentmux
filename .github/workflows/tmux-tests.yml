@@ -14,9 +14,11 @@ name: tmux tests
 # release) and `scripts/tmux-tests.sh` fails there, by name, if it is missing or older than 3.2.
 # A developer machine without tmux skips the tests visibly instead.
 #
-# The job is small on purpose: it builds one test-only crate (agentmux-tmux-testkit), not srv-core.
-# The parts add their own test modules to srv-core, which the main PR gate already builds; this job
-# stays the cheap place where a real tmux is guaranteed on both platforms.
+# The per-PR lane runs on Linux only. The main rust job installs tmux and already runs srv-core's
+# tmux tests on ubuntu; this job runs them again against the harness's own guaranteed tmux, plus the
+# testkit. macOS joins on the nightly (spec §12.1), where its much larger cold build is cached for
+# the next run; on a PR it outgrew the job's cap and was cancelled, which is why the lane split and
+# the timeout below exist.
 
 on:
   pull_request:
@@ -56,9 +58,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Linux on a PR; both platforms on the nightly (spec §12.1). A pull request does not build
+        # srv-core's test binary on macOS: its cold build ran past the old 20-minute cap, and the
+        # nightly is where that cost is paid once and then served from the cache.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # The nightly's first macOS run is cold and builds srv-core's whole test binary (the filter
+    # below); 20 minutes was set before this job ran srv-core and is not enough for that, so the cap
+    # leaves room for a cold macOS build. Later runs restore the cache the successful one saves.
+    timeout-minutes: 60
     env:
       # Test binaries with line tables only, not full debug info (ci-pr.yml's `rust` job says why).
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
