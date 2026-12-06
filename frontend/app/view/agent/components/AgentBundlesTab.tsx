@@ -13,7 +13,7 @@
  */
 
 import { createResource, createSignal, Show, type JSX } from "solid-js";
-import { Button } from "@/app/element/ui";
+import { Button, CloseButton } from "@/app/element/ui";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { openMemory } from "@/app/store/section-panes";
@@ -95,7 +95,7 @@ export const AgentBundlesTab = (props: AgentBundlesTabProps): JSX.Element => {
                 <Show when={props.onClose}>
                     {(close) => (
                         <div class="agent-primitive-modal-actions">
-                            <Button onClick={() => close()()}>Close</Button>
+                            <CloseButton text="Close" onClick={() => close()()} />
                         </div>
                     )}
                 </Show>

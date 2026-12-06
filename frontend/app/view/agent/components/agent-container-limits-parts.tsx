@@ -6,7 +6,7 @@
 
 import { For, Show, type JSX } from "solid-js";
 
-import { Button, Field, Select, TextInput } from "@/app/element/ui";
+import { Button, CloseButton, Field, Select, TextInput } from "@/app/element/ui";
 import type { LimitDraft, LimitMode } from "../container-limits";
 import type { ContainerLimitsState } from "./agent-container-limits-state";
 
@@ -101,7 +101,7 @@ export function LimitsActions(props: { s: ContainerLimitsState; onClose?: () => 
     const s = props.s;
     return (
         <div class="agent-primitive-modal-actions">
-            <Show when={props.onClose}>{(close) => <Button onClick={() => close()()}>Close</Button>}</Show>
+            <Show when={props.onClose}>{(close) => <CloseButton text="Close" onClick={() => close()()} />}</Show>
             <Button tone="accent" busy={s.busy()} disabled={!s.dirty() || s.busy()} onClick={() => s.save()}>
                 Save
             </Button>

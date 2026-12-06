@@ -40,7 +40,7 @@ GetContainerLimitsCommand {"agent_id":"agent-1"}
         <span data-stand="Button" data-tone="accent" data-busy="false" data-disabled="true">
           "Save"
 GetContainerLimitsCommand {"agent_id":"agent-1"}
-Button "Close" click
+CloseButton "Close" click
 onClose
 -- with onClose
 <div>
@@ -80,7 +80,7 @@ onClose
           "In force now: 2 of 8 CPUs."
       <div data-stand="AgentContainerCaches" data-agent-id="agent-1" data-agent-name="Claude">
       <div class="agent-primitive-modal-actions">
-        <span data-stand="Button" data-busy="false" data-disabled="false">
+        <span data-stand="CloseButton" data-disabled="false">
           "Close"
         <span data-stand="Button" data-tone="accent" data-busy="false" data-disabled="true">
           "Save"

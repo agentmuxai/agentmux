@@ -8,6 +8,7 @@
  */
 import { Show, createSignal, type Accessor, type JSX } from "solid-js";
 import { Button } from "../../../element/ui/Button";
+import { CloseButton } from "../../../element/ui/CloseButton";
 import { raisedCap, spendStoppedHint, spendStoppedText, spendWarningText, type SpendCard } from "../spend-stopped";
 
 export interface AgentSpendCardProps {
@@ -57,9 +58,7 @@ export function AgentSpendCard(props: AgentSpendCardProps): JSX.Element {
                                     Reset today
                                 </Button>
                             </Show>
-                            <Button disabled={busy()} onClick={() => props.onDismiss(card())}>
-                                Dismiss
-                            </Button>
+                            <CloseButton text="Dismiss" disabled={busy()} onClick={() => props.onDismiss(card())} />
                         </div>
                     </div>
                 )}

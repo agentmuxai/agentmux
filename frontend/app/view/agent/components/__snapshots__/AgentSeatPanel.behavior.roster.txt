@@ -45,7 +45,7 @@ SeatRosterImport agents=[{"id":"uid-x","name":"AgentX"},{"id":"uid-c","name":"Ca
       <div class="agent-seat-panel-roster">
         <div data-stand="SeatRosterImport">
       <div class="agent-primitive-modal-actions">
-        <span data-stand="Button" data-busy="undefined" data-disabled="undefined">
+        <span data-stand="CloseButton" data-disabled="false">
           "Close"
 -- done importing
 <div>
@@ -93,9 +93,9 @@ SeatRosterImport agents=[{"id":"uid-x","name":"AgentX"},{"id":"uid-c","name":"Ca
         <span data-stand="Button" data-icon="file-import" data-busy="undefined" data-disabled="undefined">
           "Import roster…"
       <div class="agent-primitive-modal-actions">
-        <span data-stand="Button" data-busy="undefined" data-disabled="undefined">
+        <span data-stand="CloseButton" data-disabled="false">
           "Close"
-Button "Close" click
+CloseButton "Close" click
 onClose
 -- the import without a saved agent
 Button "Import roster…" click

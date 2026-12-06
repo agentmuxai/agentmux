@@ -13,8 +13,10 @@
             <div class="identity-key-actions">
               <button type="button" class="ui-button ui-tone-accent identity-btn identity-btn-primary">
                 "Retry"
-              <button type="button" class="ui-button ui-tone-neutral identity-btn identity-btn-secondary">
-                "Close"
+              <button type="button" class="ui-close ui-close--md ui-close--text identity-btn identity-btn-secondary">
+                <i aria-hidden="true" class="fa-solid fa-xmark">
+                <span class="ui-close__text">
+                  "Close"
       <span class="modal-focus-sentinel" aria-hidden="true">
   call ResolveCliCommand [{},{"provider_id":"claude","cli_command":"claude","npm_package":"@anthropic-ai/claude-code","pinned_version":"2.1.321","windows_install_command":"irm https://claude.ai/install.ps1 | iex","unix_install_command":"curl -fsSL https://claude.ai/install.sh | bash"},{"timeout":120000}]
   call ensureProviderAuthDir ["claude"]
