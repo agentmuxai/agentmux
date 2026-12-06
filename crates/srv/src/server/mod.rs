@@ -13,6 +13,7 @@ pub(crate) mod prep;
 // to start a turn outside the RPC path.
 pub mod agent_resources;
 pub mod agent_handlers;
+mod agent_acting_guard;
 mod agent_only;
 mod api_error;
 pub(crate) mod dispatch_guard;

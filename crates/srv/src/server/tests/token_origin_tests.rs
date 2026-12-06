@@ -33,8 +33,7 @@ async fn ask(state: &AppState, token: &str, id: u64) -> (StatusCode, Option<Stri
     (status, body["caller"].as_str().map(str::to_string))
 }
 
-/// The lookup's answer is one process-wide slot, so the cases that set it take turns.
-static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+use hook::TURN as ONE_AT_A_TIME;
 
 fn counted(site: &str) -> u64 {
     crate::backend::agent_resolve::uid_fallback_counts().into_iter().find(|(s, _)| *s == site).map_or(0, |(_, n)| n)

@@ -164,11 +164,12 @@ fn locate(state: &AppState, conn: Conn) -> Found {
     }
 }
 
-/// What to do with a request on `conn` (`None`: the connection's own address is not known) that carries the token of `uid`.
-pub(crate) async fn check(state: &AppState, conn: Option<Conn>, uid: &str) -> Verdict {
+/// Where the sender of a request on `conn` (`None`: the connection's own address is not known) stands, from what is kept for the
+/// connection or a new lookup.
+async fn located_of(state: &AppState, conn: Option<Conn>) -> (Located, Option<Conn>) {
     let Some(conn) = conn else {
         crate::backend::agent_resolve::record_uid_fallback("m4.token_origin_undetermined");
-        return Verdict::AdmitUndetermined;
+        return (Located::Undetermined, None);
     };
     let now = Instant::now();
     let located = match kept(conn.id, now) {
@@ -185,19 +186,50 @@ pub(crate) async fn check(state: &AppState, conn: Option<Conn>, uid: &str) -> Ve
             located
         }
     };
+    (located, Some(conn))
+}
+
+/// What to do with a request on `conn` (`None`: the connection's own address is not known) that carries the token of `uid`.
+pub(crate) async fn check(state: &AppState, conn: Option<Conn>, uid: &str) -> Verdict {
+    let (located, conn) = located_of(state, conn).await;
     let verdict = decide(uid, &located);
-    if verdict == Verdict::Refuse {
+    if let (Verdict::Refuse, Some(conn)) = (verdict, conn) {
         crate::backend::agent_resolve::record_uid_fallback("m4.token_origin_refused");
         let (first, pid) = first_refusal(conn.id);
         if first {
-            log_refusal(uid, conn.peer, pid, &located).await;
+            log_refusal(Some(uid), conn.peer, pid, &located).await;
         }
     }
     verdict
 }
 
-/// One warning for a refused connection: whose token it carried and who sent it, never the token.
-async fn log_refusal(uid: &str, peer: SocketAddr, pid: Option<u32>, located: &Located) {
+/// What is done with a request that carries no token, on a route that acts for an agent or for the person: it is refused when it
+/// comes from inside an agent's tree, or from this host by an address the lookup does not cover (an agent could use one to hide
+/// where it stands), and served from anywhere else. A sender that cannot be determined is admitted and counted.
+pub(crate) fn decide_untokened(located: &Located) -> Verdict {
+    match located {
+        Located::Agent(_) | Located::ThisHostUnplaced => Verdict::Refuse,
+        Located::NoAgent => Verdict::Honour,
+        Located::Undetermined => Verdict::AdmitUndetermined,
+    }
+}
+
+/// What to do with a request on `conn` that carries no token and acts for an agent or for the person.
+pub(crate) async fn check_untokened(state: &AppState, conn: Option<Conn>) -> Verdict {
+    let (located, conn) = located_of(state, conn).await;
+    let verdict = decide_untokened(&located);
+    if let (Verdict::Refuse, Some(conn)) = (verdict, conn) {
+        crate::backend::agent_resolve::record_uid_fallback("m4.untokened_agent_refused");
+        let (first, pid) = first_refusal(conn.id);
+        if first {
+            log_refusal(None, conn.peer, pid, &located).await;
+        }
+    }
+    verdict
+}
+
+/// One warning for a refused connection: whose token it carried (`None`: none) and who sent it, never the token.
+async fn log_refusal(uid: Option<&str>, peer: SocketAddr, pid: Option<u32>, located: &Located) {
     let image = match pid {
         Some(pid) => tokio::task::spawn_blocking(move || {
             agentmux_procstats::snapshot().ok().and_then(|all| all.into_iter().find(|p| p.pid == pid)).map(|p| p.name)
@@ -207,14 +239,24 @@ async fn log_refusal(uid: &str, peer: SocketAddr, pid: Option<u32>, located: &Lo
         .flatten(),
         None => None,
     };
-    tracing::warn!(
-        token_uid = uid,
-        %peer,
-        peer_pid = ?pid,
-        peer_image = image.as_deref().unwrap_or("unknown"),
-        found = ?located,
-        "an agent's token was refused: it came from outside the process tree of the agent it was issued to"
-    );
+    let image = image.as_deref().unwrap_or("unknown");
+    match uid {
+        Some(uid) => tracing::warn!(
+            token_uid = uid,
+            %peer,
+            peer_pid = ?pid,
+            peer_image = image,
+            found = ?located,
+            "an agent's token was refused: it came from outside the process tree of the agent it was issued to"
+        ),
+        None => tracing::warn!(
+            %peer,
+            peer_pid = ?pid,
+            peer_image = image,
+            found = ?located,
+            "a request with no token was refused: it acts for an agent and came from inside an agent's process tree"
+        ),
+    }
 }
 
 /// What a test makes the next lookup find: no process table, no tracker.
@@ -224,6 +266,9 @@ pub(crate) mod hook {
     use std::sync::Mutex;
 
     static NEXT: Mutex<Option<Located>> = Mutex::new(None);
+
+    /// The lookup's answer is one process-wide slot, so the tests that set it take turns.
+    pub(crate) static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     pub(crate) fn set(located: Located) {
         *NEXT.lock().unwrap_or_else(|e| e.into_inner()) = Some(located);
