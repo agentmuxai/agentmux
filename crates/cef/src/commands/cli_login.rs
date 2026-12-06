@@ -12,6 +12,7 @@
 use agentmux_common::login_pty::{extract_auth_url, DsrRespondingReader, DSR_CURSOR_POSITION_REPLY, LOGIN_PTY_COLS};
 #[cfg(windows)]
 use agentmux_common::win32::NoWindow;
+use super::cli_login_device_code::{with_captured_code, DeviceCodeScan};
 use std::sync::Arc;
 
 use crate::state::AppState;
@@ -608,6 +609,7 @@ async fn run_cli_login_pty(
     // decides whether the agent is auto-authed via the dir (no env-persist needed)
     // or we must persist the captured CLAUDE_CODE_OAUTH_TOKEN into the spawn env.
     let cred_check_dir = auth_env.get("CLAUDE_CONFIG_DIR").cloned();
+    let (mut scan, code_rx) = DeviceCodeScan::for_login(&login_args);
 
     #[cfg(windows)]
     let (child, child_pid, reader, writer, keepalive) = {
@@ -750,6 +752,7 @@ async fn run_cli_login_pty(
                     // printed a URL (Claude Code v2.1.x — the URL is clipboard-
                     // on-`c`, not a stdout line) was a black box: we couldn't
                     // tell capture-miss from no-browser from a silent exit.
+                    let is_code_line = scan.feed(&line);
                     let t = line.trim_end();
                     if !t.trim().is_empty() {
                         // SECURITY: `claude setup-token` (§5.1) prints a live
@@ -762,11 +765,11 @@ async fn run_cli_login_pty(
                         // §5) wherever it appears in the line, not just in the
                         // separate "captured auth URL" event below (codex P2 on
                         // PR #2410, second round).
-                        tracing::info!(
-                            target: "login_pty",
-                            "[login-pty] {}",
-                            redact_url_queries_in_line(&redact_secrets(t))
-                        );
+                        let shown = match is_code_line {
+                            true => "<device code>".to_string(),
+                            false => redact_url_queries_in_line(&redact_secrets(t)),
+                        };
+                        tracing::info!(target: "login_pty", "[login-pty] {}", shown);
                     }
                     // §5.1 (SPEC_HOST_CLI_LOGIN_CAPTURE): a CLAUDE_CODE_OAUTH_TOKEN /
                     // `sk-ant-oat…` line is the setup-token headless contract — the
@@ -814,6 +817,7 @@ async fn run_cli_login_pty(
         Ok(Ok(u)) => u,
         Ok(Err(_)) | Err(_) => None,
     };
+    let auth_url = with_captured_code(auth_url, code_rx).await;
     if let Some(ref url) = auth_url {
         tracing::info!(url = %redact_url_query(url), "run_cli_login_pty: captured auth URL");
     } else {
@@ -1020,7 +1024,7 @@ fn capture_cred_baseline(
     config_dir_env_var: &str,
 ) -> Option<(std::path::PathBuf, Option<std::time::SystemTime>)> {
     let dir = auth_env.get(config_dir_env_var)?;
-    let file = if config_dir_env_var == "CODEX_HOME" { "auth.json" } else { ".credentials.json" };
+    let file = if matches!(config_dir_env_var, "CODEX_HOME" | "GROK_HOME") { "auth.json" } else { ".credentials.json" };
     let path = std::path::Path::new(dir).join(file);
     let mtime = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
     Some((path, mtime))
@@ -1377,7 +1381,7 @@ mod capture_cred_baseline_tests {
     #[test]
     fn reports_none_mtime_for_a_credential_file_that_does_not_exist_yet() {
         let dir = std::env::temp_dir().join(format!("cli-login-baseline-test-{}", std::process::id()));
-        for (var, file) in [("CLAUDE_CONFIG_DIR", ".credentials.json"), ("CODEX_HOME", "auth.json")] {
+        for (var, file) in [("CLAUDE_CONFIG_DIR", ".credentials.json"), ("CODEX_HOME", "auth.json"), ("GROK_HOME", "auth.json")] {
             let env = HashMap::from([(var.to_string(), dir.to_string_lossy().to_string())]);
             let (path, mtime) = capture_cred_baseline(&env, var).expect("config dir was set");
             assert!(path == dir.join(file) && mtime.is_none(), "{var}: {path:?}; fresh mint: no file yet");

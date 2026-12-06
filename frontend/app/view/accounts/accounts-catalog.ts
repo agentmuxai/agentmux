@@ -69,8 +69,16 @@ export const SERVICE_CATALOG: ServiceTile[] = [
         blurb: "Browser sign-in, or API key",
         signIn: { provider: "claude", brand: CLI_SIGN_INS.claude },
     },
-    // xAI: Grok Build signs in inside the agent, so the tile is text only (no way to connect from here).
-    { id: "xai", displayName: "xAI", authModes: [], keyKind: "api_key", blurb: "Grok Build" },
+    // xAI: "oauth" is Grok Build's own login (`grok login --device-auth`, run by ProviderLoginPanel as for Codex above):
+    // it opens the sign-in page in the browser and finishes by itself. No key path here: an XAI_API_KEY is set on the agent.
+    {
+        id: "xai",
+        displayName: "xAI",
+        authModes: ["oauth"],
+        keyKind: "api_key",
+        blurb: "Grok Build sign-in",
+        signIn: { provider: "grok", brand: CLI_SIGN_INS.grok },
+    },
     { id: "slack", displayName: "Slack", authModes: ["oauth"], keyKind: "api_key", blurb: "Messaging" },
     { id: "custom", displayName: "Custom", authModes: ["key"], keyKind: "api_key", blurb: "Any bearer token" },
 ];

@@ -4,12 +4,13 @@
 // What Connectors' list shows for each connector: its state in words, its tone, its one control and its place
 // (docs/specs/SPEC_CONNECTORS_ONE_LIST_2026_11_19.md §4.2, §4.3, §3 D6, §4.10).
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { SERVICES, type GoogleService } from "@/app/view/accounts/google-services";
 import { setOAuthNote } from "@/app/view/accounts/oauth-account-state";
 import type { Account } from "@/app/view/identity/identity-model";
 import { accountState, connectorEntries, connectorMatches, type CloudSession } from "./connector-entries";
+import { makeXaiTextOnly } from "./text-only-tile-for-tests";
 
 function account(id: string, provider: string, email: string, extra: Record<string, unknown> = {}): Account {
     return {
@@ -36,7 +37,15 @@ function google(id: string, email: string, services: GoogleService[], extra: Rec
 const CLOUD_OK: CloudSession = { connected: true, valid: true, email: "cloud@example.com" };
 const byKey = (entries: ReturnType<typeof connectorEntries>, key: string) => entries.find((e) => e.key === key)!;
 
-afterEach(() => setOAuthNote("g1", null));
+// The cases below for an agent that signs in inside its own pane use xAI as that tile (the catalog has no other).
+let restoreXai = () => {};
+beforeEach(() => {
+    restoreXai = makeXaiTextOnly();
+});
+afterEach(() => {
+    restoreXai();
+    setOAuthNote("g1", null);
+});
 
 describe("connector order", () => {
     it("lists every connector in the catalog's order with the text-only agents last, when nothing is connected", () => {
@@ -147,6 +156,19 @@ describe("Connect stays (§4.10)", () => {
     it("is not on the agents that sign in inside their own pane", () => {
         const entries = connectorEntries([], null);
         expect(byKey(entries, "xai").canAdd).toBe(false);
+    });
+
+    it("is on xAI as the catalog has it: Grok Build's browser sign-in, in its place in the list, not last", () => {
+        restoreXai();
+        const entries = connectorEntries([], null);
+        const xai = byKey(entries, "xai");
+        expect(xai.textOnly).toBe(false);
+        expect(xai.canAdd).toBe(true);
+        expect(xai.control).toBe("connect");
+        expect(entries.map((e) => e.key)).toEqual([
+            "agentmux", "github", "gmail", "calendar", "drive", "aws", "openai", "anthropic", "xai", "slack", "custom",
+        ]);
+        expect(xai.line).toBe("Grok Build, by browser sign-in with your Grok or X account");
     });
 });
 

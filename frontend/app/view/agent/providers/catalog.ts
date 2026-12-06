@@ -403,9 +403,12 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // (identity/resolver/cli_sign_in_files.rs), and the check command stays empty.
         authType: "oauth",
         authCheckCommand: [],
-        authLoginCommand: ["login"],
+        // `--device-auth` forces the device-code flow: Grok prints "To sign in, open this URL in your browser" and a
+        // code to stderr and finishes with no paste, so the in-app sign-in (tier 1) captures the URL as it does for
+        // Codex. A bare `grok login` picks device or loopback from the server and config, so the flag pins the one that
+        // prints a URL. The terminal fallback runs the same command (the device-code flow in xai-org/grok-build).
+        authLoginCommand: ["login", "--device-auth"],
         requiresLoginTty: true,
-        headlessLoginUrlUnsupported: true,
         npmPackage: "",
         managedInstall: true,
         pinnedVersion: "1.0.92",
