@@ -51,6 +51,8 @@ jobs:
             - uses: Swatinem/rust-cache@v2
               with:
                   shared-key: cli-hook-contract
+                  # A PR restores; the weekly run on main saves (a PR's own copy is a third of a gigabyte nobody else can read).
+                  save-if: ${{ github.event_name != 'pull_request' }}
 
             - name: Build agentmux-bashwrap
               run: cargo build -p agentmux-bashwrap
