@@ -354,7 +354,7 @@ fn an_edit_sets_the_endpoint_and_keeps_the_operators_other_lines() {
     let text = edit(current, &set, &[]).unwrap();
     assert!(text.starts_with(current), "{text}");
     assert!(text.contains("ANTHROPIC_BASE_URL=http://192.0.2.68:11434\n"), "{text}");
-    assert_eq!(edit(current, &map(&[("ANTHROPIC_BASE_URL", "http://u:p@host")]), &[]).is_err(), true);
+    assert!(edit(current, &map(&[("ANTHROPIC_BASE_URL", "http://u:p@host")]), &[]).is_err());
 }
 
 #[test]
@@ -472,4 +472,10 @@ fn a_variable_that_names_a_server_is_found_whoever_wrote_it_and_whichever_harnes
     assert_eq!(found["GOOGLE_GEMINI_BASE_URL"], "http://198.51.100.9:8080", "trimmed");
     // Anthropic's own address, an empty value and an ordinary setting name no server.
     assert!(server_settings(&map(&[("ANTHROPIC_BASE_URL", "https://api.anthropic.com"), ("GOOGLE_GEMINI_BASE_URL", " "), ("TZ", "UTC"), ("RUST_LOG", "debug")])).is_empty());
+}
+
+#[test]
+fn every_proxy_variable_names_a_server_by_its_ending_alone() {
+    let found = server_settings(&map(&[("HTTP_PROXY", "http://a.example"), ("HTTPS_PROXY", "http://b.example"), ("ALL_PROXY", "socks5://c.example"), ("NO_PROXY", "localhost")]));
+    assert_eq!(found.keys().map(String::as_str).collect::<Vec<_>>(), ["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"]);
 }

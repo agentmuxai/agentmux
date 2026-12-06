@@ -94,9 +94,14 @@ pub const ENDPOINT_NAMES: &[&str] = &[
     "CLAUDE_CODE_SUBAGENT_MODEL",
 ];
 
+/// Whether `name` is in `list`, in any case. Every name list of this module is looked up this way.
+fn listed(list: &[&str], name: &str) -> bool {
+    list.iter().any(|n| n.eq_ignore_ascii_case(name))
+}
+
 /// Whether `name` is one of [`ENDPOINT_NAMES`] (any case).
 pub fn is_endpoint_name(name: &str) -> bool {
-    ENDPOINT_NAMES.iter().any(|n| n.eq_ignore_ascii_case(name))
+    listed(ENDPOINT_NAMES, name)
 }
 
 /// The prefix of a value that names a Vault entry: `vault:<entry id>`.
@@ -113,7 +118,7 @@ const PLACEHOLDERS: &[&str] =
     &["ollama", "lm-studio", "lmstudio", "llamacpp", "vllm", "local", "none", "dummy", "placeholder", "unused", "not-needed", "no-key"];
 
 pub fn is_placeholder(value: &str) -> bool {
-    PLACEHOLDERS.iter().any(|p| p.eq_ignore_ascii_case(value))
+    listed(PLACEHOLDERS, value)
 }
 
 /// Why `value` is not acceptable for the endpoint variable `name`, if it is not. A server address is
@@ -226,7 +231,7 @@ pub const GOOGLE_KEY_NAMES: &[&str] = &["GOOGLE_CLOUD_API_KEY", "GOOGLE_API_KEY"
 
 /// Whether `name` is one of [`GOOGLE_KEY_NAMES`] (any case).
 pub fn is_google_key_name(name: &str) -> bool {
-    GOOGLE_KEY_NAMES.iter().any(|n| n.eq_ignore_ascii_case(name))
+    listed(GOOGLE_KEY_NAMES, name)
 }
 
 /// Name endings of a variable that points a tool at a server, a proxy or a host. A wide net on purpose: it is
@@ -235,13 +240,13 @@ pub fn is_google_key_name(name: &str) -> bool {
 const SERVER_SUFFIXES: &[&str] = &["_BASE_URL", "_API_BASE", "_URL", "_ENDPOINT", "_HOST", "_PROXY", "_SERVER"];
 
 /// The variables of `env` that point a tool at a server of its own, as written: any name ending in one of
-/// [`SERVER_SUFFIXES`] or a proxy variable, with a value, other than `ANTHROPIC_BASE_URL` set to Anthropic's own
-/// address. Whoever wrote them, for whichever harness reads them.
+/// [`SERVER_SUFFIXES`] (`_PROXY` among them, so `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` count), with a value,
+/// other than `ANTHROPIC_BASE_URL` set to Anthropic's own address. Whoever wrote them, for whichever harness reads them.
 pub fn server_settings(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     env.iter()
         .filter(|(name, value)| {
             let upper = name.to_ascii_uppercase();
-            let names_a_server = SERVER_SUFFIXES.iter().any(|s| upper.ends_with(s)) || matches!(upper.as_str(), "HTTP_PROXY" | "HTTPS_PROXY" | "ALL_PROXY");
+            let names_a_server = SERVER_SUFFIXES.iter().any(|s| upper.ends_with(s));
             let own = !(upper == "ANTHROPIC_BASE_URL" && is_anthropic_url(value.trim()));
             names_a_server && own && !value.trim().is_empty()
         })
@@ -251,7 +256,7 @@ pub fn server_settings(env: &BTreeMap<String, String>) -> BTreeMap<String, Strin
 
 /// Whether `name` is one of [`VAULT_KEY_NAMES`] (any case).
 pub fn is_vault_key_name(name: &str) -> bool {
-    VAULT_KEY_NAMES.iter().any(|n| n.eq_ignore_ascii_case(name))
+    listed(VAULT_KEY_NAMES, name)
 }
 
 /// Why `value` is not acceptable for a project or region name: lowercase letters, digits and dashes.
@@ -356,8 +361,8 @@ pub fn name_problem(name: &str) -> Option<String> {
         // One spelling: a launch on Windows reads names without regard to case, and a second spelling would be a second way to write the same setting.
         return (name != upper).then(|| format!("{name}: write this one as {upper}"));
     }
-    let reserved = RESERVED_NAMES.contains(&upper.as_str())
-        || RESERVED_SHELL_NAMES.contains(&upper.as_str())
+    let reserved = listed(RESERVED_NAMES, &upper)
+        || listed(RESERVED_SHELL_NAMES, &upper)
         || RESERVED_PREFIXES.iter().any(|p| upper.starts_with(p))
         || RESERVED_SUFFIXES.iter().any(|x| upper.ends_with(x));
     if reserved || provider_names().any(|n| n.eq_ignore_ascii_case(name)) {
@@ -370,7 +375,7 @@ pub fn name_problem(name: &str) -> Option<String> {
     if is_credential_name(name) {
         return Some(format!("{name}: looks like a credential; the operator sets those in My Agents"));
     }
-    if !ALLOWED_NAMES.contains(&upper.as_str()) {
+    if !listed(ALLOWED_NAMES, &upper) {
         return Some(format!("{name}: an agent may set only {}; the operator sets any other in My Agents", ALLOWED_NAMES.join(", ")));
     }
     None
@@ -507,21 +512,18 @@ pub fn resolve_lines(current: &str, text: &str) -> Result<String, String> {
 pub fn edit(current: &str, set: &BTreeMap<String, String>, unset: &[String]) -> Result<String, String> {
     let held = effective(current);
     // A provider key the operator wrote in the clear is theirs: an agent neither replaces nor removes it.
-    let operators = |name: &str| held.iter().any(|(k, v)| k.eq_ignore_ascii_case(name) && vault_key_value_problem(k, v).is_some());
+    let operators = |name: &str| {
+        let theirs = is_vault_key_name(name) && held.iter().any(|(k, v)| k.eq_ignore_ascii_case(name) && vault_key_value_problem(k, v).is_some());
+        theirs.then(|| operators_key_held(name))
+    };
     for (name, value) in set {
-        if let Some(why) = name_problem(name).or_else(|| value_problem(name, value)) {
+        if let Some(why) = name_problem(name).or_else(|| value_problem(name, value)).or_else(|| operators(name)) {
             return Err(why);
-        }
-        if is_vault_key_name(name) && operators(name) {
-            return Err(operators_key_held(name));
         }
     }
     for name in unset {
-        if let Some(why) = name_problem(name) {
+        if let Some(why) = name_problem(name).or_else(|| operators(name)) {
             return Err(why);
-        }
-        if is_vault_key_name(name) && operators(name) {
-            return Err(operators_key_held(name));
         }
     }
     let trailing_newline = current.is_empty() || current.ends_with('\n');
@@ -568,18 +570,23 @@ impl Change {
     /// `ANTHROPIC_SMALL_FAST_MODEL`: where the agent's traffic goes, or what it asks for there.
     pub fn touches_endpoint(&self) -> bool {
         let named = |n: &String| is_endpoint_name(n) || n.eq_ignore_ascii_case("ANTHROPIC_MODEL") || n.eq_ignore_ascii_case("ANTHROPIC_SMALL_FAST_MODEL");
-        self.added.keys().chain(self.changed.keys()).chain(self.removed.iter()).any(named)
+        self.written().chain(self.removed.iter()).any(named)
     }
 
     /// Whether the change adds or changes one of [`ENDPOINT_NAMES`]: the settings that need a server
     /// the agent can reach. Removing one, or any change to `ANTHROPIC_MODEL`, is not.
     pub fn sets_endpoint(&self) -> bool {
-        self.added.keys().chain(self.changed.keys()).any(|n| is_endpoint_name(n))
+        self.written().any(|n| is_endpoint_name(n))
     }
 
     /// Whether the change adds or changes `ANTHROPIC_MODEL`.
     pub fn sets_model_name(&self) -> bool {
-        self.added.keys().chain(self.changed.keys()).any(|n| n.eq_ignore_ascii_case("ANTHROPIC_MODEL"))
+        self.written().any(|n| n.eq_ignore_ascii_case("ANTHROPIC_MODEL"))
+    }
+
+    /// The names the change adds or changes.
+    fn written(&self) -> impl Iterator<Item = &String> {
+        self.added.keys().chain(self.changed.keys())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -608,7 +615,7 @@ fn shown(name: &str, value: &str) -> String {
     if is_vault_key_name(&upper) && vault_key_value_problem(name, value).is_none() {
         return value.to_string();
     }
-    let readable = (ALLOWED_NAMES.contains(&upper.as_str()) || is_endpoint_name(&upper)) && !is_credential_name(name) && !looks_like_secret(value);
+    let readable = (listed(ALLOWED_NAMES, &upper) || is_endpoint_name(&upper)) && !is_credential_name(name) && !looks_like_secret(value);
     if readable { value.to_string() } else { HIDDEN.to_string() }
 }
 

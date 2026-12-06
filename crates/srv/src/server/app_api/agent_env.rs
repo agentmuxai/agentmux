@@ -56,6 +56,26 @@ fn refuse(status: StatusCode, message: impl Into<String>) -> Refusal {
     Refusal { status, message: message.into() }
 }
 
+fn bad_request(message: impl Into<String>) -> Refusal {
+    refuse(StatusCode::BAD_REQUEST, message)
+}
+
+/// The definition stored under `id`, if there is one.
+fn stored_def(state: &AppState, id: &str) -> Result<Option<AgentDefinition>, Refusal> {
+    state.mstore.agent_def_get(id).map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("agent env: {e}")))
+}
+
+/// Writes `content` as `agent_id`'s environment.
+fn save_text(state: &AppState, agent_id: &str, content: String) -> Result<(), String> {
+    let content = AgentContent {
+        agent_id: agent_id.to_string(),
+        content_type: agent_env::CONTENT_TYPE.to_string(),
+        content,
+        updated_at: agentmux_common::time::now_ms(),
+    };
+    state.mstore.agent_content_set(&content).map_err(|e| format!("agent env: {e}"))
+}
+
 /// The agent making the request.
 struct Actor {
     uid: String,
@@ -70,11 +90,7 @@ fn actor_of(state: &AppState, caller: Option<&Caller>) -> Result<Actor, Refusal>
             "no agent token: Agents env_get and env_set act as the calling agent; the operator edits an environment in My Agents",
         ));
     };
-    let def = state
-        .mstore
-        .agent_def_get(uid)
-        .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("agent env: {e}")))?
-        .ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "the agent token names no agent on this machine"))?;
+    let def = stored_def(state, uid)?.ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "the agent token names no agent on this machine"))?;
     Ok(Actor { uid: uid.to_string(), slug: def.slug, name: def.name })
 }
 
@@ -85,13 +101,9 @@ fn target_of(state: &AppState, actor: &Actor, agent: Option<&str>) -> Result<Age
         Some(named) => crate::backend::agent_resolve::resolve_agent_id(&state.mstore, named)
             .map_err(|_| refuse(StatusCode::NOT_FOUND, format!("no agent '{named}' on this machine")))?,
     };
-    let def = state
-        .mstore
-        .agent_def_get(&id)
-        .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("agent env: {e}")))?
-        .ok_or_else(|| refuse(StatusCode::NOT_FOUND, format!("no agent '{id}' on this machine")))?;
+    let def = stored_def(state, &id)?.ok_or_else(|| refuse(StatusCode::NOT_FOUND, format!("no agent '{id}' on this machine")))?;
     if def.is_seeded != 0 {
-        return Err(refuse(StatusCode::BAD_REQUEST, format!("{} is a template; only an agent has an environment", def.name)));
+        return Err(bad_request(format!("{} is a template; only an agent has an environment", def.name)));
     }
     Ok(def)
 }
@@ -106,22 +118,15 @@ fn current_text(state: &AppState, id: &str) -> Result<String, Refusal> {
 
 /// The text `req` would leave, refused when it breaks a rule.
 fn proposed(current: &str, req: &AgentEnvRequest) -> Result<String, Refusal> {
-    let bad = |m: String| refuse(StatusCode::BAD_REQUEST, m);
     let text = match (&req.lines, &req.set, &req.unset) {
-        (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
-            return Err(bad("give lines (the whole new text) or set and unset, not both".to_string()))
-        }
-        (Some(lines), None, None) => {
-            agent_env::resolve_lines(current, lines).map_err(&bad)?
-        }
+        (Some(_), Some(_), _) | (Some(_), _, Some(_)) => return Err(bad_request("give lines (the whole new text) or set and unset, not both")),
+        (Some(lines), None, None) => agent_env::resolve_lines(current, lines).map_err(bad_request)?,
+        (None, None, None) => return Err(bad_request("env_set needs lines, or set and/or unset")),
         (None, set, unset) => {
-            if set.is_none() && unset.is_none() {
-                return Err(bad("env_set needs lines, or set and/or unset".to_string()));
-            }
-            agent_env::edit(current, set.as_ref().unwrap_or(&BTreeMap::new()), unset.as_deref().unwrap_or(&[])).map_err(&bad)?
+            agent_env::edit(current, set.as_ref().unwrap_or(&BTreeMap::new()), unset.as_deref().unwrap_or(&[])).map_err(bad_request)?
         }
     };
-    agent_env::check_size(&text).map_err(&bad)?;
+    agent_env::check_size(&text).map_err(bad_request)?;
     Ok(text)
 }
 
@@ -151,20 +156,29 @@ fn audit(state: &AppState, actor: &Actor, target: &AgentDefinition, ok: bool, er
 /// answer is the same for an entry that is missing, of another kind or closed to an agent, so it never
 /// says which entries exist.
 fn endpoint_refusal(state: &AppState, actor: &Actor, target: &AgentDefinition, current: &str, new: &str) -> Option<Refusal> {
-    let bad = |m: String| Some(refuse(StatusCode::BAD_REQUEST, m));
     if crate::backend::model_gateway::launch::choice_of(&state.mstore, &target.id).is_some() {
-        return bad(format!(
+        return Some(bad_request(format!(
             "{} is on a model route, which sets its server, key and models: switch its route instead (the model panel, or Agents update)",
             target.name
-        ));
+        )));
     }
     if target.runtime().is_container() {
-        return bad(format!(
+        return Some(bad_request(format!(
             "{} is a container agent: its image is given the person's account, which a server of its own must not receive. Use a model route, or ask the operator to set the endpoint in My Agents",
             target.name
-        ));
+        )));
     }
     key_refusal(state, actor, target, current, new)
+}
+
+/// The refusal for a Vault entry (`vault:<entry id>` written to `name`) that the acting agent could not use itself or
+/// the person has not opened to `target`, the one test a model endpoint's key and a provider key both meet. An agent on
+/// another machine names none. It is the same answer for a missing entry, another kind and a closed Vault.
+fn entry_refusal(state: &AppState, actor: &Actor, target: &AgentDefinition, name: &str, entry: &str) -> Option<Refusal> {
+    let usable = |agent_id: &str| crate::backend::vault::endpoint_key::problem(&state.identity_store, entry, agent_id).is_none();
+    (actor.uid.starts_with("remote:") || !usable(&actor.uid) || !usable(&target.id)).then(|| {
+        bad_request(format!("{name}: {}; the person opens a Vault to an agent in the Vault's agents setting", crate::backend::vault::endpoint_key::NOT_AVAILABLE))
+    })
 }
 
 /// Why the keys the new environment holds may not go to its server. When the call moves the address, every
@@ -175,7 +189,7 @@ fn endpoint_refusal(state: &AppState, actor: &Actor, target: &AgentDefinition, c
 /// address, or Anthropic's, the launch passes it through next to the person's login and the CLI would send
 /// that string to Anthropic as its key; so a call that takes the address away takes those keys with it.
 fn key_refusal(state: &AppState, actor: &Actor, target: &AgentDefinition, current: &str, new: &str) -> Option<Refusal> {
-    let bad = |m: String| Some(refuse(StatusCode::BAD_REQUEST, m));
+    let bad = |m: String| Some(bad_request(m));
     let (before, after) = (agent_env::effective(current), agent_env::effective(new));
     let url = |m: &BTreeMap<String, String>| m.iter().find(|(k, _)| k.eq_ignore_ascii_case("ANTHROPIC_BASE_URL")).map(|(_, v)| v.trim().to_string());
     let moved = url(&before) != url(&after);
@@ -208,12 +222,8 @@ fn key_refusal(state: &AppState, actor: &Actor, target: &AgentDefinition, curren
             }
             continue;
         };
-        let usable = |agent_id: &str| crate::backend::vault::endpoint_key::problem(&state.identity_store, entry, agent_id).is_none();
-        if actor.uid.starts_with("remote:") || !usable(&actor.uid) || !usable(&target.id) {
-            return bad(format!(
-                "{name}: {}; the person opens a Vault to an agent in the Vault's agents setting",
-                crate::backend::vault::endpoint_key::NOT_AVAILABLE
-            ));
+        if let refusal @ Some(_) = entry_refusal(state, actor, target, name, entry) {
+            return refusal;
         }
     }
     None
@@ -236,44 +246,38 @@ fn vault_key_refusal(state: &AppState, actor: &Actor, target: &AgentDefinition, 
     let moved = servers_before != servers_after;
     let own_server = !servers_after.is_empty() || agent_env::points_at_own_server_with(new, &target.model_vendor_base_url);
     for (name, value) in agent_env::effective(new) {
-        if !agent_env::is_vault_key_name(&name) || agent_env::vault_ref(&value).is_none() {
-            continue;
-        }
+        let Some(entry) = agent_env::vault_ref(&value).filter(|_| agent_env::is_vault_key_name(&name)) else { continue };
         let written = before.get(&name) != Some(&value);
         if own_server && (written || moved) {
-            return Some(refuse(
-                StatusCode::BAD_REQUEST,
-                format!("{name}: {} runs against a server of its own, and a key is not put in the environment of one; the operator sets that in My Agents", target.name),
-            ));
+            return Some(bad_request(format!(
+                "{name}: {} runs against a server of its own, and a key is not put in the environment of one; the operator sets that in My Agents",
+                target.name
+            )));
         }
         if !written {
             continue;
         }
-        let Some(entry) = agent_env::vault_ref(&value) else { continue };
         // A Google key stands in for the sign-in of the account linked to the agent: on an agent that has one,
         // an agent could swap the account that agent works under, so only the operator may.
         if agent_env::is_google_key_name(&name) && has_linked_google_account(state, target) {
-            return Some(refuse(
-                StatusCode::BAD_REQUEST,
-                format!("{name}: {} works under a linked Google account, and a key would replace it; the operator unlinks the account or sets the key in My Agents", target.name),
-            ));
+            return Some(bad_request(format!(
+                "{name}: {} works under a linked Google account, and a key would replace it; the operator unlinks the account or sets the key in My Agents",
+                target.name
+            )));
         }
         if target.runtime().is_container() {
-            return Some(refuse(
-                StatusCode::BAD_REQUEST,
-                format!("{name}: {} is a container agent: a key is brokered to it per use and is not written into its environment", target.name),
-            ));
+            return Some(bad_request(format!(
+                "{name}: {} is a container agent: a key is brokered to it per use and is not written into its environment",
+                target.name
+            )));
         }
-        let usable = |agent_id: &str| crate::backend::vault::endpoint_key::problem(&state.identity_store, entry, agent_id).is_none();
-        if actor.uid.starts_with("remote:") || !usable(&actor.uid) || !usable(&target.id) {
-            return Some(refuse(
-                StatusCode::BAD_REQUEST,
-                format!("{name}: {}; the person opens a Vault to an agent in the Vault's agents setting", crate::backend::vault::endpoint_key::NOT_AVAILABLE),
-            ));
+        if let refusal @ Some(_) = entry_refusal(state, actor, target, &name, entry) {
+            return refusal;
         }
     }
     None
 }
+
 
 /// Whether `target` has an account linked for the Google harness or for Google itself. A store that can't be
 /// read counts as one, so a failure never lets a key through.
@@ -326,6 +330,10 @@ fn address_and_key_refusal(
 /// through `setagentcontent` and isn't serialized with this.)
 static ENV_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+fn write_lock() -> std::sync::MutexGuard<'static, ()> {
+    ENV_WRITE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn run(state: &AppState, caller: Option<&Caller>, req: AgentEnvRequest) -> Result<Value, Refusal> {
     let actor = actor_of(state, caller)?;
     run_as(state, actor, req)
@@ -344,7 +352,7 @@ pub(crate) fn run_remote(state: &AppState, who: &str, req: AgentEnvRequest) -> R
 
 fn run_as(state: &AppState, actor: Actor, req: AgentEnvRequest) -> Result<Value, Refusal> {
     let target = target_of(state, &actor, req.agent.as_deref())?;
-    let _writing = (req.action == "set").then(|| ENV_WRITE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    let _writing = (req.action == "set").then(write_lock);
     let current = current_text(state, &target.id)?;
     let agent = json!({ "id": target.id, "slug": target.slug, "name": target.name });
     match req.action.as_str() {
@@ -353,111 +361,89 @@ fn run_as(state: &AppState, actor: Actor, req: AgentEnvRequest) -> Result<Value,
             "lines": agent_env::redacted(&current),
             "note": "values of names an agent may not set are shown as [hidden]; a change applies at the agent's next launch",
         })),
-        "set" => {
-            let new = match proposed(&current, &req) {
-                Ok(new) => new,
-                Err(refusal) => {
-                    audit(state, &actor, &target, false, Some(&refusal.message), "refused");
-                    return Err(refusal);
-                }
-            };
-            let change = agent_env::diff(&current, &new);
-            if new == current {
-                return Ok(json!({ "agent": agent, "changed": change, "note": "nothing changed" }));
-            }
-            // A name that changes nothing is refused, not accepted: ANTHROPIC_MODEL is read only for an agent pointed
-            // at a server of its own, and the launch passes the pane's own `--model` to every other.
-            if change.sets_model_name() && !agent_env::points_at_own_server_with(&new, &target.model_vendor_base_url) {
-                let message = format!(
-                    "ANTHROPIC_MODEL has no effect on {}: it runs on Anthropic's own service with the model its pane's picker chose, which the launch passes as --model. Use Agents update with model (and effort) to change it; ANTHROPIC_MODEL is read only for an agent pointed at a server of its own (ANTHROPIC_BASE_URL in the same call, or the definition's model vendor URL)",
-                    target.name
-                );
-                audit(state, &actor, &target, false, Some(&message), "refused (ANTHROPIC_MODEL has no effect)");
-                return Err(refuse(StatusCode::BAD_REQUEST, message));
-            }
-            let endpoint = change.touches_endpoint();
-            if let Some(refusal) = address_and_key_refusal(state, &actor, &target, &current, &new, &change) {
-                return Err(refusal);
-            }
-            let content = AgentContent {
-                agent_id: target.id.clone(),
-                content_type: agent_env::CONTENT_TYPE.to_string(),
-                content: new.clone(),
-                updated_at: agentmux_common::time::now_ms(),
-            };
-            if let Err(e) = state.mstore.agent_content_set(&content) {
-                let message = format!("agent env: {e}");
-                audit(state, &actor, &target, false, Some(&message), "not saved");
-                return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, message));
-            }
-            let mut summary = if endpoint { format!("{} [model endpoint]", change.summary()) } else { change.summary() };
-            let refs = vault_refs_written(&current, &new);
-            if !refs.is_empty() {
-                summary = format!("{summary} [Vault keys: {}]", refs.join(", "));
-            }
-            let audit_id = audit(state, &actor, &target, true, None, &summary);
-            tracing::info!(
-                target: "identity",
-                actor_uid = %actor.uid,
-                actor = %actor.name,
-                agent_id = %target.id,
-                agent = %target.name,
-                "agent.env.set: {summary}"
-            );
-            state.broker.publish_event::<crate::backend::mps_events::AgentContentChanged>(&(), vec![], 0);
-            // A card and an Undo are for a change of address: not for a model name, nor for a key or a timeout on the address it had.
-            let pointed = endpoint_notice::pointed(&current, &new);
-            let noticed = pointed.moved;
-            let notice = noticed.then(|| {
-                let event = endpoint_notice::open(
-                    (&target.id, &target.slug, &target.name),
-                    &actor.name,
-                    pointed,
-                    &current,
-                    &new,
-                    agentmux_common::time::now_ms(),
-                );
-                state.broker.publish_event::<crate::backend::mps_events::AgentEndpointNotice>(&event, vec![], 0);
-                json!({ "id": event.id, "undo_for_ms": event.window_ms })
-            });
-            Ok(json!({
-                "agent": agent,
-                "changed": change,
-                "lines": agent_env::redacted(&new),
-                "audit_id": audit_id,
-                "note": if noticed {
-                    "applies at the agent's next launch, on a conversation of its own: its pane and My Agents say who pointed it where, with an Undo for 30 seconds"
-                } else {
-                    "applies at the agent's next launch"
-                },
-                "notice": notice,
-            }))
-        }
-        other => Err(refuse(StatusCode::BAD_REQUEST, format!("unknown env action '{other}': get or set"))),
+        "set" => set_env(state, &actor, &target, &current, &req, agent),
+        other => Err(bad_request(format!("unknown env action '{other}': get or set"))),
     }
+}
+
+/// `env_set`: the change `req` asks for, refused when it breaks a rule, else saved, audited and announced.
+fn set_env(state: &AppState, actor: &Actor, target: &AgentDefinition, current: &str, req: &AgentEnvRequest, agent: Value) -> Result<Value, Refusal> {
+    let new = match proposed(current, req) {
+        Ok(new) => new,
+        Err(refusal) => {
+            audit(state, actor, target, false, Some(&refusal.message), "refused");
+            return Err(refusal);
+        }
+    };
+    let change = agent_env::diff(current, &new);
+    if new == current {
+        return Ok(json!({ "agent": agent, "changed": change, "note": "nothing changed" }));
+    }
+    // A name that changes nothing is refused, not accepted: ANTHROPIC_MODEL is read only for an agent pointed
+    // at a server of its own, and the launch passes the pane's own `--model` to every other.
+    if change.sets_model_name() && !agent_env::points_at_own_server_with(&new, &target.model_vendor_base_url) {
+        let message = format!(
+            "ANTHROPIC_MODEL has no effect on {}: it runs on Anthropic's own service with the model its pane's picker chose, which the launch passes as --model. Use Agents update with model (and effort) to change it; ANTHROPIC_MODEL is read only for an agent pointed at a server of its own (ANTHROPIC_BASE_URL in the same call, or the definition's model vendor URL)",
+            target.name
+        );
+        audit(state, actor, target, false, Some(&message), "refused (ANTHROPIC_MODEL has no effect)");
+        return Err(bad_request(message));
+    }
+    let endpoint = change.touches_endpoint();
+    if let Some(refusal) = address_and_key_refusal(state, actor, target, current, &new, &change) {
+        return Err(refusal);
+    }
+    if let Err(message) = save_text(state, &target.id, new.clone()) {
+        audit(state, actor, target, false, Some(&message), "not saved");
+        return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, message));
+    }
+    let mut summary = if endpoint { format!("{} [model endpoint]", change.summary()) } else { change.summary() };
+    let refs = vault_refs_written(current, &new);
+    if !refs.is_empty() {
+        summary = format!("{summary} [Vault keys: {}]", refs.join(", "));
+    }
+    let audit_id = audit(state, actor, target, true, None, &summary);
+    tracing::info!(
+        target: "identity",
+        actor_uid = %actor.uid,
+        actor = %actor.name,
+        agent_id = %target.id,
+        agent = %target.name,
+        "agent.env.set: {summary}"
+    );
+    state.broker.publish_event::<crate::backend::mps_events::AgentContentChanged>(&(), vec![], 0);
+    // A card and an Undo are for a change of address: not for a model name, nor for a key or a timeout on the address it had.
+    let pointed = endpoint_notice::pointed(current, &new);
+    let noticed = pointed.moved;
+    let notice = noticed.then(|| {
+        let event = endpoint_notice::open((&target.id, &target.slug, &target.name), &actor.name, pointed, current, &new, agentmux_common::time::now_ms());
+        state.broker.publish_event::<crate::backend::mps_events::AgentEndpointNotice>(&event, vec![], 0);
+        json!({ "id": event.id, "undo_for_ms": event.window_ms })
+    });
+    Ok(json!({
+        "agent": agent,
+        "changed": change,
+        "lines": agent_env::redacted(&new),
+        "audit_id": audit_id,
+        "note": if noticed {
+            "applies at the agent's next launch, on a conversation of its own: its pane and My Agents say who pointed it where, with an Undo for 30 seconds"
+        } else {
+            "applies at the agent's next launch"
+        },
+        "notice": notice,
+    }))
 }
 
 /// Undo a model-server change within its window, for the person's Undo on the notice: puts the environment
 /// back as it was. `by` is who pressed it, for the record.
 pub(crate) fn undo_endpoint(state: &AppState, notice_id: &str, by: &str) -> Result<(), String> {
     let agent_id = endpoint_notice::agent_id_of(notice_id).ok_or_else(|| endpoint_notice::Refusal::Unknown.words().to_string())?;
-    let def = state
-        .mstore
-        .agent_def_get(&agent_id)
-        .map_err(|e| format!("agent env: {e}"))?
-        .ok_or_else(|| format!("no agent '{agent_id}' on this machine"))?;
+    let def = stored_def(state, &agent_id).map_err(|r| r.message)?.ok_or_else(|| format!("no agent '{agent_id}' on this machine"))?;
     let actor = Actor { uid: format!("ui:{by}"), slug: by.to_string(), name: by.to_string() };
-    let _writing = ENV_WRITE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _writing = write_lock();
     let current = current_text(state, &def.id).map_err(|r| r.message)?;
     let (previous, event) = endpoint_notice::check_for_undo(notice_id, &current, agentmux_common::time::now_ms()).map_err(|r| r.words().to_string())?;
-    let content = AgentContent {
-        agent_id: def.id.clone(),
-        content_type: agent_env::CONTENT_TYPE.to_string(),
-        content: previous,
-        updated_at: agentmux_common::time::now_ms(),
-    };
-    if let Err(e) = state.mstore.agent_content_set(&content) {
-        let message = format!("agent env: {e}");
+    if let Err(message) = save_text(state, &def.id, previous) {
         audit(state, &actor, &def, false, Some(&message), "undo of a model endpoint change: not saved");
         return Err(message);
     }
