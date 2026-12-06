@@ -93,6 +93,28 @@ describe("checkOrigin", () => {
         expect(warnings(`https://[${"fd00"}::1]:3000`)).toEqual(["local"]);
     });
 
+    it("says an IPv4 address written inside an IPv6 one, which a browser rewrites as two hex groups", () => {
+        // Built from numbers, as the other private addresses are: `[::ffff:7f00:1]` is the loopback address.
+        const inV6 = (prefix: string, a: number, b: number, c: number, d: number): string =>
+            `https://[${prefix}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}]:8080`;
+        for (const prefix of ["::ffff:", "::", "64:ff9b::"]) {
+            for (const quad of [
+                [127, 0, 0, 1],
+                [10, 1, 2, 3],
+                [192, 168, 1, 1],
+                [172, 16, 0, 9],
+                [169, 254, 1, 1],
+                [0, 0, 0, 0],
+            ] as [number, number, number, number][]) {
+                const site = inV6(prefix, ...quad);
+                expect(warnings(site), site).toEqual(["local"]);
+            }
+        }
+        // The same wrapping around an address that is public stays quiet.
+        expect(warnings(inV6("::ffff:", 8, 8, 8, 8))).toEqual([]);
+        expect(warnings(inV6("::ffff:", 172, 32, 0, 1))).toEqual([]);
+    });
+
     describe("a name that looks like the login's own site", () => {
         const current = "https://northwind.example";
 
@@ -129,6 +151,23 @@ describe("checkOrigin", () => {
             expect(warnings("https://northwind.example", { current: "https://www.northwind.example" })).toEqual([]);
             expect(warnings("https://contoso.example", { current })).toEqual([]);
             expect(warnings("https://bar.example", { current: "https://foo.example" })).toEqual([]);
+        });
+
+        it("compares the names below a shared suffix such as github.io, which belongs to no one of them", () => {
+            const shared = "https://northwind.github.io";
+            expect(warnings("https://northwimd.github.io", { current: shared })).toEqual(["lookalikeSite"]);
+            expect(warnings("https://app.northwimd.pages.dev", { current: "https://northwind.pages.dev" })).toEqual([
+                "lookalikeSite",
+            ]);
+            const c = checkOrigin("https://northwimd.github.io", { label: "Northwind" });
+            expect(c.warnings).toEqual(["lookalikeLabel"]);
+            expect(c.name).toBe("northwind");
+            // Another customer of the same host, a short name, the same name and another suffix are not look-alikes.
+            expect(warnings("https://contoso.github.io", { current: shared })).toEqual([]);
+            expect(warnings("https://ab.github.io", { current: "https://ac.github.io" })).toEqual([]);
+            expect(warnings("https://northwind.github.io", { current: "https://app.northwind.github.io" })).toEqual([]);
+            expect(warnings("https://northwind.pages.dev", { current: shared })).toEqual([]);
+            expect(warnings("https://github.io")).toEqual([]);
         });
 
         it("has nothing to compare with when the login has no site yet", () => {
