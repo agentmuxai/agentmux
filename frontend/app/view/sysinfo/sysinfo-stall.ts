@@ -48,9 +48,13 @@ export function stallReasons(t: ChartTick): string[] {
 export function createStallWatch(log: (line: string) => void, now: () => number) {
     let since: number | null = null;
     let logged = false;
+    // When the pane last became shown and unpaused: samples are not taken while it is hidden, so an outage
+    // cannot have begun before this.
+    let watching: number | null = null;
     return (t: ChartTick): void => {
-        const reasons = stallReasons(t);
         const at = now();
+        watching = !t.visible || t.paused ? null : (watching ?? at);
+        const reasons = stallReasons(t);
         if (reasons.length === 0) {
             if (logged && since != null) log(`[sysinfo] chart drawing again after ${Math.round((at - since) / 1000)}s`);
             since = null;
@@ -58,8 +62,12 @@ export function createStallWatch(log: (line: string) => void, now: () => number)
             return;
         }
         // Missing samples are only named once their age is past the limit, so the hold began when the last one
-        // came, not now: counting from now would wait the limit twice.
-        if (since == null) since = at - (reasons.includes("no-samples") ? (t.sampleAgeMs ?? 0) : 0);
+        // came, not now: counting from now would wait the limit twice. But not before the pane was last being
+        // watched: the time it was hidden or paused is no outage.
+        if (since == null) {
+            const lastSample = at - (reasons.includes("no-samples") ? (t.sampleAgeMs ?? 0) : 0);
+            since = Math.max(lastSample, watching ?? at);
+        }
         if (logged || at - since < STALL_LOG_MS) return;
         logged = true;
         log(

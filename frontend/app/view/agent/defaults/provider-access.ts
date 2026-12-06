@@ -37,6 +37,11 @@ export interface FreeAccess {
     route: "signin" | "key";
     /** The tooltip's first line, e.g. "Free with a Google sign-in". */
     lead: string;
+    /**
+     * Panel heading. `account` is "Sign in to {name}" for a guide that leads with a
+     * subscription. Absent: "Use {name} for free".
+     */
+    titleKey?: "account";
     /** The quota, models or region the vendor states. */
     limits: AccessClaim;
     /** Training on data, a rotating lineup, a promotion's end. At most two are shown. */
@@ -221,20 +226,17 @@ export const PROVIDER_ACCESS: readonly ProviderAccess[] = [
         provider: "grok",
         free: {
             route: "signin",
-            lead: "Free to try with a Grok or X account",
+            lead: "Sign in with your Grok or X account",
+            titleKey: "account",
             limits: claim(
-                "The limits aren't published. A free Grok 4.5 promotion was \"for a limited time\".",
-                "https://x.ai/build"
+                "A SuperGrok or X Premium subscription on it is used; without one, Grok Build is free to try with limits.",
+                "https://grok.com/pricing",
+                "2026-12-06"
             ),
-            catches: [
-                claim(
-                    "The launch announcement said SuperGrok or X Premium Plus only; the product page now says free to try.",
-                    "https://x.ai/news/grok-4-5"
-                ),
-            ],
+            catches: [],
             card: "unknown",
             phone: "unknown",
-            signupUrl: "https://x.ai/build",
+            signupUrl: "https://grok.com/pricing",
             steps: [
                 "Sign in with a grok.com or X account when the browser opens.",
                 "On a computer with no browser, use the device-code sign-in.",

@@ -97,8 +97,6 @@ function OptionDetails(props: { option: ConnectOption }): JSX.Element {
 
 /** The ways to connect the person picks between (a sign-in, a key), not the ones the agent's own CLI asks for. */
 const choices = (guide: ProviderGuide) => guide.options.filter((o) => o.kind !== "inside");
-/** Something to open: two ways to connect, or a key (its page and prefix). A lone sign-in is its tile's button. */
-const hasChoice = (guide: ProviderGuide) => choices(guide).length > 1 || choices(guide).some((o) => o.kind === "key");
 
 function Pointers(props: { guide: ProviderGuide }): JSX.Element {
     const pointers = () => props.guide.pointers.filter((p) => shown(p.url));
@@ -126,7 +124,7 @@ function Pointers(props: { guide: ProviderGuide }): JSX.Element {
 /** "Which one should I pick?": the sign-in and the key side by side. Nothing for a brand with nothing to pick between. */
 export function ProviderGuideDetails(props: { guide: ProviderGuide }): JSX.Element {
     return (
-        <Show when={hasChoice(props.guide)}>
+        <Show when={choices(props.guide).length > 0}>
             <details class="accounts-guide">
                 <summary class="accounts-guide-summary">Which one should I pick?</summary>
                 <For each={choices(props.guide)}>{(o) => <OptionDetails option={o} />}</For>

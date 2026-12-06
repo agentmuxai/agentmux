@@ -172,11 +172,11 @@ describe("ProviderGuideDetails", () => {
 });
 
 describe("the tiles that have no sign-in to run", () => {
-    it("gives xAI Grok Build's own sign-in and nothing to pick between: one browser sign-in, no key path", () => {
+    it("gives xAI Grok Build's own browser sign-in on its tile, and no key path; the guide stays plain text above it", () => {
         const xai = SERVICE_CATALOG.find((t) => t.id === "xai");
         expect(xai?.authModes).toEqual(["oauth"]);
         expect(xai?.signIn).toEqual({ provider: "grok", brand: "Grok" });
-        expect(guideFor("xai")?.options.map((o) => [o.kind, o.cli])).toEqual([["signin", "grok"]]);
+        expect(guideFor("xai")?.options.map((o) => o.kind)).toEqual(["inside"]);
     });
 
     it("puts Copilot under GitHub as text, with no sign-in of its own", () => {
@@ -256,15 +256,14 @@ describe("OtherAgentsSection", () => {
 });
 
 describe("the tile guides draw", () => {
-    it("Grok Build's single sign-in has nothing to pick between, so neither guide draws it", () => {
-        const g = guideFor("xai")!;
-        const inside = render(() => <ProviderGuideInside guide={g} />);
-        expect(inside.container.querySelector(".accounts-guide")).toBeNull();
-        inside.unmount();
-        const details = render(() => <ProviderGuideDetails guide={g} />);
-        expect(details.container.querySelector(".accounts-guide")).toBeNull();
-        expect(screen.queryByText("Which one should I pick?")).toBeNull();
-        expect(g.pointers.map((p) => p.url.value)).toEqual(["https://docs.x.ai/build/overview"]);
+    it("Grok Build's sign-in in plain view, with its docs page", () => {
+        const { container } = render(() => <ProviderGuideInside guide={guideFor("xai")!} />);
+        expect(container.querySelector("details")).toBeNull();
+        expect(screen.getByText("Sign in with your Grok or X account")).toBeTruthy();
+        expect(screen.getByText(/SuperGrok or X Premium subscription on it is used/)).toBeTruthy();
+        expect(screen.getByText("Free, Plus, Premium, Super, Ultra")).toBeTruthy();
+        screen.getByRole("button", { name: "Grok Build docs" }).click();
+        expect(openLink).toHaveBeenCalledWith("https://docs.x.ai/build/overview");
     });
 
     it("Copilot's plans under GitHub, with nothing to pick between", () => {

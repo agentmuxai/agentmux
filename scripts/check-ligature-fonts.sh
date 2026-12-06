@@ -43,6 +43,10 @@ cd "$REPO_ROOT"
 # Hack (our bundled mono) has no `calt` table at all and is deliberately absent.
 LIGATURE_FONTS='JetBrains Mono|Fira Code|Cascadia Code|Iosevka|Victor Mono|Monoid|Hasklig'
 
+# The one exception: the no-ligatures build, by its exact family name. Plain "JetBrains Mono" still fails, so a
+# system-installed ligature copy is never picked up (scripts/check-ligature-fonts.sh is the only place that says so).
+ALLOWED_NL='s/JetBrains Mono NL([^A-Za-z0-9]|$)/\1/g'
+
 fail=0
 
 # 1) CSS/SCSS must not name one in a font stack.
@@ -66,7 +70,7 @@ strip_comments() {
 css_hits=""
 while IFS= read -r f; do
     [[ -z "$f" ]] && continue
-    hits="$(strip_comments "$f" | grep -nE "$LIGATURE_FONTS" || true)"
+    hits="$(strip_comments "$f" | sed -E "$ALLOWED_NL" | grep -nE "$LIGATURE_FONTS" || true)"
     [[ -n "$hits" ]] && css_hits+="$(echo "$hits" | sed "s|^|$f:|")"$'\n'
 done < <(find frontend -type f \( -name '*.scss' -o -name '*.css' \) 2>/dev/null)
 
@@ -83,7 +87,7 @@ if [[ -n "$css_hits" ]]; then
 fi
 
 # 2) None may be bundled.
-font_hits="$(find public/fonts -type f \( -iname '*jetbrains*' -o -iname '*firacode*' -o -iname '*fira-code*' \
+font_hits="$(find public/fonts -type f \( -iname '*jetbrains*' ! -iname 'jetbrainsmononl-*' -o -iname '*firacode*' -o -iname '*fira-code*' \
     -o -iname '*cascadia*' -o -iname '*iosevka*' -o -iname '*victormono*' -o -iname '*monoid*' -o -iname '*hasklig*' \) 2>/dev/null || true)"
 
 if [[ -n "$font_hits" ]]; then
