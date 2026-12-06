@@ -12,7 +12,7 @@
 use std::collections::HashSet;
 use std::net::Ipv4Addr;
 
-use super::firewall::{coverage_with, Coverage, Need, Snapshot};
+use super::firewall::{coverage_with, Category, Coverage, FirewallStatus, Need, Snapshot};
 
 /// The addresses LAN listeners may bind on: the IPv4 addresses of adapters whose
 /// firewall state is `Covered`. Shared between the firewall watcher (writer) and
@@ -85,4 +85,84 @@ pub fn covered_addresses(snapshot: &Snapshot, exe: &str, needs: &[Need]) -> Hash
         }
     }
     covered
+}
+
+/// Addresses a host may keep serving while its firewall setup is outstanding: the last set a read
+/// proved covered, if it is fresh and still on an adapter that is not Public. Only `NeedsSetup` falls
+/// back; a `Blocked` or `Managed` verdict is a real stop, and an `Unknown` one must not expose an
+/// unproven network. This is what keeps an upgrade from silently taking a working host off the LAN
+/// when its rules can no longer be proven (the 0.60.59 regression): the notice still shows, and the
+/// host keeps the addresses peers could reach before.
+pub fn fallback_addresses(
+    last_good: Option<&(HashSet<Ipv4Addr>, i64)>,
+    snapshot: &Snapshot,
+    status: FirewallStatus,
+    now_ms: i64,
+    ttl_ms: i64,
+) -> HashSet<Ipv4Addr> {
+    if status != FirewallStatus::NeedsSetup {
+        return HashSet::new();
+    }
+    let Some((addresses, at_ms)) = last_good else {
+        return HashSet::new();
+    };
+    if now_ms.saturating_sub(*at_ms) > ttl_ms {
+        return HashSet::new();
+    }
+    let present: HashSet<Ipv4Addr> = snapshot
+        .adapters
+        .iter()
+        .filter(|a| a.category != Some(Category::Public))
+        .flat_map(|a| a.ipv4.iter().copied())
+        .collect();
+    addresses.intersection(&present).copied().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn adapter(ip: &str, category: Category) -> super::super::firewall::Adapter {
+        super::super::firewall::Adapter {
+            id: "test-adapter".into(),
+            name: "Ethernet".into(),
+            ipv4: vec![ip.parse().unwrap()],
+            category: Some(category),
+        }
+    }
+
+    fn set(ips: &[&str]) -> HashSet<Ipv4Addr> {
+        ips.iter().map(|ip| ip.parse().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_fresh_set_keeps_a_private_adapter_while_setup_is_outstanding() {
+        let snapshot = Snapshot { adapters: vec![adapter("203.0.113.5", Category::Private)], ..Default::default() };
+        let good = (set(&["203.0.113.5"]), 1_000);
+        assert_eq!(fallback_addresses(Some(&good), &snapshot, FirewallStatus::NeedsSetup, 2_000, 24 * 3_600_000), set(&["203.0.113.5"]));
+    }
+
+    #[test]
+    fn a_stale_set_a_block_or_a_public_network_does_not_fall_back() {
+        let snapshot = Snapshot { adapters: vec![adapter("203.0.113.5", Category::Private)], ..Default::default() };
+        let good = (set(&["203.0.113.5"]), 1_000);
+        let day = 24 * 3_600_000;
+        assert!(fallback_addresses(Some(&good), &snapshot, FirewallStatus::NeedsSetup, 2_000 + day, day).is_empty(), "stale");
+        assert!(fallback_addresses(Some(&good), &snapshot, FirewallStatus::Blocked, 2_000, day).is_empty(), "a real block");
+        assert!(fallback_addresses(Some(&good), &snapshot, FirewallStatus::Managed, 2_000, day).is_empty(), "a policy");
+        assert!(fallback_addresses(Some(&good), &snapshot, FirewallStatus::Unknown, 2_000, day).is_empty(), "unproven");
+        assert!(fallback_addresses(None, &snapshot, FirewallStatus::NeedsSetup, 2_000, day).is_empty(), "nothing proven before");
+    }
+
+    #[test]
+    fn an_address_that_left_the_machine_does_not_fall_back() {
+        let snapshot = Snapshot { adapters: vec![adapter("203.0.113.9", Category::Private)], ..Default::default() };
+        let good = (set(&["203.0.113.5"]), 1_000);
+        assert!(fallback_addresses(Some(&good), &snapshot, FirewallStatus::NeedsSetup, 2_000, 24 * 3_600_000).is_empty());
+        let public = Snapshot { adapters: vec![adapter("203.0.113.5", Category::Public)], ..Default::default() };
+        assert!(
+            fallback_addresses(Some(&good), &public, FirewallStatus::NeedsSetup, 2_000, 24 * 3_600_000).is_empty(),
+            "a Public network is the person's decision"
+        );
+    }
 }

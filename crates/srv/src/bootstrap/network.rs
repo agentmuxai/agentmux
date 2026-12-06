@@ -188,6 +188,7 @@ fn start_lan_services(
         ws_port,
         event_bus.clone(),
         firewall_gate,
+        config.data_home.join("lan-firewall-last-good.json"),
     );
     (hostname, lan_discovery, lan_listeners)
 }
