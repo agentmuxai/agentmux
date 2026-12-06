@@ -419,6 +419,27 @@ describe("computeMenuPosition — kept inside a container (browser pane menus)",
         expect(res.maxHeight).toBe(696 - 146);
     });
 
+    it("opens above a row near the bottom of the pane when asked to flip, and below it when there is room", async () => {
+        const tall = elementWithRect(makeRect(600, 0, 400, 780));
+        const nearBottom = await computeMenuPosition(
+            { anchor: makeRect(960, 700, 28, 28), containWithin: tall, alignToAnchorSide: true, flipAbove: true },
+            menu(200, 300),
+        );
+        expect(nearBottom.placement).toBe("top-end");
+        expect(at(nearBottom).top + 300).toBeLessThanOrEqual(700);
+        const roomy = await computeMenuPosition(
+            { anchor: makeRect(960, 110, 28, 28), containWithin: tall, alignToAnchorSide: true, flipAbove: true },
+            menu(200, 300),
+        );
+        expect(roomy.placement).toBe("bottom-end");
+        // Without the option it never flips.
+        const plain = await computeMenuPosition(
+            { anchor: makeRect(960, 700, 28, 28), containWithin: tall, alignToAnchorSide: true },
+            menu(200, 300),
+        );
+        expect(plain.placement).toBe("bottom-end");
+    });
+
     it("picks the side by the anchor's centre", () => {
         const box = makeRect(0, 0, 400, 100);
         expect(placementBySide("bottom-start", makeRect(10, 0, 20, 20), box)).toBe("bottom-start");

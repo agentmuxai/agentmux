@@ -57,8 +57,7 @@ export function statusPills(e: VaultEntryInfo, changes: AgentChange[] = vaultCha
     const out: StatusPill[] = [];
     if (proposalWaiting(e.id, changes)) out.push({ key: "proposal", tone: "warn", icon: "triangle-exclamation", text: t("vault.changes.proposalWaiting") });
     const expiry = expiryPill(e.fields.expires, new Date(now));
-    if (expiry && expiry.tone !== "neutral") out.push(expiry);
-    if (expiry && expiry.tone === "neutral") out.push(expiry);
+    if (expiry) out.push(expiry);
     const mark = markOf(e.id, changes);
     if (mark) out.push({ key: "agent", tone: "accent", icon: "robot", text: mark });
     if (!isLinked(e.fields) && sourceCheck(e, now)?.state === "different") out.push({ key: "copy-differs", tone: "warn", icon: "triangle-exclamation", text: t("vault.status.copyDiffers") });
@@ -86,6 +85,7 @@ export function StatusPills(props: { entry: VaultEntryInfo }): JSX.Element {
                 <Show when={rest().length > 0}>
                     <Pill class="vault-status-pill vault-status-pill--more" title={rest().map((p) => p.text).join(", ")}>
                         {t("vault.status.more", { count: rest().length })}
+                        <span class="vault-sr-only">{`: ${rest().map((p) => p.text).join(", ")}`}</span>
                     </Pill>
                 </Show>
             </span>

@@ -79,6 +79,8 @@ export interface AnchoredPopoverProps {
     /** Keep the panel inside this element (a browser pane) when it fits; with `alignToAnchorSide`, open it from the side its anchor is on. */
     containWithin?: () => HTMLElement | null | undefined;
     alignToAnchorSide?: boolean;
+    /** With `containWithin`: open above the anchor when there is no room below it and more above. */
+    flipAbove?: boolean;
     /** Cap the body at the room the window leaves and scroll inside it, instead of running off the window. */
     fitHeight?: boolean;
     /** With `containWithin`: tell the body how wide its container is, as `--popover-room-width` (in the body's own zoomed pixels), so its style can keep it inside a narrow pane. */
@@ -253,13 +255,13 @@ export const AnchoredPopover = (props: AnchoredPopoverProps): JSX.Element => {
                         gutter: untrack(() => props.gutter),
                         avoidNativePanes: false,
                         containWithin: container,
-                        alignToAnchorSide: untrack(() => props.alignToAnchorSide),
+                        ...untrack(() => ({ alignToAnchorSide: props.alignToAnchorSide, flipAbove: props.flipAbove })),
                     },
                     el,
                 );
                 if (disposed) return;
                 setShellStyle(holdBottomEdge(pos, el.getBoundingClientRect().height, window.innerHeight));
-                setRoom(roomFor(pos.maxHeight, container, untrack(() => props.fitHeight), untrack(() => props.fitWidth), placement.startsWith("top") ? reference.getBoundingClientRect().top : undefined));
+                setRoom(roomFor(pos.maxHeight, container, untrack(() => props.fitHeight), untrack(() => props.fitWidth), (pos.placement ?? placement).startsWith("top") ? reference.getBoundingClientRect().top : undefined));
                 shown();
             };
             stopAutoUpdate?.();
