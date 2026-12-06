@@ -259,6 +259,37 @@ pub struct ShellStartup {
     pub env_vars: Vec<(String, String)>,
 }
 
+/// The script a shell of this type is pointed at on startup, under `shell_root`.
+fn startup_script(shell_type: ShellType, shell_root: &Path) -> Option<PathBuf> {
+    match shell_type {
+        ShellType::Bash => Some(shell_root.join("bash").join(".bashrc")),
+        ShellType::Zsh => Some(shell_root.join("zsh").join(".zshrc")),
+        ShellType::Pwsh => Some(shell_root.join("pwsh").join("wavepwsh.ps1")),
+        ShellType::Fish => Some(shell_root.join("fish").join("wave.fish")),
+        ShellType::Unknown => None,
+    }
+}
+
+/// `get_shell_startup`, but only when the script it points the shell at is really there.
+///
+/// `deploy_scripts` logs a failure and carries on (a folder it may not create, a disk that is
+/// full), and pwsh started with `-File <missing script>` exits at once with code 1. A shell pane
+/// closes itself when its shell exits, so one failed deploy used to delete every new pane within
+/// a fraction of a second. Without the script the shell starts plain: no integration, a working
+/// pane.
+pub fn get_deployed_shell_startup(shell_type: ShellType, shell_root: &Path) -> Option<ShellStartup> {
+    if let Some(script) = startup_script(shell_type, shell_root) {
+        if !script.is_file() {
+            tracing::warn!(
+                "shell integration: {} is missing, so the shell starts without integration",
+                script.display()
+            );
+            return None;
+        }
+    }
+    get_shell_startup(shell_type, shell_root)
+}
+
 /// Get the startup configuration for launching an interactive shell with
 /// AgentMux integration. Returns `None` for unknown shell types.
 pub fn get_shell_startup(
@@ -505,6 +536,45 @@ mod tests {
         let body = std::fs::read_to_string(rcfile).expect("read rcfile");
         assert!(body.contains("_agentmux_si_prompt_command"), "rcfile is not the integration script");
 
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+    /// A deploy that fails (here: a plain file sits where the folder has to go, so no folder
+    /// can be created, the same as an Access-is-denied folder) must not leave a shell pointed at
+    /// a script that is not there: pwsh `-File <missing>` exits 1 at once, and the pane closes
+    /// itself with its shell.
+    #[test]
+    fn a_failed_deploy_leaves_the_shell_to_start_without_integration() {
+        let tmp = std::env::temp_dir().join(format!("am-si-failed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let root = tmp.join("shell");
+        std::fs::write(&root, "not a folder").unwrap();
+        deploy_scripts(&root);
+
+        for shell in [ShellType::Bash, ShellType::Zsh, ShellType::Pwsh, ShellType::Fish] {
+            assert!(get_shell_startup(shell, &root).is_some(), "the plain startup is unchanged for {shell:?}");
+            assert!(
+                get_deployed_shell_startup(shell, &root).is_none(),
+                "{shell:?} must not be told to load a script that was never written"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_deployed_script_is_the_one_every_shell_is_told_to_load() {
+        let tmp = std::env::temp_dir().join(format!("am-si-deployed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let root = tmp.join("shell");
+        deploy_scripts(&root);
+
+        for shell in [ShellType::Bash, ShellType::Zsh, ShellType::Pwsh, ShellType::Fish] {
+            assert!(startup_script(shell, &root).unwrap().is_file(), "{shell:?}: deploy_scripts wrote no script");
+            let deployed = get_deployed_shell_startup(shell, &root).expect("deployed startup");
+            let plain = get_shell_startup(shell, &root).expect("plain startup");
+            assert_eq!(deployed.extra_args, plain.extra_args);
+        }
+        assert!(get_deployed_shell_startup(ShellType::Unknown, &root).is_none());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
