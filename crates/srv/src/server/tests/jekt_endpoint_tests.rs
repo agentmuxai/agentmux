@@ -168,20 +168,16 @@ async fn a_proven_send_is_not_counted_against_the_unproven_limit() {
         let why = answer["error"].as_str().unwrap_or_default().to_string();
         assert!(!why.contains("unproven sends"), "a proven send is never rate limited by the unproven budget: {answer}");
     }
-    // The handler's own limiter refills a second at a time; start the unproven part on a full bucket.
-    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
-    // The unproven budget is untouched: ten still go, and the eleventh meets the limit.
+    // The unproven budget is untouched: ten still go, and the eleventh meets the limit. Paced like the tenth-send test
+    // above: the shared handler limiter must not turn one of these into a failure (task #49400).
     for i in 0..=UNPROVEN_PER_MINUTE {
         define_agent(&c, &format!("uid-budget{i}"), &format!("budget{i}"));
     }
     for i in 0..UNPROVEN_PER_MINUTE {
-        let answer = call(&c, json!({ "op": "send", "to": format!("budget{i}"), "message": "hi" })).await;
+        let answer = send_paced(&c, json!({ "op": "send", "to": format!("budget{i}"), "message": "hi" })).await;
         assert_eq!(answer["ok"], true, "{answer}");
-        // The handler's own limiter is 10 deliveries a second; keep this test about the unproven
-        // budget by letting its bucket refill.
-        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
     }
-    let answer = call(&c, json!({ "op": "send", "to": "budget10", "message": "hi" })).await;
+    let answer = send_paced(&c, json!({ "op": "send", "to": "budget10", "message": "hi" })).await;
     assert_eq!(answer["ok"], false, "{answer}");
 }
 
