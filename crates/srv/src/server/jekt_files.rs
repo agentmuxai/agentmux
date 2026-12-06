@@ -72,11 +72,28 @@ pub(crate) fn withheld_reason(req: &InjectionRequest) -> Option<&'static str> {
 /// for a text-only jekt.
 pub(crate) async fn prepare(req: &mut InjectionRequest) {
     let destination = destination_of(&req.target_agent);
-    prepare_for(req, attachments::get(), destination).await;
+    prepare_inner(req, attachments::get(), destination, true).await;
+}
+
+/// Prepare the files for a message the reader pulls from its inbox: the list is built, but never with
+/// inline content. A pull returns the marker only, so a list that said "shown above" would claim
+/// content the agent never received.
+pub(crate) async fn prepare_for_pull(req: &mut InjectionRequest) {
+    let destination = destination_of(&req.target_agent);
+    prepare_inner(req, attachments::get(), destination, false).await;
 }
 
 /// [`prepare`] with the attachment store and the target's file destination given.
 async fn prepare_for(req: &mut InjectionRequest, svc: Option<Arc<attachments::Service>>, destination: Destination) {
+    prepare_inner(req, svc, destination, true).await;
+}
+
+async fn prepare_inner(
+    req: &mut InjectionRequest,
+    svc: Option<Arc<attachments::Service>>,
+    destination: Destination,
+    allow_inline: bool,
+) {
     let msgid = req.request_id.as_deref().unwrap_or("");
     let Some(files) = req.files.clone() else {
         if jekt_files::bound_digest(msgid).is_some() {
@@ -127,7 +144,7 @@ async fn prepare_for(req: &mut InjectionRequest, svc: Option<Arc<attachments::Se
     };
     // Claude sees them inline only from a sender whose signature verified
     // (spec §6.4), and only when it is running to take them.
-    let inline_to = sender_verified(req).then(|| inline_target(&req.target_agent)).flatten();
+    let inline_to = allow_inline.then(|| sender_verified(req).then(|| inline_target(&req.target_agent)).flatten()).flatten();
     let delivery = tokio::task::spawn_blocking(move || {
         let mut found = Vec::new();
         let mut missing = Vec::new();

@@ -113,6 +113,12 @@ async fn a_withheld_message_with_files_shows_neither_its_body_nor_its_files() {
     assert!(!inbox.messages[0].marker.contains("hunter2"), "{}", inbox.messages[0].marker);
     assert!(!inbox.messages[0].marker.contains("sender-controlled-name"), "{}", inbox.messages[0].marker);
     assert!(!inbox.messages[0].marker.contains("FILES="), "{}", inbox.messages[0].marker);
+    assert_eq!(
+        mark_read(&state, "uid-req", vec![inbox.messages[0].msgid.clone()]).await.unwrap(),
+        0,
+        "a withheld id cannot be acknowledged away"
+    );
+    assert_eq!(state.mstore.jekt_held_unread_for_target("uid-req", 10, agentmux_common::time::now_ms()).unwrap().len(), 1);
 }
 
 #[tokio::test]

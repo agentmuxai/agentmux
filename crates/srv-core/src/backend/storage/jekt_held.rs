@@ -402,6 +402,20 @@ impl Store {
         Ok(rows)
     }
 
+    /// One row if it is `target_uid`'s and still unread, so the reader can be denied an ack for a
+    /// message it was never handed (withheld, or not its own).
+    pub fn jekt_held_unread_get(&self, target_uid: &str, request_id: &str) -> Result<Option<HeldJekt>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let row = conn
+            .query_row(
+                "SELECT * FROM db_jekt_held WHERE request_id = ?1 AND target_uid = ?2 AND read_at_ms = 0",
+                params![request_id, target_uid],
+                row_to_held,
+            )
+            .optional()?;
+        Ok(row)
+    }
+
     /// Mark messages read, as `Message inbox` does after it has written its answer: each row must be
     /// `target_uid`'s and still unread. They are kept for their 24 h expiry (read rows are never
     /// replayed) and are no longer returned by `inbox` or `peek`. Idempotent.

@@ -90,9 +90,10 @@ pub(crate) async fn inbox(state: &AppState, uid: &str, peek: bool) -> Result<Inb
             None
         } else {
             // The file list is prepared as the replay prepares it, then given back: reading a message
-            // must not charge the agent's next turn for files it has not been sent yet.
+            // must not charge the agent's next turn for files it has not been sent yet. A pull gets no
+            // inline content (the marker is text only), so the list never says it was shown.
             let mut req = request_from_held(row);
-            super::jekt_files::prepare(&mut req).await;
+            super::jekt_files::prepare_for_pull(&mut req).await;
             super::jekt_files::settle(&req, false);
             req.files_delivery
         };
@@ -110,10 +111,18 @@ pub(crate) async fn mark_read(state: &AppState, uid: &str, msgids: Vec<String>) 
     let mstore = state.mstore.clone();
     let uid = uid.to_string();
     let now = agentmux_common::time::now_ms();
-    tokio::task::spawn_blocking(move || mstore.jekt_held_mark_read(&uid, &msgids, now))
-        .await
-        .map_err(|e| format!("could not mark the inbox read: {e}"))?
-        .map_err(|e| format!("could not mark the inbox read: {e}"))
+    tokio::task::spawn_blocking(move || {
+        // The client's own filter is not the guard: an id for a withheld message (or another agent's)
+        // is refused here, so an agent cannot acknowledge away a message it was never given.
+        let released: Vec<String> = msgids
+            .into_iter()
+            .filter(|id| mstore.jekt_held_unread_get(&uid, id).ok().flatten().is_some_and(|row| !held_requires_stop(&row)))
+            .collect();
+        mstore.jekt_held_mark_read(&uid, &released, now)
+    })
+    .await
+    .map_err(|e| format!("could not mark the inbox read: {e}"))?
+    .map_err(|e| format!("could not mark the inbox read: {e}"))
 }
 
 /// `POST /agentmux/reactive/inbox` — the caller's own unread messages. Behind
