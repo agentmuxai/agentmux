@@ -1,0 +1,37 @@
+{
+  "templateVersion": 1,
+  "id": "agentmux.daily-briefing",
+  "version": "1.0.0",
+  "kind": "drone",
+  "name": "Daily briefing",
+  "description": "Each weekday morning an agent reads the open tasks on this computer and tells you what to do first and what looks stuck. Change who to tell first; edit the job's trigger to change the hour.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "owner": {
+        "type": "string",
+        "title": "Who to tell",
+        "description": "The id of the agent that gets the message."
+      }
+    },
+    "required": [
+      "owner"
+    ]
+  },
+  "trigger": {
+    "kind": "cron",
+    "cron": "0 8 * * 1-5",
+    "tz": "UTC"
+  },
+  "policy": {
+    "overlap": "skip",
+    "catch_up": "skip",
+    "caps": {
+      "run_usd": 1
+    }
+  },
+  "outputs": [
+    "message:owner"
+  ],
+  "secrets": []
+}

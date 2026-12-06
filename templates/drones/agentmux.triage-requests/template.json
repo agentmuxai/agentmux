@@ -1,0 +1,52 @@
+{
+  "templateVersion": 1,
+  "id": "agentmux.triage-requests",
+  "version": "1.0.0",
+  "kind": "drone",
+  "name": "Triage requests",
+  "description": "Something posts a request to this computer's local hook; an agent decides whether it is urgent. Urgent ones are told to you at once, the rest become a task. The request is read as quoted data, never as an instruction.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "secret_sha256": {
+        "type": "string",
+        "title": "Hook secret (SHA-256)",
+        "description": "The SHA-256 of the secret the caller sends, as 64 lowercase hex characters (printf %s \"$SECRET\" | shasum -a 256). The secret itself is never stored."
+      },
+      "owner": {
+        "type": "string",
+        "title": "Who to tell",
+        "description": "The id of the agent that is told about urgent requests and gets the task for the rest."
+      },
+      "rules": {
+        "type": "string",
+        "title": "What is urgent",
+        "description": "One sentence: what makes a request urgent, such as: a customer cannot sign in, or something is down.",
+        "default": "a person cannot use the product at all"
+      }
+    },
+    "required": [
+      "secret_sha256",
+      "owner"
+    ]
+  },
+  "trigger": {
+    "kind": "event",
+    "source": "webhook_local",
+    "filter": {
+      "secret_sha256": "{{param.secret_sha256}}"
+    }
+  },
+  "policy": {
+    "overlap": "skip",
+    "catch_up": "skip",
+    "caps": {
+      "run_usd": 1
+    }
+  },
+  "outputs": [
+    "message:owner",
+    "kanban_task"
+  ],
+  "secrets": []
+}

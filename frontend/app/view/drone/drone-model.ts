@@ -27,6 +27,7 @@ import {
 } from "@/app/store/drone-run-state-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
+import type { DroneCardInfo } from "@/types/rpc/DroneCardInfo";
 import type { PayloadSchemaResp } from "@/types/rpc/PayloadSchemaResp";
 import type { RunEvent } from "@/types/rpc/RunEvent";
 import { getMuxObjectAtom, makeORef } from "@/app/store/mos";
@@ -72,6 +73,22 @@ export class DroneViewModel {
     private _list = createSignal<DroneDefinition[]>([]);
     listAtom: Accessor<DroneDefinition[]> = this._list[0];
     setList = this._list[1];
+
+    // --- what the pane shows: the cards (My drones and the templates) or a drone's canvas. A pane always opens on the
+    // cards; opening a drone or starting a new one goes to the canvas, "back to drones" returns.
+    private _screen = createSignal<"cards" | "canvas">("cards");
+    screenAtom: Accessor<"cards" | "canvas"> = this._screen[0];
+    showCards = (): void => {
+        this._screen[1]("cards");
+        void this.refreshCards();
+    };
+    showCanvas = (): void => {
+        this._screen[1]("canvas");
+    };
+
+    // --- what each card of "My drones" says beyond the drone itself: who made it, whether it is on, how its last run went
+    private _cards = createSignal<Record<string, DroneCardInfo>>({});
+    cardsAtom: Accessor<Record<string, DroneCardInfo>> = this._cards[0];
 
     // --- the drone currently open in the canvas (a draft until saved)
     //
@@ -225,7 +242,21 @@ export class DroneViewModel {
         });
 
         void this.refreshList();
-        this.dronesChangedUnsub = onMuxEvent(WpsEvent.DronesChanged, () => void this.refreshList());
+        void this.refreshCards();
+        this.dronesChangedUnsub = onMuxEvent(WpsEvent.DronesChanged, () => {
+            void this.refreshList();
+            void this.refreshCards();
+        });
+    }
+
+    /** Read again who made each drone, whether it is on and how its last run went. A failure leaves the cards as they were. */
+    async refreshCards(): Promise<void> {
+        try {
+            const rows = await RpcApi.ListDroneCardsCommand(TabRpcClient);
+            this._cards[1](Object.fromEntries(rows.map((row) => [row.id, row])));
+        } catch {
+            // The cards still show each drone's name and description without it.
+        }
     }
 
     async refreshList(): Promise<void> {
@@ -247,6 +278,7 @@ export class DroneViewModel {
                 this.setSelected(null);
                 this.setViewport(wf.viewport ?? defaultViewport());
                 this.dispatchIfAlive({ type: "Reset" }, "user");
+                this.showCanvas();
                 await this.refreshRuns(id);
                 void this.refreshPayloadSchema(id);
             }
@@ -257,6 +289,7 @@ export class DroneViewModel {
 
     /** Start a fresh blank drone in the canvas. */
     newDrone(): void {
+        this.showCanvas();
         this.setDraft(BLANK_DRONE());
         this.setSelected(null);
         this.setViewport(defaultViewport());

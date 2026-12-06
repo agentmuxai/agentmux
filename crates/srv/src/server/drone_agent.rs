@@ -34,6 +34,7 @@ use crate::drone::types::DroneDefinition;
 
 #[path = "drone_agent_read.rs"]
 mod read;
+pub(crate) use read::cards;
 
 /// The most runs `runs` returns, and how many it returns when `limit` is left out.
 const MAX_RUNS: i64 = 50;
