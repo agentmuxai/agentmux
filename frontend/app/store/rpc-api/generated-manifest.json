@@ -684,6 +684,10 @@
             "method": "GetDroneCommand"
         },
         {
+            "command": "getdronestate",
+            "method": "GetDroneStateCommand"
+        },
+        {
             "command": "geteditorhome",
             "method": "GetEditorHomeCommand"
         },

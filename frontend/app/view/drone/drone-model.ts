@@ -25,6 +25,7 @@ import {
     type AgentBlockResult,
     type DroneRunStatus,
 } from "@/app/store/drone-run-state-store";
+import { t } from "@/app/i18n/i18n";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import type { DroneCardInfo } from "@/types/rpc/DroneCardInfo";
@@ -191,6 +192,14 @@ export class DroneViewModel {
     errorAtom: Accessor<string | null> = this._error[0];
     setError = this._error[1];
 
+    // The drone on the canvas as it was when loaded or last saved here: what the person's own edits are measured against, and the
+    // revision srv gave it. An agent saves through the Drone tool, so the stored drone can move while it is open.
+    private base: { content: string; revision: string } | null = null;
+    private saving = false;
+    private _changed = createSignal<DroneChangedNotice | null>(null);
+    /** Set when the open drone was saved by someone else: reloaded for a clean pane, a choice for one with unsaved edits. */
+    changedAtom: Accessor<DroneChangedNotice | null> = this._changed[0];
+
     // Active `dronerun:<id>` subscription. Stored so we can
     // unsubscribe on dispose / when the run changes.
     private activeRunUnsub: (() => void) | null = null;
@@ -246,6 +255,7 @@ export class DroneViewModel {
         this.dronesChangedUnsub = onMuxEvent(WpsEvent.DronesChanged, () => {
             void this.refreshList();
             void this.refreshCards();
+            void this.checkOpenDrone();
         });
     }
 
@@ -269,12 +279,70 @@ export class DroneViewModel {
         }
     }
 
+    /** Remember what the open drone is now, as srv has it, so a later change by someone else can be told from the person's own edits. */
+    private async markBase(stored: DroneDefinition): Promise<void> {
+        this.base = null;
+        try {
+            const st = await RpcApi.GetDroneStateCommand(TabRpcClient, { id: stored.id });
+            if (this.draftAtom().id === stored.id) this.base = { content: contentOf(stored), revision: st.revision };
+        } catch {
+            // Without it a change by someone else is not noticed; saving still works.
+        }
+    }
+
+    /** The open drone was saved by someone else? A clean pane shows theirs; one with unsaved edits asks. Nothing typed is lost unasked. */
+    private async checkOpenDrone(): Promise<void> {
+        const id = this.draftAtom().id;
+        const base = this.base;
+        if (!id || !base || this.saving || this.disposed) return;
+        try {
+            const st = await RpcApi.GetDroneStateCommand(TabRpcClient, { id });
+            if (st.revision === base.revision) return;
+            const stored = await RpcApi.GetDroneCommand(TabRpcClient, { id });
+            // A save of ours began, or another drone was opened, while this was asked.
+            if (!stored || this.saving || this.base !== base || this.draftAtom().id !== id) return;
+            const by = savedByName(st.saved_by);
+            if (contentOf(this.draftAtom()) === base.content) {
+                this.setDraft(stored);
+                this.base = { content: contentOf(stored), revision: st.revision };
+                this._changed[1]({ by, reloaded: true, stored, revision: st.revision });
+            } else {
+                this._changed[1]({ by, reloaded: false, stored, revision: st.revision });
+            }
+        } catch {
+            // The drone may be gone, or srv busy: the canvas stays as it is.
+        }
+    }
+
+    /** Take their version in place of the unsaved edits. */
+    reloadChanged(): void {
+        const c = this._changed[0]();
+        if (!c) return;
+        this.setDraft(c.stored);
+        this.base = { content: contentOf(c.stored), revision: c.revision };
+        this._changed[1](null);
+    }
+
+    /** Keep the unsaved edits: the next save overwrites theirs, knowingly. */
+    keepMine(): void {
+        const c = this._changed[0]();
+        if (!c) return;
+        this.base = { content: contentOf(c.stored), revision: c.revision };
+        this._changed[1](null);
+    }
+
+    dismissChanged(): void {
+        this._changed[1](null);
+    }
+
     /** Load a drone into the canvas as the draft. */
     async openDrone(id: string): Promise<void> {
         try {
             const wf = await RpcApi.GetDroneCommand(TabRpcClient, { id });
             if (wf) {
                 this.setDraft(wf);
+                this._changed[1](null);
+                void this.markBase(wf);
                 this.setSelected(null);
                 this.setViewport(wf.viewport ?? defaultViewport());
                 this.dispatchIfAlive({ type: "Reset" }, "user");
@@ -290,6 +358,8 @@ export class DroneViewModel {
     /** Start a fresh blank drone in the canvas. */
     newDrone(): void {
         this.showCanvas();
+        this.base = null;
+        this._changed[1](null);
         this.setDraft(BLANK_DRONE());
         this.setSelected(null);
         this.setViewport(defaultViewport());
@@ -309,14 +379,19 @@ export class DroneViewModel {
         // persists with the graph.
         this.setDraftStore("viewport", { ...this.viewportAtom() });
         const wf = this.draftAtom();
+        this.saving = true;
         try {
             const saved = await RpcApi.UpsertDroneCommand(TabRpcClient, wf);
             this.setDraft(saved);
+            this._changed[1](null);
+            await this.markBase(saved);
             await this.refreshList();
             return saved.id;
         } catch (e) {
             this.setError(`Save failed: ${(e as Error).message ?? e}`);
             return null;
+        } finally {
+            this.saving = false;
         }
     }
 
@@ -697,3 +772,16 @@ function makeId(prefix: string): string {
 // Re-export the slot's per-block result type for view consumers that
 // still import from the view-model module.
 export type { AgentBlockResult } from "@/app/store/drone-run-state-store";
+
+/** What the person edits in a drone: its name, description and graph. The viewport is not an edit. */
+function contentOf(d: DroneDefinition): string {
+    return JSON.stringify([d.name, d.description, d.graph]);
+}
+
+/** Who saved: an agent's name, or a plain word for a person's other window. */
+function savedByName(savedBy: string): string {
+    return savedBy.startsWith("agent:") ? savedBy.slice("agent:".length) : t("drone.changed.someone");
+}
+
+/** The open drone was saved by someone else: `reloaded` when the pane had no unsaved edits and now shows theirs. */
+export type DroneChangedNotice = { by: string; reloaded: boolean; stored: DroneDefinition; revision: string };

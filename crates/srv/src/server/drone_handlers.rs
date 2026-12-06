@@ -24,7 +24,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::backend::rpc_types::{
-    COMMAND_DELETE_DRONE, COMMAND_GET_DRONE, COMMAND_LIST_DRONE_CARDS, COMMAND_LIST_DRONES,
+    COMMAND_DELETE_DRONE, COMMAND_GET_DRONE, COMMAND_GET_DRONE_STATE, COMMAND_LIST_DRONE_CARDS, COMMAND_LIST_DRONES,
     COMMAND_GET_DRONE_PAYLOAD_SCHEMA, COMMAND_LIST_DRONE_RUNS, COMMAND_REPLAY_DRONE_RUN, COMMAND_RESOLVE_DRONE_RUN, COMMAND_RESUME_DRONE_WAIT, COMMAND_RUN_DRONE, COMMAND_UPSERT_DRONE,
 };
 use crate::server::AppState;
@@ -129,6 +129,31 @@ pub struct DroneCardInfo {
     pub enabled_jobs: u32,
     /// Its newest run, if it has run.
     pub last_run: Option<DroneLastRun>,
+}
+
+/// Where a drone stands in the store: the revision of what is saved, and who saved it and when. The Drone pane reads it to tell
+/// whether the drone it has open was changed by someone else (an agent saves through the Drone tool).
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct DroneStateInfo {
+    /// The revision of the saved name, description and graph (what `Drone get` says).
+    pub revision: String,
+    /// Who saved it last: `operator`, or `agent:<id>`.
+    pub saved_by: String,
+    /// When, in ms; 0 when no version is recorded.
+    #[ts(type = "number")]
+    pub saved_at: i64,
+}
+
+/// `getdronestate`.
+pub(crate) fn get_drone_state(state: &AppState, cmd: GetDroneReq) -> Result<DroneStateInfo, String> {
+    let drone = state.id_store.drone_get(&cmd.id).map_err(|e| format!("getdronestate: {e}"))?.ok_or_else(|| format!("getdronestate: no drone {}", cmd.id))?;
+    let latest = state.id_store.version_list(&cmd.id, 1).ok().and_then(|rows| rows.into_iter().next());
+    Ok(DroneStateInfo {
+        revision: crate::drone::versions::revision(&drone.name, &drone.description, &drone.graph),
+        saved_by: latest.as_ref().map(|l| l.saved_by.clone()).unwrap_or_default(),
+        saved_at: latest.map(|l| l.saved_at).unwrap_or(0),
+    })
 }
 
 /// `listdronecards`: one entry per saved drone, for the Drone pane's landing view.
@@ -692,6 +717,12 @@ pub fn register_drone_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     });
 
     let s = state.clone();
+    engine.register_typed(COMMAND_GET_DRONE_STATE, move |cmd: GetDroneReq, _ctx| {
+        let s = s.clone();
+        async move { get_drone_state(&s, cmd) }
+    });
+
+    let s = state.clone();
     engine.register_typed(COMMAND_GET_DRONE, move |cmd: GetDroneReq, _ctx| {
         let s = s.clone();
         async move { get_drone(&s, cmd) }
@@ -773,6 +804,7 @@ mod tests {
 
         for (cmd, req, resp) in [
             (COMMAND_GET_DRONE, "GetDroneReq", "DroneDefinition"),
+            (COMMAND_GET_DRONE_STATE, "GetDroneReq", "DroneStateInfo"),
             (COMMAND_UPSERT_DRONE, "DroneDefinition", "DroneDefinition"),
             (COMMAND_DELETE_DRONE, "DeleteDroneReq", "DeleteResp"),
             (COMMAND_RUN_DRONE, "RunDroneReq", "RunResp"),

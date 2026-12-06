@@ -120,6 +120,29 @@ const NodeTypeBar = (p: { model: DroneViewModel; onTemplates: () => void }): JSX
                 </Button>
             </div>
 
+            <Show when={m.changedAtom()}>
+                {(c) => (
+                    <div class="drone-changed" role="status" data-testid="drone-changed">
+                        <span>{t(c().reloaded ? "drone.changed.reloaded" : "drone.changed.conflict", { by: c().by })}</span>
+                        <Show
+                            when={!c().reloaded}
+                            fallback={
+                                <Button class="drone-btn" onClick={() => m.dismissChanged()}>
+                                    {t("drone.changed.ok")}
+                                </Button>
+                            }
+                        >
+                            <Button class="drone-btn" onClick={() => m.reloadChanged()}>
+                                {t("drone.changed.reload")}
+                            </Button>
+                            <Button class="drone-btn" onClick={() => m.keepMine()}>
+                                {t("drone.changed.keepMine")}
+                            </Button>
+                        </Show>
+                    </div>
+                )}
+            </Show>
+
             <Show when={m.errorAtom()}>
                 <div class="drone-error" role="alert">
                     {m.errorAtom()}

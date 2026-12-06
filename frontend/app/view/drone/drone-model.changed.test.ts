@@ -1,0 +1,136 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A drone saved by someone else while it is open (docs/specs/SPEC_DRONE_AGENT_FIRST_2026_12_05.md §6): a pane with no unsaved
+ * edits shows their version and says who saved it; a pane with unsaved edits keeps them and asks; the person's own save is not
+ * taken for someone else's. Real model; only RPC and the event bus are mocked.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const rpc = vi.hoisted(() => ({
+    state: vi.fn(),
+    get: vi.fn(),
+    upsert: vi.fn(),
+}));
+vi.mock("@/app/store/rpc-api", () => ({
+    RpcApi: {
+        ListDronesCommand: () => Promise.resolve([]),
+        ListDroneCardsCommand: () => Promise.resolve([]),
+        ListDroneRunsCommand: () => Promise.resolve([]),
+        GetDronePayloadSchemaCommand: () => Promise.resolve(null),
+        GetDroneStateCommand: () => rpc.state(),
+        GetDroneCommand: () => rpc.get(),
+        UpsertDroneCommand: (_c: unknown, d: unknown) => rpc.upsert(d),
+    },
+}));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+const handlers = new Map<string, () => void>();
+vi.mock("@/app/store/mps", () => ({
+    onMuxEvent: (event: string, handler: () => void) => {
+        handlers.set(event, handler);
+        return () => handlers.delete(event);
+    },
+}));
+
+import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
+import type { DroneDefinition } from "@/types/rpc/DroneDefinition";
+import { DroneViewModel } from "./drone-model";
+
+const flush = async () => {
+    for (let i = 0; i < 12; i++) await Promise.resolve();
+};
+
+const drone = (name: string, nodes = 1): DroneDefinition => ({
+    id: "d1",
+    name,
+    description: "",
+    graph: {
+        nodes: Array.from({ length: nodes }, (_, i) => ({ id: `n${i}`, position: { x: 0, y: 0 }, data: { kind: "variables" } })),
+        edges: [],
+    },
+    viewport: { x: 0, y: 0, zoom: 1 },
+    created_at: 1,
+    updated_at: 1,
+});
+
+let model: DroneViewModel;
+/** What srv holds: the drone, and the revision it says. */
+let stored: { def: DroneDefinition; revision: string; by: string };
+
+const saveElsewhere = async (def: DroneDefinition, revision: string, by = "agent:opaz") => {
+    stored = { def, revision, by };
+    handlers.get("drones:changed")!();
+    await flush();
+};
+
+beforeEach(async () => {
+    stored = { def: drone("Mine"), revision: "r1", by: "operator" };
+    rpc.state.mockImplementation(async () => ({ revision: stored.revision, saved_by: stored.by, saved_at: 1 }));
+    rpc.get.mockImplementation(async () => stored.def);
+    rpc.upsert.mockImplementation(async (d: DroneDefinition) => {
+        stored = { def: d, revision: "r-mine", by: "operator" };
+        return d;
+    });
+    model = new DroneViewModel({ blockId: "drone-changed-block", meta: () => ({}) } as unknown as PaneTabHostContext);
+    await flush();
+    await model.openDrone("d1");
+    await flush();
+});
+
+afterEach(() => {
+    model.dispose();
+    handlers.clear();
+    vi.clearAllMocks();
+});
+
+describe("a drone saved by someone else while it is open", () => {
+    it("is reloaded in a pane with no unsaved edits, and says who saved it", async () => {
+        await saveElsewhere(drone("Mine", 3), "r2");
+        expect(model.draftAtom().graph.nodes).toHaveLength(3);
+        expect(model.changedAtom()).toMatchObject({ by: "opaz", reloaded: true });
+    });
+
+    it("is not reloaded over unsaved edits: the pane keeps them and asks", async () => {
+        model.setName("Mine, renamed");
+        await saveElsewhere(drone("Mine", 3), "r2");
+        expect(model.draftAtom().name).toBe("Mine, renamed");
+        expect(model.draftAtom().graph.nodes).toHaveLength(1);
+        expect(model.changedAtom()).toMatchObject({ by: "opaz", reloaded: false });
+
+        model.reloadChanged();
+        expect(model.draftAtom().name).toBe("Mine");
+        expect(model.draftAtom().graph.nodes).toHaveLength(3);
+        expect(model.changedAtom()).toBeNull();
+    });
+
+    it("keeps the person's edits when they say so, and the next save overwrites on purpose", async () => {
+        model.setName("Mine, renamed");
+        await saveElsewhere(drone("Theirs", 3), "r2");
+        model.keepMine();
+        expect(model.changedAtom()).toBeNull();
+        expect(model.draftAtom().name).toBe("Mine, renamed");
+        // Asking again about the same revision says nothing more.
+        handlers.get("drones:changed")!();
+        await flush();
+        expect(model.changedAtom()).toBeNull();
+        await model.save();
+        expect(rpc.upsert).toHaveBeenCalledWith(expect.objectContaining({ name: "Mine, renamed" }));
+    });
+
+    it("is not mistaken for the person's own save", async () => {
+        model.setName("Mine, renamed");
+        await model.save();
+        handlers.get("drones:changed")!();
+        await flush();
+        expect(model.changedAtom()).toBeNull();
+        expect(model.draftAtom().name).toBe("Mine, renamed");
+    });
+
+    it("says nothing about a drone that was not changed", async () => {
+        handlers.get("drones:changed")!();
+        await flush();
+        expect(model.changedAtom()).toBeNull();
+    });
+});

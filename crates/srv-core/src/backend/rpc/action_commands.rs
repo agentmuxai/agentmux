@@ -479,6 +479,7 @@ pub const READ_ONLY: &[&str] = &[
     "listagentskills",
     "listallagentidentities",
     "listbackgroundtasks",
+    "getdronestate",
     "listdroneapprovals",
     "listdronecards",
     "listdroneruns",
