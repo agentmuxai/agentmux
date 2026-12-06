@@ -185,6 +185,11 @@ fn main() -> Result<()> {
     init_tracing();
     // Before any bash is started, by the prefix or exec path alike (shim_functions.rs).
     shim_functions::export();
+    // And the no-credential-prompt values (wish#84): every command an agent runs goes through this
+    // process or one it starts, so a `git` or `ssh` underneath cannot ask the person for a password,
+    // whatever environment this wrapper was started with. srv sets the same values on a spawn; this
+    // is the second layer, for a wrapper started by an older srv or by a CLI that sanitised its env.
+    agentmux_common::credential_prompt::apply_to_process();
 
     // ssh's askpass for an agent's SSH command: the prompt is the only
     // argument, so this is decided before clap sees it (askpass.rs).
