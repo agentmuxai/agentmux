@@ -210,8 +210,8 @@ fn linked_login<'a>(state: &AppState, all: &'a [IdentityAccount], agent: &str, p
 /// one names it, so without this it would stay for good. Each pane follows its agent's own login:
 ///
 /// - a stopped pane is only pointed at it (nothing starts);
-/// - a running pane restarts on it once it is not in a turn, which names the new login again (the spawn
-///   writes `agent:run_account`); one in a turn is left for the next pass;
+/// - a running pane restarts on it once it is not in a turn and then names it (a spawn does too, but a
+///   lazy controller has none yet); one in a turn is left for the next pass;
 /// - a pane with a switch queued is left to that switch, and an agent with no single login of its own
 ///   is left as it is.
 fn settle_pinned(state: &AppState, all: &[IdentityAccount], dup: &IdentityAccount, provider: &str) {
@@ -230,8 +230,13 @@ fn settle_pinned(state: &AppState, all: &[IdentityAccount], dup: &IdentityAccoun
             crate::server::prep::set_block_meta(state, &[pane.oid.as_str()], &[(crate::backend::agent_state::RUN_ACCOUNT_META_KEY, serde_json::json!(login.id))]);
         } else if !super::moves::busy(state, &pane.oid) {
             super::switch::refresh_auth_env(state, &pane, login, provider);
-            if let Err(e) = super::moves::restart(state, &pane) {
-                tracing::warn!(target: "identity", agent = %agent, error = %e, "identity.merge: could not restart a pane that was still on a duplicate login");
+            match super::moves::restart(state, &pane) {
+                // The old process is gone. A controller that starts lazily (a container agent, one that
+                // declines an eager resume) has no new one yet, so nothing has written the account the
+                // pane runs on: name it here, or the pane is replaced again on every pass and the
+                // duplicate is never freed. What starts next reads the login and the env set above.
+                Ok(()) => crate::server::prep::set_block_meta(state, &[pane.oid.as_str()], &[(crate::backend::agent_state::RUN_ACCOUNT_META_KEY, serde_json::json!(login.id))]),
+                Err(e) => tracing::warn!(target: "identity", agent = %agent, error = %e, "identity.merge: could not restart a pane that was still on a duplicate login"),
             }
         }
     }

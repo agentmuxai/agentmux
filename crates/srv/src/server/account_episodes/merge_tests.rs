@@ -309,7 +309,9 @@ async fn an_idle_running_pane_still_on_the_duplicate_restarts_on_its_agents_logi
 
     assert_eq!(config_dir_env(&state, &block), Some(dir_of(&state, "new")), "the restart reads the login kept");
     assert_eq!(meta_of(&state, &block, "agent:desired"), json!("running"), "it was restarted");
+    assert_eq!(meta_of(&state, &block, "agent:run_account"), json!("new"), "named even when nothing spawned yet, so it is not replaced again");
     assert_eq!(linked_account(&state, "ag"), ["new"], "the agent's own link is never changed here");
+    assert_eq!(ids(&state), ["new"], "and the duplicate goes in the same pass");
     cleanup(&[&block]);
 }
 
