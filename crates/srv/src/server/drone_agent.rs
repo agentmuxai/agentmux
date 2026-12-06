@@ -4,7 +4,10 @@
 //! The routes of the `Drone` tool (`SPEC_DRONE_REAL_WORLD_JOBS_2026_11_11.md` §6.5): an agent lists the
 //! drones on this computer, reads one, fires one with a payload, and reads its runs.
 //!
-//!   POST /api/v1/drone/{list,get,fire,runs}  { agent_id, drone_id?, input?, limit? }
+//!   POST /api/v1/drone/{list,get,fire,runs,run,schema,validate,versions,templates}  { agent_id, drone_id?, input?, limit?, ... }
+//!
+//! `schema`, `validate`, `versions`, `templates` and `run` only read (`drone_agent_read.rs`); they store nothing,
+//! start nothing and change no permission (docs/specs/SPEC_DRONE_AGENT_FIRST_2026_12_05.md, slice 1).
 //!
 //! The agent's token decides who acts; the body's `agent_id` must be a name that agent answers to. A
 //! fired run is recorded in the ledger as that agent, never as the operator.
@@ -29,9 +32,14 @@ use super::AppState;
 use crate::backend::job_templates::graph;
 use crate::drone::types::DroneDefinition;
 
+#[path = "drone_agent_read.rs"]
+mod read;
+
 /// The most runs `runs` returns, and how many it returns when `limit` is left out.
 const MAX_RUNS: i64 = 50;
 const DEFAULT_RUNS: i64 = 10;
+/// How many runs a status filter reads before it keeps the ones that match.
+const MAX_RUNS_READ: i64 = 200;
 /// A run's output is cut to this many characters in an answer; the pane has all of it.
 const OUTPUT_CHARS: usize = 2000;
 
@@ -77,7 +85,17 @@ async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) ->
         "list" => {
             let drones = list_drones(state).map_err(|e| format!("drone list: {e}"))?;
             let yours = |d: &DroneDefinition| state.id_store.access_get(&d.id).map(|a| a.allows(who.1)).unwrap_or(false);
-            Ok(json!({ "drones": drones.iter().map(|d| with_yours(brief(d), yours(d))).collect::<Vec<_>>() }))
+            let owned_only = body.get("owned").and_then(Value::as_bool).unwrap_or(false);
+            let mine = |d: &DroneDefinition| state.id_store.access_get(&d.id).map(|a| a.owner == who.1).unwrap_or(false);
+            let listed = drones.iter().filter(|d| !owned_only || mine(d)).map(|d| {
+                let mut v = with_yours(brief(d), yours(d));
+                let more = read::describe(state, d);
+                v["revision"] = more["revision"].clone();
+                v["owner"] = more["owner"].clone();
+                v["enabled_jobs"] = more["enabled_jobs"].clone();
+                v
+            });
+            Ok(json!({ "drones": listed.collect::<Vec<_>>() }))
         }
         "get" => {
             let drone = find(state, body)?;
@@ -90,6 +108,14 @@ async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) ->
             // How many, not which: the entries' names are the Vault's to show.
             v["credentials"] = json!(graph::credentials(&drone.graph, None).len());
             v["kinds"] = json!(kinds(&drone));
+            let more = read::describe(state, &drone);
+            v["revision"] = more["revision"].clone();
+            v["enabled_jobs"] = more["enabled_jobs"].clone();
+            v["jobs"] = more["jobs"].clone();
+            // The whole graph is the point for an author; `graph: false` keeps the answer small.
+            if body.get("graph").and_then(Value::as_bool) != Some(false) {
+                v["graph"] = read::shown_graph(&drone.graph, access.allows(who.1));
+            }
             Ok(v)
         }
         "fire" => {
@@ -112,7 +138,14 @@ async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) ->
         "runs" => {
             let drone = find(state, body)?;
             let limit = body.get("limit").and_then(Value::as_i64).unwrap_or(DEFAULT_RUNS).clamp(1, MAX_RUNS);
-            let runs = list_drone_runs(state, ListRunsReq { drone_id: drone.id.clone(), limit }).map_err(|e| format!("drone runs: {e}"))?;
+            let status = text(body, "status");
+            // The filter is applied after the read, so ask for all of the most it can return.
+            let ask = if status.is_empty() { limit } else { MAX_RUNS_READ };
+            let mut runs = list_drone_runs(state, ListRunsReq { drone_id: drone.id.clone(), limit: ask }).map_err(|e| format!("drone runs: {e}"))?;
+            if !status.is_empty() {
+                runs.retain(|r| r.status.eq_ignore_ascii_case(&status));
+                runs.truncate(limit as usize);
+            }
             // What a run returns can be what a Vault-authenticated call fetched (only the credential's own
             // value is scrubbed from it), here or in a drone it calls (the callee's Response is the call's value).
             // So an agent is shown the output and error text of the drones it may fire, and the status and times of
@@ -124,7 +157,12 @@ async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) ->
             }
             Ok(answer)
         }
-        other => Err(format!("INVALID_ARG: unknown action {other:?}; use list, get, fire or runs")),
+        "run" => read::run(state, body),
+        "schema" => read::schema(body),
+        "validate" => read::validate(state, body),
+        "versions" => read::versions(state, who.1, body),
+        "templates" => read::templates(body),
+        other => Err(format!("INVALID_ARG: unknown action {other:?}; use list, get, fire, runs, run, schema, validate, versions or templates")),
     }
 }
 
@@ -213,7 +251,7 @@ fn with_yours(mut v: Value, yours: bool) -> Value {
 }
 
 fn run_brief(r: &crate::drone::types::DroneRun, withheld: bool) -> Value {
-    let mut v = json!({ "id": r.id, "status": r.status, "started_at": r.started_at, "ended_at": r.ended_at });
+    let mut v = json!({ "id": r.id, "run_id": r.id, "status": r.status, "started_at": r.started_at, "ended_at": r.ended_at });
     if !withheld {
         v["error"] = json!(r.error);
         v["output"] = json!(r.output.chars().take(OUTPUT_CHARS).collect::<String>());
