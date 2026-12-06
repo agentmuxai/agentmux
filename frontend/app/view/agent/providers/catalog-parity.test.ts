@@ -38,7 +38,7 @@ const CONTROLLER: Record<string, string> = {
 };
 
 /** srv's `Tier` variant → the catalog's `tier`. */
-const TIER: Record<string, string> = { FirstClass: "first_class", Preview: "preview" };
+const TIER: Record<string, string> = { FirstClass: "first_class" };
 
 /** `companion_npm_packages`'s match arms: provider id → `{ name, version }[]`. */
 function srvCompanions(): Map<string, { name: string; version: string }[]> {
@@ -73,10 +73,9 @@ describe("srv ProviderConfig and the frontend catalog agree", () => {
         expect(statics.map((s) => s.id).sort()).toEqual(Object.keys(PROVIDERS).sort());
     });
 
-    it("at most ten harnesses are first-class, and each has a tier", () => {
-        const firstClass = Object.values(PROVIDERS).filter((p) => p.tier === "first_class");
-        expect(firstClass.length, `first-class: ${firstClass.map((p) => p.id).join(", ")}`).toBeLessThanOrEqual(10);
-        for (const p of Object.values(PROVIDERS)) expect(["first_class", "preview"], `${p.id} has no tier`).toContain(p.tier);
+    it("every harness is standard: no provider is a preview one", () => {
+        for (const p of Object.values(PROVIDERS)) expect(p.tier, `${p.id} is not standard`).toBe("first_class");
+        expect(Object.keys(PROVIDERS).sort()).toEqual(["claude", "codex", "copilot", "dsh", "gemini", "grok", "muse", "opencode", "pi"]);
     });
 
     it("srv names no companion package or prompt flag for a provider the catalog lacks", () => {

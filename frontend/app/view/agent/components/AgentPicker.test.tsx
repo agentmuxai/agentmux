@@ -95,15 +95,15 @@ const providerMock = vi.hoisted(() => ({
         { id: "codex", displayName: "Codex", npmPackage: "@openai/codex-cli", docsUrl: "https://example.test/codex" },
         { id: "grok", displayName: "Grok Build", npmPackage: "", managedInstall: true, docsUrl: "https://example.test/grok" },
     ] as Array<Record<string, unknown>>,
-    // Providers a test marks as Preview-tier (the others are first-class).
-    previewIds: [] as string[],
+    // Providers a test adds as plain standard harnesses with nothing to install.
+    plainIds: [] as string[],
 }));
 
 vi.mock("../providers", () => ({
     getProviderList: () => providerMock.list,
     getProvider: (id: string) => {
-        if (providerMock.previewIds.includes(id)) {
-            return { id, tier: "preview", npmPackage: null, cliCommand: id, systemPrereqs: [] };
+        if (providerMock.plainIds.includes(id)) {
+            return { id, tier: "first_class", npmPackage: null, cliCommand: id, systemPrereqs: [] };
         }
         if (id === "claude") {
             return {
@@ -735,16 +735,15 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
 // docs/analysis/ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30.md: the mount-time
 // install check used to re-run for every still-pending agent each time one
 // answer came back, ~700 calls for ~37 agents on every new window tab.
-describe("AgentPicker — the Preview agent CLIs section", () => {
+describe("AgentPicker — every harness in one standard list", () => {
     const template = (id: string, provider: string) => baseDef({ id, slug: id, name: id, provider, is_seeded: 1 });
-    const cardIn = (listId: string) => () =>
-        [...(screen.queryByTestId(listId)?.querySelectorAll("[data-testid^='agent-card-']") ?? [])].map((el) =>
+    const cardsInList = () =>
+        [...(screen.queryByTestId("agent-templates-list")?.querySelectorAll("[data-testid^='agent-card-']") ?? [])].map((el) =>
             el.getAttribute("data-testid")!.replace("agent-card-", "")
         );
 
     beforeEach(() => {
-        localStorage.removeItem("agentPicker:previewOpen");
-        providerMock.previewIds = ["opencode", "pi"];
+        providerMock.plainIds = ["opencode", "pi"];
         vi.mocked(RpcApi.ListAgentDefinitionsCommand).mockResolvedValue([
             template("tpl-claude", "claude"),
             template("tpl-opencode", "opencode"),
@@ -754,65 +753,27 @@ describe("AgentPicker — the Preview agent CLIs section", () => {
     });
 
     afterEach(() => {
-        providerMock.previewIds = [];
-        localStorage.removeItem("agentPicker:previewOpen");
+        providerMock.plainIds = [];
     });
 
-    it("keeps the Preview harnesses out of the main list and under one collapsed header with their count", async () => {
+    it("lists Pi and OpenCode with the others, in their usual order, with no Preview group, header or toggle", async () => {
         render(() => <AgentPicker model={makeMockModel() as any} />);
-        const toggle = await screen.findByTestId("agent-preview-toggle");
-        expect(toggle).toHaveTextContent("Preview agent CLIs (2)");
-        expect(toggle).toHaveAttribute("aria-expanded", "false");
-        expect(cardIn("agent-templates-list")()).toEqual(["tpl-claude", "tpl-codex"]);
-        // Closed: its cards are not drawn at all.
-        expect(screen.queryByTestId("agent-preview-list")).toBeNull();
-        expect(screen.queryByTestId("agent-card-tpl-opencode")).toBeNull();
+        await screen.findByTestId("agent-card-tpl-pi");
+        expect(cardsInList()).toEqual(["tpl-claude", "tpl-opencode", "tpl-codex", "tpl-pi"]);
+        expect(screen.queryByTestId("agent-preview-section")).toBeNull();
+        expect(screen.queryByTestId("agent-preview-toggle")).toBeNull();
+        expect(screen.queryByText(/Preview agent CLIs/)).toBeNull();
     });
 
-    it("opens on a click, lists them after the first-class cards, and is never the default choice", async () => {
+    it("makes only the first card the default choice", async () => {
         render(() => <AgentPicker model={makeMockModel() as any} />);
-        fireEvent.click(await screen.findByTestId("agent-preview-toggle"));
-        await waitFor(() => expect(cardIn("agent-preview-list")()).toEqual(["tpl-opencode", "tpl-pi"]));
-        expect(screen.getByTestId("agent-preview-toggle")).toHaveAttribute("aria-expanded", "true");
+        await screen.findByTestId("agent-card-tpl-pi");
         expect(screen.getByTestId("agent-card-tpl-claude")).toHaveAttribute("data-default-focus", "true");
         expect(screen.getByTestId("agent-card-tpl-opencode")).toHaveAttribute("data-default-focus", "false");
         expect(screen.getByTestId("agent-card-tpl-pi")).toHaveAttribute("data-default-focus", "false");
     });
 
-    it("remembers whether it was left open", async () => {
-        const first = render(() => <AgentPicker model={makeMockModel() as any} />);
-        fireEvent.click(await screen.findByTestId("agent-preview-toggle"));
-        await screen.findByTestId("agent-preview-list");
-        first.unmount();
-        render(() => <AgentPicker model={makeMockModel() as any} />);
-        await screen.findByTestId("agent-preview-list");
-        fireEvent.click(screen.getByTestId("agent-preview-toggle"));
-        expect(screen.queryByTestId("agent-preview-list")).toBeNull();
-        expect(localStorage.getItem("agentPicker:previewOpen")).toBe("0");
-    });
-
-    it("has no section when no harness is Preview", async () => {
-        providerMock.previewIds = [];
-        render(() => <AgentPicker model={makeMockModel() as any} />);
-        await screen.findByTestId("agent-card-tpl-claude");
-        expect(screen.queryByTestId("agent-preview-section")).toBeNull();
-    });
-
-    it("opens when a chip filter matches a Preview harness, so a match is never hidden", async () => {
-        vi.mocked(RpcApi.InstallCheckCommand).mockImplementation(
-            async (_client: unknown, req: { providerId: string }) => ({ installed: req.providerId === "opencode", version: null }) as any
-        );
-        render(() => <AgentPicker model={makeMockModel() as any} />);
-        await screen.findByTestId("agent-preview-toggle");
-        const installed = await screen.findByRole("button", { name: /Installed/ });
-        await waitFor(() => expect(installed).not.toBeDisabled());
-        fireEvent.click(installed);
-        await waitFor(() => expect(cardIn("agent-preview-list")()).toEqual(["tpl-opencode"]));
-        expect(screen.getByTestId("agent-preview-toggle")).toHaveTextContent("Preview agent CLIs (1)");
-        expect(localStorage.getItem("agentPicker:previewOpen")).not.toBe("1");
-    });
-
-    it("stays closed after the person closes it with a chip filter on, once things have settled", async () => {
+    it("keeps a chip filter's matches in the same list", async () => {
         vi.mocked(RpcApi.InstallCheckCommand).mockImplementation(
             async (_client: unknown, req: { providerId: string }) => ({ installed: req.providerId === "opencode", version: null }) as any
         );
@@ -820,13 +781,8 @@ describe("AgentPicker — the Preview agent CLIs section", () => {
         const installed = await screen.findByRole("button", { name: /Installed/ });
         await waitFor(() => expect(installed).not.toBeDisabled());
         fireEvent.click(installed);
-        await screen.findByTestId("agent-preview-list");
-        fireEvent.click(screen.getByTestId("agent-preview-toggle"));
-        // Let any pending reactive work run: a closed section must not reopen on its own.
-        await Promise.resolve();
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        expect(screen.queryByTestId("agent-preview-list")).toBeNull();
-        expect(screen.getByTestId("agent-preview-toggle")).toHaveAttribute("aria-expanded", "false");
+        await waitFor(() => expect(cardsInList()).toEqual(["tpl-opencode"]));
+        expect(screen.queryByTestId("agent-preview-toggle")).toBeNull();
     });
 });
 

@@ -30,7 +30,6 @@ import { cardCaption, getCliCatalogEntry } from "../defaults/cli-catalog";
 import { accessTagsFor } from "../defaults/provider-access-model";
 import type { PinDrift } from "../providers/version-drift";
 import { AccessTagDetail } from "./AccessTagDetail";
-import { isPreviewAgent } from "./agent-picker-preview";
 
 interface AgentCardProps {
     agent: AgentDefinition;
@@ -161,17 +160,12 @@ function cardTags(props: AgentCardProps): TagSpec[] {
             title: t("agentCard.updateTitle"),
         });
     }
-    // Last, so that on a crowded card the update note (something to do) shows before the label of the section the card is in.
-    if (isPreviewAgent(props.agent)) {
-        out.push({ id: "preview", label: t("agentCard.preview"), group: "fact", title: t("agentCard.previewTitle") });
-    }
     return out;
 }
 
-/** How many chips a card shows before folding the rest into "+N": three, two when narrow, and one more for a Preview card, so
- *  its Preview tag is never what a Free or Local chip pushes behind the "+N". */
-export function chipSlots(narrow: boolean, preview: boolean): number {
-    return (narrow ? 2 : 3) + (preview ? 1 : 0);
+/** How many chips a card shows before folding the rest into "+N": three, two when narrow. */
+export function chipSlots(narrow: boolean): number {
+    return narrow ? 2 : 3;
 }
 
 // A narrow card shows two chips, the rest folding into "+N", and its corner action
@@ -314,7 +308,7 @@ export const AgentCard = (props: AgentCardProps): JSX.Element => {
             {/* The ribbon (what a click will do) and the chips (Free, Local, an update
                 note), as the kit's Tag. The old install ribbon and upgrade badge were
                 hand-rolled copies of it. */}
-            <TagList tags={tags()} max={chipSlots(narrow(), isPreviewAgent(props.agent))} size="xs" class="agent-card-tags" />
+            <TagList tags={tags()} max={chipSlots(narrow())} size="xs" class="agent-card-tags" />
             <NewSessionButton s={s} />
             <Show when={props.launching}>
                 <span class="agent-card-spinner" />
