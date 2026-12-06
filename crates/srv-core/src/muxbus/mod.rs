@@ -11,6 +11,8 @@ pub mod github_broker;
 pub mod install_presence;
 pub mod wan_lease;
 pub mod pkce;
+pub mod push_notify;
+pub mod push_seal;
 
 /// Whether this server offers signing in to an AgentMux account. Every kind of server does today; it is the one place that is asked,
 /// so a server that does not offer it changes this and nothing else.

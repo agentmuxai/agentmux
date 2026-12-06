@@ -42,6 +42,7 @@ mod loops;
 mod memory;
 mod memory_tool;
 mod message_tool;
+mod notify_tool;
 mod open_prs;
 mod overlap;
 mod pane_tool;
@@ -318,7 +319,8 @@ pub(crate) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         sensitive_tool,
         drone_tool,
         google_tool,
-        zoom_tool
+        zoom_tool,
+        notify_tool
     );
     if let Some((_, instead)) = REPLACED.iter().find(|(old, _)| *old == name) {
         anyhow::bail!("{name} was replaced: use {instead}");
@@ -341,6 +343,7 @@ mod tests {
         ("identity_tool", include_str!("identity_tool.rs")),
         ("memory_tool", include_str!("memory_tool.rs")),
         ("message_tool", include_str!("message_tool.rs")),
+        ("notify_tool", include_str!("notify_tool.rs")),
         ("pane_tool", include_str!("pane_tool.rs")),
         ("presence_tool", include_str!("presence_tool.rs")),
         ("schedule_tool", include_str!("schedule_tool.rs")),
