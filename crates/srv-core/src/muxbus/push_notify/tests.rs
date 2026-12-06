@@ -3,7 +3,7 @@
 
 use std::sync::Mutex;
 
-use p256::elliptic_curve::sec1::ToEncodedPoint;
+use p256::elliptic_curve::sec1::ToSec1Point;
 use p256::SecretKey;
 
 use super::*;

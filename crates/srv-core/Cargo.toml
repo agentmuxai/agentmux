@@ -114,7 +114,7 @@ aes = "0.8"
 cbc = "0.1"
 hkdf = "0.12"
 # Sealing a phone notification to the phone key (muxbus/push_seal.rs): P-256 key agreement and AES-256-GCM.
-p256 = { version = "0.13", default-features = false, features = ["ecdh", "std"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdh", "std"] }
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }

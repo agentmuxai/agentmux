@@ -19,7 +19,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use hkdf::Hkdf;
 use p256::ecdh::diffie_hellman;
-use p256::elliptic_curve::sec1::ToEncodedPoint;
+use p256::elliptic_curve::sec1::ToSec1Point;
 use p256::{PublicKey, SecretKey};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
@@ -102,7 +102,14 @@ fn key_for(shared: &[u8], epk: &[u8], recipient: &[u8]) -> [u8; 32] {
 /// Seals `plaintext` to the phone's public key (the 65-byte uncompressed point) for `device_id` and `kind`,
 /// with a fresh ephemeral key and a fresh nonce.
 pub fn seal(recipient_public: &[u8], plaintext: &[u8], device_id: &str, kind: &str) -> Result<Sealed, SealError> {
-    let eph = SecretKey::random(&mut OsRng);
+    // A fresh scalar from the system's random source; all but a 2^-32 share of 32-byte strings are valid ones.
+    let eph = loop {
+        let mut bytes = [0u8; 32];
+        OsRng.fill_bytes(&mut bytes);
+        if let Ok(key) = SecretKey::from_slice(&bytes) {
+            break key;
+        }
+    };
     let mut nonce = [0u8; 12];
     OsRng.fill_bytes(&mut nonce);
     seal_with(recipient_public, plaintext, device_id, kind, &eph, nonce)
