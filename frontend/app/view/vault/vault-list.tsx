@@ -43,7 +43,7 @@ function createSectionFolds(model: VaultViewModel, scroller: () => HTMLElement |
 }
 
 /** `vault` narrows the list to one Vault (its id); empty shows every Vault's entries. */
-export function VaultList(props: { model: VaultViewModel; vault?: string }): JSX.Element {
+export function VaultList(props: { model: VaultViewModel; vault?: string; onShowVault?: (vault: string) => void }): JSX.Element {
     const [filter, setFilter] = createSignal("");
     const [soonAsked, setSoonAsked] = createSignal(false);
     let scroller: HTMLDivElement | undefined;
@@ -62,10 +62,12 @@ export function VaultList(props: { model: VaultViewModel; vault?: string }): JSX
         setFilter("");
         setSoonAsked(false);
         folds.open(entry.section);
-        requestAnimationFrame(() => {
+        // A list narrowed to another Vault has no such row: show the entry's own Vault.
+        if (props.vault && entry.vault_id !== props.vault) props.onShowVault?.(entry.vault_id);
+        requestAnimationFrame(() => requestAnimationFrame(() => {
             const row = [...(scroller?.querySelectorAll<HTMLElement>("[data-entry]") ?? [])].find((r) => r.dataset.entry === entryId);
             if (row) markPlace(row, { focus: true });
-        });
+        }));
     };
     // An open Kept by AgentMux or Activity section can match the filter when no entry does.
     const [keptMatched, setKeptMatched] = createSignal(false);

@@ -10,18 +10,22 @@ import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
+import type { AgentChange } from "@/types/rpc/AgentChange";
 import type { VaultRequest } from "@/types/rpc/VaultRequest";
 
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
 
 let entries: VaultEntryInfo[] = [];
 let requests: VaultRequest[] = [];
+let pendingChanges: AgentChange[] = [];
+let vaultInfos: unknown[] = [];
 let keptRows: Array<{ label: string; what: string; managed_in: string }> = [];
 const vault = vi.fn(async (op: string, _args?: Record<string, unknown>): Promise<unknown> => {
-    if (op === "list") return { entries, problem: null, requests, backend: "keychain" };
+    if (op === "list") return { entries, problem: null, requests, backend: "keychain", vaults: vaultInfos };
     if (op === "create") return { id: "new-id" };
     if (op === "activity") return { activity: [] };
     if (op === "kept") return { kept: keptRows };
+    if (op === "agent_changes") return { changes: pendingChanges };
     return {};
 });
 vi.mock("@/util/app-api", () => ({ getApi: () => ({ approvals: { vault } }) }));
@@ -100,6 +104,8 @@ describe("the Vault pane", () => {
     beforeEach(() => {
         entries = [ssn()];
         requests = [];
+        pendingChanges = [];
+        vaultInfos = [];
         vault.mockClear();
         sizeCallbacks.length = 0;
         vi.stubGlobal("ResizeObserver", FakeResizeObserver);
@@ -529,5 +535,38 @@ describe("the request the Requests list marks", () => {
         expect(focused()).toBe("");
         expect(written).toEqual([{ "vault:focus": null }, { "deeplink:reset": null }]);
         dispose();
+    });
+});
+
+describe("the Vault pane's changes strip", () => {
+    beforeEach(() => {
+        requests = [];
+        vault.mockClear();
+        setMeta.mockClear();
+        sizeCallbacks.length = 0;
+        vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    });
+    afterEach(() => {
+        cleanup();
+        setBlockMeta({});
+        pendingChanges = [];
+        vaultInfos = [];
+        vi.unstubAllGlobals();
+    });
+
+    it("takes the person from a change to its row, switching to the entry's own Vault when another is shown", async () => {
+        entries = [ssn(), apiKey({ vault_id: "work" })];
+        pendingChanges = [
+            {
+                seq: 1, at: Date.now(), agent: "builder", entry_id: "api-key-payments", entry_label: "Payments test key", kind: "added", action: "imported",
+                target: "", reason: "", seen: false, undo: "remove", replaces_yours: false,
+            },
+        ];
+        vaultInfos = [{ id: "personal", name: "Personal", agents: { mode: "all" }, entries: 1 }, { id: "work", name: "Work", agents: { mode: "all" }, entries: 1 }];
+        setBlockMeta({ "vault:vault": "personal" });
+        renderVault();
+        fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+        fireEvent.click(await screen.findByRole("button", { name: /Show entry/ }));
+        await waitFor(() => expect(setMeta).toHaveBeenCalledWith({ "vault:vault": "work" }));
     });
 });

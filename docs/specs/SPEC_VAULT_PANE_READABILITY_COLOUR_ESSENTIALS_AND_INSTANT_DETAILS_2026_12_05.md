@@ -1,9 +1,9 @@
 # Spec: The Vault pane is easy to scan: colour, only the essentials on a row, the rest in an instant panel, and a changes strip nobody misses
 
-Status: draft for the operator's review. Task #49315 (spec). The build is #49316 and starts after approval and the
-operator's go for the feature freeze to lift.
-Author: Agent2-6@narko. Written against `origin/main` at `60c8285558` (frontend code read from that commit).
-Mock-ups: `docs/specs/mockups/vault-readability/` (rendered HTML, not the app; §8).
+**Task:** #49315 (the build is #49316). **Author:** Agent2-6@narko. **Date:** 2026-12-05.
+**Status:** active. Approved 2026-12-05 with every recommended answer in section 9; built in four PRs (section 5): PR 1 (the strip) is open as #9185, PR 2 (kind chips and status pills), PR 3 (the panel and the slimmer row) and PR 4 (the card in the asking pane) follow.
+Written against `origin/main` at `60c8285558` (frontend code read from that commit).
+Mock-ups: `docs/specs/mockups/vault-readability/` (rendered HTML, not the app; section 8).
 
 ## 1. The ask, in one paragraph
 

@@ -214,7 +214,7 @@ export function VaultView(props: { model: VaultViewModel }): JSX.Element {
                             ⚠ {vaultError() ?? vaultProblem()}
                         </div>
                     </Show>
-                    <VaultList model={model} vault={vault()} />
+                    <VaultList model={model} vault={vault()} onShowVault={(id) => model.setMeta({ "vault:vault": id || null })} />
                     <Show when={form()}>{(target) => <VaultEntryForm target={target()} onClose={() => setForm(null)} />}</Show>
                     <Show when={model.transfer() === "export"}>
                         <VaultExportDialog onClose={() => model.openTransfer(null)} />
