@@ -145,6 +145,70 @@ export function PlainStrip(props: Part): JSX.Element {
     );
 }
 
+/** What a grant lets the agent do beyond clicks, as chips; in a narrow strip several fold into one so they never take a row of their own. */
+function PowerChips(props: { powers: readonly string[] | undefined; narrow: boolean }): JSX.Element {
+    const chips = () => powerChips(props.powers);
+    return (
+        <Show
+            when={props.narrow && chips().length > 1}
+            fallback={
+                <For each={chips()}>
+                    {(c) => (
+                        <Tag tone="warn" size="xs" detail={c.tip}>
+                            {c.label}
+                        </Tag>
+                    )}
+                </For>
+            }
+        >
+            <Tag
+                tone="warn"
+                size="xs"
+                detail={
+                    <ul class="browser-power-list">
+                        <For each={chips()}>{(c) => <li>{c.tip}</li>}</For>
+                    </ul>
+                }
+            >
+                {tr("browser.driven.powers", { count: chips().length })}
+            </Tag>
+        </Show>
+    );
+}
+
+/** The red strip's buttons: Log and Pause, Stop auto-approve and Take over. Narrow: icons, but Stop keeps a word. */
+function BypassButtons(props: Part): JSX.Element {
+    const { t } = props;
+    const model = t.model;
+    return (
+        <>
+            <StripControls {...props} compact={t.narrow()} />
+            {/* Stop is never an icon: it is the red way out, so it keeps a word, shortened when narrow. */}
+            <Button
+                density="compact"
+                tone="danger"
+                class="browser-bypass-end"
+                title={t.narrow() ? tr("browser.driven.stopAutoApprove") : undefined}
+                aria-label={t.narrow() ? tr("browser.driven.stopAutoApprove") : undefined}
+                onClick={t.end}
+            >
+                {t.narrow() ? tr("browser.driven.stop") : tr("browser.driven.stopAutoApprove")}
+            </Button>
+            <Button
+                density="compact"
+                class="browser-take-over-inline"
+                title={tr("browser.driven.takeOverTitle")}
+                aria-label={t.narrow() ? tr("browser.driven.takeOver") : undefined}
+                onClick={() => model.takeOver().catch(() => {})}
+            >
+                <Show when={t.narrow()} fallback={tr("browser.driven.takeOver")}>
+                    <i class="fa-solid fa-hand" aria-hidden="true" />
+                </Show>
+            </Button>
+        </>
+    );
+}
+
 /** The red strip while Auto-approve is on: the sites, the time left, what changes when paused, Stop and Take over. */
 export function BypassStrip(props: Part & { grant: () => BrowserBypass }): JSX.Element {
     const { t, grant: b } = props;
@@ -192,31 +256,7 @@ export function BypassStrip(props: Part & { grant: () => BrowserBypass }): JSX.E
                             <Rich k="browser.driven.bypassOn" params={{ agent: agentDisplayName(b().agent) }} />
                         </span>
                         <SitesChip origins={b().origins} agent={agentDisplayName(b().agent)} />
-                        {/* Narrow with several powers: one chip, so the powers never take a row of their own. */}
-                        <Show
-                            when={t.narrow() && powerChips(b().powers).length > 1}
-                            fallback={
-                                <For each={powerChips(b().powers)}>
-                                    {(c) => (
-                                        <Tag tone="warn" size="xs" detail={c.tip}>
-                                            {c.label}
-                                        </Tag>
-                                    )}
-                                </For>
-                            }
-                        >
-                            <Tag
-                                tone="warn"
-                                size="xs"
-                                detail={
-                                    <ul class="browser-power-list">
-                                        <For each={powerChips(b().powers)}>{(c) => <li>{c.tip}</li>}</For>
-                                    </ul>
-                                }
-                            >
-                                {tr("browser.driven.powers", { count: powerChips(b().powers).length })}
-                            </Tag>
-                        </Show>
+                        <PowerChips powers={b().powers} narrow={t.narrow()} />
                         <span class="browser-bypass-left">{leftLabel(b().always, model.bypassMinutesLeft())}</span>
                     </Show>
                 </Show>
@@ -228,29 +268,7 @@ export function BypassStrip(props: Part & { grant: () => BrowserBypass }): JSX.E
                 <PauseErrorLine {...props} />
             </div>
             <div class="browser-driven-by-actions">
-                <StripControls {...props} compact={t.narrow()} />
-                {/* Stop is never an icon: it is the red way out, so it keeps a word, shortened when narrow. */}
-                <Button
-                    density="compact"
-                    tone="danger"
-                    class="browser-bypass-end"
-                    title={t.narrow() ? tr("browser.driven.stopAutoApprove") : undefined}
-                    aria-label={t.narrow() ? tr("browser.driven.stopAutoApprove") : undefined}
-                    onClick={t.end}
-                >
-                    {t.narrow() ? tr("browser.driven.stop") : tr("browser.driven.stopAutoApprove")}
-                </Button>
-                <Button
-                    density="compact"
-                    class="browser-take-over-inline"
-                    title={tr("browser.driven.takeOverTitle")}
-                    aria-label={t.narrow() ? tr("browser.driven.takeOver") : undefined}
-                    onClick={() => model.takeOver().catch(() => {})}
-                >
-                    <Show when={t.narrow()} fallback={tr("browser.driven.takeOver")}>
-                        <i class="fa-solid fa-hand" aria-hidden="true" />
-                    </Show>
-                </Button>
+                <BypassButtons {...props} />
             </div>
         </div>
     );
