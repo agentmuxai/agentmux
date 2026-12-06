@@ -1,0 +1,40 @@
+# owner: platform (AgentY's seat)
+# Actions cache clean-up: the repository's caches are limited to 10 GB, and GitHub evicts the least recently used past that, which
+# is how the nightly's warm macOS cache (hours to rebuild) was lost within the hour on 2026-12-05. This removes the caches of
+# closed or merged pull requests, of pull requests and queue groups gone idle, and of other refs gone idle, once a day, and never
+# a nightly build-and-test key. The rules are in scripts/actions-cache-cleanup.mjs (and tested in
+# scripts/actions-cache-cleanup.test.mjs); the totals before and after are in the log.
+name: Actions cache clean-up
+
+on:
+  schedule:
+    - cron: '30 3 * * *' # daily 03:30 UTC, twelve hours before the nightly saves its caches
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'List what would be removed, remove nothing'
+        required: false
+        default: 'true'
+
+permissions:
+  actions: write
+  pull-requests: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/actions-cache-cleanup.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Remove the caches nobody will read again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run != 'false' && '--dry-run' || '' }}
+        run: node scripts/actions-cache-cleanup.mjs $DRY_RUN
