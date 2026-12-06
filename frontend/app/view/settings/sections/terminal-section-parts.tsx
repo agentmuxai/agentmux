@@ -187,6 +187,22 @@ export function SshGroup(): JSX.Element {
                 }
             />
             <SettingRow
+                settingKey="tmux:path"
+                id={TERMINAL_SETTINGS.tmuxPath.id}
+                label={TERMINAL_SETTINGS.tmuxPath.label}
+                description={TERMINAL_SETTINGS.tmuxPath.description}
+                control={
+                    <TextInput
+                        class="setting-text"
+                        type="text"
+                        spellcheck={false}
+                        value={(s()["tmux:path"] as string) ?? ""}
+                        placeholder={t("settings.terminal.tmuxPath.placeholder")}
+                        onBlur={(e) => set("tmux:path", e.currentTarget.value.trim())}
+                    />
+                }
+            />
+            <SettingRow
                 settingKey="conn:helper"
                 id={TERMINAL_SETTINGS.helperInstall.id}
                 label={TERMINAL_SETTINGS.helperInstall.label}

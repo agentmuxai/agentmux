@@ -200,7 +200,7 @@ describe("TerminalSection, pinned", () => {
         await snapshot("toggles");
     });
 
-    it("writes each number, the slider and the font family as they are given", async () => {
+    it("writes each number, the slider and the text fields as they are given", async () => {
         mount();
         await flush();
         trigger("font_size", 20);
@@ -215,6 +215,12 @@ describe("TerminalSection, pinned", () => {
         fireEvent.blur(family);
         family.value = "";
         fireEvent.blur(family);
+        // The tmux:path override (§3.1): a program path, and blank to search again.
+        const tmuxPath = row("tmux_path").querySelector("input") as HTMLInputElement;
+        tmuxPath.value = "  /opt/homebrew/bin/tmux  ";
+        fireEvent.blur(tmuxPath);
+        tmuxPath.value = "";
+        fireEvent.blur(tmuxPath);
         await flush();
         await snapshot("numbers");
     });

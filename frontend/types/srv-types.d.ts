@@ -372,6 +372,7 @@ declare global {
         "term:theme"?: string;
         "term:durable"?: boolean;
         "term:tmuxfallback"?: boolean;
+        "tmux:path"?: string;
         "cmd:env"?: {[key: string]: string};
         "cmd:initscript"?: string;
         "cmd:initscript.sh"?: string;
@@ -1164,6 +1165,7 @@ declare global {
         "term:scrollback"?: number;
         "term:durable"?: boolean;
         "term:tmuxfallback"?: boolean;
+        "tmux:path"?: string;
         "term:copyonselect"?: boolean;
         "term:transparency"?: number;
         "term:scrollsensitivity"?: number;
