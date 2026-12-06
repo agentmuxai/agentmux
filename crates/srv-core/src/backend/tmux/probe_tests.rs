@@ -6,7 +6,8 @@
 //! `real_tests.rs`, against a real tmux; these run everywhere.
 
 use super::probe::{
-    last_path_line, normalize_override, probe, ProbeError, EXTRA_PATHS, FIND_SCRIPT,
+    forget_connection, known_missing, last_path_line, normalize_override, note_missing, probe,
+    ProbeError, EXTRA_PATHS, FIND_SCRIPT,
 };
 
 #[test]
@@ -105,4 +106,16 @@ async fn a_local_windows_connection_is_told_where_tmux_runs_instead() {
     let error = probe("local", None).await.unwrap_err();
     assert_eq!(error, ProbeError::UnsupportedOnWindows);
     assert_eq!(error.to_string(), "tmux runs in WSL or on another computer");
+}
+
+/// A host whose probe found no tmux is remembered, so a pane's restart becomes a plain terminal
+/// instead of coming back to the same failed probe (the fallback loop of #9194's review).
+#[test]
+fn a_host_found_without_tmux_is_remembered_until_it_is_forgotten() {
+    let host = "me@remember-missing-tmux-test";
+    assert!(!known_missing(host));
+    note_missing(host);
+    assert!(known_missing(host));
+    forget_connection(host);
+    assert!(!known_missing(host));
 }

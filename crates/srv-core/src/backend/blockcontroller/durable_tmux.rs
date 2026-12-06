@@ -66,6 +66,12 @@ impl TmuxClient {
         stopped: Box<dyn FnOnce(Done) + Send>,
     ) -> Option<Done> {
         let Some((path, version)) = self.probe().await else {
+            // Asked and it cannot be used: remembered, so the pane's restart becomes a plain
+            // terminal rather than coming back to this controller and the same failed probe
+            // (resync_steps' start condition and the fallback's guard must agree).
+            if self.allowed {
+                tmux::note_missing(&self.conn);
+            }
             self.note(&format!(
                 "AgentMux's helper isn't used on {} and it has no tmux 2.1 or newer, so this is a plain SSH terminal: it ends if the connection drops.",
                 self.conn
@@ -128,13 +134,20 @@ impl TmuxClient {
                     })
                 }
                 Ended::EndedHere => {
+                    // The pane ended the session (closed, or a signal): end it on the host too,
+                    // or it runs there with nothing able to reach it.
+                    self.kill_session(&path, &name).await;
                     return Some(Done {
                         code: -1,
                         session_over: true,
-                    })
+                    });
                 }
                 Ended::Left => return None,
-                Ended::Dropped { code, stderr, .. } => {
+                Ended::Dropped {
+                    code,
+                    attached,
+                    stderr,
+                } => {
                     if code == Some(EXIT_SSH_FAILED) && login_refused(&stderr) {
                         let why = stderr
                             .lines()
@@ -153,6 +166,12 @@ impl TmuxClient {
                         return self
                             .wait_for_user(&line, &mut leave_rx, stopped, &path, &name)
                             .await;
+                    }
+                    // A client that drew something attached: the next drop is a new failure,
+                    // with a fresh backoff and a fresh note (as the helper loop does).
+                    if attached {
+                        attempt = 0;
+                        noted_drop = false;
                     }
                     if !noted_drop {
                         let why = stderr.lines().last().unwrap_or("").trim().to_string();
@@ -183,7 +202,7 @@ impl TmuxClient {
     /// The tmux on this host when `term:tmuxfallback` allows it and the probe finds 2.1 or newer
     /// (§4.5): `(program, version)`, asked once per run.
     async fn probe(&mut self) -> Option<(String, Version)> {
-        if !self.allowed {
+        if !self.allowed || tmux::known_missing(&self.conn) {
             return None;
         }
         if let Some(found) = &self.tmux {
@@ -243,7 +262,7 @@ impl TmuxClient {
         leave_rx: &mut watch::Receiver<Leave>,
         reconnecting: bool,
     ) -> Ended {
-        let words = tmux::attach_argv(name, tmux::PANE_TERM, version);
+        let words = tmux::attach_words(name, tmux::PANE_TERM, version);
         let mut args = crate::backend::remote::ssh::launch(
             &self.host.dest,
             program,

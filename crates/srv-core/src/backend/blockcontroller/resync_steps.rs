@@ -170,10 +170,14 @@ impl ResyncCtx<'_> {
                 if durable_mode::wants(
                     &self.block.meta,
                     self.config.as_ref().map(|c| c.get_full_config()).as_deref(),
-                ) || durable_mode::tmux_fallback_on(
+                ) || (durable_mode::tmux_fallback_on(
                     &self.block.meta,
                     self.config.as_ref().map(|c| c.get_full_config()).as_deref(),
-                ) =>
+                ) && !crate::backend::tmux::known_missing(&super::super::obj::meta_get_string(
+                    &self.block.meta,
+                    META_KEY_CONNECTION,
+                    "",
+                ))) =>
             {
                 self.start_durable_ssh()
             }

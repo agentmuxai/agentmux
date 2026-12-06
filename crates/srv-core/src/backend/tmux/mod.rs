@@ -60,11 +60,15 @@ mod version_tests;
 #[cfg(all(test, unix))]
 mod real_tests;
 
-pub use probe::{forget_all, forget_connection, probe, probe_cached, Probe, ProbeError};
+pub use probe::{
+    forget_all, forget_connection, known_missing, note_missing, probe, probe_cached, Probe,
+    ProbeError,
+};
 pub use quote::quote_argv;
 pub use run::{run, Output, RunError, DEFAULT_TIMEOUT, MAX_OUTPUT, PROBE_TIMEOUT};
 pub use session::{
-    attach_argv, kill_session_argv, valid_term, SessionName, SessionNameError, PANE_TERM,
+    attach_argv, attach_words, kill_session_argv, valid_term, SessionName, SessionNameError,
+    PANE_TERM,
 };
 pub use settings::path_override;
 pub use socket::{Socket, SocketError, AGENTMUX_SOCKET};

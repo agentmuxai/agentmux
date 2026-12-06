@@ -75,43 +75,88 @@ impl SessionName {
 }
 
 /// The words after the tmux program that create the session if it is missing and attach to it,
-/// then set AgentMux's options (§4.2, §4.3). The caller puts the socket (`-L agentmux`) in front
-/// (`Socket::options`) and the program path in front of that.
+/// with AgentMux's options in place (§4.2, §4.3). The caller puts the socket (`-L agentmux`) in
+/// front (`Socket::options`, or [`attach_words`]) and the program path in front of that.
 ///
-/// `-A` attaches to an existing session (a reconnect after a dropped link), `-D` detaches any
-/// other client so one client is attached at a time, as with the helper.
+/// Order matters: the server options and the global history limit come **before** `new-session`,
+/// because tmux applies `default-terminal` and `history-limit` only to windows created afterwards
+/// — the first window is the session's shell. `-A` attaches to an existing session (a reconnect
+/// after a dropped link), `-D` detaches any other client so one client is attached at a time, as
+/// with the helper.
 pub fn attach_argv(name: &SessionName, term: &str, version: Version) -> Vec<String> {
-    let mut args = words(&["-u", "-f", "/dev/null", "new-session", "-A", "-D", "-s"]);
-    args.push(name.as_str().to_string());
-    // Session options: the status bar, every key to the program, no mouse, a long history.
+    let mut commands: Vec<Vec<String>> = Vec::new();
+    // Server options: only AgentMux's own server, so `-s` is safe here and nowhere else. They
+    // must be in place before the first window exists (`default-terminal` is copied to each
+    // window as it is created).
+    for option in [
+        ("escape-time", "0"),
+        ("default-terminal", term),
+        ("focus-events", "on"),
+    ] {
+        commands.push(vec![
+            "set-option".to_string(),
+            "-s".to_string(),
+            option.0.to_string(),
+            option.1.to_string(),
+        ]);
+    }
+    // The history limit is a session option tmux copies to each window as it is created, so it is
+    // set as the global default before the first one exists.
+    commands.push(
+        ["set-option", "-g", "history-limit", "50000"]
+            .iter()
+            .map(|w| w.to_string())
+            .collect(),
+    );
+    commands.push(
+        ["new-session", "-A", "-D", "-s", name.as_str()]
+            .iter()
+            .map(|w| w.to_string())
+            .collect(),
+    );
+    // Session options on the session itself: the status bar, every key to the program, no mouse,
+    // and the terminal title from the program's OSC sequences (`set-titles` is a session option,
+    // so it is set here on the session rather than on the server before it exists).
     for option in [
         ("status", "off"),
         ("prefix", "None"),
         ("mouse", "off"),
-        ("history-limit", "50000"),
+        ("set-titles", "on"),
     ] {
-        args.push(";".to_string());
-        args.extend(words(&["set-option", "-t", name.as_str()]));
-        args.extend(words(&[option.0, option.1]));
+        commands.push(vec![
+            "set-option".to_string(),
+            "-t".to_string(),
+            name.as_str().to_string(),
+            option.0.to_string(),
+            option.1.to_string(),
+        ]);
     }
     if version.at_least(PREFIX2_MIN.0, PREFIX2_MIN.1) {
-        args.push(";".to_string());
-        args.extend(words(&["set-option", "-t", name.as_str()]));
-        args.extend(words(&["prefix2", "None"]));
+        commands.push(vec![
+            "set-option".to_string(),
+            "-t".to_string(),
+            name.as_str().to_string(),
+            "prefix2".to_string(),
+            "None".to_string(),
+        ]);
     }
-    // Server options: only AgentMux's own server, so `-s` is safe here and nowhere else.
-    for option in [
-        ("escape-time", "0"),
-        ("default-terminal", term),
-        ("set-titles", "on"),
-        ("focus-events", "on"),
-    ] {
-        args.push(";".to_string());
-        args.push("set-option".to_string());
-        args.push("-s".to_string());
-        args.extend(words(&[option.0, option.1]));
+    let mut args = words(&["-u", "-f", "/dev/null"]);
+    for (index, command) in commands.iter().enumerate() {
+        if index > 0 {
+            args.push(";".to_string());
+        }
+        args.extend(command.iter().map(|word| super::quote_argv(word)));
     }
     args
+}
+
+/// The whole client command for AgentMux's own server: the socket words and [`attach_argv`],
+/// ready for `ssh`'s remote command or a local pty. Every caller of the attach command goes
+/// through this, so a client can never land on the person's default tmux server (§4.2).
+pub fn attach_words(name: &SessionName, term: &str, version: Version) -> Vec<String> {
+    let mut words = super::socket::Socket::agentmux().options();
+    words.extend(attach_argv(name, term, version));
+    words
 }
 
 /// The words that end a pane's session (`kill-session`), run over a short ssh command when the

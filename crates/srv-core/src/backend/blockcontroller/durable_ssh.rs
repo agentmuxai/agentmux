@@ -1292,12 +1292,18 @@ impl Run {
     /// Whether tmux is a backend this pane can fall back to (§4.5): the setting allows it and the
     /// probe finds 2.1 or newer on the host.
     async fn tmux_available(&self) -> bool {
-        if !self.tmux_allowed {
+        if !self.tmux_allowed || tmux::known_missing(&self.conn) {
             return false;
         }
         match tmux::probe_cached(&self.conn, self.tmux_path.as_deref()).await {
-            Ok(probe) => probe.version().supports_fallback(),
-            Err(_) => false,
+            Ok(probe) if probe.version().supports_fallback() => true,
+            // Asked and it cannot be used: remembered, so the pane's restart becomes a plain
+            // terminal instead of coming back here (and the probe cannot succeed later in this
+            // srv's life, until the connection is remade).
+            _ => {
+                tmux::note_missing(&self.conn);
+                false
+            }
         }
     }
 }

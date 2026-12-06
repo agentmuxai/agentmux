@@ -31,30 +31,46 @@ fn a_session_name_is_the_helper_id_grammar_and_nothing_else() {
 }
 
 #[test]
-fn the_attach_command_creates_or_attaches_and_sets_the_specs_options() {
+fn the_attach_command_sets_what_the_first_window_needs_then_creates_or_attaches() {
     let args = attach_argv(&name(), PANE_TERM, v(3, 4));
-    // -u: UTF-8 whatever the client's locale; -f /dev/null: no person's config.
+    // -u: UTF-8 whatever the client's locale; -f /dev/null: no person's config. The server
+    // options come first: tmux applies default-terminal only to windows made afterwards.
     assert_eq!(
-        command(&args, 0, 8),
-        ["-u", "-f", "/dev/null", "new-session", "-A", "-D", "-s", "amx-0b7c1f"]
+        command(&args, 0, 7),
+        ["-u", "-f", "/dev/null", "set-option", "-s", "escape-time", "0"]
     );
     let joined = args.join(" ");
     for wanted in [
+        "set-option -s escape-time 0",
+        "set-option -s default-terminal xterm-256color",
+        "set-option -s focus-events on",
+        "set-option -g history-limit 50000",
+        "new-session -A -D -s amx-0b7c1f",
         "set-option -t amx-0b7c1f status off",
         "set-option -t amx-0b7c1f prefix None",
         "set-option -t amx-0b7c1f mouse off",
-        "set-option -t amx-0b7c1f history-limit 50000",
+        "set-option -t amx-0b7c1f set-titles on",
         "set-option -t amx-0b7c1f prefix2 None",
-        "set-option -s escape-time 0",
-        "set-option -s default-terminal xterm-256color",
-        "set-option -s set-titles on",
-        "set-option -s focus-events on",
     ] {
         assert!(joined.contains(wanted), "missing {wanted:?} in {joined}");
     }
+    // Before the first window exists: the terminal and the history limit.
+    let at = |needle: &str| args.iter().position(|a| a.contains(needle)).expect(needle);
+    assert!(at("default-terminal") < at("new-session"), "{args:?}");
+    assert!(at("history-limit") < at("new-session"), "{args:?}");
     // Every command after the first is preceded by one separator word, and nothing else is `;`.
     let separators = args.iter().filter(|a| *a == ";").count();
     assert_eq!(separators, 9, "{args:?}");
+}
+
+#[test]
+fn the_client_names_agentmuxs_own_socket_before_the_command() {
+    let words = attach_words(&name(), PANE_TERM, v(3, 4));
+    assert_eq!(
+        command(&words, 0, 5),
+        ["-L", "agentmux", "-u", "-f", "/dev/null"]
+    );
+    assert_eq!(&words[2..], &attach_argv(&name(), PANE_TERM, v(3, 4))[..]);
 }
 
 #[test]
