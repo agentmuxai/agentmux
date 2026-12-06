@@ -35,8 +35,9 @@ export function slotDropAt(
 }
 
 /**
- * What a narrow bar does, step by step, until it fits. `rows` sheds nothing: the left and right groups go on rows of
- * their own, and a group too long for one row wraps between its items, up to MAX_ROWS rows. Only a bar that is
+ * What a narrow bar does, step by step, until it fits. `rows` sheds nothing: the left items and the right group wrap in
+ * one flow, so the bar takes the fewest rows they need (the right group shares the last row of the left items when it
+ * fits there), up to MAX_ROWS rows. Only a bar that is
  * still too tall then sheds, as before: tier 0 hides only the slots that drop at 0. The bar is latched (width-fit.ts):
  * once it has gone to rows or shed a tier because of how long its values are, it stays until its width changes.
  */

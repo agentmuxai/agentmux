@@ -21,6 +21,7 @@ import { useSummary } from "./use-summary";
 import { sharedUiBusyAlert } from "./ui-busy";
 import { ambientFailingCount } from "@/app/store/ambient-health";
 import { barOverrun, FIT_TIERS, slotDropAt, type DropAt } from "./status-bar-fit";
+import { useRowEdges } from "./status-bar-row-edges";
 import { MultiInputStatus } from "./MultiInputStatus";
 import { MuxBusIndicator } from "./MuxBusIndicator";
 import { registerStatusBarItem, statusBarItems, type StatusBarItem } from "./status-bar-registry";
@@ -168,7 +169,9 @@ const StatusBar = (): JSX.Element => {
     let barRef: HTMLDivElement | undefined;
     // Latched: once a value's length has put the bar on a second row, it stays there until the window's width or the
     // chrome zoom changes (width-fit.ts), so a value at the border does not flip the bar between one row and two.
-    useWidthFit(() => barRef, FIT_TIERS, (el) => [...el.querySelectorAll(".status-bar-left, .status-bar-right")], chromeZoomAtom, barOverrun, true);
+    useWidthFit(() => barRef, FIT_TIERS, (el) => [...el.querySelectorAll(".status-bar-flow, .status-bar-left, .status-bar-right")], chromeZoomAtom, barOverrun, true);
+    // A separator that wrapping leaves at the end or start of a row is not drawn.
+    useRowEdges(() => barRef);
     // The separator goes with its item, so a hidden item leaves none behind.
     const slot = (item: StatusBarItem, separated: boolean) => (
         <span
@@ -189,12 +192,14 @@ const StatusBar = (): JSX.Element => {
     );
     return (
         <div class="status-bar" data-toast-avoid ref={barRef}>
-            <div class="status-bar-left">
-                <For each={statusBarItems("left")}>{(item, i) => slot(item, i() > 0)}</For>
-            </div>
-            <div class="status-bar-center" />
-            <div class="status-bar-right">
-                <For each={statusBarItems("right")}>{(item) => slot(item, false)}</For>
+            <div class="status-bar-flow">
+                <div class="status-bar-left">
+                    <For each={statusBarItems("left")}>{(item, i) => slot(item, i() > 0)}</For>
+                </div>
+                <div class="status-bar-center" />
+                <div class="status-bar-right">
+                    <For each={statusBarItems("right")}>{(item) => slot(item, false)}</For>
+                </div>
             </div>
             <StatusBarTip />
         </div>

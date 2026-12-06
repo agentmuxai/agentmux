@@ -79,23 +79,40 @@
         margin-left: auto;
     }
 
-    // Rows: any `data-fit` is the "rows" tier or a shed one after it. The groups wrap between their items (each
-    // item stays on one line, `white-space: nowrap` above and on `.status-bar-item`), the right group goes under
-    // the left when they can't share a row, and the bar's height is capped at three rows: more is `barOverrun`.
+    // The one flow the left items and the right group share. On one row it has no box of its own (the bar lays the
+    // groups out); on rows (below) it is the single wrapping container both are packed in.
+    .status-bar-flow {
+        display: contents;
+    }
+
+    // Rows: any `data-fit` is the "rows" tier or a shed one after it. The left items and the right group are laid
+    // out in ONE wrapping flow, so the bar takes the fewest rows its items need: the right group (one unit, pushed to
+    // the right edge) sits on the last row of the left items whenever it fits there, and takes a row of its own only
+    // when it does not. Each item stays on one line (`white-space: nowrap` above and on `.status-bar-item`), and the
+    // bar's height is capped at three rows: more is `barOverrun`. The flow is a box here, so its height reaching the
+    // observer says a row was added (width-fit.ts watches it).
     &[data-fit] {
-        flex-wrap: wrap;
         max-height: calc(3 * 22px + 4px);
 
-        .status-bar-left,
-        .status-bar-right {
-            flex-wrap: wrap;
+        .status-bar-flow {
+            display: flex;
+            flex-flow: row wrap;
+            flex: 1 1 100%;
+            align-items: center;
+            align-content: flex-start;
+            column-gap: var(--space-1);
+            min-width: 0;
         }
 
-        // The right group is always the second row, whether or not it would fit beside the left one: that a value
-        // changes length does not decide the row count again (the latch holds the tier; this holds the layout).
+        // The left group has no box: its items are items of the flow, each one a unit with the separator before it.
+        .status-bar-left {
+            display: contents;
+        }
+
         .status-bar-right {
-            flex-basis: 100%;
+            flex-wrap: wrap;
             justify-content: flex-end;
+            min-width: 0;
         }
 
         .status-bar-center {
@@ -114,6 +131,12 @@
             &:hover > * {
                 opacity: 1;
             }
+        }
+
+        // A separator that ended up first or last on a row is not drawn (status-bar-fit.ts marks it). It keeps its width,
+        // so hiding it moves nothing and cannot change the row count.
+        .stat-separator[data-row-edge] {
+            visibility: hidden;
         }
     }
 
@@ -291,6 +314,8 @@
     // sans font, not a monospace one. Kept that look on purpose once it was
     // fixed to apply for real — pick a value here deliberately if changing.
     .stat-mono {
+        // Digits are all one width, so a value changing (CPU 7% to 27%) does not move what is beside it.
+        font-variant-numeric: tabular-nums;
         font-family: var(--font-sans);
         font-size: var(--text-xs);
         letter-spacing: -0.02em;
