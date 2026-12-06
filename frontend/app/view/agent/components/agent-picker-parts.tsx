@@ -9,7 +9,7 @@ import { PaneLoadingCover } from "@/app/element/PaneLoadingCover";
 import { CardGrid } from "@/app/element/ui/CardGrid";
 import { CopyErrorButton } from "@/app/errors/CopyErrorButton";
 import { formatErrorReport } from "@/app/errors/error-report";
-import { Button, Menu } from "@/app/element/ui";
+import { Menu } from "@/app/element/ui";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
@@ -123,9 +123,8 @@ function TemplatesTier(part: { s: AgentPickerState; props: AgentPickerProps }): 
                 disabled={!!templates.openTemplate()}
             />
             <div data-testid="agent-templates-list">
-                <TemplateGrid s={s} props={props} items={templates.firstClassTemplates()} firstChoice />
+                <TemplateGrid s={s} props={props} items={templates.shownTemplates()} />
             </div>
-            <PreviewSection s={s} props={props} />
         </>
     );
 }
@@ -135,8 +134,6 @@ function TemplateGrid(part: {
     s: AgentPickerState;
     props: AgentPickerProps;
     items: AgentDefinition[];
-    /** The first card is the picker's default choice: only the first-class list has one. */
-    firstChoice?: boolean;
 }): JSX.Element {
     const { s, props } = part;
     const { templates, launch, install, prereqs } = s;
@@ -170,7 +167,8 @@ function TemplateGrid(part: {
                     // Templates have no session zone: no
                     // "+ New" pill.
                     hasCurrentSession={false}
-                    defaultFocus={!!part.firstChoice && part.items[0]?.id === agent.id}
+                    // The first card is the picker's default choice.
+                    defaultFocus={part.items[0]?.id === agent.id}
                     blockId={props.model.blockId}
                 />
             )}
@@ -187,34 +185,6 @@ function TemplateGrid(part: {
                 />
             )}
         />
-    );
-}
-
-/** The Preview agent CLIs: one section under the first-class cards, closed until the person opens it. One tab stop. */
-function PreviewSection(part: { s: AgentPickerState; props: AgentPickerProps }): JSX.Element {
-    const { s, props } = part;
-    const { templates } = s;
-    return (
-        <Show when={templates.previewTemplates().length > 0}>
-            <div class="agent-picker-preview" data-testid="agent-preview-section">
-                <Button
-                    variant="row"
-                    density="compact"
-                    class="agent-picker-preview-header"
-                    aria-expanded={templates.previewOpen()}
-                    onClick={templates.togglePreview}
-                    data-testid="agent-preview-toggle"
-                >
-                    <span class="agent-picker-preview-caret">{templates.previewOpen() ? "▾" : "▸"}</span>
-                    <span>{t("agentPicker.preview.header", { count: templates.previewTemplates().length })}</span>
-                </Button>
-                <Show when={templates.previewOpen()}>
-                    <div data-testid="agent-preview-list">
-                        <TemplateGrid s={s} props={props} items={templates.previewTemplates()} />
-                    </div>
-                </Show>
-            </div>
-        </Show>
     );
 }
 

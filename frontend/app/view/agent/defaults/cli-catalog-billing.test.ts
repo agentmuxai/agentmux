@@ -28,7 +28,7 @@ describe("door card captions: billing by sign-in class", () => {
     it("only the three plan doors use the word plan, and no harness without a claim has a billing line", () => {
         const ids = ["claude", "codex", "gemini", "pi", "copilot", "opencode", "grok", "dsh", "muse"];
         expect(ids.filter((id) => billing(id)?.toLowerCase().includes("plan")).sort()).toEqual(["claude", "codex", "copilot"]);
-        // The preview harnesses carry none.
+        // Pi, OpenCode and the DeepSeek harness make no claim about how they are billed.
         expect(ids.filter((id) => !billing(id)).sort()).toEqual(["dsh", "opencode", "pi"]);
     });
 

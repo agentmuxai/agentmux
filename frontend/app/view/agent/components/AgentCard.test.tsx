@@ -372,19 +372,21 @@ describe("AgentCard tags", () => {
         expect(screen.getByText("Installing…")).toBeTruthy();
     });
 
-    it("shows the update note after Free and Local, and the Preview label last", () => {
+    it("shows the update note after Free and Local", () => {
         const { container } = renderTags("opencode", { drift: "behind-pin" });
-        expect(chipLabels(container)).toEqual(["Free", "Local", "Update available", "Preview"]);
+        expect(chipLabels(container)).toEqual(["Free", "Local", "Update available"]);
     });
 
-    it("labels a Preview harness's card Preview, and no first-class card", () => {
-        expect(chipLabels(renderTags("opencode", {}).container)).toEqual(["Free", "Local", "Preview"]);
-        cleanup();
-        expect(chipLabels(renderTags("claude", {}).container)).not.toContain("Preview");
+    it("labels no harness's card Preview: Pi, OpenCode and the DeepSeek harness are standard like the rest", () => {
+        for (const provider of ["opencode", "pi", "dsh", "claude", "muse"]) {
+            expect(chipLabels(renderTags(provider, {}).container), provider).not.toContain("Preview");
+            cleanup();
+        }
+        expect(chipLabels(renderTags("opencode", {}).container)).toEqual(["Free", "Local"]);
     });
 
-    it("gives a Preview card one more chip than a first-class card, narrow or not", () => {
-        expect([chipSlots(false, false), chipSlots(true, false), chipSlots(false, true), chipSlots(true, true)]).toEqual([3, 2, 4, 3]);
+    it("shows three chips on a card, two when it is narrow", () => {
+        expect([chipSlots(false), chipSlots(true)]).toEqual([3, 2]);
     });
 
     it("marks a card with a session as having an action, so a narrow card makes room for it", () => {
@@ -407,10 +409,10 @@ describe("AgentCard tags", () => {
         try {
             const { container } = renderTags("opencode", { hasCurrentSession: true, drift: "behind-pin" });
             expect(container.querySelector(".agent-card--narrow")).toBeNull();
-            expect(chipLabels(container).length).toBe(4);
+            expect(chipLabels(container).length).toBe(3);
             fire!(250);
             expect(container.querySelector(".agent-card--narrow")).not.toBeNull();
-            expect(chipLabels(container)).toEqual(["Free", "Local", "Update available", "+1"]);
+            expect(chipLabels(container)).toEqual(["Free", "Local", "+1"]);
             fire!(400);
             expect(container.querySelector(".agent-card--narrow")).toBeNull();
         } finally {
