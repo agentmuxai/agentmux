@@ -54,7 +54,7 @@ describe("buildHostSessionsMenu", () => {
         expect(menu[0].submenu?.map((m) => m.label)).toEqual(["Open in a New Pane", "End Session (stops its shell)"]);
         expect(menu[0].submenu?.map((m) => m.icon)).toEqual([MENU_ICON.open, MENU_ICON.endSession]);
         menu[0].submenu?.[0].click?.();
-        expect(a.open).toHaveBeenCalledWith("amx-orphan");
+        expect(a.open).toHaveBeenCalledWith("amx-orphan", "helper");
         expect(menu[1].submenu?.map((m) => m.label)).toEqual(["End Session (stops its shell)"]);
         menu[2].submenu?.[0].click?.();
         expect(a.end).toHaveBeenCalledWith("amx-theirs");
@@ -76,6 +76,10 @@ describe("buildHostSessionsMenu", () => {
         );
         expect(menu[0].label).toBe("amx-tmux · tmux · no pane");
         expect(menu[1].label).toContain("KB");
+        // Opening it records tmux, so the new pane reattaches it rather than starting a helper
+        // shell with the same id (§4.5).
+        menu[0].submenu?.[0].click?.();
+        expect(a.open).toHaveBeenCalledWith("amx-tmux", "tmux");
         menu[0].submenu?.[1].click?.();
         expect(a.end).toHaveBeenCalledWith("amx-tmux");
     });

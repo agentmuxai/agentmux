@@ -169,10 +169,16 @@ pub async fn list(
     Ok(sessions)
 }
 
+/// Whether a helper `end` exit code is the helper's own failure (so the person sees it), rather
+/// than "no helper here" (127, tmux may hold the session) or "the helper does not hold it" (0).
+fn helper_failed(code: Option<i32>) -> bool {
+    code != Some(0) && code != Some(EXIT_COMMAND_NOT_FOUND)
+}
+
 /// End session `id` on `conn`'s host: its shell and everything it started. `false` if the host
 /// had no such session. The helper is asked first; a session that is not the helper's (or a host
 /// without this version's helper) may be one of tmux's, which is ended on AgentMux's own socket
-/// (§4.4).
+/// (§4.4). A helper that answered with a failure returns its own reason.
 pub async fn end(
     conn: &str,
     id: &str,
@@ -190,6 +196,10 @@ pub async fn end(
             LIMIT,
         )
         .await?;
+    if helper_failed(out.code) {
+        // The helper answered and failed: its reason is the answer, not "already gone".
+        return out.ok().map(|_| false);
+    }
     if out.code == Some(0) && out.ok()?.trim() == "ok" {
         return Ok(true);
     }
@@ -256,6 +266,15 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn only_a_helper_that_answered_with_a_failure_is_an_error() {
+        assert!(helper_failed(Some(1)), "a helper failure keeps its own reason");
+        assert!(helper_failed(Some(255)), "ssh's own failure is the reason End failed");
+        assert!(helper_failed(None), "a helper killed by a signal is not 'already gone'");
+        assert!(!helper_failed(Some(0)), "an answer (ok or not) lets tmux be asked");
+        assert!(!helper_failed(Some(EXIT_COMMAND_NOT_FOUND)), "no helper here: tmux may hold it");
     }
 
     #[test]

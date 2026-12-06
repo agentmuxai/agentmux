@@ -13,9 +13,12 @@ import { formatBytes } from "@/util/format-bytes";
 import type { HostSession } from "@/types/rpc/HostSession";
 import { MENU_ICON } from "@/app/util/menu-icons";
 
+/** The backends a listed durable session can be held by (a pane's `remote:backend`). */
+export type HostSessionBackend = "helper" | "tmux";
+
 export type HostSessionActions = {
-    /** Open the session in a new durable pane. */
-    open: (id: string) => void;
+    /** Open the session in a new durable pane, on the backend that holds it. */
+    open: (id: string, backend: HostSessionBackend) => void;
     /** End the session: its shell and everything it started. */
     end: (id: string) => void;
 };
@@ -58,8 +61,14 @@ export function buildHostSessionsMenu(
             return { label, enabled: false };
         }
         const submenu: ContextMenuItem[] = [];
+        // A listing has two backends; anything not marked tmux is the helper's.
+        const backend: HostSessionBackend = s.backend === "tmux" ? "tmux" : "helper";
         if (!s.blockid) {
-            submenu.push({ label: "Open in a New Pane", icon: MENU_ICON.open, click: () => actions.open(s.id) });
+            submenu.push({
+                label: "Open in a New Pane",
+                icon: MENU_ICON.open,
+                click: () => actions.open(s.id, backend),
+            });
         }
         submenu.push({ label: "End Session (stops its shell)", icon: MENU_ICON.endSession, click: () => actions.end(s.id) });
         return { label, submenu };
@@ -82,7 +91,9 @@ export async function showHostSessions(conn: string, blockId: string, notice?: s
         sessions = String((e as Error)?.message ?? e);
     }
     const menu = buildHostSessionsMenu(conn, sessions, blockId, {
-        open: (id) => {
+        open: (id, backend) => {
+            // The backend is recorded so a tmux session is reattached in tmux, not replaced by a
+            // new helper shell with the same id (§4.5).
             void createBlock({
                 meta: {
                     view: "term",
@@ -90,6 +101,7 @@ export async function showHostSessions(conn: string, blockId: string, notice?: s
                     connection: conn,
                     "term:durable": true,
                     "remote:session_id": id,
+                    "remote:backend": backend,
                 },
             });
         },
