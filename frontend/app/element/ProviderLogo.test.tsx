@@ -27,6 +27,20 @@ describe("ProviderLogo for a route's model vendors", () => {
         }
     });
 
+    it("draws Muse Code with the Muse model's script M, not the letter M and not Meta's mark", () => {
+        for (const size of [8, 16, 24, 40]) {
+            const muse = render(() => <ProviderLogo provider="muse" size={size} />);
+            expect(muse.container.querySelector("svg title")?.textContent).toBe("Muse");
+            expect(muse.container.querySelector("text")).toBeNull();
+            const museHtml = muse.container.innerHTML;
+            cleanup();
+            const meta = render(() => <ProviderLogo provider="meta" size={size} />);
+            expect(meta.container.querySelector("svg title")?.textContent).not.toBe("Muse");
+            expect(meta.container.innerHTML).not.toBe(museHtml);
+            cleanup();
+        }
+    });
+
     it("still draws a letter for a vendor with no mark to use", () => {
         const { container } = render(() => <ProviderLogo provider="unmarked-vendor" />);
         expect(container.querySelector("text")?.textContent).toBe("U");

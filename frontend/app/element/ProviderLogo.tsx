@@ -29,6 +29,10 @@ import bedrockColorSvg from "@lobehub/icons-static-svg/icons/bedrock-color.svg?r
 import xaiSvg from "@lobehub/icons-static-svg/icons/xai.svg?raw";
 import ollamaSvg from "@lobehub/icons-static-svg/icons/ollama.svg?raw";
 import metaColorSvg from "@lobehub/icons-static-svg/icons/meta-color.svg?raw";
+// Muse's own mark, the script-style "M" of Meta's Muse model, from @lobehub/icons-static-svg 1.107.0 (MIT):
+// icons/muse-color.svg, copied here because the installed package is older and has no Muse icon. The Muse Code
+// harness has no logo of its own and uses the model's.
+import museColorSvg from "@/app/element/icons/muse-color.svg?raw";
 import plandexUrl from "@/app/element/icons/plandex.png?url";
 import piUrl from "@/app/element/icons/pi.svg?url";
 import agentmuxIconUrl from "@/app/asset/agentmux-icon.png?url";
@@ -89,6 +93,9 @@ export const ProviderLogo = (props: ProviderLogoProps): JSX.Element => {
         if (p === "aws") return { html: awsSvg };
         if (p === "opencode") return { html: opencodeSvg };
         if (p === "grok") return { html: grokSvg };
+        // Muse Code (Meta's coding agent, harness id "muse"): the Muse model's mark. Meta's own mark ("meta") is the
+        // maker's and stays the vendor in DualProviderLogo.
+        if (p === "muse") return { html: museColorSvg };
         const mark = markFor(p, (props.size ?? 24) <= 12);
         if (mark) return { html: mark };
         // Plandex only: Pi (pi-coding-agent) is a different project, and

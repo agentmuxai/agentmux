@@ -34,6 +34,15 @@ describe("DualProviderLogo", () => {
         expect(el.dataset.hoverTip).toBe("Claude Code harness");
     });
 
+    it("shows Muse Code's script M as the harness, with Meta's own mark as the vendor badge", () => {
+        const { container } = render(() => <DualProviderLogo harness="muse" vendor="meta" />);
+        const marks = container.querySelectorAll("svg");
+        expect(marks).toHaveLength(2);
+        expect(marks[0].querySelector("title")?.textContent).toBe("Muse");
+        expect(container.querySelector(".dual-provider-logo-badge svg title")?.textContent).not.toBe("Muse");
+        expect(container.querySelector("text")).toBeNull();
+    });
+
     it("renders a visually distinct icon for the Anthropic vendor badge than the Claude harness icon", () => {
         // Regression: ProviderLogo used to map both "claude" and "anthropic"
         // to the identical claude-color.svg asset, so a claude-harness agent
