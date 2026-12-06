@@ -723,7 +723,7 @@ pub use super::firewall_gate::{covered_addresses, FirewallGate};
 ///
 /// A read that failed: say so once, publish `unknown`, and let no listener bind until a verdict. The
 /// event matters: without it a needs-setup or blocked sent earlier would stay on the status bar while
-/// the backend no longer knows (ReAgent P2 on #4151).
+/// the backend no longer knows (#4151).
 fn read_failed(why: String, gate: &FirewallGate, event_bus: &crate::backend::eventbus::EventBus, last: &mut Option<String>) {
     if last.as_deref() != Some("unknown") {
         tracing::warn!("could not read the OS firewall, so no verdict: {why}");
