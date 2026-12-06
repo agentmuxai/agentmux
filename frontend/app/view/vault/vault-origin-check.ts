@@ -304,9 +304,18 @@ function isLocal(host: string): boolean {
     );
 }
 
-/** The Latin-looking letters of `host` that are not Latin: the Cyrillic a in a host written like apple.com. */
+/** A letter by its code point and alphabet, since a look-alike is no different to the eye: `U+0430 (Cyrillic)`. */
+function describeLetter(ch: string): string {
+    const code = (ch.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0");
+    const script = SCRIPTS.find(([, re]) => re.test(ch))?.[0];
+    return `U+${code} (${!script || script === "Latin" ? "not a plain Latin letter" : script})`;
+}
+
+/** The Latin-looking letters of `host` that are not the plain ones, each by code point: the Cyrillic a in a host written like apple.com. */
 function lookAlikeLetters(unicode: string): string {
-    return Array.from(new Set(Array.from(unicode).filter((ch) => LOOK_LIKE_LATIN.has(ch)))).join(" ");
+    return Array.from(new Set(Array.from(unicode).filter((ch) => LOOK_LIKE_LATIN.has(ch))))
+        .map(describeLetter)
+        .join(", ");
 }
 
 function hostWarnings(ascii: string, unicode: string): OriginWarning[] {

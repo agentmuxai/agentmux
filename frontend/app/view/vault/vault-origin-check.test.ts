@@ -51,7 +51,9 @@ describe("checkOrigin", () => {
         expect(c.ascii).toBe("xn--cme-bank-06g.example");
         expect(c.unicode).toBe(`${CYRILLIC_A}cme-bank.example`);
         expect(c.warnings).toEqual(["idn", "mixedScript", "lookalikeLetters"]);
-        expect(c.letters).toBe(CYRILLIC_A);
+        expect(c.letters).toBe("U+0430 (Cyrillic)");
+        expect(checkOrigin(`https://g${"\u0131"}thub.example`).letters).toBe("U+0131 (not a plain Latin letter)");
+        expect(checkOrigin(`https://${CYRILLIC_A}${CYRILLIC_ER}ple.example`).letters).toBe("U+0430 (Cyrillic), U+0440 (Cyrillic)");
     });
 
     it("sees an IDN a site wrote already as punycode", () => {
