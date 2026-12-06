@@ -227,7 +227,9 @@ function nameItLooksLike(host: string, label: string): string {
     return "";
 }
 
-const PRIVATE_V4 = /^(127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0$|172\.(1[6-9]|2\d|3[01])\.)/;
+const QUAD = String.raw`(\.\d{1,3}){3}`;
+const PRIVATE_V4 = new RegExp(String.raw`^(127${QUAD}|10${QUAD}|192\.168(\.\d{1,3}){2}|169\.254(\.\d{1,3}){2}|0\.0\.0\.0|172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2})$`);
+const LOCAL_V6 = /^\[(::1?|f[cd][0-9a-f:]*|fe80[0-9a-f:]*)\]$/;
 
 /** An address on this computer or network: where an agent's own preview runs, and nothing a login should be offered on elsewhere. */
 function isLocal(host: string): boolean {
@@ -238,9 +240,8 @@ function isLocal(host: string): boolean {
         h.endsWith(".local") ||
         h.endsWith(".internal") ||
         PRIVATE_V4.test(h) ||
-        h === "[::1]" ||
-        /^\[(f[cd]|fe80)/.test(h) ||
-        !h.includes(".")
+        LOCAL_V6.test(h) ||
+        (!h.startsWith("[") && !h.includes("."))
     );
 }
 
@@ -276,7 +277,7 @@ export function checkOrigin(value: string, context: OriginContext = {}): OriginC
     const warnings: OriginWarning[] = [];
     if (url.protocol !== "https:") warnings.push("insecure");
     if (url.username || url.password) warnings.push("userinfo");
-    if (!ascii) return { ...NOTHING, warnings: warnings.length ? warnings : ["unreadable"] };
+    if (!ascii) return { ...NOTHING, warnings: ["unreadable"] };
     warnings.push(...hostWarnings(ascii, unicode));
     const known = hostOf(context.current);
     const site = looksLike(ascii.replace(/^www\./, ""), known) ? known : "";

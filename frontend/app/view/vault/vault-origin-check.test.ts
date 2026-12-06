@@ -36,6 +36,7 @@ describe("checkOrigin", () => {
         expect(warnings("intranet.example.com")).toEqual(["unreadable"]);
         expect(warnings("not a site")).toEqual(["unreadable"]);
         expect(warnings("https://")).toEqual(["unreadable"]);
+        for (const value of ["localhost:3000", "javascript:alert(1)", "mailto:someone@example.com"]) expect(warnings(value), value).toEqual(["unreadable"]);
     });
 
     it("names the real host when a user name stands in front of it", () => {
@@ -87,6 +88,9 @@ describe("checkOrigin", () => {
             expect(warnings(site), site).toEqual(["local"]);
         }
         expect(warnings(ipSite(172, 32, 0, 4))).toEqual([]);
+        // A name that only starts like an address, and an address that is not on a network of its own, are not local.
+        for (const site of ["https://10.example.com", "https://127.example.org", "https://[2001:db8::1]"]) expect(warnings(site), site).toEqual([]);
+        expect(warnings(`https://[${"fd00"}::1]:3000`)).toEqual(["local"]);
     });
 
     describe("a name that looks like the login's own site", () => {
