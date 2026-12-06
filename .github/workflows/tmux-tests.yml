@@ -122,7 +122,8 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: true
+          # A PR restores; the nightly and a dispatch on main save (a PR's own copy can be read by no other ref).
+          save-if: ${{ github.event_name != 'pull_request' }}
       - uses: actions/cache@v4
         with:
           path: ~/.local/tmux
