@@ -52,6 +52,14 @@ pub(super) fn command(
     c
 }
 
+/// Whether [`command`] gives this pane AgentMux's own askpass for its ssh prompts: the pane has a
+/// secret for the bridge and the bridge's program is installed. `apply_pane_env` asks this, so its
+/// no-credential-prompt values leave that grant's `SSH_ASKPASS` and `SSH_ASKPASS_REQUIRE` alone;
+/// it is the pane's own grant, not a value the command's environment happens to carry.
+pub(super) fn askpass_granted(askpass_secret: Option<&str>) -> bool {
+    askpass_secret.is_some() && askpass::program().is_some()
+}
+
 /// An SSH pane's `ssh` (to `dest`, on connection `conn`) ended with
 /// `raw_exit_code`. Tells the connection, and returns the line the pane shows
 /// when it stays because the connection is gone. `stopped_by_srv`: srv ended

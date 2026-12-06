@@ -285,7 +285,9 @@ impl ShellController {
 
     /// The pane's endpoint and key, the sanitiser, the PtyShell's gh and git guards, and (for an
     /// agent's shell) the no-credential-prompt values, applied to every kind of command.
-    pub(super) fn apply_pane_env(&self, cmd: &mut CommandBuilder, block_meta: &MetaMapType) {
+    /// `askpass_granted`: this pane's ssh got AgentMux's own askpass (`ssh_pane::askpass_granted`),
+    /// whose prompts reach the person's approval window and must keep their two values.
+    pub(super) fn apply_pane_env(&self, cmd: &mut CommandBuilder, block_meta: &MetaMapType, askpass_granted: bool) {
         // The instance's API endpoint and key, for every kind of command: `muxsh`, `muxspect`,
         // `muxopen` and `muxlog` run by a human in any pane need both to authenticate. The URL
         // is read back from this process's env; the key was scrubbed from it at start-up, so it
@@ -350,7 +352,7 @@ impl ShellController {
         if agent_shell.is_some()
             || !obj::meta_get_string(block_meta, crate::backend::host_grant::META_KEY_OPENED_BY_AGENT, "").is_empty()
         {
-            apply_credential_prompt_values(cmd);
+            apply_credential_prompt_values(cmd, askpass_granted);
         }
         // Identity M4a: a terminal pane never carries a token. No counter —
         // most panes are not agents — but an agent CLI that registers from
@@ -365,9 +367,12 @@ impl ShellController {
 /// (which runs before `apply_pane_env`), and that one ssh's prompts go to the person's approval
 /// window, not to a terminal. Setting the failing askpass over them would leave ssh with nothing to
 /// ask through, so the grant keeps its two values; the other three are set either way.
-fn apply_credential_prompt_values(cmd: &mut CommandBuilder) {
-    let askpass_granted = cmd.get_env("SSH_ASKPASS_REQUIRE").and_then(|v| v.to_str()) == Some("force")
-        && cmd.get_env("SSH_ASKPASS").is_some();
+///
+/// `askpass_granted` is the pane's own grant (`ssh_pane::askpass_granted`), not a guess from the
+/// command's environment: portable-pty's `CommandBuilder` starts with the process's environment, so
+/// `SSH_ASKPASS`/`SSH_ASKPASS_REQUIRE` there can be one srv itself inherited from the person's
+/// shell — which must be replaced, not honoured.
+fn apply_credential_prompt_values(cmd: &mut CommandBuilder, askpass_granted: bool) {
     for (name, value) in agentmux_common::credential_prompt::VARS {
         if askpass_granted && (*name == "SSH_ASKPASS" || *name == "SSH_ASKPASS_REQUIRE") {
             continue;
@@ -453,12 +458,13 @@ mod tests {
 
     #[test]
     fn an_agents_plain_shell_gets_the_no_credential_prompt_values() {
-        // What a host hands a shell, and a value an earlier tool chose: all replaced.
+        // What a host hands a shell, and the pair that would look like AgentMux's own ssh grant if
+        // the values were guessed from the environment: without the pane's grant, all are replaced.
         let mut cmd = CommandBuilder::new("bash");
         cmd.env("SSH_ASKPASS", "C:/Program Files/Git/mingw64/bin/git-askpass.exe");
-        cmd.env("SSH_ASKPASS_REQUIRE", "always");
+        cmd.env("SSH_ASKPASS_REQUIRE", "force");
         cmd.env("GIT_TERMINAL_PROMPT", "1");
-        apply_credential_prompt_values(&mut cmd);
+        apply_credential_prompt_values(&mut cmd, false);
         for (name, value) in agentmux_common::credential_prompt::VARS {
             assert_eq!(get(&cmd, name), *value, "{name}");
         }
@@ -471,7 +477,7 @@ mod tests {
         let mut cmd = CommandBuilder::new("ssh");
         cmd.env("SSH_ASKPASS", "/opt/agentmux-bashwrap");
         cmd.env("SSH_ASKPASS_REQUIRE", "force");
-        apply_credential_prompt_values(&mut cmd);
+        apply_credential_prompt_values(&mut cmd, true);
         assert_eq!(get(&cmd, "SSH_ASKPASS"), "/opt/agentmux-bashwrap", "the grant's program stays");
         assert_eq!(get(&cmd, "SSH_ASKPASS_REQUIRE"), "force", "and ssh still uses it");
         // The rest are set, so a `git` in that ssh's session cannot ask either.
