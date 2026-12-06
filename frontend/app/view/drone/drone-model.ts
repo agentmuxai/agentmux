@@ -284,7 +284,7 @@ export class DroneViewModel {
         this.base = null;
         try {
             const st = await RpcApi.GetDroneStateCommand(TabRpcClient, { id: stored.id });
-            if (this.draftAtom().id === stored.id) this.base = { content: contentOf(stored), revision: st.revision };
+            if (this.draftAtom().id === stored.id) this.base = { content: droneContent(stored), revision: st.revision };
         } catch {
             // Without it a change by someone else is not noticed; saving still works.
         }
@@ -302,9 +302,9 @@ export class DroneViewModel {
             // A save of ours began, or another drone was opened, while this was asked.
             if (!stored || this.saving || this.base !== base || this.draftAtom().id !== id) return;
             const by = savedByName(st.saved_by);
-            if (contentOf(this.draftAtom()) === base.content) {
+            if (droneContent(this.draftAtom()) === base.content) {
                 this.setDraft(stored);
-                this.base = { content: contentOf(stored), revision: st.revision };
+                this.base = { content: droneContent(stored), revision: st.revision };
                 this._changed[1]({ by, reloaded: true, stored, revision: st.revision });
             } else {
                 this._changed[1]({ by, reloaded: false, stored, revision: st.revision });
@@ -319,7 +319,7 @@ export class DroneViewModel {
         const c = this._changed[0]();
         if (!c) return;
         this.setDraft(c.stored);
-        this.base = { content: contentOf(c.stored), revision: c.revision };
+        this.base = { content: droneContent(c.stored), revision: c.revision };
         this._changed[1](null);
     }
 
@@ -327,7 +327,7 @@ export class DroneViewModel {
     keepMine(): void {
         const c = this._changed[0]();
         if (!c) return;
-        this.base = { content: contentOf(c.stored), revision: c.revision };
+        this.base = { content: droneContent(c.stored), revision: c.revision };
         this._changed[1](null);
     }
 
@@ -773,9 +773,29 @@ function makeId(prefix: string): string {
 // still import from the view-model module.
 export type { AgentBlockResult } from "@/app/store/drone-run-state-store";
 
-/** What the person edits in a drone: its name, description and graph. The viewport is not an edit. */
-function contentOf(d: DroneDefinition): string {
-    return JSON.stringify([d.name, d.description, d.graph]);
+/** The same value with its keys in order and nothing undefined, so two copies of one drone compare equal however they were built. */
+function inOrder(v: unknown): unknown {
+    if (Array.isArray(v)) return v.map(inOrder);
+    if (v && typeof v === "object") {
+        return Object.fromEntries(
+            Object.entries(v as Record<string, unknown>)
+                .filter(([, x]) => x !== undefined)
+                .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+                .map(([k, x]) => [k, inOrder(x)])
+        );
+    }
+    return v;
+}
+
+/**
+ * What the person edits in a drone: its name, description, and each node's id, position, type and data and each edge's ends. The
+ * viewport is not an edit, and neither is what the canvas keeps on a node for itself (selection, measured size) or the order srv
+ * and the pane write a node's keys in: an untouched pane must compare equal to what it loaded.
+ */
+export function droneContent(d: DroneDefinition): string {
+    const nodes = (d.graph?.nodes ?? []).map((n) => ({ id: n.id, position: { x: n.position?.x ?? 0, y: n.position?.y ?? 0 }, type: n.type ?? "", data: n.data }));
+    const edges = (d.graph?.edges ?? []).map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle ?? "", targetHandle: e.targetHandle ?? "" }));
+    return JSON.stringify(inOrder([d.name ?? "", d.description ?? "", nodes, edges]));
 }
 
 /** Who saved: an agent's name, or a plain word for a person's other window. */

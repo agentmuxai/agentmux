@@ -46,6 +46,7 @@ export const DroneView = (props: { model: DroneViewModel }): JSX.Element => {
         <div class="drone-pane">
             <Show when={m.screenAtom() === "canvas"} fallback={<DroneLanding model={m} />}>
                 <NodeTypeBar model={m} onTemplates={() => setTemplatesOpen(!templatesOpen())} />
+                <DroneChangedNotice model={m} />
                 <div class="drone-stage">
                     <Show when={templatesOpen()}>
                         <DroneTemplatePicker model={m} onClose={() => setTemplatesOpen(false)} />
@@ -120,8 +121,6 @@ const NodeTypeBar = (p: { model: DroneViewModel; onTemplates: () => void }): JSX
                     {m.runningAtom() ? "Running…" : "▶ Run"}
                 </Button>
             </div>
-
-            <DroneChangedNotice model={m} />
 
             <Show when={m.errorAtom()}>
                 <div class="drone-error" role="alert">

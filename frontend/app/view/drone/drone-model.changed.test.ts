@@ -36,7 +36,7 @@ vi.mock("@/app/store/mps", () => ({
 
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import type { DroneDefinition } from "@/types/rpc/DroneDefinition";
-import { DroneViewModel } from "./drone-model";
+import { DroneViewModel, droneContent } from "./drone-model";
 
 const flush = async () => {
     for (let i = 0; i < 12; i++) await Promise.resolve();
@@ -132,5 +132,25 @@ describe("a drone saved by someone else while it is open", () => {
         handlers.get("drones:changed")!();
         await flush();
         expect(model.changedAtom()).toBeNull();
+    });
+});
+
+describe("what counts as an edit", () => {
+    it("is the same for two copies of one drone however their keys are ordered or what the canvas keeps on a node", () => {
+        const a = drone("Same", 2);
+        const b = JSON.parse(JSON.stringify(a)) as DroneDefinition & { graph: { nodes: Record<string, unknown>[] } };
+        // srv writes a node's keys in another order; the canvas adds what it keeps for itself; an empty optional is absent in one.
+        b.graph.nodes = b.graph.nodes.map((n) => ({ type: "", selected: true, measured: { width: 10 }, position: n.position, id: n.id, data: n.data })) as never;
+        b.viewport = { x: 50, y: 50, zoom: 2 };
+        expect(droneContent(b)).toBe(droneContent(a));
+    });
+
+    it("moves with a name, a node's place or its fields, and with a node added", () => {
+        const base = droneContent(drone("Same", 2));
+        const moved = drone("Same", 2);
+        moved.graph.nodes[0].position = { x: 5, y: 0 };
+        const edited = drone("Same", 2);
+        (edited.graph.nodes[1].data as Record<string, unknown>).entries = [];
+        for (const changed of [drone("Other", 2), moved, edited, drone("Same", 3)]) expect(droneContent(changed)).not.toBe(base);
     });
 });
