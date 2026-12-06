@@ -48,6 +48,25 @@ describe("LanFirewallNotice", () => {
         expect(rpc.LanFirewallSetupCommand).not.toHaveBeenCalled();
     });
 
+    // Task #49398: Settings > Paired devices has no menu to open, so the sentence
+    // there must not send the person looking for one; the popover keeps it.
+    it("does not name a menu Settings does not have", () => {
+        render(() => <LanFirewallNotice />);
+        verdict("needs-setup");
+        const text = screen.getByTestId("lan-firewall-notice").textContent ?? "";
+        expect(text).toMatch(/^Not on the LAN: Windows Firewall setup is needed/);
+        expect(text).not.toContain("menu");
+        expect(text).not.toContain("choose Set up");
+        // What the sentence would have named is the button beside it.
+        expect(screen.getByTestId("lan-firewall-setup")).toBeTruthy();
+    });
+
+    it("keeps the menu sentence where a menu holds the button", () => {
+        render(() => <LanFirewallNotice surface="menu" />);
+        verdict("needs-setup");
+        expect(screen.getByTestId("lan-firewall-notice").textContent).toContain("Open this menu and choose Set up");
+    });
+
     it("a Public network and an administrator's policy are told, with no button: the setup cannot change them", () => {
         render(() => <LanFirewallNotice />);
         for (const status of ["public-network", "managed"]) {
