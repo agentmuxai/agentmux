@@ -64,6 +64,7 @@ export function SitesChip(props: { origins: readonly string[]; agent: string }):
                     anchor={anchor()}
                     placement="bottom-start"
                     gutter={4}
+                    fitHeight
                     shellClass="anchored-popover--menu"
                     class="menu browser-sites-popover"
                     role="group"
