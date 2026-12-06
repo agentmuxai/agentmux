@@ -937,6 +937,8 @@ fn apply_windows(state: &Arc<AppState>, window_label: &str, live: &[(&PaneBounds
     for (_, wrappers) in &by_parent {
         defer_move(wrappers, SWP_NOACTIVATE);
     }
+    // A pane is placed with its holes: its region was built for the size it had before this move.
+    state.browser_panes.reapply_hwnd_clip(state, window_label);
 
     tracing::debug!(panes = moved.len(), ms = started.elapsed().as_secs_f64() * 1000.0, "[pane-bounds] moved");
     for label in moved {
