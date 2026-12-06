@@ -701,7 +701,7 @@ impl AcpController {
     pub fn compaction_request(&self) -> Result<bool, &'static str> {
         let inner = self.inner.lock().unwrap();
         let found = inner.announced_commands.as_ref().and_then(|cmds| cmds.iter().find(|c| c.name == "compact"));
-        found.map(|c| c.takes_input).ok_or("unsupported: this harness announced no compaction command; call Agents fresh with a handoff to start a new session instead")
+        found.map(|c| c.takes_input).ok_or(crate::backend::context_reading::ACP_NO_COMPACT)
     }
 
     /// Whether this agent offers compaction: it announced a `compact` command.

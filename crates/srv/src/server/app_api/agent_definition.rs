@@ -292,9 +292,15 @@ fn update(state: &AppState, actor_uid: &str, req: &UpdateRequest) -> Result<Upda
     let model = named_or_absent("model", &req.model)?;
     let effort = named_or_absent("effort", &req.effort)?;
     if !on_route && req.route.is_none() && (model.is_some() || effort.is_some()) {
-        let picked = super::agent_runtime_pick::pick(state, &agent, model, effort)?;
-        changed.extend(["model", "effort"].into_iter().filter(|f| if *f == "model" { picked.model.is_some() } else { picked.effort.is_some() }));
-        applied = Some(picked.to_json());
+        let (picked_model, picked_effort, report) = if super::agent_harness_pick::is_harness(state, &agent) {
+            let p = super::agent_harness_pick::pick(state, &agent, model, effort)?;
+            (p.model.is_some(), p.effort.is_some(), p.to_json())
+        } else {
+            let p = super::agent_runtime_pick::pick(state, &agent, model, effort)?;
+            (p.model.is_some(), p.effort.is_some(), p.to_json())
+        };
+        changed.extend(["model", "effort"].into_iter().filter(|f| if *f == "model" { picked_model } else { picked_effort }));
+        applied = Some(report);
     } else if req.route.is_some() || req.model.is_some() {
         let done = route_change(state, &agent, req)?;
         if !done.is_empty() && req.fresh != Some(true) {

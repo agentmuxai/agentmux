@@ -49,6 +49,9 @@ pub(super) enum JektCmd {
         /// A descriptor (Unix) or pipe handle (Windows; 0 is stdin) holding this agent's token.
         #[arg(long, value_name = "N", conflicts_with = "token_file")]
         token_fd: Option<i64>,
+        /// Refused: a token on the command line is visible to every process on this machine.
+        #[arg(long, hide = true, value_name = "TOKEN")]
+        token: Option<String>,
     },
     /// Read the messages waiting for you.
     Inbox {
@@ -61,13 +64,20 @@ pub(super) enum JektCmd {
         /// Show the waiting messages without marking them read.
         #[arg(long)]
         peek: bool,
+        /// Refused: a token on the command line is visible to every process on this machine.
+        #[arg(long, hide = true, value_name = "TOKEN")]
+        token: Option<String>,
     },
 }
 
 pub(super) fn cmd_jekt(paths: &DataPaths, args: JektArgs) -> i32 {
     let endpoint = jekt_local::endpoint(&paths.instance_runtime_dir);
     match args.command {
-        JektCmd::Send { to, message, file, token_file, token_fd } => {
+        JektCmd::Send { to, message, file, token, token_file, token_fd } => {
+            if token.is_some() {
+                warn!("a token on the command line is visible to every process on this machine; pass it with --token-file or --token-fd");
+                return 2;
+            }
             let text = match message_text(message, file) {
                 Ok(text) => text,
                 Err(why) => {
@@ -102,7 +112,11 @@ pub(super) fn cmd_jekt(paths: &DataPaths, args: JektArgs) -> i32 {
                 }
             }
         }
-        JektCmd::Inbox { token_file, token_fd, peek } => {
+        JektCmd::Inbox { token, token_file, token_fd, peek } => {
+            if token.is_some() {
+                warn!("a token on the command line is visible to every process on this machine; pass it with --token-file or --token-fd");
+                return 2;
+            }
             let token = match read_token(token_file.as_deref(), token_fd) {
                 Ok(Some(token)) => token,
                 Ok(None) => {
@@ -293,6 +307,7 @@ fn ask(endpoint: &jekt_local::Endpoint, request: &serde_json::Value) -> Result<s
 #[cfg(unix)]
 fn round_trip(endpoint: &jekt_local::Endpoint, request: &str) -> Result<String, String> {
     use std::time::Duration;
+    verify_the_endpoint_socket(endpoint)?;
     let mut stream = std::os::unix::net::UnixStream::connect(endpoint.socket_path()).map_err(|e| format!("{e}"))?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(300)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
@@ -303,13 +318,157 @@ fn round_trip(endpoint: &jekt_local::Endpoint, request: &str) -> Result<String, 
     Ok(line)
 }
 
+/// Before anything is written: the runtime folder is this user's and private, and the socket is this
+/// user's. A socket another account owns is not this AgentMux, whatever it calls itself.
+#[cfg(unix)]
+fn verify_the_endpoint_socket(endpoint: &jekt_local::Endpoint) -> Result<(), String> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let path = endpoint.socket_path();
+    let dir = path.parent().ok_or_else(|| "the AgentMux endpoint path has no folder".to_string())?;
+    let dir_meta = std::fs::metadata(dir).map_err(|e| format!("cannot read the AgentMux runtime folder: {e}"))?;
+    // SAFETY: geteuid has no preconditions.
+    let me = unsafe { libc::geteuid() };
+    if dir_meta.uid() != me || dir_meta.mode() & 0o077 != 0 {
+        return Err("the AgentMux runtime folder is not private to this user; refusing to connect".to_string());
+    }
+    let meta = std::fs::metadata(path).map_err(|e| format!("cannot read the AgentMux endpoint socket: {e}"))?;
+    if !meta.file_type().is_socket() || meta.uid() != me {
+        return Err("the AgentMux endpoint is not this user's socket; refusing to connect".to_string());
+    }
+    Ok(())
+}
+
+/// Before anything is written: the process on the other end of the pipe must run as this user. A pipe
+/// another account created is not this AgentMux, whatever it calls itself, and the token must not go
+/// to it.
+#[cfg(windows)]
+fn verify_the_endpoint_pipe(stream: &std::fs::File) -> Result<(), String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+    use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
+    use windows_sys::Win32::System::Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    const NOT_OURS: &str = "the program on the AgentMux endpoint is not running as you, so it is not this AgentMux; nothing was sent";
+    // SAFETY: every handle is closed on the paths below; the token buffer is as long as the call asked
+    // for, and it is read as TOKEN_USER only after that call succeeded.
+    unsafe {
+        let mut pid = 0u32;
+        if GetNamedPipeServerProcessId(stream.as_raw_handle() as HANDLE, &mut pid) == 0 {
+            return Err(NOT_OURS.to_string());
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return Err(NOT_OURS.to_string());
+        }
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+            CloseHandle(process);
+            return Err(NOT_OURS.to_string());
+        }
+        let mut size = 0u32;
+        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut size);
+        // `TOKEN_USER` needs pointer alignment: a `u64` buffer, as `owner_only::user_sid` uses.
+        let mut buf = vec![0u64; (size as usize).div_ceil(8).max(1)];
+        let mut got = 0u32;
+        let ok = GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, &mut got) != 0;
+        let server_rid = token_integrity_rid(token);
+        CloseHandle(token);
+        CloseHandle(process);
+        if !ok {
+            return Err(NOT_OURS.to_string());
+        }
+        let user = &*(buf.as_ptr() as *const TOKEN_USER);
+        let mut raw: *mut u16 = std::ptr::null_mut();
+        if ConvertSidToStringSidW(user.User.Sid, &mut raw) == 0 || raw.is_null() {
+            return Err(NOT_OURS.to_string());
+        }
+        let mut len = 0usize;
+        while *raw.add(len) != 0 {
+            len += 1;
+        }
+        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(raw, len));
+        LocalFree(raw as *mut _);
+        let same_user = matches!(agentmux_common::owner_only::user_sid(), Some(ours) if ours.eq_ignore_ascii_case(&sid));
+        // A lower-integrity process is not this AgentMux either: it could be a sandboxed stand-in.
+        let integrity = match (server_rid, self_integrity_rid()) {
+            (Some(server), Some(caller)) => integrity_ok(server, caller),
+            _ => false,
+        };
+        if same_user && integrity {
+            Ok(())
+        } else {
+            Err(NOT_OURS.to_string())
+        }
+    }
+}
+
+/// The integrity RID (`TokenIntegrityLevel`) of an open token.
+#[cfg(windows)]
+fn token_integrity_rid(token: windows_sys::Win32::Foundation::HANDLE) -> Option<u32> {
+    use windows_sys::Win32::Security::{GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel, TOKEN_MANDATORY_LABEL};
+
+    // SAFETY: `buf` is 8-byte aligned and as long as the call asked for; the label is read only after
+    // the call succeeded, and its SID pointers belong to that buffer.
+    unsafe {
+        let mut size = 0u32;
+        GetTokenInformation(token, TokenIntegrityLevel, std::ptr::null_mut(), 0, &mut size);
+        if size == 0 {
+            return None;
+        }
+        let mut buf = vec![0u64; (size as usize).div_ceil(8).max(1)];
+        let mut got = 0u32;
+        if GetTokenInformation(token, TokenIntegrityLevel, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, &mut got) == 0 {
+            return None;
+        }
+        let label = &*(buf.as_ptr() as *const TOKEN_MANDATORY_LABEL);
+        let count = *GetSidSubAuthorityCount(label.Label.Sid);
+        if count == 0 {
+            return None;
+        }
+        Some(*GetSidSubAuthority(label.Label.Sid, (count - 1) as u32))
+    }
+}
+
+#[cfg(windows)]
+fn self_integrity_rid() -> Option<u32> {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::TOKEN_QUERY;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    // SAFETY: the token is this process's and is closed here.
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return None;
+        }
+        let rid = token_integrity_rid(token);
+        CloseHandle(token);
+        rid
+    }
+}
+
+/// The server may run at the caller's integrity or higher, never lower.
+#[cfg(windows)]
+fn integrity_ok(server: u32, caller: u32) -> bool {
+    server >= caller
+}
+
 #[cfg(windows)]
 fn round_trip(endpoint: &jekt_local::Endpoint, request: &str) -> Result<String, String> {
     use std::time::{Duration, Instant};
     let name = endpoint.pipe_name();
     let started = Instant::now();
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true);
+    // Identification-level impersonation only: the server cannot act as this client.
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.security_qos_flags(0x0010_0000 | 0x0001_0000); // SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION
+    }
     let mut stream = loop {
-        match std::fs::OpenOptions::new().read(true).write(true).open(name) {
+        match options.open(name) {
             Ok(stream) => break stream,
             // ERROR_PIPE_BUSY: the server is between instances; retry briefly as any client does.
             Err(e) if e.raw_os_error() == Some(231) && started.elapsed() < Duration::from_secs(2) => {
@@ -318,6 +477,7 @@ fn round_trip(endpoint: &jekt_local::Endpoint, request: &str) -> Result<String, 
             Err(e) => return Err(format!("{e}")),
         }
     };
+    verify_the_endpoint_pipe(&stream)?;
     writeln!(stream, "{request}").map_err(|e| format!("{e}"))?;
     stream.flush().map_err(|e| format!("{e}"))?;
     let mut line = String::new();
@@ -372,6 +532,38 @@ mod tests {
         assert_eq!(token, Some("tok-fd".to_string()));
         // The reader left the descriptor open, so closing it here is safe (a double close could hit another's number).
         unsafe { libc::close(fd) };
+    }
+
+    /// The socket path is only this AgentMux if its folder is this user's and private, and the socket is
+    /// this user's: a socket another account owns is refused before anything is written.
+    #[cfg(unix)]
+    #[test]
+    fn the_endpoint_socket_must_be_this_users_and_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("amx-jekt-owner-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let socket = dir.join("jekt.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let endpoint = jekt_local::Endpoint::Socket(socket.clone());
+        assert!(verify_the_endpoint_socket(&endpoint).is_ok());
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(verify_the_endpoint_socket(&endpoint).is_err(), "a shared folder is refused");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::remove_file(&socket).unwrap();
+        std::fs::write(&socket, b"not a socket").unwrap();
+        assert!(verify_the_endpoint_socket(&endpoint).is_err(), "a plain file is refused");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The server may run at the caller's integrity or higher, never lower.
+    #[cfg(windows)]
+    #[test]
+    fn the_endpoint_must_not_run_at_lower_integrity() {
+        assert!(integrity_ok(0x3000, 0x2000), "system serving a medium caller is fine");
+        assert!(integrity_ok(0x2000, 0x2000), "the same level is fine");
+        assert!(!integrity_ok(0x1000, 0x2000), "a low-integrity stand-in is not this AgentMux");
     }
 
     #[test]

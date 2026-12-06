@@ -154,3 +154,43 @@ fn the_setting_floats_a_browser_that_names_no_place_and_leaves_every_other_open_
     // At the cap it opens docked rather than being refused.
     assert!(!float_default(true, None, false, MAX_FLOATERS));
 }
+
+mod behind {
+    use super::*;
+    use crate::backend::obj::{Block, Tab, Window, Workspace};
+    use crate::backend::storage::store::Store;
+
+    /// A workspace of two tabs, `active` of them shown; a window has it open when `with_window`. A block in each tab.
+    fn two_tabs(store: &Store, active_first: bool, with_window: bool) -> (String, String) {
+        let (mut a, mut b) = (Tab { oid: "ta".into(), ..Default::default() }, Tab { oid: "tb".into(), ..Default::default() });
+        store.insert(&mut a).unwrap();
+        store.insert(&mut b).unwrap();
+        let active = if active_first { "ta" } else { "tb" };
+        let mut ws = Workspace { oid: "ws".into(), tabids: vec!["ta".into(), "tb".into()], activetabid: active.into(), ..Default::default() };
+        store.insert(&mut ws).unwrap();
+        if with_window {
+            store.insert(&mut Window { oid: "w1".into(), workspaceid: "ws".into(), ..Default::default() }).unwrap();
+        }
+        let mut in_a = Block { oid: "in-a".into(), parentoref: "tab:ta".into(), ..Default::default() };
+        let mut in_b = Block { oid: "in-b".into(), parentoref: "tab:tb".into(), ..Default::default() };
+        store.insert(&mut in_a).unwrap();
+        store.insert(&mut in_b).unwrap();
+        (in_a.oid, in_b.oid)
+    }
+
+    #[test]
+    fn a_pane_in_a_tab_behind_the_shown_one_has_its_tab_behind() {
+        let store = Store::open_in_memory().unwrap();
+        let (in_a, in_b) = two_tabs(&store, true, true);
+        assert!(!own_tab_is_behind(&store, &in_a), "the shown tab");
+        assert!(own_tab_is_behind(&store, &in_b), "the other tab of an open window");
+    }
+
+    #[test]
+    fn nothing_is_behind_when_no_window_shows_the_workspace_or_the_pane_is_unknown() {
+        let store = Store::open_in_memory().unwrap();
+        let (in_a, in_b) = two_tabs(&store, true, false);
+        assert!(!own_tab_is_behind(&store, &in_a) && !own_tab_is_behind(&store, &in_b), "no window shows any tab");
+        assert!(!own_tab_is_behind(&store, "no-such-block"));
+    }
+}

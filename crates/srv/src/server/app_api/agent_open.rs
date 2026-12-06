@@ -403,6 +403,7 @@ pub(super) async fn open_agent_inner(
     let mut meta = steps::pane_identity_meta(&mstore, &agent, provider);
     let launch = steps::LaunchMeta { controller_type, cli_path: &resolved_cli_path, seeded, pane_flags: &pane_flags, work_dir: &work_dir, env_vars, resume_session_id: resume_session_id.as_deref(), extra_meta };
     steps::add_launch_meta(&mut meta, provider, launch);
+    steps::seed_harness_choice(&mut meta, &mstore, &agent, controller_type);
 
     // 7. Create the block (see `create_agent_block`).
     let meta_val = serde_json::to_value(&meta)

@@ -112,7 +112,7 @@ fn pane_refusal(meta: &MetaMapType, model: Option<&str>, effort: Option<&str>) -
 }
 
 /// The agent's remembered runtime with `model` and `effort` laid over it.
-fn remembered_with(state: &AppState, agent: &AgentDefinition, model: Option<&str>, effort: Option<&str>) -> Result<String, Refusal> {
+pub(super) fn remembered_with(state: &AppState, agent: &AgentDefinition, model: Option<&str>, effort: Option<&str>) -> Result<String, Refusal> {
     let internal = |e: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents update: {e}"));
     let current = state.mstore.agent_last_runtime_get(&agent.id).map_err(|e| internal(e.to_string()))?;
     let mut remembered = serde_json::from_str::<Value>(&current).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();

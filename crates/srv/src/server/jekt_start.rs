@@ -130,7 +130,8 @@ pub(super) fn make_addressable(state: &AppState, uid: &str, block_id: &str, nonc
 /// only for a sender that has a key and did not prove it). The hold's own test (`hold_applies`) has
 /// already kept LAN and WAN callers out.
 fn may_start(req: &InjectionRequest) -> bool {
-    req.sig_verified != Some(false)
+    // An unproven message never starts or wakes a stopped agent: it waits for the agent's next turn.
+    !req.unproven && req.sig_verified != Some(false)
 }
 
 /// Whose starts per minute a message-started agent counts against: the sender's uid, which its token
