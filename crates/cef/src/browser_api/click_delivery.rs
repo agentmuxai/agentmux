@@ -24,9 +24,13 @@ const DELIVERY_POLL: Duration = Duration::from_millis(40);
 
 /// The answer for a click on a page that is not being shown. Nothing is sent, so no click can be held by the
 /// browser and land when the pane is shown again.
+/// It starts with `agentmux_common::browser_control_types::PAGE_NOT_SHOWN`, which srv looks for to add the pane's
+/// tab to the answer, and says what the agent can do itself, in the order that disturbs the person least.
 pub(super) const PAGE_HIDDEN: &str = "this page is not being shown (its window is minimized or covered, or its tab \
-    is in the background), so it takes no clicks: nothing was clicked. Ask the person to bring the pane into view, \
-    then click again";
+    is in the background), so it takes no clicks: nothing was clicked. To go on, open the page again with Browser \
+    open and floating: true (a pane that is shown without taking the person's focus), or bring this pane forward \
+    yourself (Pane activate_tab for its tab, which switches the person's view; Pane focus_window when the window is \
+    minimized or covered), then click again";
 
 /// The answer for a click the page never received.
 pub(super) const NOT_DELIVERED: &str = "the click was sent but the page never received it, so nothing was clicked: \
@@ -61,5 +65,19 @@ pub(super) async fn check(cdp: &mut CdpSession, object_id: &str, watching: bool)
             Err(_) => return Ok(()),
         }
         tokio::time::sleep(DELIVERY_POLL).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hidden_page_answer_starts_with_the_words_srv_looks_for_and_names_what_the_agent_can_do() {
+        assert!(PAGE_HIDDEN.starts_with(agentmux_common::browser_control_types::PAGE_NOT_SHOWN));
+        assert!(PAGE_HIDDEN.contains("nothing was clicked"));
+        assert!(PAGE_HIDDEN.contains("floating: true"), "the way out that needs no one: {PAGE_HIDDEN}");
+        assert!(PAGE_HIDDEN.contains("Pane activate_tab"), "the way out that moves the person's view: {PAGE_HIDDEN}");
+        assert!(!PAGE_HIDDEN.contains("Ask the person"), "the agent is not told to wait for someone: {PAGE_HIDDEN}");
     }
 }

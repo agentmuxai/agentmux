@@ -157,3 +157,8 @@ pub struct ActPoint {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_y: Option<f64>,
 }
+
+/// How a click's refusal starts when its page is not being shown (its tab is in the background, or its window is
+/// minimized or covered). The host words the whole answer (`click_delivery::PAGE_HIDDEN`); srv recognizes it by
+/// this start and adds where the pane is.
+pub const PAGE_NOT_SHOWN: &str = "this page is not being shown";
