@@ -753,6 +753,7 @@ fn reproject_from_snapshot_and_stage_closures_with_rects(
     windows: &[agentmux_common::ipc::WindowSnapshot],
     backend_window_ids: &[(String, String)],
 ) {
+    super::window_count_log::note_launch("launcher snapshot", windows.iter().filter(|w| w.label != "main").count());
     let old_ids: std::collections::HashMap<&str, &str> = backend_window_ids
         .iter()
         .map(|(label, id)| (label.as_str(), id.as_str()))

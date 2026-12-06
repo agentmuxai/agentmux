@@ -109,6 +109,9 @@ pub fn quit_app(state: &Arc<AppState>) -> Result<serde_json::Value, String> {
     if !labels.is_empty() {
         let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
         let auth_key = state.auth_key.lock().clone();
+        if let Some(rows) = crate::client::backend_get_client_window_ids(&web_endpoint, &auth_key) {
+            super::window_count_log::note_quit(rows.len(), labels.len());
+        }
         crate::client::backend_save_session_snapshot(&web_endpoint, &auth_key, true);
     }
 
