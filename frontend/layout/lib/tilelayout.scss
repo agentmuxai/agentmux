@@ -400,9 +400,9 @@
 
         // A pinned pane is drawn over another tab's panes. The default --block-bg-color is translucent in every theme, so the
         // tab under it would show through the whole pane: draw it with the theme colour's opaque form, as a magnified pane is
-        // (block.scss).
+        // (block.scss). The `/ 1` is needed: a relative colour with no alpha keeps the source colour's alpha.
         &.pin-slot .block-frame-default .block-frame-default-inner {
-            background-color: rgb(from var(--block-bg-color) r g b);
+            background-color: rgb(from var(--block-bg-color) r g b / 1);
         }
     }
 
