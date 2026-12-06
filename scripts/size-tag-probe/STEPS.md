@@ -52,3 +52,8 @@ baseline, not a finding (run 1 on Area54: 712 short frames of 999, 712 tag frame
 
 Add `--shot` to a run to save one picture of the window at the far end of the drag (`<out>/<label>-peak.png`). Run 1 needs no 150% run. Stop at the first run 2 that shows H1 or H2 in frames, at a clean null, at 30 minutes of run
 time, or if C: falls under 20 GB free. Send Jory one message with the result lines.
+
+The grow-and-pause run (task #49294, the host re-clip): use `--grow --pause 1500 --shot`. The splitter moves the way that
+makes the Browser pane bigger, the pointer stops at the far end for 1.5 s with the button still down (the page catches
+up while it rests), and `<label>-peak.png` is taken then. A clear result is the red page filling the pane's whole new
+area, with the tag's hole in the corner; a stale one is a band of the pane's background where the page has not grown to.
