@@ -20,10 +20,10 @@ import { join } from "node:path";
 import { CAPTURE_SCALE } from "../lib/crisp.mjs";
 import { homeProblem, installFakeClaude } from "../install-fake-claude.mjs";
 import { createAgent, deleteAgent, send, setup as agentSetup, waitFor } from "../agent-shots.mjs";
-import { closeTab, openNewTab, VISIBLE_BLOCK_IDS } from "../widget-shots.mjs";
+import { closeTab, openNewTab, openWidget, VISIBLE_BLOCK_IDS } from "../widget-shots.mjs";
 import { demoPathProblem } from "../demo-env.mjs";
 import { agentsOf, scenesScript } from "./agents.mjs";
-import { SCENES, withRoot } from "./scenes.mjs";
+import { DEFAULT_PANES, PANE_OPEN_VIEWS, SCENES, WIDGETS, paneCount, withRoot } from "./scenes.mjs";
 import { serveSite, writeSceneProjects } from "./site.mjs";
 
 /** acme-web, the project demo-env.mjs makes; the scene projects sit beside it. */
@@ -47,6 +47,43 @@ async function openPane(session, tabId, args) {
         await session.wait(250);
     }
     throw new Error(`a ${args.view} pane didn't open`);
+}
+
+/** A pane opened the way a person opens a widget (the widget bar, the menu, the palette): srv's `pane.open` takes only some views. */
+async function openWidgetPane(session, view) {
+    const before = new Set(await session.evaluate(BLOCK_IDS));
+    await openWidget(session, WIDGETS[view]);
+    for (let t = 0; t < 60; t++) {
+        const id = (await session.evaluate(BLOCK_IDS)).find((b) => !before.has(b));
+        if (id) return id;
+        await session.wait(250);
+    }
+    throw new Error(`the ${view} widget didn't open`);
+}
+
+/** The block id of the default pane whose header starts with `title`, or null. */
+const defaultPaneBlock = (title) => `(() => {
+    for (const p of document.querySelectorAll(".pane-stack")) {
+        const r = p.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        const h = p.querySelector(".block-frame-default-header");
+        if (h && h.innerText.trim().startsWith(${JSON.stringify(title)})) return p.querySelector("[data-blockid]")?.getAttribute("data-blockid") ?? null;
+    }
+    return null;
+})()`;
+
+/** Closes the pane `blockId` with its own close button. */
+async function closePane(session, blockId) {
+    const pt = await session.evaluate(`(() => {
+        const pane = document.querySelector('.pane-stack:has([data-blockid="${blockId}"])');
+        const b = ['.block-frame-default-close', '[title="Close"]', '[aria-label="Close"]'].map((q) => pane?.querySelector(q)).find((e) => e && e.offsetParent);
+        if (!b) return null;
+        const r = b.getBoundingClientRect();
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    })()`);
+    if (!pt) throw new Error(`no close button found on pane ${blockId}`);
+    await session.clickAt(pt);
+    await session.wait(500);
 }
 
 /** Types a line into a terminal's shell, as if typed and Enter pressed. */
@@ -121,16 +158,28 @@ function sceneShot(scene) {
                 await send(session, pane, agent.prompt);
             }
 
-            // The panes beside them, each split against one already open.
+            // A new tab starts with the picker, the CPU graph and Swarm; the scene keeps some of them and closes the rest.
+            for (const [key, title] of Object.entries(DEFAULT_PANES)) {
+                if (scene.keep.includes(key)) continue;
+                const id = await session.evaluate(defaultPaneBlock(title));
+                if (id) await closePane(session, id);
+            }
+
+            // The panes beside them: `pane.open` where srv takes the view, each split against one already open, and the
+            // other widgets opened the way a person opens them.
             const terminals = [];
             for (const p of scene.panes) {
-                const open = withRoot(p.open ?? {}, ROOT);
-                const id = await openPane(session, tab.tabId, {
-                    view: p.view,
-                    ...open,
-                    split_direction: p.split.dir,
-                    split_reference_block_id: blocks[p.split.of],
-                });
+                let id;
+                if (PANE_OPEN_VIEWS.has(p.view)) {
+                    id = await openPane(session, tab.tabId, {
+                        view: p.view,
+                        ...withRoot(p.open ?? {}, ROOT),
+                        split_direction: p.split.dir,
+                        split_reference_block_id: blocks[p.split.of],
+                    });
+                } else {
+                    id = await openWidgetPane(session, p.view);
+                }
                 blocks[p.key] = id;
                 if (p.run) terminals.push({ id, run: p.run });
             }
@@ -144,7 +193,7 @@ function sceneShot(scene) {
         },
         verify: async (session) => {
             const visible = (await session.evaluate(VISIBLE_BLOCK_IDS)).split(",").filter(Boolean);
-            const wanted = scene.agents.length + scene.panes.length;
+            const wanted = paneCount(scene);
             if (visible.length < wanted) return `${visible.length} panes are visible; the scene has ${wanted}`;
             const working = await session.evaluate(`document.body.innerText.includes("working")`);
             if (!working) return "no agent shows as working";

@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { AGENTS, agentsOf, scenesScript } from "./agents.mjs";
-import { SCENES, SITE_PORT, siteUrl, withRoot } from "./scenes.mjs";
+import { DEFAULT_PANES, PANE_OPEN_VIEWS, SCENES, SITE_PORT, WIDGETS, paneCount, siteUrl, withRoot } from "./scenes.mjs";
 import { PROJECT_FILES, SITE, serveSite, writeSceneProjects } from "./site.mjs";
 import { shots } from "./shots.mjs";
 
@@ -116,31 +116,38 @@ describe("the scripted agents", () => {
 });
 
 describe("the scenes", () => {
-    const VIEWS = new Set(["editor", "browser", "term", "swarm", "sysinfo", "memory", "kanban", "audit", "connectors", "tower"]);
-
-    it("are the four modes of work, each with a shot id, a project, a scenario and several panes", () => {
+    it("are the four modes of work, each with a shot id, a project, a scenario and eight panes", () => {
         expect(SCENES.map((s) => s.id)).toEqual(["development", "research", "security", "migration"]);
         for (const s of SCENES) {
             expect(s.shot).toBe(`landing-scene-${s.id}`);
             expect(["acme-web", "acme-orders", "acme-ledger"]).toContain(s.project);
             expect(s.scenario.length).toBeGreaterThan(120);
-            // Agent panes plus the others: 6 to 9 panes read at the capture's zoom.
-            expect(s.agents.length + s.panes.length).toBeGreaterThanOrEqual(6);
-            expect(s.agents.length + s.panes.length).toBeLessThanOrEqual(9);
+            // Agent panes, default panes kept and panes opened: eight read at the capture's zoom.
+            expect(paneCount(s), s.id).toBe(8);
+            for (const k of s.keep) expect(Object.keys(DEFAULT_PANES), `${s.id} keeps ${k}`).toContain(k);
         }
     });
 
-    it("place every pane against 'agents' or a pane opened before it, once, with a known view", () => {
+    it("open each pane a way srv accepts: pane.open for its views (against a pane opened before), the widget route for the rest", () => {
         for (const s of SCENES) {
             const seen = new Set(["agents"]);
             for (const p of s.panes) {
-                expect(VIEWS.has(p.view), `${s.id}/${p.key}: view ${p.view}`).toBe(true);
-                expect(seen.has(p.split.of), `${s.id}/${p.key} splits ${p.split.of}, not opened yet`).toBe(true);
-                expect(["right", "down"]).toContain(p.split.dir);
                 expect(seen.has(p.key), `${s.id}: ${p.key} twice`).toBe(false);
+                if (PANE_OPEN_VIEWS.has(p.view)) {
+                    // srv's pane.open takes only these views; anything else is refused with INVALID_VIEW.
+                    expect(seen.has(p.split?.of), `${s.id}/${p.key} splits ${p.split?.of}, not opened yet`).toBe(true);
+                    expect(["right", "down"]).toContain(p.split.dir);
+                } else {
+                    expect(WIDGETS[p.view], `${s.id}/${p.key}: ${p.view} is neither a pane.open view nor a known widget`).toBeDefined();
+                    expect(p.split, `${s.id}/${p.key}: a widget is placed by the layout, not split`).toBeUndefined();
+                }
                 seen.add(p.key);
             }
         }
+        // The views the scenes use that pane.open refuses are exactly the widgets.
+        const used = new Set(SCENES.flatMap((s) => s.panes.map((p) => p.view)));
+        expect([...used].filter((v) => !PANE_OPEN_VIEWS.has(v)).sort()).toEqual(["audit", "connectors", "kanban", "memory"]);
+        expect(Object.keys(WIDGETS).sort()).toEqual(["audit", "connectors", "kanban", "memory"]);
     });
 
     it("fill the paths in, and every file an editor opens or a terminal works in is one the projects write or demo-env makes", () => {
