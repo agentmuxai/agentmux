@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "profiles": {
+    "monthly": {
+      "first": 0,
+      "cold": 5,
+      "warm": 10,
+      "memoryPasses": 1,
+      "growth": false,
+      "capMinutes": 120
+    },
+    "full": {
+      "first": 2,
+      "cold": 5,
+      "warm": 10,
+      "memoryPasses": 3,
+      "growth": true,
+      "growthMinutes": 60,
+      "capMinutes": 120
+    }
+  }
+}
