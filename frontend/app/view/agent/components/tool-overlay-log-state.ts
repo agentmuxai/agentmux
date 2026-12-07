@@ -17,6 +17,7 @@ import { startsAtTop } from "../../../agent-model/tool-descriptors";
 import { createOverflowReporter } from "./overflow-report";
 import { previewBox } from "./scroll-handoff";
 import { createPreviewFollow } from "../scroll/preview-follow";
+import { joinResizeBatch } from "../scroll/resize-batch";
 
 export interface ToolOverlayLogProps {
     node: ToolNode;
@@ -275,14 +276,18 @@ export function useResizePin(
     onMount(() => {
         const el = getEl();
         if (!el || !hasResizeObserver) return;
-        const ro = new ResizeObserver(() => {
-            scroll.follow.resized();
-            scroll.overflow.check();
+        // One observer for every preview in the window (scroll/resize-batch.ts): all of a round's reads, then all its pins,
+        // then all the overflow reports, so one preview's report does not make the next one's reads lay the page out again.
+        const batch = joinResizeBatch({
+            measure: () => ({ follow: scroll.follow.measureResize(), overflow: scroll.overflow.measure() }),
+            apply: (m) => scroll.follow.applyResize(m.follow),
+            after: (m) => scroll.overflow.apply(m.overflow),
         });
-        ro.observe(el);
+        if (!batch) return;
+        batch.observe(el);
         const content = getContent();
-        if (content) ro.observe(content);
-        onCleanup(() => ro.disconnect());
+        if (content) batch.observe(content);
+        onCleanup(() => batch.disconnect());
     });
 }
 

@@ -110,3 +110,14 @@ of the scene that a later frame opens itself, such as the board). It uses that s
 capture of its own that brings the scene up to that step, so a frame never depends on the one before it. Same command and
 environment as above with `--suite tutorial-steps`; `--only tutorial-<tutorial>-<frame>` takes one frame. Shot ids are
 `tutorial-<tutorial id>-<frame id>`.
+
+
+### feature-highlights
+
+`capture.mjs --suite feature-highlights` takes one whole-window shot per feature that agentmux.ai's home page shows
+(`feature-highlights/features.mjs`): Atlas (every agent on a map), Drone (a saved drone's graph) and the Omarchy look (the same
+workspace in a dark and a light palette). Each is a window tab of its own with a few of the landing scenes' scripted agents working
+and the feature's pane beside them, so the pictures have the same made-up work as the scenes. It uses the landing-scenes setup,
+demo folder and scripted agents; a shot that sets a theme puts the default back when it is done. Same command and environment as
+above with `--suite feature-highlights`; `--only feature-<id>` takes one shot. The landing's manifest crops the detail each section
+needs, as for the scenes.

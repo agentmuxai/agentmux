@@ -79,6 +79,7 @@ pub fn record_file_name(channel: &str) -> String {
 /// owner-only on Unix; on Windows the folder inherits the user's own profile ACL.
 pub fn write_record(dir: &Path, record: &InstanceRecord) -> std::io::Result<()> {
     use std::io::Write;
+    withhold_auth_key(record);
     std::fs::create_dir_all(dir)?;
     let json = serde_json::to_vec(record).map_err(std::io::Error::other)?;
     let mut tmp = tempfile::Builder::new().prefix(".instance-").suffix(".tmp").tempfile_in(dir)?;
@@ -109,7 +110,19 @@ fn read_record(path: &Path) -> Option<InstanceRecord> {
         && record.version.len() <= MAX_FIELD_LEN
         && record.auth_key.len() <= MAX_FIELD_LEN
         && is_loopback_url(&record.local_url);
+    if in_bounds {
+        withhold_auth_key(&record);
+    }
     in_bounds.then_some(record)
+}
+
+/// An instance's auth key, as written to or read from its record, is withheld from transcripts like every key srv
+/// puts in a file another process reads.
+fn withhold_auth_key(record: &InstanceRecord) {
+    if record.auth_key.len() < crate::backend::transcript::withhold::MIN_LEN {
+        return;
+    }
+    crate::backend::transcript::withhold::hold_kept(&format!("instance-key:{}", record.channel), &record.auth_key);
 }
 
 /// `http://127.0.0.1:<port>` and nothing else (no path, no userinfo, no other host).

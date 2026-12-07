@@ -340,6 +340,20 @@ describe("renderPaneChromeShell — tab derivation", () => {
         expect(screen.getByText("View:browser")).toBeInTheDocument();
     });
 
+    it("turns the hover card off for a browser tab and keeps it for the others (it sat over the address bar)", () => {
+        setObjectValue("block:b1", { meta: { view: "agent" } });
+        setObjectValue("block:b2", { meta: { view: "browser" } });
+        setObjectValue("block:b3", { meta: { view: "term" } });
+        mockLayoutModel = fakeLayoutModel(["b1", "b2", "b3"]);
+        render(() => renderPaneChromeShell(fakeNodeModel(), <div>content</div>) as any);
+        const h = headerCalls.at(-1);
+        expect(h.getTooltipOff("b2")).toBe(true);
+        expect(h.getTooltipOff("b1")).toBe(false);
+        expect(h.getTooltipOff("b3")).toBe(false);
+        // The pill still shows its name.
+        expect(screen.getByText("View:browser")).toBeInTheDocument();
+    });
+
     it("gives every tab an icon: frame:icon first, falling back to blockViewToIcon(view)", () => {
         setObjectValue("block:b1", { meta: { "frame:icon": "rocket" } });
         setObjectValue("block:b2", { meta: { view: "browser" } });
