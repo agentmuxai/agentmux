@@ -756,6 +756,14 @@ impl AcpStdoutReader {
             }
             state.turn_over = turn_is_over;
             if turn_is_over {
+                // `cancelled` is a turn the harness aborted mid-way (a mid-turn abort, e.g. inside a
+                // compaction), not one that finished: its turn is recorded as cancelled so the quiet
+                // watch can say so and srv can resume it once, and it is not a clean turn for the
+                // compaction/hint bookkeeping below.
+                let cancelled = json.pointer("/result/stopReason").and_then(|v| v.as_str()) == Some("cancelled");
+                if cancelled {
+                    self.health_clone.note_cancelled();
+                }
                 self.health_clone.set_active_turn(false);
                 // Publish turn_active: false now. Nothing else does for an ACP
                 // controller until kill or exit, so wasTurnActive stays stuck and a
@@ -780,7 +788,7 @@ impl AcpStdoutReader {
                 if unannounced {
                     crate::backend::context_reading::note_acp_commands(&self.block_id_stdout, false);
                 }
-                let clean = json.get("error").is_none();
+                let clean = json.get("error").is_none() && !cancelled;
                 if let Some(note) = crate::backend::context_reading::acp_compaction_turn_ended(&self.block_id_stdout, resolved_id, clean) {
                     crate::backend::reactive::held_notes::hold(&self.block_id_stdout, crate::backend::context_reading::COMPACTION_NOTE_KEY, &note);
                 }
@@ -1075,6 +1083,22 @@ mod brake_tests {
             failing_round(&r, n);
         }
         assert!(rx.try_recv().is_ok(), "the next turn's loop is cut too");
+    }
+
+    /// `cancelled` is a mid-turn abort, not a finished turn: the ledger records it as cancelled (the
+    /// quiet watch says so and srv resumes the agent once), while `end_turn` still records a completed turn.
+    #[tokio::test]
+    async fn a_cancelled_stop_reason_records_the_turn_as_cancelled() {
+        use crate::backend::blockcontroller::health::TurnEnd;
+        let (r, _rx) = reader();
+        r.health_clone.set_active_turn(true);
+        r.outstanding_prompt_ids_clone.lock().unwrap().insert(3);
+        r.handle_line(json!({ "jsonrpc": "2.0", "id": 3, "result": { "stopReason": "cancelled" } }).to_string());
+        assert_eq!(r.health_clone.last_end(), Some(TurnEnd::Cancelled));
+        r.health_clone.set_active_turn(true);
+        r.outstanding_prompt_ids_clone.lock().unwrap().insert(4);
+        r.handle_line(json!({ "jsonrpc": "2.0", "id": 4, "result": { "stopReason": "end_turn" } }).to_string());
+        assert_eq!(r.health_clone.last_end(), Some(TurnEnd::Completed), "a turn that finished is not cancelled");
     }
 
     /// A steering prompt the agent rejects while an earlier prompt still runs answers a prompt, but the turn goes on: the

@@ -54,7 +54,7 @@ fn app_event_fields(event: &str) -> Vec<PayloadField> {
     for name in app_events::fields_of(event).unwrap_or(&[]) {
         out.push(match (event, *name) {
             (_, "agent") => field("agent", "id", true, "the agent's name"),
-            (_, "outcome") => field("outcome", "choice", true, "completed, errored or interrupted"),
+            (_, "outcome") => field("outcome", "choice", true, "completed, errored or cancelled"),
             (_, "cost_usd") => field("cost_usd", "number", true, "what the turn cost"),
             (_, "reason") => field("reason", "text", false, "why the agent stopped, as the failure says it"),
             (_, "version") => field("version", "text", true, "the version AgentMux started as"),
