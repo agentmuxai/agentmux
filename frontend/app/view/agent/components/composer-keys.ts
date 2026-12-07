@@ -10,6 +10,7 @@ import { isModifiedArrow } from "./arrow-keys";
 import { caretAtSelectionEdge } from "./composer-caret";
 import { loadOlderAgentHistory } from "../agent-input-history";
 import type { ComposerCtx } from "./composer-context";
+import type { Recalled } from "../hooks/recall-waiting";
 import { acceptCompletion, handleSend, setComposerValue, undoComposer, writeComposerValue } from "./composer-actions";
 
 /** Backspace at the very start of the text, with nothing selected, moves into the attachment tray (Slack's pattern; spec §5.9). */
@@ -114,11 +115,18 @@ function keyHistorySearch(c: ComposerCtx, e: KeyboardEvent): boolean {
     return false;
 }
 
+/** Put a message taken back into the composer, with its images. What was typed since (an answer from srv takes a moment) stays below it. */
+function restoreRecalled(c: ComposerCtx, back: Recalled): void {
+    const typedSince = c.textarea()?.value ?? "";
+    setComposerValue(c, typedSince ? `${back.text}\n\n${typedSince}` : back.text);
+    if (back.attachments?.length) void c.attachmentDraft?.restoreRefs(back.attachments);
+}
+
 /**
  * ArrowUp / ArrowDown: queued-message recall, then sent-message history.
  *
- * On an EMPTY composer ArrowUp first un-queues the most recently queued ("send now") held message
- * (the Claude-Code-CLI gesture). Otherwise ArrowUp walks back through sent messages and ArrowDown
+ * On an EMPTY composer ArrowUp first un-queues the most recently queued ("send now") message, held in the pane or
+ * waiting in srv's queue (the Claude-Code-CLI gesture). Otherwise ArrowUp walks back through sent messages and ArrowDown
  * forward toward the live draft. ArrowUp gates on the active selection edge being at true position 0,
  * not "the first visual line", so multiline editing and Shift-selection still move normally. ArrowDown
  * is not the mirror: it fires at the true end, or at position 0 only when the shown entry has no
@@ -138,8 +146,8 @@ function keyHistoryWalk(c: ComposerCtx, e: KeyboardEvent): boolean {
         const recalled = c.props.onRecallLatestQueued?.();
         if (recalled) {
             e.preventDefault();
-            setComposerValue(c, recalled.text);
-            if (recalled.attachments?.length) void c.attachmentDraft?.restoreRefs(recalled.attachments);
+            if ("then" in recalled) void recalled.then((back) => back && restoreRecalled(c, back));
+            else restoreRecalled(c, recalled);
             return true;
         }
     }

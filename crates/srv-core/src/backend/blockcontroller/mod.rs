@@ -1156,6 +1156,15 @@ pub(crate) fn publish_message_queued(broker: &super::mps::Broker, block_id: &str
     broker.publish_event::<super::mps_events::AgentMessageQueued>(&payload, vec![format!("block:{}", block_id)], 0);
 }
 
+/// Take back the message the person typed as `message_id` if it still waits in the queue behind `block_id`'s running
+/// process (`agentwithdraw`). `false` is "too late": it is already being delivered, it is not the person's, or this agent
+/// has no such queue (an agent whose process takes a message at once has nothing to take back from).
+pub fn withdraw_queued_message(block_id: &str, message_id: &str) -> bool {
+    get_controller(block_id)
+        .and_then(|ctrl| ctrl.as_any().downcast_ref::<subprocess::SubprocessController>().map(|c| c.withdraw_queued(message_id)))
+        .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod cmd_env_tests {
     use super::{cmd_env_of, MetaMapType, META_KEY_CMD_ENV};

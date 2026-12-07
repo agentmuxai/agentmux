@@ -308,6 +308,35 @@ describe("AgentFooter recalling a queued message", () => {
         expect(ta.value).toBe("queued text");
     });
 
+    it("a message srv holds comes back when srv has taken it out: the key is consumed at once, the text arrives with the answer", async () => {
+        let answer!: (v: { text: string } | null) => void;
+        const onRecallLatestQueued = vi.fn().mockReturnValue(new Promise((resolve) => (answer = resolve)));
+        render(() => <AgentFooter agentName="Test" onRecallLatestQueued={onRecallLatestQueued} />);
+        const ta = composer();
+        expect(key(ta, "ArrowUp").defaultPrevented).toBe(true);
+        expect(ta.value).toBe("");
+        answer({ text: "waiting in srv" });
+        await vi.waitFor(() => expect(ta.value).toBe("waiting in srv"));
+    });
+
+    it("a take-back that came too late leaves the composer empty, and what was typed meanwhile is kept below a message that did come back", async () => {
+        let answer!: (v: { text: string } | null) => void;
+        const onRecallLatestQueued = vi.fn().mockReturnValue(new Promise((resolve) => (answer = resolve)));
+        render(() => <AgentFooter agentName="Test" onRecallLatestQueued={onRecallLatestQueued} />);
+        const ta = composer();
+        key(ta, "ArrowUp");
+        answer(null);
+        await Promise.resolve();
+        expect(ta.value).toBe("");
+
+        let answer2!: (v: { text: string } | null) => void;
+        onRecallLatestQueued.mockReturnValue(new Promise((resolve) => (answer2 = resolve)));
+        key(ta, "ArrowUp");
+        typeInto(ta, "typed meanwhile");
+        answer2({ text: "came back" });
+        await vi.waitFor(() => expect(ta.value).toBe("came back\n\ntyped meanwhile"));
+    });
+
     it("falls through to history when nothing is queued, and does not ask while the composer has text", () => {
         const onRecallLatestQueued = vi.fn().mockReturnValue(null);
         render(() => <AgentFooter agentName="Test" onRecallLatestQueued={onRecallLatestQueued} />);

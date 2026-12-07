@@ -133,6 +133,17 @@ fn an_agent_connection_writes_into_a_pane_only_through_agentinput_on_its_own_pan
 }
 
 #[test]
+fn taking_a_message_back_is_the_windows_alone_whoever_else_holds_the_key_or_claims_a_proof() {
+    // `agentwithdraw` removes a message before the agent has it: no agent token, key holder or claimed proof may call it.
+    let command = "agentwithdraw";
+    let claimed = RpcContext { agent_id: "fenn".into(), operator_proven: true, ..Default::default() };
+    for caller in [agent("fenn"), RpcContext::default(), claimed] {
+        assert!(matches!(decide_for(command, &caller, desktop()), Verdict::Refuse(_)), "{caller:?}");
+    }
+    assert_eq!(decide_for(command, &RpcContext::operator_for_tests(), desktop()), Verdict::Allow);
+}
+
+#[test]
 fn a_lapsed_proof_is_refused_with_the_words_that_prove_the_connection_again() {
     let lapsed = RpcContext { operator_proven: true, operator_proof_until: Some(1), ..Default::default() };
     let Verdict::Refuse(why) = decide_for("agent.kill-tree", &lapsed, desktop()) else { panic!("not refused") };

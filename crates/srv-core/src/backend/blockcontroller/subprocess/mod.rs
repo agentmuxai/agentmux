@@ -64,6 +64,7 @@ pub mod gemini_mcp;
 pub mod container_spawn;
 mod first_turn_hold;
 mod yield_to_queue;
+mod withdraw;
 pub mod host_spawn;
 pub(crate) mod replace;
 pub use replace::forget_left_for_replacement;
