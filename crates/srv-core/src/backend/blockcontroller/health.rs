@@ -414,19 +414,29 @@ pub struct TurnProvenance {
     pub user_text: Option<String>,
     /// The turn was started by the human's Swarm broadcast (`TriggerKind::Broadcast`).
     pub broadcast: bool,
+    /// The turn was started by the person's direct message from their Chat pane (`MessageOrigin::chat_user`): their
+    /// words for the work they ask for, typed somewhere other than this agent's pane.
+    pub chat: bool,
 }
 
 impl TurnProvenance {
     fn from_input(input: TurnInput) -> Self {
         let origin = input.origin();
         let broadcast = input.from.kind == TriggerKind::Broadcast;
+        let chat = origin == TurnOrigin::User && input.from.is_chat_user();
         let user_text = (origin == TurnOrigin::User).then_some(input.text);
-        TurnProvenance { origin, tainted: false, user_text, broadcast }
+        TurnProvenance { origin, tainted: false, user_text, broadcast, chat }
     }
     /// The turn was started by a Swarm broadcast: the user's own message, sent
     /// to many panes at once.
     pub fn is_broadcast(&self) -> bool {
         self.broadcast
+    }
+    /// The turn was started by the person's message from a Chat pane. It is theirs for the work it asks for, and
+    /// does not authorise an upgrade or a quit, or confirm an `ESCALATE=required` message: those stay with the
+    /// agent's own pane, where the person sees the request in context.
+    pub fn is_chat(&self) -> bool {
+        self.chat
     }
     fn absorb(&mut self, origin: TurnOrigin) {
         if origin != TurnOrigin::User {
@@ -838,6 +848,7 @@ impl TurnActivityTracker {
             tainted: false,
             user_text: None,
             broadcast: false,
+            chat: false,
         }));
         inner.begin_pass(PassStart::CliWake, None, now);
         let after = inner.stamp(&before);

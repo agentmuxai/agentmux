@@ -44,6 +44,9 @@ describe("a record whose origin srv signed", () => {
     test("the mark srv writes for the model is not shown, only the exact shape", async () => {
         const marked = "[USER:FROM=user TS=1796030203]\nfix the build";
         expect(await typed({ kind: "user" }, marked)).toMatchObject([{ type: "user_message", message: "fix the build" }]);
+        // The person's message from a Chat pane carries its own mark, and the pane shows the words the same way.
+        const fromChat = "[USER:FROM=user VIA=chat TS=1796030203]\nfix the build";
+        expect(await typed({ kind: "user" }, fromChat)).toMatchObject([{ type: "user_message", message: "fix the build" }]);
         // A record with no signed origin shows it the same way.
         expect(await run({ message: marked })).toMatchObject([{ type: "user_message", message: "fix the build" }]);
         // An agent's text that looks like the mark is not the person's and is not stripped.

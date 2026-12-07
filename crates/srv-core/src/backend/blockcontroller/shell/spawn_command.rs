@@ -347,9 +347,9 @@ impl ShellController {
         }
         // And the git settings that keep a shared folder's own configuration from running a program.
         if obj::meta_get_bool(block_meta, crate::backend::git_program_settings::META_KEY_PTYSHELL_GIT_PROGRAM_SETTINGS, false) {
-            let entries = crate::backend::git_program_settings::entries_over(
+            let entries = crate::backend::git_program_settings::entries_here(
                 |k| cmd.get_env(k).and_then(|v| v.to_str()).map(str::to_string),
-                &crate::backend::git_program_settings::persons_values(),
+                &std::collections::HashMap::new(),
             );
             for (key, value) in entries {
                 cmd.env(key, value);
