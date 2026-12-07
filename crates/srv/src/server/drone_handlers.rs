@@ -371,6 +371,7 @@ pub(crate) fn spawn_run_drain(
 ) {
     let mstore_for_drain = state.mstore.clone();
     let broker_for_drain = state.broker.clone();
+    let state_for_chat = state.clone();
     let run_id_for_drain = handle.run_id.clone();
     let drone_id_for_drain = drone_id;
     tokio::spawn(async move {
@@ -437,6 +438,8 @@ pub(crate) fn spawn_run_drain(
                         "drone_run_update failed"
                     ),
                 }
+                // A drone that is a member of a chat conversation says there how the run ended.
+                crate::server::chat_drones::run_ended(&state_for_chat, &drone_id_for_drain, &run_id_for_drain, last_status, &output, &error);
                 if let Some((ledger, ledger_id)) = &ledger_run {
                     if last_status == RunStatus::Cancelled {
                         ledger.drone_stopped(ledger_id, &row.block_states, &row.error);

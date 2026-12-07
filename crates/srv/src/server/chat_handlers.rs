@@ -76,6 +76,11 @@ impl ChatHandle {
     }
 
     pub(crate) fn post(&self, me: &ChatPrincipal, cmd: CommandChatPostData) -> Result<ChatMessage, ChatError> {
+        self.post_new(me, cmd).map(|(message, _)| message)
+    }
+
+    /// `post`, and whether the message is new: the same `client_id` again answers the stored one (false).
+    pub(crate) fn post_new(&self, me: &ChatPrincipal, cmd: CommandChatPostData) -> Result<(ChatMessage, bool), ChatError> {
         let new = NewMessage {
             body: cmd.body,
             reply_to: cmd.reply_to,
@@ -89,7 +94,7 @@ impl ChatHandle {
             crate::backend::chat::bridge::on_posted(&message, me);
             self.changed(me, &cmd.conversation, Some(&message.id), false);
         }
-        Ok(message)
+        Ok((message, inserted))
     }
 
     pub(crate) fn mark_read(&self, me: &ChatPrincipal, cmd: CommandChatMarkReadData) -> Result<ChatUnread, ChatError> {
@@ -169,9 +174,20 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
         async move { h.message(&person(&ctx)?, cmd).map_err(shown) }
     });
     let h = handle.clone();
+    let st = state.clone();
     engine.register_typed(COMMAND_CHAT_POST, move |cmd: CommandChatPostData, ctx| {
-        let h = h.clone();
-        async move { h.post(&person(&ctx)?, cmd).map_err(shown) }
+        let (h, st) = (h.clone(), st.clone());
+        async move {
+            let me = person(&ctx)?;
+            // The person's own `@drone run <name>` (spec 3.6): refused before anything is stored when it can't run, started once
+            // after the post is stored (a retry of the same post starts nothing).
+            let drone = super::chat_drones::before_post(&st, &cmd.conversation, &cmd.body)?;
+            let (message, inserted) = h.post_new(&me, cmd).map_err(shown)?;
+            if let (Some(drone), true) = (drone, inserted) {
+                super::chat_drones::start_run(&st, &drone, &message.conversation, &message.id).await;
+            }
+            Ok(message)
+        }
     });
     let h = handle.clone();
     engine.register_typed(COMMAND_CHAT_MARKREAD, move |cmd: CommandChatMarkReadData, ctx| {
@@ -199,9 +215,15 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
         async move { h.mute(&person(&ctx)?, cmd).map_err(shown) }
     });
     let h = handle.clone();
-    engine.register_typed(COMMAND_CHAT_ADDMEMBER, move |cmd: CommandChatAddMemberData, ctx| {
-        let h = h.clone();
-        async move { h.add_member(&person(&ctx)?, cmd).map_err(shown) }
+    let st = state.clone();
+    engine.register_typed(COMMAND_CHAT_ADDMEMBER, move |mut cmd: CommandChatAddMemberData, ctx| {
+        let (h, st) = (h.clone(), st.clone());
+        async move {
+            let me = person(&ctx)?;
+            // A drone must exist, and is known by its own name.
+            cmd.member = super::chat_drones::checked_member(&st, cmd.member)?;
+            h.add_member(&me, cmd).map_err(shown)
+        }
     });
     let h = handle;
     engine.register_typed(COMMAND_CHAT_REMOVEMEMBER, move |cmd: CommandChatRemoveMemberData, ctx| {

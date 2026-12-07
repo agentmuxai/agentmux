@@ -158,6 +158,7 @@ pub(crate) mod muxspect_memory;
 pub(crate) mod transcript_tail;
 mod coord_channel_handlers;
 mod bulletin_handlers;
+pub(crate) mod chat_drones;
 pub(crate) mod chat_handlers;
 mod quota_mode_handler;
 mod agent_status_handlers;

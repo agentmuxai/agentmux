@@ -401,3 +401,38 @@ fn a_mention_is_matched_exactly_and_not_as_a_pattern() {
     assert_eq!(s.chat_unread(&c, &me).unwrap().mentions, 0);
     assert_eq!(s.chat_unread(&c, &other).unwrap().mentions, 1);
 }
+
+fn drone(id: &str) -> ChatPrincipal {
+    ChatPrincipal { kind: ChatPrincipalKind::Drone, id: id.to_string(), name: format!("Drone {id}") }
+}
+
+#[test]
+fn only_a_person_adds_a_drone_and_a_drone_posts_as_a_member() {
+    let s = store();
+    let (me, jory, nightly) = (person("me"), agent("jory"), drone("d1"));
+    let c = channel(&s, "ops", &me, vec![jory.clone()]);
+    assert!(matches!(s.chat_add_member(&c, &jory, &nightly, 5), Err(ChatError::Forbidden(_))), "an agent adds nobody");
+    assert!(matches!(s.chat_add_member(&c, &nightly, &person("p2"), 5), Err(ChatError::NotMember)));
+    let joined = s.chat_add_member(&c, &me, &nightly, 6).unwrap();
+    assert!(joined.members.iter().any(|m| m.principal.key() == "drone:d1"));
+    // A drone is not a person: it adds nobody, and posts only once it is a member.
+    assert!(matches!(s.chat_add_member(&c, &nightly, &person("p2"), 7), Err(ChatError::Forbidden(_))));
+    let post = NewMessage { body: "Run r1 finished.".into(), via: Some("drone:r1".into()), ..Default::default() };
+    let (stored, _) = s.chat_post(&c, &nightly, &post, 8).unwrap();
+    assert_eq!((stored.author.kind, stored.via.as_deref()), (ChatPrincipalKind::Drone, Some("drone:r1")));
+    let stranger = NewMessage { body: "hi".into(), ..Default::default() };
+    assert_eq!(s.chat_post(&c, &drone("other"), &stranger, 9).unwrap_err(), ChatError::NotMember);
+    assert_eq!(s.chat_member_conversations(&nightly).unwrap(), vec![c.clone()]);
+    assert!(s.chat_member_conversations(&drone("other")).unwrap().is_empty());
+}
+
+#[test]
+fn an_agent_or_a_drone_starts_a_conversation_only_with_people() {
+    let s = store();
+    let jory = agent("jory");
+    let with = |members: Vec<ChatPrincipal>| NewConversation { kind: ChatConversationKind::Group, name: None, topic: None, members };
+    assert!(s.chat_conversation_create(&with(vec![person("a"), person("b")]), &jory, 5).is_ok());
+    for bad in [agent("fenn"), drone("d1")] {
+        assert!(matches!(s.chat_conversation_create(&with(vec![person("a"), bad]), &jory, 6), Err(ChatError::Forbidden(_))));
+    }
+}

@@ -178,9 +178,9 @@ impl Store {
         if others.len() + 1 > MAX_MEMBERS {
             return Err(ChatError::Invalid(format!("a conversation has at most {MAX_MEMBERS} members")));
         }
-        // An agent adds nobody (spec 4.4): an agent may start a conversation only with itself and the person it answers.
-        if creator.kind == ChatPrincipalKind::Agent && others.iter().any(|o| o.kind == ChatPrincipalKind::Agent) {
-            return Err(ChatError::Forbidden("an agent cannot bring other agents into a conversation".to_string()));
+        // Only a person brings agents or drones in (spec 4.4): an agent may start a conversation only with the people it answers.
+        if creator.kind != ChatPrincipalKind::Person && others.iter().any(|o| o.kind != ChatPrincipalKind::Person) {
+            return Err(ChatError::Forbidden("only a person brings agents or drones into a conversation".to_string()));
         }
         let name = new.name.as_deref().map(|n| clean_line(n, MAX_NAME_CHARS, "a name")).transpose()?.unwrap_or_default();
         let topic = new.topic.as_deref().map(|t| clean_line(t, MAX_TOPIC_CHARS, "a topic")).transpose()?.unwrap_or_default();
@@ -250,6 +250,14 @@ impl Store {
             params![id, clean_line(name, MAX_NAME_CHARS, "a name")?, now_ms, retention_days, system_ref],
         )?;
         Ok(id)
+    }
+
+    /// The ids of the conversations `who` is a member of (not the system ones): where a drone posts its runs.
+    pub fn chat_member_conversations(&self, who: &ChatPrincipal) -> Result<Vec<String>, ChatError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare("SELECT conversation FROM chat_member WHERE kind = ?1 AND id = ?2 ORDER BY conversation ASC")?;
+        let ids = stmt.query_map(params![who.kind.as_str(), who.id], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
+        Ok(ids)
     }
 
     /// Every conversation `me` is in (and the system ones), newest activity first, with `me`'s counts.
@@ -520,8 +528,8 @@ impl Store {
             }
             ChatConversationKind::Group => {}
         }
-        if by.kind == ChatPrincipalKind::Agent {
-            return Err(ChatError::Forbidden("an agent cannot add members".to_string()));
+        if by.kind != ChatPrincipalKind::Person {
+            return Err(ChatError::Forbidden("only a person adds members".to_string()));
         }
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM chat_member WHERE conversation = ?1", params![conversation], |r| r.get(0))?;
         let already = role_in(&conn, conversation, member)?.is_some();
