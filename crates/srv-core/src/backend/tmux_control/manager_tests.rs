@@ -553,7 +553,7 @@ async fn the_backoff_starts_over_after_a_connection_that_lasted_and_not_after_on
 }
 
 #[tokio::test]
-async fn a_connection_that_can_never_work_ends_the_session_and_frees_its_key() {
+async fn a_connection_that_can_never_work_ends_the_session_and_frees_its_key_before_it_says_so() {
     let rig = rig(vec![ConnectError::Fatal("no such session".into())]);
     let manager = Manager::new();
     let key = SessionKey::new("host", "gone");
@@ -565,12 +565,62 @@ async fn a_connection_that_can_never_work_ends_the_session_and_frees_its_key() {
         SessionEvent::Ended(EndReason::Failed("no such session".into()))
     );
     assert!(events.recv().await.is_none(), "nothing after the end");
-    wait_gone(&manager, &key).await;
+    // Attaching again on seeing `Ended` works at once.
+    assert!(manager.get(&key).is_none());
     assert_eq!(rig.connects.load(Ordering::SeqCst), 1, "no second try");
     assert!(
         manager.attach(key, rig.connect.clone(), config()).is_ok(),
         "the key is free again"
     );
+}
+
+#[tokio::test]
+async fn a_stream_that_ends_before_tmux_answers_is_a_drop_never_an_up() {
+    let mut rig = rig(Vec::new());
+    let (_handle, mut events) = Manager::new()
+        .attach(
+            SessionKey::new("host", "work"),
+            rig.connect.clone(),
+            config(),
+        )
+        .unwrap();
+    let mut first = server(&mut rig).await;
+    assert_eq!(
+        first.line().await.as_deref(),
+        Some(set_pause_after(2).as_str())
+    );
+    drop(first);
+    assert!(matches!(next(&mut events).await, SessionEvent::Down { .. }));
+    let mut again = server(&mut rig).await;
+    again.take_handshake(true).await;
+    assert_eq!(
+        next(&mut events).await,
+        SessionEvent::Up {
+            reconnected: false,
+            flow_control: true
+        },
+        "the connection that was never usable does not count as an earlier one"
+    );
+}
+
+#[tokio::test]
+async fn an_exit_before_tmux_answers_ends_the_session_without_an_up() {
+    let mut rig = rig(Vec::new());
+    let (_handle, mut events) = Manager::new()
+        .attach(
+            SessionKey::new("host", "work"),
+            rig.connect.clone(),
+            config(),
+        )
+        .unwrap();
+    let mut server = server(&mut rig).await;
+    server.line().await;
+    server.say("%exit session not found\n").await;
+    assert_eq!(
+        next(&mut events).await,
+        SessionEvent::Ended(EndReason::Exit(Some("session not found".into())))
+    );
+    assert_eq!(rig.connects.load(Ordering::SeqCst), 1);
 }
 
 async fn wait_gone(manager: &Manager, key: &SessionKey) {

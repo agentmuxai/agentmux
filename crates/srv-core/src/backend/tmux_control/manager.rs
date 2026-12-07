@@ -304,6 +304,16 @@ impl Manager {
                 handle: handle.clone(),
             },
         );
+        let registry = self.sessions.clone();
+        let task_key = key;
+        // Run before the session says it ended, so a caller that attaches again on seeing `Ended`
+        // finds the key free.
+        let release: Box<dyn FnOnce() + Send> = Box::new(move || {
+            let mut sessions = registry.lock().unwrap_or_else(|e| e.into_inner());
+            if sessions.get(&task_key).is_some_and(|e| e.id == id) {
+                sessions.remove(&task_key);
+            }
+        });
         let task = Task {
             connect,
             config,
@@ -312,17 +322,9 @@ impl Manager {
             events: events_tx,
             flow: Flow::default(),
             was_up: false,
+            release: Some(release),
         };
-        let registry = self.sessions.clone();
-        let task_key = key;
-        tokio::spawn(async move {
-            task.run().await;
-            let mut sessions = registry.lock().unwrap_or_else(|e| e.into_inner());
-            // A session attached again under the same key since is not ours to remove.
-            if sessions.get(&task_key).is_some_and(|e| e.id == id) {
-                sessions.remove(&task_key);
-            }
-        });
+        tokio::spawn(task.run());
         Ok((handle, events_rx))
     }
 
@@ -371,6 +373,17 @@ struct Task {
     flow: Flow,
     /// A channel has been up before.
     was_up: bool,
+    /// Takes the session out of the manager's registry.
+    release: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl Drop for Task {
+    /// A session whose task is cut off (a panic, the runtime stopping) must not keep its key.
+    fn drop(&mut self) {
+        if let Some(release) = self.release.take() {
+            release();
+        }
+    }
 }
 
 /// What a running connection needs to act on the flow.
@@ -412,6 +425,9 @@ impl Task {
             }
         };
         self.channel.send_replace(None);
+        if let Some(release) = self.release.take() {
+            release();
+        }
         let _ = self.events.send(SessionEvent::Ended(end));
     }
 
@@ -456,7 +472,12 @@ impl Task {
         let (channel, mut events) =
             channel::start(stream.reader, stream.writer, self.config.channel);
         let flow_control = match self.handshake(&channel).await {
-            Ok(flow_control) => flow_control,
+            Ok(Handshake::Answered(flow_control)) => flow_control,
+            Ok(Handshake::Closed) => {
+                // Never up: no `Up`, and a later `Up` is still the first. The channel says why it ended.
+                let reason = closed_reason(&channel, &mut events).await;
+                return finish(reason, started);
+            }
             Err(end) => {
                 channel.close().await;
                 return Outcome::Over(end);
@@ -490,16 +511,17 @@ impl Task {
         }
     }
 
-    /// Sets the pause-after. `Ok(true)` when tmux took it (flow control is on), `Ok(false)` when it
-    /// refused (before 3.2) or the channel closed before it answered (the pump reports why); `Err`
-    /// when the session was ended while it waited.
-    async fn handshake(&mut self, channel: &Channel) -> Result<bool, EndReason> {
+    /// Sets the pause-after. [`Handshake::Answered`] says whether tmux took it (flow control is on)
+    /// or refused it (before 3.2); [`Handshake::Closed`] that the channel closed, or tmux said
+    /// nothing in time, before it answered, so the connection was never usable; `Err` that the
+    /// session was ended while it waited.
+    async fn handshake(&mut self, channel: &Channel) -> Result<Handshake, EndReason> {
         let wait = self.config.channel.reply_timeout + Duration::from_secs(1);
         let asked = channel.request(set_pause_after(self.config.pause_after_secs));
         tokio::select! {
             answer = tokio::time::timeout(wait, asked) => Ok(match answer {
-                Ok(Ok(reply)) => reply.status == ReplyStatus::Ok,
-                _ => false,
+                Ok(Ok(reply)) => Handshake::Answered(reply.status == ReplyStatus::Ok),
+                _ => Handshake::Closed,
             }),
             end = self.interrupted() => Err(end),
         }
@@ -597,6 +619,39 @@ async fn act(action: Option<FlowAction>, link: &Link<'_>) {
             let _ = acks.send(Ack { pane, reply });
         }
     });
+}
+
+/// How the handshake went.
+enum Handshake {
+    /// tmux answered: it took the pause-after (true) or refused it (false).
+    Answered(bool),
+    /// No answer: the channel closed first, or tmux was silent too long.
+    Closed,
+}
+
+/// Why a channel that never came up ended. One that is still open (tmux was only silent) is closed
+/// and reported as a reply timeout.
+async fn closed_reason(
+    channel: &Channel,
+    events: &mut mpsc::UnboundedReceiver<ChannelEvent>,
+) -> CloseReason {
+    let wait = async {
+        loop {
+            match events.recv().await {
+                Some(ChannelEvent::Closed(reason)) => return reason,
+                None => return CloseReason::EndOfStream,
+                Some(_) => {}
+            }
+        }
+    };
+    // A closed channel says so at once; one that does not has not closed.
+    match tokio::time::timeout(Duration::from_millis(200), wait).await {
+        Ok(reason) => reason,
+        Err(_) => {
+            channel.close().await;
+            CloseReason::ReplyTimeout
+        }
+    }
 }
 
 /// How a connection's pump ended.
