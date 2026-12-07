@@ -179,7 +179,7 @@ pub(crate) enum Stand {
 /// something wrong with, or a Vault key the agent could not use itself, is refused whoever owns the drone. A drone that is the
 /// agent's runs now when it stays inside AgentMux, or when this exact graph has been through the person's countdown (never one
 /// that calls another drone, whose steps are not in the graph); anything else asks.
-pub(crate) fn stand(state: &AppState, agent: &str, drone: &DroneDefinition) -> Result<Stand, String> {
+pub(crate) fn stand(state: &AppState, (uid, agent): (&str, &str), drone: &DroneDefinition) -> Result<Stand, String> {
     if let Some(why) = why_check_refuses(state, drone) {
         return Err(format!("FORBIDDEN: the check refuses {:?} for a run an agent starts: {why}", drone.name));
     }
@@ -192,7 +192,7 @@ pub(crate) fn stand(state: &AppState, agent: &str, drone: &DroneDefinition) -> R
     }
     let seen = crate::drone::versions::graph_hash(&drone.graph);
     // An approval is for one graph, and a graph that calls another drone runs steps that are not in it: it never reuses one.
-    let approved = !calls_a_drone(drone) && state.id_store.approval_has(&drone.id, agent, &seen).unwrap_or(false);
+    let approved = !calls_a_drone(drone) && state.id_store.approval_has(&drone.id, uid, &seen).unwrap_or(false);
     Ok(if why_not_fireable(drone).is_some() && !approved { Stand::Asks(crate::server::drone_fire::What::FirstRun) } else { Stand::Now })
 }
 
@@ -206,7 +206,7 @@ pub(crate) fn output_withheld(state: &AppState, agent: &str, drone: &DroneDefini
 /// `fire`: starts the run, or asks the person first, as `stand` decides.
 async fn fire(state: &AppState, who: (&str, &str), body: &Value) -> Result<Value, String> {
     let drone = find(state, body)?;
-    let stand = stand(state, who.1, &drone)?;
+    let stand = stand(state, who, &drone)?;
     let input = input_of(body)?;
     if let Stand::Asks(what) = stand {
         return crate::server::drone_fire::ask(state, who, &drone, input, what).await;

@@ -11,7 +11,7 @@
  *     -> "Quen was shut down"  (expires as any toast)  |  "Couldn't shut down Quen" with the reason  [Retry]
  *
  * Shutdown is the person's own click, so it takes the path their Shut down elsewhere takes
- * (`ObjectService.ShutdownPreview` / `AgentShutdownCommand`, shut-down-agent.ts) with no agent-stop countdown. An agent
+ * (`AgentShutdownPreviewCommand` / `AgentShutdownCommand`, shut-down-agent.ts) with no agent-stop countdown. An agent
  * that was opened again, or is already stopped, by the time of the click is told so instead of failing.
  */
 
@@ -21,7 +21,6 @@ import { setNotificationAction } from "@/app/notification/usenotification";
 import { isParkedMeta } from "@/app/store/agent-parked";
 import { openAgentInActiveTab, sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import { pushNotification } from "@/app/store/flash-notifications";
-import * as services from "@/store/services";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import * as MOS from "@/store/mos";
@@ -92,7 +91,7 @@ async function sortOut(agents: ParkedAgent[]): Promise<{ targets: Target[]; left
 
 async function previewOf(blockId: string): Promise<ShutdownPreview> {
     try {
-        return (await services.ObjectService.ShutdownPreview(blockId)) as ShutdownPreview;
+        return (await RpcApi.AgentShutdownPreviewCommand(TabRpcClient, { blockid: blockId })) as ShutdownPreview;
     } catch {
         // No preview: ask, as if something were running.
         return { working: true, claims: 0, crons_targeting: [] };

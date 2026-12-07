@@ -148,7 +148,7 @@ pub(super) async fn replay(state: &AppState, who: (&str, &str), body: &Value) ->
     };
     let held = std::iter::once(drone.clone()).chain(ran_on.map(|graph| DroneDefinition { graph, ..drone.clone() }));
     for d in held {
-        if matches!(super::stand(state, who.1, &d)?, super::Stand::Asks(_)) {
+        if matches!(super::stand(state, who, &d)?, super::Stand::Asks(_)) {
             return Err(format!("FORBIDDEN: a replay of {:?} starts a run that the person has not let you start yet (not your drone, or a graph that reaches outside AgentMux and has not been through the countdown); fire it, which asks them, and replay once they have let it run", drone.name));
         }
     }

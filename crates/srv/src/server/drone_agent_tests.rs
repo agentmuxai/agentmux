@@ -334,6 +334,10 @@ async fn a_graph_the_person_stopped_is_not_asked_again_by_the_same_agent() {
     crate::backend::sensitive_requests::registry().cancel(&request.id, "uid-stop", 1).unwrap();
     let err = act(&state, me, "fire", &json!({ "drone_id": d.id })).await.unwrap_err();
     assert!(err.starts_with("FORBIDDEN") && err.contains("24 hours"), "{err}");
+    // The memory is of the agent (its uid), not of the name: an agent made later under the same name is not held by it.
+    let successor = act(&state, ("uid-stop-later", "stopper"), "fire", &json!({ "drone_id": d.id })).await.unwrap();
+    assert_eq!(successor["asked"], true, "{successor}");
+    crate::backend::sensitive_requests::registry().cancel(&open_request(&successor).id, "uid-stop-later", 1).unwrap();
     // Another agent is not held by it, and a changed graph is a new question.
     let mut edited = state.id_store.drone_get(&d.id).unwrap().unwrap();
     edited.graph.nodes.push(serde_json::from_value(node("v", json!({ "kind": "variables" }))).unwrap());
@@ -440,7 +444,16 @@ async fn an_agents_own_run_call_follows_the_countdown_a_fire_asked_for() {
     made_by_opaz(&state, &d);
     assert!(run_allowed_for(&state, &agent, &d.id).unwrap_err().contains("Drone tool's fire"));
     let hash = crate::drone::versions::graph_hash(&d.graph);
+    // The approval is the uid's: one given under the name alone does nothing, and an agent the srv knows by no uid asks.
     state.id_store.approval_set(&d.id, "opaz", &hash, 1).unwrap();
+    assert!(run_allowed_for(&state, &agent, &d.id).is_err(), "an approval kept under a name is no one's");
+    let mut meta = crate::backend::obj::MetaMapType::new();
+    meta.insert("agentId".to_string(), json!("uid-opaz-live"));
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), meta, ..Default::default() };
+    state.mstore.insert(&mut block).unwrap();
+    state.reactive_handler.register_agent_full("opaz", &block.oid, None, 1, Some("opaz"), Some("uid-opaz-live"), "test.rundrone").unwrap();
+    assert!(run_allowed_for(&state, &agent, &d.id).is_err(), "the agent has a uid now, and no approval under it");
+    state.id_store.approval_set(&d.id, "uid-opaz-live", &hash, 1).unwrap();
     assert!(run_allowed_for(&state, &agent, &d.id).is_ok(), "this graph has been through the countdown");
     let mut edited = state.id_store.drone_get(&d.id).unwrap().unwrap();
     edited.graph.nodes.push(serde_json::from_value(node("v", json!({ "kind": "variables" }))).unwrap());

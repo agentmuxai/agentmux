@@ -14,7 +14,6 @@
 
 import { errorDetail } from "@/app/notification/toast-debug";
 import { pushNotification } from "@/app/store/flash-notifications";
-import * as services from "@/store/services";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { quitNoticeMessage, type QuitSummary } from "../commands/global/quit";
@@ -82,7 +81,7 @@ async function shutDown(blockId: string, name: string, stopBackground: boolean):
 export async function requestShutdown(blockId: string, name: string, askIn: string = blockId): Promise<void> {
     let preview: ShutdownPreview;
     try {
-        preview = (await services.ObjectService.ShutdownPreview(blockId)) as ShutdownPreview;
+        preview = (await RpcApi.AgentShutdownPreviewCommand(TabRpcClient, { blockid: blockId })) as ShutdownPreview;
     } catch {
         // No preview: ask, as if something were running.
         preview = { working: true, claims: 0, crons_targeting: [] };

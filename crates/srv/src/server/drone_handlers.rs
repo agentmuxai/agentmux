@@ -456,7 +456,9 @@ pub(crate) fn run_allowed_for(state: &AppState, ctx: &RpcContext, drone_id: &str
     let Ok(Some(drone)) = state.id_store.drone_get(drone_id) else {
         return Ok(());
     };
-    match crate::server::drone_agent::stand(state, &agent, &drone)? {
+    // The uid its approvals are kept under; an agent the srv has no uid for has none, so it asks.
+    let uid = state.reactive_handler.get_agent(&agent).and_then(|a| a.uid).unwrap_or_default();
+    match crate::server::drone_agent::stand(state, (&uid, &agent), &drone)? {
         crate::server::drone_agent::Stand::Now => Ok(()),
         crate::server::drone_agent::Stand::Asks(_) => Err(format!(
             "FORBIDDEN: an agent can't run {:?} from here: it is not yours, or it reaches outside AgentMux and the person has not let you run it. Use the Drone tool's fire: it asks the person, who has a few seconds to stop it",

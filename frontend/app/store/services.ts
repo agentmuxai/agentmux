@@ -135,11 +135,6 @@ class ObjectServiceType {
         return MOS.callBackendService("object", "ShutdownAgent", Array.from(arguments))
     }
 
-    // what a shutdown would end, for the confirm: {working, claims, crons_targeting}
-    ShutdownPreview(blockId: string): Promise<any> {
-        return MOS.callBackendService("object", "ShutdownPreview", Array.from(arguments))
-    }
-
     // get wave object by oref
     GetObject(oref: string): Promise<MuxObj> {
         return MOS.callBackendService("object", "GetObject", Array.from(arguments))
