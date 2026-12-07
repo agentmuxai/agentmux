@@ -749,7 +749,8 @@ fn task_text(v: &Value, id: &str, now_ms: i64) -> String {
     for (key, label) in [("repo", "repo"), ("branch", "branch"), ("pr_url", "PR"), ("doc", "document")] {
         let val = s(&card, key);
         if !val.is_empty() {
-            links.push(format!("{label}: {val}"));
+            let note = if key == "doc" { doc_note(&val) } else { "" };
+            links.push(format!("{label}: {val}{note}"));
         }
     }
     if !links.is_empty() {
@@ -1081,6 +1082,29 @@ fn task_name(v: &Value, id: &str) -> String {
     }
 }
 
+/// What follows a document's path in a task's text for an agent that can't open that path. A task's document is a
+/// path on the host, written by the agent that made it; an agent in a container sees only its own mounts, so the
+/// path often leads nowhere there. It is told so, and who can send the file, instead of finding out by failing to read.
+const UNREADABLE_DOC: &str = " (a path on the host that this container can't open: ask whoever gave you the task, or \
+     its leader, to send the file to you with Message files)";
+
+/// [`UNREADABLE_DOC`] when `in_container` and `readable` says the path can't be opened here, else nothing.
+fn unreadable_note(doc: &str, in_container: bool, readable: impl Fn(&str) -> bool) -> &'static str {
+    if in_container && !readable(doc) {
+        UNREADABLE_DOC
+    } else {
+        ""
+    }
+}
+
+/// [`unreadable_note`] for this process. Not in this crate's own tests: other tests set `AGENTMUX_IN_CONTAINER` in
+/// the one process they all share, so reading it here would make a text test depend on which test ran beside it; the rule is
+/// tested on `unreadable_note` itself.
+fn doc_note(doc: &str) -> &'static str {
+    let in_container = !cfg!(test) && crate::self_keys::in_container();
+    unreadable_note(doc, in_container, |p| std::path::Path::new(p).is_file())
+}
+
 /// What a claimed task starts after, with each one's document: a build's agent
 /// reads its spec there, however the build reached it. Empty when it starts
 /// after nothing.
@@ -1092,7 +1116,7 @@ fn starts_after_text(after: Option<&Value>) -> String {
                 .map(|t| {
                     let s = |k: &str| t.get(k).and_then(|x| x.as_str()).unwrap_or("");
                     let num = t.get("num").and_then(|n| n.as_i64()).map(|n| format!("#{n} ")).unwrap_or_default();
-                    let doc = Some(s("doc")).filter(|d| !d.is_empty()).map(|d| format!(", document: {d}")).unwrap_or_default();
+                    let doc = Some(s("doc")).filter(|d| !d.is_empty()).map(|d| format!(", document: {d}{}", doc_note(d))).unwrap_or_default();
                     format!("- {num}\"{}\" ({}{doc})", s("title"), s("state"))
                 })
                 .collect()
@@ -1242,6 +1266,17 @@ mod tests {
         assert!(starts_after_text(Some(&no_doc)).contains("- #3 \"Fix first\" (done)"));
         assert_eq!(starts_after_text(Some(&serde_json::json!([]))), "");
         assert_eq!(starts_after_text(None), "", "an older srv sends none");
+    }
+
+    #[test]
+    fn an_agent_in_a_container_is_told_when_a_tasks_document_is_a_host_path_it_cannot_open() {
+        let host_path = "C:/Users/me/.agentmux/agents/other/SPEC_X.md";
+        // In a container, with a path that does not open there: told, and told what to do.
+        let note = unreadable_note(host_path, true, |_| false);
+        assert!(note.contains("can't open") && note.contains("Message files"), "{note}");
+        // A path that does open there (a mount), or an agent on the host: nothing added.
+        assert_eq!(unreadable_note(host_path, true, |_| true), "");
+        assert_eq!(unreadable_note(host_path, false, |_| false), "");
     }
 
     #[test]

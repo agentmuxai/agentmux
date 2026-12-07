@@ -5,7 +5,9 @@
 # a nightly build-and-test key. It runs every six hours and after each release run: a release changes Cargo.lock, so every
 # push after it saves a second ~4 GB copy of main's caches beside the old one, and that is what pushes the repository past
 # 10 GB (2026-12-06: the nightly's macOS cache was gone when the nightly started; a daily run, which did not fire that day,
-# was not often enough). The rules are in scripts/actions-cache-cleanup.mjs (and tested in
+# was not often enough). It also runs when the nightly finishes: GitHub dropped most scheduled runs of 12-06 (one ran in 26 hours),
+# and a cache the nightly saves is read once a day, so it is the first one GitHub evicts when the next release's second copy of
+# main's caches passes 10 GB. The rules are in scripts/actions-cache-cleanup.mjs (and tested in
 # scripts/actions-cache-cleanup.test.mjs); the totals before and after are in the log.
 name: Actions cache clean-up
 
@@ -13,7 +15,7 @@ on:
   schedule:
     - cron: '30 */6 * * *' # every six hours, at :30 (the top of the hour is where GitHub drops scheduled runs)
   workflow_run:
-    workflows: [Release]
+    workflows: [Release, 'CI — nightly cross-platform build + test']
     types: [completed]
   workflow_dispatch:
     inputs:

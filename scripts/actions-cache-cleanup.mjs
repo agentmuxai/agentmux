@@ -7,7 +7,7 @@
 // pull request run saves belongs to that pull request alone (no other ref can read it), yet each is a gigabyte, so a few days of
 // pull requests push out the nightly's warm macOS cache, which takes hours to rebuild. This removes what nobody will read again:
 //   - caches of a pull request that is closed or merged;
-//   - caches of a pull request or a merge queue group not used for three days (a queue group's ref is one-shot: one day);
+//   - caches of a pull request or a merge queue group not used for three days (a queue group's ref is one-shot: two hours);
 //   - caches of any other ref (main, tags) not used for eight days;
 //   - on one ref, a cache superseded by a newer one of the same family (the same key but for its last eight hex digits, which
 //     follow the lockfile and the manifests: a release changes them, and every push after one saves a new copy) once it is
@@ -24,6 +24,9 @@ const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
 /** What the caches may total after a clean-up: under GitHub's 10 GB cap, with room for what one day's runs save. */
 export const BUDGET = 8e9;
+
+/** A merge queue group's ref is used by one run and never again: its caches go once they are this idle. */
+const QUEUE_IDLE = 2 * HOUR;
 
 /** The nightly's build-and-test caches: never removed here. */
 export function isNightlyKey(key) {
@@ -44,7 +47,7 @@ export function choose(caches, pullState, now) {
             if (pullState(Number(pull[1])) !== "open") out.push({ cache, why: "its pull request is closed" });
             else if (idle > 3 * DAY) out.push({ cache, why: "unused for 3 days" });
         } else if (cache.ref.startsWith("refs/heads/gh-readonly-queue/")) {
-            if (idle > DAY) out.push({ cache, why: "a merge queue group's, unused for a day" });
+            if (idle > QUEUE_IDLE) out.push({ cache, why: "a merge queue group's, unused for 2 hours" });
         } else if (idle > 8 * DAY) {
             out.push({ cache, why: "unused for 8 days" });
         }

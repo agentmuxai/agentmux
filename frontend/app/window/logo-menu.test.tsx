@@ -756,6 +756,36 @@ describe("the menu button's glyph", () => {
         );
     });
 
+    it("puts the mark's left edge on a whole device pixel at every chrome zoom and pixel ratio (left of the tabs)", () => {
+        const scss = scssText();
+        const rule = scss.match(/\.logo-menu-anchor:not\(\.logo-menu-anchor--right\) \{([^}]*)\}/)?.[1];
+        expect(rule, "the left anchor rule").toBeTruthy();
+        const prop = (name: string) => rule!.match(new RegExp(`${name}: ([^;]+);`))![1].replace(/\s+/g, " ").trim();
+        const vars: Record<string, string> = {};
+        for (const name of ["--mark-cell", "--mark-size"]) vars[name] = declared(scss, name);
+        const whole = (v: number, snap: number) => Math.abs(v / snap - Math.round(v / snap)) < 1e-6;
+        for (const dpr of [1, 1.25, 1.5, 2, 3]) {
+            for (const zoom of [0.5, 0.6, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.33, 1.5, 1.75, 2]) {
+                const snap = 1 / (dpr * zoom);
+                const at = `dpr ${dpr}, zoom ${zoom}`;
+                const env = { ...vars, "--snap-chrome": `${snap}px` };
+                const size = evaluate("var(--mark-size)", env);
+                const margin = evaluate(prop("margin-left"), env);
+                const width = evaluate(prop("width"), env);
+                // The margin is a whole number of device pixels, and at least one.
+                expect(whole(margin, snap) && margin >= snap - 1e-6, at).toBe(true);
+                // The room each side of the mark in the anchor is a whole number of device pixels too (never negative),
+                // so the mark's origin, the margin plus that room, is whole.
+                const room = (width - size) / 2;
+                expect(room, at).toBeGreaterThanOrEqual(-1e-6);
+                expect(whole(room, snap), at).toBe(true);
+                expect(whole(margin + room, snap), at).toBe(true);
+                // And it is what it was where the pixels were whole already: 26px wide around the 20px mark at 1x, 100%.
+                if (dpr === 1 && zoom === 1) expect([margin, width], at).toEqual([1, 26]);
+            }
+        }
+    });
+
     it("takes its colour from the theme's primary colour, as the three bars did, brighter on hover", () => {
         const scss = readFileSync(join(process.cwd(), "frontend/app/window/logo-menu.scss"), "utf8");
         expect(scss).toMatch(/\.logo-menu-btn \{[^}]*color: var\(--accent-color\);/);
