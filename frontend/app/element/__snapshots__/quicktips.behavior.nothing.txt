@@ -197,7 +197,7 @@ shortcutFor pane:close
         <div class="flex items-center gap-3 p-3 rounded-md bg-panel hover:bg-highlightbg transition-colors">
           <div class="text-[20px] min-w-[32px] h-[32px] flex items-center justify-center rounded-md border [&_svg]:h-[16px] text-secondary bg-hover border-border [&_svg]:fill-secondary [&_svg_#arrow1]:fill-primary [&_svg_#arrow2]:fill-primary">
             <i class="fa-brands fa-discord fa-fw">
-          <a target="_blank" rel="noopener" class="hover:text-accent-400 hover:underline transition-colors font-medium" href="https://discord.com/invite/96erama9Ar">
+          <a target="_blank" rel="noopener" class="hover:text-accent-400 hover:underline transition-colors font-medium" href="https://agentmux.ai/discord">
             "Join Our Discord"
         <div class="flex items-center gap-3 p-3 rounded-md bg-panel hover:bg-highlightbg transition-colors">
           <div class="text-[20px] min-w-[32px] h-[32px] flex items-center justify-center rounded-md border [&_svg]:h-[16px] text-secondary bg-hover border-border [&_svg]:fill-secondary [&_svg_#arrow1]:fill-primary [&_svg_#arrow2]:fill-primary">

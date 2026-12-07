@@ -23,7 +23,7 @@ const MORE_TIPS: { icon: string; lead: string; text: string }[] = [
 ];
 
 const HELP_LINKS: { icon: string; label: string; href: string }[] = [
-    { icon: "fa-brands fa-discord", label: "Join Our Discord", href: "https://discord.com/invite/96erama9Ar" },
+    { icon: "fa-brands fa-discord", label: "Join Our Discord", href: "https://agentmux.ai/discord" },
     { icon: "fa-solid fa-sliders", label: "Configuration Options", href: "https://docs.agentmux.ai/config" },
     { icon: "fa-solid fa-keyboard", label: "All Keybindings", href: "https://docs.agentmux.ai/keybindings" },
     { icon: "fa-solid fa-book", label: "Full Documentation", href: "https://docs.agentmux.ai" },
