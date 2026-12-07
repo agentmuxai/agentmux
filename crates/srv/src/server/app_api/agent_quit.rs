@@ -19,7 +19,7 @@ pub(crate) const ENDING_AN_AGENT_IS_THE_PERSONS: &str =
 pub(crate) const READING_WHAT_A_SHUTDOWN_ENDS_IS_THE_PERSONS: &str =
     "only the person's window reads what a shutdown would end: to see another agent's work use Agents list";
 
-fn summary_of(result: Result<self_quit::QuitSummary, String>) -> Result<serde_json::Value, String> {
+fn summary_of<T: serde::Serialize>(result: Result<T, String>) -> Result<serde_json::Value, String> {
     result.map(|summary| serde_json::to_value(&summary).unwrap_or_default())
 }
 
@@ -46,7 +46,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let state = preview_state.clone();
         async move {
             ctx.operator_only(READING_WHAT_A_SHUTDOWN_ENDS_IS_THE_PERSONS)?;
-            Ok(serde_json::to_value(self_quit::preview(&state, &cmd.blockid).await).unwrap_or_default())
+            summary_of(Ok(self_quit::preview(&state, &cmd.blockid).await))
         }
     });
 }
