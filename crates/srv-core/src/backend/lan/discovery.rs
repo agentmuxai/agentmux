@@ -800,6 +800,7 @@ impl LanDiscovery {
         base_url: &str,
         lan_key: &str,
     ) -> Option<PeerAgents> {
+        if super::envelope_send::may_send(base_url, super::gate::Surface::Names).await.is_err() { return None; } // not trusted: listed, and nothing asked of it
         let url = format!("{base_url}/agentmux/reactive/agent-names");
         let resp = match super::envelope_send::attach(http.get(&url).header(agentmux_common::AUTH_KEY_HEADER, lan_key), base_url).send().await {
             Ok(r) => r,
@@ -1690,6 +1691,7 @@ impl LanDiscoveryController {
         let mut answered = false;
         {
             use futures_util::StreamExt as _;
+            let peers = &super::envelope_send::permitted(peers, super::gate::Surface::Names).await;
             let mut inflight = query_peers_concurrently(peers, agent_id, http);
             while let Some((peer_url, _auth_key, result)) = inflight.next().await {
                 let Ok(resp) = result else { continue };

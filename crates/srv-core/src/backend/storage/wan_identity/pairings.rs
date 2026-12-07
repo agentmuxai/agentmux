@@ -247,12 +247,57 @@ impl WanIdentityStore {
             .optional()?)
     }
 
+    /// Note that the account's directory listed `install_id` live at `now`. Written at most once a minute per install.
+    pub fn lan_live_seen(&self, install_id: &str, now: i64) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute(
+            "INSERT INTO wan_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE value < excluded.value - 60",
+            params![format!("lan_live:{install_id}"), now],
+        )?;
+        Ok(())
+    }
+
+    /// When the directory last listed `install_id` live, if it did.
+    pub fn lan_live_at(&self, install_id: &str) -> Result<Option<i64>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(conn.query_row("SELECT value FROM wan_meta WHERE key = ?1", params![format!("lan_live:{install_id}")], |r| r.get(0)).optional()?)
+    }
+
+    /// The directory said, definitely, that `install_id` is not live (not listed, or revoked): what it listed before no longer counts.
+    pub fn lan_live_forget(&self, install_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("DELETE FROM wan_meta WHERE key = ?1", params![format!("lan_live:{install_id}")])?;
+        Ok(())
+    }
+
     /// When the gate first ran on this machine (seconds), stamped the first time it is asked: the start of the grace of
     /// section 10. Never moves.
     pub fn lan_gate_started_at(&self, now: i64) -> Result<i64, StoreError> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute("INSERT OR IGNORE INTO wan_meta (key, value) VALUES ('lan_gate_started_at', ?1)", params![now])?;
         Ok(conn.query_row("SELECT value FROM wan_meta WHERE key = 'lan_gate_started_at'", [], |r| r.get(0))?)
+    }
+
+    /// The installs pinned when the gate first ran: the ones "pinned before pairing existed" (section 10) means. Taken once; a later call
+    /// changes nothing, so a pin made after that never becomes `legacy`.
+    pub fn lan_legacy_snapshot(&self, installs: &[String], now: i64) -> Result<(), StoreError> {
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let taken: Option<i64> = tx.query_row("SELECT value FROM wan_meta WHERE key = 'lan_legacy_taken'", [], |r| r.get(0)).optional()?;
+        if taken.is_none() {
+            for id in installs {
+                tx.execute("INSERT OR IGNORE INTO wan_meta (key, value) VALUES (?1, ?2)", params![format!("lan_legacy:{id}"), now])?;
+            }
+            tx.execute("INSERT INTO wan_meta (key, value) VALUES ('lan_legacy_taken', ?1)", params![now])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Whether `install_id` was one of the installs pinned when the gate first ran.
+    pub fn lan_legacy_has(&self, install_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(conn.query_row("SELECT 1 FROM wan_meta WHERE key = ?1", params![format!("lan_legacy:{install_id}")], |_| Ok(())).optional()?.is_some())
     }
 }
 
@@ -366,5 +411,15 @@ mod tests {
         let (_d, s) = store();
         assert_eq!(s.lan_gate_started_at(100).unwrap(), 100);
         assert_eq!(s.lan_gate_started_at(900).unwrap(), 100);
+    }
+
+    #[test]
+    fn the_pins_of_the_first_start_are_the_legacy_ones_and_no_later_pin_joins_them() {
+        let (_d, s) = store();
+        s.lan_legacy_snapshot(&["old-1".to_string(), "old-2".to_string()], 100).unwrap();
+        s.lan_legacy_snapshot(&["new-3".to_string()], 900).unwrap();
+        assert!(s.lan_legacy_has("old-1").unwrap() && s.lan_legacy_has("old-2").unwrap());
+        assert!(!s.lan_legacy_has("new-3").unwrap(), "pinned after the gate first ran");
+        assert!(!s.lan_legacy_has("never").unwrap());
     }
 }

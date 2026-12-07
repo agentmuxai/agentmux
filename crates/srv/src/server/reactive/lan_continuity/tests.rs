@@ -646,11 +646,12 @@ async fn a_machine_sender_is_approved_only_while_its_install_is_trusted_here() {
     state.lan_discovery.seed_lan_pubkey_with_cert_for_test(sender, public.to_vec(), Some(vouched));
     assert!(!crate::server::quiet_remote::install_approved(&state, sender).await, "an install this machine has never seen is new, not approved");
     let installed = sender_wan.instance_ensure("starpower").unwrap();
-    receiver.agent_instance_pin_get_or_set("clare", "stable", &installed.instance_id, &installed.host_hint, now()).unwrap();
-    assert!(crate::server::quiet_remote::install_approved(&state, sender).await, "an install pinned here is trusted");
+    // A pin made now is not enough (the gate has already run); pairing it as one of my own machines is.
+    receiver.lan_pairing_put(&crate::backend::storage::wan_identity::pairings::Pairing { install_id: installed.instance_id.clone(), public_key: String::new(), host_hint: installed.host_hint.clone(), person_id: "loc:test".into(), person_name: "Test".into(), nickname: "test".into(), relation: crate::backend::storage::wan_identity::pairings::Relation::Own, made: crate::backend::storage::wan_identity::pairings::Made::Hand, paired_at: now(), last_seen_at: now(), seal: String::new() }).unwrap();
+    assert!(crate::server::quiet_remote::install_approved(&state, sender).await, "an install paired here is trusted");
     receiver.known_instance_observe(&installed.instance_id, &installed.host_hint, now()).unwrap();
     receiver.known_instance_record_revocation_check(&installed.instance_id, true, now()).unwrap();
-    assert!(!crate::server::quiet_remote::install_approved(&state, sender).await, "a revoked install is not approved, though still pinned");
+    assert!(!crate::server::quiet_remote::install_approved(&state, sender).await, "a revoked install is not approved, though still paired");
     // A certificate for another key is no proof for this one.
     let (other, _) = generate_lan_keypair([8u8; 32]);
     state.lan_discovery.seed_lan_pubkey_with_cert_for_test(sender, public.to_vec(), Some(cert(&sender_wan, sender, &other, now())));

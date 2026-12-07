@@ -1,6 +1,6 @@
 # Spec: Several people on one LAN, and a pairing-code gate before another machine is trusted (task #2848; build #2849)
 
-**Status:** draft for the operator's "looks good". Written against agentmux `main` at `8357099d15`. Author: Lazo@Area54. Security review of sections 4 to 8: AgentY.
+**Status:** approved 2026-12-07. Written against agentmux `main` at `8357099d15`. Author: Lazo@Area54. Security review of sections 4 to 8: AgentY.
 **Builds on:** `SPEC_LAN_KEY_CONTINUITY_2026_10_29.md` (the trusted-install rule and the pins), `SPEC_JEKT_LAN_TIER_SIGNING_2026_08_15.md` (the agent keys and the markers), `SPEC_LAN_JEKT_SIGNED_BY_SRV_2026_10_25.md`, `SPEC_WAN_JEKT_VERIFICATION_2026_09_24.md` (the install key and the account's directory), `SPEC_VAULT_SHARED_ACROSS_MACHINES_LAN_AND_CLOUD_2026_11_01.md` §8.2 (the code that both screens show).
 **Used by:** the Chat spec (#49450), which needs the person, the verdict and the gate of sections 3, 6 and 9.
 
@@ -111,7 +111,7 @@ One record per paired install, in the WAN identity store beside the install pins
 
 ### 5.1 Which install sent a request
 
-Every request on the LAN routes carries an envelope: the sender's install id, a time, and an install-key signature over the method, the path, a hash of the body, the time and the *receiver's* install id (so one cannot be replayed to another machine). srv checks the time (within five minutes) and the signature, then maps the install id to a state (3.2). Where the envelope is absent (a host from before this spec), the origin is read as today: the certificate and `lan_install_sig` a lookup carries, then the install an existing pin was bound to (`storage/lan_peer_pin_installs.rs`), and when none proves an install the request is **unproven**. An unproven request is treated as `unpaired`, with one exception: an older own host is covered by `legacy` (section 10).
+Every request on the LAN routes carries an envelope: the sender's install id, a time, a value used once, and an install-key signature over the method, the path, a hash of the body, the time, that value and the *receiver's* install id. It cannot be replayed to another machine, a second time to this one, or with another body: a request that carries files is bound by a hash of the request in front of them. srv checks the time (within five minutes) and the signature, then maps the install id to a state (3.2). Where the envelope is absent (a host from before this spec), the origin is read as today: the certificate and `lan_install_sig` a lookup carries, then the install an existing pin was bound to (`storage/lan_peer_pin_installs.rs`), and when none proves an install the request is **unproven**. An unproven request is treated as `unpaired`, with one exception: a request that carries no envelope from an address whose announcement carries no install id (a host from before install ids), while the grace of section 10 runs. A sender that announces an install id is never excused for sending no envelope.
 
 ### 5.2 What each state may do
 

@@ -104,6 +104,7 @@ pub fn signed_request(sender_id: &str, private_key_b64: &str, target: &str, text
 /// Sends one signed request to the peer and says whether it delivered, with the
 /// peer's reason when it didn't.
 pub async fn send(http: &reqwest::Client, route: &PeerRoute, req: &InjectionRequest) -> Result<(), String> {
+    super::envelope_send::may_send(&route.url, super::gate::Surface::Broadcast).await?;
     let request = http
         .post(format!("{}/agentmux/reactive/inject", route.url))
         .header(agentmux_common::AUTH_KEY_HEADER, &route.auth_key)

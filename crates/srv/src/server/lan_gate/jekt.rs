@@ -10,7 +10,7 @@
 
 use serde_json::{json, Value};
 
-use super::classify::{classify, compat_open, Classified};
+use super::classify::{classify, Classified};
 use crate::backend::lan::gate::{verdict, PeerState, Surface, Verdict, NOT_PAIRED};
 use crate::backend::reactive::types::{InjectionRequest, LanOrigin};
 use crate::server::AppState;
@@ -80,8 +80,8 @@ pub(crate) async fn late(state: &AppState, auth_via: ReactiveAuthVia, req: &mut 
     }
     let classified = match &install {
         Some(id) => classify(state, id).await,
-        // Nothing proved an install. A host from before envelopes is covered while it is still within its grace.
-        None if req.lan_origin == LanOrigin::NoEnvelope && compat_open(state) => Classified { state: PeerState::Legacy, why: String::new(), pairing: None },
+        // Nothing proved an install. Only a host from before envelopes, within its grace, is covered, as the layer told it apart.
+        None if req.lan_origin == LanOrigin::OldHost => Classified { state: PeerState::Legacy, why: String::new(), pairing: None },
         None => {
             let reason = match &req.lan_origin {
                 LanOrigin::Refused(why) => format!("{NOT_PAIRED}: {why}"),

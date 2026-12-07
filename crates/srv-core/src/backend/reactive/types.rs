@@ -62,9 +62,12 @@ impl std::fmt::Display for JektTier {
 /// (`backend::lan::envelope`, SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE section 5.1). Set by srv's LAN gate; never from a body.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum LanOrigin {
-    /// No envelope: a host from before envelopes, or a request that did not come by a LAN route.
+    /// No envelope, and nothing that excuses it.
     #[default]
     NoEnvelope,
+    /// No envelope, from an address whose announcement carries no install id: a host from before envelopes, within the grace
+    /// (`lan_gate::classify::old_host`). Never set for a sender that announces an install id.
+    OldHost,
     /// The envelope held: this install sent it.
     Install(String),
     /// An envelope was sent and did not hold; the sentence says why.

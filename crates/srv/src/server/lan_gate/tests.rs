@@ -11,7 +11,7 @@ use axum::http::{Request, StatusCode};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use tower::ServiceExt;
 
-use super::classify::{classify, compat_open, forget_directory_for_test, seed_directory_for_test, Dir, GRACE_SECS};
+use super::classify::{answers_len_for_test, cached_for_test, classify, classify_from, compat_open, forget_directory_for_test, lookup_allowed_for_test, seed_directory_for_test, Dir, GRACE_SECS};
 use super::{admit, jekt, Admit};
 use crate::backend::lan::envelope;
 use crate::backend::lan::gate::{PeerState, Surface};
@@ -186,12 +186,84 @@ async fn the_directorys_answer_is_kept_and_a_slow_one_is_unknown() {
 #[tokio::test]
 async fn a_fresh_machine_with_no_pins_has_no_one_to_be_lenient_to() {
     let (state, _d, wan, _me) = machine();
-    assert!(!compat_open(&state));
+    let (fresh, _d2, _w2, _m2) = machine();
+    assert!(!compat_open(&fresh), "no pins: no one to be lenient to");
     let (_, id) = peer(13);
     wan.agent_instance_pin_get_or_set("clare", "stable", &id, "starpower", now()).unwrap();
     assert!(compat_open(&state), "a pinned install nobody has classified yet");
     wan.lan_pairing_put(&pairing(&id, Relation::Own, "loc:a")).unwrap();
     assert!(!compat_open(&state), "once it is classified, nothing is left");
+}
+
+#[tokio::test]
+async fn a_peer_the_directory_listed_live_stays_account_for_a_day_while_it_cannot_be_reached() {
+    use crate::server::lan_gate::classify::STALE_LIVE_SECS;
+    let (state, _d, wan, _me) = machine();
+    let (_, id) = peer(60);
+    seed_directory_for_test(&id, Dir::Live);
+    assert_eq!(classify(&state, &id).await.state, PeerState::Account);
+    // The directory cannot be reached (an error or a timeout): what it listed live a moment ago stands.
+    seed_directory_for_test(&id, Dir::Unknown);
+    assert_eq!(classify(&state, &id).await.state, PeerState::Account);
+    // Up to 24 hours from its last good answer, and no longer.
+    wan.conn_for_test().execute("UPDATE wan_meta SET value = ?1 WHERE key = ?2", rusqlite::params![now() - STALE_LIVE_SECS + 60, format!("lan_live:{id}")]).unwrap();
+    assert_eq!(classify(&state, &id).await.state, PeerState::Account, "23 hours 59 minutes");
+    wan.conn_for_test().execute("UPDATE wan_meta SET value = ?1 WHERE key = ?2", rusqlite::params![now() - STALE_LIVE_SECS - 60, format!("lan_live:{id}")]).unwrap();
+    assert_eq!(classify(&state, &id).await.state, PeerState::Unpaired, "a day and a minute");
+    // An install the directory never listed gets nothing from an outage.
+    let (_, never) = peer(61);
+    seed_directory_for_test(&never, Dir::Unknown);
+    assert_eq!(classify(&state, &never).await.state, PeerState::Unpaired);
+    // A definite answer applies at once, and what was listed before does not come back.
+    let (_, gone) = peer(62);
+    seed_directory_for_test(&gone, Dir::Live);
+    assert_eq!(classify(&state, &gone).await.state, PeerState::Account);
+    seed_directory_for_test(&gone, Dir::NotLive);
+    assert_eq!(classify(&state, &gone).await.state, PeerState::Unpaired, "not listed: at once");
+    seed_directory_for_test(&gone, Dir::Unknown);
+    assert_eq!(classify(&state, &gone).await.state, PeerState::Unpaired, "an outage after a definite no does not undo it");
+    let (_, revoked) = peer(63);
+    seed_directory_for_test(&revoked, Dir::Live);
+    assert_eq!(classify(&state, &revoked).await.state, PeerState::Account);
+    seed_directory_for_test(&revoked, Dir::Revoked);
+    assert_eq!(classify(&state, &revoked).await.state, PeerState::Unpaired, "revoked: at once");
+    for id in [&id, &never, &gone, &revoked] {
+        forget_directory_for_test(id);
+    }
+}
+
+#[tokio::test]
+async fn the_fleet_feed_gives_a_caller_that_is_not_my_own_fleet_the_names_and_states_and_no_lines_or_port() {
+    use crate::backend::fleet_feed::FleetObservation;
+    let (state, _d, wan, me) = machine();
+    state.fleet_feed.observe_fleet(FleetObservation {
+        agents: vec![("lazo".to_string(), None)],
+        channels_running: 1,
+        agent_status: Default::default(),
+        agent_lines: [("lazo".to_string(), "Fixing the login race".to_string())].into_iter().collect(),
+    });
+    let app = crate::server::build_router(state.clone());
+    let (own_seed, own) = peer(64);
+    let (stranger_seed, _) = peer(65);
+    wan.lan_pairing_put(&pairing(&own, Relation::Own, "loc:a")).unwrap();
+    let get = |seed: [u8; 32]| {
+        let (app, state, me) = (app.clone(), state.clone(), me.clone());
+        async move {
+            let headers = envelope::sign(&seed, "GET", "/agentmux/fleet", b"", &me, now());
+            call(&app, &state, "GET", "/agentmux/fleet", "", headers).await
+        }
+    };
+    let (status, full) = get(own_seed).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(full["agent_lines"]["lazo"], "Fixing the login race", "my own fleet reads it as before");
+    let (status, minimal) = get(stranger_seed).await;
+    assert_eq!(status, StatusCode::OK, "a phone must still read the names");
+    assert_eq!(minimal["agents"], serde_json::json!(["lazo"]));
+    assert!(minimal.get("agent_lines").is_none() && minimal.get("viewer_port").is_none(), "{minimal}");
+    // No envelope and nothing pinned: the minimum.
+    let (status, bare) = call(&app, &state, "GET", "/agentmux/fleet", "", vec![]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(bare.get("agent_lines").is_none(), "{bare}");
 }
 
 // ── The call Chat makes ────────────────────────────────────────────────────────────────────────
@@ -256,7 +328,7 @@ async fn an_unsigned_jekt_is_attributed_by_its_envelope_never_by_the_name_it_cla
     assert!(state.mstore.lan_pin_bind("pats-agent", "key", &PinInstall { instance_id: own.clone(), host_hint: "starpower".into() }, now()).unwrap());
     let mut req = lan_request(LanOrigin::NoEnvelope);
     req.lan_verified = None;
-    // The pin makes this machine "have a pinned install", so compat is open; the claim does not make the request that install's.
+    // The claim does not make the request that install's, and no envelope is no proof.
     wan.lan_pairing_end(&own, now(), "me").unwrap();
     let refused = jekt::late(&state, ReactiveAuthVia::LanKey, &mut req).await;
     assert!(refused.is_err(), "no envelope, no proof, no leniency left once the pinned install is classified");
@@ -381,7 +453,15 @@ async fn another_persons_install_never_vouches_for_a_key_of_my_own_agents() {
 // ── The routes ─────────────────────────────────────────────────────────────────────────────────
 
 async fn call(app: &axum::Router, state: &AppState, method: &str, path: &str, body: &str, headers: Vec<(&'static str, String)>) -> (StatusCode, serde_json::Value) {
+    call_from(app, state, method, path, body, headers, None).await
+}
+
+/// [`call`] from the address `from`, as the connection layer would say it.
+async fn call_from(app: &axum::Router, state: &AppState, method: &str, path: &str, body: &str, headers: Vec<(&'static str, String)>, from: Option<&str>) -> (StatusCode, serde_json::Value) {
     let mut b = Request::builder().method(method).uri(path).header("X-AuthKey", state.lan_key.clone()).header("Content-Type", "application/json");
+    if let Some(ip) = from {
+        b = b.extension(axum::extract::ConnectInfo(std::net::SocketAddr::new(ip.parse().unwrap(), 40000)));
+    }
     for (k, v) in headers {
         b = b.header(k, v);
     }
@@ -428,11 +508,11 @@ async fn a_request_without_an_envelope_is_unproven_and_a_bad_one_is_refused_with
     // No pins here: no one to be lenient to.
     let (status, _) = call(&app, &state, "GET", "/agentmux/reactive/agent-names", "", vec![]).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "unproven and nothing to excuse it");
-    // A pinned install from before envelopes exists: an unproven request is covered by its grace.
+    // A pinned install from before envelopes exists: an unproven request is still unproven, whatever the grace.
     let (seed, old) = peer(53);
     wan.agent_instance_pin_get_or_set("clare", "stable", &old, "starpower", now()).unwrap();
     let (status, _) = call(&app, &state, "GET", "/agentmux/reactive/agent-names", "", vec![]).await;
-    assert_ne!(status, StatusCode::FORBIDDEN, "a host from before envelopes");
+    assert_eq!(status, StatusCode::FORBIDDEN, "nothing says it is a host from before envelopes");
     // An envelope that was sent and did not hold is never covered: a wrong clock, another receiver, another path.
     let stale = envelope::sign(&seed, "GET", "/agentmux/reactive/agent-names", b"", &me, now() - 3600);
     let (status, answer) = call(&app, &state, "GET", "/agentmux/reactive/agent-names", "", stale).await;
@@ -443,6 +523,203 @@ async fn a_request_without_an_envelope_is_unproven_and_a_bad_one_is_refused_with
     assert_eq!(call(&app, &state, "GET", "/agentmux/reactive/agent-names", "", wrong_receiver).await.0, StatusCode::FORBIDDEN);
     let wrong_path = envelope::sign(&seed, "GET", "/agentmux/reactive/agent", b"", &me, now());
     assert_eq!(call(&app, &state, "GET", "/agentmux/reactive/agent-names", "", wrong_path).await.0, StatusCode::FORBIDDEN);
+}
+
+/// A peer announcement at `address`, with the install id it advertises (none for a host from before install ids).
+fn announced(address: &str, install_id: &str) -> crate::backend::lan::discovery::LanInstance {
+    serde_json::from_value(serde_json::json!({
+        "instance_id": "v0", "hostname": "somewhere", "version": "0.60.7", "address": address, "port": 29700, "auth_key": "k",
+        "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": install_id
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn no_envelope_is_never_covered_by_the_grace_except_for_a_host_that_announces_no_install_id() {
+    use crate::server::lan_gate::classify::old_host_in;
+    let (state, _d, wan, _me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let (_, old) = peer(70);
+    let (_, known) = peer(71);
+    // The grace is running and a pinned install nobody has classified exists: the machine-wide switch is on.
+    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "starpower", now()).unwrap();
+    assert!(compat_open(&state));
+    // A sender that announces an install id, one that is nowhere in the announcements, and one that cannot be placed at all.
+    state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.10", &known), announced("192.0.2.20", "")]);
+    for (method, path, body) in [("GET", "/agentmux/reactive/agent-names", ""), ("GET", "/agentmux/reactive/agent", ""), ("POST", "/agentmux/remote/op", "{}"), ("POST", "/agentmux/reactive/inject-files", "{}")] {
+        for from in [Some("192.0.2.10"), Some("192.0.2.99"), None] {
+            let (status, answer) = call_from(&app, &state, method, path, body, vec![], from).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path} from {from:?} while the grace is open: {answer}");
+        }
+        let (status, _) = call_from(&app, &state, method, path, body, vec![], Some("192.0.2.20")).await;
+        assert_ne!(status, StatusCode::FORBIDDEN, "{path}: a host that announces no install id is a host from before envelopes");
+    }
+    // A jekt: the same per sender.
+    let mut from_known = lan_request(LanOrigin::NoEnvelope);
+    from_known.lan_verified = None;
+    assert!(jekt::late(&state, ReactiveAuthVia::LanKey, &mut from_known).await.is_err());
+    let mut from_old = lan_request(LanOrigin::OldHost);
+    from_old.lan_verified = None;
+    jekt::late(&state, ReactiveAuthVia::LanKey, &mut from_old).await.unwrap();
+    // The fleet feed: the whole of it only for a host from before envelopes.
+    // Which address counts: every announcement found there must lack an install id.
+    let peers = vec![announced("192.0.2.30", ""), announced("192.0.2.30", &known), announced("192.0.2.31", "")];
+    let ip = |s: &str| s.parse::<std::net::IpAddr>().ok();
+    assert!(!old_host_in(&peers, ip("192.0.2.30")), "an address that also announces an install id");
+    assert!(old_host_in(&peers, ip("192.0.2.31")));
+    assert!(!old_host_in(&peers, ip("192.0.2.32")) && !old_host_in(&peers, None));
+    assert!(old_host_in(&peers, ip("::ffff:192.0.2.31")), "a v4 address as a dual-stack socket shows it");
+    // And only while the grace runs.
+    wan.conn_for_test().execute("UPDATE wan_meta SET value = ?1 WHERE key = 'lan_gate_started_at'", rusqlite::params![now() - GRACE_SECS - 60]).unwrap();
+    let (status, _) = call_from(&app, &state, "GET", "/agentmux/reactive/agent-names", "", vec![], Some("192.0.2.20")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "the grace has ended");
+}
+
+#[tokio::test]
+async fn my_agents_cannot_send_to_an_install_that_is_neither_on_the_account_nor_paired() {
+    use crate::server::forward::{ForwardOutcome, ForwardPeer};
+    use crate::server::jekt_echo::EchoTrust;
+    use super::{forward_refusal, may_send};
+    let (state, _d, wan, _me) = machine();
+    let (_, stranger) = peer(80);
+    let (_, own) = peer(81);
+    let (_, person) = peer(82);
+    wan.lan_pairing_put(&pairing(&own, Relation::Own, "loc:a")).unwrap();
+    wan.lan_pairing_put(&pairing(&person, Relation::Other, "loc:b")).unwrap();
+    state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.50", &stranger), announced("192.0.2.51", &own), announced("192.0.2.52", &person), announced("192.0.2.53", "")]);
+    let url = |ip: &str| format!("http://{ip}:29700");
+    let req = InjectionRequest { target_agent: "korp".into(), message: "hi".into(), request_id: Some("out-1".into()), ..Default::default() };
+    // The jekt itself is not sent: the answer is the sender's, with the reason.
+    let to = url("192.0.2.50");
+    let peer_at = |kind: &'static str| ForwardPeer { url: &to, auth_key: "", kind, channel: None, trust: EchoTrust::of(&req) };
+    match crate::server::reactive::forward_inject_to_peer(&state, &req, &req, peer_at("lan-peer")).await {
+        ForwardOutcome::Refused(body) => assert!(body["error"].as_str().unwrap().contains("not paired"), "{body}"),
+        _ => panic!("a forward to an unpaired install must be refused"),
+    }
+    assert!(forward_refusal(&state, &req, "lan-peer-held", &to, false).await.is_some(), "a held message's retry too");
+    assert!(forward_refusal(&state, &req, "host", &to, false).await.is_none(), "not a LAN forward: not this gate's");
+    // What it may send to.
+    assert!(forward_refusal(&state, &req, "lan-peer", &url("192.0.2.51"), true).await.is_none(), "my own machine, with files");
+    assert!(forward_refusal(&state, &req, "lan-peer", &url("192.0.2.52"), false).await.is_none(), "another person: a message");
+    assert!(forward_refusal(&state, &req, "lan-peer", &url("192.0.2.52"), true).await.is_some(), "another person: no files");
+    assert!(forward_refusal(&state, &req, "lan-peer", &url("192.0.2.53"), false).await.is_none(), "announces no install id: it checks this machine");
+    // Remote operations and the rest, by the table.
+    assert!(may_send(&state, &to, Surface::RemoteOp).await.is_err());
+    assert!(may_send(&state, &url("192.0.2.52"), Surface::RemoteOp).await.is_err(), "another person: no operations");
+    assert!(may_send(&state, &url("192.0.2.51"), Surface::RemoteOp).await.is_ok());
+    assert!(may_send(&state, &to, Surface::Names).await.is_err() && may_send(&state, &to, Surface::Broadcast).await.is_err());
+}
+
+#[tokio::test]
+async fn a_pin_made_after_the_gate_started_is_never_legacy() {
+    let (state, _d, wan, _me) = machine();
+    let (_, before) = peer(72);
+    let (_, after) = peer(73);
+    wan.agent_instance_pin_get_or_set("clare", "stable", &before, "starpower", now()).unwrap();
+    assert_eq!(classify(&state, &before).await.state, PeerState::Legacy, "pinned before the gate first ran");
+    // The gate has run: a pin made now is not "from before pairing existed", however it was made.
+    wan.agent_instance_pin_get_or_set("maop", "stable", &after, "starpower", now()).unwrap();
+    state.mstore.lan_peer_pubkey_pin_get_or_set("pats", "key").unwrap();
+    assert!(state.mstore.lan_pin_bind("pats", "key", &PinInstall { instance_id: after.clone(), host_hint: "starpower".into() }, now()).unwrap());
+    let later = classify(&state, &after).await;
+    assert_eq!(later.state, PeerState::Unpaired, "{later:?}");
+    assert!(later.why.contains("after pairing existed"), "{}", later.why);
+    assert!(!wan.lan_legacy_has(&after).unwrap(), "not among the pins of the first start");
+    // And it cannot be promoted by vouching alone: the table has no row for a pin.
+    assert_eq!(admit(&state, &after, Surface::Jekt).await, Admit::Refuse(format!("not paired with this machine: {}", later.why)));
+}
+
+#[tokio::test]
+async fn an_envelope_is_good_once() {
+    let (state, _d, wan, me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let (seed, own) = peer(74);
+    wan.lan_pairing_put(&pairing(&own, Relation::Own, "loc:a")).unwrap();
+    let path = "/agentmux/reactive/agent-names";
+    let sent = envelope::sign(&seed, "GET", path, b"", &me, now());
+    let (first, _) = call(&app, &state, "GET", path, "", sent.clone()).await;
+    assert_ne!(first, StatusCode::FORBIDDEN);
+    // The same bytes again, as an eavesdropper would send them.
+    let (second, answer) = call(&app, &state, "GET", path, "", sent).await;
+    assert_eq!(second, StatusCode::FORBIDDEN);
+    assert!(answer["error"].as_str().unwrap().contains("already made"), "{answer}");
+    // The same request signed again is another envelope.
+    let (again, _) = call(&app, &state, "GET", path, "", envelope::sign(&seed, "GET", path, b"", &me, now())).await;
+    assert_ne!(again, StatusCode::FORBIDDEN);
+    // A jekt too: it is not delivered twice under one envelope.
+    let body = r#"{"target_agent":"nobody-here","message":"hi"}"#;
+    let sent = envelope::sign(&seed, "POST", "/agentmux/reactive/inject", body.as_bytes(), &me, now());
+    let (first, _) = call(&app, &state, "POST", "/agentmux/reactive/inject", body, sent.clone()).await;
+    assert_ne!(first, StatusCode::FORBIDDEN);
+    assert_eq!(call(&app, &state, "POST", "/agentmux/reactive/inject", body, sent).await.0, StatusCode::FORBIDDEN);
+}
+
+/// The first part of a body for inject-files: the length, then the jekt.
+fn files_head(message: &str) -> Vec<u8> {
+    let json = serde_json::json!({ "target_agent": "korp", "message": message }).to_string().into_bytes();
+    [&(json.len() as u32).to_be_bytes()[..], &json[..]].concat()
+}
+
+#[tokio::test]
+async fn an_envelope_for_a_forward_with_files_is_not_good_for_another_jekt() {
+    let (state, _d, wan, me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let (seed, own) = peer(75);
+    wan.lan_pairing_put(&pairing(&own, Relation::Own, "loc:a")).unwrap();
+    let path = "/agentmux/reactive/inject-files";
+    let signed_for = files_head("the one that was signed");
+    // A captured envelope, under a different jekt and different files.
+    let sent = envelope::sign(&seed, "POST", path, &signed_for, &me, now());
+    let (status, answer) = call_raw(&app, &state, path, files_head("another one, from a stranger"), sent).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert!(answer["error"].as_str().unwrap().contains("does not match the request body"), "{answer}");
+    // The jekt it was signed for gets past the gate (it is refused later, for having no files).
+    let sent = envelope::sign(&seed, "POST", path, &signed_for, &me, now());
+    let (status, answer) = call_raw(&app, &state, path, signed_for, sent).await;
+    assert_ne!(status, StatusCode::FORBIDDEN, "{answer}");
+}
+
+async fn call_raw(app: &axum::Router, state: &AppState, path: &str, body: Vec<u8>, headers: Vec<(&'static str, String)>) -> (StatusCode, serde_json::Value) {
+    let mut b = Request::builder().method("POST").uri(path).header("X-AuthKey", state.lan_key.clone());
+    for (k, v) in headers {
+        b = b.header(k, v);
+    }
+    let resp = app.clone().oneshot(b.body(Body::from(body)).unwrap()).await.unwrap();
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
+}
+
+#[tokio::test]
+async fn a_flood_of_unknown_installs_is_asked_about_within_a_budget_and_pushes_nothing_out() {
+    use std::net::IpAddr;
+    let (state, _d, _w, _me) = machine();
+    // One address may make this machine ask about ten installs it has no record of in a minute.
+    let ip: IpAddr = "192.0.2.77".parse().unwrap();
+    let other: IpAddr = "192.0.2.78".parse().unwrap();
+    assert!((0..10).all(|_| lookup_allowed_for_test(ip)));
+    assert!(!lookup_allowed_for_test(ip), "the eleventh");
+    assert!(lookup_allowed_for_test(other), "another address has its own");
+    // Past the budget the directory is not asked, and the same install does not ask again for a while.
+    let (_, stranger) = peer(90);
+    forget_directory_for_test(&stranger);
+    let c = classify_from(&state, &stranger, Some(ip)).await;
+    assert_eq!(c.state, PeerState::Unpaired);
+    assert_eq!(cached_for_test(&stranger), Some(Dir::Unknown), "kept, so it is not asked again");
+    forget_directory_for_test(&stranger);
+    // What real peers need is not pushed out by a flood of "not listed".
+    let (_, listed) = peer(91);
+    seed_directory_for_test(&listed, Dir::Live);
+    for n in 0..700u32 {
+        let fake = format!("flood-{n}");
+        seed_directory_for_test(&fake, Dir::NotLive);
+    }
+    assert_eq!(cached_for_test(&listed), Some(Dir::Live));
+    assert!(answers_len_for_test() <= 512);
+    forget_directory_for_test(&listed);
+    for n in 0..700u32 {
+        forget_directory_for_test(&format!("flood-{n}"));
+    }
 }
 
 #[tokio::test]

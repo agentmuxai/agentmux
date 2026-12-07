@@ -663,6 +663,9 @@ pub async fn lan_holders(uid: &str) -> Vec<PeerHolding> {
     }
     let queries = peers.into_iter().map(|p| async move {
         let base = super::lan::discovery::peer_base_url(&p.address, p.port);
+        if super::lan::envelope_send::may_send(&base, super::lan::gate::Surface::Names).await.is_err() {
+            return None;
+        }
         let url = format!("{base}/agentmux/agent/holding");
         let req = PROBE_CLIENT
             .get(url)

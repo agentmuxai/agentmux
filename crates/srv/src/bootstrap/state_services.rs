@@ -16,6 +16,8 @@ pub fn install_state_hooks(state: &AppState) {
     crate::server::muxbus_hooks::install();
     // The controller code reaches the agent teardown through this, before any controller runs.
     crate::sagas::teardown_hooks::install();
+    // Sends and lookups to another machine on the LAN are checked against this machine's own records before they leave.
+    crate::server::lan_gate::start(state);
     // The ambient calls find a provider's CLI through the server's lookup.
     crate::ambient::cli_locator::set_locator(crate::server::cli_handlers::locate_for_ambient);
     // Upgrade reactive message delivery now that AppState exists, so agents on a

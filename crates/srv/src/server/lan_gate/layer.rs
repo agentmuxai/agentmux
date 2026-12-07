@@ -9,14 +9,14 @@
 //! [`super::jekt`], once its signature is known.
 
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
 use axum::http::{Method, Request, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::json;
 
-use super::classify::{classify, compat_open, Classified};
+use super::classify::{classify_from, old_host, Classified};
 use crate::backend::lan::gate::{verdict, PeerState, Surface, Verdict, NOT_PAIRED};
 use crate::backend::reactive::types::LanOrigin;
 use crate::server::{AppState, ReactiveAuthVia};
@@ -24,6 +24,25 @@ use crate::server::{AppState, ReactiveAuthVia};
 /// The origin of a request, for the handler behind this layer.
 #[derive(Clone, Debug)]
 pub(crate) struct OriginExt(pub LanOrigin);
+
+/// Which view of the fleet feed a caller gets: the whole one for my own fleet, the minimal one (names, where each runs and each one's
+/// state) for everyone else until the feed is gated for good.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FleetView {
+    pub minimal: bool,
+}
+
+/// The hash of the first part of a streamed body that the sender's envelope signed (an envelope that held, on a route whose body is not read here).
+/// The handler that reads that part checks it with [`check_head`].
+#[derive(Clone, Debug)]
+pub(crate) struct BodyBind(pub String);
+
+/// The answer for a streamed body whose first part is not the one the envelope signed: `None` when it is, or when no envelope bound it.
+pub(crate) fn check_head(bound: Option<&BodyBind>, head: &[u8]) -> Option<Response> {
+    use sha2::{Digest, Sha256};
+    let bound = bound?;
+    (hex::encode(Sha256::digest(head)) != bound.0).then(|| forbidden("", crate::backend::lan::envelope::Refusal::BodyMismatch.reason()))
+}
 
 /// The largest body this layer reads to check an envelope against. A jekt and a remote operation are text.
 const MAX_BODY: usize = 8 * 1024 * 1024;
@@ -33,26 +52,37 @@ const MAX_BODY: usize = 8 * 1024 * 1024;
 struct Route {
     surface: Option<Surface>,
     buffered: bool,
+    fleet: bool,
 }
 
-// `/agentmux/fleet` and `/agentmux/fleet/events` are not gated: they are read by a phone as well, which holds the LAN key and
-// has no install key, and they carry names and instance metadata the mDNS record already shows.
+// `/agentmux/fleet` and `/agentmux/fleet/events` are read by a phone as well, which holds the LAN key and has no install key, so
+// they are not refused yet: a caller that is not my own fleet gets the minimal view (`FleetView`).
 fn route_of(method: &Method, path: &str) -> Option<Route> {
     match (method.as_str(), path) {
-        ("POST", "/agentmux/reactive/inject") => Some(Route { surface: None, buffered: true }),
-        ("POST", "/agentmux/remote/op") => Some(Route { surface: Some(Surface::RemoteOp), buffered: true }),
+        ("POST", "/agentmux/reactive/inject") => Some(Route { surface: None, buffered: true, fleet: false }),
+        ("POST", "/agentmux/remote/op") => Some(Route { surface: Some(Surface::RemoteOp), buffered: true, fleet: false }),
         // Streamed, never buffered: only the hash the sender signed is checked, and the jekt in it is gated like any other.
-        ("POST", "/agentmux/reactive/inject-files") => Some(Route { surface: Some(Surface::Files), buffered: false }),
+        ("POST", "/agentmux/reactive/inject-files") => Some(Route { surface: Some(Surface::Files), buffered: false, fleet: false }),
         ("GET", "/agentmux/reactive/agent" | "/agentmux/reactive/agent-names" | "/agentmux/agent/holding") => {
-            Some(Route { surface: Some(Surface::Names), buffered: false })
+            Some(Route { surface: Some(Surface::Names), buffered: false, fleet: false })
         }
+        ("GET", "/agentmux/fleet" | "/agentmux/fleet/events") => Some(Route { surface: None, buffered: false, fleet: true }),
         _ => None,
     }
 }
 
-fn forbidden(install_id: &str, reason: &str) -> Response {
+pub(crate) fn forbidden(install_id: &str, reason: &str) -> Response {
     super::refusals::note(install_id, reason);
     (StatusCode::FORBIDDEN, Json(json!({ "success": false, "error": reason, "reason": "not_paired" }))).into_response()
+}
+
+/// What a request is to the gate when no install is proven: a host from before envelopes within its grace, a refused envelope, or nothing.
+fn unproven(origin: &LanOrigin) -> Classified {
+    match origin {
+        LanOrigin::OldHost => Classified { state: PeerState::Legacy, why: String::new(), pairing: None },
+        LanOrigin::Refused(why) => Classified { state: PeerState::Unpaired, why: (*why).to_string(), pairing: None },
+        _ => Classified { state: PeerState::Unpaired, why: String::new(), pairing: None },
+    }
 }
 
 pub(crate) async fn gate(State(state): State<AppState>, req: Request<Body>, next: Next) -> Response {
@@ -63,6 +93,7 @@ pub(crate) async fn gate(State(state): State<AppState>, req: Request<Body>, next
     let method = req.method().as_str().to_string();
     let path_and_query = req.uri().path_and_query().map_or_else(|| req.uri().path().to_string(), |p| p.as_str().to_string());
     let (mut parts, body) = req.into_parts();
+    let peer_ip = parts.extensions.get::<ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip());
     let (origin, body) = if route.buffered {
         let Ok(bytes) = axum::body::to_bytes(body, MAX_BODY).await else {
             return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({ "success": false, "error": "the request body is too large" }))).into_response();
@@ -71,13 +102,19 @@ pub(crate) async fn gate(State(state): State<AppState>, req: Request<Body>, next
     } else {
         (super::origin::from_headers(&state, &method, &path_and_query, &parts.headers, None), body)
     };
+    // No envelope is covered only for a host from before envelopes, told apart by what its own address announces.
+    let origin = match origin {
+        LanOrigin::NoEnvelope if old_host(&state, peer_ip) => LanOrigin::OldHost,
+        other => other,
+    };
+    // The one question about the install the envelope proves; every later check of this request reads the answer kept.
+    let proven = match &origin {
+        LanOrigin::Install(id) => Some(classify_from(&state, id, peer_ip).await),
+        _ => None,
+    };
+    let id = if let LanOrigin::Install(id) = &origin { id.clone() } else { String::new() };
+    let classified = proven.clone().unwrap_or_else(|| unproven(&origin));
     if let Some(surface) = route.surface {
-        let (id, classified) = match &origin {
-            LanOrigin::Install(id) => (id.clone(), classify(&state, id).await),
-            LanOrigin::NoEnvelope if compat_open(&state) => (String::new(), Classified { state: PeerState::Legacy, why: String::new(), pairing: None }),
-            LanOrigin::Refused(why) => (String::new(), Classified { state: PeerState::Unpaired, why: (*why).to_string(), pairing: None }),
-            LanOrigin::NoEnvelope => (String::new(), Classified { state: PeerState::Unpaired, why: String::new(), pairing: None }),
-        };
         if let Verdict::Refuse(reason) = verdict(classified.state, surface) {
             let reason = if classified.state == PeerState::Unpaired && !classified.why.is_empty() { format!("{NOT_PAIRED}: {}", classified.why) } else { reason.to_string() };
             return forbidden(&id, &reason);
@@ -86,6 +123,23 @@ pub(crate) async fn gate(State(state): State<AppState>, req: Request<Body>, next
         // these routes yet, so until sharing does, it is answered with nothing.
         if classified.state == PeerState::PairedPerson && surface == Surface::Names {
             return forbidden(&id, "nothing is shared with this machine yet");
+        }
+    }
+    // An envelope is good once. Only a request of an install that is not unpaired is kept track of: the gate refuses the others.
+    if let (Some(c), Some(nonce)) = (&proven, parts.headers.get(crate::backend::lan::envelope::NONCE_HEADER).and_then(|v| v.to_str().ok())) {
+        if c.state != PeerState::Unpaired {
+            if let Err(why) = super::replay::first_use(&id, nonce, agentmux_common::time::now_secs()) {
+                return forbidden(&id, why);
+            }
+        }
+    }
+    if route.fleet {
+        parts.extensions.insert(FleetView { minimal: !classified.state.is_own_fleet() });
+    }
+    // A body that is not read here is bound by the hash the envelope signed; the handler that reads its first part checks it.
+    if !route.buffered && proven.is_some() {
+        if let Some(hash) = parts.headers.get(crate::backend::lan::envelope::BODY_HEADER).and_then(|v| v.to_str().ok()) {
+            parts.extensions.insert(BodyBind(hash.to_string()));
         }
     }
     parts.extensions.insert(OriginExt(origin));

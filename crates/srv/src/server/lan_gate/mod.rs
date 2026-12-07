@@ -12,6 +12,8 @@
 //! - [`admit`] is the call Chat and every other caller makes for an install it is about to talk to.
 
 use crate::backend::lan::gate::{verdict, PeerState, Surface, Verdict};
+use std::sync::Arc;
+
 use crate::server::AppState;
 
 pub(crate) mod classify;
@@ -20,6 +22,7 @@ pub(crate) mod layer;
 pub(crate) mod origin;
 pub(crate) mod people;
 pub(crate) mod refusals;
+pub(crate) mod replay;
 
 #[cfg(test)]
 mod tests;
@@ -71,6 +74,45 @@ pub(crate) mod test_support {
             crate::backend::lan::envelope::sign(&SEED, method, path_and_query, body, &me, agentmux_common::time::now_secs()).into_iter().fold(self, |b, (k, v)| b.header(k, v))
         }
     }
+}
+
+/// Start of the gate, once, when srv starts: the pins that exist now are the ones the grace of section 10 covers, and the outbound half (5.3) is
+/// the check [`crate::backend::lan::envelope_send::may_send`] makes for every send and lookup that has no state of its own to ask with.
+pub(crate) fn start(state: &AppState) {
+    if let Some(wan) = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global) {
+        let now = agentmux_common::time::now_secs();
+        let _ = wan.lan_gate_started_at(now);
+        let _ = wan.lan_legacy_snapshot(&classify::pinned_installs(state, &wan), now);
+    }
+    let state = state.clone();
+    crate::backend::lan::envelope_send::set_outbound_check(Arc::new(move |install_id, surface| {
+        let state = state.clone();
+        Box::pin(async move { admit_result(&state, &install_id, surface).await })
+    }));
+}
+
+async fn admit_result(state: &AppState, install_id: &str, surface: Surface) -> Result<(), String> {
+    match admit(state, install_id, surface).await {
+        Admit::Allow => Ok(()),
+        Admit::Refuse(reason) => Err(reason),
+    }
+}
+
+/// Before a request of kind `surface` leaves for the LAN peer at `base_url`: the install it is advertised by is looked up among this machine's
+/// peers and asked of [`admit`]. A peer that advertises no install id is not checked here (it checks this machine).
+pub(crate) async fn may_send(state: &AppState, base_url: &str, surface: Surface) -> Result<(), String> {
+    let Some(id) = crate::backend::lan::envelope_send::install_id_among(&state.lan_discovery.get_all_instances(), base_url) else { return Ok(()) };
+    admit_result(state, &id, surface).await
+}
+
+/// A jekt about to be forwarded to another machine on the LAN (`kind` is the forward's): the answer to give the sender instead when this
+/// machine may not send it there. Never for a forward to anything but a LAN peer. Files are a surface of their own.
+pub(crate) async fn forward_refusal(state: &AppState, req: &crate::backend::reactive::types::InjectionRequest, kind: &str, base_url: &str, with_files: bool) -> Option<serde_json::Value> {
+    if !crate::backend::lan::envelope_send::is_lan_forward_kind(kind) {
+        return None;
+    }
+    let why = may_send(state, base_url, if with_files { Surface::Files } else { Surface::Send }).await.err()?;
+    Some(serde_json::json!({ "success": false, "error": why, "refused_reason": "not_paired", "request_id": req.request_id.clone().unwrap_or_default(), "timestamp": agentmux_common::time::now_ms_u64() }))
 }
 
 /// The answer of [`admit`].

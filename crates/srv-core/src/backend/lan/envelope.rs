@@ -25,11 +25,13 @@ pub const TS_HEADER: &str = "X-AgentMux-Install-Ts";
 pub const BODY_HEADER: &str = "X-AgentMux-Install-Body";
 /// The signature, standard base64.
 pub const SIG_HEADER: &str = "X-AgentMux-Install-Sig";
+/// A value used once, signed with the rest: a receiver that has seen it from that install refuses the request.
+pub const NONCE_HEADER: &str = "X-AgentMux-Install-Nonce";
 
 /// How far from now an envelope's time may be: a machine with a wrong clock is refused, with the reason.
 pub const MAX_SKEW_SECS: i64 = 300;
 
-const DOMAIN: &str = "agentmux-lan-envelope-v1";
+const DOMAIN: &str = "agentmux-lan-envelope-v2";
 
 /// Why a request's envelope did not prove its sender.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,8 +75,8 @@ fn body_hash(body: &[u8]) -> String {
     hex::encode(Sha256::digest(body))
 }
 
-fn material(method: &str, path_and_query: &str, body_hex: &str, ts: i64, to: &str, from: &str) -> String {
-    format!("{DOMAIN}\n{}\n{path_and_query}\n{body_hex}\n{ts}\n{to}\n{from}", method.to_ascii_uppercase())
+fn material(method: &str, path_and_query: &str, body_hex: &str, ts: i64, nonce: &str, to: &str, from: &str) -> String {
+    format!("{DOMAIN}\n{}\n{path_and_query}\n{body_hex}\n{ts}\n{nonce}\n{to}\n{from}", method.to_ascii_uppercase())
 }
 
 /// The headers to send with a request from the install whose key is `seed`, to the install `to`. Empty when `to` is not
@@ -87,13 +89,15 @@ pub fn sign(seed: &[u8; 32], method: &str, path_and_query: &str, body: &[u8], to
     let public = signing.verifying_key().to_bytes();
     let from = agentmux_common::jekt_sign::wan_instance_id(&public);
     let body_hex = body_hash(body);
-    let sig = signing.sign(material(method, path_and_query, &body_hex, now, to, &from).as_bytes());
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+    let sig = signing.sign(material(method, path_and_query, &body_hex, now, &nonce, to, &from).as_bytes());
     vec![
         (KEY_HEADER, BASE64.encode(public)),
         (TO_HEADER, to.to_string()),
         (TS_HEADER, now.to_string()),
         (BODY_HEADER, body_hex),
         (SIG_HEADER, BASE64.encode(sig.to_bytes())),
+        (NONCE_HEADER, nonce),
     ]
 }
 
@@ -102,15 +106,18 @@ pub fn sign(seed: &[u8; 32], method: &str, path_and_query: &str, body: &[u8], to
 /// `me` is this install's id.
 pub fn verify(header: impl Fn(&str) -> Option<String>, method: &str, path_and_query: &str, body: Option<&[u8]>, me: &str, now: i64) -> Result<Verified, Refusal> {
     let Some(key_b64) = header(KEY_HEADER) else { return Err(Refusal::Missing) };
-    let (Some(to), Some(ts), Some(body_hex), Some(sig_b64)) = (header(TO_HEADER), header(TS_HEADER), header(BODY_HEADER), header(SIG_HEADER)) else {
+    let (Some(to), Some(ts), Some(body_hex), Some(sig_b64), Some(nonce)) = (header(TO_HEADER), header(TS_HEADER), header(BODY_HEADER), header(SIG_HEADER), header(NONCE_HEADER)) else {
         return Err(Refusal::Malformed);
     };
+    if !(8..=64).contains(&nonce.len()) || !nonce.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(Refusal::Malformed);
+    }
     let key: [u8; 32] = BASE64.decode(key_b64).ok().and_then(|k| k.try_into().ok()).ok_or(Refusal::Malformed)?;
     let ts: i64 = ts.parse().map_err(|_| Refusal::Malformed)?;
     let sig: [u8; 64] = BASE64.decode(sig_b64).ok().and_then(|s| s.try_into().ok()).ok_or(Refusal::Malformed)?;
     let verifying = VerifyingKey::from_bytes(&key).map_err(|_| Refusal::Malformed)?;
     let from = agentmux_common::jekt_sign::wan_instance_id(&key);
-    if verifying.verify(material(method, path_and_query, &body_hex, ts, &to, &from).as_bytes(), &Signature::from_bytes(&sig)).is_err() {
+    if verifying.verify(material(method, path_and_query, &body_hex, ts, &nonce, &to, &from).as_bytes(), &Signature::from_bytes(&sig)).is_err() {
         return Err(Refusal::BadSignature);
     }
     if (now - ts).abs() > MAX_SKEW_SECS {
@@ -191,6 +198,23 @@ mod tests {
         let mut sent = sign(&seed(1), "GET", "/p", b"", &me, 1);
         sent[1].1 = "x".into();
         assert!(verify(headers(sent), "GET", "/p", None, &me, 1).is_err());
+    }
+
+    #[test]
+    fn every_envelope_has_a_nonce_of_its_own_and_it_is_signed() {
+        let (a, b) = (seed(1), seed(2));
+        let me = id_of(&b);
+        let first = sign(&a, "GET", "/p", b"", &me, 1000);
+        let second = sign(&a, "GET", "/p", b"", &me, 1000);
+        let nonce = |h: &[(&'static str, String)]| h.iter().find(|(k, _)| *k == NONCE_HEADER).unwrap().1.clone();
+        assert_ne!(nonce(&first), nonce(&second), "the same request signed twice is two envelopes");
+        // Changing it breaks the signature, and leaving it out is a malformed envelope.
+        let mut changed = first.clone();
+        changed.last_mut().unwrap().1 = nonce(&second);
+        assert_eq!(verify(headers(changed), "GET", "/p", None, &me, 1000), Err(Refusal::BadSignature));
+        let mut without = first;
+        without.pop();
+        assert_eq!(verify(headers(without), "GET", "/p", None, &me, 1000), Err(Refusal::Malformed));
     }
 
     #[test]

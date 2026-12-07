@@ -7733,7 +7733,7 @@ async fn fleet_snapshot_is_names_only_sorted_and_deduplicated() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    assert_eq!(resp.headers()[header::ETAG], format!("\"{epoch}:2\"").as_str());
+    assert_eq!(resp.headers()[header::ETAG], format!("\"{epoch}:2m\"").as_str());
     assert_eq!(resp.headers()[header::CACHE_CONTROL], "no-cache");
     assert_eq!(resp.headers()[header::CONTENT_TYPE], "application/json");
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
@@ -7760,7 +7760,7 @@ async fn fleet_snapshot_is_names_only_sorted_and_deduplicated() {
 #[tokio::test]
 async fn fleet_snapshot_answers_304_to_a_matching_if_none_match() {
     let state = test_state();
-    let etag = format!("\"{}\"", state.fleet_feed.event_id(&state.fleet_feed.snapshot()));
+    let etag = format!("\"{}\"", state.fleet_feed.event_id_as(&state.fleet_feed.snapshot(), true));
     let app = build_router(state.clone());
     let resp = app
         .clone()
@@ -7813,7 +7813,7 @@ async fn fleet_events_start_with_retry_and_the_snapshot() {
     assert_eq!(next_body_chunk(&mut body).await.unwrap(), "retry: 3000\n\n");
     let snapshot = feed.snapshot();
     let event = next_body_chunk(&mut body).await.unwrap();
-    let head = format!("event: fleet\nid: {}\ndata: ", feed.event_id(&snapshot));
+    let head = format!("event: fleet\nid: {}\ndata: ", feed.event_id_as(&snapshot, true));
     let data = event
         .strip_prefix(&head)
         .and_then(|rest| rest.strip_suffix("\n\n"))
@@ -7826,7 +7826,7 @@ async fn fleet_events_start_with_retry_and_the_snapshot() {
         assert!(now.and_then(|n| n.as_u64()).is_some_and(|n| n > 0), "now_ms: {text}");
         json
     };
-    assert_eq!(without_now(data), without_now(&feed.body_json(&snapshot)));
+    assert_eq!(without_now(data), without_now(&feed.body_json_as(&snapshot, true)));
     assert_eq!(feed.open_streams(), 1);
     drop(body);
     assert_eq!(feed.open_streams(), 0, "a dropped response body frees the slot");
@@ -7836,7 +7836,7 @@ async fn fleet_events_start_with_retry_and_the_snapshot() {
 async fn fleet_events_resume_quietly_and_then_follow_changes() {
     let state = test_state();
     let feed = state.fleet_feed.clone();
-    let current = feed.event_id(&feed.snapshot());
+    let current = feed.event_id_as(&feed.snapshot(), true);
     let resp = build_router(state)
         .oneshot(fleet_request("/agentmux/fleet/events", Some("test-lan-key"), &[("Last-Event-ID", &current)]))
         .await
@@ -7852,7 +7852,7 @@ async fn fleet_events_resume_quietly_and_then_follow_changes() {
     }
     feed.observe(["Clamk".to_string()]);
     let event = next_body_chunk(&mut body).await.unwrap();
-    assert!(event.starts_with(&format!("event: fleet\nid: {}:2\n", feed.epoch())), "{event}");
+    assert!(event.starts_with(&format!("event: fleet\nid: {}:2m\n", feed.epoch())), "{event}");
     assert!(event.contains(r#""agents":["Clamk"]"#), "{event}");
 }
 

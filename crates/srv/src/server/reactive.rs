@@ -43,7 +43,8 @@ pub(super) async fn forward_inject_to_peer(
     if forwarded_req.unproven {
         return ForwardOutcome::Refused(super::jekt_files::refused(req, "an unproven message cannot be forwarded to another AgentMux"));
     }
-    // A jekt with files carries them, after it (file transfer spec §4).
+    // This machine's own records decide whether it may send there at all (section 5.3 of the LAN gate), then a jekt with files carries them, after it (§4).
+    if let Some(refusal) = super::lan_gate::forward_refusal(state, req, peer.kind, peer.url, forwarded_req.files.is_some()).await { return ForwardOutcome::Refused(refusal); }
     let route = if forwarded_req.files.is_some() { "inject-files" } else { "inject" };
     let forward_url = format!("{}/agentmux/reactive/{route}", peer.url);
     let channel = peer.channel.unwrap_or("-");
@@ -54,20 +55,14 @@ pub(super) async fn forward_inject_to_peer(
         channel,
         "inject forward"
     );
-
-    let mut fwd = state.http_client.post(&forward_url);
-    fwd = if forwarded_req.files.is_some() {
-        match super::jekt_files::transfer_body(forwarded_req).await {
-            Ok(body) => fwd.body(body).timeout(super::jekt_files::TRANSFER_TIMEOUT),
-            Err(e) => return ForwardOutcome::Refused(super::jekt_files::refused(req, e)),
-        }
-    } else {
-        fwd.json(forwarded_req)
+    let (mut fwd, files_head) = match super::jekt_files::forward_body(state.http_client.post(&forward_url), forwarded_req).await {
+        Ok(built) => built,
+        Err(e) => return ForwardOutcome::Refused(super::jekt_files::refused(req, e)),
     };
     if !peer.auth_key.is_empty() {
         fwd = fwd.header(AUTH_KEY_HEADER, peer.auth_key);
     }
-    fwd = crate::backend::lan::envelope_send::attach_forward(fwd, peer.kind == "lan-peer", peer.url, forwarded_req.files.is_some());
+    fwd = crate::backend::lan::envelope_send::attach_forward(fwd, crate::backend::lan::envelope_send::is_lan_forward_kind(peer.kind), peer.url, files_head.as_deref());
 
     match fwd.send().await {
         Ok(r) if r.status().is_success() => {
