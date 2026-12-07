@@ -1181,6 +1181,37 @@ pub fn run(windows_sandbox_info: *mut std::ffi::c_void) -> i32 {
                     };
                     let title: Vec<u16> =
                         "AgentMux — startup failed\0".encode_utf16().collect();
+                    let body = format!(
+                        "AgentMux couldn't start its browser engine (CEF init failed, code {}).\n\n\
+                         This usually means the bundled browser runtime is incompatible with this \
+                         build — for example a stale or mismatched libcef.dll from an incomplete build.\n\n\
+                         Details were written to:\n    %USERPROFILE%\\.agentmux\\logs\\cef-debug.log\n\n\
+                         If you built this locally, run:  task clean:cef && task build:host",
+                        exit_code
+                    );
+                    let body_w: Vec<u16> =
+                        body.encode_utf16().chain(std::iter::once(0)).collect();
+                    // SAFETY: null parent HWND with valid NUL-terminated wide strings.
+                    unsafe {
+                        MessageBoxW(
+                            std::ptr::null_mut(),
+                            body_w.as_ptr(),
+                            title.as_ptr(),
+                            MB_OK | MB_ICONERROR,
+                        );
+                    }
+                }
+                // Linux sibling of the Windows MessageBoxW block above — same
+                // reasoning: the web frontend can't render an error here since
+                // the host itself failed to start. This is the safety net for
+                // CEF init failures OTHER than the userns-sandbox-blocked case
+                // (that one is caught proactively, before ever reaching this
+                // init call — see the probe near the top of this function).
+                // Uses zenity/kdialog like linux_sandbox's dialog, but this is
+                // a plain info dialog (no privileged fix to offer here, unlike
+                // the userns case — this covers genuinely unknown failures).
+                #[cfg(target_os = "linux")]
+                {
                     let (title, body) = startup_error::host_failure_text(exit_code);
                     startup_error::show(&title, &body);
                 }
