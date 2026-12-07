@@ -43,6 +43,15 @@ const MAX_HELD: usize = 64;
 pub(crate) enum What {
     FirstRun,
     FireNotYours,
+    ChangeNotYours,
+}
+
+/// A change to a drone the agent does not own, kept with the request until the countdown ends.
+#[derive(Clone, Debug)]
+pub(crate) enum Change {
+    /// The drone as the agent proposes it.
+    Update(Box<DroneDefinition>),
+    Delete,
 }
 
 impl What {
@@ -50,6 +59,7 @@ impl What {
         match self {
             What::FirstRun => "first run of a graph that reaches outside AgentMux",
             What::FireNotYours => "fire of a drone the agent does not own",
+            What::ChangeNotYours => "change of a drone the agent does not own",
         }
     }
 }
@@ -97,6 +107,8 @@ struct Held {
     drone_id: String,
     graph_hash: String,
     input: Value,
+    /// For a change: what to do, and the revision the agent saw (the change is not made over another one).
+    change: Option<(Change, String)>,
     at: std::time::Instant,
 }
 
@@ -143,41 +155,88 @@ fn outside_calls(drone: &DroneDefinition) -> String {
 }
 
 /// File the request for `slug` (whose uid is `uid`) to run `drone` with `input`, and keep the payload for it.
-pub(crate) async fn ask(state: &AppState, (uid, slug): (&str, &str), drone: &DroneDefinition, input: Value, what: What) -> Result<Value, String> {
+pub(crate) async fn ask(state: &AppState, who: (&str, &str), drone: &DroneDefinition, input: Value, what: What) -> Result<Value, String> {
     let hash = graph_hash(&drone.graph);
-    let (drone_text, graph) = (drone_fact(drone), graph_fact(&hash));
-    may_ask(uid, slug, &drone_text, &graph, agentmux_common::time::now_ms())?;
-    let reaches = match crate::server::drone_agent::why_not_fireable(drone) {
-        Some(why) => format!("outside AgentMux: {why}"),
+    let can_do = fit(&format!("{}{}", can_do(drone), outside_calls(drone)));
+    let held = Held { drone_id: drone.id.clone(), graph_hash: hash.clone(), input: input.clone(), change: None, at: std::time::Instant::now() };
+    file(state, who, drone, (what, can_do, payload_fact(&input), graph_fact(&hash), reaches_of(drone)), held).await
+}
+
+/// Whether running `drone` reaches outside AgentMux, and why, as the notice says it.
+fn reaches_of(drone: &DroneDefinition) -> String {
+    match crate::server::drone_agent::why_not_fireable(drone) {
+        Some(why) => fit(&format!("outside AgentMux: {why}")),
         None => "only inside AgentMux".to_string(),
+    }
+}
+
+/// File the request for `slug` to make `change` to `drone`, which it does not own: `summary` says who made it and what differs,
+/// `proposed` is the drone as it would be after (the drone itself for a delete) and `base_revision` the revision the agent saw.
+pub(crate) async fn ask_change(
+    state: &AppState,
+    who: (&str, &str),
+    drone: &DroneDefinition,
+    (change, summary): (Change, String),
+    base_revision: &str,
+    proposed_revision: &str,
+) -> Result<Value, String> {
+    let proposed = match &change {
+        Change::Update(next) => &**next,
+        Change::Delete => drone,
     };
+    let can_do = fit(&format!("{summary}; the graph after: {}{}", can_do(proposed), outside_calls(proposed)));
+    let graph = match &change {
+        Change::Update(_) => graph_fact(proposed_revision),
+        Change::Delete => format!("delete {}", graph_fact(base_revision)),
+    };
+    let held = Held {
+        drone_id: drone.id.clone(),
+        graph_hash: graph_hash(&drone.graph),
+        input: Value::Null,
+        change: Some((change.clone(), base_revision.to_string())),
+        at: std::time::Instant::now(),
+    };
+    // What a change can do outside is what the graph after it can do; a delete reaches nothing.
+    let reaches = match &change {
+        Change::Update(next) => reaches_of(next),
+        Change::Delete => "only inside AgentMux".to_string(),
+    };
+    file(state, who, drone, (What::ChangeNotYours, can_do, "none".to_string(), graph, reaches), held).await
+}
+
+/// The request itself: the facts, the held entry, the limits.
+async fn file(state: &AppState, (uid, slug): (&str, &str), drone: &DroneDefinition, (what, can_do, payload, graph, reaches): (What, String, String, String, String), entry: Held) -> Result<Value, String> {
+    let drone_text = drone_fact(drone);
+    may_ask(uid, slug, &drone_text, &graph, agentmux_common::time::now_ms())?;
     let facts = BTreeMap::from([
         ("what".to_string(), what.fact().to_string()),
         ("drone".to_string(), drone_text),
-        ("can_do".to_string(), fit(&format!("{}{}", can_do(drone), outside_calls(drone)))),
-        ("reaches".to_string(), fit(&reaches)),
-        ("payload".to_string(), payload_fact(&input)),
+        ("can_do".to_string(), can_do),
+        ("reaches".to_string(), reaches),
+        ("payload".to_string(), payload),
         ("graph".to_string(), graph),
     ]);
-    let filed = crate::server::sensitive_handlers::file_request(state, uid, slug, "drone_fire", &facts, &format!("run the drone {}", drone.name)).await?;
+    let filed = crate::server::sensitive_handlers::file_request(state, uid, slug, "drone_fire", &facts, &format!("{} the drone {}", if what == What::ChangeNotYours { "change" } else { "run" }, drone.name)).await?;
     let id = filed.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
-    if !id.is_empty() && filed.get("joined") != Some(&json!(true)) {
-        let entry = Held { drone_id: drone.id.clone(), graph_hash: hash, input, at: std::time::Instant::now() };
-        if !hold(&id, entry) {
-            // Without its payload the request could only fail at the end of the countdown: withdraw it now and say why.
-            let _ = registry().cancel(&id, uid, agentmux_common::time::now_ms());
-            return Err("LIMIT: too many drone fires are waiting for an answer; try again when one has been decided".to_string());
-        }
+    if !id.is_empty() && filed.get("joined") != Some(&json!(true)) && !hold(&id, entry) {
+        // Without its payload the request could only fail at the end of the countdown: withdraw it now and say why.
+        let _ = registry().cancel(&id, uid, agentmux_common::time::now_ms());
+        return Err("LIMIT: too many drone requests are waiting for an answer; try again when one has been decided".to_string());
     }
     let why = match what {
         What::FirstRun => "This is the first run of this graph, and it reaches outside AgentMux, so the person is asked first",
         What::FireNotYours => "You don't own this drone and weren't given it, so the person is asked first",
+        What::ChangeNotYours => "You don't own this drone and weren't given it, so the person is asked before your change is saved",
+    };
+    let after = match what {
+        What::ChangeNotYours => "It is made when the countdown ends unless it is stopped, recorded as you, and only if the drone is still as you read it; you are told. A changed graph asks again before its first run",
+        _ => "It runs when the countdown ends unless it is stopped, recorded as you; you are told. After the person lets this graph run, you run the same graph (the same hash) without asking; a change to the drone asks again",
     };
     Ok(json!({
         "asked": true,
         "request_id": id,
         "drone_id": drone.id,
-        "note": format!("{why}: the super agent reviews it and the person has a countdown to stop it. It runs when the countdown ends unless it is stopped, recorded as you; you are told. After the person lets this graph run, you run the same graph (the same hash) without asking; a change to the drone asks again.")
+        "note": format!("{why}: the super agent reviews it and the person has a countdown to stop it. {after}.")
     }))
 }
 
@@ -225,6 +284,11 @@ pub(crate) async fn run_after_countdown(state: AppState, request: Request) -> Re
         .drone_get(&entry.drone_id)
         .map_err(|e| format!("drone: {e}"))?
         .ok_or("the drone was deleted while the request waited")?;
+    if let Some((change, base)) = &entry.change {
+        let done = crate::server::drone_agent::apply_change(&state, &request.requester_slug, &drone, base, change)?;
+        crate::sagas::sensitive_window::tell_askers(&request, &format!("The person didn't stop it: {done}"));
+        return Ok(());
+    }
     if graph_hash(&drone.graph) != entry.graph_hash {
         return Err(format!("{:?} was edited while the request waited, so it is not what the person saw; ask again", drone.name));
     }

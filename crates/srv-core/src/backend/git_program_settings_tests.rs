@@ -150,6 +150,25 @@ fn a_list_that_is_cut_keeps_the_publish_guards_hooks_path_wherever_it_is() {
 }
 
 #[test]
+fn a_list_one_past_the_most_whose_last_entry_is_the_guards_hooks_path_keeps_it_once_and_gets_every_setting() {
+    use crate::backend::publish_guard::{MAX_CARRIED, MAX_ENTRIES};
+    // The environment carries `MAX_ENTRIES` entries and the guard's hooks path is appended after them.
+    let mut carried = carrying(MAX_ENTRIES);
+    carried.insert(format!("GIT_CONFIG_KEY_{MAX_ENTRIES}"), "core.hooksPath".to_string());
+    carried.insert(format!("GIT_CONFIG_VALUE_{MAX_ENTRIES}"), "/guard".to_string());
+    carried.insert("GIT_CONFIG_COUNT".to_string(), (MAX_ENTRIES + 1).to_string());
+    let mut env = carried.clone();
+    env.extend(entries_over(|k| carried.get(k).cloned(), &HashMap::new()));
+    let all = pairs(&env);
+    assert!(all.len() <= MAX_ENTRIES, "{}", all.len());
+    assert_eq!(value_of(&env, "core.hooksPath").as_deref(), Some("/guard"));
+    assert_eq!(all.iter().filter(|(k, _)| k == "core.hooksPath").count(), 1);
+    assert_eq!(value_of(&env, "user.carried0").as_deref(), Some("v0"));
+    assert_eq!(value_of(&env, &format!("user.carried{}", MAX_CARRIED - 2)), Some(format!("v{}", MAX_CARRIED - 2)));
+    the_settings_are_all_there(&env);
+}
+
+#[test]
 fn what_we_add_always_fits_in_the_room_left_for_it() {
     use crate::backend::publish_guard::{MAX_CARRIED, MAX_ENTRIES};
     let env = as_env(entries_over(none, &HashMap::new()));
