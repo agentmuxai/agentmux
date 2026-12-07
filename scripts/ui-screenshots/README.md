@@ -78,7 +78,7 @@ Retake one shot or clip with `--only <id>` on `capture.mjs` or `record.mjs`.
 `capture.mjs --suite landing-scenes` takes one whole-window shot per mode of work for agentmux.ai: development, research,
 security and migration (`landing-scenes/scenes.mjs`). Each has several scripted agents working at once (`agents.mjs`, played
 by fake-claude from one merged script, each agent picked by its own prompt) and the panes that work would have open: a browser
-on made-up pages served from 127.0.0.1 (`site.mjs`), an editor, a terminal, Swarm, Kanban, Audit, Connectors, Memory, Tower.
+on made-up pages served from 127.0.0.1 (`site.mjs`), an editor, a terminal, Swarm, Kanban, Audit, Connectors, Files (the host's own figures, a Memory pane's token counts and the status bar are never in a frame: they would show real data).
 Everything is invented (`acme-*`, `.example`, localhost) and `landing-scenes.test.mjs` checks that no host, address or path in
 it is real.
 

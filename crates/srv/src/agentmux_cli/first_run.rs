@@ -144,13 +144,48 @@ fn existing_ancestor(dir: &Path) -> &Path {
     dir.ancestors().find(|d| d.exists()).unwrap_or(dir)
 }
 
+/// Whether a container engine's program or app is on this computer, running or not. A stopped engine on Linux or macOS has no socket
+/// at any path the server looks at, which reads as "not found", so its install is looked for on its own: an installed engine that
+/// is not running is a step to start it, not one to install it.
+fn engine_installed() -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs: Vec<std::path::PathBuf> = std::env::split_paths(&path).collect();
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from);
+    let program_files = std::env::var_os("ProgramFiles").map(std::path::PathBuf::from);
+    engine_installed_in(&dirs, &usual_places(home.as_deref(), program_files.as_deref()), &|p| p.exists())
+}
+
+/// The places a container engine's program or app is installed to besides a folder on the PATH.
+fn usual_places(home: Option<&std::path::Path>, program_files: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let mut places: Vec<PathBuf> = ["/Applications/Docker.app", "/Applications/Podman Desktop.app", "/opt/podman/bin/podman", "/usr/local/bin/docker", "/usr/bin/docker", "/usr/bin/podman", "/snap/bin/docker"]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    if let Some(home) = home {
+        places.push(home.join("Applications/Docker.app"));
+        places.push(home.join(".rd/bin/docker"));
+    }
+    if let Some(pf) = program_files {
+        places.push(pf.join("Docker/Docker/Docker Desktop.exe"));
+        places.push(pf.join("RedHat/Podman/podman.exe"));
+    }
+    places
+}
+
+/// [`engine_installed`] over the folders and places it is given, with `exists` saying what is there.
+fn engine_installed_in(dirs: &[std::path::PathBuf], places: &[std::path::PathBuf], exists: &dyn Fn(&std::path::Path) -> bool) -> bool {
+    let named = |dir: &std::path::Path, name: &str| exists(&dir.join(name)) || exists(&dir.join(format!("{name}.exe")));
+    dirs.iter().any(|d| ["docker", "podman"].iter().any(|n| named(d, n))) || places.iter().any(|p| exists(p))
+}
+
 /// Look for a container engine the way the server does, and say what it found.
 fn look_for_engine() -> Result<String, (String, bool)> {
     use agentmux_srv_core::backend::container::runtime;
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| (format!("cannot look for a container engine: {e}"), false))?;
     rt.block_on(runtime::connect(&runtime::Env::from_process()))
         .map(|c| c.label())
-        .map_err(|m| (m.message(), m.tried.iter().any(|t| !t.why.starts_with("not found"))))
+        .map_err(|m| (m.message(), m.tried.iter().any(|t| !t.why.starts_with("not found")) || engine_installed()))
 }
 
 /// Look at this machine for what `goals` ask.
@@ -233,6 +268,26 @@ mod tests {
         assert_eq!(status_of(&old, "node"), Status::TooOld);
         let edge = evaluate(&Facts { node: Some(format!("v{NODE_MIN}")), ..all_there() }, &[Goal::Agent]);
         assert_eq!(status_of(&edge, "node"), Status::Ok, "the least Node the panel asks for is enough");
+    }
+
+    #[test]
+    fn an_engine_that_is_installed_but_not_running_is_found_by_its_program_or_app() {
+        use std::path::{Path, PathBuf};
+        let there = |paths: &'static [&'static str]| move |p: &Path| paths.iter().any(|q| Path::new(q) == p);
+        let dirs = vec![PathBuf::from("/usr/bin"), PathBuf::from("/home/me/.local/bin")];
+        let places = usual_places(Some(Path::new("/home/me")), None);
+        assert!(!engine_installed_in(&dirs, &places, &there(&[])), "nothing there: install it");
+        assert!(engine_installed_in(&dirs, &places, &there(&["/usr/bin/docker"])), "a docker program on the PATH");
+        assert!(engine_installed_in(&dirs, &places, &there(&["/home/me/.local/bin/podman"])), "podman on the PATH");
+        assert!(engine_installed_in(&dirs, &places, &there(&["/Applications/Docker.app"])), "the Docker Desktop app on a Mac, whose engine is stopped");
+        assert!(engine_installed_in(&dirs, &places, &there(&["/home/me/Applications/Docker.app"])), "in the person's own Applications");
+        assert!(engine_installed_in(&dirs, &places, &there(&["/usr/bin/docker.exe"])), "a Windows name");
+        assert!(!engine_installed_in(&dirs, &places, &there(&["/usr/bin/dockerd-notes"])), "a file that only starts with the name is no engine");
+        let windows = usual_places(None, Some(Path::new("C:/Program Files")));
+        assert!(engine_installed_in(&[], &windows, &there(&["C:/Program Files/Docker/Docker/Docker Desktop.exe"])));
+        // What a stopped engine means for the step: installed and not answering reads as "start it", not "install it".
+        let stopped = evaluate(&Facts { engine: Some(Err(("Docker is installed and not running".into(), true))), ..all_there() }, &[Goal::Container]);
+        assert_eq!(status_of(&stopped, "container_engine"), Status::NotWorking);
     }
 
     #[test]

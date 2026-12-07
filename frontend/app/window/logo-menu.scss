@@ -46,9 +46,13 @@
 // Left of the tabs (Windows/Linux): the mark is a square now, so its cell is close to one too, with the same
 // room each side, and the tabs sit that much nearer the window's edge. (The menu button was three bars, wide
 // and short; its 28px cell and 4px margins were cut for that.)
+//
+// The mark's left edge is on a whole device pixel: its margin is one (never less than one), and the anchor is the mark
+// plus twice a whole number of them (as the height is), so centring the mark in it never lands on half a pixel. On a 1x
+// screen at 150% chrome zoom the 26px anchor is 39 device pixels and a plain 1px margin 1.5.
 .logo-menu-anchor:not(.logo-menu-anchor--right) {
-    width: 26px;
-    margin-left: 1px;
+    width: calc(var(--mark-size) + 2 * max(0px, round(down, calc((26px - var(--mark-size)) / 2), var(--snap-chrome))));
+    margin-left: max(var(--snap-chrome), round(nearest, 1px, var(--snap-chrome)));
     margin-right: 3px;
 }
 

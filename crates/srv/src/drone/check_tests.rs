@@ -271,3 +271,69 @@ fn the_drone_templates_agentmux_ships_pass_the_check() {
     }
     assert!(seen >= 8, "found only {seen} templates in {dir:?}");
 }
+
+/// A `{{reference}}` stands for a value only where the executor fills references in. A turn limit, a timeout or a choice is read as
+/// written, so a reference there is refused (the cap would be lost silently); a text field, a wait's length and a task note take one.
+#[test]
+fn a_reference_is_refused_where_the_executor_reads_the_field_as_written() {
+    let report = |data: Value| run(&graph(json!([node("x", data), node("r", json!({ "kind": "response", "template": "ok" }))]), json!([])));
+    let bad = |data: Value| -> Vec<(String, &'static str)> { report(data).errors.iter().filter_map(|p| p.field.clone().map(|f| (f, p.code))).collect() };
+    let agent = |extra: Value| {
+        let mut d = json!({ "kind": "agent", "task": "do it" });
+        d.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        d
+    };
+    assert_eq!(bad(agent(json!({ "max_turns": "{{var.turns}}" }))), [("max_turns".to_string(), "bad_type")], "the cap would be lost at run time");
+    assert!(bad(agent(json!({ "max_turns": 5 }))).is_empty());
+    assert_eq!(bad(json!({ "kind": "api", "url": "https://example.com", "timeout_ms": "{{var.t}}" })), [("timeout_ms".to_string(), "bad_type")]);
+    assert_eq!(bad(json!({ "kind": "message", "to": "loap", "body": "hi", "reply": "{{var.r}}" })), [("reply".to_string(), "bad_value")], "a choice is read as written");
+    assert_eq!(bad(json!({ "kind": "api", "url": "https://example.com", "headers": "{{var.h}}" })), [("headers".to_string(), "bad_type")]);
+    // Where the executor fills references in, a reference is a value.
+    assert!(bad(json!({ "kind": "api", "url": "https://example.com/{{trigger.id}}", "method": "GET" })).is_empty());
+    assert!(bad(json!({ "kind": "wait", "for": "{{trigger.delay}}" })).is_empty(), "a wait's length is a template");
+    assert!(bad(json!({ "kind": "app_query", "query": "tasks", "idle_days": "{{trigger.days}}" })).is_empty());
+    assert!(bad(json!({ "kind": "task", "note_task": "{{trigger.task}}", "note": "x" })).is_empty());
+    // A template's own `{{param.x}}` is filled in before the graph is kept, so it is no reference from outside.
+    assert!(bad(agent(json!({ "max_turns": "{{param.turns}}" }))).is_empty());
+}
+
+/// A choice is accepted in the spellings its executor runs, and refused in the others: a check that said yes to `reply: "OK"`
+/// would let a message that asks for no reply go out, and one that refused `method: "post"` would turn back what runs.
+#[test]
+fn a_choice_is_checked_the_way_its_executor_reads_it() {
+    let bad = |data: Value| -> Vec<String> {
+        let report = run(&graph(json!([node("x", data), node("r", json!({ "kind": "response", "template": "ok" }))]), json!([])));
+        report.errors.iter().filter(|p| p.code == "bad_value").filter_map(|p| p.field.clone()).collect()
+    };
+    let api = |method: &str| json!({ "kind": "api", "url": "https://example.com/x", "method": method });
+    assert!(bad(api("post")).is_empty() && bad(api("Post")).is_empty() && bad(api("POST")).is_empty(), "a method is upper-cased before it is read");
+    assert_eq!(bad(api(" POST")), ["method"], "and not trimmed");
+    let message = |reply: &str| json!({ "kind": "message", "to": "loap", "body": "hi", "reply": reply });
+    assert!(bad(message("ok")).is_empty());
+    assert_eq!(bad(message("OK")), ["reply"], "`OK` is read as no reply, so it is not a spelling of `ok`");
+    assert_eq!(bad(message(" ok")), ["reply"]);
+    // A join with two branches in front of it, so the check gets as far as its settings.
+    // The join's own settings check speaks first, in its own words, so what is asked is whether the mode is complained about.
+    let bad_join = |mode: &str| -> Vec<String> {
+        let nodes = json!([
+            node("a", json!({ "kind": "variables" })),
+            node("b", json!({ "kind": "variables" })),
+            node("x", json!({ "kind": "join", "mode": mode })),
+            node("r", json!({ "kind": "response", "template": "ok" })),
+        ]);
+        let edges = json!([
+            { "id": "e1", "source": "a", "target": "x" },
+            { "id": "e2", "source": "b", "target": "x" },
+            { "id": "e3", "source": "x", "target": "r" },
+        ]);
+        run(&graph(nodes, edges)).errors.iter().filter(|p| p.message.contains("mode")).map(|p| p.message.clone()).collect()
+    };
+    assert!(bad_join(" all ").is_empty(), "a join trims its mode");
+    assert!(!bad_join("ALL").is_empty(), "and reads it exactly");
+    let query = |q: &str| json!({ "kind": "app_query", "query": q });
+    assert!(bad(query(" muxbus ")).is_empty() && bad(query("tasks")).is_empty());
+    assert_eq!(bad(query("MuxBus")), ["query"]);
+    let foreach = |e: &str| json!({ "kind": "foreach", "items": "{{trigger.list}}", "body": "b", "on_item_error": e });
+    assert_eq!(bad(foreach("Stop")), ["on_item_error"], "a for-each reads its failure choice exactly");
+    assert_eq!(bad(foreach(" stop")), ["on_item_error"]);
+}

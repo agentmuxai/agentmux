@@ -160,32 +160,77 @@ export const DRAG_PREVIEW_HOVER_MS = 250;
 export const DRAG_PREVIEW_PRESS_MS = 400;
 
 /**
- * Run `rasterise` once the pointer has rested on the pane for `delayMs`
- * (`enter`/`leave`), or once a press on its header has been held for `pressMs` with no drag started (`press`;
- * `leave` cancels it: the release, the drag's start and the pointer leaving all end the wait).
+ * Run `rasterise` once the pointer has rested on the pane for `delayMs` (`enter`), or once a press on its header has been
+ * held for `pressMs` with no drag started (`press`).
+ *
+ * The two waits are separate. A press never lets a hover's raster land while the button is down (that is the moment a drag
+ * starts, and a raster then starts it late), so it sets the hover's wait aside with the time it had left; `release` (a click
+ * that did not become a drag) gives the hover what was left, so a click on the header before the rest was over still ends
+ * with the pane's picture ready for a drag that follows. `leave` (the pointer leaving, the drag's start, a cancelled pointer)
+ * ends both.
  */
 export function createDragPreviewIntent(
     rasterise: () => void,
     delayMs: number = DRAG_PREVIEW_HOVER_MS,
     pressMs: number = DRAG_PREVIEW_PRESS_MS
-): { enter: () => void; leave: () => void; press: () => void; dispose: () => void } {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const cancel = () => {
-        if (timer !== undefined) clearTimeout(timer);
-        timer = undefined;
+): { enter: () => void; leave: () => void; press: () => void; release: () => void; dispose: () => void } {
+    let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+    let pressTimer: ReturnType<typeof setTimeout> | undefined;
+    let hoverDueAt = 0;
+    // What a hover had left when a press set it aside; undefined when no hover is waiting.
+    let hoverLeft: number | undefined;
+    let pressed = false;
+    const stopHover = () => {
+        if (hoverTimer !== undefined) clearTimeout(hoverTimer);
+        hoverTimer = undefined;
     };
-    const after = (ms: number) => {
-        cancel();
-        timer = setTimeout(() => {
-            timer = undefined;
+    const stopPress = () => {
+        if (pressTimer !== undefined) clearTimeout(pressTimer);
+        pressTimer = undefined;
+    };
+    const armHover = (ms: number) => {
+        stopHover();
+        hoverDueAt = Date.now() + ms;
+        hoverTimer = setTimeout(() => {
+            hoverTimer = undefined;
+            hoverLeft = undefined;
             rasterise();
         }, ms);
     };
+    const leave = () => {
+        stopHover();
+        stopPress();
+        hoverLeft = undefined;
+        pressed = false;
+    };
     return {
-        enter: () => after(delayMs),
-        leave: cancel,
-        press: () => after(pressMs),
-        dispose: cancel,
+        enter: () => {
+            hoverLeft = delayMs;
+            // With the button down a hover is not started: the press holds it until the release.
+            if (pressed) stopHover();
+            else armHover(delayMs);
+        },
+        leave,
+        press: () => {
+            if (hoverTimer !== undefined) hoverLeft = Math.max(0, hoverDueAt - Date.now());
+            stopHover();
+            stopPress();
+            pressed = true;
+            pressTimer = setTimeout(() => {
+                pressTimer = undefined;
+                hoverLeft = undefined;
+                rasterise();
+            }, pressMs);
+        },
+        release: () => {
+            // Only a press that set a hover aside gives it back: a release over the header of a press that began elsewhere
+            // (a button, the body) leaves a running hover to run.
+            const wasPressed = pressed;
+            pressed = false;
+            stopPress();
+            if (wasPressed && hoverLeft !== undefined) armHover(hoverLeft);
+        },
+        dispose: leave,
     };
 }
 

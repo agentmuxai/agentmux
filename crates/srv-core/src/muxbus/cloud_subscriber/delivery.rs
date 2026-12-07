@@ -182,6 +182,8 @@ pub(super) async fn claim_and_deliver(
     let delivered_at = claimed.delivered_at;
     let claimed_ids: std::collections::HashSet<String> = claimed.acknowledged.into_iter().collect();
     let mut delivered_count = 0usize;
+    let mut set_aside = Vec::new();
+    steps::observe_pulled(&body.injections, &claimed_ids, agent_id, &target);
     for inj in &body.injections {
         if !claimed_ids.contains(&inj.id) {
             // Another concurrent poller (this account's other channel/seat)
@@ -190,15 +192,10 @@ pub(super) async fn claim_and_deliver(
             continue;
         }
 
-        steps::log_claim(inj, agent_id, &delivered_at, steps::ClaimStep::Claimed);
-        let checked = steps::verify(inj, agent_id, token, http, mstore).await;
-        if steps::is_repeat(inj, agent_id, &checked) {
+        let Some((checked, req)) = prepare(base, token, http, mstore, &agent_token, agent_id, &target, &delivered_at, inj, &mut set_aside).await
+        else {
             continue;
-        }
-        let mut req = steps::request(inj, &target, &checked, mstore);
-        if steps::attach_files(base, http, &agent_token, agent_id, inj, &mut req, &delivered_at).await.is_err() {
-            continue;
-        }
+        };
         // Remembered, so a bare "got it" back to this sender is refused (`backend::ack_policy`); the relay
         // doesn't carry `reply` yet, so a WAN message never arrives marked `REPLY=none`.
         note_arrival(mstore, &req);
@@ -233,10 +230,37 @@ pub(super) async fn claim_and_deliver(
     }
 
     delivery_status::fetched(agent_id, delivered_count, &body.expired);
+    delivery_status::overtaken(agent_id, &set_aside);
     if !limited {
         delivery_status::can_work_again(agent_id);
     }
     AgentSyncOutcome::Ok
+}
+
+/// A claimed message checked and made into the request it is delivered as. `None` when it is not delivered: a second
+/// copy of a signed notice, a review or CI notice already overtaken (added to `set_aside`), or files that could not
+/// be fetched (its claim is given back).
+#[allow(clippy::too_many_arguments)]
+async fn prepare(
+    base: &str,
+    token: &str,
+    http: &reqwest::Client,
+    mstore: &Arc<Store>,
+    agent_token: &str,
+    agent_id: &str,
+    target: &str,
+    delivered_at: &str,
+    inj: &PendingInj,
+    set_aside: &mut Vec<delivery_status::notes::ExpiredItem>,
+) -> Option<(steps::Checked, InjectionRequest)> {
+    steps::log_claim(inj, agent_id, delivered_at, steps::ClaimStep::Claimed);
+    let checked = steps::verify(inj, agent_id, token, http, mstore).await;
+    if steps::is_repeat(inj, agent_id, &checked) || steps::set_aside_if_overtaken(inj, &checked, target, set_aside) {
+        return None;
+    }
+    let mut req = steps::request(inj, target, &checked, mstore);
+    steps::attach_files(base, http, agent_token, agent_id, inj, &mut req, delivered_at).await.ok()?;
+    Some((checked, req))
 }
 
 /// A pull that brought nothing: noted as fetched with nothing, and the agent told once if it can work again.

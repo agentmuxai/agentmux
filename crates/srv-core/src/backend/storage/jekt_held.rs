@@ -182,90 +182,115 @@ fn file_bytes(files_json: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// Hold `held` on `conn`, which the caller has locked: unless its `request_id` is already held or a cap is reached, decided
+/// under that one lock, so two concurrent holds cannot both slip under a cap.
+fn insert_locked(conn: &rusqlite::Connection, held: &HeldJekt) -> Result<HoldOutcome, StoreError> {
+    let exists: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM db_jekt_held WHERE request_id = ?1",
+            params![held.request_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if exists.is_some() {
+        return Ok(HoldOutcome::AlreadyHeld);
+    }
+    if matches!(held.delivery_tier.as_str(), "lan" | "wan") && !held.files_json.is_empty() {
+        let mut stmt = conn.prepare("SELECT files_json FROM db_jekt_held WHERE target_uid = ?1 AND files_json != '' AND delivery_tier IN ('lan', 'wan')")?;
+        let kept: u64 = stmt
+            .query_map(params![held.target_uid], |r| r.get::<_, String>(0))?
+            .filter_map(Result::ok)
+            .map(|json| file_bytes(&json))
+            .sum();
+        if kept.saturating_add(file_bytes(&held.files_json)) > HELD_PEER_FILE_BYTES_PER_TARGET {
+            return Ok(HoldOutcome::Full);
+        }
+    }
+    let n = conn.execute(
+        "INSERT INTO db_jekt_held
+            (request_id, target_uid, target_agent, source_agent, audit_source_uid,
+             message, priority, jekt_tier, delivery_tier,
+             sig_verified, reagent_verified, lan_verified, channel_verified,
+             is_transcript_request, transcript_request_escalate_forced, files_json,
+             sent_at_ms, expires_at_ms, sender_expires_at_ms, attempts, last_error, hold_reason, wan_json, unproven,
+             read_at_ms, claimed_at_ms, claimed_by)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?18, ?19, ?20, ?14, ?15, ?23, 0, '', ?21, ?22, ?24, 0, 0, ''
+          WHERE (SELECT COUNT(*) FROM db_jekt_held WHERE target_uid = ?2 AND read_at_ms = 0) < ?16
+            AND (SELECT COUNT(*) FROM db_jekt_held WHERE read_at_ms = 0) < ?17",
+        params![
+            held.request_id,
+            held.target_uid,
+            held.target_agent,
+            held.source_agent,
+            held.audit_source_uid,
+            held.message,
+            held.priority,
+            held.jekt_tier,
+            held.delivery_tier,
+            verdict_to_sql(held.sig_verified),
+            verdict_to_sql(held.reagent_verified),
+            verdict_to_sql(held.lan_verified),
+            verdict_to_sql(held.channel_verified),
+            held.sent_at_ms,
+            held.expires_at_ms,
+            HELD_PER_TARGET,
+            HELD_PER_CHANNEL,
+            i64::from(held.is_transcript_request),
+            i64::from(held.transcript_request_escalate_forced),
+            held.files_json,
+            held.hold_reason,
+            held.wan_json,
+            held.sender_expires_at_ms,
+            i64::from(held.unproven),
+        ],
+    )?;
+    Ok(if n > 0 { HoldOutcome::Held } else { HoldOutcome::Full })
+}
+
+/// The request id of a message held for `held.target_uid` that says the same thing from the same sender and has not expired
+/// at `now_ms`, on its own expiry or its sender's: an expired row the sweep has not reached yet is no copy to keep the new
+/// message out for.
+fn find_same_locked(conn: &rusqlite::Connection, held: &HeldJekt, now_ms: i64) -> Result<Option<String>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT request_id FROM db_jekt_held
+              WHERE target_uid = ?1 AND source_agent = ?2 AND audit_source_uid = ?3
+                AND message = ?4 AND files_json = ?5 AND request_id != ?6
+                AND attempts = 0 AND hold_reason = '' AND read_at_ms = 0
+                AND expires_at_ms > ?7 AND (sender_expires_at_ms IS NULL OR sender_expires_at_ms > ?7)
+              ORDER BY sent_at_ms LIMIT 1",
+            params![held.target_uid, held.source_agent, held.audit_source_uid, held.message, held.files_json, held.request_id, now_ms],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 impl Store {
     /// Hold `held`, unless its `request_id` is already held or a cap is
     /// reached — decided under the one connection lock, so two concurrent
     /// holds cannot both slip under a cap.
     pub fn jekt_held_insert(&self, held: &HeldJekt) -> Result<HoldOutcome, StoreError> {
         let conn = self.conn().lock().unwrap();
-        let exists: Option<i64> = conn
-            .query_row(
-                "SELECT 1 FROM db_jekt_held WHERE request_id = ?1",
-                params![held.request_id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if exists.is_some() {
-            return Ok(HoldOutcome::AlreadyHeld);
+        insert_locked(&conn, held)
+    }
+
+    /// [`Self::jekt_held_insert`], unless a message that says the same thing from the same sender is already held for the target
+    /// (see [`Self::jekt_held_find_same`]): then nothing is stored and that one's request id comes back. The look and the insert
+    /// are under one lock hold, so two copies arriving together are not both kept.
+    pub fn jekt_held_insert_once(&self, held: &HeldJekt, now_ms: i64) -> Result<(HoldOutcome, Option<String>), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        if let Some(first) = find_same_locked(&conn, held, now_ms)? {
+            return Ok((HoldOutcome::AlreadyHeld, Some(first)));
         }
-        if matches!(held.delivery_tier.as_str(), "lan" | "wan") && !held.files_json.is_empty() {
-            let mut stmt = conn.prepare("SELECT files_json FROM db_jekt_held WHERE target_uid = ?1 AND files_json != '' AND delivery_tier IN ('lan', 'wan')")?;
-            let kept: u64 = stmt
-                .query_map(params![held.target_uid], |r| r.get::<_, String>(0))?
-                .filter_map(Result::ok)
-                .map(|json| file_bytes(&json))
-                .sum();
-            if kept.saturating_add(file_bytes(&held.files_json)) > HELD_PEER_FILE_BYTES_PER_TARGET {
-                return Ok(HoldOutcome::Full);
-            }
-        }
-        let n = conn.execute(
-            "INSERT INTO db_jekt_held
-                (request_id, target_uid, target_agent, source_agent, audit_source_uid,
-                 message, priority, jekt_tier, delivery_tier,
-                 sig_verified, reagent_verified, lan_verified, channel_verified,
-                 is_transcript_request, transcript_request_escalate_forced, files_json,
-                 sent_at_ms, expires_at_ms, sender_expires_at_ms, attempts, last_error, hold_reason, wan_json, unproven,
-                 read_at_ms, claimed_at_ms, claimed_by)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?18, ?19, ?20, ?14, ?15, ?23, 0, '', ?21, ?22, ?24, 0, 0, ''
-              WHERE (SELECT COUNT(*) FROM db_jekt_held WHERE target_uid = ?2 AND read_at_ms = 0) < ?16
-                AND (SELECT COUNT(*) FROM db_jekt_held WHERE read_at_ms = 0) < ?17",
-            params![
-                held.request_id,
-                held.target_uid,
-                held.target_agent,
-                held.source_agent,
-                held.audit_source_uid,
-                held.message,
-                held.priority,
-                held.jekt_tier,
-                held.delivery_tier,
-                verdict_to_sql(held.sig_verified),
-                verdict_to_sql(held.reagent_verified),
-                verdict_to_sql(held.lan_verified),
-                verdict_to_sql(held.channel_verified),
-                held.sent_at_ms,
-                held.expires_at_ms,
-                HELD_PER_TARGET,
-                HELD_PER_CHANNEL,
-                i64::from(held.is_transcript_request),
-                i64::from(held.transcript_request_escalate_forced),
-                held.files_json,
-                held.hold_reason,
-                held.wan_json,
-                held.sender_expires_at_ms,
-                i64::from(held.unproven),
-            ],
-        )?;
-        Ok(if n > 0 { HoldOutcome::Held } else { HoldOutcome::Full })
+        Ok((insert_locked(&conn, held)?, None))
     }
 
     /// The request id of a message already held for `held.target_uid` that says the same thing from the same sender:
     /// the same text and files, and not yet tried. A sender that was told nothing useful sends it again; the
     /// second copy is not held beside the first, or both would be delivered and the work done twice.
-    pub fn jekt_held_find_same(&self, held: &HeldJekt) -> Result<Option<String>, StoreError> {
+    pub fn jekt_held_find_same(&self, held: &HeldJekt, now_ms: i64) -> Result<Option<String>, StoreError> {
         let conn = self.conn().lock().unwrap();
-        Ok(conn
-            .query_row(
-                "SELECT request_id FROM db_jekt_held
-                  WHERE target_uid = ?1 AND source_agent = ?2 AND audit_source_uid = ?3
-                    AND message = ?4 AND files_json = ?5 AND request_id != ?6
-                    AND attempts = 0 AND hold_reason = '' AND read_at_ms = 0
-                  ORDER BY sent_at_ms LIMIT 1",
-                params![held.target_uid, held.source_agent, held.audit_source_uid, held.message, held.files_json, held.request_id],
-                |r| r.get(0),
-            )
-            .optional()?)
+        find_same_locked(&conn, held, now_ms)
     }
 
     /// Delete held messages past their expiry; returns how many. A message
@@ -572,17 +597,52 @@ mod tests {
     fn the_same_text_from_the_same_sender_is_found_while_it_is_held() {
         let s = Store::open_in_memory().unwrap();
         s.jekt_held_insert(&held("r1", "uid-y", 100)).unwrap();
-        assert_eq!(s.jekt_held_find_same(&held("r2", "uid-y", 200)).unwrap().as_deref(), Some("r1"));
-        assert_eq!(s.jekt_held_find_same(&held("r1", "uid-y", 100)).unwrap(), None, "a row is not its own duplicate");
-        assert_eq!(s.jekt_held_find_same(&held("r3", "uid-other", 200)).unwrap(), None, "another target is another message");
-        assert_eq!(s.jekt_held_find_same(&HeldJekt { message: "different".into(), ..held("r4", "uid-y", 200) }).unwrap(), None);
-        assert_eq!(s.jekt_held_find_same(&HeldJekt { source_agent: "someone".into(), ..held("r5", "uid-y", 200) }).unwrap(), None);
+        assert_eq!(s.jekt_held_find_same(&held("r2", "uid-y", 200), 1_000).unwrap().as_deref(), Some("r1"));
+        assert_eq!(s.jekt_held_find_same(&held("r1", "uid-y", 100), 1_000).unwrap(), None, "a row is not its own duplicate");
+        assert_eq!(s.jekt_held_find_same(&held("r3", "uid-other", 200), 1_000).unwrap(), None, "another target is another message");
+        assert_eq!(s.jekt_held_find_same(&HeldJekt { message: "different".into(), ..held("r4", "uid-y", 200) }, 1_000).unwrap(), None);
+        assert_eq!(s.jekt_held_find_same(&HeldJekt { source_agent: "someone".into(), ..held("r5", "uid-y", 200) }, 1_000).unwrap(), None);
         s.jekt_held_record_failure("r1", "boom").unwrap();
-        assert_eq!(s.jekt_held_find_same(&held("r2", "uid-y", 200)).unwrap(), None, "a row already tried is not what a resend repeats");
+        assert_eq!(s.jekt_held_find_same(&held("r2", "uid-y", 200), 1_000).unwrap(), None, "a row already tried is not what a resend repeats");
         s.jekt_held_delete("r1").unwrap();
-        assert_eq!(s.jekt_held_find_same(&held("r2", "uid-y", 200)).unwrap(), None, "once delivered, the same text is new again");
+        assert_eq!(s.jekt_held_find_same(&held("r2", "uid-y", 200), 1_000).unwrap(), None, "once delivered, the same text is new again");
         s.jekt_held_insert(&HeldJekt { hold_reason: "idle".into(), ..held("r6", "uid-y", 100) }).unwrap();
-        assert_eq!(s.jekt_held_find_same(&held("r7", "uid-y", 200)).unwrap(), None, "a cold hold is another kind of wait");
+        assert_eq!(s.jekt_held_find_same(&held("r7", "uid-y", 200), 1_000).unwrap(), None, "a cold hold is another kind of wait");
+    }
+
+    /// The look for a copy and the insert are one step: copies arriving together are not all kept.
+    #[test]
+    fn copies_arriving_at_once_are_held_once() {
+        let s = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        let outcomes: Vec<(HoldOutcome, Option<String>)> = (0..8)
+            .map(|i| {
+                let s = s.clone();
+                std::thread::spawn(move || s.jekt_held_insert_once(&held(&format!("r{i}"), "uid-y", 100 + i), 1_000).unwrap())
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect();
+        assert_eq!(outcomes.iter().filter(|(o, _)| *o == HoldOutcome::Held).count(), 1, "{outcomes:?}");
+        let kept = s.jekt_held_for_target("uid-y", 20).unwrap();
+        assert_eq!(kept.len(), 1, "one row");
+        assert!(outcomes.iter().filter(|(o, _)| *o == HoldOutcome::AlreadyHeld).all(|(_, first)| first.as_deref() == Some(kept[0].request_id.as_str())), "the others are told which one stands: {outcomes:?}");
+    }
+
+    /// A row past its expiry that the sweep has not reached is not a copy: a fresh resend is held, not dropped for it.
+    #[test]
+    fn an_expired_row_is_not_matched_as_the_same_message() {
+        let s = Store::open_in_memory().unwrap();
+        s.jekt_held_insert(&HeldJekt { expires_at_ms: 500, ..held("old", "uid-y", 100) }).unwrap();
+        assert_eq!(s.jekt_held_find_same(&held("new", "uid-y", 900), 400).unwrap().as_deref(), Some("old"), "before its expiry it is a copy");
+        assert_eq!(s.jekt_held_find_same(&held("new", "uid-y", 900), 1_000).unwrap(), None, "past its own expiry it is not");
+        let (outcome, first) = s.jekt_held_insert_once(&held("new", "uid-y", 900), 1_000).unwrap();
+        assert_eq!((outcome, first), (HoldOutcome::Held, None), "the resend is held");
+        s.jekt_held_delete("new").unwrap();
+        s.jekt_held_delete("old").unwrap();
+        s.jekt_held_insert(&HeldJekt { sender_expires_at_ms: Some(600), ..held("old2", "uid-y", 100) }).unwrap();
+        assert_eq!(s.jekt_held_find_same(&held("new2", "uid-y", 900), 1_000).unwrap(), None, "nor past the sender's expiry");
+        assert_eq!(s.jekt_held_find_same(&held("new2", "uid-y", 900), 500).unwrap().as_deref(), Some("old2"));
     }
 
     #[test]

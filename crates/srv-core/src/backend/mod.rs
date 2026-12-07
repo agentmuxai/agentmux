@@ -153,6 +153,7 @@ pub mod lan;
 pub mod lsp;
 pub mod message_flow;
 pub mod pr_flow;
+pub mod pr_latest;
 pub mod reviews;
 pub mod task_flow;
 pub mod messagebus;

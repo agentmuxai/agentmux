@@ -3,7 +3,7 @@
 //
 // The `landing-scenes` suite: one whole-window shot per mode of work for agentmux.ai (scenes.mjs), each with several
 // scripted agents working at once (agents.mjs) and the panes that work would have open (a browser on a made-up local site,
-// an editor, a terminal, Swarm, Kanban, Audit, Connectors, Memory, Tower). The landing's manifest crops the detail shots
+// an editor, a terminal, Swarm, Kanban, Audit, Connectors, Files). The landing's manifest crops the detail shots
 // it needs out of these captures (publish-landing.mjs `crop`).
 //
 //   AGENTMUX_HOME_OVERRIDE=<capture home> DEMO_DIR=<demo folder>/acme-web \
@@ -273,7 +273,7 @@ function sceneShot(scene) {
             // The scripted agents have no saved session behind them, so each pane would open with the "will start a new conversation"
             // notice that a real agent with history shows; it says nothing about the scene, so it is hidden for the capture (the page
             // is reloaded for the next shot, which clears the style).
-            await session.evaluate(`(() => { const s = document.createElement("style"); s.id = "landing-scenes-style"; s.textContent = ".agent-resume-preflight { display: none !important; }"; document.head.appendChild(s); })()`);
+            await session.evaluate(`(() => { const s = document.createElement("style"); s.id = "landing-scenes-style"; s.textContent = ".agent-resume-preflight, .editor-lsp-banner, .editor-lsp-status, .status-bar { display: none !important; }"; document.head.appendChild(s); })()`);
             await session.parkMouse();
         },
         verify: async (session) => {

@@ -794,7 +794,7 @@ function displayNode(platform: TileLayoutPlatform, props: DisplayNodeProps): JSX
             id={props.node.id}
             style={tileStyle()}
             onPointerLeave={previewIntent.leave}
-            onPointerUp={previewIntent.leave}
+            onPointerUp={previewIntent.release}
             onPointerCancel={previewIntent.leave}
             onDragStart={previewIntent.leave}
             onPointerDown={(event) => {

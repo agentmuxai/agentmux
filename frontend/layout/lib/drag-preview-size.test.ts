@@ -172,6 +172,75 @@ describe("createDragPreviewIntent", () => {
         expect(rasterise).not.toHaveBeenCalled();
     });
 
+    it("a click on the header before the rest was over still leaves the picture made, once the time the rest had left has passed", () => {
+        const rasterise = vi.fn();
+        const intent = createDragPreviewIntent(rasterise);
+        intent.enter();
+        vi.advanceTimersByTime(100);
+        intent.press();
+        vi.advanceTimersByTime(30);
+        intent.release(); // a click: no drag started
+        expect(rasterise).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(DRAG_PREVIEW_HOVER_MS - 100 - 1);
+        expect(rasterise).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1);
+        expect(rasterise).toHaveBeenCalledTimes(1);
+    });
+
+    it("no hover raster lands while the button is down, whatever the pointer does over the header (the moment a drag starts)", () => {
+        const rasterise = vi.fn();
+        const intent = createDragPreviewIntent(rasterise);
+        intent.enter();
+        vi.advanceTimersByTime(200);
+        intent.press();
+        // The pointer crosses a child of the header with the button down, and the drag starts 90 ms after the press.
+        intent.enter();
+        vi.advanceTimersByTime(90);
+        intent.leave(); // the drag's start
+        vi.advanceTimersByTime(DRAG_PREVIEW_HOVER_MS * 4);
+        expect(rasterise).not.toHaveBeenCalled();
+    });
+
+    it("a release with no hover waiting makes no raster, and a press held long enough makes one that a release does not repeat", () => {
+        const rasterise = vi.fn();
+        const intent = createDragPreviewIntent(rasterise);
+        intent.press();
+        intent.release();
+        vi.advanceTimersByTime(DRAG_PREVIEW_PRESS_MS * 2);
+        expect(rasterise).not.toHaveBeenCalled();
+        intent.enter();
+        intent.press();
+        vi.advanceTimersByTime(DRAG_PREVIEW_PRESS_MS);
+        expect(rasterise).toHaveBeenCalledTimes(1);
+        intent.release();
+        vi.advanceTimersByTime(DRAG_PREVIEW_HOVER_MS * 4);
+        expect(rasterise).toHaveBeenCalledTimes(1);
+    });
+
+    it("a release with no press of its own leaves a running hover to run (a press that began on a button, released over the header)", () => {
+        const rasterise = vi.fn();
+        const intent = createDragPreviewIntent(rasterise);
+        intent.enter();
+        vi.advanceTimersByTime(100);
+        intent.release();
+        vi.advanceTimersByTime(DRAG_PREVIEW_HOVER_MS - 100 - 1);
+        expect(rasterise).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1);
+        expect(rasterise).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaving ends the hover that a press set aside", () => {
+        const rasterise = vi.fn();
+        const intent = createDragPreviewIntent(rasterise);
+        intent.enter();
+        vi.advanceTimersByTime(100);
+        intent.press();
+        intent.leave();
+        intent.release();
+        vi.advanceTimersByTime(DRAG_PREVIEW_HOVER_MS * 4);
+        expect(rasterise).not.toHaveBeenCalled();
+    });
+
     it("dispose cancels a pending rasterise", () => {
         const rasterise = vi.fn();
         const intent = createDragPreviewIntent(rasterise);
