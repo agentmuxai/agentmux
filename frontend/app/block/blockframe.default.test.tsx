@@ -309,10 +309,10 @@ describe("the backdrop", () => {
         expect(frame(live.view.container).style.getPropertyValue("--surface")).toBe(scope?.["--surface"]);
     });
 
-    it("an agent pane's menu has a Backdrop submenu, after Pane Color, laid out like it; so does each pane built from the app's own components, and a terminal or the browser has none yet", () => {
+    it("an agent pane's menu has a Backdrop submenu, after Color, laid out like it; so does each pane built from the app's own components, and a terminal or the browser has none yet", () => {
         const items = buildPaneColorSubmenu({ oid: "x", meta: { view: "agent" } } as unknown as Block);
         const labels = items.map((i) => i.label);
-        expect(labels.indexOf("Backdrop")).toBe(labels.indexOf("Pane Color") + 1);
+        expect(labels.indexOf("Backdrop")).toBe(labels.indexOf("Color") + 1);
         for (const view of ["files", "editor", "kanban", "swarm"]) {
             const same = buildPaneColorSubmenu({ oid: "x", meta: { view } } as unknown as Block);
             expect(same.map((i) => i.label), view).toContain("Backdrop");
