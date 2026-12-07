@@ -94,13 +94,13 @@ async fn create(state: &AppState, caller: Option<&crate::server::caller::Caller>
     let headline = format!("{} is adding an agent, {}", one_line(&leader.def.name, 60), one_line(name, 60));
     let asked_user = announce_start(state, &leader, &req.user_instruction, picked.is_some(), headline, message(&template.name, &placement, account.as_ref(), &route_line), "").await?;
 
-    let mut made = make(state, &leader, &template, name, &placement, account.as_ref(), asked_user)?;
+    let mut made = make(state, &leader, &template, name, &placement, account.as_ref(), asked_user).await?;
     if let Some(p) = picked {
         let id = made["agent_id"].as_str().unwrap_or_default().to_string();
-        crate::backend::model_gateway::launch::set_choice(&state.mstore, &id, &provider, p.route.id, p.model.id).map_err(|e| {
-            discard_created(state, &id);
-            refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("the agent couldn't be given its model route, and was removed: {e}"))
-        })?;
+        if let Err(e) = crate::backend::model_gateway::launch::set_choice(&state.mstore, &id, &provider, p.route.id, p.model.id) {
+            discard_created(state, &id).await;
+            return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("the agent couldn't be given its model route, and was removed: {e}")));
+        }
         made["route"] = json!(p.route.id);
         made["model"] = json!(p.model.id);
     }
@@ -108,7 +108,7 @@ async fn create(state: &AppState, caller: Option<&crate::server::caller::Caller>
 }
 
 /// Make the agent, as `placement` says, and link its account; removed again if it can't be finished.
-pub(super) fn make(
+pub(super) async fn make(
     state: &AppState,
     leader: &Leader,
     template: &AgentDefinition,
@@ -156,7 +156,7 @@ pub(super) fn make(
                 .map_err(|e| format!("record who made it: {e}"))
         });
     if let Err(e) = finished {
-        discard_created(state, &def.id);
+        discard_created(state, &def.id).await;
         return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("the agent couldn't be set up, and was removed: {e}")));
     }
     state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
@@ -181,12 +181,10 @@ pub(super) fn make(
     }))
 }
 
-/// Remove an agent whose set-up failed after it was made, as the `deleteagent` RPC deletes one.
-fn discard_created(state: &AppState, def_id: &str) {
-    if let Err(e) = state.mstore.agent_def_delete(def_id) {
-        tracing::warn!(def_id, error = %e, "agent.create: the unfinished agent's definition is left behind");
-        return;
+/// Remove an agent whose set-up failed after it was made: the whole delete the `deleteagent` RPC runs (its gateway token, its
+/// container storage and the rows kept for it), not a shorter list.
+pub(super) async fn discard_created(state: &AppState, def_id: &str) {
+    if let Err(e) = crate::server::agent_handlers::delete_agent_definition(state, def_id, "agent.create").await {
+        tracing::warn!(def_id, error = %e, "agent.create: the unfinished agent is left behind");
     }
-    crate::server::agent_handlers::purge_identity_store_rows(&state.identity_store, &state.id_store, def_id, "agent.create");
-    state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
 }
