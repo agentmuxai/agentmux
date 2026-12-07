@@ -173,6 +173,10 @@ describe("the scenes", () => {
             const s = SCENES.find((x) => x.id === id);
             expect(s.kanban.length).toBeGreaterThanOrEqual(4);
             for (const card of s.kanban) expect(s.agents).toContain(card.agent);
+            // A card that starts after another names a card made before it.
+            s.kanban.forEach((card, i) => {
+                if (card.after !== undefined) expect(card.after).toBeLessThan(i);
+            });
         }
         expect(siteUrl("shop.html")).toBe(`http://127.0.0.1:${SITE_PORT}/shop.html`);
     });
