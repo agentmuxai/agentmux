@@ -227,6 +227,7 @@
     "login.pasteSubmitTitle": "Paste from clipboard and submit",
     "login.pasteSubmit": "Paste & submit",
     "login.submit": "Submit",
+    "login.install": "Install",
     "login.cancel": "Cancel login",
     "login.useTerminal": "Use terminal instead",
     "containerImage.note.denied": "The container image can't be downloaded: its registry refuses access. New agents run as Native agents (on this computer) until that is fixed.",
