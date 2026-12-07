@@ -180,8 +180,6 @@ export class TermWrap {
             smoothScrollDuration: 0,
             scrollSensitivity,
         });
-        // Faint (SGR 2) text is a plain colour here: xterm's WebGL renderer draws it on a black band when the pane is transparent (#49370).
-        installFaintAsColour(this.terminal);
         // Reverse-wraparound (DECSET ?45): Backspace at column 0 of a soft-wrapped
         // line moves to the END of the previous row, matching real terminals.
         // bash/readline emits a bare BS (0x08) for the cross-wrap delete and relies
@@ -950,6 +948,8 @@ export class TermWrap {
     }
 
     private loadRendererAddon(useWebGl: boolean) {
+        // Faint (SGR 2) text is a plain colour, not the flag the WebGL renderer draws on a black band (termfaint.ts).
+        installFaintAsColour(this.terminal);
         // Linux used to default away from WebGL here (WebKitGTK-era workaround, back
         // when the Linux build ran on a WebKitGTK webview). That's moot post-CEF —
         // there is no WebKitGTK in this app anymore — and the real Linux GPU-backend

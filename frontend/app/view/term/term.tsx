@@ -16,7 +16,6 @@ import { resolveTermFontFamily } from "./termfontfamily";
 import { resolveTermScrollback } from "./termscrollback";
 import { TermStickers } from "./termsticker";
 import { TermThemeUpdater } from "./termtheme";
-import { setFaintBackground } from "./termfaint";
 import { computeTheme } from "./termutil";
 import { TermViewModel } from "./termViewModel";
 import { termPaneTab } from "./term-pane-tab";
@@ -199,7 +198,7 @@ function TerminalView(props: { model: TermViewModel }): JSX.Element {
         const fullConfig = atoms.fullConfigAtom();
         const termThemeName = model.termThemeNameAtom();
         const termTransparency = model.termTransparencyAtom();
-        const [termTheme, termBackground] = computeTheme(fullConfig, termThemeName, termTransparency);
+        const [termTheme] = computeTheme(fullConfig, termThemeName, termTransparency);
         const ts = termSettings();
         const termWrap = new TermWrap(
             blockId,
@@ -223,7 +222,6 @@ function TerminalView(props: { model: TermViewModel }): JSX.Element {
                 sendDataHandler: model.sendDataToController.bind(model),
             }
         );
-        setFaintBackground(termWrap.terminal, termBackground);
         window.term = termWrap;
         model.termRef.current = termWrap;
         // Not during a pane drag's live reflow: the terminal keeps its grid until the drag ends (pane-size-hold.ts).

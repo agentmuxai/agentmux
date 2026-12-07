@@ -1,27 +1,17 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-// Faint (SGR 2, "dim") text as an ordinary colour.
-//
-// xterm.js's WebGL renderer, with allowTransparency on (which the terminal pane needs for its transparency and backdrop), draws a
-// faint cell on an opaque band in the RGB of theme.background (we pass #00000000, so the band is black), and fades the text twice
-// (about 25% of the foreground instead of 50%). The result is a black bar on a light theme and washed-out text on any theme
-// (task #49370; the newest xterm beta has the same fault). SGR 90 and truecolor are drawn correctly.
-//
-// So the terminal never keeps the faint flag. After each SGR the attributes the next characters will be printed with are looked at:
-// when faint is on, the flag is cleared and the foreground becomes the same colour the DOM renderer shows for faint, half way
-// between the text colour and the theme's background (xterm's own DIM_OPACITY, 0.5), as an explicit RGB. The program's own
-// attributes are put back before the next SGR is read, so `22` (normal intensity), `39` (default colour), `0` and a new colour all
-// act on what the program set, not on our grey.
-//
-// This reaches into xterm's input handler (`_core._inputHandler.charAttributes` and `_curAttrData`), which are not public API. If
-// either is missing in an xterm release, nothing is installed and the terminal behaves as before.
+// Faint (SGR 2) text as an ordinary colour. xterm.js's WebGL renderer with allowTransparency draws a faint cell on an opaque band
+// (black, as the pane passes #00000000) and fades the text twice (task #49370). So the terminal never keeps the faint flag: after each
+// SGR with faint on, the flag is cleared and the foreground becomes half the text colour over the theme background (the DOM
+// renderer's look) as an explicit RGB; the program's own attributes are put back before the next SGR, so 22, 39 and 0 act on them.
+// It uses xterm's input handler (`charAttributes`, `_curAttrData`), not public API: if either is missing nothing is installed.
 
 import type { Terminal } from "@xterm/xterm";
 
 export type Rgb = [number, number, number];
 
-// xterm's attribute layout (src/common/buffer/Constants.ts): colour mode and 24-bit value in `fg` and `bg`, flags above them.
+// xterm's attribute layout: colour mode and 24-bit value in `fg` and `bg`, flags above them.
 const CM_MASK = 0x3000000;
 const CM_DEFAULT = 0;
 const CM_P16 = 0x1000000;
