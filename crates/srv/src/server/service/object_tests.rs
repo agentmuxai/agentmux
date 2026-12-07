@@ -217,26 +217,15 @@ async fn delete_block_names_a_block_the_reducer_does_not_know() {
     assert!(!error_of(&no_args).is_empty());
 }
 
-// ---- QuitAgent / ShutdownAgent / ShutdownPreview / ClosePane ----
+// ---- QuitAgent / ShutdownAgent / ClosePane ----
 
 #[tokio::test]
 async fn the_quit_family_refuses_a_missing_argument() {
     let state = test_state();
-    for method in ["QuitAgent", "ShutdownAgent", "ShutdownPreview", "ClosePane"] {
+    for method in ["QuitAgent", "ShutdownAgent", "ClosePane"] {
         let res = call(&state, method, None, vec![]).await;
         assert!(!error_of(&res).is_empty(), "{method}: {res:?}");
     }
-}
-
-#[tokio::test]
-async fn shutdown_preview_of_a_plain_block_answers_without_ending_anything() {
-    let state = test_state();
-    let (_, tab_id) = seed_tab(&state).await;
-    let block_id = create_block(&state, &tab_id, json!({ "view": "term" })).await;
-    let res = call(&state, "ShutdownPreview", None, vec![json!(block_id)]).await;
-    assert!(res.success, "{res:?}");
-    assert!(res.data.is_some_and(|d| d.is_object()));
-    assert!(state.mstore.get::<Block>(&block_id).unwrap().is_some(), "a preview ends nothing");
 }
 
 #[tokio::test]

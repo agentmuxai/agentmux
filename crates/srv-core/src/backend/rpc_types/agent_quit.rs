@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Wire types for ending an agent from the person's window (`agentquit`, `agentshutdown`).
+//! Wire types for ending an agent from the person's window (`agentquit`, `agentshutdown`, `agentshutdownpreview`).
 
 use serde::{Deserialize, Serialize};
 
@@ -21,4 +21,11 @@ pub struct CommandAgentShutdownData {
     #[serde(default)]
     #[ts(optional)]
     pub stop_background: Option<bool>,
+}
+
+/// `agentshutdownpreview`: what Shut down of the agent in pane `blockid` would end, for the person's confirm.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandAgentShutdownPreviewData {
+    pub blockid: String,
 }

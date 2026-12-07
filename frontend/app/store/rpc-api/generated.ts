@@ -128,6 +128,7 @@ import type { CommandAgentSetSeatData } from "@/types/rpc/CommandAgentSetSeatDat
 import type { CommandAgentShutdownData } from "@/types/rpc/CommandAgentShutdownData";
 import type { CommandAgentShutdownKeepData } from "@/types/rpc/CommandAgentShutdownKeepData";
 import type { CommandAgentShutdownNowData } from "@/types/rpc/CommandAgentShutdownNowData";
+import type { CommandAgentShutdownPreviewData } from "@/types/rpc/CommandAgentShutdownPreviewData";
 import type { CommandAgentStartData } from "@/types/rpc/CommandAgentStartData";
 import type { CommandAgentStopData } from "@/types/rpc/CommandAgentStopData";
 import type { CommandAgentTakeoverData } from "@/types/rpc/CommandAgentTakeoverData";
@@ -957,6 +958,10 @@ export const GeneratedApi = {
   // command "agentshutdown"
   AgentShutdownCommand(client: RpcClient, data: CommandAgentShutdownData, opts?: RpcOpts): Promise<any> {
     return client.rpcCall("agentshutdown", data, opts);
+  },
+  // command "agentshutdownpreview"
+  AgentShutdownPreviewCommand(client: RpcClient, data: CommandAgentShutdownPreviewData, opts?: RpcOpts): Promise<any> {
+    return client.rpcCall("agentshutdownpreview", data, opts);
   },
   // command "agentshutdownnow"
   AgentShutdownNowCommand(
