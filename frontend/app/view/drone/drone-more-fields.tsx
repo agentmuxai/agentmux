@@ -127,7 +127,7 @@ export const MoreFields = (p: Props): JSX.Element => (
         </Show>
         <Show when={p.node.data.kind === "join"}>
             <Row label={t("drone.more.join.mode")}>
-                <Choice value={textOf(p.node, "mode") || "all"} options={JOIN_MODES} onChange={(v) => p.update({ mode: v })} />
+                <Choice value={textOf(p.node, "mode") || "all"} options={JOIN_MODES} onChange={(v) => p.update(v === "n_of_m" ? { mode: v } : { mode: v, n: undefined })} />
             </Row>
             <Show when={textOf(p.node, "mode") === "n_of_m"}>
                 <Num {...p} name="n" label={t("drone.more.join.n")} example={t("drone.more.join.nExample")} />

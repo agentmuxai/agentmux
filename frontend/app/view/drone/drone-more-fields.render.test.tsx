@@ -85,6 +85,11 @@ describe("the rows of the six later blocks", () => {
         expect(data()["mode"]).toBe("n_of_m");
         fireEvent.input(view.getByLabelText("how many"), { target: { value: "2" } });
         expect(data()["n"]).toBe(2);
+        // Going back to a mode that takes no count drops the count: the engine refuses an `n` outside n_of_m.
+        fireEvent.change(view.getByLabelText("mode"), { target: { value: "all" } });
+        expect(data()["mode"]).toBe("all");
+        expect(data()["n"]).toBeUndefined();
+        expect(view.queryByLabelText("how many")).toBeNull();
     });
 
     it("Transform and Drone: JSON rows change the data only while the text parses", () => {
