@@ -72,6 +72,15 @@ function refusalOf(error: unknown): ChatRefusal | null {
     return /^EC-/.test(message) ? null : new ChatRefusal(message);
 }
 
+/** One message by id, or undefined when it cannot be read (the person is no longer a member, or the call failed): the counts still apply. */
+async function readMessage(id: string, known: Map<string, ChatPrincipal>): Promise<ChatMessage | undefined> {
+    try {
+        return messageFromWire(await RpcApi.ChatMessageCommand(TabRpcClient, { message_id: id }), known);
+    } catch {
+        return undefined;
+    }
+}
+
 export function createRpcChatClient(): ChatClient {
     // Who the people are, by key: the members of the conversations listed last.
     let known = new Map<string, ChatPrincipal>();
@@ -128,16 +137,28 @@ export function createRpcChatClient(): ChatClient {
             await RpcApi.ChatMarkReadCommand(TabRpcClient, { conversation, up_to: upTo });
         },
         subscribe(handler) {
-            return onMuxEvent(WpsEvent.ChatChanged, (event: ChatChangedEvent) => {
-                const changed: ChatChanged = {
-                    conversation: event.conversation,
-                    message: event.message ? messageFromWire(event.message, known) : undefined,
-                    conversation_changed: event.conversation_changed,
-                    unread: event.unread,
-                    mentions: event.mentions,
-                };
-                handler(changed);
+            // The event names a message and carries no text (a broker event reaches every subscriber): the message is read
+            // with chat.message. The events are handed on one after another, so a slow read never reorders them.
+            let tail: Promise<void> = Promise.resolve();
+            let stopped = false;
+            const off = onMuxEvent(WpsEvent.ChatChanged, (event: ChatChangedEvent) => {
+                tail = tail.then(async () => {
+                    const message = event.message_id ? await readMessage(event.message_id, known) : undefined;
+                    if (stopped) return;
+                    const changed: ChatChanged = {
+                        conversation: event.conversation,
+                        message,
+                        conversation_changed: event.conversation_changed,
+                        unread: event.unread,
+                        mentions: event.mentions,
+                    };
+                    handler(changed);
+                });
             });
+            return () => {
+                stopped = true;
+                off();
+            };
         },
     };
 }

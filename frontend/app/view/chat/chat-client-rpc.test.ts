@@ -8,11 +8,12 @@ const h = vi.hoisted(() => ({
     read: vi.fn(),
     post: vi.fn(),
     markRead: vi.fn(),
+    message: vi.fn(),
     onEvent: vi.fn(),
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
-    RpcApi: { ChatListCommand: h.list, ChatReadCommand: h.read, ChatPostCommand: h.post, ChatMarkReadCommand: h.markRead },
+    RpcApi: { ChatListCommand: h.list, ChatReadCommand: h.read, ChatPostCommand: h.post, ChatMarkReadCommand: h.markRead, ChatMessageCommand: h.message },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: h.onEvent }));
@@ -61,6 +62,7 @@ beforeEach(() => {
     h.read.mockReset();
     h.post.mockReset();
     h.markRead.mockReset().mockResolvedValue({});
+    h.message.mockReset();
     h.onEvent.mockReset();
 });
 
@@ -106,15 +108,38 @@ describe("the RPC chat client", () => {
         expect(h.markRead).toHaveBeenCalledWith({}, { conversation: "c1", up_to: "01A" });
     });
 
-    it("hands chat:changed to the pane in its own shape and returns the way to stop", () => {
+    it("reads the message an event names with chat.message, hands the events on in order, and returns the way to stop", async () => {
         const stop = vi.fn();
         h.onEvent.mockReturnValue(stop);
         const handler = vi.fn();
         const unsubscribe = createRpcChatClient().subscribe(handler);
         expect(h.onEvent).toHaveBeenCalledWith("chat:changed", expect.any(Function));
-        h.onEvent.mock.calls[0][1]({ conversation: "c1", message: wireMessage(), conversation_changed: true, unread: 3, mentions: 0 });
-        expect(handler).toHaveBeenCalledWith(expect.objectContaining({ conversation: "c1", conversation_changed: true, unread: 3, message: expect.objectContaining({ id: "01A" }) }));
-        expect(unsubscribe).toBe(stop);
+        const fire = h.onEvent.mock.calls[0][1];
+        // The first read is slow: the second event must still come after the first.
+        let finish!: () => void;
+        h.message.mockImplementationOnce(() => new Promise((r) => (finish = () => r(wireMessage({ id: "01A" })))));
+        fire({ conversation: "c1", message_id: "01A", conversation_changed: false, unread: 3, mentions: 0 });
+        fire({ conversation: "c1", message_id: null, conversation_changed: true, unread: 0, mentions: 0 });
+        await Promise.resolve();
+        expect(handler).not.toHaveBeenCalled();
+        finish();
+        await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(2));
+        expect(h.message).toHaveBeenCalledWith({}, { message_id: "01A" });
+        expect(handler.mock.calls[0][0]).toMatchObject({ conversation: "c1", unread: 3, message: { id: "01A" } });
+        expect(handler.mock.calls[1][0]).toMatchObject({ conversation_changed: true, message: undefined });
+        expect(unsubscribe).not.toBe(stop);
+        unsubscribe();
+        expect(stop).toHaveBeenCalled();
+    });
+
+    it("still hands on the counts when the named message cannot be read", async () => {
+        h.onEvent.mockReturnValue(vi.fn());
+        const handler = vi.fn();
+        createRpcChatClient().subscribe(handler);
+        h.message.mockRejectedValueOnce(new Error("not a member"));
+        h.onEvent.mock.calls[0][1]({ conversation: "c1", message_id: "01Z", conversation_changed: false, unread: 1, mentions: 1 });
+        await vi.waitFor(() => expect(handler).toHaveBeenCalled());
+        expect(handler.mock.calls[0][0]).toMatchObject({ unread: 1, mentions: 1, message: undefined });
     });
 
     it("keys a principal as kind:id", () => {
