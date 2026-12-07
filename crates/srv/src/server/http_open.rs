@@ -108,13 +108,10 @@ pub(crate) async fn open_pane_for(
             }
             drop(opening);
             let mut body = json!(result);
-            if let Some(snap) = &snapshot {
-                snap.opened(&result.block_id);
-            }
+            snapshot.iter().for_each(|snap| snap.opened(&result.block_id));
             let behind_note = (behind && result.created).then(|| BACKGROUND_TAB_NOTE.to_string());
-            let notes: Vec<String> = kept_note.into_iter().chain(behind_note).chain(snapshot.as_ref().map(|s| s.note())).collect();
-            if !notes.is_empty() {
-                body["note"] = json!(notes.join(" "));
+            if let Some(note) = joined(kept_note.into_iter().chain(behind_note).chain(snapshot.as_ref().map(|s| s.note()))) {
+                body["note"] = json!(note);
             }
             (StatusCode::OK, Json(body)).into_response()
         }
@@ -125,6 +122,12 @@ pub(crate) async fn open_pane_for(
             (pane_open_error_status(&e), Json(json!({ "error": e }))).into_response()
         }
     }
+}
+
+/// The notes an open answers with, as one line; `None` when there are none.
+fn joined(notes: impl Iterator<Item = String>) -> Option<String> {
+    let notes: Vec<String> = notes.collect();
+    (!notes.is_empty()).then(|| notes.join(" "))
 }
 
 /// What an agent is told when its pane opened as a tab behind the one its group shows.
@@ -294,6 +297,12 @@ mod quiet_open_tests {
     fn a_stacked_open_that_does_not_take_focus_is_a_background_tab_and_says_so() {
         assert!(opens_behind(&stacked(Some(false))));
         assert!(BACKGROUND_TAB_NOTE.contains("background tab") && BACKGROUND_TAB_NOTE.contains("floating: true"));
+    }
+
+    #[test]
+    fn the_notes_of_an_open_are_one_line_or_none() {
+        assert_eq!(joined(std::iter::empty()), None);
+        assert_eq!(joined(["a.".to_string(), "b.".to_string()].into_iter()), Some("a. b.".to_string()));
     }
 
     #[test]
