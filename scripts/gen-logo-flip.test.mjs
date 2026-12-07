@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { BLOCKS, INDEX_HTML, keyframesCss, OUT_SCSS, scss, SPIN_S, splashCss, STILL_S, stops, withSplash } from "./gen-logo-flip.mjs";
+import { BLOCKS, INDEX_HTML, KEYFRAMES_SCSS, keyframesCss, keyframesRegion, OUT_SCSS, scss, SPIN_S, splashCss, STILL_S, stops, withKeyframes, withSplash } from "./gen-logo-flip.mjs";
 
 describe("the logo flip's stops", () => {
     it("are percentages of the cycle: the spin is spin / (spin + still) of it", () => {
@@ -48,6 +48,14 @@ describe("the generated files", () => {
         expect(readFileSync(OUT_SCSS, "utf8")).toBe(scss());
     });
 
+    it("the keyframes in app/_keyframes.scss (where the motion gate keeps every @keyframes) are what the generator writes", () => {
+        const src = readFileSync(KEYFRAMES_SCSS, "utf8");
+        expect(withKeyframes(src)).toBe(src);
+        expect(src).toContain(keyframesRegion());
+        expect(src.match(/@keyframes logo-flip-1 /g)).toHaveLength(1);
+        expect(scss()).not.toContain("@keyframes");
+    });
+
     it("the splash's block in index.html is what the generator writes, and it is the only copy", () => {
         const html = readFileSync(INDEX_HTML, "utf8");
         expect(withSplash(html)).toBe(html);
@@ -57,7 +65,8 @@ describe("the generated files", () => {
     });
 
     it("the splash and the app share one cycle and one set of keyframes", () => {
-        expect(scss()).toContain(keyframesCss());
+        expect(readFileSync(KEYFRAMES_SCSS, "utf8")).toContain(keyframesCss());
+        expect(scss()).toContain(`$logo-flip-cycle: ${SPIN_S + STILL_S}s;`);
         expect(splashCss().replace(/^ {6}/gm, "")).toContain(keyframesCss());
     });
 });
