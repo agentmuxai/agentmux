@@ -89,20 +89,26 @@ pub(in crate::server) async fn handle(
     Query(params): Query<Params>,
     ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
+    // A plain request is the web UI asking whether the pane exists here. It is answered 200 either way, with the answer in the body: a 404 would
+    // be logged by the browser as a failed load on every page of a server without the feature.
+    let Ok(ws) = ws else {
+        return offer(enabled());
+    };
     // The route table is static: the opt-in is answered here, so the route is always registered.
     if !enabled() {
         return (StatusCode::NOT_FOUND, "the streamed browser is not on in this server").into_response();
     }
-    // A plain request (the web UI asking whether the pane exists here) is told to upgrade: 404 is "off", this is "on".
-    let Ok(ws) = ws else {
-        return (StatusCode::UPGRADE_REQUIRED, "this route is a WebSocket").into_response();
-    };
     let start = match start_from(&params) {
         Ok(s) => s,
         Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
     };
     let session = session.map(|Extension(s)| s);
     open_pane(params.mode.as_deref(), ws, start, session_ended(session))
+}
+
+/// What a plain `GET` to the route is told: whether this server offers streamed Browser panes.
+fn offer(on: bool) -> Response {
+    axum::Json(serde_json::json!({ "streamed_browser": on })).into_response()
 }
 
 /// Open the pane's browser for the mode asked for: the full browser a person drives (`screen`), or the streamed browser. One dispatch for every
@@ -172,6 +178,25 @@ mod tests {
         }
         // A server that is not headless never has it, whatever its environment says.
         assert!(!enabled());
+    }
+
+    #[tokio::test]
+    async fn a_plain_request_is_answered_200_with_whether_the_pane_is_offered() {
+        use axum::body::to_bytes;
+        use axum::http::Request;
+        use tower::ServiceExt;
+        let app = axum::Router::new().route(ROUTE, axum::routing::get(handle));
+        // Off (this test process has no opt-in): a plain request is no error to the browser, and says so. (A real WebSocket upgrade
+        // needs a live connection, which a one-shot request is not; that branch, a 404 when off, is unchanged.)
+        let plain = app.oneshot(Request::builder().uri(ROUTE).body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(plain.status(), StatusCode::OK);
+        let body = to_bytes(plain.into_body(), 1024).await.unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap(), serde_json::json!({ "streamed_browser": false }));
+        // On: the same route says so.
+        let on = offer(true);
+        assert_eq!(on.status(), StatusCode::OK);
+        let body = to_bytes(on.into_body(), 1024).await.unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap(), serde_json::json!({ "streamed_browser": true }));
     }
 
     #[test]
