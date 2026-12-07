@@ -82,6 +82,8 @@ export const PROJECT_FILES = {
     // output (a package manager's errors, a registry call, this machine's paths).
     "acme-web/tools/test-output.js": `console.log(${JSON.stringify(TEST_OUTPUT)});\n`,
     "acme-web/tools/audit-output.js": `console.log(${JSON.stringify(AUDIT_OUTPUT)});\n`,
+    "acme-orders/docs/queue-a.md": `# Queue A: delivery guarantees\n\nJobs are grouped by a key you choose, so work for one customer stays in order.\n\n| Property | Behaviour |\n|---|---|\n| Delivery | At-least-once |\n| Retries | 5, with exponential backoff |\n| Ordering | In order within a group; groups run in parallel |\n\n> A job that fails 5 times moves to the failed list and stays there for 7 days.\n`,
+    "acme-orders/docs/queue-b.md": `# Queue B: reliability\n\nEnqueue in the same transaction as your data and the job exists if, and only if, the data does.\n\n| Property | Behaviour |\n|---|---|\n| Delivery | Exactly-once inside a database transaction |\n| Retries | 3 by default, set per job |\n| Ordering | None across jobs |\n\n> Throughput is lower than the others because every job is a row.\n`,
     "acme-orders/package.json": `{ "name": "acme-orders", "version": "0.3.0", "private": true }\n`,
     "acme-orders/notes.md": `# Queue comparison
 
