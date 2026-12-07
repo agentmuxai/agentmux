@@ -11,9 +11,9 @@
 use std::sync::Arc;
 
 use crate::backend::chat::{
-    local_person, ChatConversation, ChatChangedEvent, ChatError, ChatListResult, ChatMessage, ChatPrincipal, ChatReadResult, ChatUnread,
+    local_person, ChatConversation, ChatChangedEvent, ChatError, ChatListResult, ChatMessage, ChatPrincipal, ChatReadResult, ChatSearchResult, ChatUnread,
     CommandChatAddMemberData, CommandChatCreateData, CommandChatDeleteData, CommandChatEditData, CommandChatListData, CommandChatMarkReadData, CommandChatMessageData,
-    CommandChatMuteData, CommandChatPostData, CommandChatReactData, CommandChatReadData, CommandChatRemoveMemberData,
+    CommandChatMuteData, CommandChatPostData, CommandChatReactData, CommandChatReadData, CommandChatRemoveMemberData, CommandChatSearchData,
 };
 use crate::backend::mps::Broker;
 use crate::backend::mps_events::ChatChanged;
@@ -21,6 +21,7 @@ use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
     COMMAND_CHAT_ADDMEMBER, COMMAND_CHAT_CREATE, COMMAND_CHAT_DELETE, COMMAND_CHAT_EDIT, COMMAND_CHAT_LIST, COMMAND_CHAT_MARKREAD,
     COMMAND_CHAT_MESSAGE, COMMAND_CHAT_MUTE, COMMAND_CHAT_POST, COMMAND_CHAT_READ, COMMAND_CHAT_REACT, COMMAND_CHAT_REMOVEMEMBER,
+    COMMAND_CHAT_SEARCH,
 };
 use crate::backend::storage::chat::{NewConversation, NewMessage};
 use crate::backend::storage::store::Store;
@@ -68,6 +69,12 @@ impl ChatHandle {
     pub(crate) fn read(&self, me: &ChatPrincipal, cmd: CommandChatReadData) -> Result<ChatReadResult, ChatError> {
         let page = self.store.chat_read(&cmd.conversation, me, cmd.before.as_deref(), cmd.after.as_deref(), cmd.limit)?;
         Ok(ChatReadResult { messages: page.messages, has_older: page.has_older, has_newer: page.has_newer })
+    }
+
+    /// The messages of a conversation that hold every word of a search, newest first.
+    pub(crate) fn search(&self, me: &ChatPrincipal, cmd: CommandChatSearchData) -> Result<ChatSearchResult, ChatError> {
+        let page = self.store.chat_search(&cmd.conversation, me, &cmd.query, cmd.before.as_deref(), cmd.limit)?;
+        Ok(ChatSearchResult { messages: page.messages, has_more: page.has_more })
     }
 
     /// One message, for a member of its conversation: what the pane reads after `chat:changed` names it.
@@ -167,6 +174,11 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
     engine.register_typed(COMMAND_CHAT_MESSAGE, move |cmd: CommandChatMessageData, ctx| {
         let h = h.clone();
         async move { h.message(&person(&ctx)?, cmd).map_err(shown) }
+    });
+    let h = handle.clone();
+    engine.register_typed(COMMAND_CHAT_SEARCH, move |cmd: CommandChatSearchData, ctx| {
+        let h = h.clone();
+        async move { h.search(&person(&ctx)?, cmd).map_err(shown) }
     });
     let h = handle.clone();
     engine.register_typed(COMMAND_CHAT_POST, move |cmd: CommandChatPostData, ctx| {

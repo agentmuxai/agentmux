@@ -101,6 +101,7 @@ import type { ChatConversation } from "@/types/rpc/ChatConversation";
 import type { ChatListResult } from "@/types/rpc/ChatListResult";
 import type { ChatMessage } from "@/types/rpc/ChatMessage";
 import type { ChatReadResult } from "@/types/rpc/ChatReadResult";
+import type { ChatSearchResult } from "@/types/rpc/ChatSearchResult";
 import type { ChatUnread } from "@/types/rpc/ChatUnread";
 import type { CheckCliAuthResult } from "@/types/rpc/CheckCliAuthResult";
 import type { ClaudeGlobalConfig } from "@/types/rpc/ClaudeGlobalConfig";
@@ -190,6 +191,7 @@ import type { CommandChatPostData } from "@/types/rpc/CommandChatPostData";
 import type { CommandChatReactData } from "@/types/rpc/CommandChatReactData";
 import type { CommandChatReadData } from "@/types/rpc/CommandChatReadData";
 import type { CommandChatRemoveMemberData } from "@/types/rpc/CommandChatRemoveMemberData";
+import type { CommandChatSearchData } from "@/types/rpc/CommandChatSearchData";
 import type { CommandCheckCliAuthData } from "@/types/rpc/CommandCheckCliAuthData";
 import type { CommandContainerCachesData } from "@/types/rpc/CommandContainerCachesData";
 import type { CommandContainerImageCheckData } from "@/types/rpc/CommandContainerImageCheckData";
@@ -1056,6 +1058,10 @@ export const GeneratedApi = {
   // command "chat.message"
   ChatMessageCommand(client: RpcClient, data: CommandChatMessageData, opts?: RpcOpts): Promise<ChatMessage> {
     return client.rpcCall("chat.message", data, opts);
+  },
+  // command "chat.search"
+  ChatSearchCommand(client: RpcClient, data: CommandChatSearchData, opts?: RpcOpts): Promise<ChatSearchResult> {
+    return client.rpcCall("chat.search", data, opts);
   },
   // command "chat.post"
   ChatPostCommand(client: RpcClient, data: CommandChatPostData, opts?: RpcOpts): Promise<ChatMessage> {

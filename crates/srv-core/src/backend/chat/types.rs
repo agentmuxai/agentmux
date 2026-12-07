@@ -378,6 +378,29 @@ pub struct CommandChatMessageData {
     pub message_id: String,
 }
 
+/// `chat.search`: the messages of one conversation that hold every word of `query`, newest first, from the caller's join
+/// time on (as `chat.read`). `before` is the page after the one that ended with that message id.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandChatSearchData {
+    pub conversation: String,
+    pub query: String,
+    #[serde(default)]
+    pub before: Option<String>,
+    /// Default 20, at most 50.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct ChatSearchResult {
+    pub messages: Vec<ChatMessage>,
+    /// There are more matches older than the last of these.
+    pub has_more: bool,
+}
+
 /// The one event (`chat:changed`): something changed in a conversation. The pane never polls.
 ///
 /// It carries no text, author or attachment: a broker event reaches every subscriber, and who may read a message is the

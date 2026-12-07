@@ -4178,5 +4178,15 @@
     "people.remove.title": "Remove {{name}} from your people?",
     "people.remove.body": "Everything you share with them stops now; their messages stay in Conversations.",
     "people.remove.confirm": "Remove",
-    "people.notice.restoreLate": "That share can no longer be put back: share it again."
+    "people.notice.restoreLate": "That share can no longer be put back: share it again.",
+    "chat.search.open": "Search this conversation",
+    "chat.search.label": "Search messages",
+    "chat.search.placeholder": "Search",
+    "chat.search.close": "Close search",
+    "chat.search.searching": "Searching…",
+    "chat.search.none": "No messages match.",
+    "chat.search.more": "Older matches",
+    "chat.search.failed": "The search did not run.",
+    "chat.search.gone": "That message is not available any more.",
+    "chat.search.hitLabel": "{{author}}, {{time}}"
 }
