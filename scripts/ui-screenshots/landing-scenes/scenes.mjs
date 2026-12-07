@@ -122,7 +122,8 @@ export const SCENES = [
             { title: "Slice 1: write and dry-run the migration", state: "progress", agent: "schema-migrator" },
             { title: "Slice 2: compare row counts before and after", state: "progress", agent: "data-checker" },
             { title: "Slice 3: write the cutover steps", state: "progress", agent: "rollout-planner" },
-            { title: "Slice 4: rehearse the rollback", state: "open", agent: "rollback-tester" },
+            // Waits for slice 1 (`after` is the index of an earlier card): the board shows a card that starts after another.
+            { title: "Slice 4: rehearse the rollback", state: "open", agent: "rollback-tester", after: 0 },
         ],
     },
 ];
