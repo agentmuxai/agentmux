@@ -159,9 +159,15 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
         async move { h.list(&person(&ctx)?).map_err(shown) }
     });
     let h = handle.clone();
-    engine.register_typed(COMMAND_CHAT_CREATE, move |cmd: CommandChatCreateData, ctx| {
-        let h = h.clone();
-        async move { h.create(&person(&ctx)?, cmd).map_err(shown) }
+    let st = state.clone();
+    engine.register_typed(COMMAND_CHAT_CREATE, move |mut cmd: CommandChatCreateData, ctx| {
+        let (h, st) = (h.clone(), st.clone());
+        async move {
+            let me = person(&ctx)?;
+            // A drone among the members must exist, and is known by its own name.
+            cmd.members = cmd.members.into_iter().map(|m| super::chat_drones::checked_member(&st, m)).collect::<Result<_, _>>()?;
+            h.create(&me, cmd).map_err(shown)
+        }
     });
     let h = handle.clone();
     engine.register_typed(COMMAND_CHAT_READ, move |cmd: CommandChatReadData, ctx| {

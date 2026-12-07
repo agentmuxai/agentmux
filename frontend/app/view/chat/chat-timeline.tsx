@@ -69,8 +69,8 @@ function MessageRun(props: { item: Extract<TimelineItem, { kind: "run" }> }): JS
             <header class="chat-run-head">
                 <span class="chat-run-author">{own() ? t("chat.timeline.you") : props.item.author.name}</span>
                 {chatSlots().presence?.(props.item.author)}
-                <Pill tone={props.item.author.kind === "agent" ? "accent" : "neutral"}>
-                    {props.item.author.kind === "agent" ? t("chat.badge.agent") : t("chat.badge.person")}
+                <Pill tone={props.item.author.kind === "person" ? "neutral" : "accent"}>
+                    {t(`chat.badge.${props.item.author.kind}`)}
                 </Pill>
                 <time class="chat-run-time" dateTime={new Date(props.item.messages[0].created).toISOString()}>
                     {formatTime(props.item.messages[0].created)}

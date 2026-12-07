@@ -143,11 +143,22 @@ fn post_as(state: &AppState, drone: &DroneDefinition, run_id: &str, only: Option
     }
 }
 
+/// Whether the drone as it is saved reads a Vault entry (here or in a drone it calls); true when it cannot be told, so a run
+/// that is replayed or taken up again after a restart errs on the side of posting no result.
+pub(crate) fn saved_reads_vault(state: &AppState, drone_id: &str) -> bool {
+    match state.id_store.drone_get(drone_id) {
+        Ok(Some(drone)) => !crate::server::drone_agent::tree_entries(state, &drone.graph).is_empty(),
+        _ => true,
+    }
+}
+
 /// A run of `drone_id` ended: post how, in every conversation the drone is a member of. Called once, from the run's drain.
-pub(crate) fn run_ended(state: &AppState, drone_id: &str, run_id: &str, status: RunStatus, output: &str, error: &str) {
+/// `vaulted`: the graph the run started on read a Vault entry (known at launch); the drone as it is saved now is checked too,
+/// so a graph edited while the run went on cannot let a fetched value out either way.
+pub(crate) fn run_ended(state: &AppState, drone_id: &str, run_id: &str, status: RunStatus, output: &str, error: &str, vaulted: bool) {
     let Ok(Some(drone)) = state.id_store.drone_get(drone_id) else { return };
     // A run's text can be what a credential-authenticated call fetched: leave it out for any drone that reads one.
-    let reads_vault = !crate::server::drone_agent::tree_entries(state, &drone.graph).is_empty();
+    let reads_vault = vaulted || !crate::server::drone_agent::tree_entries(state, &drone.graph).is_empty();
     let detail = if reads_vault { None } else { Some(if status == RunStatus::Done { output } else { error }) };
     let full = ended_text(&drone.name, run_id, status, detail);
     let plain = ended_text(&drone.name, run_id, status, None);
@@ -246,7 +257,7 @@ mod tests {
         // A second conversation the drone is not in.
         let new = NewConversation { kind: ChatConversationKind::Channel, name: Some("quiet".into()), topic: None, members: vec![] };
         let quiet = state.mstore.chat_conversation_create(&new, &local_person(), 2_000).unwrap().id;
-        run_ended(&state, &drone.id, "0123456789abcdef", RunStatus::Done, "42", "");
+        run_ended(&state, &drone.id, "0123456789abcdef", RunStatus::Done, "42", "", false);
         assert_eq!(bodies(&state, &member), vec!["Run 01234567 of Nightly finished.\nResult: 42".to_string()]);
         assert!(bodies(&state, &quiet).is_empty());
         let page = state.mstore.chat_read(&member, &local_person(), None, None, None).unwrap();
@@ -259,7 +270,7 @@ mod tests {
         let state = crate::server::tests::test_state();
         let drone = saved(&state, "Nightly", harmless());
         let channel = channel_with(&state, &drone);
-        run_ended(&state, &drone.id, "r00000001", RunStatus::Done, "the password is hunter2", "");
+        run_ended(&state, &drone.id, "r00000001", RunStatus::Done, "the password is hunter2", "", false);
         assert_eq!(bodies(&state, &channel), vec!["Run r0000000 of Nightly finished.".to_string()]);
     }
 
@@ -271,7 +282,7 @@ mod tests {
         let channel = channel_with(&state, &drone);
         // Whether this graph counts as reading a Vault entry is the drone code's call; the post must follow it.
         let reads = !crate::server::drone_agent::tree_entries(&state, &drone.graph).is_empty();
-        run_ended(&state, &drone.id, "r00000002", RunStatus::Done, "fetched 3 rows", "");
+        run_ended(&state, &drone.id, "r00000002", RunStatus::Done, "fetched 3 rows", "", false);
         let text = bodies(&state, &channel).remove(0);
         assert_eq!(text.contains("Result:"), !reads, "{text}");
     }
@@ -287,6 +298,16 @@ mod tests {
         assert!(said[0].starts_with("Started run ") && said[0].ends_with(" of Nightly."), "{said:?}");
         let runs = state.mstore.drone_runs_for(&drone.id, 10).unwrap();
         assert_eq!(runs.len(), 1, "one run was started");
+    }
+
+    #[tokio::test]
+    async fn a_run_that_started_on_a_graph_that_read_the_vault_posts_no_result_even_if_the_drone_was_edited_since() {
+        let state = crate::server::tests::test_state();
+        let drone = saved(&state, "Nightly", harmless());
+        let channel = channel_with(&state, &drone);
+        // The drone as saved now reads nothing, but the run started on a graph that did.
+        run_ended(&state, &drone.id, "r00000003", RunStatus::Done, "fetched 3 rows", "", true);
+        assert_eq!(bodies(&state, &channel), vec!["Run r0000000 of Nightly finished.".to_string()]);
     }
 
     #[tokio::test]

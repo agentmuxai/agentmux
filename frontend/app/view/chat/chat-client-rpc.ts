@@ -27,7 +27,8 @@ function reactionPeople(keys: string[], known: Map<string, ChatPrincipal>): Chat
         const found = known.get(key);
         if (found) return found;
         const at = key.indexOf(":");
-        const kind = key.slice(0, at) === "agent" ? "agent" : "person";
+        const word = key.slice(0, at);
+        const kind = word === "agent" || word === "drone" ? word : "person";
         const id = at >= 0 ? key.slice(at + 1) : key;
         return { kind, id, name: id };
     });

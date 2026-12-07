@@ -56,7 +56,8 @@ pub(crate) async fn resume_runs(state: &AppState, ledger: Option<&Arc<RunLedger>
                     Ok(handle) => {
                         let ledger_run = ledger.and_then(|l| l.open_run_of_drone(&run.id).map(|id| (l.clone(), id)));
                         tracing::info!(run_id = %run.id, drone_id = %run.drone_id, step, "drone: taking a run up again after the restart");
-                        crate::server::drone_handlers::spawn_run_drain(state, handle, run.drone_id.clone(), run.started_at, ledger_run);
+                        let reads_vault = crate::server::chat_drones::saved_reads_vault(state, &run.drone_id);
+                        crate::server::drone_handlers::spawn_run_drain(state, handle, run.drone_id.clone(), run.started_at, ledger_run, reads_vault);
                         resumed.insert(run.id);
                     }
                     Err(e) => tracing::warn!(run_id = %run.id, error = %e, "drone: a run could not be taken up again"),

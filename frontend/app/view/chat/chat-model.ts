@@ -5,7 +5,7 @@
 // store's RPC returns (chat.list, chat.read, chat:changed); the pane works on these and a client (chat-client.ts) maps the
 // wire onto them, so a change in the wire is one file.
 
-export type ChatPrincipalKind = "person" | "agent";
+export type ChatPrincipalKind = "person" | "agent" | "drone";
 export type ChatConversationKind = "channel" | "dm" | "group" | "system";
 /** The jekt delivery states: a message never reads as delivered before a tier took it (spec §2.4, §3.4.3). */
 export type ChatMessageState = "sending" | "delivered" | "held" | "failed";

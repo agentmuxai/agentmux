@@ -4097,6 +4097,7 @@
     "chat.rail.mentions.other": "{{count}} mentions",
     "chat.rail.muted": "muted",
     "chat.badge.agent": "Agent",
+    "chat.badge.drone": "Drone",
     "chat.badge.person": "Person",
     "chat.timeline.today": "Today",
     "chat.timeline.yesterday": "Yesterday",
