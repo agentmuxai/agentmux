@@ -3,6 +3,7 @@ import type { ChatAttachmentKind } from "./ChatAttachmentKind";
 
 /**
  * A file or image on a message: the hash of a file in the attachment store (as the files of a jekt are named), kept by
- * reference. What is allowed (size, type, inert rendering) is the attachment code's rule, not the store's.
+ * reference. The store checks the shape of the hash and cleans the name; that the file exists, its type and size (`mime`
+ * and `size` are empty until the attachment code fills them) and the rules for showing it are the attachment code's.
  */
 export type ChatAttachment = { hash: string, name: string, mime: string, size: number, kind: ChatAttachmentKind, };
