@@ -354,6 +354,7 @@ async fn what_ends_with_the_hour_runs_when_the_hour_is_up() {
     assert!(!done.load(std::sync::atomic::Ordering::SeqCst), "not before");
     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     assert!(done.load(std::sync::atomic::Ordering::SeqCst), "after the hour");
+}
 
 #[tokio::test]
 async fn an_update_that_was_refused_can_be_asked_about_gone_ahead_with_and_then_passes() {
