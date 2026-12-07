@@ -199,8 +199,7 @@ depend on what a daemon decides to ask.
   srv's `reveal` operation refuses, and records the refusal in the entry's activity, unless it holds a fresh pass for
   exactly that entry, part and action; it spends the pass as it answers. The pass is never in the page's storage and never
   logged. So the guarantee does not rest on the host's check alone: **srv refuses a reveal without a fresh pass.**
-  **PR 1 starts by tracing how the host's token to srv (`x-host-token`) is held** (environment, file, argument list, process
-  list) and reports the result to the security lead before the rest is built.
+  How the host proves itself to srv is reviewed with the security lead before the rest is built.
 
 ## 5. Which way is used, and what each install gets
 
@@ -283,7 +282,7 @@ stays in the pane's note, and is now true on Linux in the sense that matters: `a
 
 ## 10. Order of the builds
 
-1. **PR 1: the pass, the host commands, the panel and the passphrase.** Starts with the host-token trace (§4.4) and has
+1. **PR 1: the pass, the host commands, the panel and the passphrase.** Has
    srv refuse a reveal without a fresh pass. Removes `CAN_CONFIRM`'s platform test for a real
    check, adds `vault_confirm_*`, the pass, the inline panel in the Reveal card, the passphrase way, its throttle,
    the Settings row and the pane's note. After it, Reveal, Copy and export work on every Linux install (and the macOS and
