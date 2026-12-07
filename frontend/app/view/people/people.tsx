@@ -17,5 +17,10 @@ export const peoplePaneTab = lazyPaneTab({
     // Applies `term:zoom` as CSS zoom; the pane fills edge to edge and the composer takes the keys.
     capabilities: { paneZoom: {}, noPadding: true, acceptsInput: true },
     members: ["liveTitle"],
-    load: () => import("./people-instance"),
+    // The pane and the parts it is given (the People section, a person's page) load together, on the first pane.
+    load: async () => {
+        const [instance, parts] = await Promise.all([import("./people-instance"), import("./people-parts")]);
+        parts.registerPeopleParts();
+        return instance;
+    },
 });
