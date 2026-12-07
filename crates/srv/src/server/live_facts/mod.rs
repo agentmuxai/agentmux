@@ -92,6 +92,10 @@ pub struct ContextFacts {
     pub observed_ms: Option<u64>,
     /// In a turn with no new reading for a while.
     pub stale: bool,
+    // Set when the harness announced its commands and compaction is not one of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub compact_note: Option<String>,
 }
 
 /// The account the agent's run is on: a stable id and the label Identity accounts shows. Never a credential.
@@ -403,6 +407,7 @@ fn context_of(ctx: &Ctx, a: &Agent, turn_active: bool) -> Option<ContextFacts> {
         compactions: r.compactions,
         observed_ms: r.observed_ms,
         stale: turn_active && r.observed_ms.is_some_and(|o| ctx.now_ms.saturating_sub(o) > CONTEXT_STALE_MS),
+        compact_note: crate::backend::context_reading::acp_compact_note(&r).map(str::to_string),
     })
 }
 

@@ -159,6 +159,9 @@ pub struct UpdateRequest {
     pub tags: Option<Vec<String>>,
     #[serde(default)]
     pub reason: Option<String>,
+    /// The asking agent's own pane, set by srv from who asked and never read from the call: a proposal's card is drawn there.
+    #[serde(skip)]
+    pub pane: String,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -301,6 +304,13 @@ fn made_by(store: &Store, row: &VaultRow, agent: &str) -> bool {
     first.is_some_and(|line| line.actor_kind == "agent" && history::actor_label(&line.actor) == history::actor_label(agent) && is_creation(&line, row))
 }
 
+/// Whether the person made `row` to fill `agent`'s request for it: their answer left a line naming the agent, written when the
+/// entry was made.
+fn requested_by(store: &Store, row: &VaultRow, agent: &str) -> bool {
+    let lines = store.vault_activity_for_entry(&row.id, &[super::requests::FILLED], row.created_at, 5).unwrap_or_default();
+    lines.iter().any(|l| l.actor_kind == "person" && history::actor_label(&l.target) == history::actor_label(agent) && (0..=CREATION_LINE_MS).contains(&(l.at - row.created_at)))
+}
+
 /// Whether `line`, the first local line of `row`, is the creation of it: a creating action written when the entry was. An
 /// entry with no local creation line (taken from another machine, imported in bulk) has none, and its first line is an edit.
 pub(super) fn is_creation(line: &VaultActivityRow, row: &VaultRow) -> bool {
@@ -326,6 +336,8 @@ fn settle_place(
         return Err(format!("a {} entry has no field {:?}", row.kind, place[0].0));
     }
     let mine = made_by(store, row, agent);
+    // A login the person made for this agent's request is the agent's to place too (its profile stays a share).
+    let placed = mine || requested_by(store, row, agent);
     let have = fields_of(row);
     let mut proposals = Vec::new();
     for (field, value) in place {
@@ -346,7 +358,7 @@ fn settle_place(
         } else {
             value.to_string()
         };
-        if mine {
+        if placed {
             rest.insert(field.clone(), settled);
         } else if have.get(field.as_str()).map(String::as_str).unwrap_or("") != settled {
             proposals.push((field.clone(), settled));
@@ -450,7 +462,7 @@ pub fn update_details_for(store: &Store, req: &UpdateRequest, agent: &str, own_p
     let mut proposed = Vec::new();
     let mut failed = Vec::new();
     for (field, value) in &proposals {
-        match super::proposals::propose(store, &id, field, value, agent, &reason) {
+        match super::proposals::propose(store, &id, field, value, agent, &req.pane, &reason) {
             Ok(()) => proposed.push(format!("field {field}")),
             Err(e) => failed.push(format!("{field}: {e}")),
         }

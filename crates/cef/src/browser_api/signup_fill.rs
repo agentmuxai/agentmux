@@ -45,7 +45,7 @@ pub struct SignupFillReq {
 
 #[derive(Debug, Serialize)]
 pub struct SignupFillData {
-    /// How many fields took it: the new password, and its confirm field.
+    /// How many fields took it: the new password, and its confirm fields.
     pub fields: u8,
 }
 
@@ -96,22 +96,45 @@ fn find_new_password(token: &str) -> String {
     )
 }
 
-/// The other field of the pair `this` belongs to: the other of exactly two
-/// password fields its form (or the page) renders besides the current one of a
-/// password change, whichever of the two was offered (both can be marked
-/// `new-password`), so the new password and its confirmation always get the
-/// same value. The current password is never one of them. It is filled only if
-/// it is [`VISIBLE`] too (`type_into` checks).
-fn confirm_for() -> String {
-    format!(
-        r#"function () {{
-  const shown = {SHOWN};
-  const pair = [...((this.form || this.closest("form")) || document).querySelectorAll("input[type=password]")]
-    .filter(shown)
-    .filter((p) => !(p.getAttribute("autocomplete") || "").toLowerCase().includes("current-password"));
-  return pair.length === 2 && pair.includes(this) ? pair.find((p) => p !== this) : null;
-}}"#
-    )
+/// The fields that take the same new password as `this`, the field that was offered: the `index`-th of them, or
+/// null. A password field the page renders, in the same form (or the page, with no form), that is never a
+/// current password and never a PIN or a code, and that is any of: the other of exactly two (whichever of the
+/// two was offered), marked `new-password`, named like a confirmation, or (inside a form) after `this`. So the
+/// new password and its confirmation always get the same value, whatever the form calls them and however many
+/// there are. Each is filled only if it is [`VISIBLE`] too (`type_into` checks). `__SHOWN__` and `__INDEX__` are put in.
+pub(super) const CONFIRM_FIELDS: &str = r#"function () {
+  const shown = __SHOWN__;
+  const index = __INDEX__;
+  const ac = (i) => (i.getAttribute("autocomplete") || "").toLowerCase();
+  const described = (el) => [...(el.labels || [])].map((l) => l.textContent).join(" ") + ` ${el.name} ${el.id} ${ac(el)} ${el.placeholder || ""} ${el.getAttribute("aria-label") || ""}`;
+  const confirmWords = /confirm|repeat|retype|again|verify|re-?enter|password2|passwd2|pwd2/i;
+  const notAPassword = /(^|[^a-z])(pin|otp|cvv|cvc|2fa|mfa|passcode|code)([^a-z]|$)/i;
+  const shortNumber = (el) => (el.getAttribute("inputmode") || "").toLowerCase() === "numeric" && el.maxLength > 0 && el.maxLength <= 8;
+  const form = this.form || this.closest("form");
+  const settable = [...(form || document).querySelectorAll("input[type=password]")].filter(shown).filter((p) => !ac(p).includes("current-password"));
+  const pair = settable.length === 2 && settable.includes(this);
+  const after = (p) => !!(this.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const wanted = settable.filter((p) => p !== this && !notAPassword.test(described(p)) && !shortNumber(p) && (pair || ac(p).includes("new-password") || confirmWords.test(described(p)) || (!!form && after(p))));
+  return wanted[index] || null;
+}"#;
+
+/// Most fields filled with the new password besides the first: a confirmation, and what a form adds to it.
+const MAX_CONFIRM: usize = 3;
+
+fn confirm_field(index: usize) -> String {
+    CONFIRM_FIELDS.replace("__SHOWN__", SHOWN).replace("__INDEX__", &index.to_string())
+}
+
+/// The fields that take the same password as `field`, found before the first value goes in (setting it runs the page's handlers).
+async fn confirm_fields(cdp: &mut CdpSession, field: &str) -> Result<Vec<String>, String> {
+    let mut found = Vec::new();
+    for index in 0..MAX_CONFIRM {
+        match call_on_object(cdp, field, &confirm_field(index)).await? {
+            Some(confirm) => found.push(confirm),
+            None => break,
+        }
+    }
+    Ok(found)
 }
 
 /// `POST /agentmux/browser/signup_fill`.
@@ -145,14 +168,17 @@ async fn fill(root: &mut CdpSession, req: &SignupFillReq, typed: &mut bool) -> R
         for frame in frames {
             let ctx = super::act::isolated_context(&mut cdp, Some(&frame)).await?;
             let Some(field) = object(&mut cdp, ctx, &find_new_password(&req.field)).await? else { continue };
-            // Found before the first value goes in: setting it runs the page's handlers.
-            let confirm = call_on_object(&mut cdp, &field, &confirm_for()).await?;
+            let mut confirms = confirm_fields(&mut cdp, &field).await?;
             let focused = if req.keep_focus { focused_element(&mut cdp, ctx).await } else { None };
             type_into(&mut cdp, &field, &req.password, &req.origin, "password", typed).await?;
+            // A form may show its confirm field only once the first has a value.
+            if confirms.is_empty() {
+                confirms = confirm_fields(&mut cdp, &field).await?;
+            }
             let mut fields = 1;
-            if let Some(confirm) = confirm {
-                type_into(&mut cdp, &confirm, &req.password, &req.origin, "password", typed).await?;
-                fields = 2;
+            for confirm in &confirms {
+                type_into(&mut cdp, confirm, &req.password, &req.origin, "password", typed).await?;
+                fields += 1;
             }
             if let Some(focused) = focused {
                 give_back_focus(&mut cdp, &focused).await;
@@ -176,9 +202,10 @@ mod tests {
         let at = |needle: &str| find.find(needle).unwrap_or_else(|| panic!("{needle}"));
         assert!(at(r#"ac(i).includes("current-password")"#) < at(r#"ac(p).includes("new-password")"#), "a password change is handled first");
         assert!(find.contains(&format!("if (p === ({CHANGE_NEW_RULE})) return p;")), "in a password change only its field for the new password");
-        let confirm = confirm_for();
-        assert!(confirm.contains("pair.length === 2 && pair.includes(this) ? pair.find((p) => p !== this)"), "either field of the pair fills the other");
+        let confirm = confirm_field(0);
+        assert!(confirm.contains("settable.length === 2 && settable.includes(this)"), "either field of the pair fills the other");
         assert!(confirm.contains(r#"includes("current-password")"#), "the current password is never the confirmation");
+        assert!(!confirm.contains("__SHOWN__") && !confirm.contains("__INDEX__") && confirm.contains("const index = 0;"), "both are put in");
     }
 
     #[test]
@@ -198,7 +225,7 @@ mod tests {
         // The same fields counted: the listener's `shown`, word for word.
         let body = SHOWN.trim_start_matches("(el) => ");
         assert!(script.contains(&format!("const shown = (el) => {body};")), "signin_notice.js counts fields with: {body}");
-        assert!(find_new_password("t-1").contains(".filter(shown)") && confirm_for().contains(".filter(shown)"));
+        assert!(find_new_password("t-1").contains(".filter(shown)") && confirm_field(0).contains(".filter(shown)"));
         for words in ["/confirm|repeat|retype|again|verify/i", "/create (an |your )?account|sign ?up|register|join/i"] {
             assert!(script.contains(words), "signin_notice.js: {words}");
             assert!(find_new_password("t-1").contains(words), "signup_fill.rs: {words}");

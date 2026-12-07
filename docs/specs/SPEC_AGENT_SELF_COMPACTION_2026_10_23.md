@@ -72,6 +72,8 @@ Any other value is a person's choice and is left alone. With `agent:compactat` =
 
 **Codex** is left at its own default for now: its auto-compaction fires at 90% of a ~258K window, well under any useful backstop.
 
+**ACP harnesses.** An ACP harness has no compact point AgentMux can seed. When it has announced a `compact` command, srv sends `/compact` between turns once the context reaches `agent:compactat` (the same number, default 600000). `0` sends nothing, because the harness has no compact point of its own. One send per crossing: the next waits until the context has been under the point and crossed it again. The pane shows the same note a manual `/compact` does, and the agent's `compactions` count includes it. A harness that announced its commands and not `compact` says so on the context fact. srv does not truncate the context. A harness that has not announced its commands yet is left alone.
+
 **Alternative considered:** passing `CLAUDE_CODE_AUTO_COMPACT_WINDOW` at spawn. It needs no file write and applies at once, but it overrides a person's own `/autocompact` or `autoCompactWindow` (the variable wins), and it doesn't reach a `claude` run outside AgentMux with the same config dir. Seeding the file respects both.
 
 ### 3.2 srv keeps the context reading

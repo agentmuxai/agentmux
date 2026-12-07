@@ -95,16 +95,19 @@ test("long-frame scripts: totals and the top scripts by time, only for frames th
 
 test("layout reads: a slow call is kept by its caller per phase, a fast one is not", async () => {
   const { INIT } = await import("./typing-backlog-lab.mjs");
-  const spin = (ms) => { const t = performance.now(); while (performance.now() - t < ms); };
+  // The lab times a read with `window.__typeLabClock` when one is injected, so what counts as slow is the
+  // test's time and not the machine's: a slow read is exactly 2 ms and a fast one exactly 0. On wall time a
+  // loaded CI runner made the fast call cross the 1 ms keep threshold too (it once counted 4 calls, not 3).
+  let now = 0;
   let slow = true;
   class Element {
-    get clientHeight() { if (slow) spin(2); return 5; }
-    getBoundingClientRect() { if (slow) spin(2); return {}; }
+    get clientHeight() { if (slow) now += 2; return 5; }
+    getBoundingClientRect() { if (slow) now += 2; return {}; }
   }
   class HTMLElement extends Element {}
   class Range {}
-  const saved = { window: globalThis.window, Element: globalThis.Element, HTMLElement: globalThis.HTMLElement, Range: globalThis.Range };
-  Object.assign(globalThis, { window: globalThis, Element, HTMLElement, Range });
+  const saved = { window: globalThis.window, Element: globalThis.Element, HTMLElement: globalThis.HTMLElement, Range: globalThis.Range, __typeLabClock: globalThis.__typeLabClock };
+  Object.assign(globalThis, { window: globalThis, Element, HTMLElement, Range, __typeLabClock: () => now });
   try {
     new Function(INIT)();
     const lab = globalThis.__typeLab;
@@ -118,7 +121,7 @@ test("layout reads: a slow call is kept by its caller per phase, a fast one is n
     renderRow(); // fast: not kept
     const r = summarizeReads(lab.read(), "held");
     assert.equal(r.calls, 3);
-    assert.ok(r.totalMs >= 5);
+    assert.equal(r.totalMs, 6);
     const heights = r.top.filter((x) => x.key.startsWith("clientHeight <- "));
     assert.equal(heights.reduce((a, x) => a + x.n, 0), 2, JSON.stringify(r.top));
     assert.ok(heights.every((x) => x.key.includes("renderRow@")), heights[0]?.key); // the caller's frame names the function that asked

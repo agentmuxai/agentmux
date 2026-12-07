@@ -79,8 +79,8 @@ describe("CliSignInSection", () => {
         ));
         expect(service.container.textContent).toBe("");
         service.unmount();
-        const grok = render(() => <CliSignInSection account={account({ provider: "grok" as Account["provider"] })} />);
-        expect(grok.container.textContent).toBe("");
+        const copilot = render(() => <CliSignInSection account={account({ provider: "copilot" as Account["provider"] })} />);
+        expect(copilot.container.textContent).toBe("");
     });
 
     it("closes the sign-in when the panel does", () => {

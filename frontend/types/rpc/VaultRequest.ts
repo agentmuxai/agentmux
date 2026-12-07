@@ -22,4 +22,9 @@ pane: string,
  * The Vault the agent asked the entry to go in (its id), if it named one: the form
  * starts on it. Empty when it didn't.
  */
-vault: string, };
+vault: string, 
+/**
+ * Plain details the agent gave for the entry (a login's site and user name): the form starts with them, for the person to keep or
+ * change. Never a value.
+ */
+fields?: { [key in string]: string }, };

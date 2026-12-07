@@ -7,7 +7,7 @@ import { Show, type JSX } from "solid-js";
 
 import { InAppLoginPanel } from "@/app/view/agent/components/InAppLoginPanel";
 import { Modal, type ModalScope } from "@/element/modal";
-import { Button } from "@/app/element/ui";
+import { Button, CloseButton } from "@/app/element/ui";
 import { brandOf, loginProviderOf } from "./provider-login-model";
 import type { LoginSession } from "./provider-login-session";
 import type { LoginState } from "./provider-login-state";
@@ -46,9 +46,7 @@ function LoginError(props: { s: LoginState; session: LoginSession }): JSX.Elemen
                 <Button tone="accent" class="identity-btn identity-btn-primary" onClick={() => void props.session.start()}>
                     Retry
                 </Button>
-                <Button class="identity-btn identity-btn-secondary" onClick={() => props.s.props.onClose()}>
-                    Close
-                </Button>
+                <CloseButton class="identity-btn identity-btn-secondary" text="Close" onClick={() => props.s.props.onClose()} />
             </div>
         </div>
     );

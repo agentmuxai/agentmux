@@ -19,9 +19,63 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
     }
 }
 
+/// The definition of a job that runs a drone (`Schedule` create with `drone_id`): the drone is the action, and the trigger is a cron
+/// schedule or an event. What starts a run is read by the drone as `{{trigger.*}}`.
+fn drone_job_body(arguments: &Value) -> Result<Value> {
+    let text = |key: &str| arguments.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+    let drone_id = text("drone_id").ok_or_else(|| anyhow::anyhow!("missing required parameter: drone_id"))?;
+    let name = text("name").ok_or_else(|| anyhow::anyhow!("missing required parameter: name"))?;
+    let trigger = match (text("expression"), arguments.get("event").filter(|v| v.is_object())) {
+        (Some(cron), None) => serde_json::json!({ "kind": "cron", "cron": cron, "tz": text("tz").unwrap_or("UTC") }),
+        (None, Some(event)) => {
+            let mut t = event.clone();
+            t["kind"] = serde_json::json!("event");
+            t
+        }
+        _ => anyhow::bail!("Schedule create with drone_id needs exactly one of cron or event"),
+    };
+    let mut body = serde_json::json!({
+        "jobVersion": 1,
+        "name": name,
+        "trigger": trigger,
+        "action": { "kind": "drone", "drone_id": drone_id },
+    });
+    if let Some(policy) = arguments.get("policy").filter(|v| v.is_object()) {
+        body["policy"] = policy.clone();
+    }
+    Ok(body)
+}
+
+async fn run_drone_job_create(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+    let ToolCtx { local_url, auth_key, client, .. } = *cx;
+    let body = drone_job_body(arguments)?;
+    let url = format!("{}/agentmux/jobs", local_url.trim_end_matches('/'));
+    let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&body).send().await
+        .map_err(|e| anyhow::anyhow!("cron create request failed: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        anyhow::bail!("Schedule create failed: HTTP {status} — {text}");
+    }
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    let job = &v["job"];
+    let notes: String = v["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).map(|n| format!("\nNote: {n}")).collect();
+    Ok(format!(
+        "Created drone job '{}' (id={})\nRuns drone {}\nTrigger: {}\nNext fire: {}{notes}",
+        job["name"].as_str().unwrap_or("?"),
+        job["id"].as_str().unwrap_or("?"),
+        body["action"]["drone_id"].as_str().unwrap_or("?"),
+        body["trigger"]["kind"].as_str().unwrap_or("?"),
+        job["next_fire"].as_str().unwrap_or("none (an event starts it)"),
+    ))
+}
+
 async fn run_cron_create(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
+    if arguments.get("drone_id").is_some() {
+        return run_drone_job_create(arguments, cx).await;
+    }
     let name = arguments.get("name").and_then(|v| v.as_str()).filter(|s| !s.is_empty())
         .ok_or_else(|| anyhow::anyhow!("missing required parameter: name"))?;
     let expression = arguments.get("expression").and_then(|v| v.as_str()).filter(|s| !s.is_empty())
@@ -278,7 +332,26 @@ mod call_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::run_brief;
+    use super::{drone_job_body, run_brief};
+    use serde_json::json;
+
+    #[test]
+    fn a_drone_job_is_a_definition_with_the_drone_as_its_action_and_one_trigger() {
+        let cron = drone_job_body(&json!({ "drone_id": " d1 ", "name": "Morning", "expression": "0 9 * * 1-5", "tz": "Europe/Berlin", "policy": { "overlap": "skip" } })).unwrap();
+        assert_eq!(cron["jobVersion"], 1);
+        assert_eq!(cron["action"], json!({ "kind": "drone", "drone_id": "d1" }));
+        assert_eq!(cron["trigger"], json!({ "kind": "cron", "cron": "0 9 * * 1-5", "tz": "Europe/Berlin" }));
+        assert_eq!(cron["policy"]["overlap"], "skip");
+        let utc = drone_job_body(&json!({ "drone_id": "d1", "name": "n", "expression": "* * * * *" })).unwrap();
+        assert_eq!(utc["trigger"]["tz"], "UTC");
+        assert!(utc.get("policy").is_none());
+        let event = drone_job_body(&json!({ "drone_id": "d1", "name": "n", "event": { "source": "file_watch", "filter": { "path": "/a/b/c" } } })).unwrap();
+        assert_eq!(event["trigger"], json!({ "kind": "event", "source": "file_watch", "filter": { "path": "/a/b/c" } }));
+        assert!(drone_job_body(&json!({ "name": "n", "expression": "* * * * *" })).is_err(), "a drone is needed");
+        assert!(drone_job_body(&json!({ "drone_id": "d1", "expression": "* * * * *" })).is_err(), "a name is needed");
+        assert!(drone_job_body(&json!({ "drone_id": "d1", "name": "n" })).is_err(), "a trigger is needed");
+        assert!(drone_job_body(&json!({ "drone_id": "d1", "name": "n", "expression": "* * * * *", "event": { "source": "poll" } })).is_err(), "not both");
+    }
 
     #[test]
     fn a_run_line_names_its_infra_status_unless_ok() {

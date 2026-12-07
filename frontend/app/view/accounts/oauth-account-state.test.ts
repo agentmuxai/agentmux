@@ -153,11 +153,11 @@ function cli(provider: string, over: Partial<Account> = {}): Account {
 }
 
 describe("a CLI sign-in's account", () => {
-    it("is one whose login Connectors runs: Claude Code's and Codex's, kept in a directory of its own", () => {
+    it("is one whose login Connectors runs: Claude Code's, Codex's and Grok Build's, kept in a directory of its own", () => {
         expect(cliSignInOf(cli("claude"))).toEqual({ provider: "claude", brand: "Anthropic" });
         expect(cliSignInOf(cli("codex"))).toEqual({ provider: "codex", brand: "ChatGPT" });
+        expect(cliSignInOf(cli("grok"))).toEqual({ provider: "grok", brand: "Grok" });
         // A login Connectors doesn't run, a service sign-in and a key are none.
-        expect(cliSignInOf(cli("grok"))).toBeUndefined();
         expect(cliSignInOf(cli("copilot"))).toBeUndefined();
         expect(cliSignInOf(google())).toBeUndefined();
         expect(cliSignInOf(cli("claude", { kind: "api_key" }))).toBeUndefined();
@@ -170,8 +170,9 @@ describe("a CLI sign-in's account", () => {
         for (const status of ["expired", "needs_reauth", "invalid"] as const) {
             expect(canReconnect(cli("claude", { status })), status).toBe(true);
             expect(canReconnect(cli("codex", { status })), status).toBe(true);
+            expect(canReconnect(cli("grok", { status })), status).toBe(true);
         }
         // Not for a login Connectors doesn't run.
-        expect(canReconnect(cli("grok", { status: "needs_reauth" }))).toBe(false);
+        expect(canReconnect(cli("copilot", { status: "needs_reauth" }))).toBe(false);
     });
 });

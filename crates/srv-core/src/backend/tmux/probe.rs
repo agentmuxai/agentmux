@@ -3,16 +3,20 @@
 
 //! Finding tmux on a connection (§3.1): the path and version, or the reason there is none.
 //!
-//! On a connection (`local`, `wsl://<distro>`, an SSH destination) the probe runs, in a login
-//! shell of that connection, `command -v tmux`; when that finds nothing it tries the directories
-//! the macOS app's own `PATH` lacks (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`). It then
-//! runs `<path> -V` and reads the version. A setting `tmux:path` (`super::path_override`) skips
-//! the search and names the program directly.
+//! On a connection (`local`, `wsl://<distro>`, an SSH destination) the probe runs, through that
+//! connection's own login shell (`$SHELL`, or the account's passwd entry; `sh` where neither can
+//! run the script), `command -v tmux`; when that finds nothing it tries the directories the macOS
+//! app's own `PATH` lacks (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`). It then runs
+//! `<path> -V` and reads the version. A setting `tmux:path` (`super::path_override`) skips the
+//! search and names the program directly.
 //!
 //! A local connection on Windows reports "tmux runs in WSL or on another computer" without
 //! running anything. The result is cached per connection for the life of the connection; a
 //! reconnect forgets it ([`forget_connection`]), so a tmux installed or removed in between is
 //! seen. A failed probe is never cached.
+//!
+//! `<path> -V` is read from its last non-empty line, and from stderr only when stdout is empty,
+//! so a banner printed ahead of the version is not part of it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
@@ -20,7 +24,7 @@ use std::time::Duration;
 
 use crate::backend::remote::ConnTarget;
 
-use super::run::{self, Output, RunError, PROBE_TIMEOUT};
+use super::run::{self, Output, RunError, PROBE_ASKPASS_TIMEOUT, PROBE_TIMEOUT};
 use super::socket::Socket;
 use super::transport::Transport;
 use super::version::Version;
@@ -30,12 +34,24 @@ pub(crate) const EXTRA_PATHS: [&str; 3] = ["/opt/homebrew/bin", "/usr/local/bin"
 
 /// The search, as one POSIX `sh` script. Nothing from outside is in it, so it is safe to run in
 /// a login shell of any connection.
+///
+/// `type -P` asks for the executable on `PATH` rather than an alias or a shell function of the
+/// same name, which `command -v` would name (an alias's text is not a program); `command -v` is
+/// still asked where the shell has no `-P` (dash). It exits 90 when tmux is not there: a shell
+/// that could not run the script at all exits something else, and the caller tells the two apart
+/// ([`super::transport::LOGIN_SHELL_WRAPPER`]) so a missing tmux costs one login profile, not two.
 pub(crate) const FIND_SCRIPT: &str = "\
-if p=$(command -v tmux 2>/dev/null) && [ -n \"$p\" ]; then printf '%s\\n' \"$p\"; exit 0; fi
+p=$(type -P tmux 2>/dev/null) || p=
+if [ -z \"$p\" ] || [ ! -x \"$p\" ]; then
+  p=$(command -v tmux 2>/dev/null) || p=
+fi
+case \"$p\" in
+  /*) if [ -x \"$p\" ]; then printf '%s\\n' \"$p\"; exit 0; fi ;;
+esac
 for p in /opt/homebrew/bin/tmux /usr/local/bin/tmux /usr/bin/tmux; do
   if [ -x \"$p\" ]; then printf '%s\\n' \"$p\"; exit 0; fi
 done
-exit 127
+exit 90
 ";
 
 /// tmux found on a connection: where it is and what version it is.
@@ -176,6 +192,16 @@ impl std::error::Error for ProbeError {}
 /// Find tmux on `connection`, or say why not. A `path_override` (the `tmux:path` setting) names
 /// the program and skips the search.
 pub async fn probe(connection: &str, path_override: Option<&str>) -> Result<Probe, ProbeError> {
+    probe_with(connection, path_override, &[]).await
+}
+
+/// [`probe`] for a person's pane. `askpass` is that pane's askpass environment: an SSH probe can
+/// then ask in the pane. Empty `askpass` is [`probe`] (`BatchMode`, no prompt).
+async fn probe_with(
+    connection: &str,
+    path_override: Option<&str>,
+    askpass: &[(String, String)],
+) -> Result<Probe, ProbeError> {
     let target = ConnTarget::parse(connection).map_err(ProbeError::BadConnection)?;
     if matches!(target, ConnTarget::Local) && cfg!(windows) {
         return Err(ProbeError::UnsupportedOnWindows);
@@ -183,9 +209,9 @@ pub async fn probe(connection: &str, path_override: Option<&str>) -> Result<Prob
     let transport = Transport::of(&target);
     let path = match path_override {
         Some(value) => normalize_override(value)?,
-        None => find_path(&transport, &target.name()).await?,
+        None => find_path(&transport, &target.name(), askpass).await?,
     };
-    let version = read_version(&transport, &path).await?;
+    let version = read_version(&transport, &target.name(), &path, askpass).await?;
     if !version.supports_fallback() {
         return Err(ProbeError::TooOld {
             path,
@@ -207,6 +233,21 @@ pub async fn probe_cached(
     connection: &str,
     path_override: Option<&str>,
 ) -> Result<Probe, ProbeError> {
+    probe_cached_with(connection, path_override, &[]).await
+}
+
+/// [`probe_cached`] for a person's pane. The cache key is still the connection and the path
+/// override: `askpass` is used only when the answer is not cached yet.
+pub async fn probe_cached_with(
+    connection: &str,
+    path_override: Option<&str>,
+    askpass: &[(String, String)],
+) -> Result<Probe, ProbeError> {
+    // A test supplies the failure, so a pane can be shown a refused login without a host.
+    #[cfg(test)]
+    if let Some(error) = scripted_error(connection) {
+        return Err(error);
+    }
     let wanted = path_override.map(normalize_override).transpose()?;
     let key = ConnTarget::parse(connection)
         .map_err(ProbeError::BadConnection)?
@@ -220,7 +261,7 @@ pub async fn probe_cached(
             return Ok(hit.probe.clone());
         }
     }
-    let probe = probe(connection, wanted.as_deref()).await?;
+    let probe = probe_with(connection, wanted.as_deref(), askpass).await?;
     cache()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -232,6 +273,18 @@ pub async fn probe_cached(
             },
         );
     Ok(probe)
+}
+
+/// What [`probe_cached`] already knows about `connection`, without probing: `Some` when tmux was
+/// found there since srv started and has not been forgotten, `None` when it has not been looked
+/// for yet or no usable tmux was found. A caller that only displays what is known uses this; it
+/// never opens a connection (§3.1).
+pub fn cached(connection: &str) -> Option<Probe> {
+    cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&canonical(connection))
+        .map(|hit| hit.probe.clone())
 }
 
 /// Forget a connection's cached probe: its connection was re-made, so tmux may have changed.
@@ -317,14 +370,19 @@ pub(super) fn normalize_override(value: &str) -> Result<String, ProbeError> {
     }
 }
 
-async fn find_path(transport: &Transport, connection: &str) -> Result<String, ProbeError> {
+async fn find_path(
+    transport: &Transport,
+    connection: &str,
+    askpass: &[(String, String)],
+) -> Result<String, ProbeError> {
     let launch = transport
-        .shell(FIND_SCRIPT)
+        .shell_with(FIND_SCRIPT, askpass)
         .map_err(|error| from_run_error(error, connection))?;
-    let output = run::execute(launch, PROBE_TIMEOUT)
+    let timeout = probe_timeout(&launch);
+    let output = run::execute(launch, timeout)
         .await
         .map_err(|error| from_run_error(error, connection))?;
-    let found = last_path_line(&output.stdout_lossy());
+    let found = last_nonempty_line(&output.stdout_lossy());
     if output.success() {
         if let Some(found) = found.filter(|line| !line.chars().any(char::is_control)) {
             return Ok(found);
@@ -332,7 +390,7 @@ async fn find_path(transport: &Transport, connection: &str) -> Result<String, Pr
     } else if transport.is_ssh() && output.code == Some(255) {
         return Err(ProbeError::Connection {
             connection: connection.to_string(),
-            detail: last_line(&output),
+            detail: ssh_complaint(&output),
         });
     }
     Err(ProbeError::NotFound {
@@ -340,46 +398,81 @@ async fn find_path(transport: &Transport, connection: &str) -> Result<String, Pr
     })
 }
 
-/// The last non-empty line of the search's output. The script prints the path last, so a login
-/// profile that prints a banner on stdout cannot be mistaken for tmux.
-pub(super) fn last_path_line(stdout: &str) -> Option<String> {
-    stdout
-        .lines()
+/// How long this probe command may run. An ssh that carries askpass can sit at a password
+/// prompt, so it gets two minutes. A command with nowhere to ask keeps the short limit.
+pub(super) fn probe_timeout(launch: &super::transport::Launch) -> std::time::Duration {
+    if launch.env.is_empty() {
+        PROBE_TIMEOUT
+    } else {
+        PROBE_ASKPASS_TIMEOUT
+    }
+}
+
+/// The last non-empty trimmed line. The search script prints the path last, and `tmux -V` prints
+/// the version last, so a login profile that writes a banner on stdout is not the answer.
+pub(super) fn last_nonempty_line(text: &str) -> Option<String> {
+    text.lines()
         .map(str::trim)
         .rev()
         .find(|line| !line.is_empty())
         .map(str::to_string)
 }
 
-async fn read_version(transport: &Transport, path: &str) -> Result<Version, ProbeError> {
+/// The version `tmux -V` printed. Stdout wins; stderr is used only when stdout is empty, and only
+/// the last non-empty line of that text is parsed.
+pub(super) fn version_from_output(stdout: &str, stderr: &str) -> Option<Version> {
+    let text = if stdout.trim().is_empty() {
+        stderr
+    } else {
+        stdout
+    };
+    Version::parse(&last_nonempty_line(text)?)
+}
+
+async fn read_version(
+    transport: &Transport,
+    connection: &str,
+    path: &str,
+    askpass: &[(String, String)],
+) -> Result<Version, ProbeError> {
     let launch = transport
-        .tmux(path, None, &["-V"])
+        .tmux_with(path, None, &["-V"], askpass)
         .map_err(|error| ProbeError::CannotRun {
             program: path.to_string(),
             detail: error.to_string(),
         })?;
-    let output =
-        run::execute(launch, PROBE_TIMEOUT)
-            .await
-            .map_err(|error| ProbeError::CannotRun {
-                program: path.to_string(),
-                detail: error.to_string(),
-            })?;
+    let timeout = probe_timeout(&launch);
+    let output = run::execute(launch, timeout)
+        .await
+        .map_err(|error| ProbeError::CannotRun {
+            program: path.to_string(),
+            detail: error.to_string(),
+        })?;
     if !output.success() {
+        // ssh exiting 255 never ran tmux. A refused or cancelled login is named even when a
+        // disconnect line follows it. Any other failure stays a retry for the pane.
+        if transport.is_ssh() && output.code == Some(255) {
+            return Err(ProbeError::Connection {
+                connection: connection.to_string(),
+                detail: ssh_complaint(&output),
+            });
+        }
         return Err(ProbeError::CannotRun {
             program: path.to_string(),
             detail: last_line(&output),
         });
     }
-    // `tmux -V` prints on stdout; a build that prints to stderr is read too rather than called
-    // unparseable over where the line went.
     let stdout = output.stdout_lossy();
+    let stderr = output.stderr_lossy();
+    if let Some(version) = version_from_output(&stdout, &stderr) {
+        return Ok(version);
+    }
     let text = if stdout.trim().is_empty() {
-        output.stderr_lossy()
+        stderr
     } else {
         stdout
     };
-    Version::parse(&text).ok_or_else(|| ProbeError::UnparseableVersion {
+    Err(ProbeError::UnparseableVersion {
         path: path.to_string(),
         output: text.trim().to_string(),
     })
@@ -395,6 +488,37 @@ fn last_line(output: &Output) -> String {
         .unwrap_or("no reason given")
         .trim()
         .to_string()
+}
+
+/// What ssh said, as one line. A refused or cancelled login is that line even when ssh prints a
+/// disconnect after it. Otherwise the last line (a timeout, a dropped link, no route).
+fn ssh_complaint(output: &Output) -> String {
+    let stderr = output.stderr_lossy();
+    refused_login_line(&stderr)
+        .map(str::to_string)
+        .unwrap_or_else(|| last_line(output))
+}
+
+/// Phrases ssh prints when another try would only fail, or open the password dialog again.
+const LOGIN_REFUSAL: &[&str] = &[
+    "Permission denied (",
+    "Too many authentication failures",
+    "No more authentication methods",
+    "Host key verification failed",
+    "REMOTE HOST IDENTIFICATION HAS CHANGED",
+];
+
+/// The last line of `text` that says the login was refused or cancelled.
+pub(crate) fn refused_login_line(text: &str) -> Option<&str> {
+    text.lines()
+        .map(str::trim)
+        .rev()
+        .find(|line| LOGIN_REFUSAL.iter().any(|mark| line.contains(mark)))
+}
+
+/// Whether `text` is a refused or cancelled login: ssh's stderr, or one line of it.
+pub(crate) fn refused_login(text: &str) -> bool {
+    refused_login_line(text).is_some()
 }
 
 fn from_run_error(error: RunError, connection: &str) -> ProbeError {
@@ -414,4 +538,57 @@ fn from_run_error(error: RunError, connection: &str) -> ProbeError {
             detail: other.to_string(),
         },
     }
+}
+
+/// A test's stand-in for a probe that failed, keyed by the connection string `begin` passes.
+#[cfg(test)]
+struct ScriptedProbe {
+    error: ProbeError,
+    calls: std::sync::Arc<std::sync::atomic::AtomicU32>,
+}
+
+#[cfg(test)]
+fn scripted_probes() -> &'static Mutex<HashMap<String, ScriptedProbe>> {
+    static SCRIPTED: OnceLock<Mutex<HashMap<String, ScriptedProbe>>> = OnceLock::new();
+    SCRIPTED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Make `probe_cached_with` fail with `error` for `connection`, and count each ask.
+#[cfg(test)]
+pub(crate) fn script_probe_failure(
+    connection: &str,
+    error: ProbeError,
+) -> std::sync::Arc<std::sync::atomic::AtomicU32> {
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    scripted_probes()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .insert(
+            connection.to_string(),
+            ScriptedProbe {
+                error,
+                calls: calls.clone(),
+            },
+        );
+    calls
+}
+
+/// Drop a failure installed by [`script_probe_failure`].
+#[cfg(test)]
+pub(crate) fn clear_scripted_probe(connection: &str) {
+    scripted_probes()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .remove(connection);
+}
+
+#[cfg(test)]
+fn scripted_error(connection: &str) -> Option<ProbeError> {
+    let mut probes = scripted_probes()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    let hit = probes.get_mut(connection)?;
+    hit.calls
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    Some(hit.error.clone())
 }

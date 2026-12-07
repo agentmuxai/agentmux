@@ -51,6 +51,7 @@ import { Button } from "@/app/element/ui/Button";
 import { AgentSessionStats } from "./AgentSessionStats";
 import type { SessionStats } from "../../../agent-model/types";
 import { AgentRuntimeDropup } from "./AgentRuntimeDropup";
+import { harnessOffersChoice } from "../harness-options";
 import { RuntimeBadge } from "./RuntimeBadge";
 import { shortenEmail } from "@/app/view/identity/identity-model";
 import { compactionCountdownText, contextTitle, ctxBand } from "./context-bandwidth";
@@ -225,7 +226,10 @@ function compactionHistoryOf(props: AgentComposerStripProps): CompactionHistory 
 function createStripDerived(props: AgentComposerStripProps): StripDerived {
     // Mode · Model · Effort for Claude and Codex (Codex's own models, levels and sandbox
     // modes, runtime-capabilities.ts). Others have their own model lists — spec §1.3.
-    const showControls = () => props.blockAtom != null && (props.providerId === "claude" || props.providerId === "codex");
+    // An ACP harness gets Model · Effort once it has reported its models (`harness-options.ts`).
+    const showControls = () =>
+        props.blockAtom != null &&
+        (props.providerId === "claude" || props.providerId === "codex" || harnessOffersChoice(props.providerId, props.blockAtom()?.meta));
 
     // Context text color based on proximity to compaction threshold.
     const ctxClass = (): string => {

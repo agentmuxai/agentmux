@@ -52,7 +52,7 @@ const proposal = change({
     action: "proposed a change",
     target: "field site",
     undo: "",
-    proposal: { field: "site", at: 1700000000000, value: "https://intranet2.example.com", current: "https://intranet.example.com" },
+    proposal: { field: "site", at: 1700000000000, value: "https://intranet2.example.com", current: "https://intranet.example.com", pane: "" },
 });
 const replaced = change({ seq: 2, kind: "new value", action: "captured", entry_label: "GitHub", entry_id: "api-key-github", undo: "restore value", replaces_yours: true });
 const added = change({ seq: 1 });
@@ -150,10 +150,28 @@ describe("Changes by agents", () => {
             return all;
         });
         expect(rows.map((r) => r.dataset.seq)).toEqual(["3", "2", "1"]);
-        expect(rows[0].textContent).toContain("wants to change the site of Intranet to https://intranet2.example.com");
-        expect(rows[0].textContent).toContain("keeps working at https://intranet.example.com until you accept");
+        expect(rows[0].textContent).toContain("wants to change the site of Intranet to \"https://intranet2.example.com");
+        expect(rows[0].textContent).toContain("keeps working at \"https://intranet.example.com\" until you accept");
         expect(rows[1].textContent).toContain("replaced the value of GitHub, an entry you made");
         expect(rows[0].hasAttribute("data-first") && rows[1].hasAttribute("data-first") && !rows[2].hasAttribute("data-first")).toBe(true);
+    });
+
+    it("says in words what is wrong with a proposed site, in the row, outside what is hidden from a screen reader", () => {
+        const odd = { ...proposal.proposal!, value: "http://xn--cme-bank-06g.example", current: "https://acme-bank.example" };
+        setChanges([change({ ...proposal, proposal: odd })]);
+        render(() => <VaultChangesStrip />);
+        const row = document.querySelector<HTMLElement>(".vault-change")!;
+        const said = row.querySelector<HTMLElement>("[data-testid='vault-origin-warnings']")!;
+        expect(said.closest("[aria-hidden='true']")).toBeNull();
+        expect(said.textContent).toContain("Warning: Not https");
+        expect(said.textContent).toContain("Warning: The name uses letters from another alphabet. Its address is written as xn--cme-bank-06g.example");
+        expect(row.textContent).toContain("to \"http://xn--cme-bank-06g.example\". It keeps");
+    });
+
+    it("has no warning for a proposed site that is fine, or for a field that is not a site", () => {
+        setChanges([proposal, change({ ...proposal, seq: 9, entry_id: "login-b", proposal: { ...proposal.proposal!, field: "realm", value: "http://x", current: "" } })]);
+        render(() => <VaultChangesStrip />);
+        expect(document.querySelector("[data-testid='vault-origin-warnings']")).toBeNull();
     });
 
     it("gives a proposal Accept and Dismiss and no Undo, and the others Undo and Seen", async () => {

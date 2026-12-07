@@ -18,6 +18,7 @@ function remote(name: string, over: Partial<RemoteRecord> = {}): RemoteRecord {
         platform: null,
         helper: { state: "absent", version: "", installed: false },
         sessions: null,
+        tmux: null,
         agents: [],
         settings: {},
         last_used_ms: null,

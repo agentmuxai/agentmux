@@ -223,7 +223,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                 "request" => {
                     let s = |k: &str| arguments.get(k).and_then(Value::as_str).unwrap_or("").to_string();
                     let wait = arguments.get("wait_secs").and_then(Value::as_u64).unwrap_or(REQUEST_WAIT_SECS).min(REQUEST_WAIT_MAX_SECS);
-                    let body = json!({
+                    let mut body = json!({
                         "kind": s("kind"),
                         "label": s("label"),
                         "why": s("why"),
@@ -232,6 +232,10 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                         "auth": crate::identity::sign_ui_automation_auth().ok(),
                         "wait_secs": wait,
                     });
+                    // The plain details that start the person's form (a login's site and user name).
+                    if let Some(fields) = arguments.get("fields").filter(|f| f.is_object()) {
+                        body["fields"] = fields.clone();
+                    }
                     let url = format!("{base}/api/v1/vault/request");
                     let resp = cx
                         .client

@@ -9,4 +9,5 @@
 export const CLI_SIGN_INS: Record<string, string> = {
     claude: "Anthropic",
     codex: "ChatGPT",
+    grok: "Grok",
 };

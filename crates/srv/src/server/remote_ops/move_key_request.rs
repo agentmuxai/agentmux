@@ -25,6 +25,7 @@ pub(super) fn request_for(uid: &str, name: &str, key_label: &str) -> VaultReques
         block_id: String::new(),
         pane: String::new(),
         vault: String::new(),
+        fields: None,
     }
 }
 

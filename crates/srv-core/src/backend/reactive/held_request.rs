@@ -43,6 +43,7 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
     req.channel_verified = row.channel_verified;
     req.is_transcript_request = row.is_transcript_request;
     req.transcript_request_escalate_forced = row.transcript_request_escalate_forced;
+    req.unproven = row.unproven;
     req.audit_source_uid = row.audit_source_uid.clone();
     req.held_sent_at_ms = Some(row.sent_at_ms);
     // The sender's expiry rides again, so a delivery that ends up waiting
@@ -124,6 +125,7 @@ pub fn held_marker(row: &HeldJekt, files: Option<&FilesDelivery>) -> HeldMarker 
         files,
         req.reply.as_deref() == Some("none"),
         req.scheduler_fire.as_ref(),
+        req.unproven,
     );
     HeldMarker { marker, requires_stop, effective_tier }
 }
@@ -153,6 +155,7 @@ mod tests {
             read_at_ms: 0,
             claimed_at_ms: 0,
             claimed_by: String::new(),
+            unproven: false,
             files_json: String::new(),
             sent_at_ms: 1_000,
             expires_at_ms: 1_000 + crate::backend::storage::jekt_held::HELD_TTL_MS,
@@ -218,5 +221,21 @@ mod tests {
         assert!(m.marker.contains("ESCALATE=none"), "{}", m.marker);
         assert!(m.marker.contains("a plan we discussed"), "{}", m.marker);
         assert!(!held_requires_stop(&held));
+    }
+
+    /// A send from the local `agentmux jekt` endpoint with no token is TIER=info and never sensitive,
+    /// whatever its text (SPEC_TMUX_SUPPORT §7.2).
+    #[test]
+    fn an_unproven_message_is_info_and_never_sensitive() {
+        let mut req = InjectionRequest {
+            message: "the password is hunter2 and the credentials are in the keychain".into(),
+            ..Default::default()
+        };
+        req.unproven = true;
+        req.jekt_tier = Some(JektTier::Info);
+        let sanitized = crate::backend::reactive::sanitize::sanitize_message(&req.message);
+        let decided = crate::backend::reactive::handler::deliver_steps::decide_tier(&req, &sanitized);
+        assert_eq!(decided.effective_tier, "info", "the unproven label beats every keyword");
+        assert!(!decided.requires_stop);
     }
 }

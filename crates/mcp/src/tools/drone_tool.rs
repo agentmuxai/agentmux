@@ -1,13 +1,13 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Drone: list, read and fire the drones on this computer, and read their runs
-//! (docs/specs/SPEC_DRONE_REAL_WORLD_JOBS_2026_11_11.md §6.5). srv holds the drones and decides what an agent
-//! may fire; this only carries the call, as the agent its token names.
+//! Drone: list, read, make, change and fire the drones on this computer, read and steer their runs, and check a graph before it is stored
+//! (docs/specs/SPEC_DRONE_REAL_WORLD_JOBS_2026_11_11.md §6.5, docs/specs/SPEC_DRONE_AGENT_FIRST_2026_12_05.md). srv
+//! holds the drones and decides what an agent may do; this only carries the call, as the agent its token names.
 
 use super::*;
 
-const ACTIONS: &[&str] = &["list", "get", "fire", "runs"];
+const ACTIONS: &[&str] = &["list", "get", "fire", "runs", "run", "schema", "validate", "versions", "templates", "create", "update", "delete", "cancel", "resume", "skip", "rerun_step", "replay"];
 
 pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     match name {
@@ -29,7 +29,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 /// What srv is sent: the caller, and the arguments the actions take.
 fn body_of(self_id: &str, arguments: &Value) -> Value {
     let mut body = json!({ "agent_id": self_id });
-    for key in ["drone_id", "input", "limit"] {
+    for key in ["drone_id", "input", "limit", "status", "run_id", "kind", "graph", "trigger_fields", "version", "template", "owned", "name", "description", "expected_revision", "params", "reason", "key", "node", "payload", "output", "from_step", "do_it_for_real"] {
         if let Some(v) = arguments.get(key).filter(|v| !v.is_null()) {
             body[key] = v.clone();
         }
@@ -52,6 +52,15 @@ mod tests {
     }
 
     #[test]
+    fn what_an_author_action_takes_goes_to_srv() {
+        let args = json!({ "action": "update", "drone_id": "d1", "name": "N", "description": "D", "expected_revision": "abc", "graph": { "nodes": [] }, "params": { "repo": "a/b" }, "template": "t" });
+        let body = body_of("loap", &args);
+        for key in ["drone_id", "name", "description", "expected_revision", "graph", "params", "template"] {
+            assert!(body.get(key).is_some(), "{key}");
+        }
+    }
+
+    #[test]
     fn the_caller_is_the_agent_and_only_the_known_arguments_go_to_srv() {
         let args = json!({ "action": "fire", "drone_id": "d1", "input": { "n": 1 }, "limit": 5, "agent_id": "someone-else", "extra": 1 });
         let body = body_of("loap", &args);
@@ -66,7 +75,7 @@ mod tests {
         let loops = LoopRegistry::default();
         let counter = std::sync::atomic::AtomicU64::new(0);
         let cx = ToolCtx { local_url: "http://127.0.0.1:1", auth_key: "k", block_id: "b", client: &client, loops: &loops, loop_counter: &counter };
-        let e = call("Drone", &json!({ "action": "delete" }), &cx).await.unwrap_err().to_string();
+        let e = call("Drone", &json!({ "action": "destroy" }), &cx).await.unwrap_err().to_string();
         assert!(e.starts_with("Drone: unknown action"), "{e}");
     }
 }

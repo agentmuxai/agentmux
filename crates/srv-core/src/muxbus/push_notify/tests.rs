@@ -214,3 +214,65 @@ async fn before_install_the_answer_is_signed_out() {
     let a = send_note("loap", &request()).await;
     assert_eq!((a.ok, a.held.as_deref()), (false, Some("signed_out")));
 }
+
+/// A cloud that answers each call after `each`.
+struct SlowRelay {
+    each: Duration,
+    device: Device,
+}
+
+impl Relay for SlowRelay {
+    async fn devices(&self) -> Result<Vec<Device>, RelayError> {
+        tokio::time::sleep(self.each).await;
+        Ok(vec![self.device.clone()])
+    }
+    async fn send(&self, _body: Value) -> Result<SendReply, RelayError> {
+        tokio::time::sleep(self.each).await;
+        delivered(1)
+    }
+    fn forget_devices(&self) {}
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_slow_cloud_calls_still_end_in_the_agents_answer_within_the_budget() {
+    // Each call is inside CALL_TIMEOUT (8 s), but together they are longer than the Notify tool used to wait (10 s).
+    let relay = SlowRelay { each: Duration::from_secs(6), device: phone("d", true, 5).device };
+    let started = tokio::time::Instant::now();
+    let answer = notify_within(&relay, "loap", "narko", &request(), NOW, TOTAL_BUDGET).await;
+    assert!(answer.ok, "twelve seconds of cloud time is inside the budget: {answer:?}");
+    assert!(started.elapsed() < TOTAL_BUDGET);
+
+    let stuck = SlowRelay { each: Duration::from_secs(60), device: phone("d", true, 5).device };
+    let started = tokio::time::Instant::now();
+    let answer = notify_within(&stuck, "loap", "narko", &request(), NOW, TOTAL_BUDGET).await;
+    assert_eq!((answer.ok, answer.held.as_deref()), (false, Some("timed_out")));
+    assert_eq!(started.elapsed(), TOTAL_BUDGET, "the answer comes at the budget, not at the cloud's pace");
+}
+
+#[test]
+fn the_budget_covers_both_cloud_calls() {
+    assert!(TOTAL_BUDGET >= CALL_TIMEOUT * 2, "the phone list and the send each get their time");
+}
+
+#[test]
+fn the_device_cache_is_fresh_for_a_while_and_not_after_an_invalidation() {
+    let mut cache = DeviceCache::default();
+    assert!(cache.fresh(1_000).is_none());
+    assert!(cache.store(cache.generation, 1_000, vec![phone("a", true, 5).device]));
+    assert_eq!(cache.fresh(1_000 + DEVICES_FRESH_MS - 1).map(|l| l.len()), Some(1));
+    assert!(cache.fresh(1_000 + DEVICES_FRESH_MS).is_none(), "read again after its time");
+    assert!(cache.store(cache.generation, 2_000, vec![phone("a", true, 5).device]));
+    cache.invalidate();
+    assert!(cache.fresh(2_001).is_none(), "an account change drops the old account's phones");
+}
+
+#[test]
+fn a_read_that_began_before_an_account_change_is_not_let_into_the_cache() {
+    let mut cache = DeviceCache::default();
+    let began = cache.generation;
+    cache.invalidate();
+    assert!(!cache.store(began, 5_000, vec![phone("old-account", true, 5).device]));
+    assert!(cache.fresh(5_001).is_none(), "nothing from the old account is served to the new one");
+    assert!(cache.store(cache.generation, 5_002, vec![phone("new-account", true, 6).device]));
+    assert_eq!(cache.fresh(5_003).unwrap()[0].device_id, "new-account");
+}

@@ -6,8 +6,8 @@
 //! `real_tests.rs`, against a real tmux; these run everywhere.
 
 use super::probe::{
-    forget_connection, known_missing, last_path_line, normalize_override, note_missing, probe,
-    ProbeError, EXTRA_PATHS, FIND_SCRIPT,
+    forget_connection, known_missing, last_nonempty_line, normalize_override, note_missing, probe,
+    probe_timeout, version_from_output, ProbeError, EXTRA_PATHS, FIND_SCRIPT,
 };
 
 #[test]
@@ -24,6 +24,21 @@ fn the_search_is_the_login_shell_then_the_usual_directories() {
         EXTRA_PATHS,
         ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
     );
+}
+
+/// tmux has to be a program, not a name a shell answers with: an alias (`alias tmux='tmux -u'`)
+/// or a function is not an executable, and its text must never be taken for tmux's path. `type -P`
+/// asks `PATH` only, with `command -v` for the shells that have no `-P`; and "no tmux" has its own
+/// exit code (90) so the wrapper does not load a second login profile to ask again.
+#[test]
+fn the_search_asks_for_the_program_not_a_shell_name() {
+    assert!(FIND_SCRIPT.contains("type -P tmux"), "{FIND_SCRIPT}");
+    assert!(FIND_SCRIPT.contains("command -v tmux"), "{FIND_SCRIPT}");
+    assert!(
+        FIND_SCRIPT.contains("/*) if [ -x \"$p\" ]"),
+        "an answer that is not an absolute executable file is not tmux: {FIND_SCRIPT}"
+    );
+    assert!(FIND_SCRIPT.trim_end().ends_with("exit 90"), "{FIND_SCRIPT}");
 }
 
 #[test]
@@ -81,15 +96,30 @@ fn the_search_takes_the_path_that_is_printed_last() {
     // The script prints the path last; a login profile that writes a banner first must not be
     // taken for tmux.
     assert_eq!(
-        last_path_line("Welcome to this host\n/opt/homebrew/bin/tmux\n\n"),
+        last_nonempty_line("Welcome to this host\n/opt/homebrew/bin/tmux\n\n"),
         Some("/opt/homebrew/bin/tmux".to_string())
     );
     assert_eq!(
-        last_path_line("/usr/bin/tmux\n"),
+        last_nonempty_line("/usr/bin/tmux\n"),
         Some("/usr/bin/tmux".to_string())
     );
-    assert_eq!(last_path_line("\n  \n"), None);
-    assert_eq!(last_path_line(""), None);
+    assert_eq!(last_nonempty_line("\n  \n"), None);
+    assert_eq!(last_nonempty_line(""), None);
+}
+
+#[test]
+fn the_version_is_the_line_printed_last() {
+    // A banner before `tmux -V` is not part of the version. Stdout wins over stderr.
+    let version = version_from_output("Welcome to this host\ntmux 3.3a\n\n", "tmux 9.9\n")
+        .expect("version line");
+    assert_eq!(version.major, 3);
+    assert_eq!(version.minor, 3);
+    assert_eq!(version.suffix, Some('a'));
+    assert_eq!(
+        version_from_output(" \n", "Welcome to this host\ntmux 3.3a\n"),
+        Some(version)
+    );
+    assert_eq!(version_from_output("Welcome to this host\n", ""), None);
 }
 
 #[tokio::test]
@@ -146,4 +176,51 @@ fn only_a_definite_answer_is_remembered_as_missing() {
         after: Duration::from_secs(15)
     }
     .is_definite_missing());
+}
+
+/// A probe ssh that can ask for a password waits long enough for the answer. The short limit
+/// kills that ssh while the person is still typing, and the next probe asks again.
+#[test]
+fn a_probe_that_can_ask_waits_for_the_password() {
+    use std::path::PathBuf;
+
+    use super::run::{PROBE_ASKPASS_TIMEOUT, PROBE_TIMEOUT};
+    use super::transport::Launch;
+
+    let quiet = Launch {
+        program: PathBuf::from("ssh"),
+        args: Vec::new(),
+        env: Vec::new(),
+    };
+    assert_eq!(probe_timeout(&quiet), PROBE_TIMEOUT);
+    let asking = Launch {
+        program: PathBuf::from("ssh"),
+        args: Vec::new(),
+        env: vec![(
+            "SSH_ASKPASS".to_string(),
+            "/opt/agentmux-bashwrap".to_string(),
+        )],
+    };
+    assert_eq!(probe_timeout(&asking), PROBE_ASKPASS_TIMEOUT);
+}
+
+/// ssh prints a disconnect after it gives up on authentication. The refusal line is the reason,
+/// not that trailing disconnect, so the pane stops instead of asking for the password again.
+#[test]
+fn a_disconnect_after_exhausted_auth_is_still_a_refusal() {
+    use super::probe::{refused_login, refused_login_line};
+
+    let stderr = "\
+Received disconnect from 10.0.0.1 port 22:2: Too many authentication failures
+Disconnected from 10.0.0.1 port 22
+";
+    assert_eq!(
+        refused_login_line(stderr),
+        Some("Received disconnect from 10.0.0.1 port 22:2: Too many authentication failures")
+    );
+    assert!(refused_login(
+        "user@h: Permission denied (publickey,password)."
+    ));
+    assert!(!refused_login("Disconnected from 10.0.0.1 port 22"));
+    assert!(!refused_login("Connection timed out"));
 }

@@ -180,8 +180,8 @@ async fn a_drone_that_reads_a_credential_shows_an_agent_no_output() {
 #[tokio::test]
 async fn an_unknown_action_is_refused() {
     let state = crate::server::tests::test_state();
-    let err = call(&state, "delete", json!({})).await.unwrap_err();
-    assert!(err.starts_with("INVALID_ARG") && err.contains("list, get, fire or runs"), "{err}");
+    let err = call(&state, "destroy", json!({})).await.unwrap_err();
+    assert!(err.starts_with("INVALID_ARG") && err.contains("list, get, fire, runs"), "{err}");
 }
 
 /// `get` tells an agent what a person would be asked before running it.

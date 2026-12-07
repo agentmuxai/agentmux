@@ -498,7 +498,7 @@ fn a7_moving_a_sign_in_to_personal_beside_a_removal_leaves_the_share_removed() {
 #[test]
 fn a7_an_agents_edit_of_the_details_beside_a_removal_leaves_the_share_removed() {
     use crate::backend::vault::inspect::{update_details, UpdateRequest};
-    let ask = |id: &str, label: String| UpdateRequest { id: id.to_string(), label: Some(label), fields: BTreeMap::new(), tags: None, reason: Some("rename it".into()) };
+    let ask = |id: &str, label: String| UpdateRequest { id: id.to_string(), label: Some(label), fields: BTreeMap::new(), tags: None, reason: Some("rename it".into()), pane: String::new() };
     // On its own the agent's edit goes through, so the race below is a real one.
     let s = store();
     assert!(update_details(&s, &ask(&login(&s), "Intranet again".into()), "builder").is_ok());

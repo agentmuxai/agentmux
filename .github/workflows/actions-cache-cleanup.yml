@@ -1,14 +1,20 @@
 # owner: platform (AgentY's seat)
 # Actions cache clean-up: the repository's caches are limited to 10 GB, and GitHub evicts the least recently used past that, which
 # is how the nightly's warm macOS cache (hours to rebuild) was lost within the hour on 2026-12-05. This removes the caches of
-# closed or merged pull requests, of pull requests and queue groups gone idle, and of other refs gone idle, once a day, and never
-# a nightly build-and-test key. The rules are in scripts/actions-cache-cleanup.mjs (and tested in
+# closed or merged pull requests, of pull requests and queue groups gone idle, and of other refs gone idle, and never
+# a nightly build-and-test key. It runs every six hours and after each release run: a release changes Cargo.lock, so every
+# push after it saves a second ~4 GB copy of main's caches beside the old one, and that is what pushes the repository past
+# 10 GB (2026-12-06: the nightly's macOS cache was gone when the nightly started; a daily run, which did not fire that day,
+# was not often enough). The rules are in scripts/actions-cache-cleanup.mjs (and tested in
 # scripts/actions-cache-cleanup.test.mjs); the totals before and after are in the log.
 name: Actions cache clean-up
 
 on:
   schedule:
-    - cron: '30 3 * * *' # daily 03:30 UTC, twelve hours before the nightly saves its caches
+    - cron: '30 */6 * * *' # every six hours, at :30 (the top of the hour is where GitHub drops scheduled runs)
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
   workflow_dispatch:
     inputs:
       dry_run:

@@ -121,6 +121,15 @@ describe("OriginContainer jekt variant — one container, neutral, a trust probl
         expect(container.querySelector(".agent-jekt-bubble")).toBeNull();
     });
 
+    it("an unproven sender reads as a local program, not as an agent called unknown", () => {
+        // Task #49382: srv-core names it FROM=?local-program; the row says what that is in words.
+        const unproven: JektMessageNode = { ...node, from: "?local-program", deliveryTier: "host", trust: "self-declared", tier: "info" };
+        const { container } = render(() => <OriginContainer node={unproven} collapsed={true} onToggle={() => {}} />);
+        const label = container.querySelector(".agent-origin__label")?.textContent ?? "";
+        expect(label).toContain("Jekt from a local program (unproven)");
+        expect(label).not.toContain("?local-program");
+    });
+
     it("an outgoing jekt reads 'to', and a collapsed one has no body", () => {
         const { container } = render(() => (
             <OriginContainer node={{ ...node, direction: "outgoing" }} collapsed={true} onToggle={() => {}} />

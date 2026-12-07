@@ -91,6 +91,12 @@ pub struct ContextReading {
     /// An ACP agent's compaction in progress: see [`begin_acp_compaction`].
     #[serde(skip)]
     acp_compaction: Option<AcpCompaction>,
+    /// Whether the harness's announced commands include `compact`. `None` until it announces them.
+    #[serde(skip)]
+    acp_offers_compact: Option<bool>,
+    /// An automatic `/compact` was sent for this stay at or above `agent:compactat`. A later look under that point clears it.
+    #[serde(skip)]
+    acp_auto_sent: bool,
 }
 
 /// What an ACP agent's context held when AgentMux sent it `/compact`, and whether the turn that carried it has ended.
@@ -410,6 +416,7 @@ pub fn take_fresh_by_choice(block_id: &str) -> bool {
 pub fn fresh_sent(block_id: &str, sent: bool) {
     with(block_id, |r| {
         r.compact_scheduled = false;
+        r.acp_auto_sent = false;
         // A start that went leaves its flag for the spawn to read: the handoff
         // may only have been queued behind a spawn that hasn't reached it yet.
         if !sent {
@@ -591,6 +598,49 @@ pub fn cancel_acp_compaction(block_id: &str) {
         r.compacting = false;
         r.acp_compaction = None;
     });
+}
+
+/// The context fact, and the `Agents compact` refusal, when this harness cannot be compacted:
+/// it announced no commands, or its list left `compact` out.
+pub const ACP_NO_COMPACT: &str = "this harness can't be compacted by AgentMux; start fresh";
+
+/// The harness announced its commands. `offers_compact` is whether `compact` is one of them.
+pub fn note_acp_commands(block_id: &str, offers_compact: bool) {
+    with(block_id, |r| r.acp_offers_compact = Some(offers_compact));
+}
+
+/// A new process has announced nothing yet: the previous process's answer does not apply to it.
+pub fn forget_acp_commands(block_id: &str) {
+    if let Some(r) = BY_BLOCK.lock().get_mut(block_id) {
+        r.acp_offers_compact = None;
+    }
+}
+
+/// The context-fact sentence when this harness cannot be compacted, else nothing.
+pub fn acp_compact_note(r: &ContextReading) -> Option<&'static str> {
+    (r.acp_offers_compact == Some(false)).then_some(ACP_NO_COMPACT)
+}
+
+/// Whether a clean turn's end should send one automatic `/compact`. `compact_at` of 0 sends nothing. A context under the
+/// point clears the last send, so the next crossing can send again. A compaction already running or waiting for its
+/// reading, or one the agent scheduled, is left to finish.
+pub fn acp_auto_compact_due(block_id: &str, compact_at: u64) -> bool {
+    if compact_at == 0 {
+        return false;
+    }
+    with(block_id, |r| {
+        let Some(tokens) = r.tokens else { return false };
+        if tokens < compact_at {
+            r.acp_auto_sent = false;
+            return false;
+        }
+        !(r.acp_auto_sent || r.compacting || r.compact_scheduled || r.acp_compaction.is_some())
+    })
+}
+
+/// The automatic `/compact` for this stay above the compact point was written to the harness.
+pub fn mark_acp_auto_compact_sent(block_id: &str) {
+    with(block_id, |r| r.acp_auto_sent = true);
 }
 
 /// The prompt `prompt_id` of an ACP agent ended, `ok` or by an error. When it is the one that carried the compaction:
@@ -1052,6 +1102,34 @@ mod tests {
         observe_acp(&b, 410_000, Some(1_000_000));
         assert_eq!(held_for(&b), "next");
         assert_eq!(get(&b).unwrap().compactions, 0);
+        forget(&b);
+    }
+
+    #[test]
+    fn an_automatic_compact_is_one_per_crossing_and_off_at_zero() {
+        let b = block();
+        observe_acp(&b, 600_000, Some(1_000_000));
+        assert!(acp_auto_compact_due(&b, 600_000));
+        assert!(!acp_auto_compact_due(&b, 0), "0 sends nothing");
+        mark_acp_auto_compact_sent(&b);
+        assert!(!acp_auto_compact_due(&b, 600_000), "already sent for this stay");
+        observe_acp(&b, 100_000, Some(1_000_000));
+        assert!(!acp_auto_compact_due(&b, 600_000), "under the point clears it");
+        observe_acp(&b, 600_000, Some(1_000_000));
+        begin_acp_compaction(&b);
+        assert!(!acp_auto_compact_due(&b, 600_000), "a compaction is already running");
+        cancel_acp_compaction(&b);
+        assert!(acp_auto_compact_due(&b, 600_000));
+        note_acp_commands(&b, false);
+        assert_eq!(acp_compact_note(&get(&b).unwrap()), Some(ACP_NO_COMPACT));
+        note_acp_commands(&b, true);
+        assert_eq!(acp_compact_note(&get(&b).unwrap()), None);
+        forget_acp_commands(&b);
+        assert_eq!(acp_compact_note(&get(&b).unwrap()), None);
+        mark_acp_auto_compact_sent(&b);
+        fresh_sent(&b, true);
+        observe_acp(&b, 600_000, Some(1_000_000));
+        assert!(acp_auto_compact_due(&b, 600_000), "a fresh session can cross again");
         forget(&b);
     }
 }

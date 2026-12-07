@@ -476,7 +476,7 @@ impl Controller for ShellController {
             Err(e) => return self.refuse_start(e),
         };
 
-        self.apply_pane_env(&mut cmd, &block_meta);
+        self.apply_pane_env(&mut cmd, &block_meta, super::ssh_pane::askpass_granted(askpass_secret.as_deref()));
 
         // Working directory: the pane's own, else (a local shell) the user's
         // home, not srv's own working directory.

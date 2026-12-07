@@ -169,15 +169,7 @@ const FIRST_REACH_TRIES: u32 = 3;
 /// ssh could not log in, and trying again would only fail (or ask) again:
 /// refused credentials, or a host key it will not accept.
 pub fn login_refused(stderr: &str) -> bool {
-    [
-        "Permission denied (",
-        "Too many authentication failures",
-        "No more authentication methods",
-        "Host key verification failed",
-        "REMOTE HOST IDENTIFICATION HAS CHANGED",
-    ]
-    .iter()
-    .any(|p| stderr.contains(p))
+    crate::backend::tmux::refused_login(stderr)
 }
 
 /// The host's shell is Windows' (`cmd` or PowerShell), which can't run the
@@ -414,6 +406,8 @@ impl Controller for DurableSshController {
         let askpass_grant = host.ask_user_in(&self.block_id, &conn, &self.auth_key);
         let full = self.config.as_ref().map(|c| c.get_full_config());
         let pane_mode = mode(&block_meta, full.as_deref());
+        let recorded_tmux =
+            obj::meta_get_string(&block_meta, META_KEY_BACKEND, "") == Backend::Tmux.as_str();
         let tmux_path = tmux::path_override(full.as_deref(), &conn);
         let run = Run {
             block_id: self.block_id.clone(),
@@ -434,6 +428,7 @@ impl Controller for DurableSshController {
             } else {
                 Backend::Helper
             },
+            recorded_tmux,
             tmux_allowed: tmux_fallback_on(&block_meta, full.as_deref()),
             tmux_path,
             mstore: self.mstore.clone(),
@@ -661,6 +656,10 @@ struct Run {
     /// Which backend to try first (§4.5): the helper, or tmux directly when the
     /// helper may not be used here.
     backend_hint: Backend,
+    /// The pane's session was recorded as tmux (`remote:backend`): a restart keeps it there while
+    /// the tmux session is still on the host, rather than attaching the helper with the same id
+    /// and leaving the tmux shell detached with work in it (§4.5).
+    recorded_tmux: bool,
     /// `term:tmuxfallback` for this connection (§4.5): on unless the person
     /// turned it off. False also on a host found to be Windows.
     tmux_allowed: bool,
@@ -700,9 +699,9 @@ impl Run {
         mut leave_rx: watch::Receiver<Leave>,
         stopped: Box<dyn FnOnce(Done) + Send>,
     ) -> Option<Done> {
-        // A pane that may not use the helper (term:durable off, or the person refused it here)
-        // goes straight to tmux when the setting allows it (§4.5); the helper loop is skipped.
-        if self.backend_hint == Backend::Tmux {
+        // A pane that may not use the helper goes straight to tmux, and one whose session was in
+        // tmux stays there while its session is on the host (§4.5): see `use_tmux`.
+        if self.use_tmux().await {
             return self.tmux_client().run(input_rx, leave_rx, stopped).await;
         }
         let mut attempt = 0u32;
@@ -1307,13 +1306,65 @@ impl Run {
         }
     }
 
+    /// Whether this run hands the pane to the tmux client before the helper loop: tmux was chosen
+    /// for the pane (the helper may not be used here, §4.5), or its session was recorded as tmux
+    /// and is still on the host. The second keeps a tmux session whose helper came back since:
+    /// attaching the helper with the same session id would make a new shell and leave the tmux
+    /// one running with its work detached.
+    async fn use_tmux(&self) -> bool {
+        self.backend_hint == Backend::Tmux
+            || (self.recorded_tmux && self.recorded_tmux_session().await)
+    }
+
+    /// Whether the pane's recorded tmux session is still on the host (`has-session` on AgentMux's
+    /// own socket, §4.5), so a restart reattaches it instead of letting the helper make a new shell
+    /// with the same session id. Only a session tmux says is gone decides against tmux: an answer
+    /// we cannot read, or none at all (the link is down), must not abandon a session that may
+    /// still be running.
+    async fn recorded_tmux_session(&self) -> bool {
+        if !self.tmux_allowed || tmux::known_missing(&self.conn) {
+            return false;
+        }
+        let Ok(name) = tmux::SessionName::from_id(&self.session) else {
+            return false;
+        };
+        let probe = match tmux::probe_cached_with(
+            &self.conn,
+            self.tmux_path.as_deref(),
+            &self.host.env,
+        )
+        .await
+        {
+            Ok(probe) => probe,
+            // No tmux on the host (or too old): there is nothing to reattach, so the backend may
+            // be chosen again. A failure that can pass keeps tmux, as above.
+            Err(error) if error.is_definite_missing() => return false,
+            Err(_) => return true,
+        };
+        match probe
+            .run(&tmux::Socket::agentmux(), &["has-session", "-t", name.as_str()])
+            .await
+        {
+            // `has-session` exits 1 when the session is not there (and when no server runs);
+            // any other answer is not a "gone" that a pane's work is dropped on.
+            Ok(output) => !matches!(output.code, Some(1)),
+            Err(_) => true,
+        }
+    }
+
     /// Whether tmux is a backend this pane can fall back to (§4.5): the setting allows it and the
     /// probe finds 2.1 or newer on the host.
     async fn tmux_available(&self) -> bool {
         if !self.tmux_allowed || tmux::known_missing(&self.conn) {
             return false;
         }
-        match tmux::probe_cached(&self.conn, self.tmux_path.as_deref()).await {
+        match tmux::probe_cached_with(
+            &self.conn,
+            self.tmux_path.as_deref(),
+            &self.host.env,
+        )
+        .await
+        {
             Ok(probe) if probe.version().supports_fallback() => true,
             // A definite answer (not found, too old) is remembered, so the pane's restart becomes
             // a plain terminal instead of asking again. A failure that can pass (a timeout, a

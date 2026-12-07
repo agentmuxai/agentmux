@@ -40,7 +40,7 @@
 185 crates/cef/src/client/wndproc.rs::window_edge_resize_wndproc
 148 crates/cef/src/commands/cli_login.rs::open_login_terminal
 253 crates/cef/src/commands/cli_login.rs::run_cli_login
-300 crates/cef/src/commands/cli_login.rs::run_cli_login_pty
+303 crates/cef/src/commands/cli_login.rs::run_cli_login_pty
 124 crates/cef/src/commands/cli_login.rs::spawn_login_pty_unix
 181 crates/cef/src/commands/drag.rs::tear_off_sc_move_handshake
 213 crates/cef/src/commands/floating_pane.rs::open_floating_pane_window
@@ -63,7 +63,7 @@
 112 crates/cef/src/dev_authfile.rs::apply_owner_only_dacl
 150 crates/cef/src/floating_pane.rs::CreateFloatingWindowTask::Task::execute
 119 crates/cef/src/floating_pane.rs::CreatePanePoolWindowWin32Task::Task::execute
-153 crates/cef/src/floating_pane.rs::create_popup
+128 crates/cef/src/floating_pane.rs::create_popup
 142 crates/cef/src/floating_pane.rs::floating_pane_wndproc
 1009 crates/cef/src/ipc.rs::route_command
 130 crates/cef/src/launcher_ipc/mod.rs::apply_event_to_shadow
@@ -255,10 +255,10 @@
 198 crates/srv/src/srv_ipc/server.rs::handle_connection
 213 frontend/app-init.ts::initAppInner
 163 frontend/app-init.ts::initHostNewWindow
-220 frontend/app-init.ts::initMux
+207 frontend/app-init.ts::initMux
 364 frontend/app/block/block.tsx::Block
 136 frontend/app/block/block.tsx::BlockFull
-263 frontend/app/block/blockframe.tsx::BlockFrame_Header
+262 frontend/app/block/blockframe.tsx::BlockFrame_Header
 114 frontend/app/block/blockutil.tsx::ConnectionButton
 109 frontend/app/block/lazy-pane-tab.tsx::createStandIn
 231 frontend/app/block/sandboxed-widget-host.tsx::createSandboxedInstance

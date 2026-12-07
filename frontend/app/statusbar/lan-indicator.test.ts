@@ -117,6 +117,7 @@ describe("resolveLanIndicator", () => {
             expect(r.state).toBe("needs-setup");
             expect(r.glyph).toBe("◇");
             expect(r.label).toBe(FIREWALL_MESSAGES["needs-setup"]);
+            expect(r.label, "it says the machine is not on the LAN, not just that setup is available").toMatch(/^Not on the LAN:/);
         });
 
         // Codex P1 on #4151: a peer count proves only that we RECEIVED discovery
@@ -129,13 +130,31 @@ describe("resolveLanIndicator", () => {
                 const withPeers = resolveLanIndicator({ enabled: true, peerCount: 3, firewall: f });
                 expect(withPeers.state).toBe(f);
                 expect(withPeers.glyph).toBe("◆");
-                expect(withPeers.label).toBe(`3 on LAN. ${FIREWALL_MESSAGES[f]}`);
+                expect(withPeers.label.startsWith("3 peers heard, but ")).toBe(true);
 
                 const alone = resolveLanIndicator({ enabled: true, peerCount: 0, firewall: f });
                 expect(alone.state).toBe(f);
                 expect(alone.glyph).toBe("◇");
                 expect(alone.label).toBe(FIREWALL_MESSAGES[f]);
             }
+        });
+
+        // Vmer's look check of #9240 (task #49398): the tooltip read "6 on LAN.
+        // Not on the LAN: Windows Firewall setup is needed ...", which contradicts
+        // itself in one sentence. The count leads and the verdict follows.
+        it("never says a peer count and 'not on the LAN' in the same sentence", () => {
+            for (const f of ["blocked", "needs-setup", "public-network", "managed"] as const) {
+                const label = resolveLanIndicator({ enabled: true, peerCount: 6, firewall: f }).label;
+                expect(label).not.toContain("on LAN.");
+                expect(label).not.toMatch(/heard, but (Not on the LAN|LAN):/);
+                expect(label.startsWith("6 peers heard, but ")).toBe(true);
+            }
+        });
+
+        it("counts one peer as one peer", () => {
+            const label = resolveLanIndicator({ enabled: true, peerCount: 1, firewall: "needs-setup" }).label;
+            expect(label.startsWith("1 peer heard, but ")).toBe(true);
+            expect(label).not.toContain("1 peers");
         });
 
         it("ranks undiscoverable above a firewall block, and off above everything", () => {
@@ -170,17 +189,47 @@ describe("resolveLanIndicator", () => {
         });
 
         it("has one wording shared by the tooltip and the popover", () => {
+            // A distinctive phrase of each verdict's fact, which both surfaces keep.
+            const fact = {
+                blocked: "Block rule",
+                "needs-setup": "Windows Firewall setup is needed",
+                "public-network": "treats this network as Public",
+                managed: "your administrator manages",
+            } as const;
             for (const f of ["blocked", "needs-setup", "public-network", "managed"] as const) {
                 expect(firewallMessage(f)).toBe(FIREWALL_MESSAGES[f]);
-                // With peers the same sentence follows the count, so the two surfaces agree.
+                // Alone, the tooltip gives the same sentence as the popover.
                 expect(resolveLanIndicator({ enabled: true, peerCount: 0, firewall: f }).label).toBe(firewallMessage(f));
-                expect(resolveLanIndicator({ enabled: true, peerCount: 2, firewall: f }).label).toContain(
-                    firewallMessage(f) as string,
-                );
+                // With peers it leads with the count, so it keeps the verdict's fact
+                // (and what to do), not the "Not on the LAN:"/"LAN:" lead.
+                const withPeers = resolveLanIndicator({ enabled: true, peerCount: 2, firewall: f }).label;
+                expect(withPeers).toContain(fact[f]);
+                expect(withPeers).not.toMatch(/heard, but (Not on the LAN|LAN):/);
             }
             for (const f of ["ok", "unknown", "off", null, undefined, "nonsense"]) {
                 expect(firewallMessage(f)).toBeNull();
             }
+        });
+
+        // Task #49398: Settings > Paired devices shows the same box but has no
+        // menu to open, so the popover's "Open this menu and choose Set up" sent
+        // the person looking for one. The popover keeps that line.
+        it("points at the menu only where there is one", () => {
+            const menu = firewallMessage("needs-setup") as string;
+            expect(menu).toContain("Open this menu and choose Set up");
+            const settings = firewallMessage("needs-setup", "settings") as string;
+            expect(settings).not.toContain("menu");
+            expect(settings).not.toContain("Set up");
+            expect(settings).toMatch(/^Not on the LAN: Windows Firewall setup is needed/);
+            // The rest of the sentence is untouched: one wording, one tail.
+            expect(settings).toBe(menu.replace(" Open this menu and choose Set up", ""));
+        });
+
+        it("gives the same sentence on both surfaces for the problems with no action", () => {
+            for (const f of ["blocked", "public-network", "managed"] as const) {
+                expect(firewallMessage(f, "settings")).toBe(firewallMessage(f));
+            }
+            expect(firewallMessage(null, "settings")).toBeNull();
         });
     });
 });

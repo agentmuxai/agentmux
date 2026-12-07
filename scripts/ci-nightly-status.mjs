@@ -66,6 +66,24 @@ export function failedTests(log, max = MAX_TESTS) {
     return found;
 }
 
+/**
+ * The steps a job's raw log says were cut at their own timeout-minutes: "timed out after 150 minutes".
+ * A step cut that way leaves no failing test to name, so without this the issue lists only the job.
+ */
+export function timedOutSteps(log) {
+    const found = [];
+    for (const raw of log.split(/\r?\n/)) {
+        // eslint-disable-next-line no-control-regex -- the runner may colour its errors
+        const line = raw.replace(/\x1b\[[0-9;]*m/g, "");
+        const m = /The action '(.+)' has timed out after (\d+) minutes/.exec(line);
+        if (m) {
+            const entry = `${m[1]} (after ${m[2]} minutes)`;
+            if (!found.includes(entry)) found.push(entry);
+        }
+    }
+    return found;
+}
+
 /** What to do with the issue: { action: "none" | "close" | "comment" | "create", issues? }. */
 export function decide(state, openIssues) {
     if (state === "green") return openIssues.length ? { action: "close", issues: openIssues } : { action: "none" };
@@ -78,6 +96,7 @@ export function note({ sha, subject, runUrl, failing }) {
     const lines = [`The nightly failed on main at \`${sha.slice(0, 9)}\` (${subject}): ${runUrl}`, "", "Failing jobs:"];
     for (const j of failing) {
         lines.push(`- ${j.name}${j.conclusion === "failure" ? "" : ` (${j.conclusion.replace("_", " ")})`}`);
+        for (const t of j.timeouts ?? []) lines.push(`  - timed out: ${t}`);
         for (const t of j.tests ?? []) lines.push(`  - \`${t}\``);
     }
     return lines.join("\n");
@@ -126,12 +145,15 @@ export function report(env, gh = realGh, log = console.log) {
         .filter((j) => RED.has(j.conclusion))
         .map((j) => {
             let tests = [];
+            let timeouts = [];
             try {
-                tests = failedTests(gh(["api", `repos/${REPO}/actions/jobs/${j.id}/logs`]));
+                const log = gh(["api", `repos/${REPO}/actions/jobs/${j.id}/logs`]);
+                tests = failedTests(log);
+                timeouts = timedOutSteps(log);
             } catch {
                 // The log can be missing for a job that never started; the job's name is still reported.
             }
-            return { ...j, tests };
+            return { ...j, tests, timeouts };
         });
     const subject = gh(["api", `repos/${REPO}/commits/${SHA}`, "--jq", '.commit.message | split("\\n")[0]']);
     const body = note({ sha: SHA, subject, runUrl: RUN_URL, failing });

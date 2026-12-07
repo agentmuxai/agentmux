@@ -19,7 +19,7 @@ import type { AgentDefinition, IdentityAccount } from "@/app/store/rpc-api";
 import { WpsEvent } from "@/app/store/mps-events";
 // ── Types ────────────────────────────────────────────────────────────────────
 
-// `xai` is a tile with no account of its own (Grok Build signs in inside the agent).
+// `xai` is Grok Build's own browser sign-in (an account per sign-in, kept in a directory of its own).
 export type AccountProvider = "github" | "openai" | "aws" | "anthropic" | "google" | "slack" | "custom" | "agentmux" | "xai";
 export type AccountKind = "pat" | "role" | "api_key" | "env_ref" | "oauth";
 /** `needs_reauth`: the provider refused a refresh (`invalid_grant`); the user must reconnect. */

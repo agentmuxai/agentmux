@@ -16,8 +16,8 @@ vi.mock("@/app/store/global", async () => {
     return { lanFirewallAtom, setLanFirewallAtom };
 });
 
-import { setLanFirewallAtom } from "@/app/store/global";
-import { LanFirewallNotice } from "./LanFirewallNotice";
+import { lanFirewallAtom, setLanFirewallAtom } from "@/app/store/global";
+import { createLanFirewallSetup, LanFirewallNotice } from "./LanFirewallNotice";
 
 const verdict = (status: string) => (setLanFirewallAtom as unknown as (v: { status: string } | null) => void)({ status });
 
@@ -46,6 +46,25 @@ describe("LanFirewallNotice", () => {
             expect(screen.getByText(/will ask Windows for permission/)).toBeTruthy();
         }
         expect(rpc.LanFirewallSetupCommand).not.toHaveBeenCalled();
+    });
+
+    // Task #49398: Settings > Paired devices has no menu to open, so the sentence
+    // there must not send the person looking for one; the popover keeps it.
+    it("does not name a menu Settings does not have", () => {
+        render(() => <LanFirewallNotice />);
+        verdict("needs-setup");
+        const text = screen.getByTestId("lan-firewall-notice").textContent ?? "";
+        expect(text).toMatch(/^Not on the LAN: Windows Firewall setup is needed/);
+        expect(text).not.toContain("menu");
+        expect(text).not.toContain("choose Set up");
+        // What the sentence would have named is the button beside it.
+        expect(screen.getByTestId("lan-firewall-setup")).toBeTruthy();
+    });
+
+    it("keeps the menu sentence where a menu holds the button", () => {
+        render(() => <LanFirewallNotice surface="menu" />);
+        verdict("needs-setup");
+        expect(screen.getByTestId("lan-firewall-notice").textContent).toContain("Open this menu and choose Set up");
     });
 
     it("a Public network and an administrator's policy are told, with no button: the setup cannot change them", () => {
@@ -98,5 +117,59 @@ describe("LanFirewallNotice", () => {
         await waitFor(() => expect(screen.getByTestId("lan-firewall-answer").textContent).toMatch(/now lets other computers/));
         verdict("ok");
         expect(container.textContent).toBe("");
+    });
+
+    it("a transport that never settles ends the click instead of spinning forever", async () => {
+        vi.useFakeTimers();
+        rpc.LanFirewallSetupCommand.mockReturnValue(new Promise(() => {}));
+        render(() => <LanFirewallNotice />);
+        verdict("needs-setup");
+        fireEvent.click(screen.getByTestId("lan-firewall-setup"));
+        await vi.advanceTimersByTimeAsync(6 * 60 * 1000);
+        expect(screen.getByTestId("lan-firewall-answer").textContent).toMatch(/didn't answer/);
+        vi.useRealTimers();
+    });
+
+    it("a verdict that turns ok while the click is open clears its busy state", async () => {
+        rpc.LanFirewallSetupCommand.mockReturnValue(new Promise(() => {}));
+        const Harness = () => {
+            const status = () => (lanFirewallAtom() as { status: string } | null)?.status;
+            const setup = createLanFirewallSetup(status);
+            return (
+                <button data-testid="probe" disabled={setup.busy()} onClick={setup.run}>
+                    probe
+                </button>
+            );
+        };
+        render(() => <Harness />);
+        verdict("needs-setup");
+        fireEvent.click(screen.getByTestId("probe"));
+        expect((screen.getByTestId("probe") as HTMLButtonElement).disabled).toBe(true);
+        verdict("ok");
+        await waitFor(() => expect((screen.getByTestId("probe") as HTMLButtonElement).disabled).toBe(false));
+    });
+
+    it("a call that settles after its click ended does not overwrite a later answer", async () => {
+        let first!: (v: { outcome: string; message: string }) => void;
+        rpc.LanFirewallSetupCommand.mockReturnValueOnce(new Promise((r) => (first = r)));
+        const Harness = () => {
+            const status = () => (lanFirewallAtom() as { status: string } | null)?.status;
+            const setup = createLanFirewallSetup(status);
+            return (
+                <>
+                    <button data-testid="probe" disabled={setup.busy()} onClick={setup.run}>
+                        probe
+                    </button>
+                    <span data-testid="answer">{setup.answer()}</span>
+                </>
+            );
+        };
+        render(() => <Harness />);
+        verdict("needs-setup");
+        fireEvent.click(screen.getByTestId("probe"));
+        verdict("ok");
+        await waitFor(() => expect(screen.getByTestId("answer").textContent).toMatch(/LAN is on/));
+        first({ outcome: "done", message: "the stale first answer" });
+        await waitFor(() => expect(screen.getByTestId("answer").textContent).toMatch(/LAN is on/));
     });
 });

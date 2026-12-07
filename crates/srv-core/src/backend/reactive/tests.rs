@@ -3995,6 +3995,7 @@ async fn a_held_delivery_keeps_its_verdict_and_shows_it_was_held() {
         read_at_ms: 0,
         claimed_at_ms: 0,
         claimed_by: String::new(),
+        unproven: false,
         files_json: String::new(),
         sent_at_ms,
         expires_at_ms: sent_at_ms + 1,
@@ -4277,6 +4278,34 @@ fn test_marker_non_agent_sender_cannot_read_as_a_real_agent() {
     assert!(tag_line(&m).starts_with("[JEKT:FROM=?agent_2 "), "got: {m}");
     assert!(m.contains("From: ?agent_2 |"), "got: {m}");
     assert!(!m.contains("mcp__agentmux__Message"), "got: {m}");
+}
+
+/// An unproven message (the local `agentmux jekt` endpoint with no token) names what sent it instead of reading as
+/// an agent called "unknown", in the marker and in the line a person sees (task #49382).
+#[test]
+fn test_marker_unproven_sender_is_a_local_program() {
+    fn unproven_marker(source: Option<&str>, msg_id: &str) -> String {
+        wrap_jekt_message_full(
+            "hello", source, "agent1", "info", "host", None, None, false, None, None, None, false, false, msg_id, "normal", None,
+            None, false, None, true,
+        )
+    }
+    let m = unproven_marker(None, "m1");
+    assert!(tag_line(&m).starts_with("[JEKT:FROM=?local-program "), "got: {m}");
+    assert!(m.contains("TRUST=self-declared"), "got: {m}");
+    assert!(m.contains("TIER=info"), "got: {m}");
+    assert!(m.contains("From: a local program (unproven) | To: agent1"), "got: {m}");
+    assert!(!m.contains("mcp__agentmux__Message"), "no reply hint for a sender no agent can be: {m}");
+    assert!(!m.contains("FROM=unknown"), "it never reads as an agent called unknown: {m}");
+    // The flag, not the missing name, decides it: a row that carried a claimed name still reads unproven.
+    let with_name = unproven_marker(Some("somebody"), "m2");
+    assert!(tag_line(&with_name).starts_with("[JEKT:FROM=?local-program "), "got: {with_name}");
+    // An ordinary message is unchanged.
+    let plain = wrap_jekt_message(
+        "hello", Some("agenty"), "agent1", "coord", "host", None, None, None, None, None, false, "m3", "normal", None,
+    );
+    assert!(tag_line(&plain).starts_with("[JEKT:FROM=agenty "), "got: {plain}");
+    assert!(plain.contains("From: agenty | To: agent1"), "got: {plain}");
 }
 
 #[test]

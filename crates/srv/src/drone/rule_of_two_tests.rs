@@ -330,6 +330,14 @@ fn every_shipped_drone_template_passes_the_check_it_is_turned_on_under() {
             "agentmux.rerun-flaky-job" => json!({ "repo": "acme/site", "workflow": "CI", "leader": "agenty" }),
             "agentmux.merged-pr-still-claimed" => json!({ "repo": "acme/site", "steward": "masty" }),
             "agentmux.verify-release" => json!({ "repo": "acme/site", "held_pr": 42, "leader": "agenty" }),
+            "agentmux.daily-briefing" => json!({ "owner": "loap" }),
+            "agentmux.triage-requests" => json!({ "secret_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "owner": "loap" }),
+            "agentmux.ask-before-acting" => json!({ "to": "loap", "topic": "the release status" }),
+            "agentmux.new-file-summary" => json!({ "folder": "/home/me/work/notes", "owner": "loap" }),
+            "agentmux.nudge-stale-tasks" => json!({ "leader": "agenty" }),
+            "agentmux.pull-request-digest" => json!({ "repo": "acme/site", "owner": "loap" }),
+            "agentmux.release-notes-draft" => json!({ "repo": "acme/site", "from": "v1.2.0", "to": "v1.3.0", "owner": "loap" }),
+            "agentmux.follow-up-later" => json!({ "to": "loap", "message": "Is the build ready?" }),
             other => panic!("no example for {other}"),
         };
         v.as_object().cloned().unwrap()

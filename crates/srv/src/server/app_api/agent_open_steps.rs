@@ -180,6 +180,23 @@ pub(super) fn seed_runtime_args(
     (seeded, pane_flags)
 }
 
+/// A pane on an ACP harness starts on the model and effort the agent last had picked (the menu's, or `Agents update`'s),
+/// as a pick made on the pane: the harness applies it when its session opens, if it lists it.
+pub(super) fn seed_harness_choice(meta: &mut MetaMapType, mstore: &Store, agent: &AgentDefinition, controller_type: &str) {
+    let key = crate::backend::harness_options::CHOICE_META_KEY;
+    if controller_type != "acp" || meta.contains_key(key) {
+        return;
+    }
+    let remembered = serde_json::from_str::<serde_json::Value>(&mstore.agent_last_runtime_get(&agent.id).unwrap_or_default()).ok();
+    let choice: serde_json::Map<String, serde_json::Value> = ["model", "effort"]
+        .into_iter()
+        .filter_map(|k| Some((k.to_string(), remembered.as_ref()?.get(k)?.clone())))
+        .collect();
+    if !choice.is_empty() {
+        meta.insert(key.to_string(), serde_json::Value::Object(choice));
+    }
+}
+
 /// The provider's default auth directory, created with the isolation it needs before a CLI is pointed at it.
 pub(super) fn prepare_auth_dir(provider: &providers::ProviderConfig) -> Result<String, String> {
     // Auth dir — the DEFAULT provider auth lives in the shared,

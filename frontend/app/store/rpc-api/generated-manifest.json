@@ -183,11 +183,13 @@
         },
         {
             "command": "agent.open",
-            "method": "AgentOpenCommand"
+            "method": "AgentOpenCommand",
+            "opts": "{ timeout: 300000, ...opts }"
         },
         {
             "command": "agent.start",
-            "method": "AgentStartCommand"
+            "method": "AgentStartCommand",
+            "opts": "{ timeout: 300000, ...opts }"
         },
         {
             "command": "agent.tracked-blocks",
@@ -684,6 +686,10 @@
             "method": "GetDroneCommand"
         },
         {
+            "command": "getdronestate",
+            "method": "GetDroneStateCommand"
+        },
+        {
             "command": "geteditorhome",
             "method": "GetEditorHomeCommand"
         },
@@ -1009,6 +1015,10 @@
         {
             "command": "getdronepayloadschema",
             "method": "GetDronePayloadSchemaCommand"
+        },
+        {
+            "command": "listdronecards",
+            "method": "ListDroneCardsCommand"
         },
         {
             "command": "listdroneruns",
@@ -1425,6 +1435,10 @@
         {
             "command": "providers.models",
             "method": "ProvidersModelsCommand"
+        },
+        {
+            "command": "agent.harness.switch",
+            "method": "AgentHarnessSwitchCommand"
         },
         {
             "command": "fileprobe",

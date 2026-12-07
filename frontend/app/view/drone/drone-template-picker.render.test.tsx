@@ -76,6 +76,7 @@ beforeEach(() => {
     rpc.approve.mockResolvedValue({ templates: [aJob, approved, { ...pending, state: "approved" }] });
     rpc.makeDrone.mockResolvedValue({ drone: { id: "d-new", name: "Check and file" } });
     model = new DroneViewModel({ blockId: "drone-test-block", meta: () => ({}) } as any);
+    model.showCanvas();
 });
 
 afterEach(() => {

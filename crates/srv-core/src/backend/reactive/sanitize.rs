@@ -681,11 +681,38 @@ pub fn wrap_jekt_message_with_files(
         files,
         reply_none,
         None,
+        false,
     )
+}
+
+/// The sender an unproven message's marker names (tmux support spec §7.2). The `?` means "not an agent id", so no
+/// reply hint follows, and no agent can be addressed by it.
+pub const UNPROVEN_FROM: &str = "?local-program";
+
+/// The same sender in words, for the header line a person reads: `From: a local program (unproven) | To: ...`.
+pub const UNPROVEN_FROM_TEXT: &str = "a local program (unproven)";
+
+/// The marker's sender field and whether it may be shown, and replied to, as an agent: an unproven message has no
+/// sender at all, so it names what sent it (`?local-program`) instead of the placeholder "unknown", which reads as an
+/// agent of that name; any other name is shown as its agent, or with the `?` no agent id contains.
+fn sender_marker(source_agent: Option<&str>, delivery_tier: &str, reagent_verified: Option<bool>, unproven: bool) -> (String, bool) {
+    if unproven {
+        return (UNPROVEN_FROM.to_string(), false);
+    }
+    let raw_from = source_agent.unwrap_or("unknown");
+    let from_is_agent = super::sender::is_shown_as_agent(raw_from, delivery_tier, reagent_verified);
+    let from = if from_is_agent { raw_from.to_string() } else { format!("?{}", marker_field(raw_from)) };
+    (from, from_is_agent)
 }
 
 /// [`wrap_jekt_message_with_files`] for a fire of this AgentMux's own scheduler: the marker also names the job and who it
 /// runs for (`JOB=` and `FOR=`), from [`super::types::SchedulerFire`], which srv set and no sender can.
+///
+/// `unproven` is [`InjectionRequest::unproven`](super::types::InjectionRequest): a message with no sender identity at
+/// all, from this computer's `agentmux jekt` endpoint without a token (tmux support spec §7.2). Its marker names its
+/// sender `?local-program` — a name no agent id can be, so no reply hint follows — and the human line reads "a local
+/// program (unproven)": a pane showing only `TRUST=self-declared`/`FROM=unknown` made an anonymous local process look
+/// like an agent called "unknown".
 #[allow(clippy::too_many_arguments)]
 pub fn wrap_jekt_message_full(
     msg: &str,
@@ -707,6 +734,7 @@ pub fn wrap_jekt_message_full(
     files: Option<&super::types::FilesDelivery>,
     reply_none: bool,
     scheduler: Option<&super::types::SchedulerFire>,
+    unproven: bool,
 ) -> String {
     let now_secs = agentmux_common::time::now_secs_u64();
     // A held message shows when it was sent, and how long it waited — never
@@ -722,9 +750,7 @@ pub fn wrap_jekt_message_full(
     // A sender that isn't a valid agent id is shown with a leading `?` —
     // which no agent id contains — so its escaped form can't read as a real
     // agent's name, and it gets no reply hint to follow.
-    let raw_from = source_agent.unwrap_or("unknown");
-    let from_is_agent = super::sender::is_shown_as_agent(raw_from, delivery_tier, reagent_verified);
-    let from = if from_is_agent { raw_from.to_string() } else { format!("?{}", marker_field(raw_from)) };
+    let (from, from_is_agent) = sender_marker(source_agent, delivery_tier, reagent_verified, unproven);
     let target_agent = marker_field(target_agent);
     let msg_id = marker_field(msg_id);
     let priority = marker_field(priority);
@@ -771,6 +797,8 @@ pub fn wrap_jekt_message_full(
     );
 
     let sensitive_warning = sensitive_warning(effective_tier == "sensitive", requires_stop, scheduler.is_some());
+    // The header line names the sender in words; only an unproven one needs more than its marker name.
+    let shown_from = if unproven { UNPROVEN_FROM_TEXT.to_string() } else { from.clone() };
 
     let reply_hint = if from_is_agent {
         format!("Reply: mcp__agentmux__Message (action \"send\", to \"{from}\"), not a built-in SendMessage")
@@ -779,7 +807,7 @@ pub fn wrap_jekt_message_full(
     };
 
     format!(
-        "{structured_tag}\n────────────────────────────────────────────────────────────\nFrom: {from} | To: {target_agent} | ts={ts_secs}{sensitive_warning}\n{msg}{files_text}\n────────────────────────────────────────────────────────────\n{reply_hint}\n[/JEKT]"
+        "{structured_tag}\n────────────────────────────────────────────────────────────\nFrom: {shown_from} | To: {target_agent} | ts={ts_secs}{sensitive_warning}\n{msg}{files_text}\n────────────────────────────────────────────────────────────\n{reply_hint}\n[/JEKT]"
     )
 }
 

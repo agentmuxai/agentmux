@@ -462,8 +462,8 @@ function registerPaneCommands(): void {
         label: "Pin or Unpin Pane",
         category: "Pane",
         icon: "thumbtack",
-        // Keeps the focused pane on screen, where it is, in every tab of the window; or makes it an ordinary pane of the
-        // tab that is showing.
+        // Keeps the focused pane on screen, where it is, in every tab of the window; or drops the pin and leaves the pane
+        // in the tab it belongs to.
         execute: () => {
             const blockId = focusedPaneBlockId();
             if (blockId) void togglePin(blockId);

@@ -1,0 +1,41 @@
+{
+  "templateVersion": 1,
+  "id": "agentmux.ask-before-acting",
+  "version": "1.0.0",
+  "kind": "drone",
+  "name": "Ask before it acts",
+  "description": "An agent drafts a message about a topic you give; the run stops and shows you the draft. Only your yes sends it; no, or no answer, ends the run.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "to": {
+        "type": "string",
+        "title": "Send it to",
+        "description": "The id of the agent that gets the message once you say yes."
+      },
+      "topic": {
+        "type": "string",
+        "title": "What to write about",
+        "description": "What the message is about, such as: the status of the release."
+      }
+    },
+    "required": [
+      "to",
+      "topic"
+    ]
+  },
+  "trigger": {
+    "kind": "manual"
+  },
+  "policy": {
+    "overlap": "skip",
+    "catch_up": "skip",
+    "caps": {
+      "run_usd": 1
+    }
+  },
+  "outputs": [
+    "message:others"
+  ],
+  "secrets": []
+}

@@ -34,6 +34,11 @@ fn agent_open_lock(agent_id: &str) -> Arc<tokio::sync::Mutex<()>> {
 
 /// How long `agent.open` waits for a missing pinned CLI to install before telling
 /// the caller to retry. The install is not cancelled when this elapses.
+///
+/// The RPC's own timeout must stay above this: `agent.open` and `agent.start` carry a 300 s
+/// timeout in `frontend/app/store/rpc-api/generated-manifest.json`. A first launch that installs
+/// the harness's CLI is slow but normal, and the RPC client's 5 s default used to cancel the call
+/// with "EC-TIME: timeout (5000ms)" (#49374).
 pub(super) const AGENT_OPEN_INSTALL_WAIT_SECS: u64 = 150;
 
 /// Resolve the `(env_var, value)` pair to inject for this agent's model
@@ -403,6 +408,7 @@ pub(super) async fn open_agent_inner(
     let mut meta = steps::pane_identity_meta(&mstore, &agent, provider);
     let launch = steps::LaunchMeta { controller_type, cli_path: &resolved_cli_path, seeded, pane_flags: &pane_flags, work_dir: &work_dir, env_vars, resume_session_id: resume_session_id.as_deref(), extra_meta };
     steps::add_launch_meta(&mut meta, provider, launch);
+    steps::seed_harness_choice(&mut meta, &mstore, &agent, controller_type);
 
     // 7. Create the block (see `create_agent_block`).
     let meta_val = serde_json::to_value(&meta)

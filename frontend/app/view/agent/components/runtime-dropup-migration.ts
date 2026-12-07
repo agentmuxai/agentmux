@@ -25,6 +25,8 @@ export function useModelMigration(s: DropupState) {
     // layer further down. Alias values ("opus"/"sonnet") are never superseded,
     // so they never enter this path (#2990).
     createEffect(() => {
+        // An ACP harness's model is the one it reports, never a stored id to correct.
+        if (s.isHarness()) return;
         const opts = s.modelOptions();
         const current = s.runtime().model;
         if (!current || opts.length === 0) return;

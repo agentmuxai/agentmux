@@ -456,7 +456,9 @@ pub const COMMAND_AGENT_DEF_LIST_HIDDEN_TEMPLATES: &str = "agentdeflisthiddentem
 
 // Drone pane (v8 — issue #753 Phase 1)
 pub const COMMAND_LIST_DRONES: &str = "listdrones";
+pub const COMMAND_LIST_DRONE_CARDS: &str = "listdronecards";
 pub const COMMAND_GET_DRONE: &str = "getdrone";
+pub const COMMAND_GET_DRONE_STATE: &str = "getdronestate";
 pub const COMMAND_UPSERT_DRONE: &str = "upsertdrone";
 pub const COMMAND_DELETE_DRONE: &str = "deletedrone";
 pub const COMMAND_RUN_DRONE: &str = "rundrone";

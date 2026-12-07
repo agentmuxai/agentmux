@@ -7,3 +7,5 @@ set term:agentmaxruntimehours 2.5
 set term:agentidletimeoutmins 30
 set term:fontfamily "Menlo"
 set term:fontfamily ""
+set tmux:path "/opt/homebrew/bin/tmux"
+set tmux:path ""

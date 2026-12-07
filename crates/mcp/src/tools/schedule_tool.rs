@@ -50,6 +50,21 @@ pub(super) fn route(arguments: &Value) -> Result<(&'static str, Value)> {
         }
     };
     let tool = match action {
+        // A job that runs a drone: the trigger is a cron schedule or an event, and what runs is the drone, not a prompt.
+        "create" if args.contains_key("drone_id") => {
+            let refused: Vec<&str> = ["every", "prompt", "to", "max_fires", "max_age_secs", "catch_up", "template", "params", "max_iterations", "immediate"]
+                .into_iter()
+                .filter(|k| args.contains_key(*k))
+                .collect();
+            if !refused.is_empty() {
+                anyhow::bail!("Schedule create with drone_id doesn't take {}: a drone job takes name, cron or event, tz and policy", refused.join(", "));
+            }
+            if args.contains_key("cron") == args.contains_key("event") {
+                anyhow::bail!("Schedule create with drone_id needs exactly one of cron (a schedule) or event (what starts it: {{source, filter}})");
+            }
+            rename(&mut args, "cron", "expression");
+            "CronCreate"
+        }
         "create" => match (args.contains_key("cron"), args.contains_key("every")) {
             (true, false) => {
                 refuse_other_kinds(&args, "cron", LOOP_ONLY)?;
@@ -116,6 +131,22 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drone_job_takes_a_drone_and_one_trigger_and_no_prompt() {
+        let (tool, args) = route(&json!({ "action": "create", "drone_id": "d1", "cron": "0 9 * * 1-5", "name": "n" })).unwrap();
+        assert_eq!((tool, args["expression"].as_str(), args["drone_id"].as_str()), ("CronCreate", Some("0 9 * * 1-5"), Some("d1")));
+        let (tool, args) = route(&json!({ "action": "create", "drone_id": "d1", "event": { "source": "webhook_local" }, "name": "n" })).unwrap();
+        assert_eq!((tool, args["event"]["source"].as_str()), ("CronCreate", Some("webhook_local")));
+        for bad in [json!({ "prompt": "p" }), json!({ "to": "a" }), json!({ "every": "5m" }), json!({ "max_fires": 3 })] {
+            let mut a = json!({ "action": "create", "drone_id": "d1", "cron": "* * * * *" });
+            a.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+            assert!(route(&a).unwrap_err().to_string().contains("drone_id doesn't take"), "{a}");
+        }
+        for neither_or_both in [json!({ "action": "create", "drone_id": "d1" }), json!({ "action": "create", "drone_id": "d1", "cron": "* * * * *", "event": {} })] {
+            assert!(route(&neither_or_both).unwrap_err().to_string().contains("exactly one of cron"));
+        }
+    }
 
     #[test]
     fn a_parameter_of_the_other_kind_is_refused() {

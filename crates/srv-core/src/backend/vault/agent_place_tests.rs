@@ -32,7 +32,7 @@ impl WithLabel for UpdateRequest {
 }
 
 fn asked(id: &str, fields: &[(&str, &str)]) -> UpdateRequest {
-    UpdateRequest { id: id.into(), label: None, fields: fields.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), tags: None, reason: Some(REASON.into()) }
+    UpdateRequest { id: id.into(), label: None, fields: fields.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), tags: None, reason: Some(REASON.into()), pane: String::new() }
 }
 
 /// A login the agent `builder` made for its own profile.
@@ -81,6 +81,24 @@ fn on_a_login_it_made_an_agent_sets_the_site_at_once_and_the_place_is_unseen_unt
     assert_eq!((u.set_by.as_str(), u.set_what.as_str(), u.offer_always, goes_ahead(&u)), ("builder", "site", false, false), "a use at that place never goes ahead on silence and offers no Always");
     let line = history::history_for(&s, &id, history::Asker::Person, 20).unwrap().into_iter().find(|r| r.action == inspect::CHANGED_DETAILS).unwrap();
     assert_eq!((line.actor.as_str(), line.target.as_str(), line.reason.as_str()), ("agent:builder", "field site", REASON));
+}
+
+#[test]
+fn a_login_the_person_made_for_an_agents_request_is_that_agents_to_place_and_no_other_agents() {
+    let s = store();
+    let id = persons_login(&s);
+    let nobody = update_details_for(&s, &asked(&id, &[("site", "https://early.example.com")]), "builder", Some(OWN)).unwrap();
+    assert_eq!((nobody.changed.is_empty(), nobody.proposed.len()), (true, 1), "before it was asked for, a site is a proposal");
+    record(&s, &id, "Intranet", PERSON, super::requests::FILLED, "builder", "done");
+    let done = update_details_for(&s, &asked(&id, &[("site", "https://new.example.com/"), ("username", "builder@example.com")]), "builder", Some(OWN)).unwrap();
+    assert!(done.proposed.is_empty(), "no proposal on a login it asked for");
+    assert!(done.changed.contains(&"field site".to_string()), "{:?}", done.changed);
+    assert_eq!(fields(&s, &id).get("site").map(String::as_str), Some("https://new.example.com"));
+    assert_eq!(use_of(&s, &id).set_what, "site", "the new place is unseen until the person has looked at it");
+    let other = update_details_for(&s, &asked(&id, &[("site", "https://other.example.com")]), "someone-else", None).unwrap();
+    assert_eq!(other.proposed, ["field site".to_string()], "another agent still proposes");
+    let share = update_details_for(&s, &asked(&id, &[("profile", OWN)]), "builder", Some(OWN)).unwrap_err();
+    assert!(share.contains("share"), "its profile is still a share: {share}");
 }
 
 #[test]

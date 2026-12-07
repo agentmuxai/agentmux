@@ -4,7 +4,7 @@
 // Unit tests for ci-nightly-status.mjs: the nightly-red issue.
 
 import { describe, expect, it } from "vitest";
-import { decide, failedTests, finishedJobs, note, report, timedOut, verdict } from "./ci-nightly-status.mjs";
+import { decide, failedTests, finishedJobs, note, report, timedOut, timedOutSteps, verdict } from "./ci-nightly-status.mjs";
 
 const job = (name, conclusion, status = "completed") => ({ id: 1, name, status, conclusion });
 
@@ -86,7 +86,33 @@ describe("failedTests", () => {
     });
 });
 
+describe("timedOutSteps", () => {
+    it("names a step cut at its own limit, timestamp stripped, once", () => {
+        // 2026-12-06: the macOS test leg's compile step ran its 150 minutes out; no test failed.
+        const log = [
+            "2026-12-06T16:17:12.0826160Z [compile 1/3 16:17:12] the server core's tests",
+            "2026-12-06T18:47:26.4798380Z ##[error]The action 'cargo nextest compile (macOS; a timeout here is a cold cache)' has timed out after 150 minutes.",
+            "2026-12-06T18:47:26.4798390Z ##[error]The action 'cargo nextest compile (macOS; a timeout here is a cold cache)' has timed out after 150 minutes.",
+        ].join("\n");
+        expect(timedOutSteps(log)).toEqual(["cargo nextest compile (macOS; a timeout here is a cold cache) (after 150 minutes)"]);
+    });
+
+    it("finds nothing in a log with no timeout", () => {
+        expect(timedOutSteps("test a ... ok\nerror: could not compile `x`")).toEqual([]);
+    });
+});
+
 describe("note", () => {
+    it("says which step a job timed out in, above its tests", () => {
+        const body = note({
+            sha: "cdd42e192abcdef",
+            subject: "x",
+            runUrl: "https://example.test/run/2",
+            failing: [{ name: "cargo test (macos-latest)", conclusion: "failure", timeouts: ["cargo nextest compile (after 150 minutes)"], tests: [] }],
+        });
+        expect(body).toContain("- cargo test (macos-latest)\n  - timed out: cargo nextest compile (after 150 minutes)");
+    });
+
     it("lists each failing job with its tests, and says when one timed out", () => {
         const body = note({
             sha: "71a3e2300abcdef",

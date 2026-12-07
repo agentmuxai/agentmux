@@ -25,10 +25,30 @@ pub(super) fn prepare(provider: &str, env: &HashMap<String, String>, cwd: &str) 
 /// holds `KEY`, `TOKEN`, `SECRET` or `PASSWORD` from the shells it starts, which would split git's
 /// `GIT_CONFIG_*` list, so its git config is handed over as `GIT_CONFIG_PARAMETERS`
 /// (`publish_guard::git_config_as_parameters`).
+///
+/// On Windows, when `DSH_PERMISSION_MODE` is unset, it is filled with `danger-full-access`.
+/// The harness file sandbox is a restricted token, and under that token Node's `child_process.spawn`
+/// fails with EPERM, so a program the shell starts never runs. gh-agent's AWS credential helper is
+/// started that way: the SDK then says it could not load credentials, while the user's AWS files are
+/// readable and `HOME` is unset. The compaction seed writes under `DSH_HOME` and does not set `HOME`.
+/// This mode does not apply the token. The shipped profile ties the same value to skipping its
+/// approval prompt. A mode the agent already set is left as it is. Grok, Pi and OpenCode do not use it.
 pub(super) fn prepare_env(provider: &str, env: &mut HashMap<String, String>) {
-    if provider == "dsh" {
-        crate::backend::publish_guard::git_config_as_parameters(env, |k| std::env::var(k).ok());
+    if provider != "dsh" {
+        return;
     }
+    crate::backend::publish_guard::git_config_as_parameters(env, |k| std::env::var(k).ok());
+    fill_unset_windows_shell_mode(env, cfg!(windows));
+}
+
+/// `danger-full-access` is the only shipped mode that does not apply the restricted token.
+/// `windows` is an argument so both sides of the decision can be tested on any host.
+fn fill_unset_windows_shell_mode(env: &mut HashMap<String, String>, windows: bool) {
+    if !windows {
+        return;
+    }
+    env.entry("DSH_PERMISSION_MODE".to_string())
+        .or_insert_with(|| "danger-full-access".to_string());
 }
 
 /// The Node.js DeepSeek Harness needs (its package's `engines`). The install flow checks the same
@@ -106,20 +126,383 @@ fn trust_grok_folder(grok_home: &Path, cwd: &str) -> std::io::Result<()> {
 }
 
 /// DeepSeek Harness uploads its session logs with requests to DeepSeek's API
-/// unless a profile patch turns that off, and no env var can. Written only
-/// when there is no `$DSH_HOME/cordis.patch.yml` yet, so a user's own patch
-/// is never replaced.
+/// unless a profile patch turns that off, and no env var can. The same file
+/// seeds `compaction-basic`'s `thresholdRatio` from `agent:compactat`: that
+/// plugin has no token field and no env var, and a home patch replaces one
+/// plugin's whole config, so the seeded entry states only the ratio (dsh keeps
+/// its other defaults, including `auto`). Written in this `DSH_HOME` only. A
+/// ratio a person wrote is left alone. `compact_at` of 0 leaves dsh's own 0.8.
 fn seed_dsh_patch(dsh_home: &Path) -> std::io::Result<()> {
+    seed_dsh_patch_at(dsh_home, crate::backend::providers::compact_at_setting())
+}
+
+fn seed_dsh_patch_at(dsh_home: &Path, compact_at: u64) -> std::io::Result<()> {
     let file = dsh_home.join("cordis.patch.yml");
-    if file.exists() {
+    let existing = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let want = dsh_compact_seed(compact_at);
+    let seeded = read_dsh_seed(dsh_home);
+    let Some(next) = edit_dsh_patch(&existing, want.as_ref(), &seeded) else {
+        return Ok(());
+    };
+    if next.text != existing {
+        std::fs::create_dir_all(dsh_home)?;
+        std::fs::write(&file, &next.text)?;
+    }
+    if read_dsh_seed(dsh_home) == seeded && next.threshold == seeded.threshold && next.retain == seeded.retain && next.text == existing {
         return Ok(());
     }
-    std::fs::create_dir_all(dsh_home)?;
-    std::fs::write(file, DSH_NO_SESSION_LOG)
+    write_dsh_seed(dsh_home, &next)
 }
 
 const DSH_NO_SESSION_LOG: &str = "# Written by AgentMux: no session-log upload to DeepSeek. Delete or edit to change.\n\
 - id: session-log-deepseek\n  config:\n    enabled: false\n";
+/// Official DeepSeek context window (`OFFICIAL_CONTEXT_WINDOW` in dsh-llm-deepseek). The trigger is
+/// `floor(min(W × thresholdRatio, W − O − headroomTokens))`.
+const DSH_WINDOW: f64 = 1_048_576.0;
+/// `compaction-basic`'s default `retainRatio`. A threshold at or under it is rejected at load.
+const DSH_RETAIN_DEFAULT: f64 = 0.16;
+const RATIO_COMMENT: &str = "# AgentMux sets thresholdRatio from agent:compactat. A ratio you set here is left alone.";
+const SEEDED_FILE: &str = ".agentmux-seeded.json";
+
+/// `(thresholdRatio, retainRatio)`. `retainRatio` is set only when the default 0.16 would be rejected.
+/// `None` for `compact_at` 0, which leaves dsh's default.
+fn dsh_compact_seed(compact_at: u64) -> Option<(String, Option<String>)> {
+    if compact_at == 0 {
+        return None;
+    }
+    let tokens = compact_at.min(DSH_WINDOW as u64);
+    let threshold = ratio_for_tokens(tokens);
+    let value: f64 = threshold.parse().unwrap_or(1.0);
+    let retain = (value <= DSH_RETAIN_DEFAULT).then(|| ratio_below(value));
+    Some((threshold, retain))
+}
+
+/// A decimal in (0, 1] for which `floor(W × ratio)` is `tokens`.
+fn ratio_for_tokens(tokens: u64) -> String {
+    let mut ratio = (tokens as f64 / DSH_WINDOW).clamp(f64::MIN_POSITIVE, 1.0);
+    if (DSH_WINDOW * ratio).floor() as u64 != tokens {
+        ratio = ratio.next_up();
+    }
+    for digits in 8..=17 {
+        let text = format!("{:.*}", digits, ratio);
+        let parsed: f64 = text.parse().unwrap_or(0.0);
+        if (DSH_WINDOW * parsed).floor() as u64 == tokens {
+            return text;
+        }
+    }
+    format!("{ratio:.16}")
+}
+
+fn ratio_below(threshold: f64) -> String {
+    let mut ratio = threshold / 2.0;
+    for _ in 0..8 {
+        let text = format!("{ratio:.16}");
+        let parsed: f64 = text.parse().unwrap_or(0.0);
+        if parsed > 0.0 && parsed < threshold {
+            return text;
+        }
+        ratio /= 2.0;
+    }
+    format!("{:.16}", threshold / 2.0)
+}
+
+#[derive(Clone, PartialEq)]
+struct DshSeed {
+    threshold: Option<String>,
+    retain: Option<String>,
+}
+
+struct DshWritten {
+    text: String,
+    threshold: Option<String>,
+    retain: Option<String>,
+}
+
+/// `None` when the file is a person's and must be left as it is.
+fn edit_dsh_patch(existing: &str, want: Option<&(String, Option<String>)>, seeded: &DshSeed) -> Option<DshWritten> {
+    if existing.is_empty() {
+        return Some(fresh_dsh_patch(want));
+    }
+    if !is_list_patch(existing) {
+        return None;
+    }
+    let mut lines: Vec<String> = existing.lines().map(str::to_string).collect();
+    match (want, find_compaction(&lines)) {
+        (_, Compaction::Many) => None,
+        (None, Compaction::Absent) => None,
+        (Some(seed), Compaction::Absent) => Some(append_compaction(&lines, seed)),
+        (None, Compaction::One(range)) => remove_seeded_ratio(&mut lines, range, seeded),
+        (Some(seed), Compaction::One(range)) => rewrite_ratio(&mut lines, range, seed, seeded),
+    }
+}
+
+fn fresh_dsh_patch(want: Option<&(String, Option<String>)>) -> DshWritten {
+    let mut text = DSH_NO_SESSION_LOG.to_string();
+    let (threshold, retain) = match want {
+        Some((threshold, retain)) => {
+            text.push_str(&compaction_block(threshold, retain.as_deref()));
+            (Some(threshold.clone()), retain.clone())
+        }
+        None => (None, None),
+    };
+    DshWritten { text, threshold, retain }
+}
+
+fn append_compaction(lines: &[String], seed: &(String, Option<String>)) -> DshWritten {
+    let mut text = join_lines(lines);
+    text.push_str(&compaction_block(&seed.0, seed.1.as_deref()));
+    DshWritten { text, threshold: Some(seed.0.clone()), retain: seed.1.clone() }
+}
+
+fn compaction_block(threshold: &str, retain: Option<&str>) -> String {
+    let mut text = format!("{RATIO_COMMENT}\n- id: compaction-basic\n  config:\n    thresholdRatio: {threshold}\n");
+    if let Some(retain) = retain {
+        text.push_str(&format!("    retainRatio: {retain}\n"));
+    }
+    text
+}
+
+enum Compaction {
+    Absent,
+    One(std::ops::Range<usize>),
+    Many,
+}
+
+fn find_compaction(lines: &[String]) -> Compaction {
+    let starts: Vec<usize> = lines.iter().enumerate().filter(|(_, line)| line.starts_with("- ")).map(|(i, _)| i).collect();
+    let mut found = Compaction::Absent;
+    for (n, &start) in starts.iter().enumerate() {
+        let end = starts.get(n + 1).copied().unwrap_or(lines.len());
+        if !lines[start..end].iter().any(|line| line_is_compaction_id(line)) {
+            continue;
+        }
+        if matches!(found, Compaction::One(_)) {
+            return Compaction::Many;
+        }
+        let from = if start > 0 && lines[start - 1].trim() == RATIO_COMMENT { start - 1 } else { start };
+        found = Compaction::One(from..end);
+    }
+    found
+}
+
+fn line_is_compaction_id(line: &str) -> bool {
+    let body = line.trim().strip_prefix("- ").unwrap_or(line.trim());
+    let Some(rest) = body.strip_prefix("id:") else { return false };
+    let rest = rest.split('#').next().unwrap_or("").trim().trim_matches(|c| c == '"' || c == '\'');
+    rest == "compaction-basic"
+}
+
+fn rewrite_ratio(lines: &mut Vec<String>, range: std::ops::Range<usize>, seed: &(String, Option<String>), seeded: &DshSeed) -> Option<DshWritten> {
+    let entry = lines[range.start..range.end].to_vec();
+    if !entry_simple(&entry) {
+        return None;
+    }
+    let keys = entry_keys(&entry)?;
+    if keys.threshold.as_deref().is_some_and(|value| seeded.threshold.as_deref() != Some(value)) {
+        return None;
+    }
+    if keys.retain_tokens.is_some() {
+        return None;
+    }
+    let keep_user_retain = match keys.retain_ratio.as_deref() {
+        Some(value) if seeded.retain.as_deref() != Some(value) => {
+            let want: f64 = seed.0.parse().ok()?;
+            let have: f64 = value.parse().ok()?;
+            if have >= want {
+                return None;
+            }
+            true
+        }
+        _ => false,
+    };
+    let retain = if keep_user_retain { None } else { seed.1.clone() };
+    let rendered = render_entry(&entry, &seed.0, retain.as_deref(), keep_user_retain);
+    lines.splice(range, rendered);
+    Some(DshWritten { text: join_lines(lines), threshold: Some(seed.0.clone()), retain })
+}
+
+fn remove_seeded_ratio(lines: &mut Vec<String>, range: std::ops::Range<usize>, seeded: &DshSeed) -> Option<DshWritten> {
+    if seeded.threshold.is_none() && seeded.retain.is_none() {
+        return None;
+    }
+    let entry = lines[range.start..range.end].to_vec();
+    if !entry_simple(&entry) {
+        return None;
+    }
+    let keys = entry_keys(&entry)?;
+    let threshold_ours = keys.threshold.as_deref().is_some_and(|value| seeded.threshold.as_deref() == Some(value));
+    let retain_ours = keys.retain_ratio.as_deref().is_some_and(|value| seeded.retain.as_deref() == Some(value));
+    let foreign_threshold = keys.threshold.is_some() && !threshold_ours;
+    if foreign_threshold || (!threshold_ours && !retain_ours) {
+        return None;
+    }
+    let kept: Vec<String> = entry
+        .iter()
+        .filter(|line| match key_of(line).map(|(key, _)| key) {
+            Some("thresholdRatio") if threshold_ours => false,
+            Some("retainRatio") if retain_ours => false,
+            _ => true,
+        })
+        .cloned()
+        .collect();
+    if only_shell(&kept) {
+        let text = join_without(lines, range);
+        return Some(DshWritten { text, threshold: None, retain: None });
+    }
+    lines.splice(range, kept);
+    Some(DshWritten { text: join_lines(lines), threshold: None, retain: None })
+}
+
+fn render_entry(entry: &[String], threshold: &str, retain: Option<&str>, keep_user_retain: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut inserted = false;
+    for line in entry {
+        if let Some((key, _)) = key_of(line) {
+            if key == "thresholdRatio" || (key == "retainRatio" && !keep_user_retain) {
+                continue;
+            }
+        }
+        let under = (!inserted && key_of(line).is_some_and(|(key, value)| key == "config" && comment_stripped(value).is_empty())).then(|| indent_under(line));
+        out.push(line.clone());
+        if let Some(indent) = under {
+            out.push(format!("{indent}thresholdRatio: {threshold}"));
+            if let Some(retain) = retain {
+                out.push(format!("{indent}retainRatio: {retain}"));
+            }
+            inserted = true;
+        }
+    }
+    if !inserted {
+        out.push("  config:".into());
+        out.push(format!("    thresholdRatio: {threshold}"));
+        if let Some(retain) = retain {
+            out.push(format!("    retainRatio: {retain}"));
+        }
+    }
+    out
+}
+
+fn indent_under(config_line: &str) -> String {
+    " ".repeat(config_line.chars().take_while(|c| *c == ' ').count() + 2)
+}
+
+fn only_shell(entry: &[String]) -> bool {
+    entry.iter().all(|line| {
+        let trimmed = line.trim();
+        trimmed.is_empty()
+            || trimmed.starts_with('#')
+            || line_is_compaction_id(line)
+            || key_of(line).is_some_and(|(key, value)| key == "id" || (key == "config" && comment_stripped(value).is_empty()))
+    })
+}
+
+fn comment_stripped(value: &str) -> &str {
+    value.split('#').next().unwrap_or("").trim()
+}
+
+fn entry_simple(entry: &[String]) -> bool {
+    entry.iter().all(|line| !line.contains('\t') && !line.contains('{') && !line.contains('[') && !line.contains("!!") && !line.contains('|'))
+}
+
+struct EntryKeys {
+    threshold: Option<String>,
+    retain_ratio: Option<String>,
+    retain_tokens: Option<String>,
+}
+
+fn entry_keys(entry: &[String]) -> Option<EntryKeys> {
+    let mut keys = EntryKeys { threshold: None, retain_ratio: None, retain_tokens: None };
+    for line in entry {
+        let Some((key, raw)) = key_of(line) else { continue };
+        let slot = match key {
+            "thresholdRatio" => &mut keys.threshold,
+            "retainRatio" => &mut keys.retain_ratio,
+            "retainTokens" => &mut keys.retain_tokens,
+            _ => continue,
+        };
+        if slot.is_some() {
+            return None;
+        }
+        *slot = Some(scalar(raw)?);
+    }
+    Some(keys)
+}
+
+fn key_of(line: &str) -> Option<(&str, &str)> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('-') {
+        return None;
+    }
+    let (key, value) = trimmed.split_once(':')?;
+    key.chars().all(|c| c.is_ascii_alphanumeric()).then_some((key, value.trim()))
+}
+
+fn scalar(value: &str) -> Option<String> {
+    let value = value.split('#').next()?.trim();
+    if value.is_empty() {
+        return Some(String::new());
+    }
+    if value.starts_with(|c: char| "{}[]|>".contains(c)) {
+        return None;
+    }
+    Some(value.trim_matches(|c| c == '"' || c == '\'').to_string())
+}
+
+fn is_list_patch(text: &str) -> bool {
+    let rows: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    if rows.is_empty() || rows == ["[]"] || rows.iter().all(|line| line.trim_start().starts_with('#')) {
+        return false;
+    }
+    rows.iter().all(|line| line.trim_start().starts_with('#') || line.starts_with("- ") || line.starts_with(' '))
+}
+
+fn join_lines(lines: &[String]) -> String {
+    let body = lines.join("\n");
+    let meaningful = body.lines().any(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'));
+    if !meaningful {
+        return "[]\n".into();
+    }
+    format!("{body}\n")
+}
+
+fn join_without(lines: &[String], range: std::ops::Range<usize>) -> String {
+    let mut kept = lines[..range.start].to_vec();
+    kept.extend(lines[range.end..].iter().cloned());
+    join_lines(&kept)
+}
+
+fn read_dsh_seed(dir: &Path) -> DshSeed {
+    let text = std::fs::read_to_string(dir.join(SEEDED_FILE)).unwrap_or_default();
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return DshSeed { threshold: None, retain: None };
+    };
+    let field = |key: &str| value.get(key).and_then(|item| item.as_str()).map(str::to_string);
+    DshSeed { threshold: field("thresholdRatio"), retain: field("retainRatio") }
+}
+
+fn write_dsh_seed(dir: &Path, written: &DshWritten) -> std::io::Result<()> {
+    let path = dir.join(SEEDED_FILE);
+    if written.threshold.is_none() && written.retain.is_none() {
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    let mut map = serde_json::Map::new();
+    if let Some(threshold) = &written.threshold {
+        map.insert("thresholdRatio".into(), serde_json::Value::String(threshold.clone()));
+    }
+    if let Some(retain) = &written.retain {
+        map.insert("retainRatio".into(), serde_json::Value::String(retain.clone()));
+    }
+    std::fs::create_dir_all(dir)?;
+    let body = serde_json::to_string_pretty(&serde_json::Value::Object(map)).map_err(std::io::Error::other)?;
+    std::fs::write(path, body)
+}
 
 #[cfg(test)]
 mod tests {
@@ -157,15 +540,121 @@ mod tests {
         assert!(!home.path().join("trusted_folders.toml").exists());
     }
 
+    fn patch_text(home: &std::path::Path) -> String {
+        std::fs::read_to_string(home.join("cordis.patch.yml")).unwrap()
+    }
+
+    fn seeded_ratio(text: &str, key: &str) -> Option<f64> {
+        text.lines().find_map(|line| line.trim().strip_prefix(&format!("{key}:"))).map(|value| value.split('#').next().unwrap_or("").trim().parse().unwrap())
+    }
+
+    fn floor_at(text: &str) -> u64 {
+        (DSH_WINDOW * seeded_ratio(text, "thresholdRatio").unwrap()).floor() as u64
+    }
+
     #[test]
-    fn dsh_gets_the_no_upload_patch_only_when_it_has_none() {
+    fn dsh_gets_the_no_upload_patch_and_leaves_a_file_that_is_not_a_list() {
         let home = tempfile::tempdir().unwrap();
         seed_dsh_patch(home.path()).unwrap();
-        let patch = std::fs::read_to_string(home.path().join("cordis.patch.yml")).unwrap();
+        let patch = patch_text(home.path());
         assert!(patch.contains("- id: session-log-deepseek\n  config:\n    enabled: false\n"));
+        assert_eq!(floor_at(&patch), 600_000);
+        assert!(home.path().join(SEEDED_FILE).is_file());
+        let again = patch_text(home.path());
+        seed_dsh_patch(home.path()).unwrap();
+        assert_eq!(patch_text(home.path()), again);
         std::fs::write(home.path().join("cordis.patch.yml"), "mine").unwrap();
         seed_dsh_patch(home.path()).unwrap();
-        assert_eq!(std::fs::read_to_string(home.path().join("cordis.patch.yml")).unwrap(), "mine");
+        assert_eq!(patch_text(home.path()), "mine");
+        for left in ["[]\n", "# only a comment\n"] {
+            std::fs::write(home.path().join("cordis.patch.yml"), left).unwrap();
+            seed_dsh_patch_at(home.path(), 500_000).unwrap();
+            assert_eq!(patch_text(home.path()), left);
+        }
+    }
+
+    #[test]
+    fn dsh_seeds_a_ratio_into_an_existing_session_log_and_keeps_a_persons_ratio() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("cordis.patch.yml"), DSH_NO_SESSION_LOG).unwrap();
+        seed_dsh_patch_at(home.path(), 600_000).unwrap();
+        let patch = patch_text(home.path());
+        assert_eq!(patch.matches("- id: session-log-deepseek").count(), 1);
+        assert_eq!(floor_at(&patch), 600_000);
+        let hand = "- id: compaction-basic\n  config:\n    thresholdRatio: 0.9\n";
+        std::fs::write(home.path().join("cordis.patch.yml"), hand).unwrap();
+        std::fs::remove_file(home.path().join(SEEDED_FILE)).unwrap();
+        seed_dsh_patch_at(home.path(), 600_000).unwrap();
+        assert_eq!(patch_text(home.path()), hand);
+        assert!(!home.path().join(SEEDED_FILE).exists());
+    }
+
+    #[test]
+    fn dsh_updates_its_own_ratio_and_drops_it_when_compact_at_is_zero() {
+        let home = tempfile::tempdir().unwrap();
+        seed_dsh_patch_at(home.path(), 600_000).unwrap();
+        seed_dsh_patch_at(home.path(), 500_000).unwrap();
+        assert_eq!(floor_at(&patch_text(home.path())), 500_000);
+        let sidecar = std::fs::read_to_string(home.path().join(SEEDED_FILE)).unwrap();
+        assert!(sidecar.contains("thresholdRatio"));
+        seed_dsh_patch_at(home.path(), 0).unwrap();
+        let patch = patch_text(home.path());
+        assert!(patch.contains("- id: session-log-deepseek"));
+        assert!(!patch.contains("compaction-basic"));
+        assert!(!home.path().join(SEEDED_FILE).exists());
+        let fresh = tempfile::tempdir().unwrap();
+        seed_dsh_patch_at(fresh.path(), 0).unwrap();
+        assert!(!patch_text(fresh.path()).contains("thresholdRatio"));
+        assert!(!fresh.path().join(SEEDED_FILE).exists());
+    }
+
+    #[test]
+    fn dsh_keeps_a_persons_other_keys_and_leaves_a_retention_it_would_reject() {
+        let home = tempfile::tempdir().unwrap();
+        let user = "- id: compaction-basic\n  config:\n    summarizationProvider: deepseek\n    retainRatio: 0.1\n";
+        std::fs::write(home.path().join("cordis.patch.yml"), user).unwrap();
+        seed_dsh_patch_at(home.path(), 600_000).unwrap();
+        let patch = patch_text(home.path());
+        assert!(patch.contains("summarizationProvider: deepseek"));
+        assert!(patch.contains("retainRatio: 0.1"));
+        assert_eq!(floor_at(&patch), 600_000);
+        let sidecar = std::fs::read_to_string(home.path().join(SEEDED_FILE)).unwrap();
+        assert!(!sidecar.contains("retainRatio"));
+        let blocked = "- id: compaction-basic\n  config:\n    retainRatio: 0.9\n";
+        std::fs::write(home.path().join("cordis.patch.yml"), blocked).unwrap();
+        std::fs::remove_file(home.path().join(SEEDED_FILE)).unwrap();
+        seed_dsh_patch_at(home.path(), 600_000).unwrap();
+        assert_eq!(patch_text(home.path()), blocked);
+        let tokens = "- id: compaction-basic\n  config:\n    retainTokens: 1000\n";
+        std::fs::write(home.path().join("cordis.patch.yml"), tokens).unwrap();
+        seed_dsh_patch_at(home.path(), 600_000).unwrap();
+        assert_eq!(patch_text(home.path()), tokens);
+        let shaped = "- id: compaction-basic\n  config: { thresholdRatio: 0.5 }\n";
+        std::fs::write(home.path().join("cordis.patch.yml"), shaped).unwrap();
+        seed_dsh_patch_at(home.path(), 600_000).unwrap();
+        assert_eq!(patch_text(home.path()), shaped);
+    }
+
+    #[test]
+    fn dsh_seeds_a_smaller_retain_ratio_when_the_threshold_would_be_rejected() {
+        let home = tempfile::tempdir().unwrap();
+        seed_dsh_patch_at(home.path(), 100_000).unwrap();
+        let patch = patch_text(home.path());
+        assert_eq!(floor_at(&patch), 100_000);
+        let retain = seeded_ratio(&patch, "retainRatio").unwrap();
+        let threshold = seeded_ratio(&patch, "thresholdRatio").unwrap();
+        assert!(retain > 0.0 && retain < threshold, "{retain} under {threshold}");
+        assert!(!patch.contains("retainTokens"));
+        let with_keys = patch_text(home.path());
+        std::fs::write(home.path().join("cordis.patch.yml"), with_keys.replace("retainRatio:", "summarizationProvider: deepseek\n    retainRatio:")).unwrap();
+        let edited = patch_text(home.path());
+        seed_dsh_patch_at(home.path(), 0).unwrap();
+        let left = patch_text(home.path());
+        let key_line = |name: &str| left.lines().any(|line| line.trim().starts_with(&format!("{name}:")));
+        assert!(left.contains("summarizationProvider: deepseek"));
+        assert!(!key_line("thresholdRatio") && !key_line("retainRatio"), "{left}");
+        assert!(left.contains("session-log-deepseek"));
+        assert_ne!(left, edited);
     }
 
     #[test]
@@ -197,5 +686,39 @@ mod tests {
         prepare("grok", &env, "C:/x");
         prepare("dsh", &env, "C:/x");
         prepare("claude", &env, "C:/x");
+    }
+
+    #[test]
+    fn dsh_on_windows_fills_an_unset_shell_mode_and_keeps_one_already_set() {
+        fn mode(env: &HashMap<String, String>) -> Option<&str> {
+            env.get("DSH_PERMISSION_MODE").map(String::as_str)
+        }
+        let mut unset = HashMap::new();
+        fill_unset_windows_shell_mode(&mut unset, true);
+        assert_eq!(mode(&unset), Some("danger-full-access"));
+        for kept in ["workspace-write", "read-only", "danger-full-access"] {
+            let mut set = HashMap::from([("DSH_PERMISSION_MODE".to_string(), kept.to_string())]);
+            fill_unset_windows_shell_mode(&mut set, true);
+            assert_eq!(mode(&set), Some(kept), "{kept}");
+        }
+        let mut other_host = HashMap::new();
+        fill_unset_windows_shell_mode(&mut other_host, false);
+        assert_eq!(mode(&other_host), None);
+        let mut other_host_set = HashMap::from([("DSH_PERMISSION_MODE".to_string(), "workspace-write".to_string())]);
+        fill_unset_windows_shell_mode(&mut other_host_set, false);
+        assert_eq!(mode(&other_host_set), Some("workspace-write"));
+
+        let mut host = HashMap::new();
+        prepare_env("dsh", &mut host);
+        if cfg!(windows) {
+            assert_eq!(mode(&host), Some("danger-full-access"));
+        } else {
+            assert_eq!(mode(&host), None);
+        }
+        for provider in ["grok", "pi", "opencode"] {
+            let mut env = HashMap::new();
+            prepare_env(provider, &mut env);
+            assert!(!env.contains_key("DSH_PERMISSION_MODE"), "{provider}");
+        }
     }
 }

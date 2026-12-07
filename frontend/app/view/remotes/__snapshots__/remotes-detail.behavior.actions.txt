@@ -79,7 +79,7 @@ RemoteHelperRemoveCommand {"connection":"db1","blockid":"blk-1"} {"timeout":4500
       <span>
         "Durable sessions here"
       <span class="remotes-durable-here-line">
-        "AgentMux helper, or tmux when the helper can't be used, or a plain terminal"
+        "AgentMux helper, or none (plain terminal)"
     <label class="remotes-setting">
       <span>
         "Use tmux when the helper can't be used"
@@ -90,6 +90,10 @@ RemoteHelperRemoveCommand {"connection":"db1","blockid":"blk-1"} {"timeout":4500
           "On"
         <option>
           "Off"
+    <label class="remotes-setting">
+      <span>
+        "Where tmux is on this host"
+      <input placeholder="Search the login shell's PATH" type="text" class="ui-input" value="">
 notice: Remove helper failed: ssh refusedDismiss
 -- press Connect
 ConnConnectCommand {"host":"db1","logblockid":"blk-1"} {"timeout":60000}
@@ -159,7 +163,7 @@ ConnConnectCommand {"host":"db1","logblockid":"blk-1"} {"timeout":60000}
       <span>
         "Durable sessions here"
       <span class="remotes-durable-here-line">
-        "AgentMux helper, or tmux when the helper can't be used, or a plain terminal"
+        "AgentMux helper, or none (plain terminal)"
     <label class="remotes-setting">
       <span>
         "Use tmux when the helper can't be used"
@@ -170,6 +174,10 @@ ConnConnectCommand {"host":"db1","logblockid":"blk-1"} {"timeout":60000}
           "On"
         <option>
           "Off"
+    <label class="remotes-setting">
+      <span>
+        "Where tmux is on this host"
+      <input placeholder="Search the login shell's PATH" type="text" class="ui-input" value="">
 notice: Connect failed: plain refusalDismiss
 -- press Forget
 RemoteForgetCommand {"connection":"db1"}

@@ -6,6 +6,7 @@
 // remotes-view.tsx puts them together.)
 
 import { For, Show, type JSX } from "solid-js";
+import { settingsAtom } from "@/app/store/config-signals";
 import type { RemoteRecord } from "@/app/store/rpc-api/remotes";
 import { Button, Select, TextInput } from "@/app/element/ui";
 import { connectionAction, runConnectionAction } from "./remotes-connection";
@@ -132,12 +133,48 @@ export function DetailSettings(props: DetailProps): JSX.Element {
     );
 }
 
+/**
+ * The connection's `term:tmuxfallback`, else the global one, else on. Same order as `tmux_fallback_on`
+ * in `crates/srv-core/src/backend/blockcontroller/durable_mode.rs`.
+ */
+function tmuxFallbackOn(connection: unknown): boolean {
+    const global = settingsAtom()?.["term:tmuxfallback"];
+    const chosen = connection === true || connection === false ? connection : global;
+    return chosen !== false;
+}
+
+/**
+ * What a durable session falls through on this host (§4.1): the helper when it is installed or
+ * can still be installed, then tmux at the version the probe reported, then a plain terminal.
+ * `tmuxFallback` is the connection's resolved `term:tmuxfallback`.
+ */
+function durableHereLine(r: RemoteRecord, tmuxFallback: boolean): string {
+    const options: string[] = [];
+    // `installed` covers a host whose helper is there though a "never" policy stops new installs;
+    // `absent` is a host it can still be installed on.
+    if (r.helper.installed || r.helper.state === "absent") {
+        options.push(t("remotes.detail.durableHere.helper"));
+    }
+    if (tmuxFallback && r.tmux) {
+        options.push(t("remotes.detail.durableHere.tmux", { version: r.tmux }));
+    }
+    if (options.length === 0) return t("remotes.detail.durableHere.none");
+    if (options.length === 1) return t("remotes.detail.durableHere.oneOption", { option: options[0] });
+    return t("remotes.detail.durableHere.twoOptions", { first: options[0], second: options[1] });
+}
+
 /** The ssh-only settings: keep sessions alive, the helper policy, and tmux as the fallback (§4.5). */
 function SshDetailSettings(props: DetailProps): JSX.Element {
     const { r, model, run } = props;
     const durable = () => r().settings?.["term:durable"];
-    // On unless the person turned it off (tmux support spec §4.5).
-    const tmuxFallback = () => r().settings?.["term:tmuxfallback"] !== false;
+    const tmuxFallback = () => tmuxFallbackOn(r().settings?.["term:tmuxfallback"]);
+    // As the nickname: a blur that changed nothing writes nothing (tabbing through the form must
+    // not rewrite the settings file and refresh the pane).
+    const commitTmuxPath = (value: string) => {
+        const current = ((r().settings?.["tmux:path"] as string | undefined) ?? "").trim();
+        if (value.trim() === current) return;
+        void model.run("Where tmux is on this host", () => model.setTmuxPath(r().name, value));
+    };
     return (
         <Show when={r().kind === "ssh"}>
             <label class="remotes-setting">
@@ -171,7 +208,7 @@ function SshDetailSettings(props: DetailProps): JSX.Element {
             <div class="remotes-setting remotes-durable-here">
                 <span>{t("remotes.detail.durableHere")}</span>
                 <span class="remotes-durable-here-line">
-                    {t(tmuxFallback() ? "remotes.detail.durableHere.helperOrTmux" : "remotes.detail.durableHere.helperOnly")}
+                    {durableHereLine(r(), tmuxFallback())}
                 </span>
             </div>
             <label class="remotes-setting">
@@ -194,6 +231,20 @@ function SshDetailSettings(props: DetailProps): JSX.Element {
                         { value: "on", label: t("remotes.detail.on") },
                         { value: "off", label: t("remotes.detail.off") },
                     ]}
+                />
+            </label>
+            <label class="remotes-setting">
+                <span>{t("remotes.detail.tmuxPath")}</span>
+                <TextInput
+                    type="text"
+                    spellcheck={false}
+                    value={(r().settings?.["tmux:path"] as string) ?? ""}
+                    placeholder={t("remotes.detail.tmuxPathPlaceholder")}
+                    onBlur={(e) => commitTmuxPath(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                        // Blurring commits it, once.
+                        if (e.key === "Enter") e.currentTarget.blur();
+                    }}
                 />
             </label>
         </Show>

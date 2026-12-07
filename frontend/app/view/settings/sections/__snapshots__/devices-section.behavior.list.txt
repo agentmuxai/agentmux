@@ -70,6 +70,8 @@ store.follow
     <div data-stand="WatchedComputersList">
     <div data-stand="SettingRow" data-id="devices.share_terminals" data-label="Share terminals with paired devices" data-description="Paired devices can watch this computer's terminals, read-only: what they show, as it happens. Terminals often show passwords and keys, so this is off unless you turn it on. An agent hidden from paired devices keeps its shell hidden too.">
       <span data-stand="ToggleControl" data-checked="false">
+    <div data-stand="SettingRow" data-id="devices.tokenless_jekts" data-label="Let a local program send messages without a token" data-description="A program on this computer can send an agent a message without a token (agentmux jekt send with no --token-file), as a shell script or a tmux helper does. AgentMux labels the message unproven, at the info tier, and never starts a stopped agent for it. Turn this off to refuse those sends: a script can still send with an agent's own token.">
+      <span data-stand="ToggleControl" data-checked="true">
     <h3 data-stand="SectionHeader">
       "Hidden agents"
     <div data-stand="HiddenAgents">

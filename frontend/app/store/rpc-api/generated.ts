@@ -353,8 +353,10 @@ import type { DreamNowResult } from "@/types/rpc/DreamNowResult";
 import type { DreamsListResult } from "@/types/rpc/DreamsListResult";
 import type { DroneAccess } from "@/types/rpc/DroneAccess";
 import type { DroneApproval } from "@/types/rpc/DroneApproval";
+import type { DroneCardInfo } from "@/types/rpc/DroneCardInfo";
 import type { DroneDefinition } from "@/types/rpc/DroneDefinition";
 import type { DroneRun } from "@/types/rpc/DroneRun";
+import type { DroneStateInfo } from "@/types/rpc/DroneStateInfo";
 import type { EditorRootsReq } from "@/types/rpc/EditorRootsReq";
 import type { EnsureAccountDirReq } from "@/types/rpc/EnsureAccountDirReq";
 import type { EnsureAccountDirResp } from "@/types/rpc/EnsureAccountDirResp";
@@ -422,6 +424,7 @@ import type { GlobalMemoryRevertResult } from "@/types/rpc/GlobalMemoryRevertRes
 import type { GlobalMemorySection } from "@/types/rpc/GlobalMemorySection";
 import type { GpuSampleReq } from "@/types/rpc/GpuSampleReq";
 import type { GpuSampleResult } from "@/types/rpc/GpuSampleResult";
+import type { HarnessSwitchParams } from "@/types/rpc/HarnessSwitchParams";
 import type { HideNamedAgentResult } from "@/types/rpc/HideNamedAgentResult";
 import type { HistoryAgentSessions } from "@/types/rpc/HistoryAgentSessions";
 import type { HistoryAgentSessionsReq } from "@/types/rpc/HistoryAgentSessionsReq";
@@ -999,11 +1002,11 @@ export const GeneratedApi = {
   },
   // command "agent.open"
   AgentOpenCommand(client: RpcClient, data: CommandAgentOpenData, opts?: RpcOpts): Promise<AgentOpenResult> {
-    return client.rpcCall("agent.open", data, opts);
+    return client.rpcCall("agent.open", data, { timeout: 300000, ...opts });
   },
   // command "agent.start"
   AgentStartCommand(client: RpcClient, data: CommandAgentStartData, opts?: RpcOpts): Promise<AgentStartResult> {
-    return client.rpcCall("agent.start", data, opts);
+    return client.rpcCall("agent.start", data, { timeout: 300000, ...opts });
   },
   // command "agent.tracked-blocks"
   AgentTrackedBlocksCommand(
@@ -1690,6 +1693,10 @@ export const GeneratedApi = {
   GetDroneCommand(client: RpcClient, data: GetDroneReq, opts?: RpcOpts): Promise<DroneDefinition | null> {
     return client.rpcCall("getdrone", data, opts);
   },
+  // command "getdronestate"
+  GetDroneStateCommand(client: RpcClient, data: GetDroneReq, opts?: RpcOpts): Promise<DroneStateInfo> {
+    return client.rpcCall("getdronestate", data, opts);
+  },
   // command "geteditorhome"
   GetEditorHomeCommand(client: RpcClient, data?: EditorRootsReq | null, opts?: RpcOpts): Promise<GetEditorHomeResult> {
     return client.rpcCall("geteditorhome", data, opts);
@@ -2129,6 +2136,10 @@ export const GeneratedApi = {
   // command "getdronepayloadschema"
   GetDronePayloadSchemaCommand(client: RpcClient, data: PayloadSchemaReq, opts?: RpcOpts): Promise<PayloadSchemaResp> {
     return client.rpcCall("getdronepayloadschema", data, opts);
+  },
+  // command "listdronecards"
+  ListDroneCardsCommand(client: RpcClient, data?: ListDronesReq | null, opts?: RpcOpts): Promise<Array<DroneCardInfo>> {
+    return client.rpcCall("listdronecards", data, opts);
   },
   // command "listdroneruns"
   ListDroneRunsCommand(client: RpcClient, data: ListRunsReq, opts?: RpcOpts): Promise<Array<DroneRun>> {
@@ -2695,6 +2706,10 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<ProvidersModelsResult> {
     return client.rpcCall("providers.models", data, opts);
+  },
+  // command "agent.harness.switch"
+  AgentHarnessSwitchCommand(client: RpcClient, data: HarnessSwitchParams, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("agent.harness.switch", data, opts);
   },
   // command "fileprobe"
   FileProbeCommand(client: RpcClient, data: FileProbeReq, opts?: RpcOpts): Promise<FileProbeResult> {

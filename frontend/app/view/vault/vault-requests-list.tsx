@@ -9,7 +9,7 @@
 import { createEffect, createMemo, createSignal, For, Show, type Accessor, type JSX } from "solid-js";
 
 import { tip } from "@/app/element/tip";
-import { Button } from "@/app/element/ui";
+import { Button, CloseButton } from "@/app/element/ui";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import type { VaultRequest } from "@/types/rpc/VaultRequest";
 import { errorText } from "./vault-action";
@@ -89,9 +89,7 @@ function VaultRequestItem(props: {
             <Button tone="attention" density="compact" onClick={() => props.onFill(r)}>
                 Fill in
             </Button>
-            <Button tone="quiet" density="compact" onClick={() => dismiss()}>
-                Dismiss
-            </Button>
+            <CloseButton size="sm" text="Dismiss" onClick={() => dismiss()} />
         </div>
     );
 }

@@ -17,7 +17,7 @@ use agentmux_tmux_testkit::{require_tmux, TmuxServer};
 use crate::backend::remote::conn::SshDest;
 use crate::backend::remote::ssh;
 
-use super::probe::{forget_all, forget_connection, probe, probe_cached, Probe, ProbeError};
+use super::probe::{cached, forget_all, forget_connection, probe, probe_cached, Probe, ProbeError};
 use super::run::{RunError, MAX_OUTPUT};
 use super::socket::Socket;
 use super::transport;
@@ -129,12 +129,18 @@ async fn the_cache_answers_for_the_connection_and_the_reconnect_forgets_it() {
         .await
         .expect("cached probe");
     assert_eq!(first, second);
+    // Reading the cache answers what is known without probing (§3.1): the version the last
+    // answer found, and no answer at all once the connection is forgotten.
+    let known = cached("local").expect("the connection was just probed");
+    assert_eq!(known.version(), first.version());
+    assert_eq!(known.path(), first.path());
     // A different override is a different answer, not the cached one.
     let other = probe_cached("local", Some("/nonexistent/amx-tmux-for-the-test"))
         .await
         .unwrap_err();
     assert!(matches!(other, ProbeError::CannotRun { .. }), "{other:?}");
     forget_connection("local");
+    assert_eq!(cached("local"), None, "a reconnect forgets it");
     let after = probe_cached("local", Some("/nonexistent/amx-tmux-for-the-test"))
         .await
         .unwrap_err();

@@ -78,9 +78,18 @@ macro_rules! builtin_drone {
 
 /// The Drone templates AgentMux ships: graphs that run on the blocks this build has, each easy to build off.
 pub static DRONE_BUILTINS: &[Builtin] = &[
+    // The general ones first, in the order the Drone pane shows them; then the ones about developing AgentMux.
+    builtin_drone!("daily-briefing"),
     builtin_drone!("scheduled-report"),
     builtin_drone!("check-and-file-task"),
     builtin_drone!("two-agent-handoff"),
+    builtin_drone!("triage-requests"),
+    builtin_drone!("ask-before-acting"),
+    builtin_drone!("new-file-summary"),
+    builtin_drone!("nudge-stale-tasks"),
+    builtin_drone!("pull-request-digest"),
+    builtin_drone!("release-notes-draft"),
+    builtin_drone!("follow-up-later"),
     builtin_drone!("after-upgrade-check"),
     builtin_drone!("triage-failed-nightly"),
     builtin_drone!("rerun-flaky-job"),

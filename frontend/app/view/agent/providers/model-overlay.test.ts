@@ -46,6 +46,23 @@ describe("setProviderModels", () => {
         expect(opus!.value).toBe("opus");
     });
 
+    it("shows the newest version of a family live next to its older ones, whatever order they come in", () => {
+        overlay.setProviderModels(
+            "claude",
+            apiModels(
+                ["claude-opus-5-5", "Claude Opus 5.5"],
+                ["claude-opus-5-8", "Claude Opus 5.8"],
+                ["claude-opus-4-1-20250805", "Claude Opus 4.1"],
+                ["claude-sonnet-5-5", "Claude Sonnet 5.5"],
+                ["claude-opus-5-1-20261101", "Claude Opus 5.1"],
+            ),
+        );
+        const opus = claudeModels().filter((m) => m.label.startsWith("Opus"));
+        expect(opus).toHaveLength(1);
+        expect(opus[0]).toMatchObject({ value: "opus", label: "Opus 5.8" });
+        expect(claudeModels().find((m) => m.value === "sonnet")!.label).toBe("Sonnet 5.5");
+    });
+
     it("refreshes a concrete row's value as well as its label", () => {
         overlay.setProviderModels("claude", apiModels(["claude-fable-6", "Claude Fable 6"]));
         const fable = claudeModels().find((m) => m.label === "Fable 6");

@@ -1,0 +1,43 @@
+{
+  "templateVersion": 1,
+  "id": "agentmux.nudge-stale-tasks",
+  "version": "1.0.0",
+  "kind": "drone",
+  "name": "Nudge what went stale",
+  "description": "Each weekday a query finds the tasks someone holds that nobody has touched for a number of days, and the leader is told which and who holds them. No agent is needed: the days are counted from each task's last update.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "days": {
+        "type": "number",
+        "title": "Days without an update",
+        "description": "How many days untouched makes a task stale.",
+        "default": 3
+      },
+      "leader": {
+        "type": "string",
+        "title": "Who to tell",
+        "description": "The id of the agent that gets the list."
+      }
+    },
+    "required": [
+      "leader"
+    ]
+  },
+  "trigger": {
+    "kind": "cron",
+    "cron": "0 9 * * 1-5",
+    "tz": "UTC"
+  },
+  "policy": {
+    "overlap": "skip",
+    "catch_up": "skip",
+    "caps": {
+      "run_usd": 1
+    }
+  },
+  "outputs": [
+    "message:others"
+  ],
+  "secrets": []
+}

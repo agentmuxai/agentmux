@@ -28,6 +28,10 @@ pub struct RemoteRecord {
     pub helper: RemoteHelper,
     /// Durable sessions on the host when last listed; `null` if never listed.
     pub sessions: Option<u32>,
+    /// The tmux version a probe found on the host (`tmux -V`), once one has run: `null` when it
+    /// has not been looked for yet, or there is no usable tmux (§3.1, §4.1). The list never
+    /// probes; it only reports what is already known.
+    pub tmux: Option<String>,
     /// Agents the user has always allowed on this host.
     pub agents: Vec<String>,
     /// Its `connections.<name>` settings, as stored.

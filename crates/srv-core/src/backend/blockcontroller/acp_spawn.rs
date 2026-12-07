@@ -7,6 +7,7 @@
 //! behaviour.
 
 use super::*;
+use crate::backend::harness_options;
 
 /// The stdout reader task's captures, and the handling of one line of the agent's output.
 struct AcpStdoutReader {
@@ -397,6 +398,8 @@ impl AcpStdoutReader {
                 .collect::<Vec<_>>()
         });
         self.inner_clone.lock().unwrap().announced_commands = Some(commands.unwrap_or_default());
+        let offers = self.offers_compaction();
+        crate::backend::context_reading::note_acp_commands(&self.block_id_stdout, offers);
     }
 
     /// Whether this agent offers compaction: it has announced a `compact` command.
@@ -524,28 +527,104 @@ impl AcpStdoutReader {
         loaded
     }
 
-    /// Record the model a harness's `session/new` or `session/resume` answer names, for the harnesses that report one.
-    /// The pane's provider is read from the store, so this runs only on the few lines that carry `configOptions`.
-    fn observe_harness_model(&self, json: &serde_json::Value) {
-        let provider = self
-            .mstore_clone
-            .as_ref()
-            .and_then(|s| s.get::<crate::backend::obj::Block>(&self.block_id_stdout).ok().flatten())
-            .map(|b| crate::backend::providers::resolve_provider_alias(&crate::backend::obj::meta_get_string(&b.meta, "agentProvider", "")).to_string());
+    /// The provider of this reader's pane, from the store.
+    fn pane_provider(&self) -> Option<String> {
+        let block = self.mstore_clone.as_ref()?.get::<crate::backend::obj::Block>(&self.block_id_stdout).ok().flatten()?;
+        Some(crate::backend::providers::resolve_provider_alias(&crate::backend::obj::meta_get_string(&block.meta, "agentProvider", "")).to_string())
+    }
+
+    /// What a message says of the harness's model and effort (`session/new`, `session/load`, `session/resume`, a
+    /// `config_option_update` or the answer to a switch): the model is the pane's, the models it lists are what its harness's
+    /// menu offers, the pane carries what it runs and can take, and the answer to a switch ends that switch's wait. A session
+    /// that has just opened is then moved to what the person picked for the pane.
+    fn observe_harness_options(&self, json: &serde_json::Value, opened: Option<&str>) {
+        let Some(config_options) = harness_options::config_options_of(json) else { return };
+        let options = harness_options::options_of(config_options);
+        let provider = self.pane_provider();
         if let Some(model) = provider.as_deref().and_then(|p| model_the_harness_reports(p, json)) {
             crate::backend::context_reading::observe_acp_model(&self.block_id_stdout, &model);
+        } else {
+            self.publish_effective(&options);
+        }
+        if let Some(provider) = provider.as_deref() {
+            harness_options::record(provider, harness_options::catalog_models(json.get("result").or_else(|| json.get("params")).unwrap_or(json), &options));
+        }
+        self.write_pane_options(&options);
+        self.inner_clone.lock().unwrap().harness = options.clone();
+        if let Some(session) = opened {
+            self.move_to_choice(session, &options);
         }
     }
 
-    fn on_session(&self, json: &serde_json::Value, loaded: Option<String>) {
-        if json.pointer("/result/configOptions").is_some() {
-            self.observe_harness_model(json);
+    /// The model and effort the harness reports running, told to the Agents list and the pane's header as the CLI's own
+    /// report (`effective`), which is what a harness's `configOptions` are.
+    fn publish_effective(&self, options: &harness_options::Options) {
+        let Some(broker) = self.broker_clone.as_ref() else { return };
+        let model = options.model.as_ref().map(|m| m.current.clone());
+        let effort = options.effort.as_ref().map(|e| e.current.clone());
+        if model.is_none() && effort.is_none() {
+            return;
         }
+        let running = crate::backend::agent_runtime::SpawnRuntime { model: model.clone(), effort: effort.clone(), permission_mode: None };
+        let effective = crate::backend::agent_runtime::EffectiveRuntime { model, effort };
+        crate::backend::agent_runtime::publish_agent_runtime(broker, &self.block_id_stdout, Some(&running), false, Some(&effective));
+    }
+
+    /// Put what the harness runs (and the levels it takes) on the pane, for its model menu and header.
+    fn write_pane_options(&self, options: &harness_options::Options) {
+        let (Some(store), Some(bus)) = (self.mstore_clone.as_ref(), self.event_bus_clone.as_ref()) else { return };
+        let mut update = crate::backend::obj::MetaMapType::new();
+        update.insert(harness_options::META_KEY.to_string(), harness_options::pane_meta(options));
+        let oref = format!("block:{}", self.block_id_stdout);
+        match crate::backend::wcore::object_meta::update_object_meta(store, &oref, &update) {
+            Ok(()) => core::broadcast_block_update(store, bus, &self.block_id_stdout),
+            Err(e) => tracing::warn!(block_id = %self.block_id_stdout, error = %e, "could not put the harness's model on the pane"),
+        }
+    }
+
+    /// A session just opened: switch it to the model and effort the person picked for the pane (`agent:harness-choice`), and
+    /// to the model the pane's runtime names when the harness lists it (an agent created with a model picked).
+    fn move_to_choice(&self, session: &str, options: &harness_options::Options) {
+        let Some(block) = self.mstore_clone.as_ref().and_then(|s| s.get::<crate::backend::obj::Block>(&self.block_id_stdout).ok().flatten()) else { return };
+        let mut choice = block.meta.get(harness_options::CHOICE_META_KEY).cloned().unwrap_or_else(|| serde_json::json!({}));
+        if choice.get("model").is_none() {
+            if let Some(model) = block.meta.get("agent:runtime").and_then(|r| r.get("model")).cloned() {
+                choice["model"] = model;
+            }
+        }
+        let inner = self.inner_clone.lock().unwrap();
+        let Some(tx) = inner.stdin_tx.as_ref() else { return };
+        for (config_id, value) in harness_options::switches_to_apply(options, Some(&choice)) {
+            let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
+            let request = serde_json::json!({
+                "jsonrpc": "2.0", "id": id, "method": "session/set_config_option",
+                "params": { "sessionId": session, "configId": config_id, "value": value },
+            });
+            if tx.try_send(request.to_string()).is_err() {
+                tracing::warn!(block_id = %self.block_id_stdout, "[acp] the picked model could not be sent — channel full or closed");
+            }
+        }
+    }
+
+    /// The answer to a switch `switch_harness_option` sent: ends its wait, with the harness's own words when it refused.
+    fn answer_option_switch(&self, json: &serde_json::Value) {
+        let Some(id) = json.get("id").and_then(|v| v.as_u64()) else { return };
+        let Some(waiting) = self.inner_clone.lock().unwrap().option_switches.remove(&id) else { return };
+        let answer = match json.get("error") {
+            Some(e) if !e.is_null() => Err(e.get("message").and_then(|m| m.as_str()).unwrap_or("the harness refused").to_string()),
+            _ => Ok(()),
+        };
+        let _ = waiting.send(answer);
+    }
+
+    fn on_session(&self, json: &serde_json::Value, loaded: Option<String>) {
         let session = json
             .pointer("/result/sessionId")
             .and_then(|v| v.as_str())
             .map(str::to_string)
             .or(loaded);
+        self.answer_option_switch(json);
+        self.observe_harness_options(json, session.as_deref());
         if let Some(sid_owned) = session {
             {
                 let sid = sid_owned.as_str();
@@ -678,25 +757,9 @@ impl AcpStdoutReader {
             state.turn_over = turn_is_over;
             if turn_is_over {
                 self.health_clone.set_active_turn(false);
-                // Publish the flip so live controllerstatus
-                // subscribers see "turn ended" immediately,
-                // mirroring persistent/stdout_reader.rs's matching publish
-                // on its own normal (non-kill, non-exit)
-                // turn-end path. Without this, nothing
-                // publishes turn_active: false for an ACP
-                // controller (OpenClaw/Copilot/Pi in
-                // catalog.ts) until kill or process exit —
-                // a normal turn-end here left the frontend's
-                // `wasTurnActive` signal (fed only by live
-                // controllerstatus events, never local
-                // state) stuck at its last-seen value,
-                // stranding useAgentCommands.ts's
-                // flushPendingControllerRefresh (which
-                // requires isBackendTurnConfirmedIdle —
-                // wasTurnActive === false — before running a
-                // /login-deferred controller restart) until
-                // an unrelated event happened to republish
-                // status (#2338).
+                // Publish turn_active: false now. Nothing else does for an ACP
+                // controller until kill or exit, so wasTurnActive stays stuck and a
+                // /login-deferred restart never runs (#2338).
                 if let Some(ref broker) = self.broker_clone {
                     let status = {
                         let locked = self.inner_clone.lock().unwrap();
@@ -710,12 +773,20 @@ impl AcpStdoutReader {
                     };
                     super::super::publish_controller_status(broker, &status);
                 }
+                let unannounced = {
+                    let inner = self.inner_clone.lock().unwrap();
+                    inner.session_id.is_some() && inner.announced_commands.is_none()
+                };
+                if unannounced {
+                    crate::backend::context_reading::note_acp_commands(&self.block_id_stdout, false);
+                }
                 let clean = json.get("error").is_none();
                 if let Some(note) = crate::backend::context_reading::acp_compaction_turn_ended(&self.block_id_stdout, resolved_id, clean) {
                     crate::backend::reactive::held_notes::hold(&self.block_id_stdout, crate::backend::context_reading::COMPACTION_NOTE_KEY, &note);
                 }
                 if clean {
                     crate::backend::context_reading::hold_hint_for_kind(&self.block_id_stdout, crate::backend::context_reading::HintFor::acp(self.offers_compaction()));
+                    self.auto_compact_if_due();
                 }
                 self.flush_queued_prompt();
             }
@@ -737,6 +808,62 @@ impl AcpStdoutReader {
         if let Some(sid) = inner.session_id.clone() {
             self.flush_pending_prompt(&mut inner, &sid);
         }
+    }
+
+    /// A clean turn ended over `agent:compactat` and the harness announced `compact`: send `/compact` once for this
+    /// crossing, ahead of anything queued. A failed send leaves the crossing open for the next clean turn.
+    fn auto_compact_if_due(&self) {
+        if !self.offers_compaction() {
+            return;
+        }
+        let at = crate::backend::providers::compact_at_setting();
+        if !crate::backend::context_reading::acp_auto_compact_due(&self.block_id_stdout, at) {
+            return;
+        }
+        self.send_auto_compact();
+    }
+
+    /// Write `/compact` as the next prompt, the same bookkeeping a manual compact uses. Returns whether it was written.
+    fn send_auto_compact(&self) -> bool {
+        let mut inner = self.inner_clone.lock().unwrap();
+        let (Some(sid), Some(tx)) = (inner.session_id.clone(), inner.stdin_tx.clone()) else { return false };
+        if !self.outstanding_prompt_ids_clone.lock().unwrap().is_empty() {
+            return false;
+        }
+        let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
+        self.outstanding_prompt_ids_clone.lock().unwrap().insert(id);
+        self.health_clone.mark_turn_active_returning_was_active();
+        crate::backend::context_reading::begin_acp_compaction(&self.block_id_stdout);
+        let req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "session/prompt",
+            "params": prompt_params(&sid, "/compact"),
+        })
+        .to_string();
+        if tx.try_send(req).is_err() {
+            let now_empty = {
+                let mut outstanding = self.outstanding_prompt_ids_clone.lock().unwrap();
+                outstanding.remove(&id);
+                outstanding.is_empty()
+            };
+            if now_empty {
+                self.health_clone.set_active_turn(false);
+                if let Some(ref broker) = self.broker_clone {
+                    let status = agent_runtime_status(&self.block_id_stdout, inner.status_version, &inner.proc_status, inner.proc_exit_code, false);
+                    super::super::publish_controller_status(broker, &status);
+                }
+            }
+            crate::backend::context_reading::cancel_acp_compaction(&self.block_id_stdout);
+            return false;
+        }
+        crate::backend::context_reading::acp_compaction_carried_by(&self.block_id_stdout, id);
+        crate::backend::context_reading::mark_acp_auto_compact_sent(&self.block_id_stdout);
+        if let Some(ref broker) = self.broker_clone {
+            let status = agent_runtime_status(&self.block_id_stdout, inner.status_version, &inner.proc_status, inner.proc_exit_code, true);
+            super::super::publish_controller_status(broker, &status);
+        }
+        true
     }
 
     /// Persist + broadcast via the shared helper (same as subprocess/host_spawn.rs).
@@ -773,7 +900,7 @@ impl AcpStdoutReader {
 
 /// The model a harness says it runs in its `session/new` or `session/resume` answer, for the harnesses whose answer is read for it.
 /// Only the DeepSeek Harness's: its choice's name is the model id, and its pane has no model of its own to show. Another
-/// harness's choice names are display strings, which would stand in for an id wherever the model is compared.
+/// harness's model is read from its options as they are (`harness_options`) and told as the CLI's own report.
 pub(super) fn model_the_harness_reports(provider: &str, json: &serde_json::Value) -> Option<String> {
     (provider == "dsh").then(|| model_of_config_options(json)).flatten()
 }
@@ -860,6 +987,72 @@ mod brake_tests {
         crate::backend::context_reading::observe_acp_model("brake-model-block", "deepseek-v4-flash");
         assert_eq!(crate::backend::context_reading::get("brake-model-block").and_then(|r| r.model).as_deref(), Some("deepseek-v4-flash"));
         crate::backend::context_reading::forget("brake-model-block");
+    }
+
+    fn grok_rows() -> Vec<String> {
+        include_str!("acp_fixtures/grok-1.0.92-signed-in-model-options.jsonl").lines().map(str::to_string).collect()
+    }
+
+    /// An open session on a Grok Build that has said what it lists; `rx` is what the controller writes to it.
+    fn grok_session() -> (AcpController, AcpStdoutReader, mpsc::Receiver<String>) {
+        let c = AcpController::new("tab".into(), "brake-grok-block".into(), None, None, None, None);
+        let (tx, rx) = mpsc::channel(32);
+        c.set_session_for_test(tx, "sess-1");
+        let r = reader_of(&c);
+        r.handle_line(grok_rows()[0].clone());
+        (c, r, rx)
+    }
+
+    #[tokio::test]
+    async fn a_switch_is_sent_as_plain_text_and_ends_when_the_harness_answers() {
+        let (c, r, mut rx) = grok_session();
+        let answered = grok_rows()[2].replace("\"id\":4", "\"id\":99");
+        let switch = c.switch_harness_option("model", "grok-4.6");
+        let harness = async {
+            let sent: serde_json::Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+            assert_eq!(sent["method"], "session/set_config_option");
+            assert_eq!(sent["params"], json!({ "sessionId": "sess-1", "configId": "model", "value": "grok-4.6" }));
+            r.handle_line(answered.replace("\"id\":99", &format!("\"id\":{}", sent["id"])));
+        };
+        let (result, ()) = tokio::join!(switch, harness);
+        assert_eq!(result, Ok(()));
+        assert!(c.inner.lock().unwrap().option_switches.is_empty(), "nothing is left waiting");
+    }
+
+    #[tokio::test]
+    async fn the_harness_refusing_a_switch_gives_its_reason() {
+        let (c, r, mut rx) = grok_session();
+        let refusal = grok_rows()[3].clone();
+        let switch = c.switch_harness_option("effort", "low");
+        let harness = async {
+            let sent: serde_json::Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+            assert_eq!(sent["params"]["configId"], "reasoning_effort");
+            r.handle_line(refusal.replace("\"id\":5", &format!("\"id\":{}", sent["id"])));
+        };
+        let (result, ()) = tokio::join!(switch, harness);
+        assert_eq!(result, Err("Invalid params".to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_value_the_harness_never_listed_is_refused_before_anything_is_sent() {
+        let (c, _r, mut rx) = grok_session();
+        assert!(c.switch_harness_option("model", "opus").await.unwrap_err().contains("does not list"));
+        assert!(c.switch_harness_option("mode", "x").await.unwrap_err().contains("unknown setting"));
+        assert!(rx.try_recv().is_err());
+        let fresh = AcpController::new("tab".into(), "brake-none".into(), None, None, None, None);
+        assert_eq!(fresh.switch_harness_option("model", "grok-4.6").await.unwrap_err(), SESSION_NOT_OPEN, "before a session opens the pick is only kept, not refused");
+        let (tx, _rx) = mpsc::channel(4);
+        fresh.set_session_for_test(tx, "s");
+        assert!(fresh.switch_harness_option("model", "grok-4.6").await.unwrap_err().contains("lists no model"), "an open session whose harness lists nothing");
+    }
+
+    #[test]
+    fn an_update_from_the_harness_replaces_what_it_is_known_to_run() {
+        let (c, r, _rx) = grok_session();
+        let before = c.inner.lock().unwrap().harness.clone();
+        assert_eq!(before.model.as_ref().unwrap().current, "grok-4.7");
+        r.handle_line(grok_rows()[1].replace("\"currentValue\":\"grok-4.7\"", "\"currentValue\":\"grok-4.6\""));
+        assert_eq!(c.inner.lock().unwrap().harness.model.as_ref().unwrap().current, "grok-4.6");
     }
 
     #[tokio::test]
@@ -1225,12 +1418,71 @@ mod brake_tests {
     async fn the_compaction_request_follows_what_the_harness_announced() {
         let c = AcpController::new("tab".into(), "acp-request".into(), None, None, None, None);
         let r = reader_of(&c);
-        assert!(c.compaction_request().unwrap_err().contains("Agents fresh"), "nothing announced yet");
+        assert_eq!(c.compaction_request(), Err(crate::backend::context_reading::ACP_NO_COMPACT));
         r.handle_line(announce(&["init", "review"]));
-        assert!(c.compaction_request().unwrap_err().contains("announced no compaction command"));
+        assert_eq!(c.compaction_request(), Err(crate::backend::context_reading::ACP_NO_COMPACT));
         r.handle_line(announce(&["compact"]));
         assert_eq!(c.compaction_request(), Ok(false));
         r.handle_line(json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "available_commands_update", "availableCommands": [{ "name": "compact", "description": "x", "input": { "hint": "instructions" } }] } } }).to_string());
         assert_eq!(c.compaction_request(), Ok(true));
+    }
+
+    fn one_turn(r: &AcpStdoutReader, c: &AcpController, rx: &mut mpsc::Receiver<String>, text: &str, used: u64) {
+        c.submit_input(BlockInputUnion::data(text.as_bytes().to_vec())).unwrap();
+        let (id, sent) = prompt_sent(rx);
+        assert_eq!(sent, text);
+        r.handle_line(usage(used));
+        r.handle_line(end_turn(id));
+    }
+
+    /// Reaching `agent:compactat` (600K when unset) sends one `/compact` after the turn. A later turn still over the
+    /// line sends none; dropping under it and crossing again sends one more. The count is the manual compact's.
+    #[tokio::test]
+    async fn crossing_the_compact_point_sends_one_compact_after_the_turn() {
+        let block = format!("acp-auto-{}", uuid::Uuid::new_v4());
+        let (c, mut rx) = controller_in_session(&block);
+        let r = reader_for(&c, &block);
+        r.handle_line(announce(&["compact"]));
+        one_turn(&r, &c, &mut rx, "work", 599_999);
+        assert!(rx.try_recv().is_err(), "under the point");
+        one_turn(&r, &c, &mut rx, "work", 600_000);
+        let (cid, text) = prompt_sent(&mut rx);
+        assert_eq!(text, "/compact");
+        assert!(crate::backend::context_reading::get(&block).is_some_and(|x| x.compacting));
+        r.handle_line(usage(610_000));
+        r.handle_line(end_turn(cid));
+        r.handle_line(usage(610_000));
+        assert_eq!(crate::backend::context_reading::get(&block).unwrap().compactions, 1);
+        let (message, _held) = crate::backend::reactive::held_notes::attach(&block, "next");
+        assert!(message.contains("still 610K"), "{message}");
+        one_turn(&r, &c, &mut rx, "work", 620_000);
+        assert!(rx.try_recv().is_err(), "still over the line");
+        one_turn(&r, &c, &mut rx, "work", 100_000);
+        one_turn(&r, &c, &mut rx, "work", 600_000);
+        assert_eq!(prompt_sent(&mut rx).1, "/compact");
+        crate::backend::context_reading::forget(&block);
+    }
+
+    /// After the session's first turn, silence means it can't be compacted. A later `compact` clears that;
+    /// a list without it sets it again. An error turn counts. Nothing is sent, including before the turn.
+    #[tokio::test]
+    async fn a_harness_without_the_compact_command_gets_none() {
+        let block = format!("acp-auto-{}", uuid::Uuid::new_v4());
+        let (c, mut rx) = controller_in_session(&block);
+        let r = reader_for(&c, &block);
+        let note = || crate::backend::context_reading::get(&block).and_then(|reading| crate::backend::context_reading::acp_compact_note(&reading));
+        assert_eq!(note(), None, "before any turn");
+        c.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+        let (id, _) = prompt_sent(&mut rx);
+        r.handle_line(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": "model error" } }).to_string());
+        assert_eq!(note(), Some(crate::backend::context_reading::ACP_NO_COMPACT));
+        assert!(rx.try_recv().is_err(), "an error turn sends nothing");
+        r.handle_line(announce(&["compact"]));
+        assert_eq!(note(), None, "a compact command clears it");
+        r.handle_line(announce(&["init", "review"]));
+        assert_eq!(note(), Some(crate::backend::context_reading::ACP_NO_COMPACT));
+        one_turn(&r, &c, &mut rx, "work", 700_000);
+        assert!(rx.try_recv().is_err(), "a list without compact sends nothing");
+        crate::backend::context_reading::forget(&block);
     }
 }

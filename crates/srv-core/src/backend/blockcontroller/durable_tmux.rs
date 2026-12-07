@@ -34,6 +34,9 @@ use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 use crate::backend::tmux::{self, SessionName, Version};
 
+/// Shows the pane done. `begin` takes it when a refused login stops the probe.
+type Stopped = Box<dyn FnOnce(Done) + Send>;
+
 /// One pane's tmux run: what the durable controller has and the tmux path needs.
 pub(super) struct TmuxClient {
     pub block_id: String,
@@ -63,9 +66,9 @@ impl TmuxClient {
         mut self,
         mut input_rx: mpsc::UnboundedReceiver<Frame>,
         mut leave_rx: watch::Receiver<Leave>,
-        stopped: Box<dyn FnOnce(Done) + Send>,
+        stopped: Stopped,
     ) -> Option<Done> {
-        let Some((path, name, version)) = self.begin().await else {
+        let Some((path, name, version, stopped)) = self.begin(&mut leave_rx, stopped).await else {
             return None;
         };
         let mut attempt = 0u32;
@@ -161,32 +164,74 @@ impl TmuxClient {
 
     /// What the run needs before a client can start: the tmux on the host and the pane's session
     /// (§4.2, §4.5), said in the pane and recorded in its meta. `None` when tmux cannot be used
-    /// here; `plain` is set for the caller's fallback.
-    async fn begin(&mut self) -> Option<(String, SessionName, Version)> {
-        let found = if !self.allowed || tmux::known_missing(&self.conn) {
-            None
-        } else if let Some(found) = &self.tmux {
-            Some(found.clone())
-        } else {
-            match tmux::probe_cached(&self.conn, self.path_override.as_deref()).await {
+    /// here (`plain` is set for the caller's fallback) or the pane left while the host was
+    /// unreachable.
+    async fn begin(
+        &mut self,
+        leave_rx: &mut watch::Receiver<Leave>,
+        stopped: Stopped,
+    ) -> Option<(String, SessionName, Version, Stopped)> {
+        let mut attempt = 0u32;
+        let mut noted = false;
+        let found = loop {
+            if !self.allowed || tmux::known_missing(&self.conn) {
+                break None;
+            }
+            if let Some(found) = &self.tmux {
+                break Some(found.clone());
+            }
+            match tmux::probe_cached_with(
+                &self.conn,
+                self.path_override.as_deref(),
+                &self.host.env,
+            )
+            .await
+            {
                 Ok(probe) if probe.version().supports_fallback() => {
                     let found = (probe.path().to_string(), probe.version());
                     self.tmux = Some(found.clone());
-                    Some(found)
+                    break Some(found);
                 }
                 // A definite answer (not found, too old) is remembered, so the pane's restart
                 // becomes a plain terminal rather than coming back to the same failed probe
-                // (resync_steps' start condition and the fallback's guard must agree). A failure
-                // that can pass (a timeout, a dropped connection) is not remembered.
+                // (resync_steps' start condition and the fallback's guard must agree).
                 Ok(_) => {
                     tmux::note_missing(&self.conn);
-                    None
+                    break None;
                 }
-                Err(error) => {
-                    if error.is_definite_missing() {
-                        tmux::note_missing(&self.conn);
+                Err(error) if error.is_definite_missing() => {
+                    tmux::note_missing(&self.conn);
+                    break None;
+                }
+                // A refused or cancelled login would only open the password dialog again.
+                // Say why once and wait, as a dropped client already does.
+                Err(error) if probe_refused(&error) => {
+                    self.hold_for_login(&error, leave_rx, stopped).await;
+                    return None;
+                }
+                // The host could not be asked (a timeout, a dropped link, no ssh here). The
+                // session may well be there, so say so once and wait, as the helper path
+                // reconnects, instead of turning the pane plain and abandoning it; a pane
+                // that closes meanwhile leaves this.
+                Err(_) => {
+                    if !noted {
+                        self.note(&format!(
+                            "Waiting for {} to answer before reattaching the tmux session…",
+                            self.conn
+                        ))
+                        .await;
+                        noted = true;
                     }
-                    None
+                    let wait = backoff(attempt);
+                    attempt = attempt.saturating_add(1);
+                    tokio::select! {
+                        _ = tokio::time::sleep(wait) => {}
+                        _ = leave_rx.changed() => {}
+                    }
+                    let how = *leave_rx.borrow();
+                    if how != Leave::Stay {
+                        return None;
+                    }
                 }
             }
         };
@@ -217,7 +262,38 @@ impl TmuxClient {
             self.conn
         ))
         .await;
-        Some((path, name, version))
+        Some((path, name, version, stopped))
+    }
+
+    /// A probe that cannot log in. One line, the pane shown done with the session kept, and no
+    /// further probe until the pane leaves. Closing it leaves at once, without another ssh.
+    async fn hold_for_login(
+        &mut self,
+        error: &tmux::ProbeError,
+        leave_rx: &mut watch::Receiver<Leave>,
+        stopped: Stopped,
+    ) {
+        let why = match error {
+            tmux::ProbeError::Connection { detail, .. } => detail.as_str(),
+            _ => "",
+        };
+        self.note(&format!(
+            "Could not log in to {} ({why}). Press to try again.",
+            self.conn
+        ))
+        .await;
+        stopped(Done {
+            code: EXIT_SSH_FAILED,
+            session_over: false,
+        });
+        loop {
+            if *leave_rx.borrow() != Leave::Stay {
+                return;
+            }
+            if leave_rx.changed().await.is_err() {
+                return;
+            }
+        }
     }
 
     /// Why the pane should stop trying on its own after a dropped client (`Some(line)` to show
@@ -293,7 +369,8 @@ impl TmuxClient {
         let (left, tail, saw_output, store_failed) = self
             .pump(&mut client, input_rx, leave_rx, reconnecting)
             .await;
-        Self::finish(client, left, tail, saw_output, store_failed).await
+        self.finish(client, left, tail, saw_output, store_failed)
+            .await
     }
 
     /// Start the tmux client on a pty, with the pane's terminal, and its reader task.
@@ -411,6 +488,12 @@ impl TmuxClient {
             tokio::select! {
                 chunk = client.rx.recv() => match chunk {
                     Some(bytes) => {
+                        if !saw_output {
+                            // The client drew something: this pane's session is live on the host,
+                            // as the helper path records on its Hello (§4.5, Connectors >
+                            // Remotes).
+                            crate::backend::remote::link::pane_started(&self.conn, true);
+                        }
                         saw_output = true;
                         if note_reconnected {
                             self.note(&format!("Reconnected to {}.", self.conn)).await;
@@ -471,6 +554,7 @@ impl TmuxClient {
     /// End the client and say how: killed because the pane left, or its own exit (tmux exits 0
     /// when the session's shell ended, ssh exits 255 when the link failed).
     async fn finish(
+        &self,
         client: Client,
         left: Option<Leave>,
         tail: Vec<u8>,
@@ -479,10 +563,20 @@ impl TmuxClient {
     ) -> Ended {
         let Client {
             mut child,
+            master: _master,
             mut writer,
             read_task,
-            ..
+            rx,
         } = client;
+        // Drop the receiver before waiting on the reader: with the pane's output backlogged the
+        // reader is blocked in `blocking_send`, which killing ssh cannot undo, and the wait would
+        // hang the pane's close before it ever reaches `kill_session`.
+        drop(rx);
+        if saw_output {
+            // The session's client is gone: this pane no longer holds a live login here, as the
+            // helper path records when its ssh ends (§4.5).
+            crate::backend::remote::link::pane_ended(&self.conn, None);
+        }
         let _ = writer.flush();
         drop(writer);
         if store_failed {
@@ -570,6 +664,14 @@ impl TmuxClient {
     }
 }
 
+/// The probe's ssh refused the login or the person cancelled it, so another probe would ask again.
+fn probe_refused(error: &tmux::ProbeError) -> bool {
+    match error {
+        tmux::ProbeError::Connection { detail, .. } => login_refused(detail),
+        _ => false,
+    }
+}
+
 /// A running tmux client and the pane pty it draws on.
 struct Client {
     child: Box<dyn portable_pty::Child + Send + Sync>,
@@ -594,3 +696,7 @@ enum Ended {
         stderr: String,
     },
 }
+
+#[cfg(all(test, unix))]
+#[path = "durable_tmux_tests.rs"]
+mod tests;

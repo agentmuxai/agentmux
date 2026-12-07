@@ -54,7 +54,7 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
     <div class="status-bar-popover-row" data-testid="lan-firewall" style="padding-left:12px;font-size:0.85em;color:var(--warning-text-color)">
       <span>
         "⚠"
-        "LAN needs one-time setup: Windows Firewall has no rule letting other devices reach this AgentMux"
+        "Not on the LAN: Windows Firewall setup is needed so other devices can reach this AgentMux. Open this menu and choose Set up"
       <button data-testid="lan-firewall-setup" type="button" class="ui-button ui-tone-neutral ui-density-compact">
         "Set up"
     <div class="status-bar-popover-row" data-testid="lan-undiscoverable" style="padding-left:12px;font-size:0.85em;color:var(--warning-text-color)">
