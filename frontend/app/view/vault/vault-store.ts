@@ -104,10 +104,37 @@ export const vaultChangedMs = store.changedMs;
  *  kept current only while a Vault view is on screen), and a caller shows what it was given instead. */
 export const currentVaults = (): VaultInfo[] | null => (store.listAsOf() >= store.changedMs() ? store.vaults() : null);
 
+/** How long a read of the Vault is taken as current for a pane that comes back with nothing changed (a window-tab switch away and back). */
+export const VAULT_FRESH_MS = 30_000;
+
+/** Remembers when one reader last read the Vault, so a pane that reappears reads it again only when srv says the Vault
+ *  changed, or after `VAULT_FRESH_MS`. One per reader: each keeps what it read, so a reader that has read nothing is never fresh.
+ *  It holds no value, only when and at which change the read was made. */
+export function vaultReadMemo(now: () => number = () => Date.now()) {
+    let at = Number.NEGATIVE_INFINITY;
+    let changed = -1;
+    return {
+        /** A read starts now: a change that arrives while it runs leaves it not fresh. */
+        start() {
+            at = now();
+            changed = store.changedMs();
+        },
+        /** The read failed: the next one is made. */
+        failed() {
+            at = Number.NEGATIVE_INFINITY;
+        },
+        fresh: () => now() - at < VAULT_FRESH_MS && store.changedMs() === changed,
+    };
+}
+const listRead = vaultReadMemo();
+/** Test seam: the list is read again the next time a Vault view appears. */
+export const forgetListRead = () => listRead.failed();
+
 export async function refreshVault(): Promise<void> {
     store.setLoading(true);
     // A change that arrives while the list is being read leaves it marked as older than the change.
     const asOf = store.changedMs();
+    listRead.start();
     try {
         const data = await call<{
             entries: VaultEntryInfo[];
@@ -127,6 +154,7 @@ export async function refreshVault(): Promise<void> {
         store.setError(null);
         await refreshChanges();
     } catch (e) {
+        listRead.failed();
         store.setError(errorText(e));
     } finally {
         store.setLoading(false);
@@ -187,9 +215,10 @@ export function followVault(): void {
 }
 
 /** A Vault view is on screen until the returned function is called: the list is read when the first one
- *  appears, and kept current while any is. Opening the Vault's key happens only through this. */
+ *  appears (unless it was read a moment ago and the Vault has not changed since: a tab switched away and back),
+ *  and kept current while any is. Opening the Vault's key happens only through this. */
 export function holdVaultShown(): () => void {
-    if (holders++ === 0) void refreshVault();
+    if (holders++ === 0 && !(store.entries() !== null && listRead.fresh())) void refreshVault();
     let released = false;
     return () => {
         if (released) return;
