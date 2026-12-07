@@ -101,7 +101,10 @@ const cardsOnScreen = (blockId, titles) => `(() => {
         if (!el) return "no card starts " + JSON.stringify(at);
         const b = el.getBoundingClientRect();
         const hit = document.elementFromPoint(b.x + Math.min(b.width / 2, 40), b.y + Math.min(b.height / 2, 8));
-        if (!hit || !pane.contains(hit)) return JSON.stringify(at) + " is cut off";
+        if (!hit || !pane.contains(hit)) {
+            const p = pane.getBoundingClientRect();
+            return JSON.stringify(at) + " is cut off (its top is at " + Math.round(b.y) + " and its height " + Math.round(b.height) + "; the board runs from " + Math.round(p.y) + " to " + Math.round(p.bottom) + ")";
+        }
     }
     return true;
 })()`;

@@ -60,7 +60,7 @@ retaken when the UI changes. The design and the reasons behind it are in
 | `demo-env.mjs` | The made-up `acme-web` project the widgets open. |
 | `install-fake-claude.mjs` | The scripted stand-in for Claude Code the agent suite uses (no account, model or network). |
 
-Retake one shot or clip with `--only <id>` on `capture.mjs` or `record.mjs`.
+Retake one shot or clip with `--only <id>` on `capture.mjs` or `record.mjs`. When a shot fails, `capture.mjs` saves what was on screen as `FAILED-<id>-attempt<n>.png` next to the manifest, before the shot is cleaned up.
 
 ## Adding a shot or a clip
 
