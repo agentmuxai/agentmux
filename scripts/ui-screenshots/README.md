@@ -105,7 +105,8 @@ of the image: `{ "x": 0.5, "y": 0, "width": 0.5, "height": 0.6 }`), and `publish
 `capture.mjs --suite tutorial-steps` takes one shot per step of a pattern tutorial (the blog's `patterns` series), set in one of the
 landing scenes above: the same made-up workspace, but as it stands at each step, not as the finished window
 (`tutorial-steps/tutorials.mjs`: the scene, the cards, and for each frame whether the cards are on the board, whether the agents
-have their prompts, and how long they run). It uses that suite's setup, demo folder and scripted agents, and every frame is a
+have their prompts (all of them, or a list so the others stay idle), and how long they run; a tutorial can also leave out a pane
+of the scene that a later frame opens itself, such as the board). It uses that suite's setup, demo folder and scripted agents, and every frame is a
 capture of its own that brings the scene up to that step, so a frame never depends on the one before it. Same command and
 environment as above with `--suite tutorial-steps`; `--only tutorial-<tutorial>-<frame>` takes one frame. Shot ids are
 `tutorial-<tutorial id>-<frame id>`.
