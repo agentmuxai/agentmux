@@ -1,0 +1,74 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// Files in a message and in the composer's tray. An image is held to a box so a tall one cannot push the timeline around.
+.chat-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 4px;
+
+    &--draft {
+        padding: 4px 12px 0;
+    }
+}
+
+.chat-attachment-image {
+    display: block;
+    max-width: min(320px, 100%);
+    max-height: 240px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    object-fit: contain;
+    background: var(--panel-bg-color);
+
+    &--loading {
+        width: 160px;
+        height: 90px;
+    }
+}
+
+.chat-attachment-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background: var(--panel-bg-color);
+    font-size: 0.9em;
+
+    &[data-status="error"] {
+        border-color: var(--error-color);
+    }
+}
+
+.chat-attachment-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 22ch;
+}
+
+.chat-attachment-size,
+.chat-attachment-status,
+.chat-attachment-gone {
+    color: var(--secondary-text-color);
+    font-size: 0.85em;
+}
+
+.chat-attachment-save,
+.chat-attach-button {
+    border: 0;
+    background: transparent;
+    color: var(--secondary-text-color);
+    cursor: pointer;
+    padding: 2px 4px;
+    border-radius: 4px;
+
+    &:hover,
+    &:focus-visible {
+        color: var(--main-text-color);
+    }
+}

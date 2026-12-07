@@ -7,7 +7,7 @@
 
 import { batch, createSignal } from "solid-js";
 import { ChatRefusal, getChatClient, onChatClientChange, type ChatClient, type ChatSearchPage } from "./chat-client";
-import { CHAT_MAX_BODY, type ChatChanged, type ChatConversation, type ChatMessage, type ChatPrincipal } from "./chat-model";
+import { CHAT_MAX_BODY, type ChatAttachmentRef, type ChatChanged, type ChatConversation, type ChatMessage, type ChatPrincipal } from "./chat-model";
 
 /** How many messages one read returns, newest page first. */
 export const CHAT_PAGE = 50;
@@ -237,11 +237,11 @@ export type SendResult = { ok: true } | { ok: false; refused: string };
  * size cap) leaves nothing behind and is returned so the composer can say why and keep the text; any other failure
  * leaves the message in the timeline as "failed", to send again.
  */
-export async function sendMessage(conversation: string, text: string, replyTo?: string): Promise<SendResult> {
+export async function sendMessage(conversation: string, text: string, replyTo?: string, attachments: ChatAttachmentRef[] = []): Promise<SendResult> {
     const body = text.trim();
     const c = client();
     const me = self();
-    if (!body) return { ok: false, refused: "empty" };
+    if (!body && attachments.length === 0) return { ok: false, refused: "empty" };
     if (!c || !me) return { ok: false, refused: "unavailable" };
     if (body.length > CHAT_MAX_BODY) return { ok: false, refused: "too-long" };
     const client_id = `pane-${Date.now().toString(36)}-${++pendingCounter}`;
@@ -259,7 +259,7 @@ export async function sendMessage(conversation: string, text: string, replyTo?: 
     };
     setMessages((all) => (all[conversation] ? { ...all, [conversation]: [...all[conversation], pending] } : all));
     try {
-        const stored = await c.post({ conversation, body, reply_to: replyTo, client_id });
+        const stored = await c.post({ conversation, body, reply_to: replyTo, client_id, ...(attachments.length > 0 ? { attachments } : {}) });
         setMessages((all) => (all[conversation] ? { ...all, [conversation]: settle(all[conversation], stored, client_id) } : all));
         return { ok: true };
     } catch (e) {

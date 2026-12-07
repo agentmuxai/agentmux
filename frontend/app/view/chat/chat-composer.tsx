@@ -93,16 +93,23 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
 
     async function send(): Promise<void> {
         const value = text();
-        if (!value.trim() || busy()) return;
+        const id = props.conversation.id;
+        if ((!value.trim() && !chatSlots().attachmentCount?.(id)) || busy()) return;
+        const taken = chatSlots().takeAttachments?.(id);
+        if (taken?.uploading) {
+            setRefused(t("chat.composer.uploading"));
+            return;
+        }
+        if (!value.trim() && !taken?.refs.length) return; // only files that failed: nothing to send
         setBusy(true);
         // Cleared at once, as the message shows in the timeline; restored when the store refuses it.
-        const id = props.conversation.id;
         setText("");
         props.onDraft(id, "");
         grow();
         try {
-            const result = await sendMessage(id, value);
+            const result = await sendMessage(id, value, undefined, taken?.refs);
             if (result.ok === false) {
+                taken?.restore();
                 // The text goes back to the conversation it was written in, which may not be the one shown now.
                 props.onDraft(id, value);
                 if (props.conversation.id === id) {
@@ -128,6 +135,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         <div class="chat-composer">
             {chatSlots().typingLine?.(props.conversation.id)}
             <RefusalNotice text={refused()} onDismiss={() => setRefused(null)} />
+            {chatSlots().attachmentTray?.(props.conversation.id)}
             <div class="chat-composer-row">
                 <TextArea
                     ref={box}
@@ -149,7 +157,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                     }}
                 />
                 {chatSlots().composerExtras?.(props.conversation.id)}
-                <Button tone="accent" icon="paper-plane" disabled={!text().trim() || busy()} onClick={() => send()}>
+                <Button tone="accent" icon="paper-plane" disabled={(!text().trim() && !chatSlots().attachmentCount?.(props.conversation.id)) || busy()} onClick={() => send()}>
                     {t("chat.composer.send")}
                 </Button>
             </div>

@@ -316,7 +316,11 @@ impl Store {
     /// Store a message from `author`, who must be a member (anyone may post in a system conversation). The same
     /// `client_id` from the same author in the same conversation answers the message already stored (`false`).
     pub fn chat_post(&self, conversation: &str, author: &ChatPrincipal, new: &NewMessage, now_ms: i64) -> Result<(ChatMessage, bool), ChatError> {
-        let body = clean_body(&new.body)?;
+        // A message may be only files: the text is then empty (anything else wrong with it is still refused).
+        let body = match clean_body(&new.body) {
+            Err(ChatError::Invalid(_)) if new.body.trim().is_empty() && !new.attachments.is_empty() => String::new(),
+            other => other?,
+        };
         if new.attachments.len() > MAX_ATTACHMENTS {
             return Err(ChatError::Invalid(format!("a message has at most {MAX_ATTACHMENTS} attachments")));
         }

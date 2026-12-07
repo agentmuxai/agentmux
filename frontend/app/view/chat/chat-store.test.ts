@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { setChatClient } from "./chat-client";
+import { setChatClient, type ChatPostRequest } from "./chat-client";
 import { conversation, createFakeChat, ME, type FakeChat } from "./chat-fake-client";
 import type { ChatPrincipal } from "./chat-model";
 import {
@@ -129,6 +129,18 @@ describe("the chat store", () => {
         fake.refuseNext = "it holds a credential";
         expect(await sendMessage("gen", "token abc")).toEqual({ ok: false, refused: "it holds a credential" });
         expect(messagesOf("gen")).toEqual([]);
+    });
+
+    it("sends files named by hash, even with no text, and still refuses nothing at all", async () => {
+        await loadMessages("gen");
+        const real = fake.post;
+        const seen: ChatPostRequest[] = [];
+        fake.post = (r) => (seen.push(r), real({ ...r, body: r.body || "(files)" }));
+        const refs = [{ hash: "a".repeat(64), name: "shot.png" }];
+        expect(await sendMessage("gen", "  ", undefined, refs)).toEqual({ ok: true });
+        expect(seen[0]).toMatchObject({ body: "", attachments: refs });
+        expect(await sendMessage("gen", "  ", undefined, [])).toEqual({ ok: false, refused: "empty" });
+        expect(seen).toHaveLength(1);
     });
 
     it("keeps a message that could not be sent as failed, and sends it again as the same message", async () => {
