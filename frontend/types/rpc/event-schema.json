@@ -461,15 +461,6 @@
     }
   },
   {
-    "event": "chat:presence",
-    "payloadTs": {
-      "imports": [
-        "ChatPresenceEvent"
-      ],
-      "name": "ChatPresenceEvent"
-    }
-  },
-  {
     "event": "checks-flow",
     "payloadTs": {
       "imports": [

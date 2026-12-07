@@ -14,6 +14,8 @@ export interface PeopleSectionHost {
     selectedPerson: Accessor<string | null>;
     /** Opens the person's page in this pane. */
     selectPerson: (id: string) => void;
+    /** Leaves the person's page (they were removed): back to the rail in a narrow pane. */
+    clearPerson: () => void;
     /** Opens a conversation in this pane (a person's page offers the direct message). */
     selectConversation: (id: string) => void;
 }
@@ -50,3 +52,27 @@ export function registerPersonPage(render: PersonPage): () => void {
     setPersonPage(() => render);
     return () => setPersonPage((now) => (now === render ? null : now));
 }
+
+/** The panel "Add a person" opens inside the section: the pairing flow, which People never completes itself. `close` shuts it. */
+export type AddPersonPanel = (close: () => void) => JSX.Element;
+
+/** The "+ Share something" control of a person's page: a button that opens the share panel for that person. */
+export type PersonShareAction = (person: string) => JSX.Element;
+
+function slot<T>() {
+    const [value, setValue] = createSignal<T | null>(null);
+    const register = (next: T): (() => void) => {
+        setValue(() => next);
+        return () => setValue((now) => (now === next ? null : now));
+    };
+    return [value, register] as const;
+}
+
+const [addPanel, registerAddPersonPanel] = slot<AddPersonPanel>();
+const [shareAction, registerPersonShareAction] = slot<PersonShareAction>();
+
+export { registerAddPersonPanel, registerPersonShareAction };
+/** The registered pairing panel, or null while none is (the section then says pairing is not available here). */
+export const registeredAddPersonPanel = addPanel;
+/** The registered share control, or null while none is (the page then shows no "Share something"). */
+export const registeredPersonShareAction = shareAction;

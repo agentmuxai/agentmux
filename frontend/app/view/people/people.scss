@@ -47,3 +47,253 @@
     display: flex;
     flex-direction: column;
 }
+
+// The People section: the rail's list of people.
+.people-people {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding-bottom: var(--space-2);
+}
+
+.people-people-tools {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 0 var(--space-3);
+
+    .people-filter {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+}
+
+.people-add-panel {
+    margin: 0 var(--space-3);
+    padding: var(--space-2);
+    border: 1px solid var(--border-color);
+}
+
+.people-add-note,
+.people-empty {
+    margin: 0;
+    padding: 0 var(--space-3);
+    color: var(--secondary-text-color);
+}
+
+.people-add-note {
+    padding: 0 0 var(--space-2);
+}
+
+.people-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.people-row {
+    &[data-selected="true"] {
+        background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+    }
+}
+
+.people-row-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-3);
+    text-align: left;
+}
+
+.people-row-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.people-row-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.people-row-sub {
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+}
+
+.people-row-chips {
+    flex: 0 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-1);
+}
+
+// A face is a square with the person's first letter: the skin has hard corners.
+.people-face {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.9em;
+    height: 1.9em;
+    border: 1px solid var(--border-color);
+    background: color-mix(in srgb, var(--accent-color) 12%, var(--main-bg-color));
+    color: var(--main-text-color);
+    font-weight: 700;
+}
+
+// A person's page.
+.person-page {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-3);
+}
+
+.person-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+
+    .people-face {
+        width: 2.6em;
+        height: 2.6em;
+        font-size: var(--text-lg);
+    }
+}
+
+.person-head-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+}
+
+.person-name {
+    margin: 0;
+    font-size: var(--text-lg);
+}
+
+.person-claimed {
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+}
+
+.person-chips {
+    display: inline-flex;
+    gap: var(--space-1);
+}
+
+.person-rename {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.person-block-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding-bottom: var(--space-1);
+    border-bottom: 1px solid var(--border-color);
+
+    h3 {
+        margin: 0;
+        font-size: var(--text-sm);
+        font-weight: 700;
+    }
+}
+
+.person-none {
+    margin: var(--space-2) 0 0;
+    color: var(--secondary-text-color);
+}
+
+.person-shares {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.person-share {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 50%, transparent);
+
+    i {
+        flex: 0 0 auto;
+        width: 1.1em;
+        color: var(--secondary-text-color);
+        text-align: center;
+    }
+}
+
+.person-share--revoked {
+    color: var(--secondary-text-color);
+}
+
+.person-share-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.person-share-kind {
+    font-weight: 600;
+}
+
+.person-share-mode {
+    flex: 0 0 auto;
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+}
+
+.person-agents {
+    margin: var(--space-2) 0 0;
+}
+
+.person-notice {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--border-color);
+}
+
+.person-notice--error {
+    color: var(--error-text-color);
+}
+
+.person-manage {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin-top: auto;
+}
+
+.person-manage-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+}
+
+.person-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
