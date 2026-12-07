@@ -104,7 +104,7 @@ describe("the rows of the six later blocks", () => {
 
     it("For each: the failed-item choice keeps the engine's two values", () => {
         const { view, data } = mountSelected("foreach");
-        const sel = view.getByLabelText("a failed item") as HTMLSelectElement;
+        const sel = view.getByLabelText("on fail") as HTMLSelectElement;
         expect([...sel.options].map((o) => o.value)).toEqual(["stop", "continue"]);
         fireEvent.change(sel, { target: { value: "continue" } });
         expect(data()["on_item_error"]).toBe("continue");
