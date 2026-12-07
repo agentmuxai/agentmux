@@ -148,21 +148,32 @@ pub fn remember_if_it_stays_up(degraded: bool, pid: Option<u32>) {
     });
 }
 
+/// One entry per render node: the driver and the PCI vendor and device ids, sorted. The driver alone stays the same when a
+/// GPU is swapped for another model on the same driver, which would keep an old safe-mode record alive on the new card.
+#[cfg(target_os = "linux")]
+fn drm_identities(drm_dir: &Path) -> Vec<String> {
+    let mut found: Vec<String> = std::fs::read_dir(drm_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("renderD"))
+        .filter_map(|e| {
+            let device = e.path().join("device");
+            let driver = std::fs::read_link(device.join("driver")).ok()?.file_name()?.to_string_lossy().into_owned();
+            let id = |name: &str| std::fs::read_to_string(device.join(name)).unwrap_or_default().trim().to_string();
+            Some(format!("{driver}:{}:{}", id("vendor"), id("device")))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
 /// What can change whether the GPU works on this computer, as one key. `None` where this is not tracked.
 #[cfg(target_os = "linux")]
 pub fn setup_key() -> Option<String> {
     let mut parts = vec![env!("CARGO_PKG_VERSION").to_string()];
     parts.push(std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_string());
-    let mut drivers: Vec<String> = std::fs::read_dir("/sys/class/drm")
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with("renderD"))
-        .filter_map(|e| std::fs::read_link(e.path().join("device/driver")).ok())
-        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .collect();
-    drivers.sort();
-    parts.extend(drivers);
+    parts.extend(drm_identities(Path::new("/sys/class/drm")));
     for dir in ["/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/lib", "/lib64", "/lib/x86_64-linux-gnu"] {
         for lib in ["libgbm.so.1", "libEGL_mesa.so.0", "libEGL.so.1"] {
             let Ok(real) = std::fs::canonicalize(Path::new(dir).join(lib)) else { continue };
@@ -210,6 +221,24 @@ mod tests {
         assert_ne!(a, key_of(&["0.60.57".into(), "7.2.15".into(), "vmwgfx".into()]));
         assert_ne!(a, key_of(&["0.60.56".into(), "7.2.16".into(), "vmwgfx".into()]));
         assert_ne!(a, key_of(&["0.60.56".into(), "7.2.15".into()]));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_gpu_swapped_for_another_model_on_the_same_driver_changes_the_identity() {
+        let identity = |device_id: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let device = dir.path().join("renderD128/device");
+            std::fs::create_dir_all(&device).unwrap();
+            std::os::unix::fs::symlink("../../../bus/pci/drivers/amdgpu", device.join("driver")).unwrap();
+            std::fs::write(device.join("vendor"), "0x1002\n").unwrap();
+            std::fs::write(device.join("device"), format!("{device_id}\n")).unwrap();
+            std::fs::create_dir_all(dir.path().join("card0")).unwrap();
+            drm_identities(dir.path())
+        };
+        assert_eq!(identity("0x73bf"), vec!["amdgpu:0x1002:0x73bf".to_string()], "card0 is not a render node");
+        assert_eq!(identity("0x73bf"), identity("0x73bf"), "stable between calls");
+        assert_ne!(key_of(&identity("0x73bf")), key_of(&identity("0x744c")));
     }
 
     #[test]

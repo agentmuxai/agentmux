@@ -31,14 +31,14 @@ const DEMO = process.env.DEMO_DIR || "D:/demo/acme-web";
 const ROOT = DEMO.replace(/[\\/]+$/, "").replace(/\\/g, "/").replace(/\/[^/]+$/, "");
 
 /** The window at a size where eight panes have room: the same 16:10 as the other whole-window shots, larger. */
-const SCENE_VIEWPORT = { width: 1920, height: 1200, scale: CAPTURE_SCALE };
+export const SCENE_VIEWPORT = { width: 1920, height: 1200, scale: CAPTURE_SCALE };
 const CHROME_ZOOM_KEY = "agentmux:chrome-zoom";
 const BLOCK_IDS = `[...document.querySelectorAll('.pane-stack [data-blockid]')].map(e => e.getAttribute('data-blockid'))`;
 
 const blockOf = (paneSelector) => /data-blockid="([^"]+)"/.exec(paneSelector)?.[1];
 
 /** A pane opened with `pane.open` (the RPC the app's own panes use), waited for until it mounts. */
-async function openPane(session, tabId, args) {
+export async function openPane(session, tabId, args) {
     const before = new Set(await session.evaluate(BLOCK_IDS));
     await session.evaluate(`TabRpcClient.rpcCall("pane.open", ${JSON.stringify({ origin_tab_id: tabId, ...args })}, {})`);
     for (let t = 0; t < 60; t++) {
@@ -50,7 +50,7 @@ async function openPane(session, tabId, args) {
 }
 
 /** A pane opened the way a person opens a widget (the widget bar, the menu, the palette): srv's `pane.open` takes only some views. */
-async function openWidgetPane(session, view) {
+export async function openWidgetPane(session, view) {
     const before = new Set(await session.evaluate(BLOCK_IDS));
     await openWidget(session, WIDGETS[view]);
     for (let t = 0; t < 60; t++) {
@@ -73,7 +73,7 @@ const defaultPaneBlock = (title) => `(() => {
 })()`;
 
 /** Closes the pane `blockId` with its own close button. */
-async function closePane(session, blockId) {
+export async function closePane(session, blockId) {
     const pt = await session.evaluate(`(() => {
         const pane = document.querySelector('.pane-stack:has([data-blockid="${blockId}"])');
         const b = ['.block-frame-default-close', '[title="Close"]', '[aria-label="Close"]'].map((q) => pane?.querySelector(q)).find((e) => e && e.offsetParent);
@@ -87,19 +87,19 @@ async function closePane(session, blockId) {
 }
 
 /** Types a line into a terminal's shell, as if typed and Enter pressed. */
-async function sendLine(session, blockId, line) {
+export async function sendLine(session, blockId, line) {
     const data = Buffer.from(`${line}\r`).toString("base64");
     await session.evaluate(`RpcApi.ControllerInputCommand(TabRpcClient, { blockid: ${JSON.stringify(blockId)}, inputdata64: ${JSON.stringify(data)} })`);
 }
 
 /** Sends raw keystrokes to a terminal (no Enter): `\x0c` is Ctrl-L, which clears the screen in every shell. */
-async function sendRaw(session, blockId, text) {
+export async function sendRaw(session, blockId, text) {
     const data = Buffer.from(text).toString("base64");
     await session.evaluate(`RpcApi.ControllerInputCommand(TabRpcClient, { blockid: ${JSON.stringify(blockId)}, inputdata64: ${JSON.stringify(data)} })`);
 }
 
 /** The chrome zoom set for this page (the app reads it from the session on load), then the page reloaded so it applies. */
-async function setChromeZoom(session, factor) {
+export async function setChromeZoom(session, factor) {
     await session.evaluate(`sessionStorage.setItem(${JSON.stringify(CHROME_ZOOM_KEY)}, ${JSON.stringify(String(factor))})`);
     await session.evaluate("location.reload()");
     await session.wait(1500);
@@ -112,13 +112,16 @@ async function setChromeZoom(session, factor) {
  * open, and is started on its agent when it is in progress, so the board shows the stages the scene describes. Returns the ids
  * for cleanup; a card the app refuses fails the shot, so a change to the board's API shows up here.
  */
-async function seedBoard(session, scene) {
+export async function seedBoard(session, scene) {
     const act = (request) => session.evaluate(`RpcApi.KanbanActCommand(TabRpcClient, ${JSON.stringify(request)})`);
     const ids = [];
     for (const card of scene.kanban) {
         const payload = [card.severity ? `Severity: ${card.severity}.` : "", `Owner: ${card.agent}.`].filter(Boolean).join(" ");
         const live = card.state === "progress" || card.state === "fixing";
-        const made = await act({ action: "create", title: card.title, payload, agent: card.agent, hold: !live, review: false });
+        // A card that starts after another waits on that one (`after` is an index into the scene's earlier cards), not on hold.
+        const after = card.after === undefined ? [] : [ids[card.after]];
+        if (after.some((a) => a === undefined)) throw new Error(`"${card.title}" starts after a card that isn't made yet`);
+        const made = await act({ action: "create", title: card.title, payload, agent: card.agent, hold: !live && !after.length, review: false, ...(after.length ? { after } : {}) });
         const id = made?.id ?? made?.task?.id ?? made?.item?.id;
         if (id === undefined) throw new Error(`kanban.act create gave no id for "${card.title}"`);
         ids.push(String(id));
@@ -127,7 +130,7 @@ async function seedBoard(session, scene) {
     return ids;
 }
 
-async function dropBoard(session, ids) {
+export async function dropBoard(session, ids) {
     for (const id of ids) {
         await session
             .evaluate(`RpcApi.KanbanActCommand(TabRpcClient, ${JSON.stringify({ action: "cancel", id, text: "capture finished" })})`)
@@ -151,7 +154,7 @@ function sceneShot(scene) {
             const problem = demoPathProblem(DEMO);
             if (problem) throw new Error(`DEMO_DIR: ${problem}`);
             await session.setViewport(SCENE_VIEWPORT);
-            await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": false })`);
+            await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": false, "notify:waiting:toast": false })`);
             await session.pressKey("Escape");
             tab.tabId = null;
             await openNewTab(session, tab);
@@ -206,6 +209,10 @@ function sceneShot(scene) {
                 await sendLine(session, t.id, t.run);
             }
             seeded = await seedBoard(session, scene);
+            // The scripted agents have no saved session behind them, so each pane would open with the "will start a new conversation"
+            // notice that a real agent with history shows; it says nothing about the scene, so it is hidden for the capture (the page
+            // is reloaded for the next shot, which clears the style).
+            await session.evaluate(`(() => { const s = document.createElement("style"); s.id = "landing-scenes-style"; s.textContent = ".agent-resume-preflight { display: none !important; }"; document.head.appendChild(s); })()`);
             await session.parkMouse();
         },
         verify: async (session) => {
@@ -228,7 +235,8 @@ function sceneShot(scene) {
             // The agents stop when the tab closes; give srv a moment, then remove them.
             await session.wait(1000);
             for (const name of agentNames) await deleteAgent(session, name);
-            await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": true })`);
+            await session.evaluate(`document.getElementById("landing-scenes-style")?.remove()`);
+            await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": true, "notify:waiting:toast": true })`);
             await session.clearViewport();
         },
     };
