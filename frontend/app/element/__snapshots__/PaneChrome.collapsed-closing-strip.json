@@ -17,6 +17,7 @@
     "getTooltipDetail",
     "getTooltipIdle",
     "getTooltipModel",
+    "getTooltipOff",
     "getTooltipSeat",
     "getTooltipTask",
     "getTooltipWhere",

@@ -56,6 +56,7 @@ import {
     tabIdleOf,
     tabTaskOf,
     tabSeatOf,
+    tabTooltipOff,
     tabWhereOf,
     tabSummaryOf,
     usePaneLocateFlash,
@@ -171,6 +172,8 @@ function renderShellHeader(
             getTooltipTask={tabTaskOf}
             getTooltipContext={tabContextOf}
             getTooltipIdle={tabIdleOf}
+            // A browser tab's card would sit over its address bar, and the pane's tab heading already names the page.
+            getTooltipOff={tabTooltipOff}
             getIcon={(id) => (
                 <PaneTabIconView
                     icon={() => t.tabInfos().get(id)?.icon}

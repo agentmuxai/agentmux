@@ -85,6 +85,22 @@ describe("PaneTabStrip — what each pill is given", () => {
         expect(document.body.querySelector("[data-pane-overlay]")!.textContent).toBe("alpha");
     });
 
+    it("a pill with its tooltip off still shows its name, carries no title and opens nothing on hover or focus", () => {
+        const { container } = render(() => (
+            <PaneTabStrip tabs={TABS} activeId="a" {...common} getTooltipOff={() => true} />
+        ));
+        const pills = container.querySelectorAll<HTMLElement>(".pane-tab");
+        for (const pill of pills) {
+            expect(pill.hasAttribute("title")).toBe(false);
+            expect(pill.querySelector("[title]")).toBeNull();
+        }
+        expect(screen.getByText("alpha")).toBeInTheDocument();
+        const tips = container.querySelectorAll<HTMLElement>(".pane-tab-tip");
+        fireEvent.mouseEnter(tips[0]);
+        fireEvent.focusIn(pills[0]);
+        expect(document.body.querySelector("[data-pane-overlay]")).toBeNull();
+    });
+
     it("hands a right-click to onTabContextMenu with that pill's tab and the event", () => {
         const onTabContextMenu = vi.fn();
         const { container } = render(() => (
