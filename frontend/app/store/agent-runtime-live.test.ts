@@ -12,8 +12,10 @@ const reload = vi.fn(async (id: string) => {
     return { meta: blockMeta };
 });
 const pushNotification = vi.fn();
+const removeNotificationById = vi.fn();
 vi.mock("@/app/store/global", () => ({
     pushNotification: (...a: unknown[]) => pushNotification(...a),
+    removeNotificationById: (...a: unknown[]) => removeNotificationById(...a),
     atoms: { activeTabId: () => "active" },
     MOS: {
         makeORef: (_t: string, id: string) => id,
@@ -64,7 +66,7 @@ const createBlock = vi.fn(async (_def: unknown) => {
 });
 vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: (def: unknown) => createBlock(def) }));
 
-import { openAgentInActiveTab, sharedAgentRuntime } from "./agent-runtime-live";
+import { openAgentInActiveTab, sharedAgentRuntime, STARTING_NOTICE_AFTER_MS } from "./agent-runtime-live";
 
 const row = (over: Partial<(typeof runtimeRows)[number]> = {}) => ({
     agent_id: "a1",
@@ -81,6 +83,7 @@ describe("openAgentInActiveTab", () => {
         order.length = 0;
         reveal.mockClear();
         pushNotification.mockClear();
+        removeNotificationById.mockClear();
         tabs = new Set();
         blockMeta = undefined;
         blockCached = true;
@@ -104,6 +107,33 @@ describe("openAgentInActiveTab", () => {
         const why = await openAgentInActiveTab({ agent_id: "a1", name: "Ada" });
         expect(why).toBe("open in another pane");
         expect(order[0]).toBe("note:a1");
+    });
+
+    // A first launch can install the harness's CLI and outlast the RPC client's old 5 s default; the palette then
+    // reported "EC-TIME: timeout (5000ms)" for an open that was still going (#49374). While it works, the person is
+    // told it is starting; a fast open shows nothing, and the notice is taken back when the open answers.
+    it("says it is starting when srv takes a while, and takes the notice back when the open answers", async () => {
+        vi.useFakeTimers();
+        try {
+            let answer!: () => void;
+            openResult = () => new Promise((resolve) => { answer = () => resolve({ block_id: "b1" }); });
+            const opening = openAgentInActiveTab({ agent_id: "a1", name: "Ada" });
+            await vi.advanceTimersByTimeAsync(STARTING_NOTICE_AFTER_MS - 10);
+            expect(pushNotification).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(20);
+            expect(pushNotification).toHaveBeenCalledWith(expect.objectContaining({
+                id: "agent-starting:a1",
+                title: "Ada",
+                message: "Starting Ada…",
+                type: "info",
+                persistent: true,
+            }));
+            answer();
+            expect(await opening).toBeUndefined();
+            expect(removeNotificationById).toHaveBeenCalledWith("agent-starting:a1");
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     describe("when srv holds the open for a shared folder", () => {

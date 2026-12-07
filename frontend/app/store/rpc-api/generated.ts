@@ -1002,11 +1002,11 @@ export const GeneratedApi = {
   },
   // command "agent.open"
   AgentOpenCommand(client: RpcClient, data: CommandAgentOpenData, opts?: RpcOpts): Promise<AgentOpenResult> {
-    return client.rpcCall("agent.open", data, opts);
+    return client.rpcCall("agent.open", data, { timeout: 300000, ...opts });
   },
   // command "agent.start"
   AgentStartCommand(client: RpcClient, data: CommandAgentStartData, opts?: RpcOpts): Promise<AgentStartResult> {
-    return client.rpcCall("agent.start", data, opts);
+    return client.rpcCall("agent.start", data, { timeout: 300000, ...opts });
   },
   // command "agent.tracked-blocks"
   AgentTrackedBlocksCommand(

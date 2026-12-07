@@ -183,11 +183,13 @@
         },
         {
             "command": "agent.open",
-            "method": "AgentOpenCommand"
+            "method": "AgentOpenCommand",
+            "opts": "{ timeout: 300000, ...opts }"
         },
         {
             "command": "agent.start",
-            "method": "AgentStartCommand"
+            "method": "AgentStartCommand",
+            "opts": "{ timeout: 300000, ...opts }"
         },
         {
             "command": "agent.tracked-blocks",
