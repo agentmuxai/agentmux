@@ -11,6 +11,10 @@
 //! committed `.gitattributes` marks `filter=lfs` as anything but a Git LFS pointer, since `git-lfs` is not run in
 //! such a folder (its attributes are not read). The repository's own hooks are not run, and no other hook is there.
 //!
+//! The directory also holds `_diff`, the program `diff.external` names: git calls it for each changed file, and it
+//! draws the patch with git's own `diff --no-index`, so a `git diff` still shows its patch and no diff program the
+//! folder names runs. (An empty `diff.external` is no help: git tries to run a program named "" and `git diff` dies.)
+//!
 //! The directory is written at spawn, from the publish guard's hook when there is one with its call to the
 //! repository's own hook taken out. A WSL shell is given a copy that finds the guard's programs through `wslpath`.
 
@@ -59,6 +63,29 @@ done || exit 1
 exit 0
 "#;
 
+/// The program `diff.external` names, called as `_diff path old-file old-hex old-mode new-file new-hex new-mode`: the
+/// patch of the two files drawn by git itself (`--no-ext-diff`, `--no-textconv`), under the file's own name.
+const DIFF_PROGRAM: &str = r#"#!/bin/sh
+# AgentMux shared-folder diff: git's own patch of the two files, so no diff program of the folder runs.
+echo "diff --git a/$1 b/$1"
+git diff --no-index --no-ext-diff --no-textconv --no-color -- "$2" "$5" | P="$1" awk '
+!s && /^--- / { s = 1; if ($0 ~ /^--- "?a\//) print "--- a/" ENVIRON["P"]; else print; next }
+s == 1 && /^\+\+\+ / { s = 2; if ($0 ~ /^\+\+\+ "?b\//) print "+++ b/" ENVIRON["P"]; else print; next }
+s || /^Binary files/ { print }'
+exit 0
+"#;
+
+/// The value of `diff.external` for the hooks directory `hooks` (as git there names it): the directory's `_diff`, run by
+/// `sh` with the path quoted, since git runs the value through a shell when it has a quote in it. With no real
+/// directory (`/dev/null`) it is `true`, which draws no patch and runs nothing of the folder's.
+pub fn diff_command(hooks: &str) -> String {
+    if hooks == "/dev/null" {
+        return "true".to_string();
+    }
+    let path = format!("{}/_diff", hooks.replace('\\', "/").trim_end_matches('/'));
+    format!("sh '{}'", path.replace('\'', "'\\''"))
+}
+
 /// The hook for a directory: `guard` is the publish guard's own `pre-push` text (none when `gh-agent` has not written
 /// one), `wsl` that it runs in a WSL distro.
 pub fn pre_push_script(guard: Option<&str>, wsl: bool) -> String {
@@ -92,25 +119,27 @@ fn wsl_line(line: &str) -> String {
     line.to_string()
 }
 
-/// The directory for git run on this machine (`wsl` false) or in a distro, under `home`, holding the one hook. Written
+/// The directory for git run on this machine (`wsl` false) or in a distro, under `home`, holding the one hook and `_diff`. Written
 /// again when it differs; a directory that cannot be written is still named, and holds no hook, so none runs.
 pub fn dir_in(home: &Path, guard: Option<&Path>, wsl: bool) -> PathBuf {
     let dir = home.join("git-shared-hooks").join(if wsl { "wsl" } else { "host" });
     let guard_text = guard.and_then(|dir| std::fs::read_to_string(dir.join("pre-push")).ok());
     let script = pre_push_script(guard_text.as_deref(), wsl);
-    if let Err(err) = write_hook(&dir, &script) {
-        tracing::warn!(dir = %dir.display(), %err, "shared-folder hooks: the pre-push hook was not written; no hook runs there");
+    for (name, text) in [("pre-push", script.as_str()), ("_diff", DIFF_PROGRAM)] {
+        if let Err(err) = write_script(&dir, name, text) {
+            tracing::warn!(dir = %dir.display(), name, %err, "shared-folder hooks: a file was not written; a hook that is missing does not run");
+        }
     }
     dir
 }
 
-fn write_hook(dir: &Path, script: &str) -> std::io::Result<()> {
-    let hook = dir.join("pre-push");
+fn write_script(dir: &Path, name: &str, script: &str) -> std::io::Result<()> {
+    let hook = dir.join(name);
     if std::fs::read_to_string(&hook).is_ok_and(|have| have == script) {
         return Ok(());
     }
     std::fs::create_dir_all(dir)?;
-    let temp = dir.join(".pre-push.new");
+    let temp = dir.join(format!(".{name}.new"));
     std::fs::write(&temp, script)?;
     #[cfg(unix)]
     {

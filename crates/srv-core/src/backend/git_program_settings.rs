@@ -27,7 +27,8 @@
 //!   environment lists after it (the GitHub broker's, under `credential.<url>.helper`) are the only ones; a
 //!   `credential.helper` the environment itself lists is left;
 //! - `GIT_PROXY_COMMAND` empty (no proxy command), unless the environment already has a value;
-//! - `diff.external` empty: no program the folder names runs for a diff;
+//! - `diff.external` the directory's `_diff`, which draws the patch with git's own diff: no program the folder names
+//!   runs for a diff, and `git diff` still shows its patch;
 //! - `core.hooksPath` the directory of [`shared_folder_hooks`]: the one `pre-push` hook of the publish guard and the
 //!   Git LFS check, and none of the repository's own hooks;
 //! - `attr.tree` the empty tree: the `.gitattributes` of the folder are not read, so no `filter`, `diff` or `merge`
@@ -63,7 +64,6 @@ const SETTINGS: &[(&str, &str)] = &[
     ("gpg.x509.program", "gpgsm"),
     ("gpg.ssh.defaultKeyCommand", "true"),
     ("protocol.ext.allow", "never"),
-    ("diff.external", ""),
 ];
 /// The first git that reads `attr.tree`.
 const ATTR_TREE_FROM: (u32, u32) = (2, 43);
@@ -281,6 +281,7 @@ pub fn entries_with(get: impl Fn(&str) -> Option<String>, own: &HashMap<String, 
     }
     if let Some(hooks) = &neutral.hooks_path {
         set(&mut out, HOOKS_PATH_KEY, hooks);
+        set(&mut out, "diff.external", &shared_folder_hooks::diff_command(hooks));
     }
     if neutral.attr_tree {
         set(&mut out, "attr.tree", EMPTY_TREE);

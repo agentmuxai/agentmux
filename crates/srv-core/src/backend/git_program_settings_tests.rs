@@ -294,6 +294,12 @@ impl Folder {
         format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
     }
 
+    /// `git diff` with `env`: whether it exited cleanly, and what it printed.
+    fn diff_with(&self, env: &HashMap<String, String>) -> (bool, String) {
+        let out = run_git(&self.repo(), self.dir.path(), &["diff"], env);
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
     /// The marker programs that ran, by name.
     fn ran(&self) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(&self.marks).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
@@ -698,6 +704,18 @@ fn a_folders_hooks_and_diff_and_attribute_programs_run_without_the_settings_and_
     assert_eq!(folder.ran(), Vec::<String>::new(), "with them none of it runs");
     let log = folder.git(&["log", "--oneline"], &given);
     assert!(log.contains("work"), "git still works there: {log}");
+    // `git diff` still draws its patch, under the file's own name, and runs nothing of the folder's.
+    folder.forget();
+    std::fs::write(folder.repo().join("b.dat"), "changed again
+").unwrap();
+    std::fs::write(folder.repo().join("c.log"), "changed again
+").unwrap();
+    let (ok, patch) = folder.diff_with(&given);
+    assert!(ok, "git diff exits cleanly: {patch}");
+    for want in ["diff --git a/b.dat b/b.dat", "--- a/b.dat", "+++ b/b.dat", "+changed again", "diff --git a/c.log b/c.log"] {
+        assert!(patch.contains(want), "the patch has {want}: {patch}");
+    }
+    assert_eq!(folder.ran(), Vec::<String>::new(), "the diff ran nothing of the folder's");
 }
 
 #[test]
@@ -714,7 +732,9 @@ fn the_hooks_directory_holds_one_hook_and_runs_the_guards_scan_and_not_the_repos
     let neutral = neutral_of(home.path(), Some(&guard));
     let hooks = std::path::PathBuf::from(neutral.hooks_path.clone().unwrap());
     let names: Vec<String> = std::fs::read_dir(&hooks).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-    assert_eq!(names, vec!["pre-push".to_string()], "the directory holds the one hook");
+    let mut names = names;
+    names.sort();
+    assert_eq!(names, vec!["_diff".to_string(), "pre-push".to_string()], "the directory holds the one hook and the diff program");
     folder.git(&["config", "--unset", "core.hooksPath"], &HashMap::new());
     folder.forget();
     let given = as_env(entries_with(none, &HashMap::new(), &neutral));
@@ -784,7 +804,7 @@ fn the_git_version_is_read_from_its_first_line_and_attr_tree_needs_2_43() {
     // Below it the other settings are still given and `attr.tree` is not.
     let below = as_env(entries_with(none, &HashMap::new(), &Neutral { hooks_path: Some("/h".into()), attr_tree: false }));
     assert_eq!(value_of(&below, "core.hooksPath").as_deref(), Some("/h"));
-    assert_eq!(value_of(&below, "diff.external").as_deref(), Some(""));
+    assert_eq!(value_of(&below, "diff.external").as_deref(), Some("sh '/h/_diff'"));
     assert!(value_of(&below, "attr.tree").is_none());
     let at = as_env(entries_with(none, &HashMap::new(), &Neutral { hooks_path: None, attr_tree: true }));
     assert_eq!(value_of(&at, "attr.tree").as_deref(), Some(EMPTY_TREE));
