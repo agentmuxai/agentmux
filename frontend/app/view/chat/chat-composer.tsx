@@ -29,6 +29,38 @@ export function refusalText(reason: string): string {
     return t("chat.composer.refused", { reason });
 }
 
+/** Grows the box to its text, up to `MAX_ROWS` lines. */
+function growBox(box: HTMLTextAreaElement | undefined): void {
+    if (!box) return;
+    box.style.height = "auto";
+    const line = parseFloat(getComputedStyle(box).lineHeight) || 18;
+    box.style.height = `${Math.min(box.scrollHeight, line * MAX_ROWS)}px`;
+}
+
+/** Why a message was not sent, under the box, until the person edits or dismisses it. */
+function RefusalNotice(props: { text: string | null; onDismiss: () => void }): JSX.Element {
+    return (
+        <Show when={props.text}>
+            {(why) => (
+                <Notice tone="warning" icon="ban" onDismiss={props.onDismiss}>
+                    {why()}
+                </Notice>
+            )}
+        </Show>
+    );
+}
+
+/** Enter sends; Shift+Enter breaks the line; Enter in the middle of an input method's composition belongs to the method. */
+function isSendKey(e: KeyboardEvent): boolean {
+    return e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229;
+}
+
+/** Hands pasted or dropped files to whatever fills the files slot; true when it took them. */
+function offerFiles(conversation: string, files: FileList | null | undefined): boolean {
+    const list = files ? Array.from(files) : [];
+    return list.length > 0 && (chatSlots().onFiles?.(conversation, list) ?? false);
+}
+
 export function ChatComposer(props: ChatComposerProps): JSX.Element {
     let box: HTMLTextAreaElement | undefined;
     const [text, setText] = createSignal(props.draft);
@@ -49,12 +81,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         ),
     );
 
-    function grow(): void {
-        if (!box) return;
-        box.style.height = "auto";
-        const line = parseFloat(getComputedStyle(box).lineHeight) || 18;
-        box.style.height = `${Math.min(box.scrollHeight, line * MAX_ROWS)}px`;
-    }
+    const grow = () => growBox(box);
 
     function edit(value: string): void {
         setText(value);
@@ -91,28 +118,16 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     }
 
     function onKeyDown(e: KeyboardEvent): void {
-        // Enter in the middle of an input method's composition belongs to the method, not to Send.
-        if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+        if (isSendKey(e)) {
             e.preventDefault();
             void send();
         }
     }
 
-    function takeFiles(files: FileList | null | undefined): boolean {
-        const list = files ? Array.from(files) : [];
-        return list.length > 0 && (chatSlots().onFiles?.(props.conversation.id, list) ?? false);
-    }
-
     return (
         <div class="chat-composer">
             {chatSlots().typingLine?.(props.conversation.id)}
-            <Show when={refused()}>
-                {(why) => (
-                    <Notice tone="warning" icon="ban" onDismiss={() => setRefused(null)}>
-                        {why()}
-                    </Notice>
-                )}
-            </Show>
+            <RefusalNotice text={refused()} onDismiss={() => setRefused(null)} />
             <div class="chat-composer-row">
                 <TextArea
                     ref={box}
@@ -124,10 +139,10 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                     onInput={(e) => edit(e.currentTarget.value)}
                     onKeyDown={onKeyDown}
                     onPaste={(e) => {
-                        if (takeFiles(e.clipboardData?.files)) e.preventDefault();
+                        if (offerFiles(props.conversation.id, e.clipboardData?.files)) e.preventDefault();
                     }}
                     onDrop={(e) => {
-                        if (takeFiles(e.dataTransfer?.files)) e.preventDefault();
+                        if (offerFiles(props.conversation.id, e.dataTransfer?.files)) e.preventDefault();
                     }}
                     onDragOver={(e) => {
                         if (chatSlots().onFiles && e.dataTransfer?.types.includes("Files")) e.preventDefault();
