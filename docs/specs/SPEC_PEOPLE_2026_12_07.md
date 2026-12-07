@@ -1,6 +1,8 @@
 # Spec: People, one place for the people you know and what you share with each of them
 
-Task #49459 (spec), build #49460. Author: Rafe@narko, 2026-12-07. Status: draft, for the operator's "looks good".
+Task #49459 (spec), build #49460. Author: Rafe@narko, 2026-12-07.
+
+**Status:** active — approved; PR 1 (tables, the check, the window's commands) is built, the other PRs follow the table in section 5.
 Related: the Chat spec (`SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md`, #49450: the same pane, the Conversations section; its
 principals, delivery and trust rules are reused here, not repeated), the LAN people spec
 (`SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md`, #2848, build #2849: Lazo's, called "the LAN spec" below: the person id, the
