@@ -132,7 +132,7 @@ describe("the scenes", () => {
 
     it("open each pane a way srv accepts: pane.open for its views (against a pane opened before), the widget route for the rest", () => {
         for (const s of SCENES) {
-            const seen = new Set(["agents"]);
+            const seen = new Set(["agents", ...s.agents]);
             for (const p of s.panes) {
                 expect(seen.has(p.key), `${s.id}: ${p.key} twice`).toBe(false);
                 if (PANE_OPEN_VIEWS.has(p.view)) {
