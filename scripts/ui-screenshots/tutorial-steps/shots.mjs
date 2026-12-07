@@ -133,13 +133,15 @@ function frameShot(tutorial, frame) {
                 seeded = await seedBoard(session, { kanban: tutorial.cards });
             }
             if (frame.prompts) {
-                // One at a time: the next prompt goes in only when this agent shows it working, so a prompt cannot land in the
-                // composer of the pane that was clicked before it.
+                // One at a time: the next prompt goes in only when this agent's own pane shows the prompt, so a prompt cannot land in the
+                // composer of the pane that was clicked before it. (A "Worked" summary row is there from the launch turn, so a working
+                // row is no sign of it; the prompt's own words in the pane's transcript are.)
                 for (const name of scene.agents) {
                     const agent = agentsOf(scene.id).find((a) => a.name === name);
                     const pane = `.pane-stack:has([data-blockid="${blocks[name]}"])`;
                     await send(session, pane, agent.prompt);
-                    await waitFor(session, `!!document.querySelector(${JSON.stringify(`${pane} .agent-working-row`)})`, `${name} to start its turn`, 20000);
+                    const seen = `(document.querySelector(${JSON.stringify(pane)})?.innerText ?? "").includes(${JSON.stringify(agent.prompt.slice(0, 24))})`;
+                    await waitFor(session, seen, `${name}'s prompt to show in its own pane`, 20000);
                 }
             }
             if (frame.waitMs) await session.wait(frame.waitMs);
@@ -153,8 +155,10 @@ function frameShot(tutorial, frame) {
             const wanted = scene.agents.length + tutorial.keep.length + scene.panes.length + (frame.cards ? 1 : 0);
             if (visible.length < wanted) return `${visible.length} panes are visible; this frame has at least ${wanted}`;
             if (frame.prompts) {
-                const rows = await session.evaluate(`document.querySelectorAll(".agent-working-row").length`);
-                if (rows < scene.agents.length) return `${rows} of ${scene.agents.length} agents show a working row`;
+                // The agents caught mid-turn show a live working row, not the "Worked" summary of a finished turn (as the scenes' own check).
+                const held = agentsOf(scene.id).filter((a) => a.steps.some((st) => st.holdMs)).length;
+                const rows = await session.evaluate(`document.querySelectorAll(".agent-working-row:not(.agent-working-row--worked)").length`);
+                if (rows < held) return `${rows} agents show as working; the tutorial's scene has ${held} mid-turn`;
                 // Each agent's own prompt is in its own pane, and no pane holds another agent's prompt waiting in its queue.
                 for (const name of scene.agents) {
                     const own = agentsOf(scene.id).find((a) => a.name === name).prompt;
