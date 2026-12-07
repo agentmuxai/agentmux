@@ -70,6 +70,7 @@ export const MENU_ICON = {
     moveToComputer: "arrow-right-arrow-left",
     bundles: "layer-group",
     memory: "brain",
+    more: "ellipsis",
 } as const;
 
 export type MenuIconName = (typeof MENU_ICON)[keyof typeof MENU_ICON];

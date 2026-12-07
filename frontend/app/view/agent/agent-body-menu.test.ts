@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The agent pane's right-click menu: Seat… and Personal memory for
- * the pane's own agent, on a live agent pane and nowhere else.
+ * The agent pane's right-click menu: Agent History, Quick Fork and Shut down on top, and the agent's own
+ * settings (Seat…, Personal memory and the rest) under "More", on a live agent pane and nowhere else.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -32,7 +32,11 @@ import { MENU_ICON } from "@/app/util/menu-icons";
 import { agentBodyMenuItems, type AgentBodyMenuHost } from "./agent-body-menu";
 
 const labels = (items: ContextMenuItem[]) => items.filter((i) => i.type !== "separator").map((i) => i.label);
-const item = (items: ContextMenuItem[], label: string) => items.find((i) => i.label === label)!;
+/** The "More" submenu's rows. */
+const moreOf = (items: ContextMenuItem[]) => items.find((i) => i.label === "More")?.submenu ?? [];
+/** A row of the top level, or of "More" when it isn't at the top. */
+const item = (items: ContextMenuItem[], label: string) =>
+    items.find((i) => i.label === label) ?? moreOf(items).find((i) => i.label === label)!;
 
 function host(overrides: Partial<AgentBodyMenuHost> = {}): AgentBodyMenuHost {
     return {
@@ -56,9 +60,14 @@ describe("agentBodyMenuItems", () => {
         googleGranted = false;
     });
 
-    it("shows Seat and Personal memory after History and Quick Fork on an agent pane, with no View and no Bundles", () => {
+    it("keeps Agent History, Quick Fork and Shut down on top and puts the agent's settings under More, with no View and no Bundles", () => {
         const items = agentBodyMenuItems(host());
-        expect(labels(items)).toEqual(["Agent History", "Quick Fork", "Seat…", "Personal memory", "Starts agents without asking", "Shut down"]);
+        expect(labels(items)).toEqual(["Agent History", "Quick Fork", "More", "Shut down"]);
+        expect(items.map((i) => i.type ?? "normal")).toEqual(["normal", "normal", "separator", "submenu", "separator", "normal", "separator"]);
+        expect(labels(moreOf(items))).toEqual(["Seat…", "Personal memory", "Starts agents without asking"]);
+        // The toggles sit apart from the actions.
+        expect(moreOf(items).map((i) => i.type ?? "normal")).toEqual(["normal", "normal", "separator", "checkbox"]);
+        expect(item(items, "More").icon).toBe(MENU_ICON.more);
         expect(labels(items)).not.toContain("View…");
         expect(labels(items)).not.toContain("Bundles…");
         expect(item(items, "Seat…").icon).toBe(MENU_ICON.seat);
@@ -74,15 +83,15 @@ describe("agentBodyMenuItems", () => {
     });
 
     it("offers Move to computer after Seat only when another computer is on the LAN, and opens its modal for the pane's agent", () => {
-        expect(labels(agentBodyMenuItems(host()))).not.toContain("Move to computer…");
+        expect(labels(moreOf(agentBodyMenuItems(host())))).not.toContain("Move to computer…");
         const h = host({ otherComputers: true });
         const items = agentBodyMenuItems(h);
-        expect(labels(items).slice(0, 4)).toEqual(["Agent History", "Quick Fork", "Seat…", "Move to computer…"]);
+        expect(labels(moreOf(items)).slice(0, 2)).toEqual(["Seat…", "Move to computer…"]);
         expect(item(items, "Move to computer…").icon).toBe(MENU_ICON.moveToComputer);
         item(items, "Move to computer…").click!();
         expect(h.openModal).toHaveBeenLastCalledWith({ kind: "agent-move", agentId: "uid-x", agentName: "AgentX" });
         // No saved definition (a quick-launch pane): nothing to move.
-        expect(labels(agentBodyMenuItems(host({ otherComputers: true, hasDefinition: false })))).not.toContain("Move to computer…");
+        expect(labels(moreOf(agentBodyMenuItems(host({ otherComputers: true, hasDefinition: false }))))).not.toContain("Move to computer…");
     });
 
     it("opens Memory → Personal on the pane's own agent", () => {
@@ -100,8 +109,9 @@ describe("agentBodyMenuItems", () => {
     });
 
     it("lists a Google Always only once it was given, and takes it back", () => {
-        expect(labels(agentBodyMenuItems(host()))).not.toContain("Uses Google without asking");
+        expect(labels(moreOf(agentBodyMenuItems(host())))).not.toContain("Uses Google without asking");
         googleGranted = true;
+        expect(labels(moreOf(agentBodyMenuItems(host())))).toEqual(["Seat…", "Personal memory", "Starts agents without asking", "Uses Google without asking"]);
         const entry = item(agentBodyMenuItems(host()), "Uses Google without asking");
         expect(entry).toMatchObject({ type: "checkbox", checked: true });
         entry.click!();
@@ -134,9 +144,19 @@ describe("agentBodyMenuItems", () => {
         expect(agentBodyMenuItems(host({ meta: undefined }))).toEqual([]);
     });
 
-    it("leaves out the agent items on a quick-launch pane, which has no definition to edit", () => {
+    it("has no More row on a quick-launch pane, which has no definition to edit", () => {
         const items = agentBodyMenuItems(host({ meta: { agentId: "claude" }, hasDefinition: false }));
         expect(labels(items)).toEqual(["Agent History", "Quick Fork", "Shut down"]);
+        expect(items.some((i) => i.type === "submenu")).toBe(false);
+    });
+
+    it("lists Container limits under More only for a container agent", () => {
+        expect(labels(moreOf(agentBodyMenuItems(host())))).not.toContain("Container limits…");
+        const h = host({ meta: { agentId: "uid-x", agentName: "AgentX", agentMode: "container" } });
+        const items = agentBodyMenuItems(h);
+        expect(labels(moreOf(items)).slice(0, 2)).toEqual(["Seat…", "Container limits…"]);
+        item(items, "Container limits…").click!();
+        expect(h.openModal).toHaveBeenLastCalledWith({ kind: "agent-container-limits", agentId: "uid-x", agentName: "AgentX" });
     });
 
     it("names the agent by id when the pane has no name", () => {

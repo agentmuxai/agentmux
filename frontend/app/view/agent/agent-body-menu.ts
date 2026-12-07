@@ -3,10 +3,11 @@
 
 /**
  * The agent pane's right-click menu (`AgentViewModel.getBodyContextMenuItems`):
- * Agent History and Quick Fork for the pane's conversation, then Seat… and
- * Personal memory for the agent itself, "Starts agents without asking" (its Always
- * allow, taken back here), and Shut down, the one act that ends it
- * (closing the pane keeps it running). The pane header has no
+ * Agent History and Quick Fork for the pane's conversation and Shut down, the one act
+ * that ends the agent (closing the pane keeps it running), stay at the top; the
+ * agent's own settings are under "More": Seat…, Move to computer…, Container limits…,
+ * Personal memory, and the "without asking" toggles ("Starts agents without asking" is
+ * its Always allow, taken back here). The pane header has no
  * button of its own (SPEC_DROP_THE_AGENT_STASH_2026_10_24.md, D6). What the pane shows
  * (View) is the eye in the composer's control row, and an agent's bundles are in My Agents.
  */
@@ -45,11 +46,10 @@ export function agentBodyMenuItems(host: AgentBodyMenuHost): ContextMenuItem[] {
         },
         { label: "Quick Fork", icon: MENU_ICON.fork, click: host.quickFork },
     ];
-    // Seat and memory hang off the saved definition.
+    // The agent's own settings hang off the saved definition; they sit under "More" so the top level keeps the three things done most.
     if (host.hasDefinition) {
         const agentName = (host.meta?.["agentName"] as string | undefined) || agentId;
-        items.push(
-            { type: "separator" },
+        const more: ContextMenuItem[] = [
             {
                 label: "Seat…",
                 icon: MENU_ICON.seat,
@@ -74,6 +74,7 @@ export function agentBodyMenuItems(host: AgentBodyMenuHost): ContextMenuItem[] {
                   ]
                 : []),
             { label: "Personal memory", icon: MENU_ICON.memory, click: () => void openMemory("personal", { agentId }) },
+            { type: "separator" },
             // The card's Always allow, shown and taken back here (spec §4).
             {
                 label: "Starts agents without asking",
@@ -91,8 +92,9 @@ export function agentBodyMenuItems(host: AgentBodyMenuHost): ContextMenuItem[] {
                           click: () => void setUsesGoogleWithoutAsking(agentId, false).catch(() => {}),
                       },
                   ]
-                : [])
-        );
+                : []),
+        ];
+        items.push({ type: "separator" }, { label: "More", icon: MENU_ICON.more, type: "submenu", submenu: more });
     }
     items.push({ type: "separator" }, { label: "Shut down", icon: MENU_ICON.shutdown, click: host.shutDown }, { type: "separator" });
     return items;

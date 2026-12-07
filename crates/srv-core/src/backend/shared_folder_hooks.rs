@@ -8,7 +8,7 @@
 //! agent's git is therefore given a `core.hooksPath` ([`git_program_settings`](super::git_program_settings)) that
 //! names a directory AgentMux owns, with one hook in it: `pre-push`. That hook scans what the push would publish
 //! (the publish guard's own scan, when `gh-agent` has written one) and refuses a push that adds a file the
-//! committed `.gitattributes` marks `filter=lfs` as anything but a Git LFS pointer, since `git-lfs` is not run in
+//! committed `.gitattributes` marks `filter=lfs` as anything but a valid Git LFS pointer, since `git-lfs` is not run in
 //! such a folder (the `.gitattributes` in its tree are not read). The repository's own hooks are not run, and no other hook is there.
 //!
 //! The directory also holds `_diff`, the program `diff.external` names: git calls it for each changed file, and it
@@ -33,21 +33,33 @@ input=$(cat)
 feed() { if [ -n \"$input\" ]; then printf '%s\\n' \"$input\"; fi; }
 ";
 
-/// Refuses a push that adds, at a path the committed `.gitattributes` marks `filter=lfs`, a file that is not an LFS
-/// pointer. Reads the attributes of the pushed commit itself (`GIT_ATTR_SOURCE`); looks at the last 200 new commits of
-/// each pushed branch.
+/// Refuses a push that adds, at a path the committed `.gitattributes` marks `filter=lfs`, a file that is not a valid
+/// LFS pointer, in an ordinary commit or in what a merge's resolution introduces (a combined diff). Reads the
+/// attributes of the pushed commit itself (`GIT_ATTR_SOURCE`); looks at the last 200 new commits of each pushed branch.
 const LFS_CHECK: &str = r#"
 # A file marked filter=lfs must be a Git LFS pointer: git-lfs does not run in this folder.
-lfs_marker='version https://git-lfs.github.com/spec/v1'
+lfs_pointer_ok() {
+  [ "$(git cat-file -s "$1" 2>/dev/null || echo 99999)" -le 1024 ] || return 1
+  git cat-file blob "$1" 2>/dev/null | awk '
+    NR == 1 { if ($0 != "version https://git-lfs.github.com/spec/v1") bad = 1 }
+    $1 == "oid" { if (NF == 2 && $2 ~ /^sha256:[0-9a-f]+$/ && length($2) == 71) o++; else bad = 1 }
+    $1 == "size" { if (NF == 2 && $2 ~ /^[0-9]+$/) s++; else bad = 1 }
+    $1 !~ /^[a-z0-9.-]+$/ || NF < 2 { bad = 1 }
+    END { exit !(!bad && o == 1 && s == 1) }'
+}
 lfs_in_commit() {
-  git -c core.quotePath=false diff-tree -r --no-renames --diff-filter=AM --root --no-commit-id "$1" 2>/dev/null |
-  while read -r _ _ _ blob _ path; do
+  commit=$1
+  git -c core.quotePath=false diff-tree -c -r --no-renames --root --no-commit-id "$commit" 2>/dev/null |
+  while IFS="$(printf '\t')" read -r meta path; do
     [ -n "$path" ] || continue
-    mark=$(printf '%s\n' "$path" | GIT_ATTR_SOURCE="$1" git check-attr --stdin filter 2>/dev/null)
+    set -- $meta
+    eval "blob=\${$(($# - 1))}"
+    case "$blob" in *[!0]*) ;; *) continue ;; esac
+    [ "$(git cat-file -t "$blob" 2>/dev/null)" = blob ] || continue
+    mark=$(printf '%s\n' "$path" | GIT_ATTR_SOURCE="$commit" git check-attr --stdin filter 2>/dev/null)
     case "$mark" in *": filter: lfs") ;; *) continue ;; esac
-    head=$(git cat-file blob "$blob" 2>/dev/null | head -c "${#lfs_marker}")
-    if [ "$head" != "$lfs_marker" ]; then
-      echo "publish guard: $path is marked filter=lfs but is not a Git LFS pointer, and git-lfs does not run in this shared folder; push refused" >&2
+    if ! lfs_pointer_ok "$blob"; then
+      echo "publish guard: $path is marked filter=lfs but is not a valid Git LFS pointer, and git-lfs does not run in this shared folder; push refused" >&2
       exit 1
     fi
   done
@@ -70,6 +82,11 @@ exit 0
 const DIFF_PROGRAM: &str = r#"#!/bin/sh
 # AgentMux shared-folder diff: git's own patch of the two files, so no diff program of the folder runs.
 echo "diff --git a/$1 b/$1"
+case "$4:$7" in
+  .:*) echo "new file mode $7" ;;
+  *:.) echo "deleted file mode $4" ;;
+  *) if [ "$4" != "$7" ]; then echo "old mode $4"; echo "new mode $7"; fi ;;
+esac
 git diff --no-index --no-ext-diff --no-textconv --no-color -- "$2" "$5" | P="$1" awk '
 !s && /^--- / { s = 1; if ($0 ~ /^--- "?a\//) print "--- a/" ENVIRON["P"]; else print; next }
 s == 1 && /^\+\+\+ / { s = 2; if ($0 ~ /^\+\+\+ "?b\//) print "+++ b/" ENVIRON["P"]; else print; next }
