@@ -1252,7 +1252,7 @@ mod broadcast_core_tests {
         use crate::backend::blockcontroller::health::TurnProvenance;
         use crate::sagas::self_quit::{gate, GateRefusal};
         let text = broadcast_turn_message("agent-1", 3, "m1", "finish the PR then quit");
-        let p = |tainted| TurnProvenance { origin: MessageOrigin::broadcast().turn_origin(), tainted, user_text: Some(text.clone()), broadcast: true };
+        let p = |tainted| TurnProvenance { origin: MessageOrigin::broadcast().turn_origin(), tainted, user_text: Some(text.clone()), broadcast: true, chat: false };
         assert_eq!(gate(Some(&p(false)), "then quit"), Ok(()));
         assert_eq!(gate(Some(&p(false)), "delete everything"), Err(GateRefusal::InstructionMismatch));
         assert_eq!(gate(Some(&p(true)), "then quit"), Err(GateRefusal::Tainted));
