@@ -20,7 +20,7 @@ function GrantList(props: { grants: string[]; label: string; lead: string; name:
     return (
         <Show when={props.grants.length > 0}>
             <div class="vault-grants" aria-label={props.label}>
-                <span class="warden-manager-dim">{props.lead}</span>
+                <span class="warden-manager-dim vault-grants__lead">{props.lead}</span>
                 <For each={props.grants}>
                     {(grant) => (
                         <span class="vault-grant" data-origin={grant}>

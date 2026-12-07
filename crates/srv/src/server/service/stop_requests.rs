@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! What the service route's `QuitAgent` and `ShutdownAgent` may ask of the person: the same who-may-stop-whom as
-//! `Stop agents` (asked by an agent the token names, of an agent's pane that is not the caller's own), one countdown
-//! per agent, and a limit on the countdowns one caller opens.
+//! `Stop agents` (`app_api::stop_rule`: asked by an agent the token names, of an agent's pane that is not the caller's
+//! own), one countdown per agent, and a limit on the countdowns one caller opens.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{LazyLock, Mutex};
 
-use crate::backend::obj::Block;
 use crate::backend::service::WebReturnType;
+use crate::server::app_api::stop_rule::{self, Asker};
 use crate::server::AppState;
 use agentmux_common::time::now_ms;
 
@@ -55,15 +55,6 @@ fn refused(text: String) -> WebReturnType {
     WebReturnType::error(text)
 }
 
-/// The agent a pane belongs to.
-fn agent_of(state: &AppState, block_id: &str) -> Option<String> {
-    let from_meta = || {
-        let block = state.mstore.get::<Block>(block_id).ok().flatten()?;
-        Some(crate::backend::obj::meta_get_string(&block.meta, "agentId", "")).filter(|id| !id.is_empty())
-    };
-    state.reactive_handler.get_agent_by_block(block_id).map(|a| a.agent_id).or_else(from_meta)
-}
-
 /// Opens the person's countdown for the agent in `block_id`, in the name of the agent the request's token names, or
 /// says why not.
 pub(super) fn ask_the_person_to_stop(state: &AppState, block_id: &str, caller_uid: Option<&str>, method: &str) -> Result<WebReturnType, WebReturnType> {
@@ -75,14 +66,11 @@ pub(super) fn ask_the_person_to_stop(state: &AppState, block_id: &str, caller_ui
     if crate::backend::blockcontroller::get_controller(block_id).is_none() {
         return Err(refused(format!("{method}: no running agent in block {block_id}")));
     }
-    if !crate::sagas::orphan_reaper::is_agent_block(state, block_id) {
-        return Err(refused(format!("{method}: not an agent pane: close it with Stop with action \"pane\"")));
-    }
     let Some(by) = state.mstore.agent_names_by_id(uid).ok().flatten().map(|row| row.slug).filter(|slug| !slug.is_empty()) else {
         return Err(refused(format!("{method}: FORBIDDEN: the token's agent is unknown")));
     };
-    if agent_of(state, block_id).is_some_and(|target| target == uid || target == by) {
-        return Err(refused(format!("{method}: your own block: to end your own session use Stop with action \"self\"")));
+    if let Some(refusal) = stop_rule::refusal(state, block_id, &Asker::new([uid.to_string(), by.clone()], None)) {
+        return Err(refused(format!("{method}: {}", refusal.pointer())));
     }
     // A request for an agent that already has a countdown joins it and opens nothing, so it needs no room; only a
     // countdown that is opened is counted.

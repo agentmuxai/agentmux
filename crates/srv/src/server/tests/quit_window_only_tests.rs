@@ -303,3 +303,23 @@ async fn the_service_route_no_longer_answers_a_shutdown_preview_to_anyone() {
     }
     blockcontroller::delete_controller(&pane);
 }
+
+#[tokio::test]
+async fn the_service_route_refuses_every_pane_of_the_callers_own_agent_and_asks_about_the_one_beside_it() {
+    let state = test_state();
+    known_agent(&state, "uid-quit-sibling");
+    let (first, _) = running_pane(&state, "agent", "uid-quit-sibling");
+    let (second, _) = running_pane(&state, "agent", "uid-quit-sibling");
+    let (beside, _) = running_pane(&state, "agent", "target-beside");
+    for own in [&first, &second] {
+        let reply = quit_as(&state, own, Some("uid-quit-sibling")).await;
+        assert!(!reply.success && reply.error.as_deref().unwrap_or_default().contains("Stop with action \"self\""), "{reply:?}");
+        assert!(ps::active_for(own).is_none());
+    }
+    let reply = quit_as(&state, &beside, Some("uid-quit-sibling")).await;
+    assert!(reply.success, "{reply:?}");
+    ps::keep(&state, &beside, &request_id(&reply));
+    for block_id in [first, second, beside] {
+        blockcontroller::delete_controller(&block_id);
+    }
+}

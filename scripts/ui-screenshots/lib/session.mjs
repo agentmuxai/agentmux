@@ -10,22 +10,37 @@
 
 import { CAPTURE_SCALE } from "./crisp.mjs";
 
-export async function findMainTarget(port) {
+/** A page served by the app itself (a Browser pane's web page is a page target too, on its own external URL). */
+const isApp = (t) => /^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(t.url);
+/** The window's title is the tab's, then `- AgentMux` (just `AgentMux` before the app has named a tab). */
+const hasAppTitle = (t) => /(^|\s-\s)AgentMux$/.test((t.title ?? "").trim());
+
+/**
+ * The main window among CDP page targets. Its URL has no windowLabel= query param (pool and floating-pool pre-warmed
+ * windows always do: ?windowLabel=...&pool=1 or &pane-pool=1), and it is served by the app. A Browser pane restored on
+ * a loopback address (a dev server of someone's own, 127.0.0.1:46421) meets both tests and can come first in the list,
+ * so when more than one page qualifies the one titled like the app wins, then the one on the Vite port, then the one on
+ * `localhost` (where the dev build's Vite serves it; a Browser pane is usually on 127.0.0.1). A tie keeps list order.
+ */
+export function pickMainTarget(targets, { vitePort } = {}) {
+    const candidates = targets.filter((t) => t.type === "page" && isApp(t) && !t.url.includes("windowLabel="));
+    const score = (t) => {
+        const url = new URL(t.url);
+        return (hasAppTitle(t) ? 4 : 0) + (vitePort != null && url.port === String(vitePort) ? 2 : 0) + (url.hostname === "localhost" ? 1 : 0);
+    };
+    let best = null;
+    for (const t of candidates) if (best == null || score(t) > score(best)) best = t;
+    return best;
+}
+
+export async function findMainTarget(port, opts) {
     const res = await fetch(`http://127.0.0.1:${port}/json`);
     const targets = await res.json();
-    const pages = targets.filter((t) => t.type === "page");
-    // The main window's URL has no windowLabel= query param — pool/
-    // floating-pool pre-warmed windows always do (?windowLabel=...&pool=1
-    // or &pane-pool=1), confirmed live across every instance inspected
-    // this session.
-    // A Browser pane's web page is a page target too, on its own (external)
-    // URL, so the main window is also the one served by the app itself.
-    const isApp = (t) => /^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(t.url);
-    const main = pages.find((t) => isApp(t) && !t.url.includes("windowLabel="));
+    const main = pickMainTarget(targets, opts);
     if (!main) {
         throw new Error(
             `No main-window CDP target found on port ${port}. Targets seen:\n` +
-                pages.map((p) => `  ${p.title} — ${p.url}`).join("\n")
+                targets.filter((t) => t.type === "page").map((p) => `  ${p.title} — ${p.url}`).join("\n")
         );
     }
     return main;

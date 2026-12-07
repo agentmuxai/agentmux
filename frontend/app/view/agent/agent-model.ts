@@ -23,6 +23,7 @@ import { leavePaneAgent } from "./leave-pane-agent";
 import type { LaunchOverrides } from "./launch-overrides";
 import { deriveSlug } from "./agent-slug";
 import { isHarnessProvider } from "./harness-options";
+import { recallHarnessChoice } from "./remembered-runtime";
 import { checkNodejsForProvider, ensureProviderAuthDir, resolveCliBin, resolveEffectiveLaunchProvider, resolveLaunchRuntime, commitLaunch } from "./agent-launch-env";
 import { resolveForkSessionArgs } from "./fork-session-args";
 import { HISTORY_TAB_FOR_META_KEY, historyTabLabel } from "./open-history-tab";
@@ -545,6 +546,8 @@ export class AgentViewModel {
             const finalWorkDir = await allocateLaunchWorkDir({ agent, overrides, workDir, instanceName, agentMode });
             markAgentOpen(blockId, "config");
             const agentColor = launchAgentColor(agent, contentMap);
+            // An ACP harness starts on the model and effort last picked on it: a fork's carried pick, else the agent's remembered one.
+            const harnessChoice = isHarnessProvider(provider.id) ? (overrides?.harnessChoice ?? (await recallHarnessChoice(agent.id))) : undefined;
             const meta = buildLaunchMeta({
                 agent,
                 effectiveProvider,
@@ -558,6 +561,7 @@ export class AgentViewModel {
                 finalWorkDir,
                 envVars,
                 runtimeConfig,
+                harnessChoice,
                 continueSid: forkSessionArgs.continueSessionId,
                 contentMap,
                 agentColor,

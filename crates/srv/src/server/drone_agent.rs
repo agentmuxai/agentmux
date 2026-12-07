@@ -270,12 +270,18 @@ pub(crate) fn tree_entries(state: &AppState, graph: &crate::drone::types::DroneG
             }
         }
         if next.is_empty() {
-            break;
+            return out;
         }
         level = next;
     }
+    // Drones are still being called past the depth followed: what they read is not known, so it reads as a credential
+    // nobody can use (`vault_refusal` refuses it, `output_withheld` withholds for it).
+    out.push(TOO_DEEP.to_string());
     out
 }
+
+/// The entry `tree_entries` names for a chain of called drones deeper than `CALL_DEPTH`. It is no Vault entry.
+const TOO_DEEP: &str = "(calls nested deeper than the check follows)";
 
 pub(crate) fn vault_refusal(state: &AppState, graph: &crate::drone::types::DroneGraph, agent: &str) -> Option<String> {
     let entries = tree_entries(state, graph);
