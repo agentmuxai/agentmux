@@ -6,6 +6,7 @@ import { mpsReconnectHandler } from "@/app/store/mps";
 
 import { RpcRouter } from "@/app/store/rpc-router";
 import { getWSServerEndpoint } from "@/util/endpoints";
+import { noteClosedRpc, noteOpenRpc } from "./ws-slow-handler";
 import { addWSReconnectHandler, globalWS, initGlobalWS } from "./ws";
 
 let DefaultRouter: RpcRouter;
@@ -42,6 +43,7 @@ async function* rpcResponseGenerator(
         command: command,
         msgFn: msgFn,
     });
+    noteOpenRpc(reqid, command);
     yield null;
     try {
         while (true) {
@@ -66,6 +68,7 @@ async function* rpcResponseGenerator(
         }
     } finally {
         openRpcs.delete(reqid);
+        noteClosedRpc(reqid);
         if (timeoutId != null) {
             clearTimeout(timeoutId);
         }
