@@ -1,6 +1,6 @@
 # Spec: Several people on one LAN, and a pairing-code gate before another machine is trusted (task #2848; build #2849)
 
-**Status:** approved 2026-12-07. Written against agentmux `main` at `8357099d15`. Author: Lazo@Area54. Security review of sections 4 to 8: AgentY.
+**Status:** active, approved 2026-12-07 (the build is in progress). Written against agentmux `main` at `8357099d15`. Author: Lazo@Area54. Security review of sections 4 to 8: AgentY.
 **Builds on:** `SPEC_LAN_KEY_CONTINUITY_2026_10_29.md` (the trusted-install rule and the pins), `SPEC_JEKT_LAN_TIER_SIGNING_2026_08_15.md` (the agent keys and the markers), `SPEC_LAN_JEKT_SIGNED_BY_SRV_2026_10_25.md`, `SPEC_WAN_JEKT_VERIFICATION_2026_09_24.md` (the install key and the account's directory), `SPEC_VAULT_SHARED_ACROSS_MACHINES_LAN_AND_CLOUD_2026_11_01.md` §8.2 (the code that both screens show).
 **Used by:** the Chat spec (#49450), which needs the person, the verdict and the gate of sections 3, 6 and 9.
 
