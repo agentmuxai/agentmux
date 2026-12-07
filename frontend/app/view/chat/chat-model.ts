@@ -1,0 +1,81 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// What the Chat pane reads and shows (the Chat spec §3.2, §4.1). These mirror the types the
+// store's RPC returns (chat.list, chat.read, chat:changed); the pane works on these and a client (chat-client.ts) maps the
+// wire onto them, so a change in the wire is one file.
+
+export type ChatPrincipalKind = "person" | "agent";
+export type ChatConversationKind = "channel" | "dm" | "group" | "system";
+/** The jekt delivery states: a message never reads as delivered before a tier took it (spec §2.4, §3.4.3). */
+export type ChatMessageState = "sending" | "delivered" | "held" | "failed";
+
+export interface ChatPrincipal {
+    kind: ChatPrincipalKind;
+    id: string;
+    name: string;
+}
+
+export interface ChatMember {
+    principal: ChatPrincipal;
+    role: "owner" | "member";
+    joined: number;
+}
+
+export interface ChatReaction {
+    emoji: string;
+    by: ChatPrincipal[];
+}
+
+export interface ChatMessage {
+    /** A ULID: sorts by time and is the cursor for reading and marking read. */
+    id: string;
+    conversation: string;
+    author: ChatPrincipal;
+    body: string;
+    reply_to?: string;
+    created: number;
+    edited?: number;
+    /** A tombstone: the body is gone and the timeline says so. */
+    deleted: boolean;
+    state: ChatMessageState;
+    reactions: ChatReaction[];
+    /** How it came (a bridge, an agent's tool); absent for a message typed in a Chat pane. */
+    via?: string;
+    /** The sender's own id for a message the pane sent, so the stored one replaces the pending one. */
+    client_id?: string;
+}
+
+export interface ChatConversation {
+    id: string;
+    kind: ChatConversationKind;
+    name: string;
+    topic?: string;
+    unread: number;
+    /** Unread messages that mention the signed-in person. */
+    mentions: number;
+    muted: boolean;
+    last_message_at: number;
+    retention_days?: number;
+    system_ref?: string;
+    members: ChatMember[];
+}
+
+/** The one pushed event: a conversation changed (a new or changed message, new counts). Nothing polls. */
+export interface ChatChanged {
+    conversation: string;
+    message?: ChatMessage;
+    unread: number;
+    mentions: number;
+}
+
+/** The text cap of a message (spec §4.4). */
+export const CHAT_MAX_BODY = 8 * 1024;
+
+/** The sections of the rail, in order, and the conversation kinds each holds (spec §4.8: "Channels", "Messages", "Groups"). */
+export const RAIL_SECTIONS = [
+    { id: "channels", labelKey: "chat.rail.channels", kinds: ["channel"] },
+    { id: "messages", labelKey: "chat.rail.messages", kinds: ["dm"] },
+    { id: "groups", labelKey: "chat.rail.groups", kinds: ["group"] },
+    { id: "system", labelKey: "chat.rail.system", kinds: ["system"] },
+] as const satisfies readonly { id: string; labelKey: string; kinds: readonly ChatConversationKind[] }[];
