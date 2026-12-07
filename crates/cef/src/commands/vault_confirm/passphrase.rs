@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
-use ring::rand::{SecureRandom, SystemRandom};
+use ring::rand::SystemRandom;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -110,9 +110,7 @@ fn derive(passphrase: &str, salt: &[u8], m: u32, t: u32, p: u32) -> Result<Zeroi
 }
 
 fn random<const N: usize>() -> Result<[u8; N], String> {
-    let mut out = [0u8; N];
-    SystemRandom::new().fill(&mut out).map_err(|_| "this computer gave no random numbers".to_string())?;
-    Ok(out)
+    ring::rand::generate::<[u8; N]>(&SystemRandom::new()).map(|r| r.expose()).map_err(|_| "this computer gave no random numbers".to_string())
 }
 
 fn key(raw: &[u8]) -> Result<LessSafeKey, String> {
