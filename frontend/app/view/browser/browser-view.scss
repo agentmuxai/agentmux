@@ -898,8 +898,8 @@ $browser-nav-stack-below: 388px;
 
 // The loading mark in the nav bar (browser-nav-parts.tsx's LoadMark) shown for a load after the pane has painted: the
 // four blocks alone, no background of any kind, at 90% opacity (the operator's number), over the bar's own colour. It
-// takes no clicks. Its slot is always there, so the bar does not shift while a page loads. The spinner's own pulse
-// keeps running, but only in size: its opacity pulse is off, because the mark is held at one strength.
+// takes no clicks. Its slot is always there, so the bar does not shift while a page loads. The spinner's own loading
+// animation (the blocks flipping) runs at this size.
 .browser-load-mark {
     flex: 0 0 auto;
     width: 20px;
@@ -917,10 +917,6 @@ $browser-nav-stack-below: 388px;
         width: 18px;
         height: 18px;
         opacity: 1;
-        animation: am-breathe var(--duration-breathe) var(--ease-in-out) infinite;
-        @include mixins.when-motion-reduced(status) {
-            animation: none;
-        }
     }
 }
 

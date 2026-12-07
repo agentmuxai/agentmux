@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 @use "../mixins.scss";
+@use "logo-flip";
 
-// Same pulse timing/easing as index.html's #startup-loading — keep them in
-// sync if either changes, they're meant to read as the same brand moment.
+// The loading animation: each of the four blocks flips on its own axis, with a short wind-up first. The stops are generated
+// (scripts/gen-logo-flip.mjs makes _logo-flip.scss and the same animation in index.html's #startup-loading); keep them in
+// sync by running that script, which a test checks.
 
 .brain-spinner {
     @include mixins.flex-center;
@@ -15,15 +17,15 @@
         width: 64px;
         height: 64px;
         opacity: 0.9;
-        animation: brain-spinner-pulse var(--duration-breathe) var(--ease-in-out) infinite;
-        // See index.html's #startup-loading svg comment: without a dedicated
-        // GPU layer, Chromium can re-rasterize the SVG every animation frame,
-        // which reads as a flicker instead of a pulse.
-        will-change: transform, opacity;
+        // The turn is on the rects, each on its own GPU layer (will-change in the mixin): without a dedicated layer
+        // Chromium can re-rasterize the SVG every animation frame, which reads as a flicker instead of a turn.
+        @include logo-flip.logo-flip-rects;
 
         // Reduced treatment (status), dormant under the motion policy.
         @include mixins.when-motion-reduced(status) {
-            animation: none;
+            rect {
+                animation: none;
+            }
         }
     }
 
@@ -38,9 +40,4 @@
             transition: none;
         }
     }
-}
-
-@keyframes brain-spinner-pulse {
-    0%, 100% { opacity: 0.9; transform: scale(1) translateZ(0); }
-    50%       { opacity: 0.65; transform: scale(0.97) translateZ(0); }
 }
