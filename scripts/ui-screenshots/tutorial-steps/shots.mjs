@@ -126,6 +126,9 @@ function frameShot(tutorial, frame) {
             await session.setViewport(SCENE_VIEWPORT);
             await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": false, "notify:waiting:toast": false, "term:disablewebgl": true })`);
             await session.pressKey("Escape");
+            // What a frame never shows: the host's own status bar (its disk warning, its build tag), the editor's tooling banner and chip, and the resume preflight.
+            // First, so the layout the board is sized in is the layout of the picture.
+            await session.evaluate(`(() => { const s = document.createElement("style"); s.id = "tutorial-steps-style"; s.textContent = ".agent-resume-preflight, .editor-lsp-banner, .editor-lsp-status, .status-bar { display: none !important; }"; document.head.appendChild(s); })()`);
             // The agents the suite's setup makes for the picker are not in this tutorial: Swarm lists only the ones it is about.
             for (const name of PICKER_AGENTS) await deleteAgent(session, name);
             // What a scripted agent shows but cannot do (its Edit writes nothing) is written here, before the panes that show the file.
@@ -205,10 +208,10 @@ function frameShot(tutorial, frame) {
             if (frame.waitMs) await session.wait(frame.waitMs);
             // A browser pane's page is a native view a window screenshot leaves out: laid over its pane as a picture, last, once the layout is settled.
             await compositeBrowserPanes(session, browsers);
-            await session.evaluate(`(() => { const s = document.createElement("style"); s.id = "tutorial-steps-style"; s.textContent = ".agent-resume-preflight, .editor-lsp-banner, .editor-lsp-status { display: none !important; }"; document.head.appendChild(s); })()`);
             await session.parkMouse();
         },
         verify: async (session) => {
+            if (await session.evaluate(`!!document.querySelector(".status-bar")?.offsetHeight`)) return "the host's status bar is still on screen";
             const visible = (await session.evaluate(VISIBLE_BLOCK_IDS)).split(",").filter(Boolean);
             const wanted = scene.agents.length + tutorial.keep.length + scenePanes.length + (frame.cards ? 1 : 0);
             if (visible.length < wanted) return `${visible.length} panes are visible; this frame has at least ${wanted}`;
