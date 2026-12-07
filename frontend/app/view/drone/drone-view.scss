@@ -105,7 +105,7 @@
 }
 
 // Narrow: name and buttons share the first row, the node types take the full row under them.
-@container (max-width: 640px) {
+@container (max-width: 960px) {
     .drone-bar-name {
         order: 1;
         flex: 1 1 120px;

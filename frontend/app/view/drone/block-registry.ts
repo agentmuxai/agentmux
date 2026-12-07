@@ -220,7 +220,7 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
     },
     join: {
         kind: "join",
-        emoji: "🔀",
+        emoji: "🔗",
         label: "Join",
         description: "Bring branches that split back together. mode: all (default), any or n_of_m (with n). on_branch_error: fail (default) or skip, which leaves a failed branch out. What each branch said is {{this.outputs.<block>}}.",
         color: "#64748b", // colour: fixed (the block's identity colour)
@@ -295,8 +295,14 @@ export const BLOCK_KINDS: BlockKind[] = [
     "app_query",
     "spawn",
     "api",
+    "run",
+    "transform",
     "condition",
     "once",
+    "join",
+    "foreach",
+    "wait",
+    "drone",
     "approval",
     "response",
 ];
