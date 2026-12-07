@@ -231,6 +231,14 @@ async function main() {
                 }
             } catch (err) {
                 lastErr = err;
+                // What was on screen when the shot failed, next to the manifest: a failure line alone can't say what the layout looked like,
+                // and the cleanup below puts the instance back to its default.
+                try {
+                    const { data } = await session.send("Page.captureScreenshot", { format: "png" }, 20000);
+                    writeFileSync(join(args.out, `FAILED-${shot.id}-attempt${attempt}.png`), Buffer.from(data, "base64"));
+                } catch {
+                    // The failure itself is reported below; a missing picture of it is not another one.
+                }
             }
             // SHOTS_DEBUG=keep leaves the shot's state in place to inspect.
             if (process.env.SHOTS_DEBUG === "keep") break;
