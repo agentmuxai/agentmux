@@ -48,9 +48,10 @@ async function start({ driver, adapter, ctx }) {
     const baseline = baselineOf(await driver.processSnapshot());
     const settings = await adapter.settings(ctx);
     const launched = await adapter.launch({ ...ctx, ...settings });
-    const rule = adapter.processTree(ctx, launched);
+    const rule = { ...adapter.processTree(ctx, launched), rootKeys: new Set() };
     const t0 = launched.startedAt;
     const pids = async () => members(await driver.processSnapshot(), rule, t0, baseline).map((p) => p.pid);
+    await pids();
     return { baseline, launched, rule, t0, pids };
 }
 
@@ -62,34 +63,53 @@ async function finish({ driver, adapter, ctx }, run) {
     return left.length;
 }
 
-const offset = (t, t0) => (t == null ? null : Math.max(0, Math.round(t - t0)));
+/** A marker's time after the launch, or null when it was not reached; a value that is not a time counts as not reached. */
+const offset = (t, t0) => (Number.isFinite(t) ? Math.max(0, Math.round(t - t0)) : null);
+
+/** Runs `body` with the product started; the product and its tree are ended whether `body` finishes or throws. */
+async function within(env, s, body) {
+    let value;
+    try {
+        value = await body();
+    } catch (err) {
+        await finish(env, s).catch(() => {});
+        throw err;
+    }
+    return { value, ended: await finish(env, s) };
+}
+
+/** Whether the run, begun at `t0`, is inside its time cap; a run given no cap is always inside it. */
+const insideCap = (driver, t0, capMs) => capMs == null || driver.now() - t0 <= capMs;
 
 /**
  * A launch run (`kind` first, cold or warm): T1 the first window, T2 its first content, T3 the first echoed input, T4 the
- * agent ready, each in milliseconds after the launch. Returns `{ run }`, or `{ skipped }` when the host was not quiet.
+ * agent ready, each in milliseconds after the launch. `capMs` (none by default) is the run's time cap. Returns `{ run }`, or
+ * `{ skipped }` when the host was not quiet. The product is ended however the run goes.
  */
 export async function runLaunch(opts) {
-    const { driver, adapter, host, kind, ctx, timeoutMs = MARKER_TIMEOUT_MS } = opts;
+    const { driver, adapter, host, kind, ctx, timeoutMs = MARKER_TIMEOUT_MS, capMs = null } = opts;
     const quiet = await driver.quiesce();
     if (!quiet.ok) return { skipped: quiet.reason };
     if (kind === "cold") await driver.prepareCold(host);
     const run = await base({ ...opts, startedAt: Date.now() });
     const s = await start({ driver, adapter, ctx });
     const watch = { pids: s.pids, since: s.t0, timeoutMs };
-    const [window, ready] = await Promise.all([
-        (async () => {
-            const t1 = await driver.firstWindow(watch);
-            const t2 = t1 == null ? null : await driver.firstContent({ ...watch, t1 });
-            const t3 = t2 == null ? null : await driver.firstEcho({ ...watch, t1 });
-            return { t1, t2, t3 };
-        })(),
-        adapter.ready(ctx, s.launched, { pids: s.pids, timeoutMs }),
-    ]);
-    run.markers = { t1Ms: offset(window.t1, s.t0), t2Ms: offset(window.t2, s.t0), t3Ms: offset(window.t3, s.t0), t4Ms: offset(ready, s.t0) };
-    const ended = await finish({ driver, adapter, ctx }, s);
+    const { value: markers, ended } = await within({ driver, adapter, ctx }, s, async () => {
+        const [window, ready] = await Promise.all([
+            (async () => {
+                const t1 = await driver.firstWindow(watch);
+                const t2 = t1 == null ? null : await driver.firstContent({ ...watch, t1 });
+                const t3 = t2 == null ? null : await driver.firstEcho({ ...watch, t1 });
+                return { t1, t2, t3 };
+            })(),
+            adapter.ready(ctx, s.launched, { pids: s.pids, timeoutMs }),
+        ]);
+        return { t1Ms: offset(window.t1, s.t0), t2Ms: offset(window.t2, s.t0), t3Ms: offset(window.t3, s.t0), t4Ms: offset(ready, s.t0) };
+    });
+    run.markers = markers;
     run.product.versionAtEnd = await adapter.version();
     if (ended > 0) run.notes.push(`${ended} process(es) were still running after the product quit and were ended`);
-    return { run: judgeRun(run, { quiesced: true, withinCap: true, processGaps: 0 }) };
+    return { run: judgeRun(run, { quiesced: true, withinCap: insideCap(driver, s.t0, capMs), processGaps: 0 }) };
 }
 
 /**
@@ -97,28 +117,32 @@ export async function runLaunch(opts) {
  * settled and sampled in turn. `states` picks which to take.
  */
 export async function runMemory(opts) {
-    const { driver, adapter, ctx, states = ["S0", "S1", "S5", "SW"], workload = "W1", intervalMs = 1000 } = opts;
+    const { driver, adapter, ctx, states = ["S0", "S1", "S5", "SW"], workload = "W1", intervalMs = 1000, capMs = null } = opts;
     const quiet = await driver.quiesce();
     if (!quiet.ok) return { skipped: quiet.reason };
     const run = await base({ ...opts, startedAt: Date.now(), kind: "memory" });
     const s = await start({ driver, adapter, ctx });
     const common = { rule: s.rule, launchedAt: s.t0, baseline: s.baseline, intervalMs };
     let gaps = 0;
-    await adapter.ready(ctx, s.launched, { pids: s.pids, timeoutMs: MARKER_TIMEOUT_MS });
-    for (const name of states) {
-        let until = null;
-        if (name === "S1") await adapter.session(ctx, 1, {});
-        if (name === "S5") await adapter.session(ctx, 5, {});
-        if (name === "SW") until = adapter.session(ctx, 5, { workload });
-        if (name !== "SW") await driver.sleep(STATE_SETTLE_SECONDS * 1000);
-        const r = await sampleFor(driver, { ...common, seconds: STATE_SAMPLE_SECONDS, until });
-        if (until) await until;
-        run.states[name] = { samples: r.samples, processCount: r.processCount };
-        gaps += r.partials;
-    }
-    await finish({ driver, adapter, ctx }, s);
+    let agentReady = true;
+    const { ended } = await within({ driver, adapter, ctx }, s, async () => {
+        agentReady = Number.isFinite(await adapter.ready(ctx, s.launched, { pids: s.pids, timeoutMs: MARKER_TIMEOUT_MS }));
+        if (!agentReady) return;
+        for (const name of states) {
+            let until = null;
+            if (name === "S1") await adapter.session(ctx, 1, {});
+            if (name === "S5") await adapter.session(ctx, 5, {});
+            if (name === "SW") until = adapter.session(ctx, 5, { workload });
+            if (name !== "SW") await driver.sleep(STATE_SETTLE_SECONDS * 1000);
+            const r = await sampleFor(driver, { ...common, seconds: STATE_SAMPLE_SECONDS, until });
+            if (until) await until;
+            run.states[name] = { samples: r.samples, processCount: r.processCount };
+            gaps += r.partials;
+        }
+    });
     run.product.versionAtEnd = await adapter.version();
-    return { run: judgeRun(run, { quiesced: true, withinCap: true, processGaps: gaps }) };
+    if (ended > 0) run.notes.push(`${ended} process(es) were still running after the product quit and were ended`);
+    return { run: judgeRun(run, { quiesced: true, withinCap: insideCap(driver, s.t0, capMs), processGaps: gaps, agentReady }) };
 }
 
 /**
@@ -126,31 +150,33 @@ export async function runMemory(opts) {
  * block is the median of a short sample taken then.
  */
 export async function runGrowth(opts) {
-    const { driver, adapter, ctx, minutes = 60, blockMinutes = 5, workload = "W1", intervalMs = 1000 } = opts;
+    const { driver, adapter, ctx, minutes = 60, blockMinutes = 5, workload = "W1", intervalMs = 1000, capMs = (minutes + blockMinutes) * 60000 + MARKER_TIMEOUT_MS } = opts;
     const quiet = await driver.quiesce();
     if (!quiet.ok) return { skipped: quiet.reason };
     const run = await base({ ...opts, startedAt: Date.now(), kind: "growth" });
     const s = await start({ driver, adapter, ctx });
     const common = { rule: s.rule, launchedAt: s.t0, baseline: s.baseline, intervalMs };
-    await adapter.ready(ctx, s.launched, { pids: s.pids, timeoutMs: MARKER_TIMEOUT_MS });
-    await adapter.session(ctx, 5, {});
     const blocks = [];
     let gaps = 0;
-    const deadline = driver.now() + minutes * 60000;
-    for (let i = 0; i < minutes / blockMinutes; i++) {
-        const blockEnd = driver.now() + blockMinutes * 60000;
-        const work = adapter.session(ctx, 5, { workload });
-        await work;
-        const left = blockEnd - driver.now() - GROWTH_SAMPLE_SECONDS * 1000;
-        if (left > 0) await driver.sleep(left);
-        const r = await sampleFor(driver, { ...common, seconds: GROWTH_SAMPLE_SECONDS });
-        gaps += r.partials;
-        const m = median(r.samples);
-        if (m != null) blocks.push(m);
-        if (driver.now() > deadline + blockMinutes * 60000) break;
-    }
+    let agentReady = true;
+    const { ended } = await within({ driver, adapter, ctx }, s, async () => {
+        agentReady = Number.isFinite(await adapter.ready(ctx, s.launched, { pids: s.pids, timeoutMs: MARKER_TIMEOUT_MS }));
+        if (!agentReady) return;
+        await adapter.session(ctx, 5, {});
+        const deadline = driver.now() + minutes * 60000;
+        for (let i = 0; i < minutes / blockMinutes && driver.now() < deadline; i++) {
+            const blockEnd = driver.now() + blockMinutes * 60000;
+            await adapter.session(ctx, 5, { workload });
+            const left = blockEnd - driver.now() - GROWTH_SAMPLE_SECONDS * 1000;
+            if (left > 0) await driver.sleep(left);
+            const r = await sampleFor(driver, { ...common, seconds: GROWTH_SAMPLE_SECONDS });
+            gaps += r.partials;
+            const m = median(r.samples);
+            if (m != null) blocks.push(m);
+        }
+    });
     run.growth = { blockMinutes, blocks };
-    await finish({ driver, adapter, ctx }, s);
     run.product.versionAtEnd = await adapter.version();
-    return { run: judgeRun(run, { quiesced: true, withinCap: true, processGaps: gaps }) };
+    if (ended > 0) run.notes.push(`${ended} process(es) were still running after the product quit and were ended`);
+    return { run: judgeRun(run, { quiesced: true, withinCap: insideCap(driver, s.t0, capMs), processGaps: gaps, agentReady }) };
 }

@@ -20,7 +20,7 @@ export const ADAPTER_METHODS = {
     version: "the installed version, read from the product itself",
     settings: "the files, flags and environment that turn telemetry and auto-update off and point it at the mock endpoint",
     launch: "start the product with the run's private data folder; return its root process",
-    ready: "resolve when a prompt sent through the supported channel is accepted, with the evidence seen",
+    ready: "resolve with the driver-clock time (a number) when a prompt sent through the supported channel is accepted, or null if it was not accepted within the timeout",
     processTree: "the roots and the rule for belonging: descendants, install path, known detached daemons",
     session: "start n agent sessions (or n instances) and drive the workload turns",
     stop: "quit cleanly, then confirm the tree and its daemons are gone",

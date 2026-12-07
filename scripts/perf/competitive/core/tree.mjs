@@ -14,18 +14,24 @@ export const keyOf = (p) => `${p.pid}@${p.startedAt}`;
 
 /**
  * The members of the product's tree in `snapshot`.
- * `rule`: `{ roots: [pid], installPath?: string, daemons?: [name] }`; `launchedAt`: when the product was started (the
- * driver's clock), `baseline`: the keys of the processes that were already running. Returns `[process]` in pid order.
+ * `rule`: `{ roots: [pid], installPath?: string, daemons?: [name], rootKeys?: Set }`; `launchedAt`: when the product was started
+ * (the driver's clock), `baseline`: the keys of the processes that were already running. Returns `[process]` in pid order.
+ * A root is known by its key (pid and start time), recorded in `rule.rootKeys` the first time it is seen, so a process that
+ * later reuses a root's pid is not taken for the root. A caller that samples more than once passes a `rootKeys` set to keep.
  */
 export function members(snapshot, rule, launchedAt, baseline = new Set()) {
     const byPid = new Map(snapshot.map((p) => [p.pid, p]));
     const install = rule.installPath ? norm(rule.installPath).replace(/\/?$/, "/") : null;
     const daemons = new Set((rule.daemons ?? []).map(stem));
-    const roots = new Set(rule.roots);
+    const rootKeys = rule.rootKeys ?? new Set();
+    for (const pid of rule.roots) {
+        const root = byPid.get(pid);
+        if (root && !baseline.has(keyOf(root)) && ![...rootKeys].some((k) => k.startsWith(`${pid}@`))) rootKeys.add(keyOf(root));
+    }
     const isMember = new Map();
 
     const viaParent = (p, seen = new Set()) => {
-        if (roots.has(p.pid)) return true;
+        if (rootKeys.has(keyOf(p))) return true;
         if (seen.has(p.pid)) return false;
         seen.add(p.pid);
         const parent = byPid.get(p.ppid);

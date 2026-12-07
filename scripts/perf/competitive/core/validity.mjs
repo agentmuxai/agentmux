@@ -15,12 +15,13 @@ const LAUNCH_KINDS = new Set(["first", "cold", "warm"]);
 
 /**
  * The reasons `run` is not valid, from the run itself and the facts the driver observed about it:
- * `{ quiesced: boolean, withinCap: boolean, processGaps: number }`. An empty list means the run counts.
+ * `{ quiesced: boolean, withinCap: boolean, processGaps: number, agentReady: boolean }`. An empty list means the run counts.
  */
 export function invalidReasons(run, facts = {}) {
     const reasons = [];
     if (facts.quiesced === false) reasons.push("the host was not quiet before the run (another AgentMux or agent process, or load above the threshold)");
     if (facts.withinCap === false) reasons.push("the run went past its time cap");
+    if (facts.agentReady === false && !LAUNCH_KINDS.has(run.kind)) reasons.push("the agent was never ready before the run was measured");
     if (facts.processGaps > 0) reasons.push(`the process tree had ${facts.processGaps} gap(s): a process was seen without its parent`);
     const { version, versionAtEnd } = run.product;
     if (versionAtEnd && versionAtEnd !== version) reasons.push(`the product changed version during the run (${version} to ${versionAtEnd})`);

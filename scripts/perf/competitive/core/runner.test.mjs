@@ -60,6 +60,44 @@ describe("runLaunch", () => {
     });
 });
 
+describe("a run that goes wrong", () => {
+    it("treats a ready that is not a time as not reached, so the run is invalid", async () => {
+        const driver = fakeDriver();
+        const adapter = fakeAdapter(driver, { ready: async () => ({ evidence: "accepted" }) });
+        const { run } = await runLaunch({ ...common(driver, adapter), kind: "warm" });
+        expect(run.markers.t4Ms).toBeNull();
+        expect(run.valid).toBe(false);
+        expect(run.invalidReasons).toContain("marker t4Ms was not reached");
+    });
+    it("ends the product and its tree when the driver throws mid-run, and passes the error on", async () => {
+        const driver = fakeDriver({
+            firstWindow: async () => {
+                throw new Error("lost the window");
+            },
+        });
+        const adapter = fakeAdapter(driver);
+        await expect(runLaunch({ ...common(driver, adapter), kind: "warm" })).rejects.toThrow("lost the window");
+        expect(adapter.calls).toContain("stop");
+        expect(driver.state.procs.map((p) => p.pid)).toEqual([1]);
+    });
+    it("ends the product when a session throws during a memory run", async () => {
+        const driver = fakeDriver();
+        const adapter = fakeAdapter(driver, {
+            session: async () => {
+                throw new Error("no session");
+            },
+        });
+        await expect(runMemory({ ...common(driver, adapter), states: ["S1"] })).rejects.toThrow("no session");
+        expect(driver.state.procs.map((p) => p.pid)).toEqual([1]);
+    });
+    it("marks a launch run invalid when it ran past its time cap", async () => {
+        const driver = fakeDriver();
+        const adapter = fakeAdapter(driver, { stop: async () => driver.sleep(5000) });
+        const { run } = await runLaunch({ ...common(driver, adapter), kind: "warm", capMs: 1000 });
+        expect(run.invalidReasons).toContain("the run went past its time cap");
+    });
+});
+
 describe("runMemory", () => {
     it("takes each state in turn with enough samples and the right session counts", async () => {
         const driver = fakeDriver();
@@ -84,6 +122,15 @@ describe("runMemory", () => {
         expect(run.valid).toBe(false);
         expect(run.invalidReasons[0]).toMatch(/process tree had \d+ gap/);
     });
+    it("takes no states and is invalid when the agent never became ready", async () => {
+        const driver = fakeDriver();
+        const adapter = fakeAdapter(driver, { ready: async () => null });
+        const { run } = await runMemory(common(driver, adapter));
+        expect(run.states).toEqual({});
+        expect(run.valid).toBe(false);
+        expect(run.invalidReasons).toContain("the agent was never ready before the run was measured");
+        expect(adapter.calls.filter((c) => c.startsWith("session"))).toEqual([]);
+    });
     it("is skipped when the host is not quiet", async () => {
         const driver = fakeDriver();
         driver.state.quietOk = false;
@@ -100,6 +147,18 @@ describe("runGrowth", () => {
         expect(run.growth.blocks[0]).toBe(150 * MB);
         expect(run.valid).toBe(true);
         expect(() => assertRun(run)).not.toThrow();
+    });
+    it("stops at its deadline and does not run a block past it", async () => {
+        const driver = fakeDriver();
+        const { run } = await runGrowth({ ...common(driver, fakeAdapter(driver)), minutes: 30, blockMinutes: 5 });
+        expect(run.growth.blocks).toHaveLength(6);
+        expect(run.invalidReasons).not.toContain("the run went past its time cap");
+    });
+    it("does not measure anything when the agent never became ready", async () => {
+        const driver = fakeDriver();
+        const { run } = await runGrowth({ ...common(driver, fakeAdapter(driver, { ready: async () => null })), minutes: 30, blockMinutes: 5 });
+        expect(run.growth.blocks).toEqual([]);
+        expect(run.invalidReasons).toContain("the agent was never ready before the run was measured");
     });
     it("is invalid with too few blocks", async () => {
         const driver = fakeDriver();

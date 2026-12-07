@@ -42,6 +42,13 @@ describe("members", () => {
         const s = [proc(100, 1, "launcher.exe", 1000), proc(150, 100, "child.exe", 1100), proc(160, 150, "grandchild.exe", 1050)];
         expect(members(s, { roots: [100] }, 1000).map((p) => p.pid)).toEqual([100, 150]);
     });
+    it("does not take a process that reuses a root's pid for the root once the root is known", () => {
+        const rule = { roots: [100], rootKeys: new Set() };
+        expect(members(snapshot, rule, 1000).map((p) => p.pid)).toEqual([100, 101, 102]);
+        expect([...rule.rootKeys]).toEqual(["100@1000"]);
+        const reused = [proc(1, 0, "system", 0), proc(100, 1, "notepad.exe", 5000), proc(101, 100, "child.exe", 5001)];
+        expect(members(reused, rule, 1000).map((p) => p.pid)).toEqual([]);
+    });
     it("survives a parent loop", () => {
         const s = [proc(5, 6, "a", 1), proc(6, 5, "b", 1)];
         expect(members(s, { roots: [100] }, 0)).toEqual([]);
