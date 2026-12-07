@@ -107,4 +107,22 @@ describe("createOverflowReporter", () => {
         cancel();
         await vi.waitFor(() => expect(seen).toEqual([true]));
     });
+
+    it("measures without telling anyone, and tells without reading: the two halves of check", () => {
+        const { el, g } = box(500, 100);
+        const seen: boolean[] = [];
+        const r = createOverflowReporter({ el: () => el, hidden: () => false, onChange: () => (o) => seen.push(o) });
+        const measured = r.measure();
+        expect(measured).toBe(true);
+        expect(seen).toEqual([]);
+        const spy = vi.spyOn(el, "scrollHeight", "get");
+        r.apply(measured);
+        r.apply(measured);
+        r.apply(undefined);
+        expect(spy).not.toHaveBeenCalled();
+        expect(seen).toEqual([true]);
+        g.scrollHeight = 100;
+        r.apply(r.measure());
+        expect(seen).toEqual([true, false]);
+    });
 });
