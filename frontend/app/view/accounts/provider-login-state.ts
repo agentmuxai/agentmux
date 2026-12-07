@@ -16,6 +16,7 @@ export function createLoginState(props: ProviderLoginProps) {
     const [phase, setPhase] = createSignal<InAppLoginPhase>("starting");
     const [authUrl, setAuthUrl] = createSignal<string | undefined>(undefined);
     const [error, setError] = createSignal<string | null>(null);
+    const [needsInstall, setNeedsInstall] = createSignal(false);
     // Signal (not a plain `let`) so `Modal`'s `closeOnBackdropClick` can
     // reactively track it — preserves the original hand-rolled overlay's
     // "don't dismiss on backdrop click mid-login" behavior.
@@ -28,8 +29,14 @@ export function createLoginState(props: ProviderLoginProps) {
         setAuthUrl,
         error,
         setError,
+        needsInstall,
+        setNeedsInstall,
         inFlight,
         setInFlight,
+        /** True while this panel is installing the CLI, so unmount does not cancel a login that is not running. */
+        installing: false,
+        /** Drops the install watch when the panel goes away. */
+        releaseInstallWatch: null as (() => void) | null,
         cancelled: false,
         terminalRequested: false,
         // Set by onAccountRegistered — run-provider-login.ts fires it ONLY once
@@ -58,7 +65,8 @@ export function createLoginState(props: ProviderLoginProps) {
     // already-finished one.
     onCleanup(() => {
         s.cancelled = true;
-        if (inFlight()) {
+        s.releaseInstallWatch?.();
+        if (inFlight() && !s.installing) {
             loginBackend().cancel().catch(() => {});
         }
     });

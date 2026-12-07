@@ -175,5 +175,9 @@ describe("getProviderList", () => {
         // Grok's device-code login prints its sign-in URL, so the in-app sign-in captures it; Muse's prints none.
         expect(PROVIDERS.grok.headlessLoginUrlUnsupported).toBeUndefined();
         expect(PROVIDERS.muse.headlessLoginUrlUnsupported).toBe(true);
+        // Grok's device login has nothing to paste. Claude and Codex still do.
+        expect(PROVIDERS.grok.pasteLoginCode).toBe(false);
+        expect(PROVIDERS.claude.pasteLoginCode).toBeUndefined();
+        expect(PROVIDERS.codex.pasteLoginCode).toBeUndefined();
     });
 });

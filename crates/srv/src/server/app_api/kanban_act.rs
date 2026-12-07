@@ -443,7 +443,12 @@ impl Act<'_> {
                 ),
             })));
         }
-        let holder = if t.item.claimed_by.is_empty() { "its agent".to_string() } else { t.item.claimed_by.clone() };
+        // An agent that takes back its own task says "itself" (ids compared, not names).
+        let holder = if t.item.claimed_by.is_empty() {
+            "its agent".to_string()
+        } else {
+            agentmux_common::self_ref::object(&actor.uid, &t.item.claimed_by_uid, &t.item.claimed_by)
+        };
         let reason = if text.is_empty() {
             format!("taken back from {holder}")
         } else {
@@ -454,7 +459,7 @@ impl Act<'_> {
             .map_err(|e| e.to_string())?
             .ok_or("it moved meanwhile")?;
         let to = match &retarget {
-            Some((name, _)) if !name.is_empty() => format!("; now for {name}"),
+            Some((name, uid)) if !name.is_empty() => format!("; now for {}", agentmux_common::self_ref::object(&actor.uid, uid, name)),
             Some(_) => "; now for anyone".to_string(),
             None => String::new(),
         };

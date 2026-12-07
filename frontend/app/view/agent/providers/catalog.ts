@@ -409,6 +409,8 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // prints a URL. The terminal fallback runs the same command (the device-code flow in xai-org/grok-build).
         authLoginCommand: ["login", "--device-auth"],
         requiresLoginTty: true,
+        // The device flow finishes when the person confirms in the browser. There is no code to paste back.
+        pasteLoginCode: false,
         npmPackage: "",
         managedInstall: true,
         pinnedVersion: "1.0.92",

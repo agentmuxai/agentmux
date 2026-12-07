@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use super::auth_patterns::{match_line, AuthPatternMatch};
+use super::auth_patterns::{grok_device_code, grok_device_prompt, match_line, url_with_user_code, AuthPatternMatch};
 
 /// Wall-clock cap on a single auth session. Past this, the session
 /// transitions to `Failed` and its CLI is killed, whether or not anyone is
@@ -93,6 +93,10 @@ struct Session {
     /// frontend can repaint without re-receiving on every tick.
     captured_url: Option<String>,
     captured_device_code: Option<(String, String)>,
+    /// Grok prints the device code on the line after a prompt. Set when that prompt is seen.
+    awaiting_device_code: bool,
+    /// The code arrived before its URL. Attached when the URL line comes.
+    held_device_code: Option<String>,
     captured_email: Option<String>,
     started_at: Instant,
     /// When the session reached a terminal state; `sweep` drops it
@@ -114,6 +118,8 @@ impl Session {
             status: AuthSessionStatus::Pending,
             captured_url: None,
             captured_device_code: None,
+            awaiting_device_code: false,
+            held_device_code: None,
             captured_email: None,
             started_at: Instant::now(),
             finished_at: None,
@@ -134,6 +140,57 @@ impl Session {
 
     fn timed_out(&self) -> bool {
         self.started_at.elapsed() > Duration::from_secs(SESSION_TIMEOUT_SECS)
+    }
+
+    /// The device code, once a prompt has been seen. `Some` means this line is that code
+    /// (the inner match is absent until the URL is known). `None` means keep matching the line.
+    fn take_grok_device_code(&mut self, line: &str) -> Option<Option<AuthPatternMatch>> {
+        if grok_device_prompt(line) {
+            self.awaiting_device_code = true;
+        }
+        if !self.awaiting_device_code {
+            return None;
+        }
+        let code = grok_device_code(line)?;
+        self.awaiting_device_code = false;
+        if self.captured_url.is_none() {
+            if self.held_device_code.is_none() {
+                self.held_device_code = Some(code);
+            }
+            return Some(None);
+        }
+        Some(self.attach_grok_code(&code))
+    }
+
+    /// Remember a Grok URL that has no code yet. If the code already arrived, attach it now.
+    /// A bare URL does not become `UrlAvailable`: the poll opens the first URL it sees, and
+    /// Grok's page needs `user_code` in the query.
+    fn hold_bare_grok_url(&mut self, url: &str) {
+        if self.captured_url.is_none() {
+            self.captured_url = Some(url.to_string());
+        }
+        let Some(code) = self.held_device_code.clone() else {
+            return;
+        };
+        let _ = self.attach_grok_code(&code);
+    }
+
+    fn attach_grok_code(&mut self, code: &str) -> Option<AuthPatternMatch> {
+        if self.captured_device_code.is_some() {
+            return None;
+        }
+        let url = self.captured_url.clone()?;
+        let verification_url = url_with_user_code(&url, code);
+        self.captured_url = Some(verification_url.clone());
+        self.captured_device_code = Some((code.to_string(), verification_url.clone()));
+        self.held_device_code = None;
+        if matches!(self.status, AuthSessionStatus::Pending | AuthSessionStatus::UrlAvailable { .. }) {
+            self.status = AuthSessionStatus::CodeEmitted {
+                device_code: code.to_string(),
+                verification_url: verification_url.clone(),
+            };
+        }
+        Some(AuthPatternMatch::DeviceCode { code: code.to_string(), verification_url })
     }
 }
 
@@ -237,15 +294,20 @@ impl AuthSessionManager {
         let mut sessions = self.sessions.lock().unwrap();
         let session = sessions.get_mut(session_id)?;
         session.transcript.push(line.to_string());
+        if session.provider_id == "grok" {
+            if let Some(done) = session.take_grok_device_code(line) {
+                return done;
+            }
+        }
         let m = match_line(&session.provider_id, line)?;
         match &m {
             AuthPatternMatch::OAuthUrl(url) => {
-                if session.captured_url.is_none() {
+                if session.provider_id == "grok" && !url.contains("user_code=") {
+                    session.hold_bare_grok_url(url);
+                } else if session.captured_url.is_none() {
                     session.captured_url = Some(url.clone());
                     if matches!(session.status, AuthSessionStatus::Pending) {
-                        session.status = AuthSessionStatus::UrlAvailable {
-                            auth_url: url.clone(),
-                        };
+                        session.status = AuthSessionStatus::UrlAvailable { auth_url: url.clone() };
                     }
                 }
             }
@@ -908,5 +970,52 @@ mod tests {
             m.poll_session(&id).unwrap().status,
             AuthSessionStatus::CodeEmitted { device_code: "RC63-52E85".into(), verification_url: "https://auth.openai.com/codex/device".into() }
         );
+    }
+
+    /// Grok prints the URL, a prompt, then the code. The poll must not open the URL until the code is in it.
+    #[test]
+    fn grok_stays_pending_until_the_code_follows_the_prompt() {
+        let m = mgr();
+        let id = m.start_session("grok".into(), None).session_id;
+        m.record_line(&id, "WXYZ-9999");
+        assert!(matches!(m.poll_session(&id).unwrap().status, AuthSessionStatus::Pending));
+        m.record_line(&id, "Open https://auth.x.ai/device");
+        assert!(matches!(m.poll_session(&id).unwrap().status, AuthSessionStatus::Pending));
+        m.record_line(&id, "Confirm this code in your browser:");
+        m.record_line(&id, "");
+        m.record_line(&id, "  ABCD-EFGH");
+        assert_eq!(
+            m.poll_session(&id).unwrap().status,
+            AuthSessionStatus::CodeEmitted {
+                device_code: "ABCD-EFGH".into(),
+                verification_url: "https://auth.x.ai/device?user_code=ABCD-EFGH".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn grok_code_printed_before_the_url_is_attached_when_the_url_arrives() {
+        let m = mgr();
+        let id = m.start_session("grok".into(), None).session_id;
+        m.record_line(&id, "\x1b[32mThen enter this code:\x1b[0m");
+        m.record_line(&id, "\x1b[1;34mABCD-EFGH\x1b[0m");
+        assert!(matches!(m.poll_session(&id).unwrap().status, AuthSessionStatus::Pending));
+        m.record_line(&id, "https://auth.x.ai/device");
+        assert_eq!(
+            m.poll_session(&id).unwrap().status,
+            AuthSessionStatus::CodeEmitted {
+                device_code: "ABCD-EFGH".into(),
+                verification_url: "https://auth.x.ai/device?user_code=ABCD-EFGH".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn grok_url_that_already_carries_the_code_is_available_at_once() {
+        let m = mgr();
+        let id = m.start_session("grok".into(), None).session_id;
+        let url = "https://auth.x.ai/device?user_code=ABCD-EFGH";
+        m.record_line(&id, url);
+        assert_eq!(m.poll_session(&id).unwrap().status, AuthSessionStatus::UrlAvailable { auth_url: url.into() });
     }
 }

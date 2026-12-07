@@ -277,6 +277,113 @@ async fn closing_drops_the_stream_and_fails_what_waits() {
 }
 
 #[tokio::test]
+async fn closing_works_while_the_cap_is_full_and_the_server_is_silent() {
+    let config = ChannelConfig {
+        max_in_flight: 1,
+        ..ChannelConfig::default()
+    };
+    let (channel, mut events, mut server) = open(config);
+    channel.send(cmd("a")).await.unwrap();
+    assert_eq!(server.line().await.as_deref(), Some("a"));
+    // A second command waits for room behind the unanswered first.
+    channel.send(cmd("b")).await.unwrap();
+    channel.close().await;
+    // `next` waits 5 s, half the reply timeout: this is the close, not the timeout.
+    assert_eq!(
+        next(&mut events).await,
+        ChannelEvent::Closed(CloseReason::Requested)
+    );
+    assert!(events.recv().await.is_none());
+}
+
+#[tokio::test]
+async fn dropping_every_handle_ends_a_channel_whose_cap_is_full() {
+    let config = ChannelConfig {
+        max_in_flight: 1,
+        ..ChannelConfig::default()
+    };
+    let (channel, mut events, mut server) = open(config);
+    channel.send(cmd("a")).await.unwrap();
+    assert_eq!(server.line().await.as_deref(), Some("a"));
+    channel.send(cmd("b")).await.unwrap();
+    let other = channel.clone();
+    drop(channel);
+    assert!(!other.is_closed(), "one handle is still held");
+    drop(other);
+    assert_eq!(
+        next(&mut events).await,
+        ChannelEvent::Closed(CloseReason::Requested)
+    );
+}
+
+#[tokio::test]
+async fn a_command_sent_just_before_the_last_handle_is_dropped_is_still_written() {
+    let (channel, mut events, mut server) = open(ChannelConfig::default());
+    channel.send(cmd("last words")).await.unwrap();
+    drop(channel);
+    assert_eq!(server.line().await.as_deref(), Some("last words"));
+    assert_eq!(
+        next(&mut events).await,
+        ChannelEvent::Closed(CloseReason::Requested)
+    );
+}
+
+/// A writer that holds what it is given until it is flushed, like a `BufWriter` around a pipe.
+#[derive(Clone, Default)]
+struct HoldsUntilFlushed {
+    held: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    sent: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+}
+
+impl tokio::io::AsyncWrite for HoldsUntilFlushed {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        data: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        self.held.lock().unwrap().extend_from_slice(data);
+        std::task::Poll::Ready(Ok(data.len()))
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let moved = std::mem::take(&mut *self.held.lock().unwrap());
+        self.sent.lock().unwrap().extend_from_slice(&moved);
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+#[tokio::test]
+async fn a_command_is_flushed_so_a_buffering_writer_sends_it() {
+    let (ours, _theirs) = duplex(1 << 10);
+    let (reader, _unused) = split(ours);
+    let writer = HoldsUntilFlushed::default();
+    let sent = writer.sent.clone();
+    let (channel, _events) = start(reader, writer, ChannelConfig::default());
+    channel.send(cmd("hello")).await.unwrap();
+    let delivered = async {
+        loop {
+            if sent.lock().unwrap().as_slice() == b"hello\n" {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(2), delivered)
+        .await
+        .expect("the command reached the far end without waiting for more writes");
+}
+
+#[tokio::test]
 async fn a_large_burst_of_output_is_read_while_a_command_waits() {
     let (channel, mut events, mut server) = open(ChannelConfig::default());
     let asked = tokio::spawn({

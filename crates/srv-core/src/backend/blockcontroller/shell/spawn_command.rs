@@ -251,7 +251,12 @@ impl ShellController {
     /// What a pane's processes hold where the instance key goes: the grant of the agent the pane is, or is a shell of; a
     /// person's terminal holds the key, as `muxsh` and `muxspect` there act as the person.
     pub(super) fn pane_key(&self, block_meta: &MetaMapType) -> String {
-        let agent_block = self.agent_block_of_shell().unwrap_or_else(|| self.block_id.clone());
+        self.pane_key_for(self.agent_block_of_shell().as_deref(), block_meta)
+    }
+
+    /// [`pane_key`](Self::pane_key) for a caller that already knows [`agent_block_of_shell`](Self::agent_block_of_shell).
+    fn pane_key_for(&self, agent_block: Option<&str>, block_meta: &MetaMapType) -> String {
+        let agent_block = agent_block.map(str::to_string).unwrap_or_else(|| self.block_id.clone());
         // A pane an agent opened names the agent, in meta only srv writes.
         let opener = obj::meta_get_string(block_meta, crate::backend::host_grant::META_KEY_OPENED_BY_AGENT, "");
         self.mstore
@@ -278,9 +283,11 @@ impl ShellController {
         mstore.get::<obj::Block>(&parent).ok().flatten().is_some_and(lists_this_shell).then_some(parent)
     }
 
-    /// The pane's endpoint and key, the sanitiser, and the PtyShell's gh and git guards,
-    /// applied to every kind of command.
-    pub(super) fn apply_pane_env(&self, cmd: &mut CommandBuilder, block_meta: &MetaMapType) {
+    /// The pane's endpoint and key, the sanitiser, the PtyShell's gh and git guards, and (for an
+    /// agent's shell) the no-credential-prompt values, applied to every kind of command.
+    /// `askpass_granted`: this pane's ssh got AgentMux's own askpass (`ssh_pane::askpass_granted`),
+    /// whose prompts reach the person's approval window and must keep their two values.
+    pub(super) fn apply_pane_env(&self, cmd: &mut CommandBuilder, block_meta: &MetaMapType, askpass_granted: bool) {
         // The instance's API endpoint and key, for every kind of command: `muxsh`, `muxspect`,
         // `muxopen` and `muxlog` run by a human in any pane need both to authenticate. The URL
         // is read back from this process's env; the key was scrubbed from it at start-up, so it
@@ -288,7 +295,8 @@ impl ShellController {
         if let Ok(local_url) = std::env::var("AGENTMUX_LOCAL_URL") {
             cmd.env("AGENTMUX_LOCAL_URL", &local_url);
         }
-        let key = self.pane_key(block_meta);
+        let agent_shell = self.agent_block_of_shell();
+        let key = self.pane_key_for(agent_shell.as_deref(), block_meta);
         if !key.is_empty() {
             cmd.env("AGENTMUX_AUTH_KEY", &key);
         }
@@ -338,10 +346,38 @@ impl ShellController {
                 cmd.env(key, value);
             }
         }
+        // An agent's shell never raises a credential window (wish#84). The person's own terminal
+        // keeps its prompts, so only a shell of an agent, or a pane an agent opened, gets these; set
+        // after the sanitizer, which leaves them alone (they are not `AGENTMUX_*`).
+        if agent_shell.is_some()
+            || !obj::meta_get_string(block_meta, crate::backend::host_grant::META_KEY_OPENED_BY_AGENT, "").is_empty()
+        {
+            apply_credential_prompt_values(cmd, askpass_granted);
+        }
         // Identity M4a: a terminal pane never carries a token. No counter —
         // most panes are not agents — but an agent CLI that registers from
         // this block shows in the live gauge.
         crate::backend::identity_spawn::record_spawn(&self.block_id, false, None);
+    }
+}
+
+/// The no-credential-prompt values ([`agentmux_common::credential_prompt`]) for an agent's shell,
+/// leaving AgentMux's own ssh askpass grant alone: an agent's SSH pane comes here with
+/// `SSH_ASKPASS` at `agentmux-bashwrap` and `SSH_ASKPASS_REQUIRE=force` from `ssh_pane::command`
+/// (which runs before `apply_pane_env`), and that one ssh's prompts go to the person's approval
+/// window, not to a terminal. Setting the failing askpass over them would leave ssh with nothing to
+/// ask through, so the grant keeps its two values; the other three are set either way.
+///
+/// `askpass_granted` is the pane's own grant (`ssh_pane::askpass_granted`), not a guess from the
+/// command's environment: portable-pty's `CommandBuilder` starts with the process's environment, so
+/// `SSH_ASKPASS`/`SSH_ASKPASS_REQUIRE` there can be one srv itself inherited from the person's
+/// shell — which must be replaced, not honoured.
+fn apply_credential_prompt_values(cmd: &mut CommandBuilder, askpass_granted: bool) {
+    for (name, value) in agentmux_common::credential_prompt::VARS {
+        if askpass_granted && (*name == "SSH_ASKPASS" || *name == "SSH_ASKPASS_REQUIRE") {
+            continue;
+        }
+        cmd.env(*name, *value);
     }
 }
 
@@ -414,5 +450,42 @@ mod tests {
     #[test]
     fn an_instance_with_no_log_folder_gets_none() {
         assert_eq!(log_dir_env(None), None);
+    }
+
+    fn get(cmd: &CommandBuilder, key: &str) -> String {
+        cmd.get_env(key).and_then(|v| v.to_str()).unwrap_or_default().to_string()
+    }
+
+    #[test]
+    fn an_agents_plain_shell_gets_the_no_credential_prompt_values() {
+        // What a host hands a shell, and the pair that would look like AgentMux's own ssh grant if
+        // the values were guessed from the environment: without the pane's grant, all are replaced.
+        // Never spawned: the program name is only there so the builder can hold an environment. It is
+        // not a real shell name on purpose — the spawn inventories require a test that builds a `bash`
+        // or `sh` to hide it with `no_window()`, and this one never runs.
+        let mut cmd = CommandBuilder::new("agentmux-test-shell");
+        cmd.env("SSH_ASKPASS", "C:/Program Files/Git/mingw64/bin/git-askpass.exe");
+        cmd.env("SSH_ASKPASS_REQUIRE", "force");
+        cmd.env("GIT_TERMINAL_PROMPT", "1");
+        apply_credential_prompt_values(&mut cmd, false);
+        for (name, value) in agentmux_common::credential_prompt::VARS {
+            assert_eq!(get(&cmd, name), *value, "{name}");
+        }
+    }
+
+    /// An agent's SSH pane: `ssh_pane::command` already set the askpass grant before
+    /// `apply_pane_env` runs, and that grant must survive — ssh would have nothing to ask through.
+    #[test]
+    fn an_agents_ssh_pane_keeps_the_askpass_grant() {
+        let mut cmd = CommandBuilder::new("agentmux-test-ssh");
+        cmd.env("SSH_ASKPASS", "/opt/agentmux-bashwrap");
+        cmd.env("SSH_ASKPASS_REQUIRE", "force");
+        apply_credential_prompt_values(&mut cmd, true);
+        assert_eq!(get(&cmd, "SSH_ASKPASS"), "/opt/agentmux-bashwrap", "the grant's program stays");
+        assert_eq!(get(&cmd, "SSH_ASKPASS_REQUIRE"), "force", "and ssh still uses it");
+        // The rest are set, so a `git` in that ssh's session cannot ask either.
+        assert_eq!(get(&cmd, "GIT_TERMINAL_PROMPT"), "0");
+        assert_eq!(get(&cmd, "GIT_ASKPASS"), "false");
+        assert_eq!(get(&cmd, "GCM_INTERACTIVE"), "never");
     }
 }

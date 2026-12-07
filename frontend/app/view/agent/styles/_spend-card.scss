@@ -35,7 +35,11 @@
 
         .agent-spend-card-actions {
             display: flex;
-            flex-shrink: 0;
+            // It may be narrower than its buttons laid in one row (a ~290px pane), and then wraps them: a row that
+            // refuses to shrink runs past the card's edge.
+            flex: 0 1 auto;
+            min-width: 0;
+            max-width: 100%;
             flex-wrap: wrap;
             gap: var(--space-1);
         }

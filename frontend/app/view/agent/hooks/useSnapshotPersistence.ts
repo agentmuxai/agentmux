@@ -16,6 +16,12 @@
  *     its renderer is recycled (SPEC_RENDERER_RECYCLE_WHEN_IDLE_2026_10_13.md
  *     §2, §3.1), since Solid's cleanup (a) doesn't run on unload.
  *
+ * A save clears both dirty flags: the snapshot it writes captures the overlay at
+ * that moment, so an overlay change made after it sets the flag again. Leaving
+ * the overlay's flag set after a save made every later recycle flush read a
+ * change no write could satisfy, and the window declined the recycle instead of
+ * resetting.
+ *
  * Extracted verbatim from agent-view.tsx — same effect ordering, same
  * onCleanup registration order. The interval + createEffect are created
  * synchronously when the hook is called, matching the original inline
@@ -203,16 +209,16 @@ export function useSnapshotPersistence(opts: UseSnapshotPersistenceOptions): voi
     });
     if (typeof window !== "undefined") {
         const onPageHide = (): void => {
-            if (!dirty) return;
-            dirty = false;
+            if (!dirty && !overlayDirty) return;
+            dirty = overlayDirty = false;
             writeSnapshotNow();
         };
         window.addEventListener("pagehide", onPageHide);
         onCleanup(() => window.removeEventListener("pagehide", onPageHide));
     }
     const snapshotInterval = setInterval(() => {
-        if (!dirty) return;
-        dirty = false;
+        if (!dirty && !overlayDirty) return;
+        dirty = overlayDirty = false;
         writeSnapshotNow();
     }, SNAPSHOT_INTERVAL_MS);
     onCleanup(() => clearInterval(snapshotInterval));
@@ -222,7 +228,7 @@ export function useSnapshotPersistence(opts: UseSnapshotPersistenceOptions): voi
     const flush = async (): Promise<string | null> => {
         const who = `block ${opts.blockId.slice(0, 8)} agent ${opts.definitionId.slice(0, 8)}`;
         for (let pass = 0; pass < FLUSH_PASSES; pass++) {
-            if (dirty) {
+            if (dirty || overlayDirty) {
                 dirty = overlayDirty = false;
                 writeSnapshotNow();
             }

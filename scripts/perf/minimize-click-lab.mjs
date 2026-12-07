@@ -27,6 +27,11 @@
 // measurements, as tab-switch-lab.mjs does, so before and after are measured in one session on the same transcripts; the
 // tree must start with the patch NOT applied and ends as it started.
 //
+// Every merge and every close takes a pane of its own, in both the idle and the busy pass, and a run keeps the chip pane
+// and one neighbour for a merge to move its tabs into: --agents is raised when the repeats ask for more panes than it
+// allows (a --patch comparison with the default repeats needs 18, more than the default 12), so the command above runs as
+// documented. `--rounds` multiplies that, as it alternates before and after.
+//
 // A lab: it takes the screen of the machine it runs on. The window it drives must be visible (a hidden page paints no
 // frames). Not for narko without the operator's yes.
 
@@ -274,6 +279,21 @@ export function tableOf(results) {
 
 // ---- driving ----
 
+/** The panes the runs spend on their own: a merge and a close each take one, in the idle and the busy pass, for every variant. */
+export function panesSpent({ mergeRepeat, closeRepeat, variantCount }) {
+  return 2 * (mergeRepeat + closeRepeat) * variantCount;
+}
+
+/** The panes a run needs: one per merge and close, the chip pane (minimized and restored) and one neighbour a merge moves its tabs into. */
+export function paneBudget(opts) {
+  return panesSpent(opts) + 2;
+}
+
+/** The panes to run with: `agents`, or the budget the repeats ask for when that is larger. */
+export function withPaneBudget(agents, opts) {
+  return Math.max(agents, paneBudget(opts));
+}
+
 function parseArgs(argv) {
   const get = (k, d) => {
     const i = argv.indexOf(k);
@@ -370,8 +390,14 @@ async function main() {
   // --rounds N alternates before, after, before, after ... (N times each), so a drift in the machine does not read as a gain.
   const variants = args.patch ? Array.from({ length: args.rounds }, (_, r) => ["before", "after"].map((v) => ({ v, key: args.rounds > 1 ? `${v}-${r + 1}` : v }))).flat() : [{ v: "before", key: "before" }];
   if (args.patch && !existsSync(args.patch)) throw new Error("--patch must name the change as a patch of the tree (git diff base..change -- frontend)");
-  const merges = 2 * (args.mergeRepeat + args.closeRepeat) * variants.length;
-  if (merges > args.agents - 2) throw new Error(`${merges} merges need ${merges + 2} panes: raise --agents or lower --merge-repeat`);
+  // A merge and a close cannot be undone, so each takes a pane of its own; the chip pane and one neighbour a merge moves
+  // into stay. Raise a window too small for the repeats rather than refuse to measure: the repeats are the sample size.
+  const repeats = { mergeRepeat: args.mergeRepeat, closeRepeat: args.closeRepeat, variantCount: variants.length };
+  const budget = withPaneBudget(args.agents, repeats);
+  if (budget !== args.agents) {
+    console.log(`--agents ${args.agents} leaves too few panes for ${panesSpent(repeats)} merges and closes: using ${budget}`);
+    args.agents = budget;
+  }
   const script = join(args.home, "min-lab-conversation.json");
   writeFileSync(script, JSON.stringify(generateConversation({ turns: 40, seed: 1, realistic: true })));
   installScript(args.home, script);

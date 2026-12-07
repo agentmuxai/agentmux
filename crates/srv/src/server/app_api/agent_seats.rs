@@ -186,17 +186,21 @@ fn audit(state: &AppState, actor: &Actor, target_slug: &str, ok: bool, error: Op
     request_id
 }
 
-/// What a change did, for the audit line and the answer.
-fn summary_of(p: &PlannedSeat) -> String {
+/// What a change did, for the audit line and the answer. An agent that changes its own seat says so ("set its own
+/// seat to ...", by uid), not "set the seat of <its own name>".
+fn summary_of(p: &PlannedSeat, actor_uid: &str) -> String {
+    let itself = agentmux_common::self_ref::same_agent(actor_uid, &p.agent_id);
     match &p.seat {
-        Some(s) => format!(
-            "set the seat of {} ({}) to {}{}{}",
-            p.name,
-            p.agent_id,
-            s.role,
-            s.qualifier.as_deref().map(|q| format!(" / {q}")).unwrap_or_default(),
-            s.lead.as_deref().map(|l| format!(", reports to {l}")).unwrap_or_else(|| ", reports to the operator".to_string()),
-        ),
+        Some(s) => {
+            let of = if itself { "set its own seat".to_string() } else { format!("set the seat of {} ({})", p.name, p.agent_id) };
+            format!(
+                "{of} to {}{}{}",
+                s.role,
+                s.qualifier.as_deref().map(|q| format!(" / {q}")).unwrap_or_default(),
+                s.lead.as_deref().map(|l| format!(", reports to {l}")).unwrap_or_else(|| ", reports to the operator".to_string()),
+            )
+        }
+        None if itself => "cleared its own seat".to_string(),
         None => format!("cleared the seat of {} ({})", p.name, p.agent_id),
     }
 }
@@ -245,7 +249,7 @@ async fn run_as(state: &AppState, actor: Actor, req: SetSeatsRequest) -> Result<
             return Err(refusal);
         }
     };
-    let audit_ids: Vec<String> = planned.iter().map(|p| audit(state, &actor, &p.slug, true, None, &summary_of(p))).collect();
+    let audit_ids: Vec<String> = planned.iter().map(|p| audit(state, &actor, &p.slug, true, None, &summary_of(p, &actor.uid))).collect();
     state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
     crate::server::agent_handlers::seat::refresh_pane_seats(state).await;
     let changed: Vec<Value> = planned

@@ -14,6 +14,7 @@
 //! the entry the person already saved, rather than opening a second form. A
 //! dismissed form isn't kept: asking again after it opens a new one.
 
+use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
 use serde::Serialize;
@@ -39,6 +40,43 @@ pub struct VaultRequest {
     /// The Vault the agent asked the entry to go in (its id), if it named one: the form
     /// starts on it. Empty when it didn't.
     pub vault: String,
+    /// Plain details the agent gave for the entry (a login's site and user name): the form starts with them, for the person to keep or
+    /// change. Never a value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fields: Option<BTreeMap<String, String>>,
+}
+
+/// The plain details a request may start an entry with: where it is used and who it is for, never a value.
+const REQUEST_FIELDS: [&str; 4] = ["site", "username", "realm", "proxy"];
+/// Longest one detail an agent gives a request.
+const MAX_FIELD_CHARS: usize = 300;
+/// The line the person's answer leaves on the entry it made for an agent's request (the target is the agent): it is how a later
+/// update knows the agent asked for the entry.
+pub const FILLED: &str = "filled a request";
+
+/// The details an agent gave a request, checked: only the plain details above that the kind has, each short, a site one exact
+/// origin. A detail the kind cannot take is refused by name, never dropped, so the agent knows what the person was not given.
+pub fn clean_fields(kind: &str, asked: &BTreeMap<String, String>) -> Result<Option<BTreeMap<String, String>>, String> {
+    let have: &[&str] = super::kinds::kind(kind).map(|k| k.fields).unwrap_or(&[]);
+    let allowed: Vec<&str> = REQUEST_FIELDS.iter().copied().filter(|f| have.contains(f)).collect();
+    let mut out = BTreeMap::new();
+    for (name, value) in asked {
+        if !allowed.contains(&name.as_str()) {
+            let can = if allowed.is_empty() { format!("a {kind} entry takes none") } else { format!("a {kind} entry can start with {}", allowed.join(", ")) };
+            return Err(format!("a request can't give {name:?}: {can}"));
+        }
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        if value.chars().count() > MAX_FIELD_CHARS {
+            return Err(format!("{name} is longer than {MAX_FIELD_CHARS} characters"));
+        }
+        let value = if name == "site" { super::inspect::agent_origin(value)? } else { value.to_string() };
+        out.insert(name.clone(), value);
+    }
+    Ok((!out.is_empty()).then_some(out))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -192,7 +230,27 @@ mod tests {
             requested_ms: now(),
             block_id: "pane-1".into(),
             pane: "pane-1".into(),
+            fields: None,
         }
+    }
+
+    fn given(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn a_request_starts_the_form_with_plain_details_that_are_checked_and_never_a_value() {
+        let got = clean_fields("login", &given(&[("site", "HTTPS://Example.com:443/"), ("username", "  alex ")])).unwrap();
+        assert_eq!(got, Some(given(&[("site", "https://example.com"), ("username", "alex")])), "a site is kept as an origin, a name trimmed");
+        assert_eq!(clean_fields("login", &given(&[("username", " ")])).unwrap(), None, "an empty detail is nothing");
+        assert_eq!(clean_fields("login", &BTreeMap::new()).unwrap(), None);
+        assert!(clean_fields("login", &given(&[("site", "example.com")])).is_err(), "a site is an origin");
+        assert!(clean_fields("login", &given(&[("site", "https://*.example.com")])).is_err());
+        assert!(clean_fields("login", &given(&[("username", &"x".repeat(MAX_FIELD_CHARS + 1))])).is_err());
+        let refused = clean_fields("login", &given(&[("password", "hunter2")])).unwrap_err();
+        assert!(refused.contains("password") && refused.contains("site, username, realm, proxy"), "{refused}");
+        assert!(!refused.contains("hunter2"), "the refusal never repeats what was given");
+        assert!(clean_fields("api-key", &given(&[("site", "https://example.com")])).is_err(), "a kind with no such detail refuses it by name");
     }
 
     fn waiting(a: Asked) -> (String, bool, oneshot::Receiver<Answer>) {

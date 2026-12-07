@@ -93,6 +93,7 @@ fn the_marker_the_audit_line_and_the_record_agree() {
             None,
             false,
             None,
+            false,
         );
         let shown = marker.split(' ').find_map(|field| field.strip_prefix("TRUST=")).expect("a TRUST field");
         let case = format!("{tier} sig={sig:?} lan={lan:?} channel={channel:?} wan={wan:?}");

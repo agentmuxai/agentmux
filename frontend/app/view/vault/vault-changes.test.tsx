@@ -150,8 +150,8 @@ describe("Changes by agents", () => {
             return all;
         });
         expect(rows.map((r) => r.dataset.seq)).toEqual(["3", "2", "1"]);
-        expect(rows[0].textContent).toContain("wants to change the site of Intranet to https://intranet2.example.com");
-        expect(rows[0].textContent).toContain("keeps working at https://intranet.example.com until you accept");
+        expect(rows[0].textContent).toContain("wants to change the site of Intranet to \"https://intranet2.example.com");
+        expect(rows[0].textContent).toContain("keeps working at \"https://intranet.example.com\" until you accept");
         expect(rows[1].textContent).toContain("replaced the value of GitHub, an entry you made");
         expect(rows[0].hasAttribute("data-first") && rows[1].hasAttribute("data-first") && !rows[2].hasAttribute("data-first")).toBe(true);
     });
@@ -164,8 +164,8 @@ describe("Changes by agents", () => {
         const said = row.querySelector<HTMLElement>("[data-testid='vault-origin-warnings']")!;
         expect(said.closest("[aria-hidden='true']")).toBeNull();
         expect(said.textContent).toContain("Warning: Not https");
-        expect(said.textContent).toContain("Warning: The name uses letters from another alphabet. In plain letters it is xn--cme-bank-06g.example");
-        expect(row.textContent).toContain("to http://xn--cme-bank-06g.example.");
+        expect(said.textContent).toContain("Warning: The name uses letters from another alphabet. Its address is written as xn--cme-bank-06g.example");
+        expect(row.textContent).toContain("to \"http://xn--cme-bank-06g.example\". It keeps");
     });
 
     it("has no warning for a proposed site that is fine, or for a field that is not a site", () => {

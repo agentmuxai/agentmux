@@ -52,7 +52,7 @@
 170 crates/cef/src/commands/window/chrome.rs::toggle_floating_maximize
 103 crates/cef/src/commands/window/creation.rs::open_new_window
 176 crates/cef/src/commands/window/creation.rs::reproject_from_srv
-148 crates/cef/src/commands/window/meta.rs::register_backend_window
+127 crates/cef/src/commands/window/meta.rs::register_backend_window
 138 crates/cef/src/commands/window/motion.rs::resolve_window_at_cursor
 130 crates/cef/src/commands/window_pool.rs::arm_promote_liveness
 123 crates/cef/src/commands/window_pool.rs::demote_promoted_pool_window
@@ -63,7 +63,7 @@
 112 crates/cef/src/dev_authfile.rs::apply_owner_only_dacl
 150 crates/cef/src/floating_pane.rs::CreateFloatingWindowTask::Task::execute
 119 crates/cef/src/floating_pane.rs::CreatePanePoolWindowWin32Task::Task::execute
-153 crates/cef/src/floating_pane.rs::create_popup
+128 crates/cef/src/floating_pane.rs::create_popup
 142 crates/cef/src/floating_pane.rs::floating_pane_wndproc
 1009 crates/cef/src/ipc.rs::route_command
 130 crates/cef/src/launcher_ipc/mod.rs::apply_event_to_shadow

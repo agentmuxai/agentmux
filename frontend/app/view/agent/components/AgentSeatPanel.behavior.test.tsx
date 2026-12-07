@@ -40,6 +40,11 @@ vi.mock("@/app/store/rpc-api", () => ({
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/element/ui", () => ({
+    CloseButton: (p: { text?: string; disabled?: boolean; onClick?: () => void }) => (
+        <span data-stand="CloseButton" data-disabled={String(!!p.disabled)} onClick={() => (log(`CloseButton ${JSON.stringify(p.text)} click`), p.disabled || p.onClick?.())}>
+            {p.text}
+        </span>
+    ),
     Button: (p: {
         tone?: string;
         icon?: string;
@@ -138,7 +143,7 @@ const flush = async () => {
     for (let i = 0; i < 12; i++) await Promise.resolve();
 };
 const click = (text: string) => {
-    const b = [...host.querySelectorAll<HTMLElement>("[data-stand='Button']")].find(
+    const b = [...host.querySelectorAll<HTMLElement>("[data-stand='Button'], [data-stand='CloseButton']")].find(
         (x) => x.textContent?.trim() === text
     );
     fireEvent.click(b!);

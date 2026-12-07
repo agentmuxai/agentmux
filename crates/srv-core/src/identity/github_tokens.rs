@@ -370,8 +370,9 @@ pub fn apply_agent_git_in(
         env.remove(GIT_HOST_ENV);
         env.remove(GH_FUNCTION_NAME);
         env.remove(GIT_FUNCTION_NAME);
-        // Set with the rest, and only ever set by it: prompts come back with the connection gone.
-        env.remove("GIT_TERMINAL_PROMPT");
+        // `GIT_TERMINAL_PROMPT` stays: prompts are off for every agent's shell whether or not this
+        // machine has the broker (`common::credential_prompt`), so disconnecting does not turn them
+        // back on.
     }
 }
 
@@ -387,7 +388,6 @@ pub fn without_agent_git(env: &HashMap<String, String>) -> HashMap<String, Strin
     out.remove(GIT_HOST_ENV);
     out.remove(GH_FUNCTION_NAME);
     out.remove(GIT_FUNCTION_NAME);
-    out.remove("GIT_TERMINAL_PROMPT");
     out
 }
 
@@ -677,7 +677,8 @@ mod tests {
         apply_agent_git_in(&mut e, |_| None, true, None);
         apply_agent_git_in(&mut e, |_| None, false, None);
         assert_eq!(entries(&e), vec![("user.name".to_string(), "x".to_string())]);
-        assert!(!e.contains_key(BROKER_ENV) && !e.contains_key("GIT_TERMINAL_PROMPT") && !e.contains_key(GH_FUNCTION_NAME), "prompts and plain gh are back too");
+        assert!(!e.contains_key(BROKER_ENV) && !e.contains_key(GH_FUNCTION_NAME), "plain gh is back too");
+        assert_eq!(e.get("GIT_TERMINAL_PROMPT").map(String::as_str), Some("0"), "prompts stay off without the broker");
     }
 
     #[tokio::test]
@@ -819,7 +820,8 @@ mod tests {
         apply_agent_git_in(&mut e, |_| None, true, None);
         let out = without_agent_git(&e);
         assert_eq!(entries(&out), vec![("user.name".to_string(), "x".to_string())]);
-        assert!(!out.contains_key(BROKER_ENV) && !out.contains_key("GIT_TERMINAL_PROMPT") && !out.contains_key(GH_FUNCTION_NAME));
+        assert!(!out.contains_key(BROKER_ENV) && !out.contains_key(GH_FUNCTION_NAME));
+        assert_eq!(out.get("GIT_TERMINAL_PROMPT").map(String::as_str), Some("0"), "the no-prompt values are not the broker's setup");
         assert_eq!(out["OTHER"], "kept");
         // An env that never had it is returned as it was.
         let plain = env(&[("A", "b")]);

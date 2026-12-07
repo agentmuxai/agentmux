@@ -17,16 +17,22 @@
 //! - **Output is never held back here.** The receiver is unbounded: a slow pane must not stop
 //!   the replies behind it, so the pane's own bounded buffer decides when to ask tmux to
 //!   pause it (`refresh-client -A %N:pause`). The channel reads as fast as the stream gives.
+//! - **Writes.** A command is written and then flushed, so a buffered writer (a `BufWriter`
+//!   around a child's pipe) never holds it back; reading and closing go on while a flush waits.
 //! - **Closing.** `%exit`, the end of the stream, a read or write error, a timeout and
 //!   [`Channel::close`] all end in one [`ChannelEvent::Closed`] with the reason; every command
 //!   still waiting gets [`ChannelError::Closed`]. The task then stops and drops the stream,
-//!   which for a child's stdin is what detaches a `-C` client.
+//!   which for a child's stdin is what detaches a `-C` client. Closing has a signal of its own,
+//!   not a place in the request queue: it works while [`MAX_IN_FLIGHT`] commands wait and the
+//!   server says nothing, and so does dropping every handle. Commands not yet written when it
+//!   comes are not sent.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use super::client::{Client, ClientEvent, CommandId, SendError};
@@ -105,18 +111,18 @@ impl std::fmt::Display for ChannelError {
 
 impl std::error::Error for ChannelError {}
 
-enum Request {
-    Command {
-        command: Command,
-        reply: Option<oneshot::Sender<Result<Reply, ChannelError>>>,
-    },
-    Close,
+struct Request {
+    command: Command,
+    reply: Option<oneshot::Sender<Result<Reply, ChannelError>>>,
 }
 
 /// The handle to a running channel. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct Channel {
     requests: mpsc::Sender<Request>,
+    /// Set by [`Channel::close`]; the task watches it apart from the requests. When the last
+    /// handle is dropped the sender is dropped with it, which the task reads as a close too.
+    closer: Arc<watch::Sender<bool>>,
 }
 
 impl Channel {
@@ -125,7 +131,7 @@ impl Channel {
     pub async fn request(&self, command: Command) -> Result<Reply, ChannelError> {
         let (tx, rx) = oneshot::channel();
         self.requests
-            .send(Request::Command {
+            .send(Request {
                 command,
                 reply: Some(tx),
             })
@@ -138,7 +144,7 @@ impl Channel {
     /// [`MAX_IN_FLIGHT`] until tmux answers.
     pub async fn send(&self, command: Command) -> Result<(), ChannelError> {
         self.requests
-            .send(Request::Command {
+            .send(Request {
                 command,
                 reply: None,
             })
@@ -149,7 +155,7 @@ impl Channel {
     /// Ends the channel: the stream is dropped, which detaches this client and leaves the
     /// session running.
     pub async fn close(&self) {
-        let _ = self.requests.send(Request::Close).await;
+        self.closer.send_replace(true);
     }
 
     /// The task has ended.
@@ -170,9 +176,16 @@ where
     W: AsyncWrite + Unpin + Send + 'static,
 {
     let (requests, request_rx) = mpsc::channel(REQUEST_QUEUE);
+    let (closer, close_rx) = watch::channel(false);
     let (events_tx, events_rx) = mpsc::unbounded_channel();
-    tokio::spawn(run(reader, writer, config, request_rx, events_tx));
-    (Channel { requests }, events_rx)
+    tokio::spawn(run(reader, writer, config, request_rx, close_rx, events_tx));
+    (
+        Channel {
+            requests,
+            closer: Arc::new(closer),
+        },
+        events_rx,
+    )
 }
 
 /// A command waiting for its reply.
@@ -187,6 +200,7 @@ async fn run<R, W>(
     mut writer: W,
     config: ChannelConfig,
     mut requests: mpsc::Receiver<Request>,
+    mut close_rx: watch::Receiver<bool>,
     events: mpsc::UnboundedSender<ChannelEvent>,
 ) where
     R: AsyncRead + Unpin,
@@ -197,9 +211,19 @@ async fn run<R, W>(
     let mut waiting: VecDeque<Waiter> = VecDeque::new();
     let mut out: Vec<u8> = Vec::new();
     let mut buf = vec![0u8; READ_CHUNK];
+    // Bytes were written since the last flush.
+    let mut needs_flush = false;
+    // Every handle is gone: nothing more will be asked, and the requests left in the queue are
+    // taken as room allows.
+    let mut handles_gone = false;
 
     let reason = loop {
         let can_take = waiting.len() < max_in_flight;
+        if handles_gone && !can_take {
+            // With the queue backed up and nobody left to read an answer, waiting out the
+            // timeout would only report a wedged server.
+            break CloseReason::Requested;
+        }
         let deadline = waiting.front().map(|w| w.sent + config.reply_timeout);
         let timeout = async {
             match deadline {
@@ -213,10 +237,7 @@ async fn run<R, W>(
         tokio::select! {
             biased;
             read = reader.read(&mut buf) => match read {
-                Ok(0) => {
-                    forward(&events, &mut waiting, client.finish());
-                    break CloseReason::EndOfStream;
-                }
+                Ok(0) => break CloseReason::EndOfStream,
                 Ok(n) => {
                     let produced = client.feed(&buf[..n]);
                     if let Some(reason) = forward(&events, &mut waiting, produced) {
@@ -224,51 +245,87 @@ async fn run<R, W>(
                     }
                 }
                 Err(e) => {
-                    forward(&events, &mut waiting, client.finish());
                     break CloseReason::Io(e.to_string());
                 }
             },
-            written = writer.write(&out), if !out.is_empty() => match written {
-                Ok(n) => {
-                    out.drain(..n);
+            // Write what is waiting; once all of it is written, flush, so a buffering writer sends it
+            // on. A write or a flush that is cancelled before it finishes loses nothing: the next
+            // turn asks again.
+            wrote = async {
+                if out.is_empty() {
+                    writer.flush().await.map(|()| None)
+                } else {
+                    writer.write(&out).await.map(Some)
                 }
+            }, if !out.is_empty() || needs_flush => match wrote {
+                Ok(Some(n)) => {
+                    out.drain(..n);
+                    needs_flush = true;
+                }
+                Ok(None) => needs_flush = false,
                 Err(e) => {
-                    forward(&events, &mut waiting, client.finish());
                     break CloseReason::Io(e.to_string());
                 }
+            },
+            changed = close_rx.changed(), if !handles_gone => {
+                // `Ok`: `Channel::close`. `Err`: the last handle was dropped, which ends the channel
+                // once the commands it left in the queue have been taken (`requests` says so).
+                if changed.is_ok() {
+                    break CloseReason::Requested;
+                }
+                handles_gone = true;
             },
             request = requests.recv(), if can_take => match request {
-                Some(Request::Command { command, reply }) => match client.send(command) {
-                    Ok((id, wire)) => {
-                        out.extend_from_slice(&wire);
-                        waiting.push_back(Waiter { id, sent: Instant::now(), reply });
-                    }
-                    Err(SendError::Closed | SendError::TooManyPending) => {
-                        if let Some(tx) = reply {
-                            let _ = tx.send(Err(ChannelError::Closed));
-                        }
-                    }
-                },
-                Some(Request::Close) | None => {
-                    forward(&events, &mut waiting, client.finish());
+                Some(request) => queue_command(&mut client, &mut waiting, &mut out, request),
+                None => {
                     break CloseReason::Requested;
                 }
             },
             _ = timeout => {
-                forward(&events, &mut waiting, client.finish());
                 break CloseReason::ReplyTimeout;
             }
         }
     };
 
+    end(&events, &mut waiting, &mut client, reason);
+    // The stream is dropped here. Flushing first would hold a wedged server's channel open.
+    drop(writer);
+}
+
+/// Puts a request on the wire's queue and in line for its reply, or fails it when the client
+/// cannot take it.
+fn queue_command(client: &mut Client, waiting: &mut VecDeque<Waiter>, out: &mut Vec<u8>, request: Request) {
+    let Request { command, reply } = request;
+    match client.send(command) {
+        Ok((id, wire)) => {
+            out.extend_from_slice(&wire);
+            waiting.push_back(Waiter { id, sent: Instant::now(), reply });
+        }
+        Err(SendError::Closed | SendError::TooManyPending) => {
+            if let Some(tx) = reply {
+                let _ = tx.send(Err(ChannelError::Closed));
+            }
+        }
+    }
+}
+
+/// Ends the client, fails every command still waiting and says why the channel ended.
+fn end(
+    events: &mpsc::UnboundedSender<ChannelEvent>,
+    waiting: &mut VecDeque<Waiter>,
+    client: &mut Client,
+    reason: CloseReason,
+) {
+    // The server's own `%exit` has already ended the client.
+    if !matches!(reason, CloseReason::Exit(_)) {
+        forward(events, waiting, client.finish());
+    }
     for waiter in waiting.drain(..) {
         if let Some(tx) = waiter.reply {
             let _ = tx.send(Err(ChannelError::Closed));
         }
     }
     let _ = events.send(ChannelEvent::Closed(reason));
-    // The stream is dropped here. Flushing first would hold a wedged server's channel open.
-    drop(writer);
 }
 
 /// Hands what the client produced to the waiters and the event receiver. Returns the reason

@@ -120,6 +120,18 @@ const VALID_JEKT_TRUST: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The sender srv-core's marker names for a message from a local program with no token (`UNPROVEN_FROM` in
+ * `crates/srv-core/src/backend/reactive/sanitize.rs`, tmux support spec §7.2). The `?` is what keeps it from
+ * reading as an agent id; a pane shows it in words instead ([`jektSenderLabel`]).
+ */
+export const UNPROVEN_SENDER = "?local-program";
+
+/** A jekt's sender as a person reads it: an unproven one says what sent it, not a name no agent carries. */
+export function jektSenderLabel(from: string): string {
+    return from === UNPROVEN_SENDER ? "a local program (unproven)" : from;
+}
+
+/**
  * A held jekt (SPEC_DURABLE_JEKT_DELIVERY_2026_09_24.md §2.4) carries
  * `HELD_FOR=<secs>` and its original send time in `TS`: show that, not the
  * replay time, so a late message never reads as current.

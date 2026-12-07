@@ -10,9 +10,59 @@ import { ensureProviderAuthDir } from "@/app/view/agent/agent-launch-env";
 import { loginBackend } from "@/app/view/agent/flows/login-backend";
 import { withLoginWindow } from "@/app/view/agent/flows/login-window";
 import { runProviderLogin, type ProviderLoginOutcome } from "@/app/view/agent/flows/run-provider-login";
+import { agentInstallSession, onAgentInstallDone, watchAgentInstall } from "@/app/view/agent/install-sessions";
+import type { ProviderDefinition } from "@/app/view/agent/providers/types";
 import { applyOutcome, confirmLink, needsLinkCheck } from "./provider-login-finish";
 import { loginProviderOf } from "./provider-login-model";
 import type { LoginState } from "./provider-login-state";
+
+/** The panel's error line. A missing CLI omits the hint that points at the agent picker. */
+function reportLoginError(s: LoginState, e: unknown): void {
+    const t = translateError(e);
+    if (t.code === "AMX-CLI-001") {
+        s.setNeedsInstall(true);
+        s.setError(`${t.title}: ${t.message}`);
+        return;
+    }
+    s.setNeedsInstall(false);
+    s.setError(`${t.title}: ${t.message}${t.retry ? ` — ${t.retry}` : ""}`);
+}
+
+/** Install the CLI from this panel, then try the sign-in again. Watching keeps the picker toast quiet while the panel is open. */
+function installMissingCli(s: LoginState, provider: ProviderDefinition, retry: () => void): void {
+    if (s.inFlight()) return;
+    s.installing = true;
+    s.setInFlight(true);
+    s.setError(null);
+    const unwatch = watchAgentInstall(provider.id);
+    let settled = false;
+    const stop = () => {
+        if (settled) return;
+        settled = true;
+        off();
+        unwatch();
+        s.releaseInstallWatch = null;
+    };
+    const off = onAgentInstallDone(provider.id, (ok) => {
+        stop();
+        s.installing = false;
+        if (s.cancelled) {
+            s.setInFlight(false);
+            return;
+        }
+        if (!ok) {
+            s.setInFlight(false);
+            s.setNeedsInstall(true);
+            s.setError(`${provider.displayName} didn't install.`);
+            return;
+        }
+        s.setNeedsInstall(false);
+        s.setInFlight(false);
+        retry();
+    });
+    s.releaseInstallWatch = stop;
+    void agentInstallSession(provider.id).start();
+}
 
 /** The CLI's path, or null after saying why it couldn't be found. */
 async function resolveCliPath(s: LoginState): Promise<string | null> {
@@ -32,8 +82,7 @@ async function resolveCliPath(s: LoginState): Promise<string | null> {
         );
         return r.cli_path;
     } catch (e) {
-        const t = translateError(e);
-        s.setError(`${t.title}: ${t.message}${t.retry ? ` — ${t.retry}` : ""}`);
+        reportLoginError(s, e);
         return null;
     }
 }
@@ -96,7 +145,9 @@ export function createLoginSession(s: LoginState) {
     const startFlow = async () => {
         if (s.inFlight()) return;
         s.setInFlight(true);
+        s.installing = false;
         s.setError(null);
+        s.setNeedsInstall(false);
         s.setPhase("starting");
         try {
             const cliPath = await resolveCliPath(s);
@@ -124,8 +175,7 @@ export function createLoginSession(s: LoginState) {
             // rejection, leaving the panel stuck on its starting phase forever
             // with no error shown and no Retry button (#2410).
             loginBackend().cancel().catch(() => {});
-            const t = translateError(e);
-            s.setError(`${t.title}: ${t.message}${t.retry ? ` — ${t.retry}` : ""}`);
+            reportLoginError(s, e);
         } finally {
             s.setInFlight(false);
         }
@@ -146,7 +196,9 @@ export function createLoginSession(s: LoginState) {
         s.setPhase("fallback");
     };
 
-    return { start, onCancel, useTerminal };
+    const install = () => installMissingCli(s, provider, start);
+
+    return { start, onCancel, useTerminal, install };
 }
 
 export type LoginSession = ReturnType<typeof createLoginSession>;

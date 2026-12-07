@@ -22,8 +22,8 @@ rpc AppUpdateCheck
         <span class="maintenance-row-text maintenance-row-text--dim">
           "v0.59.27 is up to date (checked <time>)"
       <div class="maintenance-actions">
-        <button type="button" class="ui-button ui-tone-neutral ui-density-compact maintenance-btn" disabled="">
-          "Checking…"
+        <button type="button" class="ui-button ui-tone-neutral ui-density-compact maintenance-btn" aria-busy="true" data-pending="true">
+          "Check for update"
 -- a release found
 <div>
   <div data-operator-only="">

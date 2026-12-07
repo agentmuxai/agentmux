@@ -53,6 +53,25 @@ describe("InAppLoginPanel — URL/paste box gated on phase, not just authUrl (re
     it("shows the URL/paste box while phase is 'waiting-authorize'", () => {
         renderPanel("waiting-authorize");
         expect(screen.getByText(/authorize in your browser/i)).toBeInTheDocument();
+        expect(screen.getByText(/paste the authorization code/i)).toBeInTheDocument();
+    });
+
+    it("hides the paste step, and the step number, when the login finishes in the browser", () => {
+        render(() => (
+            <InAppLoginPanel
+                providerId="grok"
+                providerLabel="xAI"
+                authUrl={AUTH_URL}
+                phase="waiting-authorize"
+                pasteCode={false}
+                onCancel={() => {}}
+                onUseTerminal={() => {}}
+            />
+        ));
+        expect(screen.getByText("Authorize in your browser")).toBeInTheDocument();
+        expect(screen.queryByText(/1 · authorize/i)).not.toBeInTheDocument();
+        expect(screen.queryByText(/paste the authorization code/i)).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /paste & submit/i })).not.toBeInTheDocument();
     });
 
     it("hides the URL/paste box once phase moves to 'fallback' (Use terminal instead was clicked), even though authUrl is still set", () => {

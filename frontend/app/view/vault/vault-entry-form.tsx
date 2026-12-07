@@ -113,7 +113,7 @@ function createFormState(props: FormProps): FormState {
     const [kindName, setKindName] = createSignal(initialKind);
     const kind = createMemo(() => vaultKind(kindName()));
     const [label, setLabel] = createSignal(editing?.label ?? request?.label ?? "");
-    const [fields, setFields] = createStore<Record<string, string>>({ ...(editing?.fields ?? {}) });
+    const [fields, setFields] = createStore<Record<string, string>>({ ...(editing?.fields ?? request?.fields ?? {}) });
     const [parts, setParts] = createStore<Record<string, string>>({});
     const [clear, setClear] = createStore<Record<string, boolean>>({});
     // Where a new entry goes: the Vault the lists are on, the one an agent asked for, or Personal.

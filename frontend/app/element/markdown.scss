@@ -187,6 +187,12 @@
             border-radius: 0;
         }
 
+        // An inline code span gets its own wash: with monospace prose (the Omarchy look) the face no longer sets it apart.
+        :not(pre) > code {
+            background-color: var(--tint-3);
+            padding: 0.1em 0.3em;
+        }
+
         pre.selected {
             outline: 2px solid var(--accent-color);
         }

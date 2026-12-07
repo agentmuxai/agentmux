@@ -66,6 +66,9 @@ mod creation;
 pub use creation::*;
 pub(crate) use creation::{assets_missing_data_url, resolve_frontend_base_url};
 
+// A log line at each launch and quit with the window count, and a warning on a big restore.
+pub(crate) mod window_count_log;
+
 // The last session's other windows, reopened where they were after a restore.
 mod restored;
 pub use restored::open_restored_window;

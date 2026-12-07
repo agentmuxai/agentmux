@@ -65,7 +65,13 @@ pub const AGENT_ENV: &[EnvSpec] = &[
     // GitHub through the broker: the same hand-off in a container, where the image finds the hooks.
     spec("AGENTMUX_GITHUB_BROKER", Everywhere, "tells the shell wrappers to ask srv for a GitHub token"),
     spec("AGENTMUX_GIT_HOST", Everywhere, "the git host the broker serves"),
+    // No credential prompt in an agent's shell: the five of `common::credential_prompt`, applied on
+    // every agent spawn and command, the person's own terminal panes excepted.
     spec("GIT_TERMINAL_PROMPT", Everywhere, "git never asks the terminal for a password"),
+    spec("GIT_ASKPASS", Everywhere, "git's askpass is a program that fails at once, so no window and no password box"),
+    spec("SSH_ASKPASS", Everywhere, "ssh's askpass the same; an agent's own ssh run overrides both and this with force, so its prompts reach AgentMux's approval window"),
+    spec("SSH_ASKPASS_REQUIRE", Everywhere, "ssh never decides to use an askpass because the inherited one looks usable"),
+    spec("GCM_INTERACTIVE", Everywhere, "Git Credential Manager never opens a window of its own"),
     // What a container is given in place of the host's.
     spec("AGENTMUX_AUTH_KEY", Rewrite, "the instance key is replaced by this block's container token"),
     spec("AGENTMUX_LOCAL_URL", Rewrite, "a container reaches srv at host.docker.internal or the agents network's gateway, not loopback"),

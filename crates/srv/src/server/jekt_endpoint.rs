@@ -14,8 +14,9 @@
 //! * `{"op":"send","to":"<agent>","message":"<text>","token":<string|null>}` — with a token (the agent's
 //!   existing MuxAPI identity token, `X-Agent-Token` semantics) the message carries that agent's real
 //!   identity and its `TRUST` is computed as for any delivery. Without one AgentMux labels it unproven:
-//!   `TIER=info`, `TRUST=self-declared`, and nothing in its text can make it sensitive. Unproven sends are
-//!   rate limited per host (10 a minute and 100 an hour in all, 3 a minute to one agent).
+//!   `TIER=info`, `TRUST=self-declared`, sender `?local-program`, and nothing in its text can make it sensitive.
+//!   Unproven sends are rate limited per host (10 a minute and 100 an hour in all, 3 a minute to one agent) and
+//!   the `jekt:tokenless_sends` setting (on by default) turns them off altogether.
 //! * `{"op":"inbox","token":"<string>","peek":false}` — the agent's waiting messages, exactly as
 //!   `Message inbox` returns them (`server::jekt_inbox`).
 //!
@@ -45,6 +46,10 @@ const UNPROVEN_PER_HOUR: usize = 100;
 const UNPROVEN_PER_TARGET_MINUTE: usize = 3;
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
+
+/// What a caller is told when `jekt:tokenless_sends` is off: the setting by name and where it is, and the way that
+/// still works, so the refusal reads as a choice someone made and not as a broken endpoint.
+const TOKENLESS_OFF: &str = "not sent: messages from a local program without a token are turned off in this AgentMux's settings (jekt:tokenless_sends, Settings > Devices). Pass an agent's token with --token-file or --token-fd to send as that agent, or turn the setting on";
 
 /// One request. Unknown fields are ignored, except `from`: an unproven message may not name a sender.
 #[derive(Debug, Deserialize)]
@@ -190,6 +195,11 @@ async fn send(ctx: &EndpointCtx, request: Request) -> Answer {
     };
     let unproven = uid.is_empty();
     if unproven {
+        // `jekt:tokenless_sends` (on by default): the one setting over an unproven send. Read before anything else
+        // about it, so "the setting is off" is what the caller is told rather than a generic refusal.
+        if ctx.state.config_watcher.get_full_config().settings.jekt_tokenless_sends == Some(false) {
+            return Answer::reply(error(TOKENLESS_OFF));
+        }
         // A transcript request asks for an agent's conversation: it is never released as an unproven
         // message, because unproven is TIER=info by §7.2 while a transcript request is always sensitive.
         if crate::backend::reactive::transcript_request::parse_transcript_request(message).is_some() {

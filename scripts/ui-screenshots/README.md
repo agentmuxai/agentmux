@@ -72,3 +72,23 @@ Retake one shot or clip with `--only <id>` on `capture.mjs` or `record.mjs`.
 - **Name the docs image after the id** (`<id>.png`, `<id>-<size>.png` or
   `<id>.gif`), so `publish.mjs` can find it next time. **On the landing site**,
   add an entry to its `public/screenshots/manifest.json` instead.
+
+## Landing scenes (whole workspaces by mode of work)
+
+`capture.mjs --suite landing-scenes` takes one whole-window shot per mode of work for agentmux.ai: development, research,
+security and migration (`landing-scenes/scenes.mjs`). Each has several scripted agents working at once (`agents.mjs`, played
+by fake-claude from one merged script, each agent picked by its own prompt) and the panes that work would have open: a browser
+on made-up pages served from 127.0.0.1 (`site.mjs`), an editor, a terminal, Swarm, Kanban, Audit, Connectors, Memory, Tower.
+Everything is invented (`acme-*`, `.example`, localhost) and `landing-scenes.test.mjs` checks that no host, address or path in
+it is real.
+
+```bash
+AGENTMUX_HOME_OVERRIDE=<that folder> DEMO_DIR=<demo folder>/acme-web LANDING_CHROME_ZOOM=0.85 \
+    node scripts/ui-screenshots/capture.mjs --suite landing-scenes --port 9333 [--only landing-scene-security]
+```
+
+`DEMO_DIR` is the `acme-web` folder `demo-env.mjs` made; the scene projects (`acme-orders`, `acme-ledger`) are written beside it.
+`LANDING_CHROME_ZOOM` is the chrome zoom factor, so six to eight panes read. A scene is captured once; the landing's
+`public/screenshots/manifest.json` then crops the details it needs out of that one capture with a `crop` rectangle (fractions
+of the image: `{ "x": 0.5, "y": 0, "width": 0.5, "height": 0.6 }`), and `publish.mjs --landing` encodes each crop at its
+`width`. Look at every frame before publishing it, as for any shot.

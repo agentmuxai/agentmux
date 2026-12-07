@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { callersOf, summarizeClick, tableOf, topSelf } from "./minimize-click-lab.mjs";
+import { callersOf, paneBudget, panesSpent, summarizeClick, tableOf, topSelf, withPaneBudget } from "./minimize-click-lab.mjs";
 
 describe("summarizeClick", () => {
     const click = { name: "click", start: 1000, procStart: 1180, procEnd: 1200, dur: 280 };
@@ -74,6 +74,26 @@ describe("topSelf", () => {
     it("keeps only the n largest and copes with no profile", () => {
         expect(topSelf(profile, 1)).toHaveLength(1);
         expect(topSelf(undefined)).toEqual([]);
+    });
+});
+
+describe("pane budget", () => {
+    const defaults = { mergeRepeat: 2, closeRepeat: 2 };
+
+    it("counts a pane per merge and close, in both passes, for every variant, plus the chip pane and a merge's neighbour", () => {
+        // 2 passes x (2 merges + 2 closes) x 2 variants = 16 spent, and the chip pane and a merge's neighbour stay.
+        expect(panesSpent({ ...defaults, variantCount: 2 })).toBe(16);
+        expect(paneBudget({ ...defaults, variantCount: 2 })).toBe(18);
+        // Without --patch there is one variant, which the default 12-pane window already holds.
+        expect(paneBudget({ ...defaults, variantCount: 1 })).toBe(10);
+        // --rounds alternates before and after, so it multiplies the variants.
+        expect(paneBudget({ ...defaults, variantCount: 4 })).toBe(34);
+    });
+
+    it("raises a window too small for the repeats and leaves a large enough one alone", () => {
+        // The default --agents 12 cannot hold the documented --patch comparison; it is raised instead of refused.
+        expect(withPaneBudget(12, { ...defaults, variantCount: 2 })).toBe(18);
+        expect(withPaneBudget(20, { ...defaults, variantCount: 2 })).toBe(20);
     });
 });
 

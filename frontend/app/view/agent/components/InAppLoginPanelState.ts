@@ -18,6 +18,8 @@ export interface InAppLoginPanelProps {
     providerLabel: string;
     authUrl: string | undefined;
     phase: InAppLoginPhase;
+    /** False hides the paste-code step. Omitted shows it. */
+    pasteCode?: boolean;
     onCancel: () => void;
     onUseTerminal: () => void;
 }
@@ -56,7 +58,7 @@ export function createLoginPaste(p: InAppLoginPanelProps): LoginPasteState {
     // whatever field held focus before). Deferred a frame so it wins the
     // host's own focus management; fires once per URL appearance.
     createEffect(() => {
-        if (p.authUrl) {
+        if (p.authUrl && p.pasteCode !== false) {
             requestAnimationFrame(() => inputRef?.focus());
         }
     });

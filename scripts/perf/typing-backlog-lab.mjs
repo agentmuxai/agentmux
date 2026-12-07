@@ -95,6 +95,8 @@ export const INIT = `(() => {
   };
   // Layout reads: every call that can force a layout is timed, and one that took 1 ms or more is kept by its caller (the two
   // frames above the wrapper), per phase. A call that finds the layout current is cheap and not kept.
+  // A test can inject window.__typeLabClock so a call's measured duration is the test's, not the machine's.
+  const clock = () => (typeof window.__typeLabClock === "function" ? window.__typeLabClock() : performance.now());
   lab.reads = {};
   const note = (name, d) => {
     const frames = (new Error().stack || "").split(String.fromCharCode(10)).slice(1).filter((l) => !/__probe|at note/.test(l)).slice(0, 2).map((l) => { const t = l.trim().replace(/^at /, ""); const i = t.indexOf(" ("); const fn = i > 0 ? t.slice(0, i) : ""; const loc = (i > 0 ? t.slice(i + 2) : t).replace(/[)]$/, "").replace(/https?:[/][/][^/]*/, ""); return (fn ? fn + "@" : "") + loc.slice(-70); });
@@ -106,7 +108,7 @@ export const INIT = `(() => {
   const wrapMethod = (proto, name) => {
     const orig = proto[name];
     if (typeof orig !== "function") return;
-    proto[name] = function __probe() { const t = performance.now(); try { return orig.apply(this, arguments); } finally { const d = performance.now() - t; if (d >= 1) note(name + "()", d); } };
+    proto[name] = function __probe() { const t = clock(); try { return orig.apply(this, arguments); } finally { const d = clock() - t; if (d >= 1) note(name + "()", d); } };
   };
   const wrapGetter = (proto, name, alsoSet) => {
     const desc = Object.getOwnPropertyDescriptor(proto, name);
@@ -114,8 +116,8 @@ export const INIT = `(() => {
     const get = desc.get, set = desc.set;
     Object.defineProperty(proto, name, {
       configurable: true, enumerable: desc.enumerable,
-      get: function __probe() { const t = performance.now(); try { return get.call(this); } finally { const d = performance.now() - t; if (d >= 1) note(name, d); } },
-      set: set && alsoSet ? function __probe(v) { const t = performance.now(); try { set.call(this, v); } finally { const d = performance.now() - t; if (d >= 1) note(name + "=", d); } } : set,
+      get: function __probe() { const t = clock(); try { return get.call(this); } finally { const d = clock() - t; if (d >= 1) note(name, d); } },
+      set: set && alsoSet ? function __probe(v) { const t = clock(); try { set.call(this, v); } finally { const d = clock() - t; if (d >= 1) note(name + "=", d); } } : set,
     });
   };
   if (!window.__noReadProbe) {

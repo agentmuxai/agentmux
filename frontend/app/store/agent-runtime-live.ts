@@ -9,7 +9,7 @@ import { isSlowShow, isWorkspaceClosedFailure, revealFailureText, slowShowText }
 import { isFailure } from "@/app/selection/selection-machine";
 import { noteOpenedByPerson } from "@/app/store/agent-open-note";
 import { reopenParkedWhereItWas, type ParkedReopenDeps } from "@/app/store/agent-parked";
-import { atoms, MOS, pushNotification } from "@/app/store/global";
+import { atoms, MOS, pushNotification, removeNotificationById } from "@/app/store/global";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -43,6 +43,30 @@ export function sharedAgentRuntime(): AgentRuntimeStore {
     return shared;
 }
 
+/** How long an open may take before the person is told it is still starting. A normal open answers in well under
+ *  this; the wait is a first launch's harness install (`AGENT_OPEN_INSTALL_WAIT_SECS`, agent_open.rs). */
+export const STARTING_NOTICE_AFTER_MS = 800;
+
+/** A "Starting …" notice while an open is slow, taken back when it answers. Returns the way to take it back. */
+function noteStarting(name: string, agentId: string): () => void {
+    const id = `agent-starting:${agentId}`;
+    const timer = setTimeout(() => {
+        pushNotification({
+            id,
+            icon: "fa-hourglass-half",
+            title: name,
+            message: `Starting ${name}…`,
+            timestamp: new Date().toISOString(),
+            type: "info",
+            persistent: true,
+        });
+    }, STARTING_NOTICE_AFTER_MS);
+    return () => {
+        clearTimeout(timer);
+        removeNotificationById(id);
+    };
+}
+
 /** Open an agent: it attaches if it runs without a pane, starts if it is stopped, and focuses the pane that
  *  shows it, in the active tab. The one path My Agents, the Swarm, the picker, the palette and the attention
  *  list's Open take. A parked agent whose workspace still exists is shown there instead, in a window with its
@@ -53,6 +77,7 @@ export async function openAgentInActiveTab(
 ): Promise<string | undefined> {
     // Before the call: the pane can mount before srv answers. The agent opens with its update.
     noteOpenedByPerson(agent.agent_id);
+    const stopStartingNotice = noteStarting(agent.name, agent.agent_id);
     try {
         const blockId = sharedAgentRuntime()
             .rows()
@@ -67,6 +92,8 @@ export async function openAgentInActiveTab(
         if (isSharedFolderRefusal(message)) return askInAPane(agent, message);
         console.warn(`[agent-runtime] opening ${agent.name} failed`, e);
         return message;
+    } finally {
+        stopStartingNotice();
     }
 }
 

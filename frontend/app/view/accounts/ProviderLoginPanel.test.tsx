@@ -28,6 +28,9 @@ const hub = vi.hoisted(() => ({
     ensureAuthDir: vi.fn(),
     refreshAccountCache: vi.fn(),
     cancelCliLogin: vi.fn(),
+    installStart: vi.fn(() => Promise.resolve()),
+    watchInstall: vi.fn((_id: string) => () => {}),
+    onInstallDone: vi.fn((_id: string, _cb: (ok: boolean) => void) => () => {}),
 }));
 
 vi.mock("@/app/store/global", () => ({
@@ -48,7 +51,17 @@ vi.mock("@/app/view/agent/agent-launch-env", () => ({
     ensureProviderAuthDir: (...args: unknown[]) => hub.ensureAuthDir(...args),
 }));
 vi.mock("@/app/errors/translate", () => ({
-    translateError: (e: any) => ({ title: "Error", message: String(e?.message ?? e), retry: "" }),
+    translateError: (e: any) => ({
+        code: typeof e?.code === "string" ? e.code : "",
+        title: "Error",
+        message: String(e?.message ?? e),
+        retry: e?.retry ?? "",
+    }),
+}));
+vi.mock("@/app/view/agent/install-sessions", () => ({
+    agentInstallSession: () => ({ start: () => hub.installStart() }),
+    watchAgentInstall: (id: string) => hub.watchInstall(id),
+    onAgentInstallDone: (id: string, cb: (ok: boolean) => void) => hub.onInstallDone(id, cb),
 }));
 vi.mock("@/app/view/agent/flows/run-provider-login", () => ({
     runProviderLogin: (...args: unknown[]) => hub.runProviderLogin(...args),
@@ -61,6 +74,7 @@ vi.mock("@/app/view/identity/identity-model", () => ({
 }));
 
 import { ProviderLoginPanel } from "./ProviderLoginPanel";
+import { PROVIDERS } from "@/app/view/agent/providers/catalog";
 import { Modal } from "@/element/modal";
 import { createSignal } from "solid-js";
 
@@ -77,6 +91,9 @@ beforeEach(() => {
     hub.ensureAuthDir.mockReset().mockResolvedValue("/tmp/claude-auth");
     hub.refreshAccountCache.mockReset();
     hub.cancelCliLogin.mockReset().mockResolvedValue(undefined);
+    hub.installStart.mockReset().mockImplementation(() => Promise.resolve());
+    hub.watchInstall.mockReset().mockImplementation(() => () => {});
+    hub.onInstallDone.mockReset().mockImplementation(() => () => {});
 });
 
 afterEach(() => {
@@ -310,6 +327,60 @@ describe("ProviderLoginPanel — unmount cleanup (#2414)", () => {
         unmount();
 
         expect(hub.cancelCliLogin).toHaveBeenCalled();
+    });
+});
+
+describe("ProviderLoginPanel — a missing CLI installs from the panel", () => {
+    function missingCli() {
+        hub.resolveCliCommand.mockReset();
+        hub.resolveCliCommand.mockRejectedValueOnce(Object.assign(new Error("Grok Build isn't installed yet."), {
+            code: "AMX-CLI-001",
+            retry: "Click Install now in the agent picker.",
+        }));
+        hub.resolveCliCommand.mockResolvedValue({ cli_path: "/usr/bin/grok" });
+    }
+
+    it("offers Install, leaves out the agent picker, and signs in again after the install", async () => {
+        missingCli();
+        let done!: (ok: boolean) => void;
+        hub.onInstallDone.mockImplementation((_id: string, cb: (ok: boolean) => void) => {
+            done = cb;
+            return () => {};
+        });
+        hub.runProviderLogin.mockImplementation(() => new Promise(() => {}));
+
+        render(() => <ProviderLoginPanel onClose={() => {}} provider={PROVIDERS.grok} brand="xAI" />);
+
+        await screen.findByText(/isn't installed yet/i);
+        expect(screen.queryByText(/agent picker/i)).toBeNull();
+        screen.getByText("Install").click();
+
+        await waitFor(() => expect(hub.installStart).toHaveBeenCalled());
+        expect(hub.watchInstall).toHaveBeenCalledWith("grok");
+        const subscribed = hub.onInstallDone.mock.invocationCallOrder[0];
+        const started = hub.installStart.mock.invocationCallOrder[0];
+        expect(subscribed).toBeLessThan(started);
+
+        done(true);
+        await waitFor(() => expect(hub.runProviderLogin).toHaveBeenCalled());
+    });
+
+    it("says the install failed and keeps Install", async () => {
+        missingCli();
+        let done!: (ok: boolean) => void;
+        hub.onInstallDone.mockImplementation((_id: string, cb: (ok: boolean) => void) => {
+            done = cb;
+            return () => {};
+        });
+
+        render(() => <ProviderLoginPanel onClose={() => {}} provider={PROVIDERS.grok} brand="xAI" />);
+        await screen.findByText("Install");
+        screen.getByText("Install").click();
+        await waitFor(() => expect(hub.installStart).toHaveBeenCalled());
+
+        done(false);
+        await screen.findByText("Grok Build didn't install.");
+        expect(screen.getByText("Install")).toBeInTheDocument();
     });
 });
 

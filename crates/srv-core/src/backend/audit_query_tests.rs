@@ -303,7 +303,7 @@ fn a_fleet_action_is_an_action_row_with_no_byte_count_or_token_estimate() {
     assert!(got.iter().all(|e| e.kind == "action" && e.cost.is_none() && !e.summary.contains("bytes")), "{got:?}");
     let by_ts = |ts: u64| got.iter().find(|e| e.ts_ms == ts).unwrap();
     assert_eq!(by_ts(100).agent_id.as_deref(), Some("korp"));
-    assert_eq!(by_ts(100).summary, "korp aws.credentials on korp");
+    assert_eq!(by_ts(100).summary, "korp aws.credentials on itself");
     assert_eq!(by_ts(200).agent_id, None, "the person has no agent history");
     assert_eq!(by_ts(200).summary, "you agent.spend on opaz");
     assert_eq!(by_ts(300).summary, "korp agent.rename on opaz (failed)");

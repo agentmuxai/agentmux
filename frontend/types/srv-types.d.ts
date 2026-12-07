@@ -1276,6 +1276,7 @@ declare global {
         "conn:wshenabled"?: boolean;
         "network:lan_discovery"?: boolean;
         "network:remote_ops"?: boolean;
+        "jekt:tokenless_sends"?: boolean;
         "cloud:publishpresence"?: boolean;
         "swarm:sharesummaries"?: boolean;
         "voice:enabled"?: boolean;

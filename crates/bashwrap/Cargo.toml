@@ -16,6 +16,12 @@ path = "src/main.rs"
 name = "prefix_runs_mcp_servers"
 harness = false
 
+# The wrapper runs this binary as its program, so it prints the environment it sees; libtest's own
+# lines would land in that output (the file's doc comment).
+[[test]]
+name = "credential_prompt_env"
+harness = false
+
 [dependencies]
 agentmux-common = { path = "../common", features = ["tls-provider", "local-http"] }
 agentmux-procstats = { path = "../procstats" }
