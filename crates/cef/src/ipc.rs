@@ -479,10 +479,7 @@ async fn route_command(
         // ---- Vault (the Vault pane's host-side operations; `vault_op` is further down) ----
         "vault_reveal" => commands::vault::reveal(state, args).await,
         "vault_copy" => commands::vault::copy(state, args).await,
-        "vault_confirm_begin" => commands::vault_confirm::begin(state, args).await,
-        "vault_confirm_answer" => commands::vault_confirm::answer(state, args).await,
-        "vault_confirm_status" => commands::vault_confirm::status(state, args).await,
-        "vault_confirm_passphrase" => commands::vault_confirm::passphrase_settings(state, args).await,
+        "vault_confirm_begin" | "vault_confirm_answer" | "vault_confirm_status" | "vault_confirm_passphrase" => commands::vault_confirm::route(state, cmd, args).await,
         "vault_export" => commands::vault_files::export(state, args).await,
         "vault_import" => commands::vault_files::import(state, args).await,
         "vault_import_delete" => commands::vault_files::delete_picked(args).await,

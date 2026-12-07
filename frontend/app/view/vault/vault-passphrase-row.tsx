@@ -15,6 +15,23 @@ import { confirmStatus, passphraseStep, type ConfirmStatus } from "./vault-store
 
 type Form = "change" | "reset" | null;
 
+/** After Forgot it: how long is left, then Choose a new passphrase; or I remembered it. */
+function ForgotWait(props: { left: number; busy: boolean; onSetNew: () => void; onRemembered: () => void }): JSX.Element {
+    return (
+        <div>
+            {props.left === 0 ? t("vault.passphrase.waitOver") : t("vault.passphrase.waiting", { time: waitText(props.left) })}{" "}
+            <Show when={props.left === 0}>
+                <Button density="compact" onClick={props.onSetNew}>
+                    {t("vault.passphrase.setNew")}
+                </Button>
+            </Show>
+            <Button density="compact" onClick={props.onRemembered} disabled={props.busy}>
+                {t("vault.passphrase.remembered")}
+            </Button>
+        </div>
+    );
+}
+
 export function VaultPassphraseRow(): JSX.Element {
     const [status, setStatus] = createSignal<ConfirmStatus | null>(null);
     const [form, setForm] = createSignal<Form>(null);
@@ -75,19 +92,7 @@ export function VaultPassphraseRow(): JSX.Element {
                 <Show when={status()?.set}>
                     <Show
                         when={left() === null || left() === undefined}
-                        fallback={
-                            <div>
-                                {left() === 0 ? t("vault.passphrase.waitOver") : t("vault.passphrase.waiting", { time: waitText(left() ?? 0) })}{" "}
-                                <Show when={left() === 0}>
-                                    <Button density="compact" onClick={() => setForm("reset")}>
-                                        {t("vault.passphrase.setNew")}
-                                    </Button>
-                                </Show>
-                                <Button density="compact" onClick={() => forgot("forgot_cancel")} disabled={busy()}>
-                                    {t("vault.passphrase.remembered")}
-                                </Button>
-                            </div>
-                        }
+                        fallback={<ForgotWait left={left() ?? 0} busy={busy()} onSetNew={() => setForm("reset")} onRemembered={() => forgot("forgot_cancel")} />}
                     >
                         <Show when={form() === null}>
                             <Button density="compact" onClick={() => setForm("change")}>

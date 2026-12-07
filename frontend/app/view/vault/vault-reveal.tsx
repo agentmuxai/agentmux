@@ -42,6 +42,63 @@ interface Asking {
 /** Whether the Vault is on screen: its pane is in the active tab of a shown window. */
 export const VaultShown = createContext<Accessor<boolean>>(() => true);
 
+/** One part of the entry: its label, the value (dots until shown), and Reveal or Hide and Copy. */
+function PartRow(props: {
+    part: { name: string; label: string };
+    value: string | undefined;
+    revealing: boolean;
+    copying: boolean;
+    onReveal: () => void;
+    onHide: () => void;
+    onCopy: () => void;
+}): JSX.Element {
+    return (
+        <div class="vault-reveal-part" data-part={props.part.name}>
+            <span class="vault-reveal-label">{props.part.label}</span>
+            <span class="warden-manager-mono vault-reveal-value" data-revealed={props.value ? "" : undefined}>
+                {props.value || "••••••••"}
+            </span>
+            <Show
+                when={props.value}
+                fallback={
+                    <Button density="compact" icon="eye" busy={props.revealing} onClick={props.onReveal}>
+                        {t("vault.reveal.reveal")}
+                    </Button>
+                }
+            >
+                <Button density="compact" icon="eye-slash" onClick={props.onHide}>
+                    {t("vault.reveal.hide")}
+                </Button>
+            </Show>
+            <Button density="compact" icon="copy" busy={props.copying} onClick={props.onCopy}>
+                {t("vault.reveal.copy")}
+            </Button>
+        </div>
+    );
+}
+
+/** The panel that asks inside the card, for the part and use that were pressed. */
+function AskPanel(props: {
+    entry: VaultEntryInfo;
+    parts: { name: string; label: string }[];
+    asking: Asking;
+    onConfirmed: () => void;
+    onCancel: () => void;
+}): JSX.Element {
+    const a = props.asking;
+    return (
+        <VaultConfirmPanel
+            what={`${props.entry.label} (${props.parts.find((p) => p.name === a.part)?.label ?? a.part})`}
+            use={a.use}
+            setting={a.setting}
+            waitSecs={a.waitSecs}
+            answer={(passphrase, repeat) => answerConfirm(props.entry.id, a.part, a.use, passphrase, repeat)}
+            onConfirmed={props.onConfirmed}
+            onCancel={props.onCancel}
+        />
+    );
+}
+
 export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () => void }): JSX.Element {
     const entry = props.entry;
     const kind = vaultKind(entry.kind);
@@ -139,52 +196,20 @@ export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () =>
                 <div class="vault-reveal-parts">
                     <For each={parts}>
                         {(p) => (
-                            <div class="vault-reveal-part" data-part={p.name}>
-                                <span class="vault-reveal-label">{p.label}</span>
-                                <span class="warden-manager-mono vault-reveal-value" data-revealed={shown[p.name] ? "" : undefined}>
-                                    {shown[p.name] || "••••••••"}
-                                </span>
-                                <Show
-                                    when={shown[p.name]}
-                                    fallback={
-                                        <Button
-                                            density="compact"
-                                            icon="eye"
-                                            busy={busy() === p.name}
-                                            onClick={() => void reveal(p.name)}
-                                        >
-                                            {t("vault.reveal.reveal")}
-                                        </Button>
-                                    }
-                                >
-                                    <Button density="compact" icon="eye-slash" onClick={() => hide(p.name)}>
-                                        {t("vault.reveal.hide")}
-                                    </Button>
-                                </Show>
-                                <Button
-                                    density="compact"
-                                    icon="copy"
-                                    busy={busy() === `copy:${p.name}`}
-                                    onClick={() => copy(p.name)}
-                                >
-                                    {t("vault.reveal.copy")}
-                                </Button>
-                            </div>
+                            <PartRow
+                                part={p}
+                                value={shown[p.name]}
+                                revealing={busy() === p.name}
+                                copying={busy() === `copy:${p.name}`}
+                                onReveal={() => void reveal(p.name)}
+                                onHide={() => hide(p.name)}
+                                onCopy={() => copy(p.name)}
+                            />
                         )}
                     </For>
                 </div>
                 <Show when={asking()}>
-                    {(a) => (
-                        <VaultConfirmPanel
-                            what={`${entry.label} (${parts.find((p) => p.name === a().part)?.label ?? a().part})`}
-                            use={a().use}
-                            setting={a().setting}
-                            waitSecs={a().waitSecs}
-                            answer={(passphrase, repeat) => answerConfirm(entry.id, a().part, a().use, passphrase, repeat)}
-                            onConfirmed={() => confirmed(a())}
-                            onCancel={() => setAsking(null)}
-                        />
-                    )}
+                    {(a) => <AskPanel entry={entry} parts={parts} asking={a()} onConfirmed={() => confirmed(a())} onCancel={() => setAsking(null)} />}
                 </Show>
                 <Show when={notice()}>
                     <p class="warden-manager-dim" role="status">

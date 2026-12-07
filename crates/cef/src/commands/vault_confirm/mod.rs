@@ -52,6 +52,17 @@ pub(super) async fn grant(state: &Arc<AppState>, id: &str, part: &str, action: &
     Ok(())
 }
 
+/// The four `vault_confirm_*` commands, by name.
+pub async fn route(state: &Arc<AppState>, cmd: &str, args: &Value) -> Result<Value, String> {
+    match cmd {
+        "vault_confirm_begin" => begin(state, args).await,
+        "vault_confirm_answer" => answer(state, args).await,
+        "vault_confirm_status" => status(state, args).await,
+        "vault_confirm_passphrase" => passphrase_settings(state, args).await,
+        other => Err(format!("unknown command {other}")),
+    }
+}
+
 /// `vault_confirm_begin`: ask the system to confirm the person (Windows, macOS), or say what the panel asks (Linux).
 pub async fn begin(state: &Arc<AppState>, args: &Value) -> Result<Value, String> {
     let (id, part, action) = pass_for(args)?;
