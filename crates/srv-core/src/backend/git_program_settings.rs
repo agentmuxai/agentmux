@@ -274,9 +274,19 @@ fn persons_in(distro: &str) -> HashMap<String, String> {
             }
         }
     }
-    let values = read_persons_in(distro);
+    let values = without_stalling_a_worker(|| read_persons_in(distro));
     KEPT.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(distro.to_string(), (Instant::now(), values.clone()));
     values
+}
+
+/// `f`, which waits on another program, run so that a runtime worker thread it is called on is handed back to the runtime
+/// for the wait (a pane starts from async handlers, and a distro that is not running takes a while to answer). Outside
+/// a runtime, or on a single-threaded one, it just runs.
+fn without_stalling_a_worker<T>(f: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(f),
+        _ => f(),
+    }
 }
 
 /// [`read_persons`] in the distro: `git` there, outside any repository (its own `/tmp`), so only the distro's system
