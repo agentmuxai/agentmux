@@ -337,6 +337,22 @@ describe("AgentFooter recalling a queued message", () => {
         await vi.waitFor(() => expect(ta.value).toBe("came back\n\ntyped meanwhile"));
     });
 
+    it("a second ArrowUp while srv is still answering does not put the text in twice", async () => {
+        let answer!: (v: { text: string }) => void;
+        const onRecallLatestQueued = vi
+            .fn()
+            .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+            .mockReturnValue(Promise.resolve(null));
+        render(() => <AgentFooter agentName="Test" onRecallLatestQueued={onRecallLatestQueued} />);
+        const ta = composer();
+        key(ta, "ArrowUp");
+        expect(key(ta, "ArrowUp").defaultPrevented).toBe(true);
+        answer({ text: "waiting in srv" });
+        await vi.waitFor(() => expect(ta.value).toBe("waiting in srv"));
+        await Promise.resolve();
+        expect(ta.value).toBe("waiting in srv");
+    });
+
     it("falls through to history when nothing is queued, and does not ask while the composer has text", () => {
         const onRecallLatestQueued = vi.fn().mockReturnValue(null);
         render(() => <AgentFooter agentName="Test" onRecallLatestQueued={onRecallLatestQueued} />);

@@ -1542,3 +1542,16 @@ async fn the_block_level_call_reaches_the_registered_controller_and_answers_fals
     wait_done(&ctrl).await;
     crate::backend::blockcontroller::delete_controller(&block);
 }
+
+#[test]
+fn a_message_handed_on_to_a_replacement_can_still_be_taken_back() {
+    let ctrl = controller(&unique("blk"), None);
+    {
+        let mut inner = ctrl.inner.lock().unwrap();
+        inner.queued_for_replacement.push_back(sent_by("some-agent", "a jekt", "j-1"));
+        inner.queued_for_replacement.push_back(typed("mine", "m-1"));
+    }
+    assert!(!ctrl.withdraw_queued("j-1"), "a jekt is not the person's");
+    assert!(ctrl.withdraw_queued("m-1"));
+    assert_eq!(ctrl.inner.lock().unwrap().queued_for_replacement.len(), 1, "only the jekt is left");
+}

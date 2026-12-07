@@ -166,7 +166,7 @@ describe("ArrowUp takes back a message srv holds behind the agent's process", ()
         });
     });
 
-    it("answers null when nothing waits, and a second ArrowUp during the call shares its answer", async () => {
+    it("answers null when nothing waits, and a second ArrowUp during the call restores nothing so the text is put in once", async () => {
         let answer!: (v: { withdrawn: boolean }) => void;
         hub.withdraw.mockReturnValue(new Promise((resolve) => (answer = resolve)));
         const model = workingPane();
@@ -179,7 +179,7 @@ describe("ArrowUp takes back a message srv holds behind the agent's process", ()
             const second = commands.recallLatestQueued() as Promise<unknown>;
             answer({ withdrawn: true });
             expect(await first).toEqual({ text: "once" });
-            expect(await second).toEqual({ text: "once" });
+            expect(await second).toBeNull();
             expect(hub.withdraw).toHaveBeenCalledTimes(1);
             dispose();
         });

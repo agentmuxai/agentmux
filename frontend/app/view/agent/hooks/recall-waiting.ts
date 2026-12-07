@@ -40,13 +40,14 @@ export interface WaitingRecall {
     log: (tag: string, text: string, level?: "info" | "error" | "warn") => void;
 }
 
-/** The take-back in flight for a pane, so a second ArrowUp before the answer waits for the same one. */
+/** The take-back in flight for a pane. */
 const inFlight = new Map<string, Promise<Recalled | null>>();
 
 /** A take-back of the latest waiting message, or null when none waits. Never rejects. */
 export function recallLatestWaiting(r: WaitingRecall): Promise<Recalled | null> | null {
-    const running = inFlight.get(r.blockId);
-    if (running) return running;
+    // A second ArrowUp before the answer takes nothing more and restores nothing: the first call's answer is the only one
+    // the composer is given, so the text cannot be put in twice.
+    if (inFlight.has(r.blockId)) return Promise.resolve(null);
     const entry = latestWaiting(paneSnapshot(r.blockId)?.pending ?? []);
     if (!entry) return null;
     const call = withdraw(r, entry).finally(() => inFlight.delete(r.blockId));
