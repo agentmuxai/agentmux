@@ -14,7 +14,9 @@ use crate::backend::storage::store::Store;
 
 const OWNER: &str = "owner";
 const GRANTED: &str = "granted";
-/// A graph the person let an agent run, after the countdown: the kind is `approved:<graph hash>`, so the row is for one agent and one graph.
+/// A graph the person let an agent run, after the countdown: the kind is `approved:<graph hash>`, so the row is for one agent (by its
+/// uid, never its name: an agent made later under a deleted agent's name has another uid and inherits nothing) and one graph.
+/// Every query that reads owners and grants matches its own kinds only, so these rows are never read as either.
 const APPROVED: &str = "approved:";
 
 /// What an agent may do with a drone, as far as firing goes.
@@ -49,10 +51,10 @@ pub trait DroneAccessStore {
     fn access_set_agents(&self, drone_id: &str, agents: &[String], by: &str, now_ms: i64) -> Result<(), StoreError>;
     /// Forget everything about `drone_id` (it was deleted).
     fn access_delete_for(&self, drone_id: &str) -> Result<usize, StoreError>;
-    /// Record that the person let `agent` run this graph (its hash) of `drone_id`, by way of the countdown.
-    fn approval_set(&self, drone_id: &str, agent: &str, graph_hash: &str, now_ms: i64) -> Result<(), StoreError>;
-    /// Whether the person let `agent` run this graph of `drone_id`.
-    fn approval_has(&self, drone_id: &str, agent: &str, graph_hash: &str) -> Result<bool, StoreError>;
+    /// Record that the person let the agent with uid `agent_uid` run this graph (its hash) of `drone_id`, by way of the countdown.
+    fn approval_set(&self, drone_id: &str, agent_uid: &str, graph_hash: &str, now_ms: i64) -> Result<(), StoreError>;
+    /// Whether the person let the agent with uid `agent_uid` run this graph of `drone_id`. An empty uid never has one.
+    fn approval_has(&self, drone_id: &str, agent_uid: &str, graph_hash: &str) -> Result<bool, StoreError>;
 }
 
 impl DroneAccessStore for Store {
@@ -106,8 +108,8 @@ impl DroneAccessStore for Store {
         Ok(conn.execute("DELETE FROM db_drone_access WHERE drone_id = ?1", params![drone_id])?)
     }
 
-    fn approval_set(&self, drone_id: &str, agent: &str, graph_hash: &str, now_ms: i64) -> Result<(), StoreError> {
-        let agent = key(agent);
+    fn approval_set(&self, drone_id: &str, agent_uid: &str, graph_hash: &str, now_ms: i64) -> Result<(), StoreError> {
+        let agent = agent_uid.trim();
         if agent.is_empty() || graph_hash.is_empty() {
             return Ok(());
         }
@@ -119,11 +121,14 @@ impl DroneAccessStore for Store {
         Ok(())
     }
 
-    fn approval_has(&self, drone_id: &str, agent: &str, graph_hash: &str) -> Result<bool, StoreError> {
+    fn approval_has(&self, drone_id: &str, agent_uid: &str, graph_hash: &str) -> Result<bool, StoreError> {
+        if agent_uid.trim().is_empty() {
+            return Ok(false);
+        }
         let conn = self.conn().lock().unwrap();
         let n: i64 = conn.query_row(
             "SELECT COUNT(*) FROM db_drone_access WHERE drone_id = ?1 AND agent = ?2 AND kind = ?3",
-            params![drone_id, key(agent), format!("{APPROVED}{graph_hash}")],
+            params![drone_id, agent_uid.trim(), format!("{APPROVED}{graph_hash}")],
             |r| r.get(0),
         )?;
         Ok(n > 0)
@@ -141,14 +146,39 @@ mod tests {
     #[tokio::test]
     async fn a_graph_the_person_let_an_agent_run_is_that_agents_and_that_graphs_alone() {
         let store = store();
-        assert!(!store.approval_has("d-appr", "opaz", "h1").unwrap());
-        store.approval_set("d-appr", "Opaz", "h1", 1).unwrap();
-        assert!(store.approval_has("d-appr", "opaz", "h1").unwrap(), "an agent's name is one name");
-        assert!(!store.approval_has("d-appr", "opaz", "h2").unwrap(), "another graph");
-        assert!(!store.approval_has("d-appr", "loap", "h1").unwrap(), "another agent");
+        assert!(!store.approval_has("d-appr", "uid-opaz-1", "h1").unwrap());
+        store.approval_set("d-appr", "uid-opaz-1", "h1", 1).unwrap();
+        assert!(store.approval_has("d-appr", "uid-opaz-1", "h1").unwrap());
+        assert!(!store.approval_has("d-appr", "uid-opaz-1", "h2").unwrap(), "another graph");
+        assert!(!store.approval_has("d-appr", "uid-loap-1", "h1").unwrap(), "another agent");
+        assert!(!store.approval_has("d-appr", "uid-opaz-2", "h1").unwrap(), "an agent made later under the same name has another uid and inherits nothing");
+        assert!(!store.approval_has("d-appr", "", "h1").unwrap(), "no uid, no approval");
+        store.approval_set("d-appr", "", "h1", 1).unwrap();
+        assert!(!store.approval_has("d-appr", "", "h1").unwrap(), "an approval is never kept for no one");
         assert_eq!(store.access_get("d-appr").unwrap(), DroneAccess::default(), "an approval is not ownership or a grant");
         store.access_delete_for("d-appr").unwrap();
-        assert!(!store.approval_has("d-appr", "opaz", "h1").unwrap(), "deleting the drone forgets it");
+        assert!(!store.approval_has("d-appr", "uid-opaz-1", "h1").unwrap(), "deleting the drone forgets it");
+    }
+
+    /// An approval row shares the table with owners and grants and is neither: setting the grants never reads one as a grant, never
+    /// makes one a grant, and leaves it where it is. Leaving it is on purpose: the row is the person's say on one graph for one
+    /// uid, and it does nothing while the agent neither owns the drone nor was given it (a run of a drone that is not the agent's
+    /// asks whatever was approved before), so wiping it on a grant change would gain nothing.
+    #[tokio::test]
+    async fn setting_the_grants_neither_reads_nor_wipes_an_approval() {
+        let store = store();
+        store.access_set_owner("d-grant", "korp", 1).unwrap();
+        store.approval_set("d-grant", "uid-opaz-1", "h1", 1).unwrap();
+        assert_eq!(store.access_get("d-grant").unwrap(), DroneAccess { owner: "korp".into(), agents: vec![] }, "an approval is no grant and no owner");
+        store.access_set_agents("d-grant", &["loap".to_string()], "person", 2).unwrap();
+        assert_eq!(store.access_get("d-grant").unwrap(), DroneAccess { owner: "korp".into(), agents: vec!["loap".into()] });
+        assert!(store.approval_has("d-grant", "uid-opaz-1", "h1").unwrap(), "a grant change leaves the approval");
+        store.access_set_agents("d-grant", &[], "person", 3).unwrap();
+        assert!(store.approval_has("d-grant", "uid-opaz-1", "h1").unwrap());
+        // An agent whose name an approval's uid once answered to is not an owner or a grantee for having an approval.
+        assert!(!store.access_get("d-grant").unwrap().allows("opaz"));
+        // The kind that holds a graph hash can't be named as a grant: a grant is a name, and the owner and grant kinds are the only ones read.
+        assert_eq!(store.access_get("d-grant").unwrap().agents, Vec::<String>::new());
     }
 
     #[tokio::test]

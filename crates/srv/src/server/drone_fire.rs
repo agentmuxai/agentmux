@@ -11,7 +11,7 @@
 //! graph again without asking.
 //!
 //! Three guards keep the notices from becoming noise: an agent has at most two of them waiting, a graph the person stopped
-//! is not asked about again by the same agent for 24 hours, and every stop is recorded against the agent.
+//! is not asked about again by the same agent (by its uid, not its name) for 24 hours, and every stop is recorded against the agent.
 //!
 //! The payload is not a fact (a banner line is short), so it waits here by the request's id, with the graph's hash.
 //! It is kept in memory, as the requests are: after a restart the request is gone too.
@@ -69,7 +69,7 @@ const MAX_PENDING: usize = 2;
 /// How long a graph the person stopped is not asked about again by the same agent.
 const STOPPED_FOR_MS: i64 = 24 * 60 * 60 * 1000;
 
-/// What the person stopped, by agent, drone and graph, and when. In memory, as the requests are.
+/// What the person stopped, by the agent's uid, drone and graph, and when. In memory, as the requests are.
 static STOPPED: LazyLock<Mutex<HashMap<(String, String, String), i64>>> = LazyLock::new(Mutex::default);
 
 fn stopped() -> std::sync::MutexGuard<'static, HashMap<(String, String, String), i64>> {
@@ -86,18 +86,18 @@ fn graph_fact(hash: &str) -> String {
 pub(crate) fn note_stopped(request: &Request) {
     let (Some(drone), Some(graph)) = (request.facts.get("drone"), request.facts.get("graph")) else { return };
     tracing::warn!(agent = %request.requester_slug, drone = %drone, "the person stopped an agent's drone run");
-    stopped().insert((request.requester_slug.clone(), drone.clone(), graph.clone()), agentmux_common::time::now_ms());
+    stopped().insert((request.requester_uid.clone(), drone.clone(), graph.clone()), agentmux_common::time::now_ms());
 }
 
 /// Whether the agent may ask now: not with two waiting already, and not for a graph the person stopped in the last 24 hours.
-fn may_ask(uid: &str, slug: &str, drone: &str, graph: &str, now_ms: i64) -> Result<(), String> {
+fn may_ask(uid: &str, drone: &str, graph: &str, now_ms: i64) -> Result<(), String> {
     let waiting = registry().list(uid, false).iter().filter(|r| r.op == "drone_fire" && r.requester_uid == uid && r.status.is_open()).count();
     if waiting >= MAX_PENDING {
         return Err(format!("LIMIT: {MAX_PENDING} of your drone runs are waiting for the person; wait for one to be decided"));
     }
     let mut all = stopped();
     all.retain(|_, at| now_ms - *at < STOPPED_FOR_MS);
-    if all.contains_key(&(slug.to_string(), drone.to_string(), graph.to_string())) {
+    if all.contains_key(&(uid.to_string(), drone.to_string(), graph.to_string())) {
         return Err("FORBIDDEN: the person stopped this graph of this drone less than 24 hours ago; change the drone, or ask the person".to_string());
     }
     Ok(())
@@ -207,7 +207,7 @@ pub(crate) async fn ask_change(
 /// The request itself: the facts, the held entry, the limits.
 async fn file(state: &AppState, (uid, slug): (&str, &str), drone: &DroneDefinition, (what, can_do, payload, graph, reaches): (What, String, String, String, String), entry: Held) -> Result<Value, String> {
     let drone_text = drone_fact(drone);
-    may_ask(uid, slug, &drone_text, &graph, agentmux_common::time::now_ms())?;
+    may_ask(uid, &drone_text, &graph, agentmux_common::time::now_ms())?;
     let facts = BTreeMap::from([
         ("what".to_string(), what.fact().to_string()),
         ("drone".to_string(), drone_text),
@@ -302,7 +302,7 @@ pub(crate) async fn run_after_countdown(state: AppState, request: Request) -> Re
     // The person's countdown let this agent run this graph: the same graph runs again without asking.
     if crate::server::drone_agent::calls_a_drone(&drone) {
         // Its called drones are not in the graph the person saw: the next run asks again.
-    } else if let Err(e) = state.id_store.approval_set(&drone.id, &request.requester_slug, &entry.graph_hash, agentmux_common::time::now_ms()) {
+    } else if let Err(e) = state.id_store.approval_set(&drone.id, &request.requester_uid, &entry.graph_hash, agentmux_common::time::now_ms()) {
         tracing::warn!(drone_id = %drone.id, error = %e, "drone run: the person's say was not kept, so the next run asks again");
     }
     crate::sagas::sensitive_window::tell_askers(&request, &format!("The person didn't stop it: {:?} is running as your fire (run {run_id}). Read it with Drone runs.", drone.name));
