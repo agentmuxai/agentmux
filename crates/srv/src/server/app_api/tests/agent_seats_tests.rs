@@ -280,3 +280,15 @@ async fn a_bad_seat_the_same_size_and_shape_limits_as_the_windows_are_refused() 
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(seat_of(&state, &a).is_none());
 }
+
+#[test]
+fn the_audit_summary_of_a_seat_change_says_when_an_agent_changed_its_own() {
+    use crate::registry::AgentSeat;
+    let planned = |seat| PlannedSeat { agent_id: "uid-1".into(), name: "Tansy".into(), slug: "tansy".into(), seat };
+    let seat = Some(AgentSeat { role: "worker".into(), qualifier: Some("docs".into()), ..Default::default() });
+    assert_eq!(summary_of(&planned(seat.clone()), "uid-2"), "set the seat of Tansy (uid-1) to worker / docs, reports to the operator");
+    assert_eq!(summary_of(&planned(seat), "uid-1"), "set its own seat to worker / docs, reports to the operator");
+    assert_eq!(summary_of(&planned(None), "uid-2"), "cleared the seat of Tansy (uid-1)");
+    assert_eq!(summary_of(&planned(None), "uid-1"), "cleared its own seat");
+    assert_eq!(summary_of(&planned(None), ""), "cleared the seat of Tansy (uid-1)", "no actor id is never itself");
+}

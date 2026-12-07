@@ -674,7 +674,7 @@ pub(crate) fn grant_as(
         level = level_name,
         "google: grant set by an agent"
     );
-    crate::identity::accounts_changed::tell_windows(grant_notice(by_name, &target_def.name, service, level, &email));
+    crate::identity::accounts_changed::tell_windows(grant_notice((by_id, by_name), (&target_def.id, &target_def.name), service, level, &email));
     Ok(json!({ "account": email, "agent": target_def.name, "service": service.as_str(), "level": level_name }))
 }
 
@@ -695,12 +695,22 @@ fn set_grant_on_email(
     state.identity_store.google_grant_set(agent_id, &chosen.id, service.as_str(), level, now).map_err(|e| e.to_string())
 }
 
-/// "Naki-2 gave Agent5 Calendar read on me@example.com", or "Naki-2 turned off Calendar for Agent5 on ...".
-fn grant_notice(by: &str, agent: &str, service: Service, level: Option<crate::backend::storage::google_grants::GrantLevel>, email: &str) -> String {
+/// "Naki-2 gave Agent5 Calendar read on me@example.com", or "Naki-2 turned off Calendar for Agent5 on ...". An agent
+/// acting on itself says so (ids compared, not names): "Naki-2 gave itself Calendar read on ...", "Naki-2 turned off
+/// its own Calendar on ...". Each side is `(id, name)`.
+fn grant_notice(
+    (by_id, by): (&str, &str),
+    (agent_id, agent): (&str, &str),
+    service: Service,
+    level: Option<crate::backend::storage::google_grants::GrantLevel>,
+    email: &str,
+) -> String {
+    use agentmux_common::self_ref;
     let name = service.as_str();
     let name = format!("{}{}", name[..1].to_ascii_uppercase(), &name[1..]);
     match level {
-        Some(l) => format!("{by} gave {agent} {name} {} on {email}", l.as_str()),
+        Some(l) => format!("{by} gave {} {name} {} on {email}", self_ref::object(by_id, agent_id, agent), l.as_str()),
+        None if self_ref::same_agent(by_id, agent_id) => format!("{by} turned off {} {name} on {email}", self_ref::possessive(by_id, agent_id, agent)),
         None => format!("{by} turned off {name} for {agent} on {email}"),
     }
 }
