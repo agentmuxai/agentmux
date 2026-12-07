@@ -234,6 +234,18 @@
             "method": "ChatRemoveMemberCommand"
         },
         {
+            "command": "chat.typing",
+            "method": "ChatTypingCommand"
+        },
+        {
+            "command": "chat.presence",
+            "method": "ChatPresenceCommand"
+        },
+        {
+            "command": "chat.setpresence",
+            "method": "ChatSetPresenceCommand"
+        },
+        {
             "command": "agent.open",
             "method": "AgentOpenCommand",
             "opts": "{ timeout: 300000, ...opts }"

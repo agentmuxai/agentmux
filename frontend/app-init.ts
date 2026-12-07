@@ -1205,6 +1205,8 @@ async function initMux(initOpts: AgentMuxInitOpts) {
     // An agent's request to drive a native app opens a prompt here.
     void import("@/app/block/desktop-requests").then((m) => m.startDesktopRequests());
     void import("@/app/view/agent/endpoint-notice-cards").then((m) => m.startEndpointNoticeCards());
+    // Chat: the unread count, the toast for a mention or a direct message, and this window's presence.
+    void import("@/app/chat/chat-service").then((m) => m.startChat());
     void Promise.all([import("@/app/block/agent-notices"), import("@/app/block/pane-confirms"), import("@/app/deeplinks/agent-open-bridge"), import("@/app/capture/capture-mask-bridge"), import("@/app/view/agent/components/folder-overlap-ask-cards"), import("@/app/view/agent/components/pin-ask-cards")]).then(([n, c, d, m, f, p]) => (n.startAgentNotices(), c.startPaneConfirms(), d.startDeepLinkOpens(), m.startCaptureMasks(), f.startFolderOverlapAsks(), p.startPinAsks()));
     // An agent's Vault requests are cards in its pane, and the Vault pane lists them all.
     void import("@/app/view/agent/components/vault-request-card/vault-request-cards").then((m) => m.startVaultRequestCards());
