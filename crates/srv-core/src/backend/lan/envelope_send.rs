@@ -65,13 +65,17 @@ fn peer_install_id(base_url: &str) -> Option<String> {
 
 /// The install id of the peer at `base_url` among `peers`, if it advertises one (a build from before install ids does not).
 pub fn install_id_among(peers: &[LanInstance], base_url: &str) -> Option<String> {
-    peers
-        .iter()
-        .find(|p| !p.install_id.is_empty() && super::discovery::peer_base_url(&p.address, p.port).trim_end_matches('/') == base_url.trim_end_matches('/'))
-        .map(|p| p.install_id.clone())
+    announced_among(peers, base_url).filter(|id| !id.is_empty())
 }
 
-/// The answer of this machine's own gate to "may a request of kind `surface` go to the install `install_id`": `Err` carries the sentence the
+/// What the peer at `base_url` announces among `peers`: its install id, empty for a host from before install ids; `None` when no announcement
+/// is found at that address.
+pub fn announced_among(peers: &[LanInstance], base_url: &str) -> Option<String> {
+    let at: Vec<&LanInstance> = peers.iter().filter(|p| super::discovery::peer_base_url(&p.address, p.port).trim_end_matches('/') == base_url.trim_end_matches('/')).collect();
+    at.iter().find(|p| !p.install_id.is_empty()).or(at.first()).map(|p| p.install_id.clone())
+}
+
+/// The answer of this machine's own gate to "may a request of kind `surface` go to the install `install_id`" (empty for a host that announces none): `Err` carries the sentence the
 /// person can read. srv sets it once at start (`lan_gate::install_outbound`); where nothing sets it (a test, a tool) every send is allowed.
 pub type OutboundCheck = std::sync::Arc<dyn Fn(String, Surface) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>> + Send + Sync>;
 
@@ -82,16 +86,18 @@ pub fn set_outbound_check(check: OutboundCheck) {
 }
 
 /// Before a request of kind `surface` leaves for the LAN peer at `base_url`: this machine's own records decide (SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE
-/// section 5.3), the receiving machine checks again. A peer that advertises no install id has nothing to be checked against here.
+/// section 5.3), the receiving machine checks again. A peer that announces no install id is a host from before install ids: the check treats it as the gate treats one that sends this machine no envelope.
 pub async fn may_send(base_url: &str, surface: Surface) -> Result<(), String> {
-    let (Some(check), Some(id)) = (OUTBOUND.get(), peer_install_id(base_url)) else { return Ok(()) };
+    let Some(check) = OUTBOUND.get() else { return Ok(()) };
+    let Some(lan) = crate::backend::agent_admission::lan_discovery() else { return Ok(()) };
+    let Some(id) = announced_among(&lan.get_all_instances(), base_url) else { return Ok(()) };
     check(id, surface).await
 }
 
 /// The peers among `peers` this machine may send a request of kind `surface` to: a lookup asks only these.
 pub async fn permitted(peers: &[LanInstance], surface: Surface) -> Vec<LanInstance> {
     let Some(check) = OUTBOUND.get() else { return peers.to_vec() };
-    let answers = futures_util::future::join_all(peers.iter().map(|p| async move { p.install_id.is_empty() || check(p.install_id.clone(), surface).await.is_ok() })).await;
+    let answers = futures_util::future::join_all(peers.iter().map(|p| async move { check(p.install_id.clone(), surface).await.is_ok() })).await;
     peers.iter().zip(answers).filter(|(_, ok)| *ok).map(|(p, _)| p.clone()).collect()
 }
 

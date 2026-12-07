@@ -91,7 +91,20 @@ pub(crate) fn start(state: &AppState) {
     }));
 }
 
+/// A peer that announces no install id (a host from before install ids): sent to only while the grace of section 10 runs, as a request
+/// from one with no envelope is taken only then; its names are asked for always, a lookup needs them.
+fn to_unannounced(state: &AppState, surface: Surface) -> Result<(), String> {
+    if surface == Surface::Names || classify::compat_open(state) {
+        Ok(())
+    } else {
+        Err(crate::backend::lan::gate::NOT_PAIRED.to_string())
+    }
+}
+
 async fn admit_result(state: &AppState, install_id: &str, surface: Surface) -> Result<(), String> {
+    if install_id.is_empty() {
+        return to_unannounced(state, surface);
+    }
     match admit(state, install_id, surface).await {
         Admit::Allow => Ok(()),
         Admit::Refuse(reason) => Err(reason),
@@ -99,9 +112,10 @@ async fn admit_result(state: &AppState, install_id: &str, surface: Surface) -> R
 }
 
 /// Before a request of kind `surface` leaves for the LAN peer at `base_url`: the install it is advertised by is looked up among this machine's
-/// peers and asked of [`admit`]. A peer that advertises no install id is not checked here (it checks this machine).
+/// peers and asked of [`admit`]; one that announces none is sent to only within the grace.
 pub(crate) async fn may_send(state: &AppState, base_url: &str, surface: Surface) -> Result<(), String> {
-    let Some(id) = crate::backend::lan::envelope_send::install_id_among(&state.lan_discovery.get_all_instances(), base_url) else { return Ok(()) };
+    // An address nobody announces is not one of this machine's peers: nothing to check.
+    let Some(id) = crate::backend::lan::envelope_send::announced_among(&state.lan_discovery.get_all_instances(), base_url) else { return Ok(()) };
     admit_result(state, &id, surface).await
 }
 

@@ -586,6 +586,10 @@ async fn my_agents_cannot_send_to_an_install_that_is_neither_on_the_account_nor_
     let (_, person) = peer(82);
     wan.lan_pairing_put(&pairing(&own, Relation::Own, "loc:a")).unwrap();
     wan.lan_pairing_put(&pairing(&person, Relation::Other, "loc:b")).unwrap();
+    // A pinned install nobody has classified yet: the grace is running, for the host that announces no install id.
+    let (_, old) = peer(83);
+    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "starpower", now()).unwrap();
+    assert!(compat_open(&state));
     state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.50", &stranger), announced("192.0.2.51", &own), announced("192.0.2.52", &person), announced("192.0.2.53", "")]);
     let url = |ip: &str| format!("http://{ip}:29700");
     let req = InjectionRequest { target_agent: "korp".into(), message: "hi".into(), request_id: Some("out-1".into()), ..Default::default() };
@@ -602,7 +606,19 @@ async fn my_agents_cannot_send_to_an_install_that_is_neither_on_the_account_nor_
     assert!(forward_refusal(&state, &req, "lan-peer", &url("192.0.2.51"), true).await.is_none(), "my own machine, with files");
     assert!(forward_refusal(&state, &req, "lan-peer", &url("192.0.2.52"), false).await.is_none(), "another person: a message");
     assert!(forward_refusal(&state, &req, "lan-peer", &url("192.0.2.52"), true).await.is_some(), "another person: no files");
-    assert!(forward_refusal(&state, &req, "lan-peer", &url("192.0.2.53"), false).await.is_none(), "announces no install id: it checks this machine");
+    // A host that announces no install id is sent to inside the grace, and refused after it, on every surface that can do harm.
+    for with_files in [false, true] {
+        assert!(forward_refusal(&state, &req, "lan-peer", &url("192.0.2.53"), with_files).await.is_none(), "inside the grace, files {with_files}");
+    }
+    assert!(may_send(&state, &url("192.0.2.53"), Surface::RemoteOp).await.is_ok(), "inside the grace");
+    wan.conn_for_test().execute("UPDATE wan_meta SET value = ?1 WHERE key = 'lan_gate_started_at'", rusqlite::params![now() - GRACE_SECS - 60]).unwrap();
+    for with_files in [false, true] {
+        let refused = forward_refusal(&state, &req, "lan-peer", &url("192.0.2.53"), with_files).await.expect("after the grace");
+        assert!(refused["error"].as_str().unwrap().contains("not paired"), "{refused}");
+    }
+    assert!(may_send(&state, &url("192.0.2.53"), Surface::RemoteOp).await.is_err(), "after the grace");
+    assert!(may_send(&state, &url("192.0.2.53"), Surface::Names).await.is_ok(), "names stay open for a lookup");
+    assert!(may_send(&state, &url("192.0.2.99"), Surface::RemoteOp).await.is_ok(), "an address nobody announces is not a peer of this machine");
     // Remote operations and the rest, by the table.
     assert!(may_send(&state, &to, Surface::RemoteOp).await.is_err());
     assert!(may_send(&state, &url("192.0.2.52"), Surface::RemoteOp).await.is_err(), "another person: no operations");
