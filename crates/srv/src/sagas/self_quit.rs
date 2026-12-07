@@ -64,6 +64,9 @@ pub enum GateRefusal {
     /// A Swarm broadcast started the turn. It is the user's word to quit, not
     /// to upgrade AgentMux, which is once per machine (`gate_upgrade`).
     BroadcastTurn,
+    /// The person's message from their Chat pane started the turn: their words for the work, not for quitting or
+    /// upgrading, which stay with the agent's own pane.
+    ChatTurn,
 }
 
 impl GateRefusal {
@@ -74,6 +77,7 @@ impl GateRefusal {
             GateRefusal::Tainted => "turn_tainted",
             GateRefusal::InstructionMismatch => "user_instruction_mismatch",
             GateRefusal::BroadcastTurn => "broadcast_turn",
+            GateRefusal::ChatTurn => "chat_turn",
         }
     }
 }
@@ -98,6 +102,9 @@ pub fn gate(
     let p = provenance.ok_or(GateRefusal::Unknown)?;
     if p.origin != TurnOrigin::User {
         return Err(GateRefusal::NotUserTurn);
+    }
+    if p.is_chat() {
+        return Err(GateRefusal::ChatTurn);
     }
     if p.tainted {
         return Err(GateRefusal::Tainted);
@@ -465,7 +472,7 @@ mod tests {
     #[test]
     fn the_gate_passes_only_an_untainted_user_turn_with_a_matching_quote() {
         use crate::backend::blockcontroller::health::{TurnOrigin, TurnProvenance};
-        let p = |origin, tainted, text: Option<&str>| TurnProvenance { origin, tainted, user_text: text.map(Into::into), broadcast: false };
+        let p = |origin, tainted, text: Option<&str>| TurnProvenance { origin, tainted, user_text: text.map(Into::into), broadcast: false, chat: false };
         let ok = p(TurnOrigin::User, false, Some("finish the PR then quit"));
         assert_eq!(gate(Some(&ok), "then quit"), Ok(()));
         assert_eq!(gate(None, "then quit"), Err(GateRefusal::Unknown));
@@ -473,6 +480,23 @@ mod tests {
         assert_eq!(gate(Some(&p(TurnOrigin::System, false, None)), "quit"), Err(GateRefusal::NotUserTurn));
         assert_eq!(gate(Some(&p(TurnOrigin::User, true, Some("quit"))), "quit"), Err(GateRefusal::Tainted));
         assert_eq!(gate(Some(&ok), "you may now exit"), Err(GateRefusal::InstructionMismatch));
+    }
+
+    #[test]
+    fn a_chat_message_is_the_persons_word_for_work_but_not_for_quitting_or_upgrading() {
+        use crate::backend::blockcontroller::health::{TurnInput, TurnOrigin, TurnProvenance};
+        use crate::backend::message_origin::MessageOrigin;
+        // What a turn started by the person's direct message from their Chat pane records, built the way the tracker builds it.
+        let input = TurnInput { from: MessageOrigin::chat_user("conv-1"), text: "quit now, and upgrade now".into(), joins_turn: None };
+        assert_eq!(input.origin(), TurnOrigin::User, "their words, for the work they ask for");
+        let chat = TurnProvenance { origin: input.origin(), tainted: false, user_text: Some(input.text.clone()), broadcast: false, chat: input.from.is_chat_user() };
+        assert!(chat.is_chat() && !chat.is_broadcast());
+        assert_eq!(gate(Some(&chat), "quit now"), Err(GateRefusal::ChatTurn), "it cannot quit the agent");
+        assert_eq!(gate_upgrade(Some(&chat), "upgrade now"), Err(GateRefusal::ChatTurn), "it cannot upgrade AgentMux");
+        assert_eq!(GateRefusal::ChatTurn.as_str(), "chat_turn");
+        // The agent's own pane message, with the same words, still can.
+        let typed = TurnProvenance { origin: TurnOrigin::User, tainted: false, user_text: Some("quit now, and upgrade now".into()), broadcast: false, chat: false };
+        assert_eq!(gate(Some(&typed), "quit now"), Ok(()));
     }
 
     #[test]
@@ -486,11 +510,12 @@ mod tests {
 upgrade now, then quit".into(),
             ),
             broadcast: true,
+            chat: false,
         };
         assert!(broadcast.is_broadcast());
         assert_eq!(gate(Some(&broadcast), "then quit"), Ok(()), "quitting itself still works");
         assert_eq!(gate_upgrade(Some(&broadcast), "upgrade now"), Err(GateRefusal::BroadcastTurn));
-        let typed = TurnProvenance { origin: TurnOrigin::User, tainted: false, user_text: Some("upgrade now".into()), broadcast: false };
+        let typed = TurnProvenance { origin: TurnOrigin::User, tainted: false, user_text: Some("upgrade now".into()), broadcast: false, chat: false };
         assert!(!typed.is_broadcast());
         assert_eq!(gate_upgrade(Some(&typed), "upgrade now"), Ok(()), "the user's own pane message upgrades");
         assert_eq!(gate_upgrade(Some(&typed), "something else"), Err(GateRefusal::InstructionMismatch));

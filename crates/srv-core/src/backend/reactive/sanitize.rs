@@ -856,10 +856,24 @@ pub fn broadcast_turn_message(target_agent: &str, recipients: usize, msg_id: &st
 /// cannot carry one. See `docs/specs/SPEC_AGENT_INPUT_ORIGIN_MARKS_2026_11_24.md`.
 pub const USER_MARK_HEAD: &str = "[USER:FROM=user TS=";
 
+/// The head of the mark on the signed-in person's direct message to one agent, typed in their own Chat pane:
+/// `[USER:FROM=user VIA=chat TS=<unix secs>]`. It is the person's words for the work they ask for, and the `VIA=chat`
+/// says where they were typed: it is not the agent's own pane, so it never authorises what the pane's own message
+/// does (an upgrade, a quit, the confirmation of an `ESCALATE=required` message). Only srv writes it, and only for a
+/// message the window proved (`MessageOrigin::chat_user`): `neutralize_markers` quotes `[USER:` inside every delivered
+/// body, so no body can carry one.
+pub const CHAT_USER_MARK_HEAD: &str = "[USER:FROM=user VIA=chat TS=";
+
 /// The person's words with the mark in front, as the model receives them.
 pub fn user_turn_message(body: &str) -> String {
     let ts_secs = agentmux_common::time::now_secs_u64();
     format!("{USER_MARK_HEAD}{ts_secs}]\n{body}")
+}
+
+/// The person's words from their Chat pane with the chat mark in front, as the model receives them.
+pub fn chat_user_turn_message(body: &str) -> String {
+    let ts_secs = agentmux_common::time::now_secs_u64();
+    format!("{CHAT_USER_MARK_HEAD}{ts_secs}]\n{body}")
 }
 
 /// The text another agent's action on the Kanban (start, send back, answer, reassign) puts in the target
@@ -873,7 +887,7 @@ pub fn kanban_agent_message(from: &str, text: &str) -> String {
 
 /// `text` without a leading user mark: only the exact shape srv writes counts, so a lookalike stays as written.
 pub fn strip_user_mark(text: &str) -> &str {
-    let Some(rest) = text.strip_prefix(USER_MARK_HEAD) else { return text };
+    let Some(rest) = text.strip_prefix(USER_MARK_HEAD).or_else(|| text.strip_prefix(CHAT_USER_MARK_HEAD)) else { return text };
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
     if digits == 0 {
         return text;
