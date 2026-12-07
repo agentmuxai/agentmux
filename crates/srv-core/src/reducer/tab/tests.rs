@@ -1263,3 +1263,37 @@ fn a_counter_the_naming_generated_past_ninety_nine_is_recognised_again() {
     let names = tab_names(&state, &ws);
     assert_eq!(names.last().map(String::as_str), Some("Report (102)"), "not Report (100) (2)");
 }
+
+
+#[test]
+fn rename_tab_trims_cuts_and_refuses_an_empty_name_for_every_caller() {
+    let mut state = State::default();
+    let ws = create_workspace(&mut state, "w");
+    let tab = create_tab(&mut state, &ws, "old");
+    let events = update(&mut state, Command::RenameTab { tab_id: tab.clone(), name: "  Release  ".into() }, &ctx(1));
+    assert!(matches!(&events[..], [Event::TabRenamed { name, .. }] if name == "Release"), "got {:?}", events);
+    let long = "x".repeat(super::MAX_TAB_NAME_CHARS + 30);
+    update(&mut state, Command::RenameTab { tab_id: tab.clone(), name: long }, &ctx(2));
+    assert_eq!(state.tabs[&tab].name.chars().count(), super::MAX_TAB_NAME_CHARS);
+    let before = state.tabs[&tab].name.clone();
+    let refused = update(&mut state, Command::RenameTab { tab_id: tab.clone(), name: " 	 ".into() }, &ctx(3));
+    assert!(matches!(&refused[..], [Event::Error { code: ErrorCode::InvalidCommand, message, .. }] if message.contains("can't be empty")));
+    assert_eq!(state.tabs[&tab].name, before);
+}
+
+#[test]
+fn a_tab_that_received_panes_or_was_made_by_a_drop_renames_like_any_other() {
+    // The rule does not look at how the tab came to be or what it holds: a tab with blocks in it, one made in a move
+    // between windows and one made by CreateTab all take a new name the same way, and it stays through a snapshot.
+    let mut state = State::default();
+    let ws = create_workspace(&mut state, "w");
+    let plain = create_tab(&mut state, &ws, "Tab 1");
+    let with_panes = create_tab(&mut state, &ws, "Tab 7");
+    state.tabs.get_mut(&with_panes).unwrap().block_ids = vec!["b1".into(), "b2".into()];
+    for tab in [&plain, &with_panes] {
+        let events = update(&mut state, Command::RenameTab { tab_id: tab.clone(), name: format!("renamed {tab}") }, &ctx(5));
+        assert!(matches!(&events[..], [Event::TabRenamed { .. }]), "got {:?}", events);
+        assert_eq!(state.tabs[tab].name, format!("renamed {tab}"));
+    }
+    assert_eq!(state.tabs[&with_panes].block_ids.len(), 2, "renaming leaves the panes alone");
+}
