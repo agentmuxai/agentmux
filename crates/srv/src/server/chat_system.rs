@@ -146,6 +146,7 @@ fn message_of(conversation: &str, post: &CoordPost) -> ChatMessage {
         attachments: Vec::new(),
         mentions: Vec::new(),
         via: None,
+        collapsed: false,
     }
 }
 

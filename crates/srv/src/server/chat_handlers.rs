@@ -16,9 +16,9 @@ use std::sync::Arc;
 use crate::backend::chat::bridge::Sender;
 use crate::backend::agent_runtime_state::AgentRuntimeState;
 use crate::backend::chat::{
-    local_person, presence_of_agent, resolve_attachments, ChatAttachment, ChatAttachmentRef, MAX_ATTACHMENTS, ChatChangedEvent, ChatConversation, ChatConversationKind, ChatError, ChatListResult, ChatMessage,
+    local_person, presence_of_agent, resolve_attachments, ChatBlocksResult, ChatAttachment, ChatAttachmentRef, MAX_ATTACHMENTS, ChatChangedEvent, ChatConversation, ChatConversationKind, ChatError, ChatListResult, ChatMessage,
     ChatPresenceEvent, ChatPresenceResult, ChatPresenceState, ChatPrincipal, ChatPrincipalKind, ChatReadResult, ChatSearchResult, ChatUnread,
-    CommandChatAddMemberData, CommandChatCreateData, CommandChatDeleteData, CommandChatEditData, CommandChatListData, CommandChatMarkReadData,
+    CommandChatAddMemberData, CommandChatBlockData, CommandChatBlocksData, CommandChatCreateData, CommandChatDeleteData, CommandChatEditData, CommandChatListData, CommandChatMarkReadData,
     CommandChatMessageData, CommandChatPresenceData, CommandChatSetPresenceData, CommandChatTypingData, PresenceTracker,
     CommandChatMuteData, CommandChatPeopleData, CommandChatPostData, CommandChatReactData, CommandChatReadData, CommandChatRemoveMemberData, CommandChatSearchData,
 };
@@ -26,9 +26,9 @@ use crate::backend::mps::Broker;
 use crate::backend::mps_events::{ChatChanged, ChatPresence};
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
-    COMMAND_CHAT_ADDMEMBER, COMMAND_CHAT_CREATE, COMMAND_CHAT_DELETE, COMMAND_CHAT_EDIT, COMMAND_CHAT_LIST, COMMAND_CHAT_MARKREAD,
+    COMMAND_CHAT_ADDMEMBER, COMMAND_CHAT_BLOCK, COMMAND_CHAT_BLOCKS, COMMAND_CHAT_CREATE, COMMAND_CHAT_DELETE, COMMAND_CHAT_EDIT, COMMAND_CHAT_LIST, COMMAND_CHAT_MARKREAD,
     COMMAND_CHAT_MESSAGE, COMMAND_CHAT_MUTE, COMMAND_CHAT_PEOPLE, COMMAND_CHAT_POST, COMMAND_CHAT_PRESENCE, COMMAND_CHAT_READ, COMMAND_CHAT_REACT,
-    COMMAND_CHAT_REMOVEMEMBER, COMMAND_CHAT_SEARCH, COMMAND_CHAT_SETPRESENCE, COMMAND_CHAT_TYPING,
+    COMMAND_CHAT_REMOVEMEMBER, COMMAND_CHAT_SEARCH, COMMAND_CHAT_SETPRESENCE, COMMAND_CHAT_TYPING, COMMAND_CHAT_UNBLOCK,
 };
 use crate::backend::storage::chat::{NewConversation, NewMessage};
 use crate::backend::storage::store::Store;
@@ -92,7 +92,9 @@ impl ChatHandle {
         // A repository's channel is read from the channel's own table.
         let conversation = self.store.chat_conversation_for(&cmd.conversation, me)?;
         if let Some(page) = super::chat_system::read_system(&self.state, &conversation, &cmd) {
-            return page;
+            let mut page = page?;
+            self.store.chat_fold(me, &mut page.messages)?;
+            return Ok(page);
         }
         let page = self.store.chat_read(&cmd.conversation, me, cmd.before.as_deref(), cmd.after.as_deref(), cmd.limit)?;
         Ok(ChatReadResult { messages: page.messages, has_older: page.has_older, has_newer: page.has_newer })
@@ -108,7 +110,11 @@ impl ChatHandle {
     pub(crate) fn message(&self, me: &ChatPrincipal, cmd: CommandChatMessageData) -> Result<ChatMessage, ChatError> {
         match self.store.chat_message(&cmd.message_id, me) {
             // A post of a repository's channel is read from the channel's table.
-            Err(ChatError::NotFound(_)) => super::chat_system::message(&self.state, &cmd.message_id).ok_or_else(|| ChatError::NotFound("that message".to_string())),
+            Err(ChatError::NotFound(_)) => {
+                let mut message = super::chat_system::message(&self.state, &cmd.message_id).ok_or_else(|| ChatError::NotFound("that message".to_string()))?;
+                self.store.chat_fold(me, std::slice::from_mut(&mut message))?;
+                Ok(message)
+            }
             found => found,
         }
     }
@@ -299,6 +305,29 @@ impl ChatHandle {
             members: self.presence.entries(&conversation.members, me, agents, now),
             typing: self.presence.typing_now(&conversation.id, now),
         }
+    }
+
+    pub(crate) fn block(&self, me: &ChatPrincipal, cmd: CommandChatBlockData) -> Result<(), ChatError> {
+        self.store.chat_block(me, &cmd.principal, now_ms())?;
+        self.block_changed(me, &cmd.principal)
+    }
+
+    pub(crate) fn unblock(&self, me: &ChatPrincipal, cmd: CommandChatBlockData) -> Result<(), ChatError> {
+        self.store.chat_unblock(me, &cmd.principal)?;
+        self.block_changed(me, &cmd.principal)
+    }
+
+    /// A block changes the counts of the conversations the principal is in, so the person's windows list them again. The
+    /// event goes to this machine's windows only and names no block.
+    fn block_changed(&self, me: &ChatPrincipal, principal: &str) -> Result<(), ChatError> {
+        for c in self.store.chat_conversations(me)?.into_iter().filter(|c| c.members.iter().any(|m| m.principal.key() == principal)) {
+            self.changed(me, &c.id, None, true);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn blocks(&self, me: &ChatPrincipal, _cmd: CommandChatBlocksData) -> Result<ChatBlocksResult, ChatError> {
+        Ok(ChatBlocksResult { blocked: self.store.chat_blocks(me)? })
     }
 }
 
@@ -507,7 +536,7 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
             Ok(result)
         }
     });
-    let h = handle;
+    let h = handle.clone();
     let st = state.clone();
     engine.register_typed(COMMAND_CHAT_REMOVEMEMBER, move |cmd: CommandChatRemoveMemberData, ctx| {
         let h = h.clone();
@@ -519,6 +548,21 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
             }
             h.remove_member(&me, cmd).map_err(shown)
         }
+    });
+    let h = handle.clone();
+    engine.register_typed(COMMAND_CHAT_BLOCK, move |cmd: CommandChatBlockData, ctx| {
+        let h = h.clone();
+        async move { h.block(&person(&ctx)?, cmd).map_err(shown) }
+    });
+    let h = handle.clone();
+    engine.register_typed(COMMAND_CHAT_UNBLOCK, move |cmd: CommandChatBlockData, ctx| {
+        let h = h.clone();
+        async move { h.unblock(&person(&ctx)?, cmd).map_err(shown) }
+    });
+    let h = handle;
+    engine.register_typed(COMMAND_CHAT_BLOCKS, move |cmd: CommandChatBlocksData, ctx| {
+        let h = h.clone();
+        async move { h.blocks(&person(&ctx)?, cmd).map_err(shown) }
     });
 }
 
