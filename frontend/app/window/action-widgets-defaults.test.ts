@@ -57,6 +57,7 @@ describe("the default widget bar", () => {
             "sysinfo",
             "drone",
             "vault",
+            "people",
             "toolchain",
             "tower",
             "audit",
