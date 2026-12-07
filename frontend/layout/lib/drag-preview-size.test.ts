@@ -7,6 +7,7 @@ import {
     createDragPreviewIntent,
     DRAG_PREVIEW_FALLBACK,
     DRAG_PREVIEW_HOVER_MS,
+    DRAG_PREVIEW_PRESS_MS,
     DRAG_PREVIEW_MAX_PX,
     DRAG_PREVIEW_MIN_PX,
     dragPreviewCursorOffset,
@@ -147,14 +148,28 @@ describe("createDragPreviewIntent", () => {
         expect(rasterise).toHaveBeenCalledTimes(1);
     });
 
-    it("a press rasterises at once, a drag may follow, and doesn't repeat when the timer would have fired", () => {
+    it("a press rasterises only once it has been held with no drag started, never at the press itself", () => {
         const rasterise = vi.fn();
         const intent = createDragPreviewIntent(rasterise);
         intent.enter();
         intent.press();
+        expect(rasterise).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(DRAG_PREVIEW_PRESS_MS - 1);
+        expect(rasterise).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1);
         expect(rasterise).toHaveBeenCalledTimes(1);
         vi.advanceTimersByTime(DRAG_PREVIEW_HOVER_MS * 4);
         expect(rasterise).toHaveBeenCalledTimes(1);
+    });
+
+    it("a drag that starts, or a release, before the wait is over means no raster at all (the press-to-drag stretch is left to the page)", () => {
+        const rasterise = vi.fn();
+        const intent = createDragPreviewIntent(rasterise);
+        intent.press();
+        vi.advanceTimersByTime(90);
+        intent.leave(); // the drag's start
+        vi.advanceTimersByTime(DRAG_PREVIEW_PRESS_MS * 4);
+        expect(rasterise).not.toHaveBeenCalled();
     });
 
     it("dispose cancels a pending rasterise", () => {

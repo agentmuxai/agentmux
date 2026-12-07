@@ -149,32 +149,42 @@ export function headerGrabOffset(
 export const DRAG_PREVIEW_HOVER_MS = 250;
 
 /**
+ * How long a press on a pane's header is held, with no drag started, before the drag ghost is rasterised. The raster
+ * blocks the page's main thread for 100 to 260 ms, and a drag that starts inside that time starts late: its mouse moves
+ * were all handled before its `dragstart`, so the operating system's drag begins with the pointer already still, and on
+ * Windows it was ended by the system at once about half the time (a pane dragged 90 ms after the press did nothing).
+ * Rasterised at the press itself, it ran across exactly the moment a drag starts. A resting hover has made the ghost
+ * already for a drag that begins the usual way; one that starts before the ghost is ready shows the pane's header
+ * (`dragImageChoice`). Longer than any drag's start, so a press that is going to drag never pays for it.
+ */
+export const DRAG_PREVIEW_PRESS_MS = 400;
+
+/**
  * Run `rasterise` once the pointer has rested on the pane for `delayMs`
- * (`enter`/`leave`), or right away on `press` — a pointer-down on the pane
- * may start a drag, and the ghost has to exist when it does.
+ * (`enter`/`leave`), or once a press on its header has been held for `pressMs` with no drag started (`press`;
+ * `leave` cancels it: the release, the drag's start and the pointer leaving all end the wait).
  */
 export function createDragPreviewIntent(
     rasterise: () => void,
-    delayMs: number = DRAG_PREVIEW_HOVER_MS
+    delayMs: number = DRAG_PREVIEW_HOVER_MS,
+    pressMs: number = DRAG_PREVIEW_PRESS_MS
 ): { enter: () => void; leave: () => void; press: () => void; dispose: () => void } {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const cancel = () => {
         if (timer !== undefined) clearTimeout(timer);
         timer = undefined;
     };
-    return {
-        enter: () => {
-            cancel();
-            timer = setTimeout(() => {
-                timer = undefined;
-                rasterise();
-            }, delayMs);
-        },
-        leave: cancel,
-        press: () => {
-            cancel();
+    const after = (ms: number) => {
+        cancel();
+        timer = setTimeout(() => {
+            timer = undefined;
             rasterise();
-        },
+        }, ms);
+    };
+    return {
+        enter: () => after(delayMs),
+        leave: cancel,
+        press: () => after(pressMs),
         dispose: cancel,
     };
 }
@@ -198,7 +208,7 @@ export const PANE_DRAG_EXCLUDED = ".pane-tab, .pane-tab-strip-add";
 /**
  * Could a press on `target` start a whole-pane drag — on the pane's header,
  * but not on a tab pill, "+" or a control (Minimize, Close, a menu button)? Only
- * then is it worth rasterising the ghost at once: switching tabs is a header
+ * then is it worth rasterising the ghost for a held press: switching tabs is a header
  * click too (#3940), and so is a click on Minimize (#48231).
  */
 export function pressCanStartPaneDrag(target: Element | null): boolean {
