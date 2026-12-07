@@ -28,7 +28,7 @@ use serde_json::Value;
 
 use crate::backend::storage::store::Store;
 use crate::backend::token_cause::{self, CauseState};
-use crate::backend::storage::work_spend::{stage_at, CallKnown, CountedCall, SpendAdd, SpendKey, SpendMove};
+use crate::backend::storage::work_spend::{stage_at, CallKnown, CountedCall, SpendAdd, SpendKey, SpendMove, AFTER_RELEASE};
 use crate::backend::storage::work_waste::{count, ToolGrowth, WasteBatch, WasteCount};
 use crate::backend::usage_of::{usage_of, Buckets, CallKind, CallUsage, Source};
 
@@ -305,7 +305,14 @@ impl Ledger {
                     return 0;
                 }
                 c.counted = highest(&c.counted, &call.buckets);
-                let add = SpendAdd { key: c.key.clone(), calls: 0, buckets: grown, at: at_ms };
+                // The growth of a call whose task has closed since (released, cancelled or failed) is later spend, not
+                // part of the final figure: it goes to its own line, while the call keeps the stage it was counted in.
+                let mut key = c.key.clone();
+                let closed = key.stage != AFTER_RELEASE && !key.work_id.is_empty() && placed(store, &key.work_id, "", at_ms).is_some_and(|p| p.stage == AFTER_RELEASE);
+                if closed && grown != Buckets::default() {
+                    key.stage = AFTER_RELEASE.to_string();
+                }
+                let add = SpendAdd { key, calls: 0, buckets: grown, at: at_ms };
                 remember(&mut inner, c);
                 if grown == Buckets::default() {
                     return 0;
