@@ -163,7 +163,7 @@ async fn run_reads_one_run_step_by_step_and_withholds_what_an_agent_may_not_read
     let runs_cmd = saved(&state, "Runs a command", json!([node("c", json!({ "kind": "run", "command": ["true"] }))]));
     insert_run_placeholder(&state, "run-withheld", &runs_cmd.id, 1).unwrap();
     let w = call(&state, "run", json!({ "run_id": "run-withheld" })).await.unwrap();
-    assert!(w["output_withheld"].as_str().unwrap().contains("can't fire"), "{w:#}");
+    assert!(w["output_withheld"].as_str().unwrap().contains("is not yours"), "{w:#}");
     assert!(w.get("output").is_none() && w.get("error").is_none());
 
     assert!(call(&state, "run", json!({})).await.unwrap_err().starts_with("INVALID_ARG"));
