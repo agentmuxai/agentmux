@@ -30,7 +30,7 @@ import {
     sendLine,
     sendRaw,
 } from "../landing-scenes/shots.mjs";
-import { TUTORIALS, frameShotId } from "./tutorials.mjs";
+import { TUTORIALS, frameShotId, promptedAgents } from "./tutorials.mjs";
 
 export { setup } from "../landing-scenes/shots.mjs";
 
@@ -54,6 +54,9 @@ const defaultPaneBlock = (title) => `(() => {
 function frameShot(tutorial, frame) {
     const scene = sceneById(tutorial.scene);
     if (!scene) throw new Error(`${tutorial.id}: no scene "${tutorial.scene}"`);
+    // The scene's panes this tutorial shows: a pane it opens only at the step that needs it (the board) is left out here.
+    const scenePanes = scene.panes.filter((p) => !(tutorial.without ?? []).includes(p.key));
+    const prompted = promptedAgents(frame, scene.agents);
     const tab = { tabId: null };
     let seeded = [];
     const changed = [];
@@ -106,7 +109,7 @@ function frameShot(tutorial, frame) {
             // The scene's own panes, as the scene opens them.
             const terminals = [];
             const browsers = [];
-            for (const p of scene.panes) {
+            for (const p of scenePanes) {
                 const id = PANE_OPEN_VIEWS.has(p.view)
                     ? await openPane(session, tab.tabId, {
                           view: p.view,
@@ -132,11 +135,11 @@ function frameShot(tutorial, frame) {
                 await openWidgetPane(session, "kanban");
                 seeded = await seedBoard(session, { kanban: tutorial.cards });
             }
-            if (frame.prompts) {
+            if (prompted.length) {
                 // One at a time: the next prompt goes in only when this agent's own pane shows the prompt, so a prompt cannot land in the
                 // composer of the pane that was clicked before it. (A "Worked" summary row is there from the launch turn, so a working
                 // row is no sign of it; the prompt's own words in the pane's transcript are.)
-                for (const name of scene.agents) {
+                for (const name of prompted) {
                     const agent = agentsOf(scene.id).find((a) => a.name === name);
                     const pane = `.pane-stack:has([data-blockid="${blocks[name]}"])`;
                     await send(session, pane, agent.prompt);
@@ -152,15 +155,15 @@ function frameShot(tutorial, frame) {
         },
         verify: async (session) => {
             const visible = (await session.evaluate(VISIBLE_BLOCK_IDS)).split(",").filter(Boolean);
-            const wanted = scene.agents.length + tutorial.keep.length + scene.panes.length + (frame.cards ? 1 : 0);
+            const wanted = scene.agents.length + tutorial.keep.length + scenePanes.length + (frame.cards ? 1 : 0);
             if (visible.length < wanted) return `${visible.length} panes are visible; this frame has at least ${wanted}`;
-            if (frame.prompts) {
+            if (prompted.length) {
                 // The agents caught mid-turn show a live working row, not the "Worked" summary of a finished turn (as the scenes' own check).
-                const held = agentsOf(scene.id).filter((a) => a.steps.some((st) => st.holdMs)).length;
+                const held = agentsOf(scene.id).filter((a) => prompted.includes(a.name) && a.steps.some((st) => st.holdMs)).length;
                 const rows = await session.evaluate(`document.querySelectorAll(".agent-working-row:not(.agent-working-row--worked)").length`);
                 if (rows < held) return `${rows} agents show as working; the tutorial's scene has ${held} mid-turn`;
-                // Each agent's own prompt is in its own pane, and no pane holds another agent's prompt waiting in its queue.
-                for (const name of scene.agents) {
+                // Each prompted agent's own prompt is in its own pane, and no pane holds another agent's prompt waiting in its queue.
+                for (const name of prompted) {
                     const own = agentsOf(scene.id).find((a) => a.name === name).prompt;
                     const text = await session.evaluate(`document.querySelector(${JSON.stringify(`.pane-stack:has([data-blockid="${blocks[name]}"])`)})?.innerText ?? ""`);
                     if (!text.includes(own.slice(0, 24))) return `${name}'s pane does not show its own prompt`;

@@ -9,7 +9,8 @@
 //
 // A frame says what is true by then:
 //   cards     the Kanban pane is open with the tutorial's cards on it (made through the app's own `kanban.act`)
-//   prompts   every agent has been given its prompt, so all of them work at once
+//   prompts   the agents given their prompts: `true` for every agent of the scene, or a list of agent names, so the others stay idle
+//             (a card that waits on another has an agent that is not prompted until its card's turn)
 //   waitMs    how long to let the scripted agents run before the capture (their scripts finish their tool calls and edits)
 //   files     files of the demo projects changed before the panes open, for what a scripted agent shows but cannot do: its Edit
 //             is a picture of an edit (fake-claude writes nothing), so a frame that must show the edited file writes the result
@@ -53,7 +54,48 @@ export const TUTORIALS = [
             },
         ],
     },
+    {
+        id: "builder-and-reviewer",
+        scene: "development",
+        title: "Development: one agent builds, another checks it afterwards",
+        keep: ["swarm"],
+        // Two of the scene's four agents are the pattern: totals-service builds the endpoint and endpoint-tests checks it. The checker's card
+        // starts after the builder's (`after` is the index of an earlier card), so the board shows that it waits.
+        cards: [
+            { title: "Add the cart total endpoint, with tax", state: "open", agent: "totals-service" },
+            { title: "Check the endpoint with tests, including an empty cart", state: "open", agent: "endpoint-tests", after: 0 },
+        ],
+        frames: [
+            { id: "step-1-agents", title: "The builder and the checker, each with its own pane", cards: false, prompts: false, waitMs: 0 },
+            { id: "step-2-cards", title: "The checker's card waits on the builder's", cards: true, prompts: false, waitMs: 0 },
+            { id: "step-3-builder", title: "The builder works; the checker still waits", cards: true, prompts: ["totals-service"], waitMs: 6000 },
+            { id: "step-4-checker", title: "The change handed over: the checker works on it", cards: true, prompts: ["totals-service", "endpoint-tests"], waitMs: 12000 },
+        ],
+    },
+    {
+        id: "migration-in-cards",
+        scene: "migration",
+        title: "Migration: four slices, one of which must wait",
+        keep: ["swarm"],
+        // The scene's own board pane is opened by the frames that show cards, not up front.
+        without: ["kanban"],
+        cards: [
+            { title: "Slice 1: write and dry-run the migration", state: "open", agent: "schema-migrator" },
+            { title: "Slice 2: compare row counts before and after", state: "open", agent: "data-checker" },
+            { title: "Slice 3: write the cutover steps", state: "open", agent: "rollout-planner" },
+            // Waits for slice 1: the rollback can only be rehearsed once there is a migration to roll back.
+            { title: "Slice 4: rehearse the rollback", state: "open", agent: "rollback-tester", after: 0 },
+        ],
+        frames: [
+            { id: "step-1-agents", title: "Four agents, one per slice", cards: false, prompts: false, waitMs: 0 },
+            { id: "step-2-cards", title: "The four slices on the board, the fourth waiting on the first", cards: true, prompts: false, waitMs: 0 },
+            { id: "step-3-working", title: "The three slices that can start are working", cards: true, prompts: ["schema-migrator", "data-checker", "rollout-planner"], waitMs: 8000 },
+        ],
+    },
 ];
+
+/** The agents a frame has prompted: every agent of the scene for `prompts: true`, the named ones for a list, none otherwise. */
+export const promptedAgents = (frame, sceneAgents) => (frame.prompts === true ? sceneAgents : Array.isArray(frame.prompts) ? frame.prompts : []);
 
 export const tutorialById = (id) => TUTORIALS.find((t) => t.id === id);
 
