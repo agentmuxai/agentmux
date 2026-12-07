@@ -402,6 +402,32 @@ async fn a_called_drones_vault_key_is_held_to_the_agent_that_starts_it() {
     assert!(state.mstore.drone_runs_for(&other.id, 10).unwrap().is_empty(), "nothing started");
 }
 
+/// A chain of `n` drones, each calling the next, ending in one that calls nothing; the first is the agent's (korp's).
+fn chain(state: &AppState, n: usize) -> DroneDefinition {
+    let mut top = saved(state, &format!("chain{n}-leaf"), json!([node("v", json!({ "kind": "variables" }))]));
+    for i in 1..n {
+        top = saved(state, &format!("chain{n}-{i}"), json!([calls(&top.id)]));
+    }
+    state.id_store.access_set_owner(&top.id, "korp", 1).unwrap();
+    top
+}
+
+/// Drones called deeper than the check follows read as a Vault key nobody can use: the fire is refused and the run's output is
+/// withheld. A chain the check does follow to its end is not.
+#[tokio::test]
+async fn a_chain_of_calls_deeper_than_the_check_follows_reads_as_an_unknown_key() {
+    let state = crate::server::tests::test_state();
+    let (fine, deep) = (chain(&state, 8), chain(&state, 10));
+    assert!(tree_entries(&state, &fine.graph).is_empty(), "eight drones in a chain are all followed");
+    assert_eq!(tree_entries(&state, &deep.graph).len(), 1, "a deeper chain names what it could not follow");
+    let asked = act(&state, ("uid-chain-1", "korp"), "fire", &json!({ "drone_id": fine.id })).await.unwrap();
+    assert_eq!(asked["asked"], true, "{asked}");
+    let err = act(&state, ("uid-chain-2", "korp"), "fire", &json!({ "drone_id": deep.id })).await.unwrap_err();
+    assert!(err.starts_with("FORBIDDEN") && err.contains("Vault key"), "{err}");
+    assert!(!output_withheld(&state, "korp", &fine), "the followed chain's output is the owner's");
+    assert!(output_withheld(&state, "korp", &deep), "the output of a chain that could not be followed is withheld");
+}
+
 /// The window's own `rundrone` for an agent starts what `fire` would start now: a graph of the agent's that reaches outside waits for
 /// the person's countdown (which `fire` asks for), and is let through once this graph has been through it.
 #[tokio::test]

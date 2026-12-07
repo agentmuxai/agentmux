@@ -60,6 +60,33 @@ impl Store {
         Ok(())
     }
 
+    /// Runs `write`, the write of server `mcp_id`, and records `changed_by` as who made it. The change is first recorded as
+    /// [`UNKNOWN`], so a write that stops before the record reads as unknown, never as the earlier actor; a write that
+    /// fails puts the earlier record back. The caller holds the write lock (`write_and_record`). Call on the store that
+    /// holds `db_mcp_servers`.
+    pub(crate) fn with_origin_recorded(
+        &self,
+        mcp_id: &str,
+        existed: bool,
+        changed_by: &str,
+        write: impl FnOnce() -> Result<(), StoreError>,
+    ) -> Result<(), StoreError> {
+        let before = self.mcp_origin_of(mcp_id)?;
+        let added_by = if existed { UNKNOWN } else { changed_by };
+        self.mcp_origin_record(mcp_id, added_by, UNKNOWN)?;
+        match write() {
+            Ok(()) => self.mcp_origin_record(mcp_id, added_by, changed_by),
+            Err(e) => {
+                if existed {
+                    let _ = self.mcp_origin_record(mcp_id, UNKNOWN, &before.changed_by);
+                } else {
+                    let _ = self.mcp_origin_delete(mcp_id);
+                }
+                Err(e)
+            }
+        }
+    }
+
     /// Every server's origin, by server id; a server with no entry has none recorded.
     pub fn mcp_origin_all(&self) -> Result<HashMap<String, McpOrigin>, StoreError> {
         let conn = self.conn.lock().unwrap();

@@ -59,6 +59,16 @@ pub struct McpServer {
     pub updated_at: i64,
 }
 
+/// Held across a write of a server, a bind or an unbind and the record of who made it. The two are separate statements
+/// on stores with their own connections, so without this two callers can interleave and leave the record naming the
+/// one whose write did not win. One srv owns each database, so a lock in the process is the whole of it. Taken before
+/// any connection lock, never after.
+static WRITE_AND_RECORD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn write_and_record() -> std::sync::MutexGuard<'static, ()> {
+    WRITE_AND_RECORD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 impl Store {
     /// Drop every skill and MCP ref belonging to `bundle_id`. Bundles no
     /// longer carry MCP servers (`m0036_drop_bundle_mcp`), but an older build
@@ -340,6 +350,7 @@ impl Store {
     /// bundle-level — FK cascades may be off on some builds, same reasoning
     /// as `skill_delete`). Returns true if deleted.
     pub fn mcp_server_delete(&self, catalog: &Store, id: &str) -> Result<bool, StoreError> {
+        let _guard = write_and_record();
         let deleted = self.managed_delete::<McpServer>(catalog, id)?;
         // Its reach switches go with it.
         catalog
@@ -372,6 +383,7 @@ impl Store {
     /// Records `by` (an actor label, `rpc::actor::Actor::label`) as who bound it, at `at` epoch ms,
     /// when this is the bind that makes the pair; binding again changes nothing.
     pub fn mcp_server_bind(&self, catalog: &Store, agent_id: &str, mcp_id: &str, by: &str, at: i64) -> Result<(), StoreError> {
+        let _guard = write_and_record();
         let was_bound = self.mcp_server_is_bound_to(agent_id, mcp_id)?;
         self.managed_bind_agent::<McpServer>(catalog, agent_id, mcp_id)?;
         if !was_bound {
@@ -381,10 +393,13 @@ impl Store {
     }
 
     /// Unbind an MCP server from an agent. Returns true if a row was removed.
+    ///
+    /// Who bound it is dropped first and the bind after, under the lock a bind takes: a write that stops between the two
+    /// leaves a bind that reads as unknown, never one that names the earlier actor.
     pub fn mcp_server_unbind(&self, agent_id: &str, mcp_id: &str) -> Result<bool, StoreError> {
-        let unbound = self.managed_unbind::<McpServer>(Owner::Agent, agent_id, mcp_id)?;
+        let _guard = write_and_record();
         self.mcp_binding_delete(agent_id, mcp_id)?;
-        Ok(unbound)
+        self.managed_unbind::<McpServer>(Owner::Agent, agent_id, mcp_id)
     }
 
     /// Atomically upsert an MCP server enforcing per-agent name uniqueness, and
@@ -403,9 +418,9 @@ impl Store {
         bind_new: bool,
         by: &str,
     ) -> Result<(), StoreError> {
+        let _guard = write_and_record();
         let existed = catalog.mcp_server_get(&server.id)?.is_some();
-        self.managed_upsert_unique(catalog, Owner::Agent, agent_id, server, bind_new, None)?;
-        catalog.mcp_origin_record(&server.id, if existed { UNKNOWN } else { by }, by)?;
+        catalog.with_origin_recorded(&server.id, existed, by, || self.managed_upsert_unique(catalog, Owner::Agent, agent_id, server, bind_new, None))?;
         if bind_new {
             self.mcp_binding_record(agent_id, &server.id, by, server.updated_at)?;
         }
@@ -423,9 +438,9 @@ impl Store {
     ///
     /// Records `by` (an actor label) as who added the server (a new one) or last changed it.
     pub fn mcp_server_upsert_unique_global(&self, server: &McpServer, by: &str) -> Result<(), StoreError> {
+        let _guard = write_and_record();
         let existed = self.mcp_server_get(&server.id)?.is_some();
-        self.managed_upsert_unique_global(server)?;
-        self.mcp_origin_record(&server.id, if existed { UNKNOWN } else { by }, by)
+        self.with_origin_recorded(&server.id, existed, by, || self.managed_upsert_unique_global(server))
     }
 
     // ── Migration-only raw access — see skills.rs's identical trio (same
@@ -775,5 +790,62 @@ mod effective_tests {
         store.mcp_server_insert_raw(&server("b1", "Leftover", false)).unwrap();
         bundle_ref(&store, "gone", "b1");
         assert_eq!(store.bundle_unbind_all_components("gone").unwrap(), (0, 1));
+    }
+
+    /// Two edits of one server at the same time: the last changer recorded is the one whose config is stored.
+    #[test]
+    fn two_edits_at_once_record_the_changer_whose_config_is_stored() {
+        let store = Store::open_in_memory().unwrap();
+        for round in 0..40 {
+            let id = format!("race-{round}");
+            let mut first = server(&id, &format!("Race {round}"), true);
+            first.config = r#"{"who":"first"}"#.to_string();
+            store.mcp_server_upsert_unique_global(&first, "actor-first").unwrap();
+            let (a, b) = (McpServer { config: r#"{"who":"a"}"#.to_string(), ..first.clone() }, McpServer { config: r#"{"who":"b"}"#.to_string(), ..first.clone() });
+            std::thread::scope(|scope| {
+                scope.spawn(|| store.mcp_server_upsert_unique_global(&a, "actor-a").unwrap());
+                scope.spawn(|| store.mcp_server_upsert_unique_global(&b, "actor-b").unwrap());
+            });
+            let stored = store.mcp_server_get(&id).unwrap().unwrap().config;
+            let who = if stored.contains("\"a\"") { "actor-a" } else { "actor-b" };
+            let origin = store.mcp_origin_of(&id).unwrap();
+            assert_eq!(origin.changed_by, who, "round {round}: config {stored}");
+            assert_eq!(origin.added_by, "actor-first", "the one who added it stays");
+        }
+    }
+
+    /// A refused edit changes nothing, the record of who last changed the server included.
+    #[test]
+    fn a_refused_edit_leaves_the_record_of_who_changed_it() {
+        let store = Store::open_in_memory().unwrap();
+        store.mcp_server_upsert_unique_global(&server("one", "Same name", true), "actor-one").unwrap();
+        store.mcp_server_upsert_unique_global(&server("two", "Other name", true), "actor-two").unwrap();
+        // The name of "one" is taken by "two": refused.
+        assert!(store.mcp_server_upsert_unique_global(&server("two", "Same name", true), "actor-intruder").is_err());
+        assert_eq!(store.mcp_origin_of("two").unwrap().changed_by, "actor-two");
+        // A new server that is refused leaves no record.
+        assert!(store.mcp_server_upsert_unique_global(&server("three", "Same name", true), "actor-three").is_err());
+        assert!(store.mcp_origin_all().unwrap().get("three").is_none());
+    }
+
+    /// A bind against an unbind: when the pair ends bound, it names the one that bound it last, never the earlier binder.
+    #[test]
+    fn a_bind_against_an_unbind_never_leaves_the_earlier_binder_named() {
+        let store = Store::open_in_memory().unwrap();
+        bundle(&store, "own");
+        agent(&store, "agent-1", "own");
+        store.mcp_server_upsert_unique_global(&server("g", "Global", true), "test").unwrap();
+        for round in 0..60 {
+            store.mcp_server_bind(&store, "agent-1", "g", "binder-old", 1).unwrap();
+            std::thread::scope(|scope| {
+                scope.spawn(|| store.mcp_server_unbind("agent-1", "g").unwrap());
+                scope.spawn(|| store.mcp_server_bind(&store, "agent-1", "g", "binder-new", 2).unwrap());
+            });
+            let bound = store.mcp_bindings_of_agent("agent-1").unwrap();
+            if let Some((by, _)) = bound.get("g") {
+                assert_eq!(by, "binder-new", "round {round}");
+            }
+            store.mcp_server_unbind("agent-1", "g").unwrap();
+        }
     }
 }

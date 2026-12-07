@@ -164,20 +164,31 @@ fn may_change(state: &AppState, who: (&str, &str), drone: &DroneDefinition) -> R
     Ok(Err(if access.owner.is_empty() { "a person".to_string() } else { access.owner.clone() }))
 }
 
-/// The ids in a list, for the notice: at most ten.
-fn some(ids: &[&String]) -> String {
-    let shown: Vec<&str> = ids.iter().take(10).map(|s| s.as_str()).collect();
-    format!("{}{}", shown.join(", "), if ids.len() > 10 { format!(" +{} more", ids.len() - 10) } else { String::new() })
+/// The nodes in a list, for the notice: at most ten.
+fn some(nodes: &[String]) -> String {
+    let shown: Vec<&str> = nodes.iter().take(10).map(|s| s.as_str()).collect();
+    format!("{}{}", shown.join(", "), if nodes.len() > 10 { format!(" +{} more", nodes.len() - 10) } else { String::new() })
 }
 
-/// What a change by an agent to a drone of `owner`'s says in the notice: whose it is and which nodes differ.
+/// A node as the notice names it: its id and its kind, as in `n3 (api)`; a node whose kind changed shows both, `n3 (api -> run)`.
+fn named(id: &str, before: Option<&Value>, after: Option<&Value>) -> String {
+    let kind = |d: Option<&Value>| d.and_then(|d| d.get("kind")).and_then(Value::as_str).unwrap_or("?").to_string();
+    let (was, now) = (kind(before), kind(after));
+    match (before, after) {
+        (Some(_), Some(_)) if was != now => format!("{id} ({was} -> {now})"),
+        (Some(_), None) => format!("{id} ({was})"),
+        _ => format!("{id} ({now})"),
+    }
+}
+
+/// What a change by an agent to a drone of `owner`'s says in the notice: whose it is and which nodes differ, each with its kind.
 fn change_summary(drone: &DroneDefinition, next: Option<&DroneDefinition>, owner: &str, agent: &str) -> String {
     let Some(next) = next else { return format!("{agent} would delete {:?}, made by {owner}", drone.name) };
     let by_id = |g: &DroneGraph| g.nodes.iter().map(|n| (n.id.clone(), n.data.clone())).collect::<std::collections::BTreeMap<_, _>>();
     let (a, b) = (by_id(&drone.graph), by_id(&next.graph));
-    let added: Vec<&String> = b.keys().filter(|k| !a.contains_key(*k)).collect();
-    let removed: Vec<&String> = a.keys().filter(|k| !b.contains_key(*k)).collect();
-    let changed: Vec<&String> = a.iter().filter(|(k, v)| b.get(*k).is_some_and(|w| w != *v)).map(|(k, _)| k).collect();
+    let added: Vec<String> = b.iter().filter(|(k, _)| !a.contains_key(*k)).map(|(k, v)| named(k, None, Some(v))).collect();
+    let removed: Vec<String> = a.iter().filter(|(k, _)| !b.contains_key(*k)).map(|(k, v)| named(k, Some(v), None)).collect();
+    let changed: Vec<String> = a.iter().filter_map(|(k, v)| b.get(k).filter(|w| *w != v).map(|w| named(k, Some(v), Some(w)))).collect();
     format!("{agent} would change {:?}, made by {owner}; nodes added: [{}], removed: [{}], changed: [{}]", drone.name, some(&added), some(&removed), some(&changed))
 }
 

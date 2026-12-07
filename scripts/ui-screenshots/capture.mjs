@@ -150,6 +150,8 @@ async function main() {
     const target = await findMainTarget(args.port);
     console.log(`Main target: ${target.title} — ${target.url}`);
     const session = await CdpSession.connect(target.webSocketDebuggerUrl);
+    /** The CDP port, for a suite that needs another target of the same instance (a Browser pane's own page). */
+    session.port = args.port;
     await session.send("Runtime.enable");
     await session.send("Page.bringToFront").catch(() => {});
     // A confirm()/alert() blocks the page, and CEF draws it where CDP can't
