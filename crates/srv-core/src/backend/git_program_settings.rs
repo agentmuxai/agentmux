@@ -32,7 +32,9 @@
 //! - `core.hooksPath` the directory of [`shared_folder_hooks`]: the one `pre-push` hook of the publish guard and the
 //!   Git LFS check, and none of the repository's own hooks;
 //! - `attr.tree` the empty tree: the `.gitattributes` files in the folder's tree are not read, so no `filter`, `diff`
-//!   or `merge` driver they name is run. (`.git/info/attributes` and `core.attributesFile` are not touched by it.) It is given always: `attr.tree` is git 2.43 and later, and an older
+//!   or `merge` driver they name is run;
+//! - `core.attributesFile` the null device: the attributes file the folder's configuration names is not read. This
+//!   also means the person's own global attributes file is not read by a host agent in such a folder. It is given always: `attr.tree` is git 2.43 and later, and an older
 //!   git ignores the key, so there (or when the version cannot be read) one warning is logged and the folder's
 //!   attributes are still read. Tested on git 2.52.
 //!
@@ -287,6 +289,7 @@ pub fn entries_with(get: impl Fn(&str) -> Option<String>, own: &HashMap<String, 
     }
     if neutral.attr_tree {
         set(&mut out, "attr.tree", EMPTY_TREE);
+        set(&mut out, "core.attributesFile", NO_HOOKS);
     }
     if get(PROXY_COMMAND).is_none() {
         out.insert(PROXY_COMMAND.to_string(), String::new());

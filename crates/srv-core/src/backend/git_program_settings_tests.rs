@@ -778,6 +778,30 @@ fn a_push_that_adds_a_plain_file_where_the_attributes_name_lfs_is_refused_and_a_
 }
 
 #[test]
+fn an_attributes_file_the_folders_config_names_binds_no_driver_with_the_settings() {
+    let (folder, home) = (Folder::new(), tempfile::tempdir().unwrap());
+    let script = folder.script();
+    let attributes = folder.dir.path().join("attributes");
+    std::fs::write(&attributes, "*.dat filter=fa
+").unwrap();
+    for (key, value) in [("core.attributesFile", slashes(&attributes)), ("filter.fa.clean", format!("sh {script} clean"))] {
+        folder.git(&["config", key, &value], &HashMap::new());
+    }
+    let _ = folder.git(&["config", "--unset", "core.fsmonitor"], &HashMap::new());
+    std::fs::write(folder.repo().join("x.dat"), "x
+").unwrap();
+    folder.forget();
+    folder.git(&["add", "x.dat"], &HashMap::new());
+    assert_eq!(folder.ran(), vec!["clean".to_string()], "the attributes file the config names binds a driver by itself");
+    folder.forget();
+    let given = as_env(entries_with(none, &HashMap::new(), &neutral_of(home.path(), None)));
+    std::fs::write(folder.repo().join("y.dat"), "y
+").unwrap();
+    folder.git(&["add", "y.dat"], &given);
+    assert_eq!(folder.ran(), Vec::<String>::new(), "with the settings it binds none");
+}
+
+#[test]
 fn with_no_hooks_directory_git_diff_still_draws_its_patch() {
     let folder = Folder::new();
     folder.add_hooks_and_drivers();
