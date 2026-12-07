@@ -358,12 +358,13 @@ fn keep_once(
     reason: HoldReason,
     row: &crate::backend::storage::jekt_held::HeldJekt,
 ) -> (Result<crate::backend::storage::jekt_held::HoldOutcome, crate::backend::storage::StoreError>, Option<String>) {
-    use crate::backend::storage::jekt_held::HoldOutcome;
-    let same = if matches!(reason, HoldReason::NotRunning | HoldReason::Starting) { mstore.jekt_held_find_same(row).ok().flatten() } else { None };
-    match same {
-        Some(first) => (Ok(HoldOutcome::AlreadyHeld), Some(first)),
-        None => (mstore.jekt_held_insert(row), None),
+    if matches!(reason, HoldReason::NotRunning | HoldReason::Starting) {
+        return match mstore.jekt_held_insert_once(row, agentmux_common::time::now_ms()) {
+            Ok((outcome, first)) => (Ok(outcome), first),
+            Err(e) => (Err(e), None),
+        };
     }
+    (mstore.jekt_held_insert(row), None)
 }
 
 /// Say in the answer that the message was not held again, and which one stands.

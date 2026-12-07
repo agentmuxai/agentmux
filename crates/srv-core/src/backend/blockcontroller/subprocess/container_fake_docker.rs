@@ -62,6 +62,15 @@ impl Turn {
     }
 }
 
+/// One scripted answer to an exec inspection.
+#[derive(Debug, Clone, Copy)]
+pub enum InspectReply {
+    /// The daemon answers with this error status.
+    Fail(u16),
+    /// The exec is not running.
+    Stopped,
+}
+
 #[derive(Default)]
 pub struct State {
     pub calls: Vec<Call>,
@@ -75,6 +84,8 @@ pub struct State {
     pub oom_counts: VecDeque<u64>,
     /// The tools the image check finds absent: an image that lacks them.
     pub missing_tools: Vec<String>,
+    /// What the next exec inspections answer, in order, whatever the exec is; none left, the exec's own script answers.
+    pub inspect_script: VecDeque<InspectReply>,
     execs: Vec<ExecRec>,
 }
 
@@ -336,6 +347,11 @@ async fn start_exec(sock: &mut TcpStream, state: &Mutex<State>, id: &str) {
 fn inspect_exec(state: &Mutex<State>, id: &str) -> Vec<u8> {
     let mut st = state.lock().unwrap();
     st.calls.push(Call::Inspect);
+    match st.inspect_script.pop_front() {
+        Some(InspectReply::Fail(status)) => return reply(&format!("{status} Error"), r#"{"message":"the fake daemon cannot say"}"#),
+        Some(InspectReply::Stopped) => return reply("200 OK", &format!(r#"{{"ID":"{id}","Running":false,"ExitCode":0}}"#)),
+        None => {}
+    }
     let turn = st.execs.get(exec_index(id)).and_then(|r| r.turn.clone());
     match turn {
         Some(t) if t.still_running => reply("200 OK", &format!(r#"{{"ID":"{id}","Running":true}}"#)),
