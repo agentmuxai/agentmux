@@ -137,6 +137,12 @@ function mirroredLeaf(action: LayoutActionData) {
     return leaf;
 }
 
+/** The new pane of a split and whether its size is srv's own: an absolute size on the action is kept; with none, the split sizes it
+ *  (`applySizeFraction`, layoutTree.ts). */
+function mirroredSplitLeaf(action: LayoutActionData) {
+    return { newNode: mirroredLeaf(action), keepSize: !!action.nodesize };
+}
+
 /** srv moved the pane holding `action.blockid` to an edge of the layout (`move_block_to_edge`; an unpinned pane, back on
  *  the edge it was pinned to): do the same to the mirror. The edge rides in `position`. */
 function mirrorMoveToEdge(model: LayoutModel, action: LayoutActionData) {
@@ -332,9 +338,7 @@ async function handleBackendAction(model: LayoutModel, action: LayoutActionData)
             const splitAction: LayoutTreeSplitHorizontalAction | LayoutTreeSplitVerticalAction = {
                 type: action.actiontype,
                 targetNodeId: targetNode.id,
-                newNode: mirroredLeaf(action),
-                // An absolute size on the action is the new pane's own; with none, the split sizes it (applySizeFraction).
-                keepSize: !!action.nodesize,
+                ...mirroredSplitLeaf(action),
                 position: action.position,
                 sizeFraction: action.nodesizefraction,
                 // A split-placed open (muxsh open/web, OpenEditor next to the
