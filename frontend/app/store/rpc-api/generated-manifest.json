@@ -190,6 +190,50 @@
             "method": "AgentWithdrawCommand"
         },
         {
+            "command": "chat.list",
+            "method": "ChatListCommand"
+        },
+        {
+            "command": "chat.create",
+            "method": "ChatCreateCommand"
+        },
+        {
+            "command": "chat.read",
+            "method": "ChatReadCommand"
+        },
+        {
+            "command": "chat.post",
+            "method": "ChatPostCommand"
+        },
+        {
+            "command": "chat.markread",
+            "method": "ChatMarkReadCommand"
+        },
+        {
+            "command": "chat.edit",
+            "method": "ChatEditCommand"
+        },
+        {
+            "command": "chat.delete",
+            "method": "ChatDeleteCommand"
+        },
+        {
+            "command": "chat.react",
+            "method": "ChatReactCommand"
+        },
+        {
+            "command": "chat.mute",
+            "method": "ChatMuteCommand"
+        },
+        {
+            "command": "chat.addmember",
+            "method": "ChatAddMemberCommand"
+        },
+        {
+            "command": "chat.removemember",
+            "method": "ChatRemoveMemberCommand"
+        },
+        {
             "command": "agent.open",
             "method": "AgentOpenCommand",
             "opts": "{ timeout: 300000, ...opts }"

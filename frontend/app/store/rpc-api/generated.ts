@@ -97,6 +97,11 @@ import type { BundleImportCommitResponse } from "@/types/rpc/BundleImportCommitR
 import type { BundleImportPreviewResponse } from "@/types/rpc/BundleImportPreviewResponse";
 import type { CancelProviderAuthReq } from "@/types/rpc/CancelProviderAuthReq";
 import type { CaptureMaskReportResult } from "@/types/rpc/CaptureMaskReportResult";
+import type { ChatConversation } from "@/types/rpc/ChatConversation";
+import type { ChatListResult } from "@/types/rpc/ChatListResult";
+import type { ChatMessage } from "@/types/rpc/ChatMessage";
+import type { ChatReadResult } from "@/types/rpc/ChatReadResult";
+import type { ChatUnread } from "@/types/rpc/ChatUnread";
 import type { CheckCliAuthResult } from "@/types/rpc/CheckCliAuthResult";
 import type { ClaudeGlobalConfig } from "@/types/rpc/ClaudeGlobalConfig";
 import type { ClientAgreeTosResult } from "@/types/rpc/ClientAgreeTosResult";
@@ -173,6 +178,17 @@ import type { CommandBrowserSignupPasswordData } from "@/types/rpc/CommandBrowse
 import type { CommandBundleImportCommitData } from "@/types/rpc/CommandBundleImportCommitData";
 import type { CommandBundleImportPreviewData } from "@/types/rpc/CommandBundleImportPreviewData";
 import type { CommandCaptureMaskReportData } from "@/types/rpc/CommandCaptureMaskReportData";
+import type { CommandChatAddMemberData } from "@/types/rpc/CommandChatAddMemberData";
+import type { CommandChatCreateData } from "@/types/rpc/CommandChatCreateData";
+import type { CommandChatDeleteData } from "@/types/rpc/CommandChatDeleteData";
+import type { CommandChatEditData } from "@/types/rpc/CommandChatEditData";
+import type { CommandChatListData } from "@/types/rpc/CommandChatListData";
+import type { CommandChatMarkReadData } from "@/types/rpc/CommandChatMarkReadData";
+import type { CommandChatMuteData } from "@/types/rpc/CommandChatMuteData";
+import type { CommandChatPostData } from "@/types/rpc/CommandChatPostData";
+import type { CommandChatReactData } from "@/types/rpc/CommandChatReactData";
+import type { CommandChatReadData } from "@/types/rpc/CommandChatReadData";
+import type { CommandChatRemoveMemberData } from "@/types/rpc/CommandChatRemoveMemberData";
 import type { CommandCheckCliAuthData } from "@/types/rpc/CommandCheckCliAuthData";
 import type { CommandContainerCachesData } from "@/types/rpc/CommandContainerCachesData";
 import type { CommandContainerImageCheckData } from "@/types/rpc/CommandContainerImageCheckData";
@@ -1014,6 +1030,54 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<AgentWithdrawResult> {
     return client.rpcCall("agentwithdraw", data, opts);
+  },
+  // command "chat.list"
+  ChatListCommand(client: RpcClient, data: CommandChatListData, opts?: RpcOpts): Promise<ChatListResult> {
+    return client.rpcCall("chat.list", data, opts);
+  },
+  // command "chat.create"
+  ChatCreateCommand(client: RpcClient, data: CommandChatCreateData, opts?: RpcOpts): Promise<ChatConversation> {
+    return client.rpcCall("chat.create", data, opts);
+  },
+  // command "chat.read"
+  ChatReadCommand(client: RpcClient, data: CommandChatReadData, opts?: RpcOpts): Promise<ChatReadResult> {
+    return client.rpcCall("chat.read", data, opts);
+  },
+  // command "chat.post"
+  ChatPostCommand(client: RpcClient, data: CommandChatPostData, opts?: RpcOpts): Promise<ChatMessage> {
+    return client.rpcCall("chat.post", data, opts);
+  },
+  // command "chat.markread"
+  ChatMarkReadCommand(client: RpcClient, data: CommandChatMarkReadData, opts?: RpcOpts): Promise<ChatUnread> {
+    return client.rpcCall("chat.markread", data, opts);
+  },
+  // command "chat.edit"
+  ChatEditCommand(client: RpcClient, data: CommandChatEditData, opts?: RpcOpts): Promise<ChatMessage> {
+    return client.rpcCall("chat.edit", data, opts);
+  },
+  // command "chat.delete"
+  ChatDeleteCommand(client: RpcClient, data: CommandChatDeleteData, opts?: RpcOpts): Promise<ChatMessage> {
+    return client.rpcCall("chat.delete", data, opts);
+  },
+  // command "chat.react"
+  ChatReactCommand(client: RpcClient, data: CommandChatReactData, opts?: RpcOpts): Promise<ChatMessage> {
+    return client.rpcCall("chat.react", data, opts);
+  },
+  // command "chat.mute"
+  ChatMuteCommand(client: RpcClient, data: CommandChatMuteData, opts?: RpcOpts): Promise<ChatConversation> {
+    return client.rpcCall("chat.mute", data, opts);
+  },
+  // command "chat.addmember"
+  ChatAddMemberCommand(client: RpcClient, data: CommandChatAddMemberData, opts?: RpcOpts): Promise<ChatConversation> {
+    return client.rpcCall("chat.addmember", data, opts);
+  },
+  // command "chat.removemember"
+  ChatRemoveMemberCommand(
+    client: RpcClient,
+    data: CommandChatRemoveMemberData,
+    opts?: RpcOpts
+  ): Promise<ChatConversation | null> {
+    return client.rpcCall("chat.removemember", data, opts);
   },
   // command "agent.open"
   AgentOpenCommand(client: RpcClient, data: CommandAgentOpenData, opts?: RpcOpts): Promise<AgentOpenResult> {

@@ -1,0 +1,343 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+//! The Chat store (`chat.rs`): conversations, members, messages, unread counts and the rules of who may do what.
+
+use super::chat::{NewConversation, NewMessage};
+use super::store::Store;
+use crate::backend::chat::{
+    ChatAttachmentRef, ChatConversationKind, ChatError, ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatRole, MAX_MEMBERS,
+};
+
+fn person(id: &str) -> ChatPrincipal {
+    ChatPrincipal { kind: ChatPrincipalKind::Person, id: id.to_string(), name: id.to_string() }
+}
+
+fn agent(id: &str) -> ChatPrincipal {
+    ChatPrincipal { kind: ChatPrincipalKind::Agent, id: id.to_string(), name: id.to_string() }
+}
+
+fn store() -> Store {
+    Store::open_in_memory().unwrap()
+}
+
+fn channel(store: &Store, name: &str, owner: &ChatPrincipal, others: Vec<ChatPrincipal>) -> String {
+    let new = NewConversation { kind: ChatConversationKind::Channel, name: Some(name.to_string()), topic: None, members: others };
+    store.chat_conversation_create(&new, owner, 1_000).unwrap().id
+}
+
+fn say(store: &Store, conversation: &str, who: &ChatPrincipal, body: &str, at: i64) -> String {
+    let new = NewMessage { body: body.to_string(), ..Default::default() };
+    store.chat_post(conversation, who, &new, at).unwrap().0.id
+}
+
+#[test]
+fn a_channel_has_a_unique_name_and_its_creator_owns_it() {
+    let s = store();
+    let me = person("me");
+    let new = NewConversation { kind: ChatConversationKind::Channel, name: Some("Build".into()), topic: Some("the build".into()), members: vec![agent("jory")] };
+    let c = s.chat_conversation_create(&new, &me, 10).unwrap();
+    assert_eq!((c.kind, c.name.as_str(), c.topic.as_str()), (ChatConversationKind::Channel, "Build", "the build"));
+    let roles: Vec<_> = c.members.iter().map(|m| (m.principal.key(), m.role)).collect();
+    assert_eq!(roles, vec![("person:me".to_string(), ChatRole::Owner), ("agent:jory".to_string(), ChatRole::Member)]);
+    let again = NewConversation { name: Some("build".into()), ..new.clone() };
+    assert!(matches!(s.chat_conversation_create(&again, &person("other"), 11), Err(ChatError::Invalid(why)) if why.contains("already a channel")));
+    let unnamed = NewConversation { name: None, ..new };
+    assert!(s.chat_conversation_create(&unnamed, &me, 12).is_err());
+}
+
+#[test]
+fn a_direct_message_is_between_two_and_is_made_once() {
+    let s = store();
+    let (me, jory) = (person("me"), agent("jory"));
+    let new = NewConversation { kind: ChatConversationKind::Dm, name: None, topic: None, members: vec![jory.clone()] };
+    let first = s.chat_conversation_create(&new, &me, 10).unwrap();
+    let second = s.chat_conversation_create(&new, &me, 20).unwrap();
+    assert_eq!(first.id, second.id, "the same two have one direct message");
+    // From the other side too.
+    let back = NewConversation { members: vec![me.clone()], ..new.clone() };
+    assert_eq!(s.chat_conversation_create(&back, &jory, 30).unwrap().id, first.id);
+    for members in [vec![], vec![jory.clone(), person("x")]] {
+        let bad = NewConversation { members, ..new.clone() };
+        assert!(s.chat_conversation_create(&bad, &me, 40).is_err());
+    }
+}
+
+#[test]
+fn a_group_has_three_or_more_and_an_agent_brings_in_no_other_agent() {
+    let s = store();
+    let me = person("me");
+    let group = NewConversation { kind: ChatConversationKind::Group, name: None, topic: None, members: vec![person("a"), person("b")] };
+    let c = s.chat_conversation_create(&group, &me, 10).unwrap();
+    assert_eq!(c.members.len(), 3);
+    assert!(c.members.iter().all(|m| m.role == ChatRole::Member));
+    assert!(s.chat_conversation_create(&NewConversation { members: vec![person("a")], ..group.clone() }, &me, 11).is_err());
+    let by_agent = NewConversation { kind: ChatConversationKind::Group, members: vec![agent("x"), person("p")], ..group.clone() };
+    assert!(matches!(s.chat_conversation_create(&by_agent, &agent("jory"), 12), Err(ChatError::Forbidden(_))));
+    let system = NewConversation { kind: ChatConversationKind::System, ..group };
+    assert!(matches!(s.chat_conversation_create(&system, &me, 13), Err(ChatError::Forbidden(_))));
+}
+
+#[test]
+fn only_a_member_reads_or_posts() {
+    let s = store();
+    let (me, other) = (person("me"), person("other"));
+    let c = channel(&s, "dev", &me, vec![]);
+    let new = NewMessage { body: "hi".into(), ..Default::default() };
+    assert_eq!(s.chat_post(&c, &other, &new, 5).unwrap_err(), ChatError::NotMember);
+    assert_eq!(s.chat_read(&c, &other, None, None, None).unwrap_err(), ChatError::NotMember);
+    assert!(matches!(s.chat_post("nope", &me, &new, 5), Err(ChatError::NotFound(_))));
+    assert!(s.chat_conversations(&other).unwrap().is_empty());
+    assert_eq!(s.chat_conversations(&me).unwrap().len(), 1);
+}
+
+#[test]
+fn a_post_is_stored_in_order_and_answers_the_same_client_id_once() {
+    let s = store();
+    let me = person("me");
+    let c = channel(&s, "dev", &me, vec![]);
+    let new = NewMessage { body: "one".into(), client_id: Some("k1".into()), ..Default::default() };
+    let (a, fresh) = s.chat_post(&c, &me, &new, 10).unwrap();
+    assert!(fresh);
+    assert_eq!((a.body.as_str(), a.state, a.created), ("one", ChatMessageState::Delivered, 10));
+    let (again, fresh) = s.chat_post(&c, &me, &new, 11).unwrap();
+    assert!(!fresh);
+    assert_eq!(again.id, a.id);
+    say(&s, &c, &me, "two", 12);
+    let page = s.chat_read(&c, &me, None, None, None).unwrap();
+    assert_eq!(page.messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), vec!["one", "two"]);
+    assert!(!page.has_older && !page.has_newer);
+}
+
+#[test]
+fn a_post_refuses_empty_long_sensitive_and_foreign_replies() {
+    let s = store();
+    let me = person("me");
+    let c = channel(&s, "dev", &me, vec![]);
+    let d = channel(&s, "other", &me, vec![]);
+    let post = |body: &str, reply: Option<String>| s.chat_post(&c, &me, &NewMessage { body: body.into(), reply_to: reply, ..Default::default() }, 5);
+    assert!(post("  ", None).is_err());
+    assert_eq!(post("my password is hunter2", None).unwrap_err(), ChatError::Sensitive);
+    let elsewhere = say(&s, &d, &me, "x", 6);
+    assert!(post("answer", Some(elsewhere)).is_err());
+    let here = say(&s, &c, &me, "question", 7);
+    assert_eq!(post("answer", Some(here.clone())).unwrap().0.reply_to, Some(here));
+}
+
+#[test]
+fn pages_run_oldest_first_and_say_what_lies_beyond() {
+    let s = store();
+    let me = person("me");
+    let c = channel(&s, "dev", &me, vec![]);
+    let ids: Vec<String> = (1..=5).map(|i| say(&s, &c, &me, &format!("m{i}"), 1_000 + i)).collect();
+    let bodies = |p: &super::chat::MessagePage| p.messages.iter().map(|m| m.body.clone()).collect::<Vec<_>>();
+    let newest = s.chat_read(&c, &me, None, None, Some(2)).unwrap();
+    assert_eq!((bodies(&newest), newest.has_older, newest.has_newer), (vec!["m4".into(), "m5".into()], true, false));
+    let older = s.chat_read(&c, &me, Some(&ids[3]), None, Some(2)).unwrap();
+    assert_eq!((bodies(&older), older.has_older, older.has_newer), (vec!["m2".into(), "m3".into()], true, true));
+    let oldest = s.chat_read(&c, &me, Some(&ids[1]), None, Some(2)).unwrap();
+    assert_eq!((bodies(&oldest), oldest.has_older, oldest.has_newer), (vec!["m1".into()], false, true));
+    let newer = s.chat_read(&c, &me, None, Some(&ids[1]), Some(2)).unwrap();
+    assert_eq!((bodies(&newer), newer.has_older, newer.has_newer), (vec!["m3".into(), "m4".into()], true, true));
+    assert!(s.chat_read(&c, &me, Some("missing"), None, None).is_err());
+}
+
+#[test]
+fn a_member_reads_history_only_from_the_time_they_joined() {
+    let s = store();
+    let (me, late) = (person("me"), person("late"));
+    let c = channel(&s, "dev", &me, vec![]);
+    say(&s, &c, &me, "before", 1_100);
+    s.chat_add_member(&c, &me, &late, 2_000).unwrap();
+    say(&s, &c, &me, "after", 2_100);
+    let page = s.chat_read(&c, &late, None, None, None).unwrap();
+    assert_eq!(page.messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), vec!["after"]);
+    assert!(!page.has_older, "the history before the join is not there to page to");
+}
+
+#[test]
+fn unread_counts_leave_out_your_own_and_deleted_messages_and_count_mentions() {
+    let s = store();
+    let (me, jory) = (person("me"), agent("jory"));
+    let c = channel(&s, "dev", &me, vec![jory.clone()]);
+    say(&s, &c, &me, "mine", 9);
+    let first = say(&s, &c, &jory, "one", 10);
+    let mention = NewMessage { body: "for you".into(), mentions: vec!["person:me".into(), "bogus".into()], ..Default::default() };
+    let (second, _) = s.chat_post(&c, &jory, &mention, 11).unwrap();
+    assert_eq!(second.mentions, vec!["person:me".to_string()], "a mention that names no principal is dropped");
+    let doomed = say(&s, &c, &jory, "oops", 13);
+    let counts = s.chat_unread(&c, &me).unwrap();
+    assert_eq!((counts.unread, counts.mentions), (3, 1), "their three, not the one of mine");
+    s.chat_delete(&doomed, &jory, 14).unwrap();
+    assert_eq!(s.chat_unread(&c, &me).unwrap().unread, 2);
+    let after_first = s.chat_mark_read(&c, &me, &first).unwrap();
+    assert_eq!((after_first.unread, after_first.mentions), (1, 1));
+    // Never moves back.
+    let back = s.chat_mark_read(&c, &me, &first).unwrap();
+    assert_eq!(back.unread, 1);
+    let listed = s.chat_conversations(&me).unwrap();
+    assert_eq!((listed[0].unread, listed[0].mentions), (1, 1));
+}
+
+#[test]
+fn only_the_author_edits_and_a_deleted_message_stays_as_a_tombstone() {
+    let s = store();
+    let (me, jory) = (person("me"), agent("jory"));
+    let c = channel(&s, "dev", &me, vec![jory.clone()]);
+    let id = say(&s, &c, &jory, "draft", 10);
+    assert!(matches!(s.chat_edit(&id, &me, "mine now", 11), Err(ChatError::Forbidden(_))));
+    let edited = s.chat_edit(&id, &jory, "final", 12).unwrap();
+    assert_eq!((edited.body.as_str(), edited.edited), ("final", Some(12)));
+    let withfile = s
+        .chat_post(&c, &jory, &NewMessage { body: "file".into(), attachments: vec![ChatAttachmentRef { hash: "abc".into(), name: "shot.png".into() }], ..Default::default() }, 13)
+        .unwrap()
+        .0;
+    assert_eq!(withfile.attachments.len(), 1);
+    // The channel's owner deletes another's message; the tombstone has no text, no attachments, no reactions.
+    s.chat_react(&withfile.id, &me, "👍", true, 14).unwrap();
+    let gone = s.chat_delete(&withfile.id, &me, 15).unwrap();
+    assert!(gone.deleted && gone.body.is_empty() && gone.attachments.is_empty() && gone.reactions.is_empty());
+    assert!(matches!(s.chat_edit(&withfile.id, &jory, "back", 16), Err(ChatError::Forbidden(_))));
+    // A plain member cannot delete another's message.
+    assert!(matches!(s.chat_delete(&id, &person("x"), 17), Err(ChatError::NotMember)));
+    let mine = say(&s, &c, &me, "mine", 18);
+    assert!(matches!(s.chat_delete(&mine, &jory, 19), Err(ChatError::Forbidden(_))));
+}
+
+#[test]
+fn reactions_are_one_per_person_per_emoji_and_can_be_taken_back() {
+    let s = store();
+    let (me, jory) = (person("me"), agent("jory"));
+    let c = channel(&s, "dev", &me, vec![jory.clone()]);
+    let id = say(&s, &c, &me, "ship it", 10);
+    s.chat_react(&id, &jory, "🚀", true, 11).unwrap();
+    s.chat_react(&id, &jory, "🚀", true, 12).unwrap();
+    let m = s.chat_react(&id, &me, "🚀", true, 13).unwrap();
+    assert_eq!(m.reactions.len(), 1);
+    assert_eq!(m.reactions[0].by, vec!["agent:jory".to_string(), "person:me".to_string()]);
+    let m = s.chat_react(&id, &jory, "🚀", false, 14).unwrap();
+    assert_eq!(m.reactions[0].by, vec!["person:me".to_string()]);
+    let m = s.chat_react(&id, &me, "🚀", false, 15).unwrap();
+    assert!(m.reactions.is_empty());
+    assert!(s.chat_react(&id, &me, "", true, 16).is_err());
+    assert!(s.chat_react(&id, &me, "a very long reaction text", true, 16).is_err());
+}
+
+#[test]
+fn who_may_add_a_member() {
+    let s = store();
+    let (me, jory, p2) = (person("me"), agent("jory"), person("p2"));
+    let c = channel(&s, "dev", &me, vec![jory.clone(), p2.clone()]);
+    // Only the channel's owner adds; an agent adds nobody.
+    assert!(matches!(s.chat_add_member(&c, &p2, &person("p3"), 5), Err(ChatError::Forbidden(_))));
+    assert!(matches!(s.chat_add_member(&c, &jory, &person("p3"), 5), Err(ChatError::Forbidden(_))));
+    assert_eq!(s.chat_add_member(&c, &me, &agent("fenn"), 6).unwrap().members.len(), 4);
+    // Adding someone already in is not an error and not a second row.
+    assert_eq!(s.chat_add_member(&c, &me, &p2, 7).unwrap().members.len(), 4);
+    // In a group any member (a person) may add; an agent may not.
+    let group = NewConversation { kind: ChatConversationKind::Group, name: None, topic: None, members: vec![p2.clone(), jory.clone()] };
+    let g = s.chat_conversation_create(&group, &me, 8).unwrap().id;
+    assert_eq!(s.chat_add_member(&g, &p2, &person("p4"), 9).unwrap().members.len(), 4);
+    assert!(matches!(s.chat_add_member(&g, &jory, &person("p5"), 9), Err(ChatError::Forbidden(_))));
+    // Not a direct message.
+    let dm = s.chat_conversation_create(&NewConversation { kind: ChatConversationKind::Dm, name: None, topic: None, members: vec![jory] }, &me, 10).unwrap().id;
+    assert!(matches!(s.chat_add_member(&dm, &me, &person("p6"), 11), Err(ChatError::Forbidden(_))));
+}
+
+#[test]
+fn a_conversation_holds_at_most_the_member_cap() {
+    let s = store();
+    let me = person("me");
+    let c = channel(&s, "big", &me, vec![]);
+    for i in 1..MAX_MEMBERS {
+        s.chat_add_member(&c, &me, &person(&format!("p{i}")), 10).unwrap();
+    }
+    assert!(matches!(s.chat_add_member(&c, &me, &person("one-too-many"), 11), Err(ChatError::Invalid(_))));
+}
+
+#[test]
+fn leaving_and_removing() {
+    let s = store();
+    let (me, jory, p2) = (person("me"), agent("jory"), person("p2"));
+    let c = channel(&s, "dev", &me, vec![jory.clone(), p2.clone()]);
+    // A member removes only themselves.
+    assert!(matches!(s.chat_remove_member(&c, &p2, "agent:jory"), Err(ChatError::Forbidden(_))));
+    assert_eq!(s.chat_remove_member(&c, &p2, "person:p2").unwrap(), None);
+    assert_eq!(s.chat_remove_member(&c, &me, "person:p2").unwrap_err(), ChatError::NotFound("that member".into()));
+    // The owner removes another.
+    let after = s.chat_remove_member(&c, &me, "agent:jory").unwrap().unwrap();
+    assert_eq!(after.members.len(), 1);
+    // The owner leaving with nobody left ends the conversation.
+    assert_eq!(s.chat_remove_member(&c, &me, "person:me").unwrap(), None);
+    assert!(matches!(s.chat_conversation_for(&c, &me), Err(ChatError::NotFound(_))));
+    assert!(s.chat_remove_member("x", &me, "bad").is_err());
+}
+
+#[test]
+fn an_owner_who_leaves_hands_the_channel_to_the_member_who_joined_first() {
+    let s = store();
+    let (me, a, b) = (person("me"), person("a"), person("b"));
+    let c = channel(&s, "dev", &me, vec![]);
+    s.chat_add_member(&c, &me, &a, 2_000).unwrap();
+    s.chat_add_member(&c, &me, &b, 3_000).unwrap();
+    assert_eq!(s.chat_remove_member(&c, &me, "person:me").unwrap(), None);
+    let now = s.chat_conversation_for(&c, &a).unwrap();
+    let owners: Vec<_> = now.members.iter().filter(|m| m.role == ChatRole::Owner).map(|m| m.principal.key()).collect();
+    assert_eq!(owners, vec!["person:a".to_string()]);
+    // A direct message cannot be left.
+    let dm = s.chat_conversation_create(&NewConversation { kind: ChatConversationKind::Dm, name: None, topic: None, members: vec![a] }, &b, 4_000).unwrap().id;
+    assert!(matches!(s.chat_remove_member(&dm, &b, "person:b"), Err(ChatError::Forbidden(_))));
+}
+
+#[test]
+fn muting_is_each_members_own() {
+    let s = store();
+    let (me, jory) = (person("me"), agent("jory"));
+    let c = channel(&s, "dev", &me, vec![jory.clone()]);
+    assert!(s.chat_mute(&c, &me, true).unwrap().muted);
+    assert!(!s.chat_conversation_for(&c, &jory).unwrap().muted);
+    assert!(!s.chat_mute(&c, &me, false).unwrap().muted);
+}
+
+#[test]
+fn a_system_conversation_is_made_once_and_anyone_posts_in_it() {
+    let s = store();
+    let (me, jory) = (person("me"), agent("jory"));
+    let a = s.chat_system_ensure("repo:agentmuxai/agentmux", "agentmuxai/agentmux", 7, 10).unwrap();
+    let b = s.chat_system_ensure("repo:agentmuxai/agentmux", "ignored", 7, 20).unwrap();
+    assert_eq!(a, b);
+    say(&s, &a, &jory, "heads up", 30);
+    let listed = s.chat_conversations(&me).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!((listed[0].kind, listed[0].retention_days, listed[0].system_ref.as_deref()), (ChatConversationKind::System, 7, Some("repo:agentmuxai/agentmux")));
+    assert_eq!(s.chat_read(&a, &me, None, None, None).unwrap().messages.len(), 1);
+    assert!(matches!(s.chat_add_member(&a, &me, &jory, 40), Err(ChatError::Forbidden(_))));
+}
+
+#[test]
+fn conversations_are_listed_by_latest_activity() {
+    let s = store();
+    let me = person("me");
+    let old = channel(&s, "old", &me, vec![]);
+    let new = channel(&s, "new", &me, vec![]);
+    say(&s, &old, &me, "late word", 5_000);
+    let names: Vec<_> = s.chat_conversations(&me).unwrap().into_iter().map(|c| c.name).collect();
+    assert_eq!(names, vec!["old".to_string(), "new".to_string()]);
+    let _ = new;
+}
+
+#[test]
+fn writing_marks_the_conversation_read_and_a_new_member_starts_with_nothing_unread() {
+    let s = store();
+    let (me, jory, late) = (person("me"), agent("jory"), person("late"));
+    let c = channel(&s, "dev", &me, vec![jory.clone()]);
+    say(&s, &c, &jory, "one", 10);
+    say(&s, &c, &jory, "two", 11);
+    assert_eq!(s.chat_unread(&c, &me).unwrap().unread, 2);
+    say(&s, &c, &me, "answer", 12);
+    assert_eq!(s.chat_unread(&c, &me).unwrap().unread, 0, "answering reads what came before");
+    s.chat_add_member(&c, &me, &late, 20).unwrap();
+    assert_eq!(s.chat_unread(&c, &late).unwrap().unread, 0, "the history before the join is not unread");
+    say(&s, &c, &jory, "three", 21);
+    assert_eq!(s.chat_unread(&c, &late).unwrap().unread, 1);
+}
