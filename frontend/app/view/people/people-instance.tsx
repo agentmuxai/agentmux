@@ -208,6 +208,10 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
             setOnRail(false);
             void ctx.setMeta({ "people:person": id });
         },
+        clearPerson: () => {
+            setOnRail(true);
+            void ctx.setMeta({ "people:person": null });
+        },
         selectConversation: (id) => {
             setOnRail(false);
             void ctx.setMeta({ "chat:conversation": id, "people:person": null });
