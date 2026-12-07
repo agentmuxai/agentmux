@@ -1,0 +1,2 @@
+send-keys -t %0 -l exit
+send-keys -t %0 Enter

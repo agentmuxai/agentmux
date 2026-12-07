@@ -87,3 +87,18 @@ describe("bundled JetBrains Mono NL", () => {
         });
     }
 });
+
+describe("the Omarchy skin's prose", () => {
+    it("sets the markdown font (agent prose, thinking, previews) to the same stack as --font-mono", () => {
+        const skin = readFileSync("frontend/app/themes/omarchy/_skin.scss", "utf8");
+        expect(skin).toMatch(/--markdown-font-family:\s*var\(--font-mono\);/);
+        expect(skin).toMatch(/--markdown-font-size:\s*13px;/);
+        expect(skin).toMatch(/--font-mono:\s*"JetBrains Mono NL"/);
+    });
+
+    it("declares the italic files as italic faces, so thinking is not a slanted regular", () => {
+        const src = readFileSync("frontend/util/fontutil.ts", "utf8");
+        expect(src).toMatch(/file: "jetbrainsmononl-italic", style: "italic", weight: "400"/);
+        expect(src).toMatch(/file: "jetbrainsmononl-bolditalic", style: "italic", weight: "700"/);
+    });
+});

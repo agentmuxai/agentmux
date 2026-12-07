@@ -73,7 +73,8 @@ describe("HistoryUsageIndicator", () => {
         expect(dialog).toHaveTextContent("Conversation history");
         expect(dialog).toHaveTextContent("kept forever");
         expect(dialog.querySelector(".history-usage-total")).toHaveTextContent("1.0 GB");
-        expect(dialog.querySelector('[data-kind="messages"]')).toHaveTextContent(/Messages.*102\.4 MB/);
+        expect(dialog.querySelector('[data-kind="messages"]')).toHaveTextContent(/Prose.*102\.4 MB/);
+        expect(dialog.querySelector('[data-kind="messages"] .history-usage-label')).toHaveAttribute("data-hover-tip", "What you and the agent wrote");
         expect(dialog.querySelector('[data-kind="thinking"]')).toHaveTextContent("Thinking");
         expect(dialog.querySelector('[data-kind="tool_calls"]')).toHaveTextContent("Tool calls");
         expect(dialog.querySelector('[data-kind="tool_results"]')).toHaveTextContent("Tool results");

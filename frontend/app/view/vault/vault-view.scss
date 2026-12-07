@@ -229,6 +229,25 @@
     gap: var(--space-2);
 }
 
+// A row taller than the capped strip (a proposal with several warnings, or a long address at a large zoom) keeps its buttons in
+// view: they stay at the strip's bottom edge until the end of the row scrolls up to them, and never cover the warnings for good,
+// as the warnings stay above them and scroll.
+.vault-change__actions {
+    position: sticky;
+    bottom: calc(-1 * var(--space-2));
+    padding-block: var(--space-1);
+    background: var(--main-bg-color);
+}
+
+// The warnings are shorter in the strip, so a proposal's buttons come into view sooner.
+.vault-change .vault-origin-warnings {
+    gap: 2px;
+
+    > li {
+        padding-block: 2px;
+    }
+}
+
 // A row's title: the kind chip, the label and the status pills, wrapping together. The chip takes its section's colour
 // (`--vault-type`, set by `.vault-section--*`): a wash of it with a line, and the icon in the colour mixed toward the text, so the
 // icon is what says the kind and the hue only repeats the section. Colour never carries a status: that is the pills, with words.

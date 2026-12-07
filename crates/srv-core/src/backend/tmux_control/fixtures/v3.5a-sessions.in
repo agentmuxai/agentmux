@@ -1,0 +1,9 @@
+copy-mode -t %0
+send-keys -t %0 -X cancel
+new-session -d -s other
+rename-session -t rec renamed
+switch-client -t other
+list-sessions -F '#{session_id} #{session_name}'
+switch-client -t renamed
+kill-session -t other
+detach-client

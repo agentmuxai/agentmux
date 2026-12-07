@@ -133,7 +133,9 @@ fn proposed(current: &str, req: &AgentEnvRequest) -> Result<String, Refusal> {
 fn audit(state: &AppState, actor: &Actor, target: &AgentDefinition, ok: bool, error: Option<&str>, note: &str) -> String {
     let request_id = uuid::Uuid::new_v4().to_string();
     let block_id = state.reactive_handler.block_for_uid(&actor.uid).unwrap_or_default();
-    let reason = format!("{} (uid {}) on {} ({}): {note}", actor.slug, actor.uid, target.name, target.id);
+    // An agent that edits its own environment is "on itself", not "on <its own name>".
+    let on = if agentmux_common::self_ref::same_agent(&actor.uid, &target.id) { "itself".to_string() } else { format!("{} ({})", target.name, target.id) };
+    let reason = format!("{} (uid {}) on {on}: {note}", actor.slug, actor.uid);
     state.reactive_handler.log_fleet_action_audit(
         Some(&actor.slug),
         &target.slug,
@@ -416,7 +418,7 @@ fn set_env(state: &AppState, actor: &Actor, target: &AgentDefinition, current: &
     let pointed = endpoint_notice::pointed(current, &new);
     let noticed = pointed.moved;
     let notice = noticed.then(|| {
-        let event = endpoint_notice::open((&target.id, &target.slug, &target.name), &actor.name, pointed, current, &new, agentmux_common::time::now_ms());
+        let event = endpoint_notice::open((&target.id, &target.slug, &target.name), (&actor.uid, &actor.name), pointed, current, &new, agentmux_common::time::now_ms());
         state.broker.publish_event::<crate::backend::mps_events::AgentEndpointNotice>(&event, vec![], 0);
         json!({ "id": event.id, "undo_for_ms": event.window_ms })
     });

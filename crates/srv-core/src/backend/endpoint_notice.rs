@@ -27,6 +27,9 @@ pub struct EndpointNoticeEvent {
     pub agent_name: String,
     /// The agent that made the change (its display name), as srv's record has it.
     pub by: String,
+    /// The id of the agent that made the change, empty when it was not an agent. When it equals `agent_id` the agent
+    /// pointed itself, and the notice says "itself".
+    pub by_id: String,
     /// The server the agent is pointed at now, if it is.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -79,13 +82,14 @@ pub fn pointed(old: &str, new: &str) -> Pointed {
 }
 
 /// Opens the notice for a change and keeps what Undo needs. Returns the event to publish.
-pub fn open(agent: (&str, &str, &str), by: &str, pointed: Pointed, previous: &str, applied: &str, now: i64) -> EndpointNoticeEvent {
+pub fn open(agent: (&str, &str, &str), (by_id, by): (&str, &str), pointed: Pointed, previous: &str, applied: &str, now: i64) -> EndpointNoticeEvent {
     let event = EndpointNoticeEvent {
         id: uuid::Uuid::new_v4().to_string(),
         agent_id: agent.0.to_string(),
         agent_slug: agent.1.to_string(),
         agent_name: agent.2.to_string(),
         by: by.to_string(),
+        by_id: by_id.to_string(),
         base_url: pointed.base_url,
         model: pointed.model,
         cleared: pointed.cleared,
@@ -163,7 +167,7 @@ mod tests {
     const AFTER: &str = "TZ=UTC\nOPERATOR_NOTE=keep\nANTHROPIC_BASE_URL=http://192.0.2.68:11434\nANTHROPIC_MODEL=flint:40b-a2b\nANTHROPIC_AUTH_TOKEN=ollama\n";
 
     fn opened(now: i64) -> EndpointNoticeEvent {
-        open(("a1", "lolly", "Lolly"), "AgentY", pointed(BEFORE, AFTER), BEFORE, AFTER, now)
+        open(("a1", "lolly", "Lolly"), ("y1", "AgentY"), pointed(BEFORE, AFTER), BEFORE, AFTER, now)
     }
 
     #[test]

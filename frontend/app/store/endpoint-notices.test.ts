@@ -31,6 +31,7 @@ const notice = (over: Partial<EndpointNoticeEvent> = {}): EndpointNoticeEvent =>
     agent_slug: "lolly",
     agent_name: "Lolly",
     by: "AgentY",
+    by_id: "agenty",
     base_url: "http://198.51.100.7:11434",
     model: "flint:40b-a2b",
     cleared: false,
@@ -51,6 +52,12 @@ describe("endpointNoticeText", () => {
 
     it("leaves the model out when there is none", () => {
         expect(endpointNoticeText(notice({ model: null }))).toBe("AgentY pointed Lolly at http://198.51.100.7:11434.");
+    });
+
+    it("says itself when the agent pointed itself, by id and not by name", () => {
+        expect(endpointNoticeText(notice({ by: "Lolly", by_id: "lolly" }))).toBe("Lolly pointed itself at http://198.51.100.7:11434 (model flint:40b-a2b).");
+        expect(endpointNoticeText(notice({ by: "Lolly", by_id: "lolly", cleared: true, base_url: null }))).toBe("Lolly pointed itself back at Anthropic.");
+        expect(endpointNoticeText(notice({ by: "Lolly", by_id: "other-lolly", model: null }))).toBe("Lolly pointed Lolly at http://198.51.100.7:11434.");
     });
 
     it("says so when the agent went back to Anthropic", () => {

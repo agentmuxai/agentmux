@@ -1,0 +1,18 @@
+P1000p%begin 1796617039 268 0
+%end 1796617039 268 0
+%window-add @0
+%sessions-changed
+%session-changed $0 rec
+%output %0 $ 
+%begin 1796617040 274 1
+parse error: unknown command: no-such-command
+%error 1796617040 274 1
+%begin 1796617041 275 1
+can't find window: 9
+%error 1796617041 275 1
+%begin 1796617041 276 1
+can't find pane: %9
+%error 1796617041 276 1
+%exit
+\list-windows -F '#{window_id}'
+detach-client

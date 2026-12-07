@@ -337,11 +337,29 @@ async fn a_disconnect_needs_an_agent_and_a_connected_account() {
 fn the_notice_of_a_grant_names_who_did_what_to_whom() {
     use crate::backend::google::Service;
     assert_eq!(
-        grant_notice("Naki-2", "Agent5", Service::Calendar, Some(GrantLevel::Read), "me@example.com"),
+        grant_notice(("id-naki", "Naki-2"), ("id-5", "Agent5"), Service::Calendar, Some(GrantLevel::Read), "me@example.com"),
         "Naki-2 gave Agent5 Calendar read on me@example.com"
     );
     assert_eq!(
-        grant_notice("Naki-2", "Naki-2", Service::Gmail, None, "me@example.com"),
-        "Naki-2 turned off Gmail for Naki-2 on me@example.com"
+        grant_notice(("id-naki", "Naki-2"), ("id-5", "Agent5"), Service::Gmail, None, "me@example.com"),
+        "Naki-2 turned off Gmail for Agent5 on me@example.com"
+    );
+}
+
+#[test]
+fn an_agent_acting_on_itself_is_told_so_in_the_notice() {
+    use crate::backend::google::Service;
+    assert_eq!(
+        grant_notice(("id-naki", "Naki-2"), ("id-naki", "Naki-2"), Service::Gmail, Some(GrantLevel::Read), "me@example.com"),
+        "Naki-2 gave itself Gmail read on me@example.com"
+    );
+    assert_eq!(
+        grant_notice(("id-naki", "Naki-2"), ("id-naki", "Naki-2"), Service::Gmail, None, "me@example.com"),
+        "Naki-2 turned off its own Gmail on me@example.com"
+    );
+    // Ids decide, not names: another agent that shares the name is another agent.
+    assert_eq!(
+        grant_notice(("id-a", "Tansy"), ("id-b", "Tansy"), Service::Gmail, Some(GrantLevel::Read), "me@example.com"),
+        "Tansy gave Tansy Gmail read on me@example.com"
     );
 }

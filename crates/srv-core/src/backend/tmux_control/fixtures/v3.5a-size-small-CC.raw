@@ -1,0 +1,19 @@
+P1000p%begin 1796617049 268 0
+%end 1796617049 268 0
+%window-add @0
+%sessions-changed
+%session-changed $0 rec
+%output %0 $ 
+%begin 1796617050 274 1
+9f1d,30x10,0,0,0
+%end 1796617050 274 1
+%begin 1796617050 275 1
+%end 1796617050 275 1
+%window-pane-changed @0 %1
+%layout-change @0 17b2,30x10,0,0{15x10,0,0,0,14x10,16,0,1} 17b2,30x10,0,0{15x10,0,0,0,14x10,16,0,1} *
+%window-renamed @0 tmux
+%output %1 $ 
+%begin 1796617051 279 1
+%end 1796617051 279 1
+%exit
+\

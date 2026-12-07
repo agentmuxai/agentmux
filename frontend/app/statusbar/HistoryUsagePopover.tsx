@@ -16,7 +16,8 @@ import type { HistoryUsage } from "@/types/rpc/HistoryUsage";
 import { formatLocale } from "@/app/i18n/i18n";
 import { formatBytes } from "@/util/format-bytes";
 import { formatRelativeTime } from "@/util/format-time";
-import { kindLabel, kindShare, problemText, shownKinds } from "./history-usage-kinds";
+import { tip } from "@/app/element/tip";
+import { kindLabel, kindNote, kindShare, problemText, shownKinds } from "./history-usage-kinds";
 
 interface HistoryUsagePopoverProps {
     anchor: PopoverAnchor;
@@ -39,7 +40,9 @@ const KindList = (props: { usage: HistoryUsage }): JSX.Element => (
             <For each={shownKinds(props.usage)}>
                 {(k) => (
                     <div class="history-usage-row" data-kind={k.key}>
-                        <span class="history-usage-label">{kindLabel(k.key)}</span>
+                        <span class="history-usage-label" {...tip(kindNote(k.key))}>
+                            {kindLabel(k.key)}
+                        </span>
                         <span class="history-usage-bar" aria-hidden="true">
                             <span class="history-usage-bar-fill" style={{ width: `${kindShare(k.bytes, props.usage.total_bytes)}%` }} />
                         </span>

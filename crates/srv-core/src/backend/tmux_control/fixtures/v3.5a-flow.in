@@ -1,0 +1,8 @@
+refresh-client -f pause-after=1
+send-keys -t %0 -l 'i=0; while [ $i -lt 1500 ]; do echo line $i; i=$((i+1)); done'
+send-keys -t %0 Enter
+refresh-client -A '%0:continue'
+refresh-client -A '%0:pause'
+refresh-client -A '%0:continue'
+refresh-client -f pause-after=0
+detach-client

@@ -1,0 +1,10 @@
+refresh-client -B 'title:%0:#{pane_title}'
+select-pane -t %0 -T hello
+refresh-client -B 'names:@*:#{window_name}'
+rename-window -t @0 other
+refresh-client -B title
+display-message hello-message
+display-message -p '#{pane_id}'
+set-buffer -b b1 data
+delete-buffer -b b1
+detach-client

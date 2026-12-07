@@ -323,6 +323,8 @@ fn from_audit_in(prefix: char, at: u64, e: &AuditLogEntry, ctx: &Ctx) -> AuditEn
                 .filter(|a| !a.is_empty());
             let target = Some(to.clone()).filter(|t| !t.is_empty());
             let name = actor.clone().unwrap_or_else(|| if source.is_empty() { "unknown".to_string() } else { source.to_string() });
+            // An agent acting on itself reads "on itself", not "on <its own name>" (the routes are compared, not the words).
+            let on_itself = actor.as_deref().zip(target.as_deref()).is_some_and(|(a, t)| agentmux_common::self_ref::same_agent(a, t));
             AuditEntry {
                 kind: KIND_ACTION.to_string(),
                 links: actor.as_deref().map(|a| end_of(a, ts_ms, None, ctx).links).unwrap_or_default(),
@@ -330,7 +332,7 @@ fn from_audit_in(prefix: char, at: u64, e: &AuditLogEntry, ctx: &Ctx) -> AuditEn
                 summary: format!(
                     "{name} {}{}{}",
                     e.outcome.as_deref().unwrap_or("acted"),
-                    target.map(|t| format!(" on {t}")).unwrap_or_default(),
+                    target.map(|t| if on_itself { " on itself".to_string() } else { format!(" on {t}") }).unwrap_or_default(),
                     failure_note(e)
                 ),
                 agent_id: actor,
@@ -342,7 +344,7 @@ fn from_audit_in(prefix: char, at: u64, e: &AuditLogEntry, ctx: &Ctx) -> AuditEn
             kind: KIND_JEKT.to_string(),
             from: from.map(|f| end_of(f, ts_ms, None, ctx)),
             to: Some(end_of(&e.target_agent, ts_ms, None, ctx)),
-            summary: format!("{who} → {to}: sent, {} bytes", e.message_length),
+            summary: format!("{who} → {}: sent, {} bytes", agentmux_common::self_ref::object(&who, &to, &to), e.message_length),
             ..blank
         },
         other => {
