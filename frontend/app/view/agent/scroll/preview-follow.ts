@@ -27,8 +27,15 @@ export interface PreviewFollow {
     following(): boolean;
     /** Still DETACHED only because the preview starts at the top. */
     detachedByDefault(): boolean;
-    /** ResizeObserver callback (layout clean): pin while following. */
+    /** ResizeObserver callback (layout clean): pin while following. `applyResize(measureResize())`. */
     resized(): void;
+    /**
+     * The reads of `resized`, for a batch of resize callbacks (resize-batch.ts): the geometry to act on, or null when
+     * there is nothing to do. Reads layout and writes nothing.
+     */
+    measureResize(): ScrollGeometry | null;
+    /** The rest of `resized`, given what `measureResize` returned: the pin, with no layout read. */
+    applyResize(geo: ScrollGeometry | null): void;
     /** Without ResizeObserver: the pin a rAF after the DOM flush. */
     pin(): void;
     /** The `scroll` handler. */
@@ -65,9 +72,16 @@ export function createPreviewFollow(opts: PreviewFollowOptions): PreviewFollow {
     // The only writer of scrollTop-to-bottom. Re-checks isConnected: a
     // Switch-branch flip can detach the element, and writing scrollTop on a
     // detached node raised the `replaceChild` race that crashed v0.33.799.
-    const pinNow = (): void => {
+    // `known`: the geometry a resize callback has just read. With it nothing is read here: the box ends at the bottom, which
+    // is `scrollHeight - clientHeight` (a write does not change either), so the reducer is told that without asking layout.
+    const pinNow = (known?: ScrollGeometry): void => {
         const el = opts.el();
         if (!el || !follow?.following() || !el.isConnected || opts.hidden()) return;
+        if (known) {
+            el.scrollTop = known.scrollHeight;
+            follow.noteGeometry({ ...known, scrollTop: Math.max(0, known.scrollHeight - known.clientHeight) });
+            return;
+        }
         el.scrollTop = el.scrollHeight;
         follow.noteGeometry(geometry(el));
     };
@@ -79,7 +93,7 @@ export function createPreviewFollow(opts: PreviewFollowOptions): PreviewFollow {
                 // Re-attach and streaming-started pins land on the next frame,
                 // like every other pin here: never a layout read in an effect or
                 // an input handler.
-                pin: () => requestAnimationFrame(pinNow),
+                pin: () => requestAnimationFrame(() => pinNow()),
                 loadOlder: () => {},
                 hasOlderHistory: () => false,
                 loadingOlder: () => false,
@@ -107,20 +121,27 @@ export function createPreviewFollow(opts: PreviewFollowOptions): PreviewFollow {
         following: () => (follow ? follow.following() : initial),
         detachedByDefault: () => byDefault,
         resized() {
+            this.applyResize(this.measureResize());
+        },
+        measureResize() {
             const el = opts.el();
-            if (!el || !follow || opts.hidden() || !el.isConnected) return;
+            if (!el || !follow || opts.hidden() || !el.isConnected) return null;
+            return geometry(el);
+        },
+        applyResize(geo) {
+            if (!geo || !follow) return;
             // A preview that starts at the top mounts on a short "Running…"
             // placeholder with nothing to scroll. Fed to the reducer, that
             // geometry would re-follow it (DETACHED + no overflow) and pin the
             // result to the bottom when it arrives. Until the user or streaming
             // decides, only track the geometry.
             if (byDefault) {
-                follow.noteGeometry(geometry(el));
+                follow.noteGeometry(geo);
                 return;
             }
-            if (follow.observed("content", geometry(el))) pinNow();
+            if (follow.observed("content", geo)) pinNow(geo);
         },
-        pin: pinNow,
+        pin: () => pinNow(),
         scrolled() {
             const el = opts.el();
             if (!el || !follow || opts.hidden()) return;
