@@ -107,6 +107,7 @@ pub(crate) fn ask(state: &AppState, asker: &Asker, req: &AskRequest, now_ms: u64
         Asked::Waiting { new, .. } => {
             super::folder_overlap::publish_asks(state);
             if new {
+                super::folder_overlap::publish_when_ends(state, now_ms, now_ms);
                 super::folder_overlap::audit(state, Some(&asker.slug), AUDIT_ASK, &host.id, &container.id, &asker.block_id);
             }
             Ok(json!({

@@ -32,6 +32,29 @@ pub(crate) fn publish_asks(state: &AppState) {
     state.broker.publish_event::<crate::backend::mps_events::FolderOverlapAsks>(&event, vec![], 0);
 }
 
+/// How long from `now_ms` until an agent's ask made at `requested_ms` ends, with a second's margin so the list read then no
+/// longer holds it.
+pub(crate) fn ends_in(requested_ms: u64, now_ms: u64) -> std::time::Duration {
+    std::time::Duration::from_millis((requested_ms + crate::backend::folder_overlap_asks::OPEN_MS).saturating_sub(now_ms) + 1_000)
+}
+
+/// Runs `then` once `delay` has passed.
+pub(crate) fn after(delay: std::time::Duration, then: impl FnOnce() + Send + 'static) {
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        runtime.spawn(async move {
+            tokio::time::sleep(delay).await;
+            then();
+        });
+    }
+}
+
+/// An agent's ask ends after an hour with nobody answering, and srv drops it only when the list is next read: publish
+/// the list when it ends, so the window drops the card and the pane its waiting mark.
+pub(crate) fn publish_when_ends(state: &AppState, requested_ms: u64, now_ms: u64) {
+    let state = state.clone();
+    after(ends_in(requested_ms, now_ms), move || publish_asks(&state));
+}
+
 /// Restart resume left host agent `agent_id` (its parked block `block_id`) stopped for want of the person's go-ahead: one
 /// ask per pair it shares a folder with, with no asking agent, which the window shows as a card for the agent's block.
 pub(crate) fn ask_for_resumed(state: &AppState, agent_id: &str, block_id: &str) {

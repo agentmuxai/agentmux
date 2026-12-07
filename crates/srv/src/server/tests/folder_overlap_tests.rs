@@ -327,3 +327,31 @@ async fn a_choice_file_that_nothing_records_is_not_the_persons_go_ahead_and_the_
     assert_eq!(rows.len(), 1, "the go-ahead is one row");
     assert_eq!(rows[0].source_agent, None, "made by the window");
 }
+
+#[test]
+fn an_ask_nobody_answers_ends_an_hour_after_it_was_made_and_the_list_then_no_longer_has_it() {
+    use crate::backend::folder_overlap_asks::{Asks, FolderAsk, OPEN_MS};
+    use crate::server::app_api::folder_overlap::ends_in;
+    // A store of its own: reading the shared one at a later time would end the other tests' asks too.
+    let store = Asks::default();
+    let made = 5_000_000;
+    let ask = FolderAsk { host_id: "h".into(), host_name: "H".into(), container_id: "c".into(), container_name: "C".into(), agent: "Lead".into(), block_id: "b".into(), requested_ms: made };
+    store.ask(ask, made);
+
+    let wait = ends_in(made, made + 60_000).as_millis() as u64;
+    assert!(wait > OPEN_MS - 60_000, "an hour from the ask, not from the moment it is scheduled");
+    assert_eq!(store.list(made + OPEN_MS - 1).len(), 1, "still waiting a moment before");
+    assert!(store.list(made + 60_000 + wait).is_empty(), "gone when the list is read at the time it is published");
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_ends_with_the_hour_runs_when_the_hour_is_up() {
+    use crate::server::app_api::folder_overlap::after;
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = done.clone();
+    after(std::time::Duration::from_secs(3_601), move || flag.store(true, std::sync::atomic::Ordering::SeqCst));
+    tokio::time::sleep(std::time::Duration::from_secs(3_600)).await;
+    assert!(!done.load(std::sync::atomic::Ordering::SeqCst), "not before");
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert!(done.load(std::sync::atomic::Ordering::SeqCst), "after the hour");
+}
