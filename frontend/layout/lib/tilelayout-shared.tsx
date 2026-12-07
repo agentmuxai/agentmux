@@ -52,7 +52,7 @@ import {
 } from "./crossTabDrag";
 import { dragState, isCrossTabDrag } from "./tilelayout-drag-state";
 import { stackMovePlan } from "./stackMembers";
-import { holdContainerFor } from "./tile-drag";
+import { holdContainerFor, tearOffOfferedAtRelease } from "./tile-drag";
 import { tileItemType } from "@/app/drag/drag-types";
 import { setTransform } from "./utils";
 
@@ -326,7 +326,7 @@ function releaseOffGuides(model: LayoutModel, nodeId: unknown): boolean {
         payload: getCurrentDragPayload(),
         nodeId,
         dropPending: !!model.pendingTreeAction.currentValueAtom(),
-        tearOffOffered: model.tearOffOffered() && !model.ownPlaceDrops(),
+        tearOffOffered: tearOffOfferedAtRelease() && !model.ownPlaceDrops(),
         inThisLayout: typeof nodeId === "string" && !!model.getNodeRectById(nodeId),
     });
     if (!marked) return false;
