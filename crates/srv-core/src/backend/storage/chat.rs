@@ -134,6 +134,9 @@ pub struct NewMessage {
     pub client_id: Option<String>,
     pub mentions: Vec<String>,
     pub attachments: Vec<ChatAttachmentRef>,
+    /// What the attachment store says about each of `attachments` (`chat::attachments::resolve`): its type, size and
+    /// whether it is an image. A file with no entry here is stored as the name alone.
+    pub details: Vec<ChatAttachment>,
     /// What brought it in when it was not typed in the pane (`chat` for a jekt, a drone id).
     pub via: Option<String>,
 }
@@ -325,13 +328,18 @@ impl Store {
         if client_id.is_some_and(|c| c.chars().count() > MAX_CLIENT_ID_CHARS) {
             return Err(ChatError::Invalid(format!("a client id is at most {MAX_CLIENT_ID_CHARS} characters")));
         }
-        let mut attachments: Vec<(String, String)> = Vec::new();
+        let mut attachments: Vec<(String, String, String, i64, ChatAttachmentKind)> = Vec::new();
         for a in &new.attachments {
             if !valid_hash(&a.hash) {
                 return Err(ChatError::Invalid("an attachment is named by the hash of a file in the attachment store".to_string()));
             }
             let name = clean_line(&a.name.replace(['/', '\\'], " "), MAX_FILE_NAME_CHARS, "a file name")?;
-            attachments.push((a.hash.clone(), if name.is_empty() { a.hash.clone() } else { name }));
+            let name = if name.is_empty() { a.hash.clone() } else { name };
+            let (mime, size, kind) = match new.details.iter().find(|d| d.hash == a.hash) {
+                Some(d) => (d.mime.clone(), d.size, d.kind),
+                None => (String::new(), 0, kind_of_name(&name)),
+            };
+            attachments.push((a.hash.clone(), name, mime, size, kind));
         }
         let mut conn = self.conn().lock().unwrap();
         require_visible(&conn, conversation, author)?;
@@ -376,10 +384,10 @@ impl Store {
                 mention_column(&mentions)
             ],
         )?;
-        for (hash, name) in &attachments {
+        for (hash, name, mime, size, kind) in &attachments {
             tx.execute(
-                "INSERT OR IGNORE INTO chat_attachment (message, hash, name, mime, size, kind) VALUES (?1, ?2, ?3, '', 0, ?4)",
-                params![id, hash, name, attachment_kind_str(kind_of_name(name))],
+                "INSERT OR IGNORE INTO chat_attachment (message, hash, name, mime, size, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![id, hash, name, mime, size, attachment_kind_str(*kind)],
             )?;
         }
         tx.execute("UPDATE chat_conversation SET last_message_at = ?2 WHERE id = ?1", params![conversation, now_ms])?;
