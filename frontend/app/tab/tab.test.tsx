@@ -20,6 +20,8 @@ vi.mock("@/app/store/global", () => ({
     refocusNode: vi.fn(),
     getApi: () => ({ reclaimWindowFocus: keys.reclaim }),
 }));
+// The tab refocuses the pane 10 ms after a rename ends: with no layout in a test, that must not run.
+vi.mock("@/app/store/block-component-registry", () => ({ refocusNode: vi.fn() }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/services", () => ({
