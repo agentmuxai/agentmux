@@ -925,6 +925,15 @@
     }
   },
   {
+    "event": "people:changed",
+    "payloadTs": {
+      "imports": [
+        "PeopleChangedEvent"
+      ],
+      "name": "PeopleChangedEvent"
+    }
+  },
+  {
     "event": "pinasks",
     "payloadTs": {
       "imports": [

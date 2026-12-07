@@ -87,6 +87,7 @@ pub mod work_board_stages;
 pub mod work_boards;
 pub mod work_claims;
 pub mod google_grants;
+pub mod people;
 pub mod work_deps;
 pub mod work_media;
 pub mod work_card_prs;
