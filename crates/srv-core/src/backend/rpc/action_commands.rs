@@ -412,6 +412,7 @@ pub const READ_ONLY: &[&str] = &[
     "bundle.self.get",
     "bundle.validate",
     "chat.list",
+    "chat.message",
     "chat.read",
     "checkcliauth",
     "connectivity.status",
