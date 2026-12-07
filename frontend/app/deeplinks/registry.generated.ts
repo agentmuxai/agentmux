@@ -983,6 +983,10 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
         {
             view: "warden",
             reason: "Jobs only, reached through the drone view"
+        },
+        {
+            view: "people",
+            reason: "new: its conversation and person places are added with the parts that open them"
         }
     ]
 };
