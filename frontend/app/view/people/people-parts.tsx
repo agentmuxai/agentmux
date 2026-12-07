@@ -8,7 +8,8 @@ import { PersonPageView } from "./person-page";
 import { getPeopleClient, setPeopleClient } from "./people-client";
 import { createRpcPeopleClient } from "./people-client-rpc";
 import { PeopleSection } from "./people-section";
-import { registerPeopleSection, registerPersonPage } from "./people-sections";
+import { registerPeopleSection, registerPersonPage, registerPersonShareAction } from "./people-sections";
+import { PersonShareAction } from "./share/person-share-action";
 
 let registered = false;
 
@@ -19,4 +20,5 @@ export function registerPeopleParts(): void {
     registered = true;
     registerPeopleSection({ id: "people", labelKey: "people.section.people", order: 10, render: (host) => <PeopleSection host={host} /> });
     registerPersonPage((person, host) => <PersonPageView person={person} host={host} />);
+    registerPersonShareAction((person) => <PersonShareAction personId={person} />);
 }

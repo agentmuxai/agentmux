@@ -7524,6 +7524,25 @@
     }
   },
   {
+    "command": "people.shared",
+    "request": "agentmux_srv::server::people::CommandPeopleSharedData",
+    "requestName": "CommandPeopleSharedData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleSharedData"
+      ],
+      "name": "CommandPeopleSharedData"
+    },
+    "response": "agentmux_srv::server::people::PeopleSharedResult",
+    "responseName": "PeopleSharedResult",
+    "responseTs": {
+      "imports": [
+        "PeopleSharedResult"
+      ],
+      "name": "PeopleSharedResult"
+    }
+  },
+  {
     "command": "people.split",
     "request": "agentmux_srv::server::people::CommandPeopleMergeData",
     "requestName": "CommandPeopleMergeData",
