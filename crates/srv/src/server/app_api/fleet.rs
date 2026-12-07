@@ -873,7 +873,7 @@ async fn ask_other_instances(
 /// entry (`request_batch`), and the user can keep any one of them; a target that already has a window
 /// joins it. Only that agent's tab closes, so an agent stacked in the same pane keeps running.
 ///
-/// Refused up front, as `failed` with a pointer: the caller's own block (that
+/// Refused up front, as `failed` with a pointer, by the rule in `stop_rule`: the caller's own agent (that
 /// is `Stop self`), and a block that is not an agent's (that is `Stop pane`).
 /// A target on another AgentMux instance on this machine is asked there. The
 /// third answer lists targets that an older instance only stopped at once, so
@@ -889,15 +889,9 @@ pub(crate) async fn fleet_close_agents_with_override(
     let mut forwards = Vec::new();
     let mut agents: Vec<String> = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let asker = super::stop_rule::Asker::by_slug(state, by, caller_block);
     for block_id in targets {
         if !seen.insert(block_id.clone()) {
-            continue;
-        }
-        if caller_block == Some(block_id.as_str()) {
-            now.failed.push(FleetActionFailure {
-                id: block_id,
-                error: "your own block: Stop agents closes other agents; to end your own session use Stop with action \"self\"".to_string(),
-            });
             continue;
         }
         let here = state.srv_state.lock().await.blocks.contains_key(&block_id);
@@ -908,11 +902,8 @@ pub(crate) async fn fleet_close_agents_with_override(
             }
             continue;
         }
-        if !crate::sagas::orphan_reaper::is_agent_block(state, &block_id) {
-            now.failed.push(FleetActionFailure {
-                id: block_id,
-                error: "not an agent pane: close it with Stop with action \"pane\"".to_string(),
-            });
+        if let Some(refusal) = super::stop_rule::refusal(state, &block_id, &asker) {
+            now.failed.push(FleetActionFailure { id: block_id, error: refusal.pointer().to_string() });
             continue;
         }
         agents.push(block_id);

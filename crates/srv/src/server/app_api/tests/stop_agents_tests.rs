@@ -330,3 +330,40 @@ async fn a_caller_that_registers_after_the_request_ended_is_still_told() {
     crate::sagas::pending_shutdown::tell_when_settled(&state, &id, &caller.0, "ClosePane");
     assert!(held_for(&state, &caller, &id).await.is_some());
 }
+
+/// The caller's own agent is refused in every tab it has, not only the one it asked from; a tab stacked beside it that
+/// holds another agent is asked about. The same cases as the service route's, in `quit_window_only_tests`.
+#[tokio::test]
+async fn stop_agents_refuses_every_pane_of_the_callers_own_agent_and_asks_about_the_agent_stacked_beside_it() {
+    let state = test_state();
+    let (tab_id, _) = seed(&state).await;
+    let me = format!("asker-{}", uuid::Uuid::new_v4());
+    let asked_from = create_agent_block(&state, &tab_id, &me).await;
+    // A second tab of the same agent, with no controller registered for it: only its pane meta names the agent.
+    let sibling_of_mine = dispatch_apply(
+        &state,
+        Command::CreateBlock { tab_id: tab_id.clone(), meta: serde_json::json!({ "view": "agent", "agentId": me }) },
+    )
+    .await
+    .iter()
+    .find_map(|e| match e {
+        Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
+        _ => None,
+    })
+    .unwrap();
+    let beside = create_agent_block(&state, &tab_id, &format!("beside-{}", uuid::Uuid::new_v4())).await;
+
+    let (result, pending, _) = super::fleet::fleet_close_agents_with_override(
+        &state,
+        &me,
+        Some(&asked_from),
+        vec![asked_from.clone(), sibling_of_mine.clone(), beside.clone()],
+    )
+    .await;
+    let error = |id: &str| result.failed.iter().find(|f| f.id == id).map(|f| f.error.clone()).unwrap_or_default();
+    assert!(error(&asked_from).contains("Stop with action \"self\""), "{}", error(&asked_from));
+    assert!(error(&sibling_of_mine).contains("Stop with action \"self\""), "{}", error(&sibling_of_mine));
+    assert_eq!(pending.iter().map(|p| p.block_id.as_str()).collect::<Vec<_>>(), vec![beside.as_str()], "only the other agent's tab is asked about");
+    assert!(crate::sagas::pending_shutdown::active_for(&sibling_of_mine).is_none());
+    crate::sagas::pending_shutdown::keep(&state, &beside, &pending[0].request_id);
+}
