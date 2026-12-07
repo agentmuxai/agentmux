@@ -152,16 +152,12 @@ function Tab(props: TabProps): JSX.Element {
         }
     };
 
-    // Starts renaming this tab. The one place a rename begins: a double-click, the context panel and the shortcut
-    // all ask for it with `requestTabRename`, and this tab answers. The keyboard is taken back from a browser pane
-    // first (tab-rename.ts says why), then the name takes the focus.
+    // The one place a rename begins (every way asks with `requestTabRename`); the keys come back first (tab-rename.ts).
     const beginRename = async () => {
         await takeKeysForRename();
         setIsEditable(true);
         editableRef?.focus();
-        editableTimeoutId = setTimeout(() => {
-            selectEditableText();
-        }, 0);
+        editableTimeoutId = setTimeout(selectEditableText, 0);
     };
 
     createEffect(
@@ -171,8 +167,7 @@ function Tab(props: TabProps): JSX.Element {
     );
 
     const handleBlur = () => {
-        // Not renaming: a blur of the name is nothing to save (and nothing to refocus).
-        if (!isEditable()) return;
+        if (!isEditable()) return; // not renaming: nothing to save or refocus
         const newText = cleanTabName(editableRef.innerText, originalName());
         editableRef.innerText = newText;
         setIsEditable(false);
@@ -303,10 +298,7 @@ function Tab(props: TabProps): JSX.Element {
                         // name area — the tab's largest surface — still starts
                         // a reorder drag normally.
                         draggable={isEditable() ? false : undefined}
-                        onDblClick={(event) => {
-                            event.stopPropagation();
-                            requestTabRename(props.id);
-                        }}
+                        onDblClick={(e) => { e.stopPropagation(); requestTabRename(props.id); }}
                         onBlur={handleBlur}
                         onKeyDown={handleKeyDown}
                         onInput={handleRenameInput}
