@@ -336,7 +336,12 @@ fn value_problem(id: &str, kind: &Kind, param: &Param, v: &Value) -> Option<Prob
         return Some(bad_type(want));
     }
     if let (false, Some(s)) = (param.choices.is_empty(), v.as_str()) {
-        if !param.choices.iter().any(|c| c.eq_ignore_ascii_case(s.trim())) {
+        let spelt = match param.spelling {
+            kinds::Spelling::Exact => param.choices.contains(&s),
+            kinds::Spelling::Trimmed => param.choices.contains(&s.trim()),
+            kinds::Spelling::AnyCase => param.choices.iter().any(|c| c.eq_ignore_ascii_case(s)),
+        };
+        if !spelt {
             return Some(Problem::new(
                 id,
                 Some(param.name),
