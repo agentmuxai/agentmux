@@ -11,7 +11,9 @@
 // Each frame is its own capture (a tab of its own, closed afterwards), so a frame never depends on the one before it; the cost
 // is that an earlier step's work is done again for a later frame. Look at every frame before it is published, as for any shot.
 
-import { createAgent, deleteAgent, send } from "../agent-shots.mjs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { PICKER_AGENTS, createAgent, deleteAgent, send, waitFor } from "../agent-shots.mjs";
 import { closeTab, openNewTab, VISIBLE_BLOCK_IDS } from "../widget-shots.mjs";
 import { demoPathProblem } from "../demo-env.mjs";
 import { agentsOf } from "../landing-scenes/agents.mjs";
@@ -53,6 +55,8 @@ function frameShot(tutorial, frame) {
     if (!scene) throw new Error(`${tutorial.id}: no scene "${tutorial.scene}"`);
     const tab = { tabId: null };
     let seeded = [];
+    const changed = [];
+    const blocks = {};
     return {
         id: frameShotId(tutorial, frame),
         title: `${tutorial.title}: ${frame.title}`,
@@ -66,11 +70,23 @@ function frameShot(tutorial, frame) {
             await session.setViewport(SCENE_VIEWPORT);
             await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": false, "notify:waiting:toast": false })`);
             await session.pressKey("Escape");
+            // The agents the suite's setup makes for the picker are not in this tutorial: Swarm lists only the ones it is about.
+            for (const name of PICKER_AGENTS) await deleteAgent(session, name);
+            // What a scripted agent shows but cannot do (its Edit writes nothing) is written here, before the panes that show the file.
+            for (const f of frame.files ?? []) {
+                const path = join(ROOT, f.file);
+                const before = readFileSync(path, "utf8");
+                // The file keeps whichever line ending the project writer used on this system.
+                const eol = (text) => text.split("\n").join(before.includes("\r\n") ? "\r\n" : "\n");
+                if (!before.includes(eol(f.from))) throw new Error(`${f.file} no longer holds the text this frame replaces`);
+                changed.push({ path, before });
+                writeFileSync(path, before.replace(eol(f.from), eol(f.to)));
+            }
             tab.tabId = null;
             await openNewTab(session, tab);
 
             // The agents, started from the picker as a person does. Each further agent comes from a picker opened beside the last.
-            const blocks = {};
+            for (const k of Object.keys(blocks)) delete blocks[k];
             for (const [i, name] of scene.agents.entries()) {
                 await deleteAgent(session, name);
                 if (i > 0) await openWidgetPane(session, "picker");
@@ -114,9 +130,13 @@ function frameShot(tutorial, frame) {
                 seeded = await seedBoard(session, { kanban: tutorial.cards });
             }
             if (frame.prompts) {
+                // One at a time: the next prompt goes in only when this agent shows it working, so a prompt cannot land in the
+                // composer of the pane that was clicked before it.
                 for (const name of scene.agents) {
                     const agent = agentsOf(scene.id).find((a) => a.name === name);
-                    await send(session, `.pane-stack:has([data-blockid="${blocks[name]}"])`, agent.prompt);
+                    const pane = `.pane-stack:has([data-blockid="${blocks[name]}"])`;
+                    await send(session, pane, agent.prompt);
+                    await waitFor(session, `!!document.querySelector(${JSON.stringify(`${pane} .agent-working-row`)})`, `${name} to start its turn`, 20000);
                 }
             }
             if (frame.waitMs) await session.wait(frame.waitMs);
@@ -130,6 +150,14 @@ function frameShot(tutorial, frame) {
             if (frame.prompts) {
                 const rows = await session.evaluate(`document.querySelectorAll(".agent-working-row").length`);
                 if (rows < scene.agents.length) return `${rows} of ${scene.agents.length} agents show a working row`;
+                // Each agent's own prompt is in its own pane, and no pane holds another agent's prompt waiting in its queue.
+                for (const name of scene.agents) {
+                    const own = agentsOf(scene.id).find((a) => a.name === name).prompt;
+                    const text = await session.evaluate(`document.querySelector(${JSON.stringify(`.pane-stack:has([data-blockid="${blocks[name]}"])`)})?.innerText ?? ""`);
+                    if (!text.includes(own.slice(0, 24))) return `${name}'s pane does not show its own prompt`;
+                    const stray = scene.agents.filter((o) => o !== name).find((o) => text.includes(agentsOf(scene.id).find((a) => a.name === o).prompt.slice(0, 24)));
+                    if (stray) return `${name}'s pane holds ${stray}'s prompt`;
+                }
             }
             return true;
         },
@@ -140,6 +168,7 @@ function frameShot(tutorial, frame) {
             tab.tabId = null;
             await dropBoard(session, seeded);
             seeded = [];
+            for (const c of changed.splice(0)) writeFileSync(c.path, c.before);
             await session.wait(1000);
             for (const name of scene.agents) await deleteAgent(session, name);
             await session.evaluate(`document.getElementById("tutorial-steps-style")?.remove()`);

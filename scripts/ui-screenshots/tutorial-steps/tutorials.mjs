@@ -11,6 +11,9 @@
 //   cards     the Kanban pane is open with the tutorial's cards on it (made through the app's own `kanban.act`)
 //   prompts   every agent has been given its prompt, so all of them work at once
 //   waitMs    how long to let the scripted agents run before the capture (their scripts finish their tool calls and edits)
+//   files     files of the demo projects changed before the panes open, for what a scripted agent shows but cannot do: its Edit
+//             is a picture of an edit (fake-claude writes nothing), so a frame that must show the edited file writes the result
+//             itself. Each is `{ file, from, to }` under the demo folder; the original is put back afterwards.
 //
 // Everything is invented (acme-*, `.example`, localhost), as in the scenes; nothing here names a real person, host, account,
 // repository or task.
@@ -33,7 +36,21 @@ export const TUTORIALS = [
             { id: "step-1-agents", title: "Three agents, each with its own pane, and Swarm beside them", cards: false, prompts: false, waitMs: 0 },
             { id: "step-2-cards", title: "One card per piece of the question on the Kanban", cards: true, prompts: false, waitMs: 0 },
             { id: "step-3-working", title: "All three working at once, seen in Swarm", cards: true, prompts: true, waitMs: 6000 },
-            { id: "step-4-merged", title: "The pieces back: the table in notes.md is filled in", cards: true, prompts: true, waitMs: 40000 },
+            {
+                id: "step-4-merged",
+                title: "The pieces back: the table in notes.md is filled in",
+                cards: true,
+                prompts: true,
+                waitMs: 30000,
+                // The same rows compare-writer's scripted Edit shows (landing-scenes/agents.mjs).
+                files: [
+                    {
+                        file: "acme-orders/notes.md",
+                        from: "| Queue A | | | |\n| Queue B | | | |\n| Queue C | | | |",
+                        to: "| Queue A | 5, exponential backoff | per group | at-least-once |\n| Queue B | 3 by default, per job | none | exactly-once in a transaction |\n| Queue C | up to 10, then dead-letter | strict in a lane | at-least-once |",
+                    },
+                ],
+            },
         ],
     },
 ];

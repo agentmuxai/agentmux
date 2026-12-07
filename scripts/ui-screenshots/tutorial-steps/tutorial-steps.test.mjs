@@ -7,8 +7,9 @@
 // with distinct ids.
 
 import { describe, expect, it } from "vitest";
-import { agentsOf } from "../landing-scenes/agents.mjs";
+import { agentsOf, scenesScript } from "../landing-scenes/agents.mjs";
 import { SCENES } from "../landing-scenes/scenes.mjs";
+import { PROJECT_FILES } from "../landing-scenes/site.mjs";
 import { shots } from "./shots.mjs";
 import { TUTORIALS, frameShotId } from "./tutorials.mjs";
 
@@ -49,6 +50,16 @@ describe("the tutorials", () => {
         expect(new Set(ids).size).toBe(ids.length);
         expect(shots.map((s) => s.id)).toEqual(ids);
         expect(ids.every((id) => /^tutorial-[a-z0-9-]+$/.test(id))).toBe(true);
+    });
+
+    it("a file a frame writes starts from what the project writes and ends as the scripted agent's Edit shows it", () => {
+        const script = JSON.stringify(scenesScript("D:/demo"));
+        for (const t of TUTORIALS) {
+            for (const f of t.frames.flatMap((fr) => fr.files ?? [])) {
+                expect(PROJECT_FILES[f.file], `${f.file} is a project file`).toContain(f.from);
+                expect(script, `${f.file}: the scripted Edit writes these rows`).toContain(JSON.stringify(f.to).slice(1, -1));
+            }
+        }
     });
 
     it("nothing in a tutorial can name a real host, account or person", () => {
