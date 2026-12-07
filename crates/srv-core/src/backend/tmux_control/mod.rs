@@ -5,7 +5,9 @@
 //! caller runs tmux on a pty, a pipe or an ssh channel, writes the bytes [`Client::send`] hands
 //! back, and gives what it reads to [`Client::feed`]. [`start_channel`] (`channel.rs`) is that
 //! caller for any async byte stream: a task that does the reading and writing, matches replies
-//! to commands and ends with a reason. The tests read sessions recorded from a real tmux 3.3a
+//! to commands and ends with a reason. [`Manager`] (`manager.rs`) runs one such channel per
+//! (connection, session) for as long as the mirror wants it: it reconnects with the durable backoff
+//! and holds back a pane's output (`flow.rs`) when its consumer falls behind. The tests read sessions recorded from a real tmux 3.3a
 //! (`fixtures/`, made by the `record-*.sh` scripts beside them).
 //!
 //! What the protocol looks like on the wire, as recorded:
@@ -25,8 +27,10 @@ mod client;
 mod commands;
 mod escape;
 mod event;
+mod flow;
 mod ids;
 mod layout;
+mod manager;
 mod notify;
 mod parser;
 
@@ -39,7 +43,11 @@ mod commands_tests;
 #[cfg(test)]
 mod damage_tests;
 #[cfg(test)]
+mod flow_tests;
+#[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod manager_tests;
 #[cfg(test)]
 mod parser_tests;
 #[cfg(test)]
@@ -47,7 +55,12 @@ mod v3_5a_tests;
 
 pub use channel::{
     start as start_channel, Channel, ChannelConfig, ChannelError, ChannelEvent, CloseReason,
-    MAX_IN_FLIGHT, REPLY_TIMEOUT,
+    PendingReply, MAX_IN_FLIGHT, REPLY_TIMEOUT,
+};
+pub use flow::{Flow, FlowAction, HIGH_MARK, LOW_MARK};
+pub use manager::{
+    AlreadyAttached, Connect, ConnectError, EndReason, Manager, RequestError, SessionConfig,
+    SessionEvent, SessionHandle, SessionKey, Stream, PAUSE_AFTER_SECS, STABLE_AFTER,
 };
 pub use client::{Client, ClientEvent, CommandId, SendError, DETACH_LINE, MAX_PENDING};
 pub use commands::{

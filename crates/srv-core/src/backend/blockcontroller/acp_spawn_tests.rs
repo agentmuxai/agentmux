@@ -132,26 +132,45 @@ fn an_update_from_the_harness_replaces_what_it_is_known_to_run() {
     assert_eq!(c.inner.lock().unwrap().harness.model.as_ref().unwrap().current, "grok-4.6");
 }
 
+/// A model the harness does not list is named in a warning, not silently replaced by the harness's own (#49470).
+#[test]
+fn a_model_the_harness_does_not_list_is_named_in_a_warning() {
+    let options = harness_options::options_of(&json!([{
+        "id": "model", "category": "model", "currentValue": "grok-4.7",
+        "options": [{"value": "grok-4.7", "name": "Grok 4.7"}, {"value": "grok-4.6", "name": "Grok 4.6"}]
+    }]));
+    let warning = model_fallback_warning(&json!({ "model": "ollama/llama3" }), &options).expect("a warning");
+    assert!(warning.contains("ollama/llama3") && warning.contains("Grok 4.7") && warning.contains("Grok 4.6"), "{warning}");
+    assert!(warning.contains("local provider"), "{warning}");
+    assert!(model_fallback_warning(&json!({ "model": "grok-4.6" }), &options).is_none(), "a listed model is switched to, not warned about");
+    assert!(model_fallback_warning(&json!({}), &options).is_none(), "nothing was asked for");
+}
+
+/// A session that opens on a model the pane did not ask for (the harness left the asked one out) holds the
+/// warning in the pane; a later session that can take the asked model drops it.
 #[tokio::test]
-async fn the_fifth_identical_failing_call_cancels_the_turn_once_and_the_next_turn_is_watched_again() {
-    let (r, mut rx) = reader();
-    for n in 1..=4 {
-        failing_round(&r, n);
-    }
-    assert!(rx.try_recv().is_err(), "four failures are not a loop");
-    failing_round(&r, 5);
-    let cancel: serde_json::Value = serde_json::from_str(&rx.try_recv().expect("session/cancel")).unwrap();
-    assert_eq!((cancel["method"].as_str(), cancel["params"]["sessionId"].as_str(), cancel.get("id")), (Some("session/cancel"), Some("sess-1"), None), "a notification for the open session");
-    for n in 6..=9 {
-        failing_round(&r, n);
-    }
-    assert!(rx.try_recv().is_err(), "once per turn, not at every failure after it");
-    // The agent answers the prompt with `cancelled`: the turn is over and the guard looks again.
-    r.handle_line(json!({ "jsonrpc": "2.0", "id": 3, "result": { "stopReason": "cancelled" } }).to_string());
-    for n in 10..=14 {
-        failing_round(&r, n);
-    }
-    assert!(rx.try_recv().is_ok(), "the next turn's loop is cut too");
+async fn a_session_that_cannot_take_the_asked_model_says_so_in_the_pane() {
+    let block_id = uuid::Uuid::new_v4().to_string();
+    let store = std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    let mut block = crate::backend::obj::Block { oid: block_id.clone(), ..Default::default() };
+    block.meta.insert("agentProvider".into(), json!("grok"));
+    block.meta.insert(harness_options::CHOICE_META_KEY.into(), json!({ "model": "ollama/llama3" }));
+    store.insert(&mut block).unwrap();
+    let c = AcpController::new("tab".into(), block_id.clone(), None, None, None, None);
+    let (tx, _rx) = mpsc::channel(32);
+    c.set_session_for_test(tx, "sess-1");
+    let mut r = reader_of(&c);
+    r.block_id_stdout = block_id.clone();
+    r.mstore_clone = Some(store.clone());
+
+    r.handle_line(grok_rows()[0].clone());
+    assert!(crate::backend::reactive::held_notes::holds(&block_id, MODEL_FALLBACK_NOTE_KEY), "the asked model is not one the harness lists");
+
+    let mut update = crate::backend::obj::MetaMapType::new();
+    update.insert(harness_options::CHOICE_META_KEY.into(), json!({ "model": "grok-4.6" }));
+    crate::backend::wcore::object_meta::update_object_meta(&store, &format!("block:{block_id}"), &update).unwrap();
+    r.handle_line(grok_rows()[0].clone());
+    assert!(!crate::backend::reactive::held_notes::holds(&block_id, MODEL_FALLBACK_NOTE_KEY), "the harness lists it now: no warning");
 }
 
 /// `cancelled` is a mid-turn abort, not a finished turn: the ledger records it as cancelled (the
@@ -175,6 +194,28 @@ async fn a_cancelled_stop_reason_records_the_turn_as_cancelled() {
     assert!(srv.cancel_turn(), "session/cancel was sent");
     srv.handle_line(json!({ "jsonrpc": "2.0", "id": 5, "result": { "stopReason": "cancelled" } }).to_string());
     assert_eq!(srv.health_clone.last_end(), Some(TurnEnd::Completed), "srv asked for the cancel, so it is not a cancelled turn");
+}
+
+#[tokio::test]
+async fn the_fifth_identical_failing_call_cancels_the_turn_once_and_the_next_turn_is_watched_again() {
+    let (r, mut rx) = reader();
+    for n in 1..=4 {
+        failing_round(&r, n);
+    }
+    assert!(rx.try_recv().is_err(), "four failures are not a loop");
+    failing_round(&r, 5);
+    let cancel: serde_json::Value = serde_json::from_str(&rx.try_recv().expect("session/cancel")).unwrap();
+    assert_eq!((cancel["method"].as_str(), cancel["params"]["sessionId"].as_str(), cancel.get("id")), (Some("session/cancel"), Some("sess-1"), None), "a notification for the open session");
+    for n in 6..=9 {
+        failing_round(&r, n);
+    }
+    assert!(rx.try_recv().is_err(), "once per turn, not at every failure after it");
+    // The agent answers the prompt with `cancelled`: the turn is over and the guard looks again.
+    r.handle_line(json!({ "jsonrpc": "2.0", "id": 3, "result": { "stopReason": "cancelled" } }).to_string());
+    for n in 10..=14 {
+        failing_round(&r, n);
+    }
+    assert!(rx.try_recv().is_ok(), "the next turn's loop is cut too");
 }
 
 /// A steering prompt the agent rejects while an earlier prompt still runs answers a prompt, but the turn goes on: the

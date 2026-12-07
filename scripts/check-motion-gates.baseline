@@ -7,7 +7,6 @@
 animate frontend/app/util/pane-locate.ts 1
 keyframes frontend/app/block/block.scss 1
 keyframes frontend/app/drag/drop-indicators.scss 3
-keyframes frontend/app/element/BrainSpinner.scss 1
 keyframes frontend/app/element/MicButton.scss 1
 keyframes frontend/app/element/modal-layer.scss 1
 keyframes frontend/app/element/modal.scss 3

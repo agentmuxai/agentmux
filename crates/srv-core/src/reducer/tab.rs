@@ -458,12 +458,21 @@ pub(super) fn handle_move_tab(
     events
 }
 
+/// The longest tab name, in characters (the tab strip's own limit as well).
+pub const MAX_TAB_NAME_CHARS: usize = 128;
+
 /// Phase E.5.3 — rename a tab. Errors if missing; no-op if the
-/// name is unchanged.
+/// name is unchanged. The one rule for every caller (the window's tab strip,
+/// an agent's `tab/name` call, a restore): the name is trimmed and cut at
+/// [`MAX_TAB_NAME_CHARS`] characters, and one with nothing left is refused.
 pub(super) fn handle_rename_tab(state: &mut State, tab_id: String, name: String) -> Vec<Event> {
     let Some(tab) = state.tabs.get(&tab_id) else {
         return invalid_command(state, format!("RenameTab: tab not found: {}", tab_id));
     };
+    let name: String = name.trim().chars().take(MAX_TAB_NAME_CHARS).collect();
+    if name.is_empty() {
+        return invalid_command(state, "RenameTab: a tab name can't be empty".to_string());
+    }
     let name = free_tab_name(state, &tab.workspace_id.clone(), &name, Some(&tab_id));
     let tab = state.tabs.get_mut(&tab_id).expect("checked");
     if tab.name == name {

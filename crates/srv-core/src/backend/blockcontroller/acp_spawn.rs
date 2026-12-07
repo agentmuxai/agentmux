@@ -604,6 +604,13 @@ impl AcpStdoutReader {
         }
         let inner = self.inner_clone.lock().unwrap();
         let Some(tx) = inner.stdin_tx.as_ref() else { return };
+        // A model the harness does not list is never switched to: it runs its own instead. Say so, rather than
+        // let a local provider that the harness left out (an Ollama one without its key) look like success.
+        if let Some(text) = model_fallback_warning(&choice, options) {
+            crate::backend::reactive::held_notes::hold(&self.block_id_stdout, MODEL_FALLBACK_NOTE_KEY, &text);
+        } else {
+            crate::backend::reactive::held_notes::forget_key(&self.block_id_stdout, MODEL_FALLBACK_NOTE_KEY);
+        }
         for (config_id, value) in harness_options::switches_to_apply(options, Some(&choice)) {
             let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
             let request = serde_json::json!({
@@ -944,6 +951,29 @@ pub(super) fn model_of_config_options(json: &serde_json::Value) -> Option<String
         .find(|c| c.get("value").and_then(|v| v.as_str()) == Some(current));
     let name = named.and_then(|c| c.get("name")).and_then(|n| n.as_str()).map(str::trim).filter(|n| !n.is_empty());
     name.map(str::to_string).or_else(|| (!current.trim().is_empty() && !current.trim_start().starts_with('[')).then(|| current.trim().to_string()))
+}
+
+/// The pane note key for "the model this agent was asked to run is not one its harness offers".
+pub(super) const MODEL_FALLBACK_NOTE_KEY: &str = "harness-model-fallback";
+
+/// The warning to hold in the pane when the model the pane asks for is not one the harness lists: the
+/// harness runs its own instead, silently otherwise. How a local provider the harness left out (an
+/// Ollama one without its `apiKey`, say) looked like success while the agent ran a hosted model (#49470).
+fn model_fallback_warning(choice: &serde_json::Value, options: &harness_options::Options) -> Option<String> {
+    let asked = choice.get("model").and_then(|v| v.as_str()).map(str::trim).filter(|m| !m.is_empty())?;
+    let select = options.model.as_ref()?;
+    if select.offers(asked) {
+        return None;
+    }
+    let name_of = |value: &str| select.choices.iter().find(|c| c.value == value).map_or_else(|| value.to_string(), |c| c.name.clone());
+    let mut listed: Vec<String> = select.choices.iter().map(|c| c.name.clone()).collect();
+    let more = listed.len().saturating_sub(12);
+    listed.truncate(12);
+    let listed = if more > 0 { format!("{} and {more} more", listed.join(", ")) } else { listed.join(", ") };
+    Some(format!(
+        "This agent is set to run {asked}, but its harness does not list that model and is running {} instead. It lists: {listed}. A local provider (such as Ollama) is left out of a harness's model list when its own configuration is incomplete.",
+        name_of(&select.current)
+    ))
 }
 
 #[cfg(test)]
