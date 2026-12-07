@@ -125,6 +125,12 @@ pub struct AppUpdateStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub install_first: Option<String>,
+    /// Other instances of this Headless install still on an older version, as `<channel> runs <version>`: an upgrade moves
+    /// `current` for all of them and restarts only this one, so they move when restarted. The page says so beside the restart.
+    /// Read when a check answers and when a download becomes ready; empty for any other install.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub behind: Vec<String>,
     /// Rises with every change srv makes to this status. The answer to a click and the event for a later change
     /// reach a window in either order, so a window keeps the one with the higher `rev`. Unix ms, pushed up when
     /// two changes share a millisecond; 0 from an srv that doesn't say.
@@ -232,6 +238,7 @@ impl AppUpdateStatus {
             download_blocked: None,
             download: None,
             install_first: None,
+            behind: Vec::new(),
             rev: 0,
         }
     }
@@ -459,6 +466,7 @@ pub(crate) fn status_for_arch(current: &str, channel: &str, release: &Release, n
         install: kind.label().to_string(),
         asset,
         download: None,
+        behind: Vec::new(),
         rev: 0,
     }
 }
@@ -493,7 +501,25 @@ pub(crate) fn install_kind() -> InstallKind {
 /// download starting together can't each see the other's old state.
 pub(crate) fn set_download(download: Option<DownloadStatus>) -> bool {
     let Some(bus) = EVENT_BUS.get() else { return false };
-    update(bus, |cur| with_download(cur, download))
+    // A download that is ready is what the person is about to restart into: who stays behind is read now, outside the lock.
+    let behind = download.as_ref().filter(|d| d.state == "ready").and_then(|_| behind_of(&install_kind()));
+    update(bus, |cur| {
+        with_download(cur, download).map(|mut next| {
+            if let Some(behind) = behind {
+                next.behind = behind;
+            }
+            next
+        })
+    })
+}
+
+/// The other instances of a Headless install that stay on an older version once this one restarts (`update::behind`), or `None`
+/// for an install that has none to name.
+fn behind_of(kind: &InstallKind) -> Option<Vec<String>> {
+    match kind {
+        InstallKind::HeadlessUser { base, .. } => Some(crate::backend::update::behind::behind_now(base)),
+        _ => None,
+    }
 }
 
 /// `cur` with `download`, or `None` when it is for a release no longer on
@@ -832,12 +858,14 @@ fn publish_check(event_bus: &crate::backend::eventbus::EventBus, next: AppUpdate
         }
         _ => None,
     };
+    let behind = behind_of(&install_kind());
     update(event_bus, |cur| {
         if let Some(version) = pinned_by_upgrade(cur, &next) {
             tracing::info!(latest = ?next.latest, version, "update check: a newer release is out; the upgrade under way finishes first");
             return None;
         }
         let mut next = next.clone();
+        next.behind = behind.clone().unwrap_or_default();
         if next.download.is_none() && next.latest.is_some() && next.latest == cur.latest {
             next.download = cur.download.clone();
         }
@@ -1181,6 +1209,40 @@ mod tests {
         let mut unchecked = serde_json::to_value(AppUpdateStatus::initial("0.59.26")).unwrap();
         unchecked.as_object_mut().unwrap().remove("install");
         assert_eq!(unchecked, serde_json::json!({ "state": "unknown", "current": "0.59.26", "checked_ms": 0, "can_download": false }));
+    }
+
+    #[test]
+    fn the_instances_left_behind_are_in_the_status_only_when_there_are_any_and_survive_a_download_step() {
+        let mut cur = AppUpdateStatus::initial("0.59.26");
+        assert!(serde_json::to_value(&cur).unwrap().get("behind").is_none(), "none to name: not sent");
+        cur.behind = vec!["work runs 0.59.25".into()];
+        assert_eq!(serde_json::to_value(&cur).unwrap()["behind"], serde_json::json!(["work runs 0.59.25"]));
+        // A download's progress changes the download and nothing else about the status.
+        cur.latest = Some("0.59.27".into());
+        let step = DownloadStatus {
+            version: "0.59.27".into(),
+            state: "downloading".into(),
+            received: 1,
+            total: 2,
+            error: None,
+            folder: None,
+            installer: None,
+            waiting_for: 0,
+            waiting_on: Vec::new(),
+            stopping: Vec::new(),
+            not_confirmed_at: None,
+            not_confirmed: None,
+        };
+        assert_eq!(with_download(&cur, Some(step)).unwrap().behind, ["work runs 0.59.25"]);
+    }
+
+    #[test]
+    fn only_a_headless_user_install_names_instances_left_behind() {
+        for kind in [InstallKind::WindowsSetup, InstallKind::LinuxAppImage, InstallKind::Container, InstallKind::HeadlessOther] {
+            assert_eq!(behind_of(&kind), None, "{kind:?}");
+        }
+        let headless = InstallKind::HeadlessUser { base: std::path::PathBuf::from("/nowhere/headless"), manager: crate::backend::update::install::HeadlessManager::Direct };
+        assert!(behind_of(&headless).is_some());
     }
 
     #[test]
