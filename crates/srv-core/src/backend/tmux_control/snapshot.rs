@@ -220,6 +220,9 @@ pub fn restore_bytes(pane: &PaneInfo, capture: &[u8]) -> Vec<u8> {
     if pane.alternate_on {
         out.extend_from_slice(b"\x1b[?1049h");
     }
+    // The last line's own line break is not a blank line after it: written, it would scroll a screen
+    // that is full.
+    let capture = capture.strip_suffix(b"\n").unwrap_or(capture);
     let mut first = true;
     for line in capture.split(|&b| b == b'\n') {
         if !first {

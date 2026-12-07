@@ -263,8 +263,33 @@ fn pane_with(alternate: bool, x: u32, y: u32) -> super::snapshot::PaneInfo {
 
 #[test]
 fn a_screen_is_written_line_by_line_and_the_cursor_put_where_tmux_has_it() {
-    let bytes = restore_bytes(&pane_with(false, 4, 1), b"$ ls\nfile\n");
-    assert_eq!(bytes, b"$ ls\r\nfile\r\n\x1b[2;5H");
+    let bytes = restore_bytes(&pane_with(false, 4, 1), b"$ ls\nfile");
+    assert_eq!(bytes, b"$ ls\r\nfile\x1b[2;5H");
+}
+
+#[test]
+fn a_capture_that_fills_the_screen_does_not_scroll_it() {
+    // 24 lines, as many as the pane is high, the last with its own line break: nothing is written
+    // after the last line but the cursor move, so the first line stays on the first row.
+    let mut capture = (1..=24)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    capture.push('\n');
+    let bytes = restore_bytes(&pane_with(false, 0, 23), capture.as_bytes());
+    let text = String::from_utf8(bytes).unwrap();
+    assert_eq!(
+        text.matches("\r\n").count(),
+        23,
+        "one break between each pair of lines"
+    );
+    assert!(text.ends_with("line 24\x1b[24;1H"), "{text:?}");
+}
+
+#[test]
+fn a_blank_last_line_of_the_screen_is_kept() {
+    let bytes = restore_bytes(&pane_with(false, 0, 2), b"a\nb\n\n");
+    assert_eq!(bytes, b"a\r\nb\r\n\x1b[3;1H");
 }
 
 #[test]
