@@ -289,7 +289,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
     let board_key = data.get("board").and_then(Value::as_str).map(str::trim).filter(|b| !b.is_empty()).map(str::to_string);
     // The board is in the work store; an agent's accounts (below) are in the identity store.
     let (work, identity) = (state.work_store.clone(), state.identity_store.clone());
-    let mstore = state.mstore.clone();
+    let (mstore, id_store) = (state.mstore.clone(), state.id_store.clone());
     tokio::task::spawn_blocking(move || {
         let now = now_ms();
         let boards = work.work_boards_list(true, now).map_err(|e| e.to_string())?;
@@ -306,7 +306,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
         for t in &mut tasks {
             fill_media_paths(t);
         }
-        super::kanban_tokens::mark_not_measured(&work, &mstore, &mut tasks);
+        super::kanban_tokens::mark_not_measured(&work, &mstore, &id_store, &mut tasks);
         let accepts = work.work_delegate_accepts(now - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
         let stamp = work.work_board_stamp().unwrap_or(0);
         let states: Vec<Option<AgentState>> = regs.iter().map(|r| agent_state::current_state(&mstore, &r.block_id)).collect();
@@ -402,7 +402,7 @@ async fn task(state: &AppState, data: &Value) -> Result<Value, String> {
     let id = resolve_id(state, id);
     let mut t = state.work_store.work_board_get(&id).map_err(|e| e.to_string())?.ok_or("no such task")?;
     fill_media_paths(&mut t);
-    super::kanban_tokens::mark_not_measured(&state.work_store, &state.mstore, std::slice::from_mut(&mut t));
+    super::kanban_tokens::mark_not_measured(&state.work_store, &state.mstore, &state.id_store, std::slice::from_mut(&mut t));
     let events = state.work_store.work_events(&t.item.id, 200).map_err(|e| e.to_string())?;
     let accepts = state.work_store.work_delegate_accepts(now_ms() - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
     let names = names_of(&state.mstore, [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()].into_iter());
@@ -896,6 +896,52 @@ mod tests {
         // The one-task answer says it too.
         let one = task(&state, &json!({ "id": ids[0] })).await.unwrap();
         assert_eq!(one["task"]["card"]["tokens"]["not_measured"], json!(["Gemmy"]), "{one}");
+    }
+
+    #[tokio::test]
+    async fn a_holder_without_its_own_provider_is_classified_by_its_bundle_and_a_renamed_one_by_its_old_slug() {
+        let state = test_state();
+        let bundle = |id: &str, provider: &str| crate::backend::storage::bundles::Bundle {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            is_blank: false,
+            is_global: false,
+            provider: provider.to_string(),
+            model: String::new(),
+            instructions: String::new(),
+            instructions_by_provider: "{}".to_string(),
+            context_files: "[]".to_string(),
+            mcp_servers: "[]".to_string(),
+            skills: "[]".to_string(),
+            sort_order: 0,
+            created_at: 0,
+            updated_at: 0,
+            is_system: false,
+        };
+        state.id_store.bundle_upsert(&bundle("bundle-claude", "claude")).unwrap();
+        // A legacy agent: no provider of its own, a Claude bundle. srv counts its tokens, so it is not named.
+        let mut legacy = crate::backend::storage::agents::test_agent_def("nm-legacy", "Legacy", "", "host", 1, "");
+        legacy.slug = "nm-legacy".to_string();
+        legacy.memory_id = "bundle-claude".to_string();
+        state.mstore.agent_def_insert(&mut legacy).unwrap();
+        // An unmeasured agent renamed since it held its task: the history still has the slug it had then.
+        let mut gem = crate::backend::storage::agents::test_agent_def("nm-renamed", "Renamed", "gemini", "host", 1, "");
+        gem.slug = "nm-old-slug".to_string();
+        state.mstore.agent_def_insert(&mut gem).unwrap();
+        state.mstore.test_rename_slug("nm-renamed", "nm-new-slug", 5);
+        let mut ids = Vec::new();
+        for (holder, title) in [("nm-legacy", "Legacy's task"), ("nm-old-slug", "Renamed's task")] {
+            let made = act(&state, json!({"action": "create", "title": title, "payload": "do it"})).await.unwrap();
+            let id = made["id"].as_str().unwrap().to_string();
+            let claimed = crate::backend::storage::work_board::WorkEvent { work_id: id.clone(), at: now_ms(), actor: holder.into(), kind: "claimed".into(), ..Default::default() };
+            state.work_store.work_event_add(&claimed).unwrap();
+            ids.push(id);
+        }
+        let legacy = task_of(&state, &ids[0]).await;
+        assert!(legacy["card"]["tokens"].get("not_measured").is_none(), "{legacy}");
+        let renamed = task_of(&state, &ids[1]).await;
+        assert_eq!(renamed["card"]["tokens"]["not_measured"], json!(["Renamed"]), "{renamed}");
     }
 
     #[tokio::test]
