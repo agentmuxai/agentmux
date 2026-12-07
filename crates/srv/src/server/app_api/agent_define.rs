@@ -76,7 +76,7 @@ pub(super) fn infer_provider_from_model(model: &str) -> String {
 /// already carries a name (the stub already existed); callers use this to
 /// avoid broadcasting `agents:changed` on no-op calls. The returned id is
 /// the row's id, which is what `instance_create` reports back.
-pub(super) fn make_stub_idempotent(
+pub(crate) fn make_stub_idempotent(
     mstore: &crate::backend::storage::store::Store,
     def_id: &str,
     name: &str,

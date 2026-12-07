@@ -169,10 +169,19 @@ mod tests {
         engine: &std::sync::Arc<WshRpcEngine>,
         output_rx: &mut tokio::sync::mpsc::UnboundedReceiver<RpcMessage>,
     ) -> RpcMessage {
+        dispatch_list_recent_sessions_with(engine, output_rx, serde_json::json!({ "limit": 20 })).await
+    }
+
+    async fn dispatch_list_recent_sessions_with(
+        engine: &std::sync::Arc<WshRpcEngine>,
+        output_rx: &mut tokio::sync::mpsc::UnboundedReceiver<RpcMessage>,
+        data: serde_json::Value,
+    ) -> RpcMessage {
+        static NEXT_REQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         engine.handle_message(RpcMessage {
             command: COMMAND_LIST_RECENT_SESSIONS.to_string(),
-            reqid: "req-1".to_string(),
-            data: Some(serde_json::json!({ "limit": 20 })),
+            reqid: format!("req-{}", NEXT_REQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)),
+            data: Some(data),
             ..Default::default()
         });
         tokio::time::timeout(std::time::Duration::from_secs(2), output_rx.recv())
@@ -656,6 +665,106 @@ mod tests {
             !definition_summary_attempted().lock().unwrap().insert(id.clone()),
             "second claim for the same id must be rejected — this is the fix for \
              reagent's unbounded-retry finding on PR #2786"
+        );
+    }
+
+    /// #49375: `Agents create` made Vexa and it never appeared in My Agents, because the create left only a
+    /// definition and this list shows instances. A created agent now has the stub at once, so it shows stopped
+    /// before anyone launches it.
+    #[tokio::test]
+    async fn an_agent_created_and_never_launched_is_in_my_agents() {
+        let state = test_state();
+        let mut template = crate::backend::storage::agents::test_agent_def("tpl-created", "Template", "claude", "host", 1, "");
+        template.is_seeded = 1;
+        state.mstore.agent_def_insert(&mut template).unwrap();
+        let cmd = crate::backend::rpc_types::CommandAgentDefCreateFromTemplateData {
+            template_id: "tpl-created".to_string(),
+            name: "Made".to_string(),
+            identity_id: None,
+            memory_id: None,
+            bundle_ids: None,
+            agent_type: None,
+            model_vendor_base_url: None,
+            container_image: None,
+        };
+        let made = crate::server::agent_handlers::create_from_template(
+            &state.mstore,
+            &state.id_store,
+            &state.identity_store,
+            &state.broker,
+            cmd,
+        )
+        .unwrap();
+
+        let (engine, mut output_rx) = WshRpcEngine::new();
+        register(&engine, &state);
+        let resp = dispatch_list_recent_sessions(&engine, &mut output_rx).await;
+
+        assert!(resp.error.is_empty(), "unexpected error: {}", resp.error);
+        let result: ListRecentSessionsResult =
+            serde_json::from_value(resp.data.expect("expected result data")).unwrap();
+        let row = result
+            .rows
+            .iter()
+            .find(|r| r.definition_id == made.definition_id)
+            .expect("a created agent is in My Agents before anyone launches it");
+        assert_eq!((row.instance_name.as_str(), row.definition_name.as_str()), ("Made", "Made"));
+    }
+
+    /// The other half of #49375: an agent `Agents create` made before the create path wrote the stub (the
+    /// operator's Vexa) shows on the next list without a launch. A definition deliberately made without a stub
+    /// (`agent.define`'s `create_instance_stub=false`) has no created-by mark and stays out.
+    #[tokio::test]
+    async fn a_created_agent_that_predates_the_stub_shows_on_the_next_list() {
+        let state = test_state();
+        let mut created = crate::backend::storage::agents::test_agent_def("created-before", "Vexa", "pi", "host", 1, "");
+        created.is_seeded = 0;
+        created.parent_id = "tpl-pi".to_string(); // `Agents create` clones a template
+        state.mstore.agent_def_insert(&mut created).unwrap();
+        state
+            .mstore
+            .agent_content_set(&crate::backend::storage::store::AgentContent {
+                agent_id: "created-before".to_string(),
+                content_type: crate::server::app_api::agent_spawn::CREATED_BY_CONTENT.to_string(),
+                content: r#"{"agent":"Agent2","id":"a2"}"#.to_string(),
+                updated_at: 1,
+            })
+            .unwrap();
+        let mut deliberate = crate::backend::storage::agents::test_agent_def("made-without-stub", "NoStub", "claude", "host", 1, "");
+        deliberate.is_seeded = 0;
+        state.mstore.agent_def_insert(&mut deliberate).unwrap();
+
+        let (engine, mut output_rx) = WshRpcEngine::new();
+        register(&engine, &state);
+        let resp = dispatch_list_recent_sessions(&engine, &mut output_rx).await;
+
+        assert!(resp.error.is_empty(), "unexpected error: {}", resp.error);
+        let result: ListRecentSessionsResult =
+            serde_json::from_value(resp.data.expect("expected result data")).unwrap();
+        let row = result
+            .rows
+            .iter()
+            .find(|r| r.definition_id == "created-before")
+            .expect("a created agent shows without a launch");
+        assert_eq!(row.instance_name, "Vexa");
+        assert_eq!(row.started_at, 1, "an old created agent keeps its creation time, not the list's time");
+        assert!(
+            result.rows.iter().all(|r| r.definition_id != "made-without-stub"),
+            "a definition deliberately made without a stub stays out"
+        );
+
+        // A list filtered to one identity does not gain the stub: it carries no account.
+        let filtered = dispatch_list_recent_sessions_with(
+            &engine,
+            &mut output_rx,
+            serde_json::json!({ "limit": 20, "identity_id": "acct-x" }),
+        )
+        .await;
+        let filtered: ListRecentSessionsResult =
+            serde_json::from_value(filtered.data.expect("expected result data")).unwrap();
+        assert!(
+            filtered.rows.iter().all(|r| r.definition_id != "created-before"),
+            "a list filtered to an identity must not add an agent it cannot match"
         );
     }
 }
