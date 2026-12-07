@@ -14,9 +14,11 @@ import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const keys = vi.hoisted(() => ({ reclaim: vi.fn(() => Promise.resolve()) }));
 vi.mock("@/app/store/global", () => ({
     atoms: {},
     refocusNode: vi.fn(),
+    getApi: () => ({ reclaimWindowFocus: keys.reclaim }),
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -38,6 +40,7 @@ vi.mock("@/app/store/mos", () => ({
 vi.mock("@/app/tab/tab-measure", () => ({ measureTabWidth: () => 100 }));
 
 import { emitActivityFlash, type FlashTarget, patternDurationMs } from "@/app/notification/activity-flash";
+import { ObjectService } from "@/app/store/services";
 import { Tab } from "./tab";
 
 // A two-strike syllable, 74 ms apart, landing 30 ms from now.
@@ -214,5 +217,66 @@ describe("window tab colour tones", () => {
     it("returns nothing for a value that is not a hex colour", async () => {
         const { windowTabToneVars } = await import("./tab");
         expect(windowTabToneVars("not-a-colour", false)).toBeUndefined();
+    });
+});
+
+
+// One way to rename: a double-click, the context panel and the shortcut all start it the same way, and the keyboard is
+// taken back from a browser pane first (a tab with a browser pane dragged into it could not be renamed).
+describe("renaming a tab", () => {
+    const nameOf = (container: HTMLElement) => container.querySelector<HTMLDivElement>(".name")!;
+    const settle = () => new Promise((r) => setTimeout(r, 5));
+
+    it("a double-click takes the keyboard back first, then opens the name for editing", async () => {
+        keys.reclaim.mockClear();
+        const { container } = renderTab();
+        fireEvent.dblClick(nameOf(container));
+        await settle();
+        expect(keys.reclaim).toHaveBeenCalledTimes(1);
+        expect(nameOf(container).getAttribute("contenteditable")).toBe("true");
+    });
+
+    it("the context panel's Rename starts the same rename", async () => {
+        keys.reclaim.mockClear();
+        const { container } = renderTab();
+        fireEvent.contextMenu(container.querySelector(".tab")!);
+        const rename = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.trim() === "Rename")!;
+        fireEvent.click(rename);
+        await settle();
+        expect(keys.reclaim).toHaveBeenCalledTimes(1);
+        expect(nameOf(container).getAttribute("contenteditable")).toBe("true");
+    });
+
+    it("saves what was typed when the name loses focus", async () => {
+        vi.mocked(ObjectService.UpdateTabName).mockClear();
+        const { container } = renderTab();
+        fireEvent.dblClick(nameOf(container));
+        await settle();
+        nameOf(container).innerText = "  Release  ";
+        fireEvent.blur(nameOf(container));
+        await settle();
+        expect(ObjectService.UpdateTabName).toHaveBeenCalledWith("tab-1", "Release");
+        expect(nameOf(container).getAttribute("contenteditable")).toBe("false");
+    });
+
+    it("saves nothing for a name left as it was, an emptied one, or a blur when no rename is open", async () => {
+        vi.mocked(ObjectService.UpdateTabName).mockClear();
+        const { container } = renderTab();
+        fireEvent.blur(nameOf(container)); // no rename open
+        fireEvent.dblClick(nameOf(container));
+        await settle();
+        nameOf(container).innerText = "   ";
+        fireEvent.blur(nameOf(container));
+        await settle();
+        expect(ObjectService.UpdateTabName).not.toHaveBeenCalled();
+        expect(nameOf(container).innerText).toBe("Tab One");
+    });
+
+    it("still opens for editing when the host cannot hand the keyboard back", async () => {
+        keys.reclaim.mockRejectedValueOnce(new Error("no host"));
+        const { container } = renderTab();
+        fireEvent.dblClick(nameOf(container));
+        await settle();
+        expect(nameOf(container).getAttribute("contenteditable")).toBe("true");
     });
 });
