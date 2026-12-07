@@ -153,3 +153,76 @@ describe("red-watch.yml", () => {
         for (const p of [".github/workflows", "scripts/red-watch.mjs", "scripts/release-watch.mjs", "scripts/release-channels.mjs"]) expect(wf).toContain(p);
     });
 });
+
+describe("reading more than one page of runs", () => {
+    /** A fake get that serves a workflow's runs ten to a page, as the API does, and counts the pages asked for. */
+    const paged = (all) => {
+        const asked = [];
+        const get = async (url) => {
+            const u = new URL(url);
+            const page = Number(u.searchParams.get("page") ?? 1);
+            asked.push(page);
+            expect(u.searchParams.get("per_page")).toBe("10");
+            return { status: 200, bytes: Buffer.from(JSON.stringify({ workflow_runs: all.slice((page - 1) * 10, page * 10) })) };
+        };
+        return { get, asked };
+    };
+    const many = (n, c) => Array.from({ length: n }, () => c);
+    const w = (file) => ({ file, owner: "platform", leader: "AgentY" });
+    const find = (all) => {
+        const { get, asked } = paged(runs(...all));
+        return findReds({ workflows: [w("a.yml")], repo: "agentmuxai/agentmux", get }).then((r) => ({ ...r, asked }));
+    };
+
+    it("finds the failures behind a first page of ten cancelled runs", async () => {
+        const { reds, unread, asked } = await find([...many(10, "cancelled"), "failure", "failure", "success"]);
+        expect(reds.map((r) => r.file)).toEqual(["a.yml"]);
+        expect(reds[0].red).toHaveLength(2);
+        expect(unread).toEqual([]);
+        expect(asked).toEqual([1, 2]);
+    });
+
+    it("counts a streak longer than one page to the run that ends it", async () => {
+        const { reds, asked } = await find([...many(13, "failure"), "success", "failure"]);
+        expect(reds[0].red).toHaveLength(13);
+        expect(asked).toEqual([1, 2]);
+    });
+
+    it("stops at the first page that has the run that ends the streak", async () => {
+        const { reds, asked } = await find(["success", ...many(30, "failure")]);
+        expect(reds).toEqual([]);
+        expect(asked).toEqual([1]);
+    });
+
+    it("stops when the history is used up, and a short one is not red or unread", async () => {
+        const { reds, unread, asked } = await find(["failure", "cancelled"]);
+        expect(reds).toEqual([]);
+        expect(unread).toEqual([]);
+        expect(asked).toEqual([1]);
+    });
+
+    it("is unread, not green, when five pages hold only cancelled or skipped runs", async () => {
+        const { reds, unread, asked } = await find(many(60, "cancelled"));
+        expect(reds).toEqual([]);
+        expect(unread).toEqual(["a.yml"]);
+        expect(asked).toEqual([1, 2, 3, 4, 5]);
+    });
+
+    it("is unread when the limit is reached with only one red run and nothing that ends it", async () => {
+        const { reds, unread } = await find(["failure", ...many(59, "skipped")]);
+        expect(reds).toEqual([]);
+        expect(unread).toEqual(["a.yml"]);
+    });
+
+    it("is red when the limit is reached inside a streak that already has enough red runs", async () => {
+        const { reds, unread, asked } = await find(many(60, "failure"));
+        expect(reds[0].red).toHaveLength(50);
+        expect(unread).toEqual([]);
+        expect(asked).toEqual([1, 2, 3, 4, 5]);
+    });
+
+    it("gives no all-clear for a workflow it could not read far enough, so the standing issue stays", async () => {
+        const { get } = paged(runs(...many(60, "cancelled")));
+        await expect(report({ workflows: [w("a.yml")], repo: "agentmuxai/agentmux", get })).rejects.toThrow(/could not be read.*a.yml/);
+    });
+});
