@@ -381,7 +381,7 @@ critical path, and 4 needs AgentY's review of section 4.3 first.
 - Pane (vitest, jsdom): rail and unread, composer keys and drafts, narrow layout switches screens, "open in new pane"
   keeps each pane's own conversation across a restore, confirm panels render in the element (no modal), reduced motion.
 - Bridge: a repository channel post from Chat appears in `ReadChannel`, and the reverse, from one table.
-- Look checks (visual): macOS (Clare; Masty or Maop) and Linux (Maricon; Opaz or Parlo) on the build, in a light and a
+- Look checks (visual): macOS and Linux, by the platform testers, on the build, in a light and a
   dark theme, at 1x and a zoomed pane: the rail, the timeline's grouping, the composer with a long draft, mention
   completion, an image attachment, the narrow layout and an unread divider. Windows by the author on the dev build.
 
