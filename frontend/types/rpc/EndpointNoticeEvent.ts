@@ -9,6 +9,11 @@ export type EndpointNoticeEvent = { id: string, agent_id: string, agent_slug: st
  */
 by: string, 
 /**
+ * The id of the agent that made the change, empty when it was not an agent. When it equals `agent_id` the agent
+ * pointed itself, and the notice says "itself".
+ */
+by_id: string, 
+/**
  * The server the agent is pointed at now, if it is.
  */
 base_url?: string, 

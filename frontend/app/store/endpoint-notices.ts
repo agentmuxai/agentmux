@@ -29,11 +29,12 @@ export function onEndpointNotice(fn: (e: EndpointNoticeEvent) => void): () => vo
     return () => listeners.delete(fn);
 }
 
-/** What the notice says, in a line. */
+/** What the notice says, in a line. An agent that pointed itself says "itself" (ids compared, never names). */
 export function endpointNoticeText(e: EndpointNoticeEvent): string {
-    if (e.cleared) return `${e.by} pointed ${e.agent_name} back at Anthropic.`;
+    const who = e.by_id !== "" && e.by_id === e.agent_id ? "itself" : e.agent_name;
+    if (e.cleared) return `${e.by} pointed ${who} back at Anthropic.`;
     const model = e.model ? ` (model ${e.model})` : "";
-    return `${e.by} pointed ${e.agent_name} at ${e.base_url ?? "another server"}${model}.`;
+    return `${e.by} pointed ${who} at ${e.base_url ?? "another server"}${model}.`;
 }
 
 /** Whether the notice can still be undone at `now`. */

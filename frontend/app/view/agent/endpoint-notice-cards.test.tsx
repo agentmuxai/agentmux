@@ -45,6 +45,7 @@ const notice = (over: Partial<EndpointNoticeEvent> = {}): EndpointNoticeEvent =>
     agent_slug: "lolly",
     agent_name: "Lolly",
     by: "AgentY",
+    by_id: "agenty",
     base_url: "http://198.51.100.7:11434",
     model: null,
     cleared: false,
