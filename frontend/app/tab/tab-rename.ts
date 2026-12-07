@@ -3,7 +3,7 @@
 
 /**
  * Renaming a window tab, in one place. Every way to start it (a double-click on the tab, its context panel, the
- * "tab:rename" shortcut) goes through `requestTabRename` (tab-rename-request.ts) to the tab's own `beginTabRename`, and
+ * "tab:rename" shortcut) goes through `requestTabRename` (tab-rename-request.ts) to the tab's own `beginRename`, and
  * every way to finish it goes through `commitTabRename`. The backend then applies the same rule to every caller, this
  * one, an agent's `tab/name` call and a restore (`reducer/tab.rs`).
  *
