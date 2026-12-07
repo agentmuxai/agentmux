@@ -15,7 +15,7 @@ vi.mock("@/app/store/rpc-api", () => ({
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
-import { parseRememberedRuntime, pickedRuntime, recallRuntime, rememberRuntime } from "./remembered-runtime";
+import { parseRememberedRuntime, pickedRuntime, recallHarnessChoice, recallRuntime, rememberRuntime } from "./remembered-runtime";
 
 const MODELS = ["sonnet", "opus", "haiku"];
 
@@ -107,5 +107,37 @@ describe("recallRuntime", () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
         expect(await recallRuntime("agent-1", MODELS)).toEqual({});
         warn.mockRestore();
+    });
+});
+
+
+describe("an ACP harness's effort is remembered as its own string", () => {
+    beforeEach(() => {
+        call.mockReset();
+        failWith = null;
+    });
+
+    it("keeps a level EffortLevel does not name", async () => {
+        expect(pickedRuntime({ effort: "minimal" })).toEqual({ effort: "minimal" });
+        call.mockResolvedValueOnce({ runtime: '{"model":"grok-4"}' }).mockResolvedValueOnce({ runtime: "" });
+        await rememberRuntime("agent-1", { effort: "minimal" });
+        expect(JSON.parse(call.mock.calls[1][0].runtime)).toEqual({ model: "grok-4", effort: "minimal" });
+    });
+
+    it("recallHarnessChoice reads the stored model and effort as written, whatever the harness calls them", async () => {
+        call.mockResolvedValueOnce({ runtime: '{"model":"grok-4","effort":"minimal","permissionMode":"plan"}' });
+        expect(await recallHarnessChoice("agent-1")).toEqual({ model: "grok-4", effort: "minimal" });
+    });
+
+    it("recallHarnessChoice is undefined for nothing remembered, garbage, no agent, or a failed read", async () => {
+        call.mockResolvedValueOnce({ runtime: "" });
+        expect(await recallHarnessChoice("agent-1")).toBeUndefined();
+        call.mockResolvedValueOnce({ runtime: "not json" });
+        expect(await recallHarnessChoice("agent-1")).toBeUndefined();
+        call.mockResolvedValueOnce({ runtime: '{"permissionMode":"plan"}' });
+        expect(await recallHarnessChoice("agent-1")).toBeUndefined();
+        expect(await recallHarnessChoice(undefined)).toBeUndefined();
+        failWith = "offline";
+        expect(await recallHarnessChoice("agent-1")).toBeUndefined();
     });
 });

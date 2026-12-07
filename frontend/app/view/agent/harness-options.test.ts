@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getProvider, replaceProviderModels } from "./providers";
 import {
     _resetHarnessRefreshForTests,
+    harnessChoiceOf,
     harnessEffortLevels,
     harnessOffersChoice,
     harnessPaneOf,
@@ -65,5 +66,25 @@ describe("harness options", () => {
         await Promise.resolve();
         refreshHarnessModels("grok", 1_000_050);
         await vi.waitFor(() => expect(models).toHaveBeenCalledTimes(2));
+    });
+});
+
+
+describe("harnessChoiceOf", () => {
+    it("reads the model and effort picked on a pane, as strings", () => {
+        expect(harnessChoiceOf({ "agent:harness-choice": { model: "grok-4", effort: "minimal", extra: "x" } })).toEqual({
+            model: "grok-4",
+            effort: "minimal",
+        });
+        expect(harnessChoiceOf({ "agent:harness-choice": { effort: "high" } })).toEqual({ effort: "high" });
+    });
+
+    it("is undefined when nothing usable was picked", () => {
+        expect(harnessChoiceOf(undefined)).toBeUndefined();
+        expect(harnessChoiceOf({})).toBeUndefined();
+        expect(harnessChoiceOf({ "agent:harness-choice": {} })).toBeUndefined();
+        expect(harnessChoiceOf({ "agent:harness-choice": { model: "", effort: 5 } })).toBeUndefined();
+        expect(harnessChoiceOf({ "agent:harness-choice": ["model"] })).toBeUndefined();
+        expect(harnessChoiceOf({ "agent:harness-choice": "grok-4" })).toBeUndefined();
     });
 });
