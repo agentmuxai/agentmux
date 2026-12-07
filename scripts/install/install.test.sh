@@ -10,6 +10,8 @@ REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 FAILS=0
+# The tests name the shell startup folders themselves: a runner that has these set must not move where the installer writes.
+unset ZDOTDIR XDG_CONFIG_HOME
 
 pass() { echo "ok   - $1"; }
 # Portable: GNU sed -i and sha256sum are not on a stock Mac (BSD sed reads the next word as a backup suffix).
