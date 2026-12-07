@@ -29,6 +29,18 @@ export function kindLabel(key: string): string {
     }
 }
 
+/** A hover note for a kind whose name alone does not say what is in it, or null for the others. */
+export function kindNote(key: string): string | null {
+    switch (key) {
+        case "messages":
+            return t("historyUsage.kindNote.messages");
+        case "jekts":
+            return t("historyUsage.kindNote.jekts");
+        default:
+            return null;
+    }
+}
+
 /** The kinds worth a row, in the order the srv sent them: a kind with nothing in it is left out. */
 export function shownKinds(usage: Pick<HistoryUsage, "kinds">): HistoryUsageKind[] {
     return (usage.kinds ?? []).filter((k) => k.bytes > 0);
