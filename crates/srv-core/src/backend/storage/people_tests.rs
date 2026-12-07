@@ -292,3 +292,14 @@ fn person_ids_are_acct_or_loc_and_one_token() {
         assert!(!valid_person_id(bad), "{bad:?}");
     }
 }
+
+#[test]
+fn a_shared_path_is_absolute_with_no_dot_segments() {
+    let s = with_sam();
+    for bad in ["docs/", "notes.md", "./notes.md", "C:notes.md", "C:docs/", "../x", "C:/work/../x", "/srv/./x", "/srv/docs/..", r"C:\work\..\x"] {
+        assert!(grant(&s, SAM, "editor_path", bad, "read").is_err(), "{bad} must be refused");
+    }
+    for ok in ["/srv/docs/", "/srv/notes.md", "C:/work/docs/", r"C:\work\notes.md"] {
+        assert!(grant(&s, SAM, "editor_path", ok, "read").is_ok(), "{ok} must be accepted");
+    }
+}

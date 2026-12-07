@@ -163,7 +163,25 @@ fn valid_ref(kind: &str, r: &str) -> bool {
         return false;
     }
     // `*` (everything of the kind) is for the Atlas map alone: a board, a path or an agent is always named.
-    r != "*" || kind == "atlas"
+    if r == "*" && kind != "atlas" {
+        return false;
+    }
+    // A shared path is written the way the Editor route resolves it (absolute, no dot segments); the route that
+    // takes the grant makes it canonical (`server::people_editor::grant_ref`), this keeps any other caller honest.
+    kind != "editor_path" || absolute_path_ref(r)
+}
+
+/// Whether `r` is an absolute path with no `.` or `..` segment, by text alone (so it holds on every platform).
+fn absolute_path_ref(r: &str) -> bool {
+    let b = r.as_bytes();
+    let rest = if b.first() == Some(&b'/') {
+        &r[1..]
+    } else if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'/' || b[2] == b'\\') {
+        &r[3..]
+    } else {
+        return false;
+    };
+    !rest.split(['/', '\\']).any(|seg| seg == ".." || seg == ".")
 }
 
 /// Whether the folder `folder` (written with a trailing `/`) contains `path`, by components. Both must already be
