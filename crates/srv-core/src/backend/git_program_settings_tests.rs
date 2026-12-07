@@ -622,6 +622,16 @@ fn neutral_of(home: &Path, guard: Option<&Path>) -> Neutral {
     Neutral { hooks_path: Some(slashes(&dir)), attr_tree: true }
 }
 
+/// A hook file, executable where that matters.
+fn put_hook(path: &Path, text: &str) {
+    std::fs::write(path, text).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
 /// The folder's own hooks, diff, filter, merge and textconv programs: a marker each, bound by the folder's own
 /// `.gitattributes`, `.git/config` and `.git/hooks`.
 impl Folder {
@@ -652,11 +662,11 @@ impl Folder {
         let hook = |name: &str| format!("#!/bin/sh\necho hook >> '{}/'{name}\nexit 0\n", slashes(&self.marks));
         let hooks = repo.join(".git").join("hooks");
         std::fs::create_dir_all(&hooks).unwrap();
-        std::fs::write(hooks.join("pre-commit"), hook("hook-gitdir")).unwrap();
-        std::fs::write(hooks.join("pre-push"), hook("hook-prepush")).unwrap();
+        put_hook(&hooks.join("pre-commit"), &hook("hook-gitdir"));
+        put_hook(&hooks.join("pre-push"), &hook("hook-prepush"));
         let own = self.dir.path().join("own-hooks");
         std::fs::create_dir_all(&own).unwrap();
-        std::fs::write(own.join("post-commit"), hook("hook-hookspath")).unwrap();
+        put_hook(&own.join("post-commit"), &hook("hook-hookspath"));
         self.git(&["config", "core.hooksPath", &slashes(&own)], &HashMap::new());
         for file in ["b.dat", "c.log"] {
             std::fs::write(repo.join(file), "x\n").unwrap();
