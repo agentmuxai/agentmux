@@ -1,0 +1,152 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { setChatClient } from "./chat-client";
+import { conversation, createFakeChat, ME, type FakeChat } from "./chat-fake-client";
+import type { ChatPrincipal } from "./chat-model";
+import {
+    CHAT_PAGE,
+    chatConversations,
+    chatFailures,
+    chatStatus,
+    firstUnreadId,
+    hasOlder,
+    loadMessages,
+    loadOlder,
+    markRead,
+    messagesOf,
+    resendMessage,
+    resetChatStore,
+    retainChat,
+    sendMessage,
+} from "./chat-store";
+
+const ann: ChatPrincipal = { kind: "person", id: "ann", name: "Ann" };
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+let fake: FakeChat;
+let release: () => void;
+
+beforeEach(async () => {
+    fake = createFakeChat([conversation({ id: "gen", name: "general", kind: "channel" }), conversation({ id: "dm1", name: "Ann", kind: "dm" })]);
+    setChatClient(fake);
+    release = retainChat();
+    await settle();
+});
+
+afterEach(() => {
+    release();
+    setChatClient(null);
+    resetChatStore();
+});
+
+describe("the chat store", () => {
+    it("says it is unavailable with no client, and loads the conversations and who you are with one", async () => {
+        expect(chatStatus()).toBe("ready");
+        expect(chatConversations().map((c) => c.id)).toEqual(["gen", "dm1"]);
+        release();
+        resetChatStore();
+        setChatClient(null);
+        release = retainChat();
+        await settle();
+        expect(chatStatus()).toBe("unavailable");
+        expect(chatConversations()).toEqual([]);
+    });
+
+    it("listens once while any pane holds it and stops when the last lets go", () => {
+        expect(fake.listeners()).toBe(1);
+        const second = retainChat();
+        expect(fake.listeners()).toBe(1);
+        second();
+        expect(fake.listeners()).toBe(1);
+        release();
+        expect(fake.listeners()).toBe(0);
+        release = retainChat();
+    });
+
+    it("reads the newest page and offers older ones only when a full page came", async () => {
+        for (let i = 0; i < CHAT_PAGE + 5; i++) fake.arrive({ conversation: "gen", author: ann, body: `m${i}`, created: 1_700_000_000_000 + i });
+        await loadMessages("gen");
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE);
+        expect(messagesOf("gen")[CHAT_PAGE - 1].body).toBe(`m${CHAT_PAGE + 4}`);
+        expect(hasOlder("gen")).toBe(true);
+        await loadOlder("gen");
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 5);
+        expect(hasOlder("gen")).toBe(false);
+        expect(messagesOf("gen")[0].body).toBe("m0");
+    });
+
+    it("takes a pushed message into a conversation that was read, with its counts", async () => {
+        await loadMessages("gen");
+        fake.arrive({ conversation: "gen", author: ann, body: "hello" });
+        expect(messagesOf("gen").map((m) => m.body)).toEqual(["hello"]);
+        expect(chatConversations().find((c) => c.id === "gen")?.unread).toBe(1);
+    });
+
+    it("shows a sent message at once as sending and replaces it with the stored one", async () => {
+        await loadMessages("gen");
+        // The store answers a moment later, as a real one does.
+        const real = fake.post;
+        let answer!: () => void;
+        const slow = new Promise<void>((r) => (answer = r));
+        fake.post = async (r) => {
+            await slow;
+            return real(r);
+        };
+        const sent = sendMessage("gen", "  hi there ");
+        expect(messagesOf("gen").map((m) => [m.body, m.state])).toEqual([["hi there", "sending"]]);
+        answer();
+        expect(await sent).toEqual({ ok: true });
+        const list = messagesOf("gen");
+        expect(list).toHaveLength(1);
+        expect(list[0].state).toBe("delivered");
+        expect(list[0].author.id).toBe(ME.id);
+    });
+
+    it("leaves nothing behind when the store refuses a message, and says why", async () => {
+        await loadMessages("gen");
+        fake.refuseNext = "it holds a credential";
+        expect(await sendMessage("gen", "token abc")).toEqual({ ok: false, refused: "it holds a credential" });
+        expect(messagesOf("gen")).toEqual([]);
+    });
+
+    it("keeps a message that could not be sent as failed, and sends it again as the same message", async () => {
+        await loadMessages("gen");
+        const real = fake.post;
+        fake.post = () => Promise.reject(new Error("offline"));
+        expect(await sendMessage("gen", "hello")).toEqual({ ok: true });
+        const [failed] = messagesOf("gen");
+        expect(failed.state).toBe("failed");
+        expect(chatFailures()[failed.client_id!]).toBe("offline");
+        fake.post = real;
+        await resendMessage(failed);
+        expect(messagesOf("gen")).toHaveLength(1);
+        expect(messagesOf("gen")[0].state).toBe("delivered");
+        expect(chatFailures()[failed.client_id!]).toBeUndefined();
+    });
+
+    it("does not send an empty or an over-long message", async () => {
+        expect(await sendMessage("gen", "   ")).toEqual({ ok: false, refused: "empty" });
+        expect(await sendMessage("gen", "x".repeat(8 * 1024 + 1))).toEqual({ ok: false, refused: "too-long" });
+    });
+
+    it("marks read: the counts fall at once and the store is told the last message", async () => {
+        await loadMessages("gen");
+        fake.arrive({ conversation: "gen", author: ann, body: "a" });
+        const last = fake.arrive({ conversation: "gen", author: ann, body: "b" });
+        expect(chatConversations().find((c) => c.id === "gen")?.unread).toBe(2);
+        await markRead("gen", last.id);
+        expect(chatConversations().find((c) => c.id === "gen")?.unread).toBe(0);
+        expect(fake.readUpTo.get("gen")).toBe(last.id);
+    });
+
+    it("puts the divider before the first of the other people's unread messages", () => {
+        const m = (id: string, by: ChatPrincipal) => ({ id, conversation: "c", author: by, body: "", created: 0, deleted: false, state: "delivered" as const, reactions: [] });
+        const list = [m("1", ann), m("2", ME), m("3", ann), m("4", ann)];
+        expect(firstUnreadId(list, 2, ME.id)).toBe("3");
+        expect(firstUnreadId(list, 3, ME.id)).toBe("1");
+        expect(firstUnreadId(list, 0, ME.id)).toBeNull();
+        expect(firstUnreadId([m("1", ME)], 1, ME.id)).toBeNull();
+    });
+});

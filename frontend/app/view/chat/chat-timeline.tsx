@@ -1,0 +1,245 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The timeline of one conversation (spec §3.3): messages grouped by day and by author run, the author's name with a badge
+// for a person or an agent, your own messages marked, a "New messages" divider before the first unread one, and the scroll
+// kept where the reader is: at the newest message when they are there, left alone when they are reading above.
+
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
+import { Button, EmptyState, Pill } from "@/app/element/ui";
+import { Markdown } from "@/app/element/markdown";
+import { t } from "@/app/i18n/i18n";
+import type { ChatConversation, ChatMessage } from "./chat-model";
+import { chatSlots } from "./chat-slots";
+import { chatFailures, chatSelf, firstUnreadId, hasOlder, loadMessages, loadOlder, markRead, messagesOf, resendMessage } from "./chat-store";
+import { buildTimeline, dayOf } from "./chat-timeline-model";
+
+const NEAR_BOTTOM_PX = 48;
+
+export function formatTime(time: number): string {
+    return new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+/** "Today", "Yesterday", or the date. */
+export function dayLabel(day: number, now: number = Date.now()): string {
+    const today = dayOf(now);
+    if (day === today) return t("chat.timeline.today");
+    if (day === dayOf(today - 1)) return t("chat.timeline.yesterday");
+    return new Date(day).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric", ...(new Date(day).getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" }) });
+}
+
+function MessageBody(props: { message: ChatMessage }): JSX.Element {
+    return (
+        <Show when={!props.message.deleted} fallback={<p class="chat-message-deleted">{t("chat.timeline.deleted")}</p>}>
+            <div class="chat-message-text">
+                <Markdown text={props.message.body} scrollable={false} highlight />
+            </div>
+        </Show>
+    );
+}
+
+function MessageState(props: { message: ChatMessage }): JSX.Element {
+    const reason = () => (props.message.client_id ? chatFailures()[props.message.client_id] : undefined);
+    return (
+        <>
+            <Show when={props.message.state === "sending"}>
+                <span class="chat-message-state">{t("chat.state.sending")}</span>
+            </Show>
+            <Show when={props.message.state === "held"}>
+                <span class="chat-message-state">{t("chat.state.held")}</span>
+            </Show>
+            <Show when={props.message.state === "failed"}>
+                <span class="chat-message-state chat-message-state--failed" role="alert">
+                    {reason() ? t("chat.state.failedWhy", { reason: reason() }) : t("chat.state.failed")}
+                    <Button tone="quiet" density="compact" icon="rotate-right" onClick={() => resendMessage(props.message)}>
+                        {t("chat.state.resend")}
+                    </Button>
+                </span>
+            </Show>
+        </>
+    );
+}
+
+export interface ChatTimelineProps {
+    conversation: ChatConversation;
+    /** The pane is the one showing: only then does reading mark messages read. */
+    active: boolean;
+}
+
+export function ChatTimeline(props: ChatTimelineProps): JSX.Element {
+    let scroller: HTMLDivElement | undefined;
+    const [ready, setReady] = createSignal(false);
+    const [failed, setFailed] = createSignal(false);
+    const [atBottom, setAtBottom] = createSignal(true);
+    const [behind, setBehind] = createSignal(0);
+    // How many were unread when this conversation was opened: the divider stays where it was, as the counts fall.
+    const [unreadAtOpen, setUnreadAtOpen] = createSignal(0);
+    const [loadingOlder, setLoadingOlder] = createSignal(false);
+
+    // The id as its own memo: the conversation object is replaced as counts change, the id is not.
+    const conversationId = createMemo(() => props.conversation.id);
+    const list = createMemo(() => messagesOf(conversationId()));
+    const unreadFrom = createMemo(() => firstUnreadId(list(), unreadAtOpen(), chatSelf()?.id));
+    const items = createMemo(() => buildTimeline(list(), unreadFrom()));
+
+    const toBottom = () => {
+        if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    };
+
+    createEffect(
+        on(
+            conversationId,
+            (id) => {
+                setReady(false);
+                setFailed(false);
+                setBehind(0);
+                setUnreadAtOpen(props.conversation.unread);
+                void loadMessages(id)
+                    .then(() => {
+                        setReady(true);
+                        queueMicrotask(() => {
+                            const divider = scroller?.querySelector<HTMLElement>(".chat-unread");
+                            if (divider) divider.scrollIntoView({ block: "start" });
+                            else toBottom();
+                            onScrolled();
+                        });
+                    })
+                    .catch(() => setFailed(true));
+            },
+        ),
+    );
+
+    // A message that arrives: follow it when the reader is at the newest message; otherwise say how many are below.
+    let seen = 0;
+    createEffect(
+        on(list, (now) => {
+            const added = Math.max(0, now.length - seen);
+            const first = seen === 0;
+            seen = now.length;
+            if (!ready() || first || added === 0) return;
+            if (atBottom()) queueMicrotask(toBottom);
+            else setBehind((n) => n + added);
+        }),
+    );
+    createEffect(on(conversationId, () => (seen = 0)));
+
+    const lastStored = () => [...list()].reverse().find((m) => m.state !== "sending")?.id;
+    const isVisible = () => typeof document === "undefined" || document.visibilityState !== "hidden";
+    createEffect(() => {
+        const last = lastStored();
+        if (ready() && props.active && atBottom() && isVisible() && last && (props.conversation.unread > 0 || props.conversation.mentions > 0)) {
+            void markRead(props.conversation.id, last);
+        }
+    });
+    // Coming back to the window while at the newest message reads it.
+    const onVisible = () => {
+        const last = lastStored();
+        if (isVisible() && props.active && ready() && atBottom() && last) void markRead(props.conversation.id, last);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    onCleanup(() => document.removeEventListener("visibilitychange", onVisible));
+
+    function onScrolled(): void {
+        if (!scroller) return;
+        const near = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= NEAR_BOTTOM_PX;
+        setAtBottom(near);
+        if (near) setBehind(0);
+    }
+
+    async function earlier(): Promise<void> {
+        if (!scroller) return;
+        setLoadingOlder(true);
+        const before = scroller.scrollHeight - scroller.scrollTop;
+        try {
+            await loadOlder(props.conversation.id);
+        } finally {
+            setLoadingOlder(false);
+        }
+        // Keep what the reader was looking at where it was.
+        queueMicrotask(() => {
+            if (scroller) scroller.scrollTop = scroller.scrollHeight - before;
+        });
+    }
+
+    return (
+        <div class="chat-timeline-wrap">
+            <div class="chat-timeline" ref={scroller} onScroll={onScrolled} role="log" aria-live="polite" aria-label={props.conversation.name}>
+                <Show when={failed()}>
+                    <EmptyState variant="fill" icon="triangle-exclamation">
+                        {t("chat.timeline.loadFailed")}
+                    </EmptyState>
+                </Show>
+                <Show when={!failed() && !ready()}>
+                    <EmptyState variant="fill" loading>
+                        {t("chat.timeline.loading")}
+                    </EmptyState>
+                </Show>
+                <Show when={ready() && list().length === 0}>
+                    <EmptyState variant="fill" icon="comment">
+                        {t("chat.timeline.empty")}
+                    </EmptyState>
+                </Show>
+                <Show when={ready() && hasOlder(props.conversation.id)}>
+                    <div class="chat-earlier">
+                        <Button tone="quiet" density="compact" icon="arrow-up" busy={loadingOlder()} onClick={() => earlier()}>
+                            {t("chat.timeline.earlier")}
+                        </Button>
+                    </div>
+                </Show>
+                <For each={ready() ? items() : []}>
+                    {(item) => {
+                        if (item.kind === "day") {
+                            return (
+                                <div class="chat-day" role="separator">
+                                    <span>{dayLabel(item.day)}</span>
+                                </div>
+                            );
+                        }
+                        if (item.kind === "unread") {
+                            return (
+                                <div class="chat-unread" role="separator" aria-label={t("chat.timeline.newMessages")}>
+                                    <span>{t("chat.timeline.newMessages")}</span>
+                                </div>
+                            );
+                        }
+                        const own = () => item.author.id === chatSelf()?.id && item.author.kind === chatSelf()?.kind;
+                        return (
+                            <article class="chat-run" classList={{ "chat-run--own": own() }} data-author-kind={item.author.kind}>
+                                <header class="chat-run-head">
+                                    <span class="chat-run-author">{own() ? t("chat.timeline.you") : item.author.name}</span>
+                                    {chatSlots().presence?.(item.author)}
+                                    <Pill tone={item.author.kind === "agent" ? "accent" : "neutral"}>
+                                        {item.author.kind === "agent" ? t("chat.badge.agent") : t("chat.badge.person")}
+                                    </Pill>
+                                    <time class="chat-run-time" dateTime={new Date(item.messages[0].created).toISOString()}>
+                                        {formatTime(item.messages[0].created)}
+                                    </time>
+                                </header>
+                                <For each={item.messages}>
+                                    {(message) => (
+                                        <div class="chat-message" data-message-id={message.id} data-state={message.state}>
+                                            <MessageBody message={message} />
+                                            <Show when={message.edited && !message.deleted}>
+                                                <span class="chat-message-edited">{t("chat.timeline.edited")}</span>
+                                            </Show>
+                                            {chatSlots().messageExtras?.(message)}
+                                            <MessageState message={message} />
+                                        </div>
+                                    )}
+                                </For>
+                            </article>
+                        );
+                    }}
+                </For>
+            </div>
+            <Show when={behind() > 0}>
+                <div class="chat-jump">
+                    <Button tone="accent" density="compact" icon="arrow-down" onClick={toBottom}>
+                        {t("chat.timeline.behind", { count: behind() })}
+                    </Button>
+                </div>
+            </Show>
+        </div>
+    );
+}
+ChatTimeline.displayName = "ChatTimeline";
