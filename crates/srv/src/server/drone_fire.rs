@@ -1,11 +1,17 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! An agent fires a drone it did not make and was not given: the `drone_fire` sensitive operation
-//! (`docs/specs/SPEC_DRONE_REAL_WORLD_JOBS_2026_11_11.md` §6.5). The request says who asked, which drone, what its
-//! graph can do and what payload goes in; the super agent reviews it and the person can stop it in the countdown.
-//! When the countdown ends unstopped the run starts, recorded as the agent that asked, on the graph the person was
-//! shown: a drone edited since is not run.
+//! An agent runs a drone that needs the person's say: the `drone_fire` sensitive operation
+//! (`docs/specs/SPEC_DRONE_AGENT_FIRST_2026_12_05.md` §4). Two cases: a drone it did not make and was not given, and the
+//! first run, by the agent that made it or was given it, of a graph that reaches outside AgentMux (it writes there, reads a
+//! Vault credential, runs a command or calls another drone). The request says what it is, who asked, which drone, what its
+//! graph can do, whether it reaches outside, what payload goes in and which graph; the super agent reviews it and the person
+//! can stop it in the countdown. When the countdown ends unstopped the run starts, recorded as the agent that asked, on the
+//! graph the person was shown: a drone edited since is not run. The person's countdown is also what lets that agent run that
+//! graph again without asking.
+//!
+//! Three guards keep the notices from becoming noise: an agent has at most two of them waiting, a graph the person stopped
+//! is not asked about again by the same agent for 24 hours, and every stop is recorded against the agent.
 //!
 //! The payload is not a fact (a banner line is short), so it waits here by the request's id, with the graph's hash.
 //! It is kept in memory, as the requests are: after a restart the request is gone too.
@@ -20,6 +26,7 @@ use sha2::{Digest, Sha256};
 use crate::backend::job_templates::graph;
 use crate::backend::sensitive_ops::VALUE_MAX;
 use crate::backend::sensitive_requests::{registry, Request};
+use crate::drone::access::DroneAccessStore;
 use crate::drone::storage::DroneStore;
 use crate::drone::types::DroneDefinition;
 use crate::drone::versions::graph_hash;
@@ -30,6 +37,61 @@ const HOLD: Duration = Duration::from_secs(30 * 60);
 /// The most payloads held at once. A request that is never decided ends (`prune` in the registry); this is the
 /// same bound, so a flood of fires cannot fill memory with payloads of 64 KB.
 const MAX_HELD: usize = 64;
+
+/// Why the person is asked: the agent does not own the drone, or it is the first run of a graph that reaches outside.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum What {
+    FirstRun,
+    FireNotYours,
+}
+
+impl What {
+    fn fact(self) -> &'static str {
+        match self {
+            What::FirstRun => "first run of a graph that reaches outside AgentMux",
+            What::FireNotYours => "fire of a drone the agent does not own",
+        }
+    }
+}
+
+/// How many of these notices one agent has waiting at once.
+const MAX_PENDING: usize = 2;
+/// How long a graph the person stopped is not asked about again by the same agent.
+const STOPPED_FOR_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// What the person stopped, by agent, drone and graph, and when. In memory, as the requests are.
+static STOPPED: LazyLock<Mutex<HashMap<(String, String, String), i64>>> = LazyLock::new(Mutex::default);
+
+fn stopped() -> std::sync::MutexGuard<'static, HashMap<(String, String, String), i64>> {
+    STOPPED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The first 16 characters of a graph's hash: what a request names the graph by.
+fn graph_fact(hash: &str) -> String {
+    hash.chars().take(16).collect()
+}
+
+/// The person stopped this request in its countdown: remember it against the agent, so the same graph is not asked about again
+/// for 24 hours, and say so in the log.
+pub(crate) fn note_stopped(request: &Request) {
+    let (Some(drone), Some(graph)) = (request.facts.get("drone"), request.facts.get("graph")) else { return };
+    tracing::warn!(agent = %request.requester_slug, drone = %drone, "the person stopped an agent's drone run");
+    stopped().insert((request.requester_slug.clone(), drone.clone(), graph.clone()), agentmux_common::time::now_ms());
+}
+
+/// Whether the agent may ask now: not with two waiting already, and not for a graph the person stopped in the last 24 hours.
+fn may_ask(uid: &str, slug: &str, drone: &str, graph: &str, now_ms: i64) -> Result<(), String> {
+    let waiting = registry().list(uid, false).iter().filter(|r| r.op == "drone_fire" && r.requester_uid == uid && r.status.is_open()).count();
+    if waiting >= MAX_PENDING {
+        return Err(format!("LIMIT: {MAX_PENDING} of your drone runs are waiting for the person; wait for one to be decided"));
+    }
+    let mut all = stopped();
+    all.retain(|_, at| now_ms - *at < STOPPED_FOR_MS);
+    if all.contains_key(&(slug.to_string(), drone.to_string(), graph.to_string())) {
+        return Err("FORBIDDEN: the person stopped this graph of this drone less than 24 hours ago; change the drone, or ask the person".to_string());
+    }
+    Ok(())
+}
 
 struct Held {
     drone_id: String,
@@ -59,28 +121,63 @@ fn payload_fact(input: &Value) -> String {
     format!("{} bytes, sha256 {}", text.len(), digest.iter().take(4).map(|b| format!("{b:02x}")).collect::<String>())
 }
 
-/// File the request for `slug` (whose uid is `uid`) to fire `drone` with `input`, and keep the payload for it.
-pub(crate) async fn ask(state: &AppState, (uid, slug): (&str, &str), drone: &DroneDefinition, input: Value) -> Result<Value, String> {
+/// The calls the graph makes to an outside host, as the banner shows them: each API node by method and place, the ones that
+/// change something first (a read sends the request's own address and any key to that host too). Three are named; the rest are counted.
+fn outside_calls(drone: &DroneDefinition) -> String {
+    let mut calls: Vec<(bool, String)> = Vec::new();
+    for n in drone.graph.nodes.iter().filter(|n| n.data.get("kind").and_then(Value::as_str) == Some("api")) {
+        let method = n.data.get("method").and_then(Value::as_str).unwrap_or("GET").to_ascii_uppercase();
+        let url = n.data.get("url").and_then(Value::as_str).unwrap_or("");
+        let call = (method != "GET" && method != "HEAD", format!("{method} {}", url.split('?').next().unwrap_or(url)));
+        if !calls.contains(&call) {
+            calls.push(call);
+        }
+    }
+    calls.sort_by_key(|(writes, _)| !*writes);
+    if calls.is_empty() {
+        return String::new();
+    }
+    let shown: Vec<&str> = calls.iter().take(3).map(|(_, c)| c.as_str()).collect();
+    let more = calls.len().saturating_sub(3);
+    format!("; calls: {}{}", shown.join(", "), if more > 0 { format!(" +{more} more") } else { String::new() })
+}
+
+/// File the request for `slug` (whose uid is `uid`) to run `drone` with `input`, and keep the payload for it.
+pub(crate) async fn ask(state: &AppState, (uid, slug): (&str, &str), drone: &DroneDefinition, input: Value, what: What) -> Result<Value, String> {
+    let hash = graph_hash(&drone.graph);
+    let (drone_text, graph) = (drone_fact(drone), graph_fact(&hash));
+    may_ask(uid, slug, &drone_text, &graph, agentmux_common::time::now_ms())?;
+    let reaches = match crate::server::drone_agent::why_not_fireable(drone) {
+        Some(why) => format!("outside AgentMux: {why}"),
+        None => "only inside AgentMux".to_string(),
+    };
     let facts = BTreeMap::from([
-        ("drone".to_string(), drone_fact(drone)),
-        ("can_do".to_string(), fit(&can_do(drone))),
+        ("what".to_string(), what.fact().to_string()),
+        ("drone".to_string(), drone_text),
+        ("can_do".to_string(), fit(&format!("{}{}", can_do(drone), outside_calls(drone)))),
+        ("reaches".to_string(), fit(&reaches)),
         ("payload".to_string(), payload_fact(&input)),
+        ("graph".to_string(), graph),
     ]);
-    let filed = crate::server::sensitive_handlers::file_request(state, uid, slug, "drone_fire", &facts, &format!("fire the drone {}", drone.name)).await?;
+    let filed = crate::server::sensitive_handlers::file_request(state, uid, slug, "drone_fire", &facts, &format!("run the drone {}", drone.name)).await?;
     let id = filed.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
     if !id.is_empty() && filed.get("joined") != Some(&json!(true)) {
-        let entry = Held { drone_id: drone.id.clone(), graph_hash: graph_hash(&drone.graph), input, at: std::time::Instant::now() };
+        let entry = Held { drone_id: drone.id.clone(), graph_hash: hash, input, at: std::time::Instant::now() };
         if !hold(&id, entry) {
             // Without its payload the request could only fail at the end of the countdown: withdraw it now and say why.
             let _ = registry().cancel(&id, uid, agentmux_common::time::now_ms());
             return Err("LIMIT: too many drone fires are waiting for an answer; try again when one has been decided".to_string());
         }
     }
+    let why = match what {
+        What::FirstRun => "This is the first run of this graph, and it reaches outside AgentMux, so the person is asked first",
+        What::FireNotYours => "You don't own this drone and weren't given it, so the person is asked first",
+    };
     Ok(json!({
         "asked": true,
         "request_id": id,
         "drone_id": drone.id,
-        "note": "You don't own this drone and weren't given it, so the person is asked first: the super agent reviews it and the person has a countdown to stop it. It runs when the countdown ends unless it is stopped, recorded as you; you are told. Ask the person to give you the drone (Drone pane) to fire it at once."
+        "note": format!("{why}: the super agent reviews it and the person has a countdown to stop it. It runs when the countdown ends unless it is stopped, recorded as you; you are told. After the person lets this graph run, you run the same graph (the same hash) without asking; a change to the drone asks again.")
     }))
 }
 
@@ -131,10 +228,19 @@ pub(crate) async fn run_after_countdown(state: AppState, request: Request) -> Re
     if graph_hash(&drone.graph) != entry.graph_hash {
         return Err(format!("{:?} was edited while the request waited, so it is not what the person saw; ask again", drone.name));
     }
-    if let Some(why) = crate::server::drone_agent::why_not_fireable(&drone) {
-        return Err(format!("an agent can't fire {:?}: {why}", drone.name));
+    if let Some(why) = crate::server::drone_agent::why_check_refuses(&state, &drone) {
+        return Err(format!("the check refuses {:?} for a run an agent starts: {why}", drone.name));
+    }
+    if let Some(why) = crate::server::drone_agent::why_vault_refuses(&state, &drone, &request.requester_slug) {
+        return Err(why);
     }
     let run_id = crate::server::drone_handlers::start_agent_drone_run(&state, &drone, entry.input, &request.requester_uid).await?;
+    // The person's countdown let this agent run this graph: the same graph runs again without asking.
+    if crate::server::drone_agent::calls_a_drone(&drone) {
+        // Its called drones are not in the graph the person saw: the next run asks again.
+    } else if let Err(e) = state.id_store.approval_set(&drone.id, &request.requester_slug, &entry.graph_hash, agentmux_common::time::now_ms()) {
+        tracing::warn!(drone_id = %drone.id, error = %e, "drone run: the person's say was not kept, so the next run asks again");
+    }
     crate::sagas::sensitive_window::tell_askers(&request, &format!("The person didn't stop it: {:?} is running as your fire (run {run_id}). Read it with Drone runs.", drone.name));
     Ok(())
 }

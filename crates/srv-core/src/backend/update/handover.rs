@@ -109,8 +109,10 @@ pub(crate) fn hand_over(plan: &Plan) -> Result<(), String> {
         remove_plan(&plan.base);
         return Err(e);
     }
-    tracing::info!(from = %plan.from, to = %plan.to, "upgrade: the helper is running; stopping this server");
+    // The request first, the line after: the server's shutdown deadline starts at the cancel, and a log that blocks must not
+    // be able to hold it back.
     stop.cancel();
+    tracing::info!(from = %plan.from, to = %plan.to, "upgrade: the helper is running; stopping this server");
     Ok(())
 }
 

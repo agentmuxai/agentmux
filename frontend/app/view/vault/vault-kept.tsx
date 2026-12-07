@@ -8,7 +8,7 @@ import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from 
 
 import { t } from "@/app/i18n/i18n";
 import { VaultSectionBox } from "./vault-section";
-import { loadKept, type KeptSecret } from "./vault-store";
+import { loadKept, vaultReadMemo, type KeptSecret } from "./vault-store";
 
 const MANAGED_IN = ["accounts", "muxbus", "tower", "browser"];
 
@@ -63,16 +63,25 @@ export function VaultKept(props: VaultListSectionProps): JSX.Element {
     const [kept, setKept] = createSignal<KeptSecret[] | null>(null);
     const [error, setError] = createSignal<string | null>(null);
     const visible = () => props.shown && props.open;
-    // Read again each time it is opened: the keychain changes where these secrets are managed, with no event.
+    // Read again each time it is opened, but not when the pane comes back a moment later with the section as it was
+    // (a tab switched away and back): the keychain changes where these secrets are managed, with no event, so it is
+    // the time that bounds it.
+    const readMemo = vaultReadMemo();
     createEffect(
-        on(visible, (v) => {
-            if (!v) return;
+        on([() => props.shown, () => props.open], ([shown, open], prev) => {
+            if (!shown || !open) return;
+            const sameFold = prev?.[1] === true;
+            if (sameFold && kept() !== null && readMemo.fresh()) return;
+            readMemo.start();
             loadKept()
                 .then((list) => {
                     setKept(list);
                     setError(null);
                 })
-                .catch((e) => setError(String(e)));
+                .catch((e) => {
+                    readMemo.failed();
+                    setError(String(e));
+                });
         })
     );
     const rows = createMemo(() => (kept() ?? []).filter((k) => keptMatches(k, props.filter)));

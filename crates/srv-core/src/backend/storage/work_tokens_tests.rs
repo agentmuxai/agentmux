@@ -71,6 +71,22 @@ fn the_detail_splits_the_tally_by_stage_cause_and_agent_with_the_waste_beside_it
 }
 
 #[test]
+fn a_task_with_rounds_and_no_counted_calls_still_shows_them() {
+    let (_d, s) = store_with_task();
+    s.work_event_add(&WorkEvent { work_id: "t1".into(), at: 3000, kind: "sent_back".into(), ..Default::default() }).unwrap();
+    let d = s.work_tokens_detail("t1").unwrap().unwrap();
+    assert_eq!(d.line(), "tokens: none counted yet, rework 1");
+    let text = d.text("#1");
+    assert!(text.contains("Nothing counted for this task yet."), "{text}");
+    assert!(text.contains("Waste signals: rework rounds 1, CI rounds 0"), "{text}");
+    // Nothing at all stays the short notice.
+    let (_d2, s2) = store_with_task();
+    let empty = s2.work_tokens_detail("t1").unwrap().unwrap();
+    assert_eq!(empty.line(), "tokens: none counted yet");
+    assert!(!empty.text("#1").contains("Waste signals"));
+}
+
+#[test]
 fn the_line_is_one_short_sentence_of_counts() {
     let (_d, s) = store_with_task();
     assert_eq!(s.work_tokens_detail("t1").unwrap().unwrap().line(), "tokens: none counted yet");

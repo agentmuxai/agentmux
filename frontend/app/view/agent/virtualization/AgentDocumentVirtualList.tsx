@@ -69,6 +69,7 @@ import { inFlowState, ROW_GAP_PX, type ExpansionState } from "@/app/store/agent-
 import { blockAgentName } from "@/app/block/block-agent-name";
 import { liftedEarlyLine, logDrawnAheadShow, logShowCover } from "@/app/block/pane-cover-log";
 import { useSearchPaint } from "../search/search-paint";
+import { entryCssHeight } from "./entry-height";
 import { skeletonRows } from "./skeleton-band";
 import { partitionKeepingHead } from "./stable-head";
 import {
@@ -350,7 +351,7 @@ function useTailRowHeights(props: AgentDocumentVirtualListProps, s: ListState): 
             for (const entry of entries) {
                 const node = untrack(() => s.tailRowNode.get(entry.target)?.());
                 if (!node) continue;
-                const cssPx = entry.target.getBoundingClientRect().height / (zoom || 1); // perf:allow-layout-read — tail ResizeObserver callback (layout clean)
+                const cssPx = entryCssHeight(entry, zoom);
                 if (!Number.isFinite(cssPx) || cssPx <= 0) continue;
                 s.tailHeights.set(node.id, { px: cssPx, node, state: inFlowState(currentExpansion(node, docState)) });
             }
@@ -1060,7 +1061,7 @@ function createMeasureObserver(
             for (const entry of entries) {
                 const nodeId = elNodeId.get(entry.target);
                 if (!nodeId) continue;
-                const cssPx = entry.target.getBoundingClientRect().height / (zoom || 1); // perf:allow-layout-read — measure ResizeObserver callback (layout clean)
+                const cssPx = entryCssHeight(entry, zoom);
                 rows.push({ nodeId, state: inFlowState(snap?.expansion.get(nodeId)), cssPx });
             }
             if (rows.length === 0) return;

@@ -25,6 +25,9 @@ use crate::backend::agent_archive::place::{self, NoteFacts};
 use crate::backend::agent_archive::{ArchiveReader, Limits, SignatureState};
 
 pub(crate) mod moved;
+mod origin;
+
+use origin::Origin;
 
 /// The audit entry's action.
 const AUDIT_ACTION: &str = "agent.import";
@@ -68,14 +71,14 @@ struct Plan {
     sessions: Vec<(String, u64)>,
     /// What the person's approval says about a paid model route the archive names, empty when it names none that works here.
     route_line: String,
+    /// Whose archive it is by the pins here: only a pinned computer is worded as verified.
+    origin: Origin,
 }
 
-fn signature_line(s: &SignatureState) -> &'static str {
-    match s {
-        SignatureState::Unsigned => "not signed",
-        SignatureState::Valid { .. } => "signed by the computer that wrote it",
-        SignatureState::Invalid => "its signature does not verify",
-    }
+/// What the archive says of where it is from, in words: "verified" only when a pin here holds the key that signed it. What the
+/// archive calls its computer is quoted, never stated.
+fn origin_line(plan: &Plan, loaded: &Loaded) -> String {
+    plan.origin.line(&one_line(&loaded.manifest.source.host_hint, 40))
 }
 
 async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>, req: ImportAgentRequest) -> Result<serde_json::Value, SpawnError> {
@@ -115,17 +118,17 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
     let size: u64 = plan.sessions.iter().chain(plan.memory.iter()).map(|(_, n)| n).sum();
     let headline = format!("{} is importing an agent, {}", one_line(&leader.def.name, 60), one_line(&plan.name, 60));
     let body = format!(
-        "From an archive written on {} ({}), {} signed. It adds {} memory files and {} conversations ({} MiB) to My Agents as {}, stopped: nothing starts until someone starts it. The history is carried as it is.",
-        one_line(&loaded.manifest.source.host_hint, 40),
+        "From an archive ({}) {}. It adds {} memory files and {} conversations ({} MiB) to My Agents as {}, stopped: nothing starts until someone starts it. The history is carried as it is.",
         one_line(&loaded.manifest.source.os, 12),
-        signature_line(&loaded.signature),
+        origin_line(&plan, &loaded),
         plan.memory.len(),
         plan.sessions.len(),
         (size >> 20).max(1),
         one_line(&plan.name, 60),
     ) + &plan.route_line;
     // An archive that names a paid route is asked about every time: a waiver for the person's own turn does not cover who pays.
-    announce_start(state, &leader, &req.user_instruction, !plan.route_line.is_empty(), headline, body, "").await?;
+    // So is one that is not from a computer pinned here: the person sees that it is from an unknown computer, and Stop it is theirs.
+    announce_start(state, &leader, &req.user_instruction, !plan.route_line.is_empty() || !plan.origin.verified(), headline, body, "").await?;
 
     let st = state.clone();
     let path = file;
@@ -192,10 +195,12 @@ fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&
     if crate::backend::runtime_adapter::RuntimeKind::of_agent_type(&definition.agent_type) != crate::backend::runtime_adapter::RuntimeKind::Host {
         blockers.push("this is a container agent; importing one arrives with the container step of the move build".to_string());
     }
-    match &loaded.signature {
-        SignatureState::Invalid => blockers.push("the archive's signature does not verify: it was changed after it was written, or not written by the computer it names".to_string()),
-        SignatureState::Unsigned => warnings.push("the archive is not signed, so nothing says which computer wrote it".to_string()),
-        SignatureState::Valid { .. } => {}
+    let origin = origin::of(state, &loaded.signature);
+    match &origin {
+        Origin::Invalid => blockers.push("the archive's signature does not verify: it was changed after it was written, or not written by the computer it names".to_string()),
+        Origin::Unsigned => warnings.push("the archive is not signed, so nothing says which computer wrote it".to_string()),
+        Origin::Unpinned => warnings.push("the archive is from an unknown computer: its signature matches the key it carries, and no computer pinned here has that key, so nothing says whose it is".to_string()),
+        Origin::Pinned { .. } => {}
     }
     if !loaded.parsed.dropped.is_empty() {
         warnings.push(format!("settings in the archive that were not taken (they arrive at this computer's defaults): {}", loaded.parsed.dropped.join(", ")));
@@ -241,7 +246,7 @@ fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&
             sessions.push((part.path.clone(), part.size));
         }
     }
-    Ok(Plan { mode, uid, name, definition, blockers, warnings, memory, sessions, route_line })
+    Ok(Plan { mode, uid, name, definition, blockers, warnings, memory, sessions, route_line, origin })
 }
 
 /// What `apply` made beyond the plan.
@@ -319,7 +324,7 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
         host_hint: loaded.manifest.source.host_hint.clone(),
         os: loaded.manifest.source.os.clone(),
         app_version: loaded.manifest.source.app_version.clone(),
-        signature: signature_line(&loaded.signature).to_string(),
+        signature: origin_line(&plan, loaded),
         dropped: loaded.parsed.dropped.clone(),
         memory_files: plan.memory.len(),
         sessions: plan.sessions.len(),
@@ -435,7 +440,8 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
             "os": loaded.manifest.source.os,
             "app_version": loaded.manifest.source.app_version,
             "written_at": loaded.manifest.created_at,
-            "signature": signature_line(&loaded.signature),
+            "signature": origin_line(plan, loaded),
+            "verified": plan.origin.verified(),
         },
         "carries": { "memory_files": plan.memory.len(), "memory_bytes": sum(&plan.memory), "conversations": plan.sessions.len(), "conversation_bytes": sum(&plan.sessions) },
         "dropped_settings": loaded.parsed.dropped,

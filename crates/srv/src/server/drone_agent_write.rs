@@ -59,6 +59,14 @@ fn refuse_host_run(graph: &DroneGraph) -> Result<(), String> {
     ))
 }
 
+/// A graph an agent saves reads only the Vault keys the agent could use itself.
+fn refuse_unusable_vault(state: &AppState, graph: &DroneGraph, agent: &str) -> Result<(), String> {
+    match super::vault_refusal(state, graph, agent) {
+        Some(why) => Err(format!("INVALID_ARG: the graph was not saved: {why}")),
+        None => Ok(()),
+    }
+}
+
 /// A node with no position of its own is placed: the nodes of a graph that has none go in columns by how far they are from a
 /// start, so an agent never computes coordinates and what it made opens tidy. A graph with any position of its own is left as it is.
 pub(super) fn lay_out(graph: &mut DroneGraph) {
@@ -135,6 +143,7 @@ fn create_with(state: &AppState, who: (&str, &str), body: &Value, templates: Opt
         return Err(format!("INVALID_ARG: a drone named {:?} exists already (id {other}); a name picks one drone, so choose another", drone.name));
     }
     refuse_host_run(&drone.graph)?;
+    refuse_unusable_vault(state, &drone.graph, who.1)?;
     let fields = trigger_fields_of(body)?.unwrap_or_else(by_hand_fields);
     let report = check_graph(state, &drone.graph, &fields, None);
     if !report.ok() {
@@ -224,6 +233,7 @@ pub(super) fn update(state: &AppState, who: (&str, &str), body: &Value) -> Resul
     let report = match new_graph {
         Some(mut graph) => {
             refuse_host_run(&graph)?;
+            refuse_unusable_vault(state, &graph, who.1)?;
             let fields = match trigger_fields_of(body)? {
                 Some(f) => f,
                 None => payload_fields(state, &drone.id),

@@ -94,7 +94,7 @@ fn go_ahead(state: &AppState, request_id: &str, no_reviewer: bool) {
     }
     // Answered meanwhile: the super agent's answer stands.
     let Ok(request) = requests::registry().fallback(request_id, now_ms()) else { return };
-    let window_secs = spec.fallback_window_secs();
+    let window_secs = spec.fallback_window_secs_for(&request.facts);
     if let Err(e) = window::open(state, request_id, Duration::from_secs(window_secs)) {
         tracing::warn!(request_id, error = %e, "sensitive request: the fallback countdown did not start");
         crate::server::app_api::desktop::settled(&request, crate::server::app_api::desktop_group::Settled::Ended);

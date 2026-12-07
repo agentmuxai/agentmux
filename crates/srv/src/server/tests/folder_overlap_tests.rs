@@ -354,4 +354,35 @@ async fn what_ends_with_the_hour_runs_when_the_hour_is_up() {
     assert!(!done.load(std::sync::atomic::Ordering::SeqCst), "not before");
     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     assert!(done.load(std::sync::atomic::Ordering::SeqCst), "after the hour");
+
+#[tokio::test]
+async fn an_update_that_was_refused_can_be_asked_about_gone_ahead_with_and_then_passes() {
+    let f = fleet();
+    let calm = save(&f.state, "Calm", "container", &f.path("calm"), "[]");
+    let writable = json!([format!("{}:/data", f.path("shared/work"))]).to_string();
+    let update = json!({ "id": calm, "name": "Calm", "icon": "X", "provider": "claude", "agent_type": "container", "working_directory": f.path("calm"), "container_volumes": writable });
+    let pair = AskRequest { host: f.host.clone(), container: calm.clone() };
+    let say = |now: u64| ask(&f.state, &lead(), &pair, now).unwrap()["status"].clone();
+
+    assert_eq!(say(agentmux_common::time::now_ms_u64()), json!("not_needed"), "nothing was refused yet and the saved folders share none");
+    let (_, error) = call(&f.state, agent(), "updateagent", update.clone()).await;
+    assert!(error.contains("Hosty (host) and Calm (container) share a folder"), "{error}");
+
+    assert_eq!(say(agentmux_common::time::now_ms_u64()), json!("asked"), "the refused pair is asked about, checked against what was proposed");
+    let both = json!({ "host_id": f.host, "container_id": calm });
+    let (_, error) = call(&f.state, window(), "folderoverlapaccept", both).await;
+    assert!(error.is_empty(), "{error}");
+    assert_eq!(say(agentmux_common::time::now_ms_u64()), json!("chosen"));
+
+    let (_, error) = call(&f.state, agent(), "updateagent", update).await;
+    assert!(error.is_empty(), "the retried update passes after the go-ahead: {error}");
+}
+
+#[test]
+fn a_refusal_stops_counting_after_an_hour() {
+    let (host, container) = (format!("h-{}", uuid::Uuid::new_v4().simple()), format!("c-{}", uuid::Uuid::new_v4().simple()));
+    assert!(!overlap::was_refused(&host, &container, 1_000));
+    overlap::note_refused_for_test(&host, &container, 1_000);
+    assert!(overlap::was_refused(&host, &container, 1_000 + 3_599_000));
+    assert!(!overlap::was_refused(&host, &container, 1_000 + 3_600_000));
 }

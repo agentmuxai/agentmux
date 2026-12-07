@@ -376,6 +376,11 @@ scripts/linux-branch-check.sh stop                                      # stop w
 - **`task dev`'s window starts titled plain `"AgentMux"`** even for a
   perfectly healthy launch, before init finishes (§3) — don't read that as a
   problem on its own.
+- **A `node_modules` that is a junction or symlink to another clone's is left alone.** `task dev` and `task init`
+  install through `scripts/npm-ci.mjs`: `npm ci` empties `node_modules` first and follows a link, which wiped the
+  packages of the clone the link pointed at. With a link it prints `npm ci skipped: node_modules is a link to ...`
+  and carries on with the linked packages; to install a copy of its own, `rmdir node_modules` (the link, not the
+  target) and run `task init`.
 - **Other agents' sessions on the same host are normal, not a bug.** Seeing
   other `Lark`/`Korp`/etc.-titled windows, or other `node.exe`/`cargo.exe`
   processes with high memory, is expected on a shared host — don't clean

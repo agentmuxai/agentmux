@@ -186,6 +186,14 @@ const storeBelowFloor = (m: MaintenanceState): RowSpec[] =>
           })
         : none;
 
+/** Other instances of this install stay on their old version after the restart: which, and the command that moves one (the CLI's `update --check` says the same). */
+export const behindText = (behind: string[]): string => {
+    const channel = behind[0]?.split(" ")[0] ?? "";
+    return `Other instances on this install stay on their old version until they restart: ${behind.join(", ")}. \`agentmux --channel ${channel} restart\` moves one.`;
+};
+
+const behind = (m: MaintenanceState): RowSpec[] => (m.behind().length > 0 ? one({ tone: "dim", text: behindText(m.behind()), actions: [] }) : none);
+
 const downloadBlocked = (m: MaintenanceState): RowSpec[] => (m.downloadBlocked() ? one({ tone: "dim", text: m.downloadBlocked()!, actions: [] }) : none);
 
 const startError = (m: MaintenanceState): RowSpec[] => (m.startError() ? one({ tone: "error", text: m.startError()!, actions: [] }) : none);
@@ -196,6 +204,7 @@ export const NOTICE_ROWS: RowDef[] = [
     { id: "ready-error", rows: readyError },
     { id: "install-first", rows: installFirst },
     { id: "store-below-floor", rows: storeBelowFloor },
+    { id: "behind", rows: behind },
     { id: "download-blocked", rows: downloadBlocked },
     { id: "start-error", rows: startError },
 ];

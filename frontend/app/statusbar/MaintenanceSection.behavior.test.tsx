@@ -291,6 +291,18 @@ describe("a release srv found", () => {
         await click("Get v0.58.0");
         await snapshot("release-install-first");
     });
+
+    it("says which other instances of a Headless install stay on their old version, and how to move one", async () => {
+        feed(downloading("ready", { folder: "/h/.agentmux/headless/updates/0.59.27" }, { ...PORTABLE, behind: ["work runs 0.59.25", "test runs 0.59.26"] }));
+        await mount();
+        const text = host.textContent ?? "";
+        expect(text).toContain("work runs 0.59.25, test runs 0.59.26");
+        expect(text).toContain("`agentmux --channel work restart` moves one.");
+        // Nothing to say when no other instance is behind.
+        feed(downloading("ready", { folder: "/h/.agentmux/headless/updates/0.59.27" }));
+        await flush();
+        expect(host.textContent ?? "").not.toContain("stay on their old version");
+    });
 });
 
 describe("a Microsoft Store install", () => {

@@ -31,6 +31,13 @@ const DEMO = process.env.DEMO_DIR || "D:/demo/acme-web";
 const ROOT = DEMO.replace(/[\\/]+$/, "").replace(/\\/g, "/").replace(/\/[^/]+$/, "");
 
 /** The window at a size where eight panes have room: the same 16:10 as the other whole-window shots, larger. */
+/**
+ * The terminal font size (px) a scene's terminals use. A terminal draws on a canvas that the chrome zoom does not scale, and in a
+ * 2x capture it came out about twice the size of the text around it (the first run, 15 px against the panes' own text), so it is
+ * set to read like the rest of the frame.
+ */
+export const SCENE_TERM_FONT_SIZE = 7;
+
 export const SCENE_VIEWPORT = { width: 1920, height: 1200, scale: CAPTURE_SCALE };
 const CHROME_ZOOM_KEY = "agentmux:chrome-zoom";
 const BLOCK_IDS = `[...document.querySelectorAll('.pane-stack [data-blockid]')].map(e => e.getAttribute('data-blockid'))`;
@@ -199,6 +206,9 @@ function sceneShot(scene) {
                     id = await openWidgetPane(session, p.view);
                 }
                 blocks[p.key] = id;
+                // A terminal in the size of the text around it; an editor shows whole lines (a patch's lines are short), never wrapped fragments.
+                const meta = p.view === "term" ? { "term:fontsize": SCENE_TERM_FONT_SIZE } : p.view === "editor" ? { "editor:word_wrap": false } : null;
+                if (meta) await session.evaluate(`RpcApi.SetMetaCommand(TabRpcClient, { oref: "block:${id}", meta: ${JSON.stringify(meta)} })`);
                 if (p.run) terminals.push({ id, run: p.run });
             }
             // A scene that shows the picker leaves one open, after the agents it started.
