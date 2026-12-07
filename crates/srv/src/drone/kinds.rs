@@ -58,10 +58,14 @@ pub struct Param {
     pub max: Option<f64>,
     /// Written in the graph: a `{{reference}}` here is refused, because a value from outside must not choose it.
     pub fixed: bool,
+    /// The executor fills `{{references}}` in here when it runs: a text, or a field that takes any type and reads a template.
+    /// A number, an object, a list or a choice is read as written, so a reference there is not a value, it is a setting lost
+    /// at run time (a turn limit that is `{{var.turns}}` is no limit).
+    pub resolves: bool,
 }
 
 const fn p(name: &'static str, ty: Ty, title: &'static str, description: &'static str) -> Param {
-    Param { name, ty, required: false, title, description, default: None, choices: &[], min: None, max: None, fixed: false }
+    Param { name, ty, required: false, title, description, default: None, choices: &[], min: None, max: None, fixed: false, resolves: matches!(ty, Ty::Text | Ty::Any) }
 }
 
 impl Param {
@@ -79,6 +83,12 @@ impl Param {
     }
     const fn choices(mut self, choices: &'static [&'static str]) -> Self {
         self.choices = choices;
+        self.resolves = false;
+        self
+    }
+    /// A field that takes any type, but whose executor reads it as written.
+    const fn as_written(mut self) -> Self {
+        self.resolves = false;
         self
     }
     const fn range(mut self, min: f64, max: f64) -> Self {
@@ -153,7 +163,7 @@ const AGENT: &[Param] = &[
         .default(r#"{"identityId":"","memoryId":"","instanceName":"","workingDirectory":""}"#),
     p("output_schema", Ty::Object, "Answer shape", "A schema the agent's answer must fit (types string, number, boolean, enum, max); the answer is read as {{this.output}} and its fields."),
     p("max_turns", Ty::Int, "Turn limit", "At most this many turns.").range(1.0, 1000.0),
-    p("allow_commands", Ty::Any, "Allowed commands", "true, or a list of command lines the agent may run. Any value here makes the node write outside AgentMux for the Rule of Two."),
+    p("allow_commands", Ty::Any, "Allowed commands", "true, or a list of command lines the agent may run. Any value here makes the node write outside AgentMux for the Rule of Two.").as_written(),
     TIMEOUT,
 ];
 const MESSAGE: &[Param] = &[
