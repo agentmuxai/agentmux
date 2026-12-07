@@ -334,6 +334,29 @@ function releaseOffGuides(model: LayoutModel, nodeId: unknown): boolean {
     return true;
 }
 
+/** A release the container's own drop target sees (an inner pane's target sees it first when there is one). */
+function dropOnContainer(model: LayoutModel, nodeId: unknown, innermost: boolean, input: { clientX: number; clientY: number }): void {
+    // An inner pane's handler marked this release for the tear-off: keep the mark.
+    if (isSelfRelease(getCurrentDragPayload())) return;
+    // Released over the dragged pane itself (the only place with no ghost): the pane tears off
+    // here, as a release outside the window does. The payload stays, marked, for the
+    // cross-window monitor (app/drag/pane-self-release.ts).
+    if (releaseOverOwnPane(model, nodeId, innermost, input)) return;
+    if (releaseOffGuides(model, nodeId)) return;
+    // Catches drops that landed in a dead spot. Clearing the
+    // payload here is critical — without it, the cross-window
+    // dragend monitor (CrossWindowDragMonitor.win32.tsx) would
+    // see a still-set payload and either return-to-source or
+    // (in some race paths) trigger an unwanted tear-off.
+    setCurrentDragPayload(null);
+    // Only act when this container is the innermost matched
+    // target — for drops on an inner overlay-node, that node's
+    // own onDrop already handled the commit/redock, and running
+    // it twice here would double-commit (or double-redock).
+    if (!innermost) return;
+    commitPlacement(model);
+}
+
 export interface OverlayNodeWrapperProps {
     layoutModel: LayoutModel;
 }
@@ -425,26 +448,8 @@ export const OverlayNodeWrapper = (props: OverlayNodeWrapperProps) => {
                 leaveOwnPane(props.layoutModel);
             },
             onDrop: ({ source, location }) => {
-                // An inner pane's handler marked this release for the tear-off: keep the mark.
-                if (isSelfRelease(getCurrentDragPayload())) return;
-                // Released over the dragged pane itself (the only place with no ghost): the pane tears off
-                // here, as a release outside the window does. The payload stays, marked, for the
-                // cross-window monitor (app/drag/pane-self-release.ts).
                 const innermost = location.current.dropTargets[0]?.element === overlayContainerRef;
-                if (releaseOverOwnPane(props.layoutModel, source.data.nodeId, innermost, location.current.input)) return;
-                if (releaseOffGuides(props.layoutModel, source.data.nodeId)) return;
-                // Catches drops that landed in a dead spot. Clearing the
-                // payload here is critical — without it, the cross-window
-                // dragend monitor (CrossWindowDragMonitor.win32.tsx) would
-                // see a still-set payload and either return-to-source or
-                // (in some race paths) trigger an unwanted tear-off.
-                setCurrentDragPayload(null);
-                // Only act when this container is the innermost matched
-                // target — for drops on an inner overlay-node, that node's
-                // own onDrop already handled the commit/redock, and running
-                // it twice here would double-commit (or double-redock).
-                if (location.current.dropTargets[0]?.element !== overlayContainerRef) return;
-                commitPlacement(props.layoutModel);
+                dropOnContainer(props.layoutModel, source.data.nodeId, innermost, location.current.input);
             },
         });
         onCleanup(cleanup);
