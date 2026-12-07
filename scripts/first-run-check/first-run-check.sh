@@ -7,7 +7,7 @@
 # Usage: first-run-check.sh [--goal agent,container] [--out DIR] [--agentmux PATH] [--install] [--expect report|ready]
 #   --goal       what the person wants to do first: agent, container, or both separated by a comma (default: agent)
 #   --out        where result.json and check.json go (default: ./first-run-check-out)
-#   --agentmux   the agentmux program (default: agentmux on the PATH, then ~/.local/bin/agentmux)
+#   --agentmux   the agentmux program (default: agentmux on the PATH, then ~/.local/bin/agentmux; after --install, agentmux-headless first)
 #   --install    first install AgentMux Headless with scripts/install/install.sh beside this folder
 #   --expect     report (default): record the baseline and exit 0 whatever the machine lacks
 #                ready: the machine is meant to be set up: exit 1 when any step is not done (a release check)
@@ -49,7 +49,11 @@ if [ "$INSTALL" = 1 ]; then
 fi
 
 if [ -z "$AGENTMUX" ]; then
-    if command -v agentmux > /dev/null 2>&1; then AGENTMUX=agentmux
+    # The headless installer names its program agentmux-headless and leaves a desktop launcher called agentmux alone, so after
+    # --install the program just installed is that one, even when an agentmux is also on the PATH.
+    if [ "$INSTALL" = 1 ] && command -v agentmux-headless > /dev/null 2>&1; then AGENTMUX=agentmux-headless
+    elif [ "$INSTALL" = 1 ] && [ -x "$HOME/.local/bin/agentmux-headless" ]; then AGENTMUX="$HOME/.local/bin/agentmux-headless"
+    elif command -v agentmux > /dev/null 2>&1; then AGENTMUX=agentmux
     elif [ -x "$HOME/.local/bin/agentmux" ]; then AGENTMUX="$HOME/.local/bin/agentmux"
     else echo "first-run-check: no agentmux program found (give --agentmux, or --install)" >&2; exit 2
     fi
