@@ -98,10 +98,11 @@ function parseBroadcastHeader(
 
 /**
  * The mark srv puts in front of what the person typed, for the model: `[USER:FROM=user TS=<secs>]` on its own line
+ * (or `[USER:FROM=user VIA=chat TS=<secs>]` for their message from a Chat pane)
  * (`user_turn_message`, `crates/srv-core/src/backend/reactive/sanitize.rs`). The record stores the words without it;
  * this drops it from a record that kept it, so the pane shows what was typed. Only the exact shape counts.
  */
-const USER_MARK_RE = /^\[USER:FROM=user TS=\d+\]\r?\n/;
+const USER_MARK_RE = /^\[USER:FROM=user (?:VIA=chat )?TS=\d+\]\r?\n/;
 
 export function stripUserMark(message: string): string {
     return message.replace(USER_MARK_RE, "");

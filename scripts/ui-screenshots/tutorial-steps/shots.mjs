@@ -97,11 +97,20 @@ const cardsOnScreen = (blockId, titles) => `(() => {
     if (!pane) return "the board pane is gone";
     for (const title of ${JSON.stringify(titles)}) {
         const at = title.slice(0, 24);
-        const el = [...pane.querySelectorAll("*")].filter((e) => (e.innerText ?? "").includes(at)).pop();
-        if (!el) return "no card starts " + JSON.stringify(at);
-        const b = el.getBoundingClientRect();
-        const hit = document.elementFromPoint(b.x + Math.min(b.width / 2, 40), b.y + Math.min(b.height / 2, 8));
-        if (!hit || !pane.contains(hit)) return JSON.stringify(at) + " is cut off";
+        // A task can be drawn more than once (once under Backlog and again under In progress, once its agent has started): the deepest
+        // element of each copy is its card, and the card is on screen when any copy is.
+        const copies = [...pane.querySelectorAll("*")].filter((e) => (e.innerText ?? "").includes(at) && ![...e.children].some((c) => (c.innerText ?? "").includes(at)));
+        if (!copies.length) return "no card starts " + JSON.stringify(at);
+        const onScreen = (el) => {
+            const b = el.getBoundingClientRect();
+            const hit = document.elementFromPoint(b.x + Math.min(b.width / 2, 40), b.y + Math.min(b.height / 2, 8));
+            return Boolean(hit && pane.contains(hit));
+        };
+        if (!copies.some(onScreen)) {
+            const p = pane.getBoundingClientRect();
+            const b = copies[0].getBoundingClientRect();
+            return JSON.stringify(at) + " is cut off (its top is at " + Math.round(b.y) + " and its height " + Math.round(b.height) + "; the board runs from " + Math.round(p.y) + " to " + Math.round(p.bottom) + ")";
+        }
     }
     return true;
 })()`;

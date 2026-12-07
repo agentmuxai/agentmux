@@ -42,4 +42,10 @@ delivered_ms?: number,
 /**
  * Seconds a held message waited before it was replayed.
  */
-held_for_s?: number, };
+held_for_s?: number, 
+/**
+ * The Chat conversation the message came through (`VIA=chat`). With `kind` `user` it is the signed-in person's
+ * own direct message to one agent, typed in their Chat pane: their words, but not typed in the agent's pane.
+ * Set only by srv, from the window's proof.
+ */
+chat?: string, };

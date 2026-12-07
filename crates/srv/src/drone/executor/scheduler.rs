@@ -586,10 +586,11 @@ impl<'a> Scheduler<'a> {
     /// states it ends with carry too.
     async fn begin_block(&mut self, node: &'a FlowNode) -> i64 {
         let id = node.id.as_str();
-        let _ = self.tx.send(RunEvent::BlockStarted { run_id: self.run_id.to_string(), block_id: id.to_string() });
         let started_at = now_ms();
         let running = BlockState { status: "running".to_string(), output: None, error: None, started_at: Some(started_at), completed_at: None };
+        // The state first: whoever reads the states when the event arrives (the run's row) finds this block in them.
         mark_state(self.states, id, running).await;
+        let _ = self.tx.send(RunEvent::BlockStarted { run_id: self.run_id.to_string(), block_id: id.to_string() });
         started_at
     }
 
@@ -615,8 +616,8 @@ impl<'a> Scheduler<'a> {
                 *self.spent_by.entry(id).or_default() += cost;
                 self.scope.outputs.insert(id.to_string(), output.clone());
                 self.mark_bits(node, kind);
-                let _ = self.tx.send(RunEvent::BlockDone { run_id: self.run_id.to_string(), block_id: id.to_string(), output: output.clone() });
                 mark_state(self.states, id, state("done", Some(output.clone()), None, true)).await;
+                let _ = self.tx.send(RunEvent::BlockDone { run_id: self.run_id.to_string(), block_id: id.to_string(), output: output.clone() });
                 if matches!(kind, BlockKind::Response) {
                     // Response emits `{ "value": <resolved-template> }`; the run's
                     // output is the bare value, not the wrapper.
@@ -629,8 +630,8 @@ impl<'a> Scheduler<'a> {
                 Err(e)
             }
             Err(e) => {
-                let _ = self.tx.send(RunEvent::BlockError { run_id: self.run_id.to_string(), block_id: id.to_string(), error: e.clone() });
                 mark_state(self.states, id, state("error", failed_cost, Some(e.clone()), true)).await;
+                let _ = self.tx.send(RunEvent::BlockError { run_id: self.run_id.to_string(), block_id: id.to_string(), error: e.clone() });
                 Err(format!("block {id} failed: {e}"))
             }
         }
