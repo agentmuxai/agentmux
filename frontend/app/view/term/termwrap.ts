@@ -32,6 +32,7 @@ import { markStart, markEnd } from "@/perf";
 import * as wedge from "./parser-wedge";
 import { PredictiveEcho } from "./predictive-echo";
 import { resolveTermScrollSensitivity } from "./termscrollsensitivity";
+import { installFaintAsColour } from "./termfaint";
 import { paintRows, resizeAndPaint } from "./term-paint";
 import { resumeOffsetAfterTrim } from "./term-resume-offset";
 import { claimTermRenderer, forgetTermRenderer, setTermRendererOf } from "@/app/store/term-renderer";
@@ -179,6 +180,8 @@ export class TermWrap {
             smoothScrollDuration: 0,
             scrollSensitivity,
         });
+        // Faint (SGR 2) text is a plain colour here: xterm's WebGL renderer draws it on a black band when the pane is transparent (#49370).
+        installFaintAsColour(this.terminal);
         // Reverse-wraparound (DECSET ?45): Backspace at column 0 of a soft-wrapped
         // line moves to the END of the previous row, matching real terminals.
         // bash/readline emits a bare BS (0x08) for the cross-wrap delete and relies
