@@ -442,6 +442,39 @@ mod tests {
         }
     }
 
+    /// What the canvas needs of the registry, as a file the frontend reads: each kind's defaults and its fields' headings and notes.
+    /// A test there checks the block registry's own defaults against it, so the two cannot drift apart unseen.
+    fn frontend_view() -> Value {
+        let kinds: Vec<Value> = KINDS
+            .iter()
+            .map(|k| {
+                let params: Vec<Value> = k
+                    .params
+                    .iter()
+                    .map(|p| {
+                        json!({ "name": p.name, "title": p.title, "description": p.description, "required": p.required, "fixed": p.fixed, "choices": p.choices })
+                    })
+                    .collect();
+                json!({ "kind": k.name, "defaults": k.defaults(), "params": params })
+            })
+            .collect();
+        json!({ "kinds": kinds })
+    }
+
+    #[test]
+    fn the_file_the_canvas_reads_is_what_the_registry_says() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../frontend/app/view/drone/drone-kinds.generated.json");
+        let want = serde_json::to_string_pretty(&frontend_view()).unwrap() + "
+";
+        if std::env::var("UPDATE_DRONE_KINDS").is_ok() {
+            std::fs::write(path, &want).unwrap();
+        }
+        let have = std::fs::read_to_string(path).unwrap_or_default().replace("
+", "
+");
+        assert_eq!(have, want, "regenerate it: UPDATE_DRONE_KINDS=1 cargo test -p agentmux-srv the_file_the_canvas_reads");
+    }
+
     #[test]
     fn a_misspelled_kind_is_met_with_the_nearest_one() {
         assert_eq!(nearest("agnet", KINDS.iter().map(|k| k.name)), Some("agent"));
