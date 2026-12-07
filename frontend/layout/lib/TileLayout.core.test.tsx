@@ -988,6 +988,24 @@ describe("createTileLayout: a tile", () => {
             expect(h.toPng).not.toHaveBeenCalled();
         });
 
+        it("still makes the picture when the header was clicked before the rest was over, and not while the button was down", async () => {
+            vi.useFakeTimers();
+            const { el } = mountWithTile(makePlatform());
+            const gap = el.querySelector(".gap")!;
+            gap.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+            await vi.advanceTimersByTimeAsync(100);
+            gap.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+            // The button is down across the instant the rest would have ended: nothing is drawn then.
+            await vi.advanceTimersByTimeAsync(DRAG_PREVIEW_HOVER_MS - 100 + 20);
+            expect(h.toPng).not.toHaveBeenCalled();
+            gap.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+            // The time the rest had left (150 ms) runs from the release.
+            await vi.advanceTimersByTimeAsync(DRAG_PREVIEW_HOVER_MS - 100 - 1);
+            expect(h.toPng).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(1);
+            expect(h.toPng).toHaveBeenCalledTimes(1);
+        });
+
         it("leaves an image it can't inline blank, and a failed picture is a warning, not an unhandled rejection", async () => {
             const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
             const unhandled = vi.fn();
