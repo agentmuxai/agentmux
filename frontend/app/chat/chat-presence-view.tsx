@@ -10,6 +10,7 @@
 import type { ChatPresenceState } from "@/types/rpc/ChatPresenceState";
 import type { ChatPrincipal } from "@/types/rpc/ChatPrincipal";
 import { Show, type JSX } from "solid-js";
+import { tip } from "@/app/element/tip";
 import { chatMe, chatPresence } from "./chat-service";
 import { typingText } from "./chat-presence";
 import "./chat-presence.scss";
@@ -36,8 +37,7 @@ export function ChatPresenceDot(props: { conversation: string; principal: ChatPr
             class="chat-presence-dot"
             data-state={state()}
             role="img"
-            aria-label={presenceLabel(state(), props.principal)}
-            title={presenceLabel(state(), props.principal)}
+            {...tip(presenceLabel(state(), props.principal), { label: true })}
         />
     );
 }
