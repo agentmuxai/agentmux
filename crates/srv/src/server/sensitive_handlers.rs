@@ -131,11 +131,12 @@ async fn act_inner(state: &AppState, uid: &str, slug: &str, action: &str, body: 
                 return Err(format!("{} can't be run from here yet, so it isn't approved", spec.label));
             }
             requests::registry().approve(&id, slug, now_ms())?;
-            let view = window::open(state, &id, Duration::from_secs(spec.window_secs))?;
+            let secs = spec.window_secs_for(&request.facts);
+            let view = window::open(state, &id, Duration::from_secs(secs))?;
             if !crate::server::app_api::desktop::holds_progress_notes(&request) {
-                window::tell_askers(&request, &approved_note(&request, slug, spec.window_secs));
+                window::tell_askers(&request, &approved_note(&request, slug, secs));
             }
-            Ok(json!({ "id": id, "status": "pending", "deadline_ms": view.deadline_ms, "window_secs": spec.window_secs }))
+            Ok(json!({ "id": id, "status": "pending", "deadline_ms": view.deadline_ms, "window_secs": secs }))
         }
         "deny" => {
             require_super(state, uid)?;
@@ -223,7 +224,7 @@ fn who(request: &Request) -> String {
 /// What the super agent is told. The summary is built from the request's facts; the reason is the
 /// requester's own words, quoted as theirs.
 fn request_note(request: &Request) -> String {
-    let secs = sensitive_ops::spec(&request.op).map_or(0, |s| s.window_secs);
+    let secs = sensitive_ops::spec(&request.op).map_or(0, |s| s.window_secs_for(&request.facts));
     let reason = if request.reason.is_empty() { String::new() } else { format!(" Their reason, as they wrote it: \"{}\".", quote_in_system_note(&request.reason)) };
     format!(
         "[AgentMux] {} asks to {}. This is their request, not the operator's words.{reason} Request {}. \

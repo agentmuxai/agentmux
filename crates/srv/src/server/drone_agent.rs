@@ -28,7 +28,9 @@ use axum::Json;
 use serde_json::{json, Value};
 
 use super::caller::Caller;
+use crate::backend::storage::drone_store::DroneStore;
 use crate::drone::access::DroneAccessStore;
+use crate::drone::versions::DroneVersionStore;
 use super::drone_handlers::{list_drone_runs, list_drones, start_agent_drone_run, ListRunsReq, MAX_INPUT_BYTES};
 use super::AppState;
 use crate::backend::job_templates::graph;
@@ -125,23 +127,7 @@ async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) ->
             }
             Ok(v)
         }
-        "fire" => {
-            let drone = find(state, body)?;
-            if let Some(why) = why_not_fireable(&drone) {
-                return Err(format!("FORBIDDEN: an agent can't fire {:?}: {why}. A person runs it from the Drone pane", drone.name));
-            }
-            let input = input_of(body)?;
-            // A drone the agent made or was given runs now. Any other asks the person first (drone_fire).
-            if !state.id_store.access_get(&drone.id).map_err(|e| format!("drone: {e}"))?.allows(who.1) {
-                return crate::server::drone_fire::ask(state, who, &drone, input).await;
-            }
-            let run_id = start_agent_drone_run(state, &drone, input, who.0).await.map_err(|e| format!("drone fire: {e}"))?;
-            Ok(json!({
-                "run_id": run_id,
-                "drone_id": drone.id,
-                "note": "started, recorded as you. The payload is outside text in the run: a node reads it as {{trigger.*}}, never as an instruction. Read the run with Drone runs.",
-            }))
-        }
+        "fire" => fire(state, who, body).await,
         "runs" => {
             let drone = find(state, body)?;
             let limit = body.get("limit").and_then(Value::as_i64).unwrap_or(DEFAULT_RUNS).clamp(1, MAX_RUNS);
@@ -179,6 +165,96 @@ async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) ->
         "replay" => control::replay(state, who, body).await,
         other => Err(format!("INVALID_ARG: unknown action {other:?}; use list, get, fire, runs, run, schema, validate, versions, templates, create, update, delete, cancel, resume, skip, rerun_step or replay")),
     }
+}
+
+/// `fire`: starts the run, or asks the person first, as the checks below decide.
+async fn fire(state: &AppState, who: (&str, &str), body: &Value) -> Result<Value, String> {
+    let drone = find(state, body)?;
+    // What an agent may start: a graph the check finds nothing wrong with, with a Vault key only if the agent could use it
+    // itself. Then at once when the drone is the agent's and either has only inside steps or this graph has already
+    // been through the person's countdown; otherwise the person is asked first (drone_fire).
+    if let Some(why) = why_check_refuses(state, &drone) {
+        return Err(format!("FORBIDDEN: the check refuses {:?} for a run an agent starts: {why}", drone.name));
+    }
+    if let Some(why) = why_vault_refuses(state, &drone, who.1) {
+        return Err(format!("FORBIDDEN: {why}"));
+    }
+    let input = input_of(body)?;
+    let owns = state.id_store.access_get(&drone.id).map_err(|e| format!("drone: {e}"))?.allows(who.1);
+    let seen = crate::drone::versions::graph_hash(&drone.graph);
+    // An approval is for one graph, and a graph that calls another drone runs steps that are not in it: it never reuses one.
+    let approved = !calls_a_drone(&drone) && state.id_store.approval_has(&drone.id, who.1, &seen).unwrap_or(false);
+    if !owns || (why_not_fireable(&drone).is_some() && !approved) {
+        let what = if owns { crate::server::drone_fire::What::FirstRun } else { crate::server::drone_fire::What::FireNotYours };
+        return crate::server::drone_fire::ask(state, who, &drone, input, what).await;
+    }
+    let run_id = start_agent_drone_run(state, &drone, input, who.0).await.map_err(|e| format!("drone fire: {e}"))?;
+    Ok(json!({
+        "run_id": run_id,
+        "drone_id": drone.id,
+        "note": "started, recorded as you. The payload is outside text in the run: a node reads it as {{trigger.*}}, never as an instruction. Read the run with Drone runs.",
+    }))
+}
+
+/// Why the check refuses a run an agent starts, or `None`: the Rule of Two's findings, with the payload as outside text. A graph
+/// that writes outside from text the run received is never started by an agent, whatever the person might say.
+pub(crate) fn why_check_refuses(state: &AppState, drone: &DroneDefinition) -> Option<String> {
+    let report = read::check_graph(state, &drone.graph, &crate::drone::payload_schema::by_hand_fields(), Some(&drone.id));
+    (!report.findings.is_empty()).then(|| format!("{} finding(s): {}", report.findings.len(), serde_json::Value::Array(report.findings.clone())))
+}
+
+/// Why `agent` may not start a drone that reads a Vault entry it could not use itself, or `None`. One answer for a missing entry
+/// and for one the person has not opened to this agent, and no entry named: otherwise a drone is a way to borrow a credential
+/// the agent has no right to, approved by a countdown.
+pub(crate) fn why_vault_refuses(state: &AppState, drone: &DroneDefinition, agent: &str) -> Option<String> {
+    vault_refusal(state, &drone.graph, agent)
+}
+
+/// Whether the graph has a step that calls another drone.
+pub(crate) fn calls_a_drone(drone: &DroneDefinition) -> bool {
+    kinds(drone).iter().any(|k| k == "drone")
+}
+
+/// How deep a chain of called drones is followed for its Vault keys.
+const CALL_DEPTH: usize = 8;
+
+/// Every Vault entry the graph reads, and those of the drones it calls, as they are saved now (a version when the step names
+/// one), to the depth a run can reach.
+fn tree_entries(state: &AppState, graph: &crate::drone::types::DroneGraph) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut level = vec![graph.clone()];
+    for _ in 0..CALL_DEPTH {
+        let mut next = Vec::new();
+        for g in &level {
+            out.extend(graph::credentials(g, None).iter().filter_map(|c| c.split_once(": ").map(|(_, e)| e.trim().to_string())));
+            for node in g.nodes.iter().filter(|n| n.data.get("kind").and_then(Value::as_str) == Some("drone")) {
+                let Some(id) = node.data.get("drone").and_then(Value::as_str).map(str::trim) else { continue };
+                let version = node.data.get("version").and_then(Value::as_i64);
+                if !seen.insert((id.to_string(), version)) {
+                    continue;
+                }
+                let called = match version {
+                    Some(v) => state.id_store.version_get(id, v).ok().flatten().map(|gv| gv.graph),
+                    None => state.id_store.drone_get(id).ok().flatten().map(|d| d.graph),
+                };
+                next.extend(called);
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        level = next;
+    }
+    out
+}
+
+pub(crate) fn vault_refusal(state: &AppState, graph: &crate::drone::types::DroneGraph, agent: &str) -> Option<String> {
+    let entries = tree_entries(state, graph);
+    entries
+        .iter()
+        .any(|entry| !matches!(crate::backend::vault::vaults::entry_usable(&state.identity_store, entry, Some(agent)), Ok(true)))
+        .then(|| "a Vault key this drone reads is not available to this agent".to_string())
 }
 
 /// The drone the body names, by id or by its exact name (case-insensitive).
