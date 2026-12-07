@@ -448,6 +448,53 @@ pub(super) fn record_delivered(checked: &Checked, pr_flow: &[crate::backend::pr_
     }
 }
 
+/// When the relay received `inj`, in ms: the clock every notice of a pull is ordered by.
+fn made_at_ms(inj: &PendingInj) -> Option<i64> {
+    inj.created_at.as_deref().and_then(delivery_status::notes::parse_created_at)
+}
+
+/// Before the notices of a pull are handled one by one: what the genuine ones say about their pull requests, so
+/// each is read against the newest word on its PR (`backend::pr_latest`), whichever of them is handled first.
+pub(super) fn observe_pulled(injections: &[PendingInj], claimed: &std::collections::HashSet<String>, agent_id: &str, target: &str) {
+    let now = now_unix_secs();
+    for inj in injections.iter().filter(|inj| claimed.contains(&inj.id)) {
+        let Some(made) = made_at_ms(inj) else { continue };
+        let genuine = reagent_verdict(inj, agent_id, now) == Some(true);
+        crate::backend::pr_latest::observe(&pr_flow_of(inj, genuine, target), made);
+    }
+}
+
+/// A review or CI notice that was out of date when it came (its PR merged, or a notice made after it named a newer
+/// commit) is not delivered: it would start a turn on news the agent already has. Its events still reach the cards
+/// and the map, and it is added to `set_aside` for the one note the agent gets. Whether `inj` was set aside.
+pub(super) fn set_aside_if_overtaken(
+    inj: &PendingInj,
+    checked: &Checked,
+    target: &str,
+    set_aside: &mut Vec<delivery_status::notes::ExpiredItem>,
+) -> bool {
+    use crate::backend::pr_flow::Accepted;
+    let Some(made) = made_at_ms(inj) else { return false };
+    let events = pr_flow_of(inj, checked.reagent_verified == Some(true), target);
+    if !crate::backend::pr_latest::overtaken(&events, made) {
+        return false;
+    }
+    let (pr, kind) = match events.first() {
+        Some(Accepted::Review(e)) => (e.pr.number, delivery_status::notes::ExpiredKind::Review),
+        Some(Accepted::Checks(e)) => (e.pr.number, delivery_status::notes::ExpiredKind::Ci),
+        _ => return false,
+    };
+    tracing::info!(injection_id = %inj.id, agent_id = %target, pr, "cloud_subscriber: a notice already overtaken by a merge or a newer commit; not delivered");
+    record_delivered(checked, &events);
+    set_aside.push(delivery_status::notes::ExpiredItem {
+        from: inj.source_agent.clone().unwrap_or_default(),
+        pr: Some(pr.to_string()),
+        created_at: inj.created_at.clone(),
+        kind,
+    });
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -572,5 +619,64 @@ mod tests {
         let mut unsigned = notice("inj-1", Some(ACCEPTED), SIG);
         unsigned.reagent_sig = None;
         assert_eq!(reagent_verdict(&unsigned, "agentx", now), None);
+    }
+
+    fn checked(genuine: bool) -> Checked {
+        Checked {
+            reagent_verified: Some(genuine),
+            reagent_expired: false,
+            reagent_delivery: None,
+            repeat_of: None,
+            wan_row: Default::default(),
+            wan_store: None,
+            wan_verdict: Default::default(),
+        }
+    }
+
+    fn pr_notice(id: &str, text: &str, flow: serde_json::Value, created_at: &str) -> PendingInj {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "source_agent": "github-consumer", "message": text, "flow": flow, "created_at": created_at,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_ci_notice_a_merge_came_after_is_set_aside_and_the_merge_notice_is_not() {
+        let ci = pr_notice(
+            "ci",
+            "[ci passed] PR #8001: t",
+            serde_json::json!({ "kind": "checks", "repo_id": 7001, "pr": 8001, "state": "passing", "head": "abcdef0" }),
+            "2026-12-07T10:00:00Z",
+        );
+        let merged = pr_notice(
+            "merge",
+            "[merged] PR #8001: t",
+            serde_json::json!({ "kind": "merge", "repo_id": 7001, "pr": 8001, "state": "merged" }),
+            "2026-12-07T10:00:30Z",
+        );
+        // `observe_pulled` reads the signature itself, which no test notice carries: observe as a genuine pull would.
+        for inj in [&ci, &merged] {
+            crate::backend::pr_latest::observe(&pr_flow_of(inj, true, "lazo"), made_at_ms(inj).unwrap());
+        }
+        let mut set_aside = Vec::new();
+        assert!(set_aside_if_overtaken(&ci, &checked(true), "lazo", &mut set_aside));
+        assert!(!set_aside_if_overtaken(&merged, &checked(true), "lazo", &mut set_aside));
+        assert_eq!(set_aside.len(), 1);
+        assert_eq!((set_aside[0].pr.as_deref(), set_aside[0].kind), (Some("8001"), delivery_status::notes::ExpiredKind::Ci));
+    }
+
+    #[test]
+    fn a_notice_that_did_not_verify_or_has_no_time_is_never_set_aside() {
+        let text = "[ci passed] PR #8002: t";
+        let flow = serde_json::json!({ "kind": "checks", "repo_id": 7001, "pr": 8002, "state": "passing", "head": "abcdef0" });
+        let merge = serde_json::json!({ "kind": "merge", "repo_id": 7001, "pr": 8002, "state": "merged" });
+        let ci = pr_notice("ci", text, flow.clone(), "2026-12-07T10:00:00Z");
+        let merged = pr_notice("merge", "[merged] PR #8002: t", merge, "2026-12-07T10:00:30Z");
+        crate::backend::pr_latest::observe(&pr_flow_of(&merged, true, "lazo"), made_at_ms(&merged).unwrap());
+        let mut set_aside = Vec::new();
+        assert!(!set_aside_if_overtaken(&ci, &checked(false), "lazo", &mut set_aside), "forged or unsigned: shown as before");
+        let undated: PendingInj = serde_json::from_value(serde_json::json!({ "id": "x", "message": text, "flow": flow })).unwrap();
+        assert!(!set_aside_if_overtaken(&undated, &checked(true), "lazo", &mut set_aside));
+        assert!(set_aside.is_empty());
     }
 }

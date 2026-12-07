@@ -38,7 +38,7 @@ const HEAD_KEPT: usize = 12;
 const SAFE_MAX: u64 = (1 << 53) - 1;
 
 /// A pull request by GitHub's own numbers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct PrRef {
     #[ts(type = "number")]
