@@ -90,7 +90,7 @@ pub const OPS: [OpSpec; 18] = [
     // make and was not given, or the first run of a graph that reaches outside AgentMux. The facts say what it is, which
     // drone, what its graph can do, whether it reaches outside AgentMux, what payload goes in and which graph; the run starts
     // when the countdown ends unvetoed, on the graph the person was shown. A graph that reaches outside gets a longer one.
-    op("drone_fire", "run a drone for an agent", ("Don't run", "Run now"), 30, true, &["what", "drone", "can_do", "reaches", "payload", "graph"]),
+    op("drone_fire", "run or change a drone for an agent", ("Don't do it", "Do it now"), 30, true, &["what", "drone", "can_do", "reaches", "payload", "graph"]),
     // An agent of another computer is moved here (docs/specs/SPEC_MOVE_AN_AGENT_TO_ANOTHER_COMPUTER_2026_11_24.md
     // section 6.3). The facts come from the source's signed summary; the move is allowed when the countdown ends
     // unvetoed, for the attempt that was shown, and until then no byte of it is taken.
