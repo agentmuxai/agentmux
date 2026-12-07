@@ -243,6 +243,10 @@ add/remove member, mute, block, search) generated into the existing RPC types. O
 `list`, `read` (conversations it is a member of, newest first, with a hard cap), `post`, `react`, `mark_read`,
 `members`. `Message send` to `chat:<conversation>` is an alias for `Chat post`. Both go through the same checks.
 
+The `chat:changed` event names a conversation and a message id and carries the person's counts, **never the text, author or
+attachments**: a broker event reaches every subscriber, so the pane reads the message through the window-only
+`chat.message` and `chat.read`, which apply the membership rules.
+
 ### 4.3 Delivery and trust (question 5)
 
 Delivery reuses jekt end to end: routes (local, same host, LAN, held, relay), the mailbox and its states, signing and

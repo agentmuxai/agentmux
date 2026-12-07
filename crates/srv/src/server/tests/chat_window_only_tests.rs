@@ -17,7 +17,7 @@ use crate::server::AppState;
 
 const CHAT_COMMANDS: &[&str] = &[
     "chat.addmember", "chat.create", "chat.delete", "chat.edit", "chat.list", "chat.markread", "chat.mute", "chat.post", "chat.react",
-    "chat.read", "chat.removemember",
+    "chat.message", "chat.read", "chat.removemember",
 ];
 
 async fn ws_reply(state: &AppState, ctx: RpcContext, command: &str, data: Value) -> RpcMessage {
@@ -51,6 +51,7 @@ async fn an_agents_connection_even_one_carrying_the_proof_is_refused_chat_post_a
         ("chat.react", json!({ "message_id": "x", "emoji": "👍", "on": true })),
         ("chat.markread", json!({ "conversation": conversation, "up_to": "x" })),
         ("chat.list", json!({})),
+        ("chat.message", json!({ "message_id": "x" })),
         ("chat.read", json!({ "conversation": conversation })),
         ("chat.addmember", json!({ "conversation": conversation, "member": { "kind": "agent", "id": "x", "name": "X" } })),
     ] {
