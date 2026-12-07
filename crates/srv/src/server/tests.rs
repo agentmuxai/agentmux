@@ -427,6 +427,23 @@ async fn cors_preflight_allows_the_range_request_header() {
 // Codex P2 on #4073: the frontend reads a ranged file's total size from
 // `Content-Range`, which isn't CORS-safelisted, so it must be exposed like
 // X-ZoneFileInfo or `Response.headers.get()` returns null.
+// A file nobody has saved yet (a terminal's output for a pane just opened) is no error to the browser: it answers 204, and the web client
+// reads that as "no file". A 404 is logged in the console as a failed load.
+#[tokio::test]
+async fn a_file_not_saved_yet_is_answered_204_not_404() {
+    let app = test_router();
+    for name in ["cache%3Aterm%3Afull", "term&offset=0"] {
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(format!("/agentmux/file?zoneid=nonexistent&name={name}"))
+            .header("X-AuthKey", "test-secret-key")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::NO_CONTENT, "{name}");
+    }
+}
+
 #[tokio::test]
 async fn cors_exposes_content_range_to_cross_origin_callers() {
     let app = test_router();
