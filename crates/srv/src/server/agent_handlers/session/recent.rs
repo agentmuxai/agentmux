@@ -23,6 +23,7 @@ use crate::backend::rpc_types::{CommandListRecentSessionsData, ListRecentSession
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::{AgentDefinition, AgentIdentityLink, AgentInstance, Bundle, IdentityAccount, Store};
 use crate::registry::{NamedAgentRecord, NamedAgentRecordV1, Registry};
+use crate::server::app_api::agent_spawn::CREATED_BY_CONTENT;
 
 const DEFAULT_LIMIT: usize = 20;
 const MAX_LIMIT: usize = 100;
@@ -61,8 +62,11 @@ pub(super) async fn list_recent_sessions(
     let (limit, raw_limit) = request_limits(cmd.limit);
     let mut degraded: DegradedSources = Vec::new();
 
-    let instances = load_instances(&deps.mstore, raw_limit, identity_filter(&cmd), &mut degraded);
+    let mut instances = load_instances(&deps.mstore, raw_limit, identity_filter(&cmd), &mut degraded);
     let sources = load_sources(deps, &mut degraded);
+    // An agent `Agents create` made before the create path wrote its stub has only its definition, which the
+    // instances above do not include: give it the stub now, so it shows without a launch.
+    backfill_created_agents(&deps.mstore, &sources.defs, &mut instances, &mut degraded);
     let account_names = account_label::names_by_id(&sources.accounts, &sources.mirror_accounts);
     let links_by_agent = group_links(&sources.links);
     let degraded_lookups = account_label::Degraded {
@@ -133,6 +137,49 @@ fn load_instances(
             degraded.push("local_instances");
             Vec::new()
         }),
+    }
+}
+
+/// The stub instance that makes a created agent show in My Agents. `agent.define` writes one, and
+/// `create_from_template` does now, but an agent `Agents create` made before that has only its definition, and this
+/// list shows instances, not bare definitions. Give such an agent its stub here, once, and include it in this answer.
+///
+/// Only an agent `Agents create` made: its `agent:created_by` content is srv's own mark, so a definition deliberately
+/// made without a stub (`agent.define`'s `create_instance_stub=false`) is left out.
+fn backfill_created_agents(
+    mstore: &Store,
+    defs: &[AgentDefinition],
+    instances: &mut Vec<AgentInstance>,
+    degraded: &mut DegradedSources,
+) {
+    let shown: HashSet<String> = instances.iter().map(|i| i.definition_id.clone()).collect();
+    for def in defs {
+        if def.is_seeded != 0 || def.user_hidden != 0 || shown.contains(&def.id) {
+            continue;
+        }
+        let created = mstore.agent_content_get(&def.id, CREATED_BY_CONTENT).ok().flatten().is_some();
+        if !created {
+            continue;
+        }
+        match crate::server::app_api::agent_define::make_stub_idempotent(
+            mstore,
+            &def.id,
+            &def.name,
+            agentmux_common::time::now_ms(),
+        ) {
+            Ok((_, true)) => {
+                if let Ok(Some(inst)) = mstore.instance_get(&def.id) {
+                    instances.push(inst);
+                }
+            }
+            Ok((_, false)) => {}
+            Err(e) => {
+                tracing::warn!(agent_id = %def.id, error = %e, "listrecentsessions: a created agent's stub instance could not be made");
+                if !degraded.contains(&"created_agent_stub") {
+                    degraded.push("created_agent_stub");
+                }
+            }
+        }
     }
 }
 

@@ -94,6 +94,19 @@ pub(crate) fn create_from_template(
             .map_err(|e| format!("agentdefcreatefromtemplate: bundles: {e}"))?;
     }
 
+    // The stub instance that makes the agent visible in My Agents (`make_stub_idempotent`, as `agent.define` writes
+    // it). The picker launches right after creating, but `Agents create` does not, and a definition alone is not a
+    // row `ListRecentSessions` lists. Best-effort: the definition is committed, so a failed stub only means the agent
+    // appears at its first launch.
+    if let Err(e) = crate::server::app_api::agent_define::make_stub_idempotent(
+        mstore,
+        &new_def.id,
+        &new_def.name,
+        agentmux_common::time::now_ms(),
+    ) {
+        tracing::warn!(agent = %new_def.id, error = %e, "agentdefcreatefromtemplate: the stub instance failed; the agent appears at its first launch");
+    }
+
     link_new_agent_account(id_store, identity_store, broker, &new_def, cmd.identity_id.as_deref().unwrap_or(""));
     broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
 

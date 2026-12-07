@@ -79,7 +79,7 @@ pub(crate) mod agent_spawn;
 pub(crate) mod agent_context;
 pub(crate) mod agent_env;
 pub(crate) mod agent_io;
-mod agent_define;
+pub(crate) mod agent_define;
 pub(crate) mod container_caches;
 pub(crate) mod container_limits;
 pub(crate) mod container_update;
