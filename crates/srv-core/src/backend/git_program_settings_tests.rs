@@ -619,7 +619,7 @@ fn a_shell_in_a_folder_the_rule_does_not_hold_for_is_left_as_it_is() {
 /// The neutral hooks directory of the test, and `attr.tree` when this machine's git reads it.
 fn neutral_of(home: &Path, guard: Option<&Path>) -> Neutral {
     let dir = shared_folder_hooks::dir_in(home, guard, false);
-    Neutral { hooks_path: Some(slashes(&dir)), attr_tree: local_git_version().is_some_and(|v| v >= ATTR_TREE_FROM) }
+    Neutral { hooks_path: Some(slashes(&dir)), attr_tree: true }
 }
 
 /// The folder's own hooks, diff, filter, merge and textconv programs: a marker each, bound by the folder's own
@@ -775,6 +775,19 @@ fn a_push_that_adds_a_plain_file_where_the_attributes_name_lfs_is_refused_and_a_
     let refused = folder.git(&["push", "origin", "HEAD:refs/heads/plain"], &given);
     assert!(refused.contains("big.bin is marked filter=lfs but is not a Git LFS pointer"), "{refused}");
     assert!(!folder.git(&["ls-remote", "origin", "refs/heads/plain"], &given).contains("refs/heads/plain"), "nothing was pushed");
+}
+
+#[test]
+fn with_no_hooks_directory_git_diff_still_draws_its_patch() {
+    let folder = Folder::new();
+    folder.add_hooks_and_drivers();
+    folder.forget();
+    std::fs::write(folder.repo().join("b.dat"), "changed again
+").unwrap();
+    let given = as_env(entries_with(none, &HashMap::new(), &Neutral { hooks_path: Some("/dev/null".into()), attr_tree: true }));
+    let (ok, patch) = folder.diff_with(&given);
+    assert!(ok && patch.contains("@@") && patch.contains("+changed again"), "{patch}");
+    assert_eq!(folder.ran(), Vec::<String>::new(), "the diff ran nothing of the folder's");
 }
 
 #[test]

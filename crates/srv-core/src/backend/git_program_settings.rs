@@ -32,8 +32,9 @@
 //! - `core.hooksPath` the directory of [`shared_folder_hooks`]: the one `pre-push` hook of the publish guard and the
 //!   Git LFS check, and none of the repository's own hooks;
 //! - `attr.tree` the empty tree: the `.gitattributes` of the folder are not read, so no `filter`, `diff` or `merge`
-//!   driver the folder's attributes name is run. `attr.tree` is git 2.43 and later: below that, one warning is logged
-//!   and the other settings are given as usual. Tested on git 2.52.
+//!   driver the folder's attributes name is run. It is given always: `attr.tree` is git 2.43 and later, and an older
+//!   git ignores the key, so there (or when the version cannot be read) one warning is logged and the folder's
+//!   attributes are still read. Tested on git 2.52.
 //!
 //! A WSL shell of such an agent gets the same settings through `WSLENV` ([`wsl_entries`]): the person's own values
 //! are read from the distro's own system and global configuration, never from Windows, and nothing else of the
@@ -121,7 +122,8 @@ fn guard_hooks_dir(env: &HashMap<String, String>) -> Option<std::path::PathBuf> 
 /// [`Neutral`] for git on this machine, where the publish guard is looked for in `env`.
 pub fn neutral_here(env: &HashMap<String, String>) -> Neutral {
     let dir = shared_folder_hooks::dir_in(&crate::backend::gh_guard::guard_config_home(), guard_hooks_dir(env).as_deref(), false);
-    Neutral { hooks_path: Some(dir.to_string_lossy().into_owned()), attr_tree: attr_tree_for(local_git_version(), "this machine") }
+    attr_tree_for(local_git_version(), "this machine");
+    Neutral { hooks_path: Some(dir.to_string_lossy().into_owned()), attr_tree: true }
 }
 
 /// The settings for git on this machine on top of the entries `get` sees, for a shell whose environment is `env`.
@@ -333,7 +335,8 @@ pub fn wsl_keys(env: &HashMap<String, String>) -> Vec<String> {
 /// global git configuration gives, with the hooks directory as the distro names it and `attr.tree` when its git reads it.
 pub fn wsl_entries(distro: &str) -> Vec<(String, String)> {
     let facts = facts_of(distro);
-    let neutral = Neutral { hooks_path: Some(facts.hooks.clone().unwrap_or_else(|| NO_HOOKS.to_string())), attr_tree: attr_tree_for(facts.version, distro) };
+    attr_tree_for(facts.version, distro);
+    let neutral = Neutral { hooks_path: Some(facts.hooks.clone().unwrap_or_else(|| NO_HOOKS.to_string())), attr_tree: true };
     entries_with(|_| None, &facts.persons, &neutral)
 }
 

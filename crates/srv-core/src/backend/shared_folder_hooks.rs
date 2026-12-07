@@ -77,10 +77,11 @@ exit 0
 
 /// The value of `diff.external` for the hooks directory `hooks` (as git there names it): the directory's `_diff`, run by
 /// `sh` with the path quoted, since git runs the value through a shell when it has a quote in it. With no real
-/// directory (`/dev/null`) it is `true`, which draws no patch and runs nothing of the folder's.
+/// directory (`/dev/null`) it is the same command in a line (git's own `--no-index` patch, under the temporary files'
+/// names), which needs no file there.
 pub fn diff_command(hooks: &str) -> String {
     if hooks == "/dev/null" {
-        return "true".to_string();
+        return r#"sh -c 'git diff --no-index --no-ext-diff --no-textconv --no-color -- "$2" "$5"; exit 0' _"#.to_string();
     }
     let path = format!("{}/_diff", hooks.replace('\\', "/").trim_end_matches('/'));
     format!("sh '{}'", path.replace('\'', "'\\''"))
