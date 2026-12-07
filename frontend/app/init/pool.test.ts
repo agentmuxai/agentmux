@@ -60,31 +60,32 @@ describe("pool window marker", () => {
     });
 });
 
-// The splash's pulse stops while a pool window waits, hidden, and runs again
-// once it is promoted: a running pulse in three hidden pool windows kept the
+// The splash's animation (the four blocks flipping) stops while a pool window waits, hidden, and runs again
+// once it is promoted: a running animation in three hidden pool windows kept the
 // GPU process at about 15% of a core on Windows (Posa, 2026-10-19).
-describe("the splash pulse in a waiting pool window", () => {
+describe("the splash animation in a waiting pool window", () => {
     const html = readFileSync(join(process.cwd(), "index.html"), "utf8");
     const css = /<style>([\s\S]*?)<\/style>/.exec(html)![1];
 
-    function pulse(): string {
+    /** The play state of each of the mark's four blocks, which carry the animation. */
+    function pulse(): string[] {
         document.head.innerHTML = `<style>${css}</style>`;
-        document.body.innerHTML = '<div id="startup-loading"><svg></svg></div>';
-        return getComputedStyle(document.querySelector("#startup-loading svg")!).animationPlayState;
+        document.body.innerHTML = '<div id="startup-loading"><svg><rect/><rect/><rect/><rect/></svg></div>';
+        return [...document.querySelectorAll("#startup-loading svg rect")].map((r) => getComputedStyle(r).animationPlayState);
     }
 
     it("is paused while the window waits, and runs once it is promoted", async () => {
         markPoolWaiting("window");
-        expect(pulse()).toBe("paused");
+        expect(pulse()).toEqual(["paused", "paused", "paused", "paused"]);
         const done = awaitPoolPromote();
         await vi.waitFor(() => expect(h.handlers.has("pool:promote")).toBe(true));
         h.handlers.get("pool:promote")!({ workspaceId: "ws1" });
         await done;
-        expect(pulse()).not.toBe("paused");
+        expect(pulse()).not.toContain("paused");
     });
 
     it("runs in an ordinary window", () => {
-        expect(pulse()).not.toBe("paused");
+        expect(pulse()).not.toContain("paused");
     });
 });
 
