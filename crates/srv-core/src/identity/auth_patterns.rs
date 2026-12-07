@@ -83,6 +83,9 @@ fn patterns_for(provider_id: &str) -> &'static [LineMatcher] {
         "codex" => &[match_codex_device_code, match_codex_url, match_logged_in_as],
         "gemini" => &[match_gemini_url, match_logged_in_as],
         "copilot" => &[match_copilot_device_code, match_logged_in_as],
+        // The device code is on the line after a prompt, so the session pairs it
+        // with the URL. A code-shaped line on its own is not the code.
+        "grok" => &[match_grok_url, match_logged_in_as],
         // API-key providers don't OAuth — these patterns never match.
         // Listed here so the dispatch is exhaustive and adding a new
         // provider always lands a code edit in this table.
@@ -141,6 +144,34 @@ fn match_gemini_url(line: &str) -> Option<AuthPatternMatch> {
         }
     }
     None
+}
+
+fn match_grok_url(line: &str) -> Option<AuthPatternMatch> {
+    let url = extract_first_https_url(line)?;
+    url.contains("auth.x.ai").then(|| AuthPatternMatch::OAuthUrl(url))
+}
+
+/// Grok prints one of these, then the device code on a later line (`grok login --device-auth`).
+pub(crate) fn grok_device_prompt(line: &str) -> bool {
+    let clean = agentmux_common::login_pty::strip_terminal_codes(line).text;
+    clean.contains("Confirm this code in your browser:") || clean.contains("Then enter this code:")
+}
+
+/// The code on `line`: capitals, digits and hyphens, 4 to 32 of them. The whole line, not a token inside prose.
+pub(crate) fn grok_device_code(line: &str) -> Option<String> {
+    let clean = agentmux_common::login_pty::strip_terminal_codes(line).text;
+    let code = clean.trim();
+    let shaped = (4..=32).contains(&code.len()) && code.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-');
+    shaped.then(|| code.to_string())
+}
+
+/// `url` with the code in the query when the URL does not already carry it, so the page opens with the code filled in.
+pub(crate) fn url_with_user_code(url: &str, code: &str) -> String {
+    if url.contains("user_code=") || url.contains(code) {
+        return url.to_string();
+    }
+    let sep = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{sep}user_code={code}")
 }
 
 fn match_copilot_device_code(line: &str) -> Option<AuthPatternMatch> {
@@ -500,5 +531,38 @@ mod tests {
         }
         // Only codex's output has this shape.
         assert!(match_line("claude", "RC63-52E85").is_none());
+    }
+
+    #[test]
+    fn grok_url_is_its_authorize_page() {
+        assert_eq!(
+            match_line("grok", "Visit https://auth.x.ai/device"),
+            Some(AuthPatternMatch::OAuthUrl("https://auth.x.ai/device".into()))
+        );
+        // The code is paired by the session, after a prompt. A bare code line is not a match.
+        assert!(match_line("grok", "ABCD-EFGH").is_none());
+    }
+
+    #[test]
+    fn grok_device_prompt_and_code_match_the_printed_lines() {
+        assert!(grok_device_prompt("Confirm this code in your browser:"));
+        assert!(grok_device_prompt("\x1b[1;32mThen enter this code:\x1b[0m"));
+        assert!(!grok_device_prompt("https://auth.x.ai/device"));
+        assert_eq!(grok_device_code("  ABCD-EFGH"), Some("ABCD-EFGH".into()));
+        assert_eq!(grok_device_code("\x1b[1;34mWXYZ-1234\x1b[0m"), Some("WXYZ-1234".into()));
+        for text in ["", "abcd-efgh", "enter ABCD-EFGH", "https://auth.x.ai/device"] {
+            assert!(grok_device_code(text).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn grok_user_code_is_added_to_the_url_once() {
+        assert_eq!(url_with_user_code("https://auth.x.ai/device", "ABCD-EFGH"), "https://auth.x.ai/device?user_code=ABCD-EFGH");
+        assert_eq!(
+            url_with_user_code("https://auth.x.ai/device?foo=1", "ABCD-EFGH"),
+            "https://auth.x.ai/device?foo=1&user_code=ABCD-EFGH"
+        );
+        let filled = "https://auth.x.ai/device?user_code=ABCD-EFGH";
+        assert_eq!(url_with_user_code(filled, "ABCD-EFGH"), filled);
     }
 }
