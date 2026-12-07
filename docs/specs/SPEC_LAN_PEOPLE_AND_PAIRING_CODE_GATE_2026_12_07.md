@@ -131,7 +131,7 @@ Every request on the LAN routes carries an envelope: the sender's install id, a 
 
 The refusal of an unpaired jekt is answered with the reason ("not paired with this machine") so the sender's Swarm can show it, and is counted on the receiver: "<host> tried to reach you (3 times)" with **Pair** beside it. No agent is woken and no text of the refused message is kept.
 
-The two fleet routes (`fleet`, `fleet/events`) are not gated by this: a phone reads them with the LAN key and has no install key, and they carry the names and instance data the mDNS record already shows. Whether they are gated for a phone that is paired is a later decision.
+The two fleet routes (`fleet`, `fleet/events`) answer a caller that is not my own fleet with the names, where each runs and its state, which the mDNS record already shows, and nothing else.
 
 ### 5.3 Both sides enforce it
 

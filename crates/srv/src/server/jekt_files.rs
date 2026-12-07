@@ -448,6 +448,7 @@ pub(crate) async fn forward_body(fwd: reqwest::RequestBuilder, req: &InjectionRe
 
 type ByteStream = futures_util::stream::BoxStream<'static, std::io::Result<axum::body::Bytes>>;
 
+#[cfg(test)]
 async fn transfer_stream(svc: &attachments::Service, req: &InjectionRequest) -> Result<ByteStream, String> {
     Ok(transfer_parts(svc, req).await?.0)
 }
@@ -559,6 +560,7 @@ pub(super) async fn handle_reactive_inject_files(
     axum::Json(receive(&state, auth_via, &caller_uid, req, &mut reader).await).into_response()
 }
 
+#[cfg(test)]
 async fn read_request<R: tokio::io::AsyncRead + Unpin>(reader: &mut R) -> Result<InjectionRequest, String> {
     Ok(read_request_with_head(reader).await?.0)
 }

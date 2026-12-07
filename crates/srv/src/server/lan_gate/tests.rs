@@ -257,7 +257,7 @@ async fn the_fleet_feed_gives_a_caller_that_is_not_my_own_fleet_the_names_and_st
     assert_eq!(status, StatusCode::OK);
     assert_eq!(full["agent_lines"]["lazo"], "Fixing the login race", "my own fleet reads it as before");
     let (status, minimal) = get(stranger_seed).await;
-    assert_eq!(status, StatusCode::OK, "a phone must still read the names");
+    assert_eq!(status, StatusCode::OK, "a caller that is not my own fleet still reads the names");
     assert_eq!(minimal["agents"], serde_json::json!(["lazo"]));
     assert!(minimal.get("agent_lines").is_none() && minimal.get("viewer_port").is_none(), "{minimal}");
     // No envelope and nothing pinned: the minimum.

@@ -55,8 +55,7 @@ struct Route {
     fleet: bool,
 }
 
-// `/agentmux/fleet` and `/agentmux/fleet/events` are read by a phone as well, which holds the LAN key and has no install key, so
-// they are not refused yet: a caller that is not my own fleet gets the minimal view (`FleetView`).
+// `/agentmux/fleet` and `/agentmux/fleet/events`: a caller that is not my own fleet gets the minimal view (`FleetView`).
 fn route_of(method: &Method, path: &str) -> Option<Route> {
     match (method.as_str(), path) {
         ("POST", "/agentmux/reactive/inject") => Some(Route { surface: None, buffered: true, fleet: false }),
