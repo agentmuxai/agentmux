@@ -740,7 +740,7 @@ async function main() {
     if (want !== applied) {
       git(want ? ["apply", args.patch] : ["apply", "-R", args.patch]);
       applied = want;
-      await sleep(6000); // Vite picks the files up
+      await sleep(15000); // Vite picks the files up
     }
   };
 
