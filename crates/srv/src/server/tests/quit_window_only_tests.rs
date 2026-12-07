@@ -48,12 +48,15 @@ impl Controller for Running {
 }
 
 async fn ws_error(state: &AppState, ctx: RpcContext, command: &str, data: Value) -> String {
+    ws_reply(state, ctx, command, data).await.error
+}
+
+async fn ws_reply(state: &AppState, ctx: RpcContext, command: &str, data: Value) -> RpcMessage {
     let (engine, mut rx) = WshRpcEngine::new();
     crate::server::websocket::register_handlers(&engine, state.clone(), "quit-window-only".to_string());
     engine.set_rpc_context(ctx);
     engine.handle_message(RpcMessage { command: command.to_string(), reqid: "req-1".to_string(), data: Some(data), ..Default::default() });
-    let resp = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await.unwrap().unwrap();
-    resp.error
+    tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await.unwrap().unwrap()
 }
 
 #[tokio::test]
@@ -274,26 +277,29 @@ async fn the_service_route_refuses_a_block_with_no_running_agent() {
     }
 }
 
-async fn preview_as(state: &AppState, block_id: &str, caller: Option<&str>) -> crate::backend::service::WebReturnType {
-    crate::server::service::run_service_call_as(state, &service_call("ShutdownPreview", vec![json!(block_id)]), caller).await
+#[tokio::test]
+async fn only_the_window_reads_what_a_shutdown_would_end_and_an_agent_is_pointed_to_agents_list() {
+    let state = test_state();
+    let (pane, _) = running_pane(&state, "agent", "uid-prev-target");
+    let ask = json!({ "blockid": pane });
+    let agent = RpcContext { agent_id: "korp".into(), operator_proven: true, ..Default::default() };
+    let error = ws_error(&state, agent, "agentshutdownpreview", ask.clone()).await;
+    assert!(error.starts_with("FORBIDDEN: only the person's window reads what a shutdown would end") && error.contains("Agents list"), "{error}");
+    let error = ws_error(&state, RpcContext::default(), "agentshutdownpreview", ask.clone()).await;
+    assert!(error.contains("isn't the AgentMux window"), "{error}");
+    let reply = ws_reply(&state, RpcContext::operator_for_tests(), "agentshutdownpreview", ask).await;
+    assert!(reply.error.is_empty() && reply.data.as_ref().is_some_and(|d| d.get("working").is_some() && d.get("claims").is_some()), "the window: {reply:?}");
+    blockcontroller::delete_controller(&pane);
 }
 
 #[tokio::test]
-async fn an_agent_reads_the_shutdown_preview_of_its_own_pane_only_and_the_window_reads_any() {
+async fn the_service_route_no_longer_answers_a_shutdown_preview_to_anyone() {
     let state = test_state();
     known_agent(&state, "uid-prev-reader");
-    let (own, _) = running_pane(&state, "agent", "uid-prev-reader");
-    let (other, _) = running_pane(&state, "agent", "uid-prev-other");
-    let reply = preview_as(&state, &own, Some("uid-prev-reader")).await;
-    assert!(reply.success && reply.data.as_ref().is_some_and(|d| d.get("claims").is_some()), "its own: {reply:?}");
-    let reply = preview_as(&state, &other, Some("uid-prev-reader")).await;
-    let error = reply.error.as_deref().unwrap_or_default();
-    assert!(!reply.success && reply.data.is_none() && error.contains("only its own pane") && error.contains("Agents list"), "another's: {reply:?}");
-    let reply = preview_as(&state, &other, Some("uid-prev-never-defined")).await;
-    assert!(!reply.success && reply.error.as_deref().unwrap_or_default().contains("the token's agent is unknown"), "{reply:?}");
-    for block_id in [&own, &other] {
-        let reply = preview_as(&state, block_id, None).await;
-        assert!(reply.success && reply.data.as_ref().is_some_and(|d| d.get("working").is_some()), "the window: {reply:?}");
-        blockcontroller::delete_controller(block_id);
+    let (pane, _) = running_pane(&state, "agent", "uid-prev-reader");
+    for caller in [Some("uid-prev-reader"), None] {
+        let reply = crate::server::service::run_service_call_as(&state, &service_call("ShutdownPreview", vec![json!(pane)]), caller).await;
+        assert!(!reply.success && reply.data.is_none(), "{caller:?}: {reply:?}");
     }
+    blockcontroller::delete_controller(&pane);
 }

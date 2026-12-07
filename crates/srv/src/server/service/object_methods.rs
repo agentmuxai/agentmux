@@ -181,15 +181,6 @@ pub(super) fn shutdown_agent(state: &AppState, args: &[serde_json::Value], calle
     super::super::stop_requests::ask_the_person_to_stop(state, &block_id, caller_uid, "ShutdownAgent")
 }
 
-// What a shutdown would end, for the confirm; nothing is ended. A request carrying an agent's token is answered for
-// that agent's own pane only (`stop_requests::own_pane_only`).
-pub(super) async fn shutdown_preview(state: &AppState, args: &[serde_json::Value], caller_uid: Option<&str>) -> Reply {
-    let block_id: String = arg(args, 0)?;
-    super::super::stop_requests::own_pane_only(state, &block_id, caller_uid, "ShutdownPreview")?;
-    let preview = crate::sagas::self_quit::preview(state, &block_id).await;
-    Ok(WebReturnType::success(serde_json::to_value(&preview).unwrap_or_default()))
-}
-
 // A pane's × — every block in the pane's stack, stopped before its
 // records are deleted (SPEC_AGENT_PANE_CLOSE_GRACEFUL_SHUTDOWN_2026_09_18.md).
 // Closing one tab of a stack sends that one id; the saga keeps the

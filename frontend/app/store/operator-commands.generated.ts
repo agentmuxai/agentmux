@@ -89,6 +89,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "agentshutdown",
     "agentshutdownkeep",
     "agentshutdownnow",
+    "agentshutdownpreview",
     "agentstop",
     "agentwithdraw",
     "ambient.outcomes",

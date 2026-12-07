@@ -18,9 +18,11 @@ const h = vi.hoisted(() => ({
     evicted: new Set<string>(),
 }));
 
-vi.mock("@/store/services", () => ({ ObjectService: { ShutdownPreview: h.shutdownPreview } }));
 vi.mock("@/app/store/rpc-api", () => ({
-    RpcApi: { AgentShutdownCommand: (_client: unknown, d: { blockid: string; stop_background: boolean }) => h.shutdownAgent(d.blockid, d.stop_background) },
+    RpcApi: {
+        AgentShutdownCommand: (_client: unknown, d: { blockid: string; stop_background: boolean }) => h.shutdownAgent(d.blockid, d.stop_background),
+        AgentShutdownPreviewCommand: (_client: unknown, d: { blockid: string }) => h.shutdownPreview(d.blockid),
+    },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/pane-requests", () => ({ openPaneModal: h.openPaneModal }));
