@@ -452,6 +452,15 @@
     }
   },
   {
+    "event": "chat:changed",
+    "payloadTs": {
+      "imports": [
+        "ChatChangedEvent"
+      ],
+      "name": "ChatChangedEvent"
+    }
+  },
+  {
     "event": "checks-flow",
     "payloadTs": {
       "imports": [
