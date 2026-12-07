@@ -148,8 +148,10 @@ describe("the scenes", () => {
         }
         // The views the scenes use that pane.open refuses are exactly the widgets.
         const used = new Set(SCENES.flatMap((s) => s.panes.map((p) => p.view)));
-        expect([...used].filter((v) => !PANE_OPEN_VIEWS.has(v)).sort()).toEqual(["audit", "connectors", "kanban", "memory"]);
-        expect(Object.keys(WIDGETS).sort()).toEqual(["audit", "connectors", "kanban", "memory", "picker"]);
+        expect([...used].filter((v) => !PANE_OPEN_VIEWS.has(v)).sort()).toEqual(["audit", "connectors", "kanban"]);
+        expect(Object.keys(WIDGETS).sort()).toEqual(["audit", "connectors", "kanban", "picker"]);
+        // Memory shows token counts and Operator Config entries, Tower the host's own processes and memory: never in a public frame.
+        expect(used.has("memory") || used.has("tower")).toBe(false);
     });
 
     it("fill the paths in, and every file an editor opens or a terminal works in is one the projects write or demo-env makes", () => {

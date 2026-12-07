@@ -46,9 +46,9 @@ describe("ci-nightly-build.yml: the macOS leg saves its cache", () => {
         expect(sum).toBeLessThanOrEqual(jobLimit - 30);
     });
 
-    it("keeps the cache on a failed run, and only on macOS", () => {
+    it("keeps the cache on a failed run, and only on the macOS test leg (the release leg builds cold in about 95 minutes)", () => {
         expect(source).toMatch(/cache-on-failure: true/);
-        expect(source).toMatch(/save-if: \$\{\{ matrix\.os == 'macos-latest' \}\}/);
+        expect(source).toMatch(/save-if: \$\{\{ matrix\.os == 'macos-latest' && matrix\.mode == 'test' \}\}/);
     });
 });
 

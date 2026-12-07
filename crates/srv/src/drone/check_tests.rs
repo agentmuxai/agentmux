@@ -300,3 +300,44 @@ fn an_app_query_names_what_its_mode_needs() {
         assert!(fields(q(mode, json!({}))).is_empty(), "{mode}");
     }
 }
+
+/// A choice is accepted in the spellings its executor runs, and refused in the others: a check that said yes to `reply: "OK"`
+/// would let a message that asks for no reply go out, and one that refused `method: "post"` would turn back what runs.
+#[test]
+fn a_choice_is_checked_the_way_its_executor_reads_it() {
+    let bad = |data: Value| -> Vec<String> {
+        let report = run(&graph(json!([node("x", data), node("r", json!({ "kind": "response", "template": "ok" }))]), json!([])));
+        report.errors.iter().filter(|p| p.code == "bad_value").filter_map(|p| p.field.clone()).collect()
+    };
+    let api = |method: &str| json!({ "kind": "api", "url": "https://example.com/x", "method": method });
+    assert!(bad(api("post")).is_empty() && bad(api("Post")).is_empty() && bad(api("POST")).is_empty(), "a method is upper-cased before it is read");
+    assert_eq!(bad(api(" POST")), ["method"], "and not trimmed");
+    let message = |reply: &str| json!({ "kind": "message", "to": "loap", "body": "hi", "reply": reply });
+    assert!(bad(message("ok")).is_empty());
+    assert_eq!(bad(message("OK")), ["reply"], "`OK` is read as no reply, so it is not a spelling of `ok`");
+    assert_eq!(bad(message(" ok")), ["reply"]);
+    // A join with two branches in front of it, so the check gets as far as its settings.
+    // The join's own settings check speaks first, in its own words, so what is asked is whether the mode is complained about.
+    let bad_join = |mode: &str| -> Vec<String> {
+        let nodes = json!([
+            node("a", json!({ "kind": "variables" })),
+            node("b", json!({ "kind": "variables" })),
+            node("x", json!({ "kind": "join", "mode": mode })),
+            node("r", json!({ "kind": "response", "template": "ok" })),
+        ]);
+        let edges = json!([
+            { "id": "e1", "source": "a", "target": "x" },
+            { "id": "e2", "source": "b", "target": "x" },
+            { "id": "e3", "source": "x", "target": "r" },
+        ]);
+        run(&graph(nodes, edges)).errors.iter().filter(|p| p.message.contains("mode")).map(|p| p.message.clone()).collect()
+    };
+    assert!(bad_join(" all ").is_empty(), "a join trims its mode");
+    assert!(!bad_join("ALL").is_empty(), "and reads it exactly");
+    let query = |q: &str| json!({ "kind": "app_query", "query": q });
+    assert!(bad(query(" muxbus ")).is_empty() && bad(query("tasks")).is_empty());
+    assert_eq!(bad(query("MuxBus")), ["query"]);
+    let foreach = |e: &str| json!({ "kind": "foreach", "items": "{{trigger.list}}", "body": "b", "on_item_error": e });
+    assert_eq!(bad(foreach("Stop")), ["on_item_error"], "a for-each reads its failure choice exactly");
+    assert_eq!(bad(foreach(" stop")), ["on_item_error"]);
+}
