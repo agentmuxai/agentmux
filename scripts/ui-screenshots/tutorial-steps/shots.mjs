@@ -50,6 +50,58 @@ const defaultPaneBlock = (title) => `(() => {
     return null;
 })()`;
 
+/** The CDP mouse events of one drag of the pointer from `from` to `to`, in steps so the page sees a drag and not a jump. */
+async function dragPointer(session, from, to) {
+    const mouse = (type, x, y, buttons) =>
+        session.send("Input.dispatchMouseEvent", { type, x, y, button: buttons ? "left" : "none", buttons, clickCount: buttons ? 1 : 0 });
+    await mouse("mouseMoved", from.x, from.y, 0);
+    await mouse("mousePressed", from.x, from.y, 1);
+    const steps = 12;
+    for (let i = 1; i <= steps; i++) {
+        await mouse("mouseMoved", from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps, 1);
+        await session.wait(30);
+    }
+    await mouse("mouseReleased", to.x, to.y, 0);
+}
+
+/**
+ * Gives the board `share` of its column's height by dragging the divider over it up (a pane the app opens takes half of the pane it
+ * splits). Fails when the divider isn't found, so a change to the layout shows up in the run, not as a cut-off board in a picture.
+ */
+async function giveBoardHeight(session, blockId, share) {
+    const geo = await session.evaluate(`(() => {
+        const pane = document.querySelector('.pane-stack:has([data-blockid="${blockId}"])');
+        if (!pane) return null;
+        const r = pane.getBoundingClientRect();
+        const mid = r.x + r.width / 2;
+        const column = [...document.querySelectorAll(".pane-stack")].map((p) => p.getBoundingClientRect()).filter((b) => b.width > 0 && b.height > 0 && b.x < mid && b.x + b.width > mid);
+        const handle = [...document.querySelectorAll(".resize-handle.flex-column")]
+            .map((h) => h.getBoundingClientRect())
+            .find((b) => b.x < mid && b.x + b.width > mid && Math.abs(b.y + b.height / 2 - r.y) < 24);
+        if (!handle) return null;
+        return { handle: { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 }, top: Math.min(...column.map((b) => b.y)), bottom: Math.max(...column.map((b) => b.y + b.height)) };
+    })()`);
+    if (!geo) throw new Error("the divider above the board wasn't found, so the board can't be made taller");
+    const to = { x: geo.handle.x, y: geo.bottom - share * (geo.bottom - geo.top) };
+    await dragPointer(session, geo.handle, to);
+    await session.wait(800);
+}
+
+/** Whether every card title in `titles` is on screen in the board pane: the title's own element is what a click at its middle reaches. */
+const cardsOnScreen = (blockId, titles) => `(() => {
+    const pane = document.querySelector('.pane-stack:has([data-blockid="${blockId}"])');
+    if (!pane) return "the board pane is gone";
+    for (const title of ${JSON.stringify(titles)}) {
+        const at = title.slice(0, 24);
+        const el = [...pane.querySelectorAll("*")].filter((e) => (e.innerText ?? "").includes(at)).pop();
+        if (!el) return "no card starts " + JSON.stringify(at);
+        const b = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(b.x + Math.min(b.width / 2, 40), b.y + Math.min(b.height / 2, 8));
+        if (!hit || !pane.contains(hit)) return JSON.stringify(at) + " is cut off";
+    }
+    return true;
+})()`;
+
 /** One frame of one tutorial as a shot: the scene's tab and panes, then whatever this step has added to it. */
 function frameShot(tutorial, frame) {
     const scene = sceneById(tutorial.scene);
@@ -72,7 +124,7 @@ function frameShot(tutorial, frame) {
             const problem = demoPathProblem(DEMO);
             if (problem) throw new Error(`DEMO_DIR: ${problem}`);
             await session.setViewport(SCENE_VIEWPORT);
-            await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": false, "notify:waiting:toast": false })`);
+            await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": false, "notify:waiting:toast": false, "term:disablewebgl": true })`);
             await session.pressKey("Escape");
             // The agents the suite's setup makes for the picker are not in this tutorial: Swarm lists only the ones it is about.
             for (const name of PICKER_AGENTS) await deleteAgent(session, name);
@@ -132,8 +184,11 @@ function frameShot(tutorial, frame) {
 
             // What this step adds: the cards on the Kanban, then the prompts that set every agent working, then time to run.
             if (frame.cards) {
-                await openWidgetPane(session, "kanban");
+                blocks.kanban = await openWidgetPane(session, "kanban");
                 seeded = await seedBoard(session, { kanban: tutorial.cards });
+                // The board opens as half of a column, and a card is tall in a pane that narrow: the divider above it is dragged up so that
+                // every card is on screen, with its "after" mark.
+                await giveBoardHeight(session, blocks.kanban, tutorial.boardShare ?? 0.7);
             }
             if (prompted.length) {
                 // One at a time: the next prompt goes in only when this agent's own pane shows the prompt, so a prompt cannot land in the
@@ -150,13 +205,18 @@ function frameShot(tutorial, frame) {
             if (frame.waitMs) await session.wait(frame.waitMs);
             // A browser pane's page is a native view a window screenshot leaves out: laid over its pane as a picture, last, once the layout is settled.
             await compositeBrowserPanes(session, browsers);
-            await session.evaluate(`(() => { const s = document.createElement("style"); s.id = "tutorial-steps-style"; s.textContent = ".agent-resume-preflight { display: none !important; }"; document.head.appendChild(s); })()`);
+            await session.evaluate(`(() => { const s = document.createElement("style"); s.id = "tutorial-steps-style"; s.textContent = ".agent-resume-preflight, .editor-lsp-banner, .editor-lsp-status { display: none !important; }"; document.head.appendChild(s); })()`);
             await session.parkMouse();
         },
         verify: async (session) => {
             const visible = (await session.evaluate(VISIBLE_BLOCK_IDS)).split(",").filter(Boolean);
             const wanted = scene.agents.length + tutorial.keep.length + scenePanes.length + (frame.cards ? 1 : 0);
             if (visible.length < wanted) return `${visible.length} panes are visible; this frame has at least ${wanted}`;
+            if (frame.cards) {
+                const seen = await session.evaluate(cardsOnScreen(blocks.kanban, tutorial.cards.map((c) => c.title)));
+                if (seen !== true) return `the board: ${seen}`;
+                if (tutorial.cards.some((c) => c.after !== undefined) && !(await session.evaluate(`/after #\\d+/.test(document.querySelector('.pane-stack:has([data-blockid="${blocks.kanban}"])')?.innerText ?? "")`))) return "no card shows what it starts after";
+            }
             if (prompted.length) {
                 // The agents caught mid-turn show a live working row, not the "Worked" summary of a finished turn (as the scenes' own check).
                 const held = agentsOf(scene.id).filter((a) => prompted.includes(a.name) && a.steps.some((st) => st.holdMs)).length;
@@ -185,7 +245,7 @@ function frameShot(tutorial, frame) {
             for (const name of scene.agents) await deleteAgent(session, name);
             await session.evaluate(`document.querySelectorAll(".landing-scenes-browser-overlay").forEach((e) => e.remove())`);
             await session.evaluate(`document.getElementById("tutorial-steps-style")?.remove()`);
-            await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": true, "notify:waiting:toast": true })`);
+            await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": true, "notify:waiting:toast": true, "term:disablewebgl": false })`);
             await session.clearViewport();
         },
     };
