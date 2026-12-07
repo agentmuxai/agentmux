@@ -67,13 +67,9 @@ pub(super) async fn handle_mux_file(
     // Get file metadata
     let file_info = match state.filestore.stat(zone_id, name) {
         Ok(Some(info)) => info,
-        Ok(None) => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(json!({"error": "file not found"})),
-            )
-                .into_response()
-        }
+        // Nothing saved under that name yet (a terminal's output, for a pane just opened): an empty answer, not a 404, which the browser
+        // logs as a failed load in its console on every new pane. The web client takes 204 as "no file" (`fetchMuxFile`).
+        Ok(None) => return StatusCode::NO_CONTENT.into_response(),
         Err(e) => {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,

@@ -1212,8 +1212,8 @@ pub fn run(windows_sandbox_info: *mut std::ffi::c_void) -> i32 {
                 // the userns case — this covers genuinely unknown failures).
                 #[cfg(target_os = "linux")]
                 {
-                    let (title, body) = startup_error::host_failure_text(exit_code);
-                    startup_error::show(&title, &body);
+                    let (title, body) = startup_error::host_failure_text(exit_code, &log_dir);
+                    startup_error::show(&title, &body, &log_dir);
                 }
                 std::process::exit(exit_code);
             }

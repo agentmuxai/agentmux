@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { TermViewModel } from "@/app/view/term/termViewModel";
+import { setFaintBackground } from "@/app/view/term/termfaint";
 import { computeTheme } from "@/app/view/term/termutil";
 import { TermWrap } from "@/app/view/term/termwrap";
 import { atoms } from "@/app/store/global";
@@ -24,13 +25,13 @@ function TermThemeUpdater(props: TermThemeProps): JSX.Element {
         appliedWindowTheme();
         const blockTermTheme = props.model.termThemeNameAtom();
         const transparency = props.model.termTransparencyAtom();
-        const [t] = computeTheme(fullConfig, blockTermTheme, transparency);
-        return t;
+        return computeTheme(fullConfig, blockTermTheme, transparency);
     });
 
     createEffect(() => {
-        const t = theme();
+        const [t, background] = theme();
         if (props.termRef.current?.terminal) {
+            setFaintBackground(props.termRef.current.terminal, background);
             props.termRef.current.terminal.options.theme = t;
         }
     });

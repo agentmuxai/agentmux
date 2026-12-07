@@ -8,7 +8,24 @@
  */
 
 import { createSignal, Show, type JSX } from "solid-js";
+import { hostSurface } from "@/util/host-caps";
 import { makeIconClass } from "@/util/util";
+
+/**
+ * Can this page show an image from `src`? AgentMux Web's page may load images only from its own origin, data: and blob: (its
+ * content-security policy; srv sets it), so a site's own favicon is not asked for there: the request would be blocked and logged as
+ * a policy error in the console on every pane that has one. The globe shows instead. The desktop app has no such policy.
+ */
+export function pageMayShow(src: string | undefined): boolean {
+    if (!src) return false;
+    if (hostSurface() !== "web") return true;
+    try {
+        const u = new URL(src, window.location.href);
+        return u.protocol === "data:" || u.protocol === "blob:" || u.origin === window.location.origin;
+    } catch {
+        return false;
+    }
+}
 
 export function FaviconImage(props: {
     src: string | undefined;
@@ -18,7 +35,7 @@ export function FaviconImage(props: {
     onLoad?: (e: Event & { currentTarget: HTMLImageElement }) => void;
 }): JSX.Element {
     const [failedSrc, setFailedSrc] = createSignal<string | undefined>();
-    const showable = () => !!props.src && failedSrc() !== props.src;
+    const showable = () => pageMayShow(props.src) && failedSrc() !== props.src;
     return (
         <Show when={showable()} fallback={<i class={`${makeIconClass("globe", true)} favicon-globe`} aria-hidden="true" />}>
             <img
