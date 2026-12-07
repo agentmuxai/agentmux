@@ -3461,7 +3461,7 @@ mod fleet_tests {
                     h3.lock().unwrap().push(format!("stop-pending:{}", body["by"].as_str().unwrap_or("")));
                     axum::Json(serde_json::json!({
                         "success": true,
-                        "pending": { "request_id": "remote-req-1", "by": "Korp", "via": "FleetBulkStop", "deadline_ms": 42, "joined": false },
+                        "pending": { "request_id": "remote-req-1", "by": "Zeltcaller", "via": "FleetBulkStop", "deadline_ms": 42, "joined": false },
                     }))
                 }),
             );
@@ -3486,13 +3486,13 @@ mod fleet_tests {
         let state = test_state();
 
         let (now, pending) =
-            crate::server::app_api::fleet::fleet_stop_keep_pane_with_override(&state, "Korp", vec![block_id.clone()], None, None).await;
+            crate::server::app_api::fleet::fleet_stop_keep_pane_with_override(&state, "Zeltcaller", vec![block_id.clone()], None, None).await;
         std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
 
         assert!(now.succeeded.is_empty() && now.failed.is_empty(), "nothing is stopped at once");
         assert_eq!(pending.len(), 1);
         assert_eq!((pending[0].block_id.as_str(), pending[0].request_id.as_str()), (block_id.as_str(), "remote-req-1"));
-        assert_eq!(hits.lock().unwrap().clone(), vec!["stop-pending:Korp".to_string()], "asked there, never the plain stop");
+        assert_eq!(hits.lock().unwrap().clone(), vec!["stop-pending:Zeltcaller".to_string()], "asked there, never the plain stop");
 
         // The MCP polls THIS instance; the answer comes from the peer.
         let resp = crate::server::app_api::pane::handle_shutdown_status(
@@ -3519,14 +3519,14 @@ mod fleet_tests {
         write_raw_shared_entry(&shared_dir, "peer-agent-y", &peer_url, &block_id, "peer-secret-key");
         let state = test_state();
 
-        let result = crate::server::app_api::agent_io::agent_bulk_stop(&state, "Korp", vec![block_id.clone()], None, None).await.unwrap();
+        let result = crate::server::app_api::agent_io::agent_bulk_stop(&state, "Zeltcaller", vec![block_id.clone()], None, None).await.unwrap();
         std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
 
         assert!(result.succeeded.is_empty() && result.failed.is_empty(), "nothing is stopped at once");
         assert_eq!(result.pending, vec![block_id.clone()]);
-        assert_eq!(hits.lock().unwrap().clone(), vec!["stop-pending:Korp".to_string()], "asked there, never the plain stop");
+        assert_eq!(hits.lock().unwrap().clone(), vec!["stop-pending:Zeltcaller".to_string()], "asked there, never the plain stop");
         let staged = Some(crate::backend::rpc_types::StagePlanInput { batch_size: 1, max_fail_percentage: 0 });
-        let refused = crate::server::app_api::agent_io::agent_bulk_stop(&state, "Korp", vec![block_id.clone()], None, staged).await;
+        let refused = crate::server::app_api::agent_io::agent_bulk_stop(&state, "Zeltcaller", vec![block_id.clone()], None, staged).await;
         assert!(refused.unwrap_err().contains("staged"), "a staged rollout is not applied to the windows");
     }
 
@@ -3535,7 +3535,7 @@ mod fleet_tests {
         use crate::server::app_api::agent_io::window_caller_for;
         let state = test_state();
         assert_eq!(window_caller_for(&state, "", "blk-any").await, None, "the window's own connection stops at once");
-        assert_eq!(window_caller_for(&state, "Korp", "blk-any").await.as_deref(), Some("Korp"));
+        assert_eq!(window_caller_for(&state, "Zeltcaller", "blk-any").await.as_deref(), Some("Zeltcaller"));
     }
 
     #[tokio::test]
@@ -3543,7 +3543,7 @@ mod fleet_tests {
         use crate::server::app_api::agent_io::refuse_other_agents_processes;
         let state = test_state();
         assert!(refuse_other_agents_processes(&state, "", "blk-any").await.is_ok());
-        let err = refuse_other_agents_processes(&state, "Korp", "blk-any").await.unwrap_err();
+        let err = refuse_other_agents_processes(&state, "Zeltcaller", "blk-any").await.unwrap_err();
         assert!(err.starts_with("FORBIDDEN") && err.contains("Agents stop"), "{err}");
     }
 
@@ -3566,7 +3566,7 @@ mod fleet_tests {
 
         let started = std::time::Instant::now();
         let (_, pending) =
-            crate::server::app_api::fleet::fleet_stop_keep_pane_with_override(&state, "Korp", targets, None, None).await;
+            crate::server::app_api::fleet::fleet_stop_keep_pane_with_override(&state, "Zeltcaller", targets, None, None).await;
         let took = started.elapsed();
         std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
 
@@ -3586,7 +3586,7 @@ mod fleet_tests {
         let state = test_state();
 
         let (now, pending) =
-            crate::server::app_api::fleet::fleet_stop_keep_pane_with_override(&state, "Korp", vec![block_id.clone()], None, None).await;
+            crate::server::app_api::fleet::fleet_stop_keep_pane_with_override(&state, "Zeltcaller", vec![block_id.clone()], None, None).await;
         std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
 
         assert!(pending.is_empty());
@@ -3617,7 +3617,7 @@ mod fleet_tests {
                     h2.lock().unwrap().push(serde_json::json!({ "route": "stop-pending", "body": body }));
                     axum::Json(serde_json::json!({
                         "success": true,
-                        "pending": { "request_id": "remote-req-2", "by": "Korp", "via": "FleetBulkStop", "effect": "close_tab", "deadline_ms": 42, "joined": false },
+                        "pending": { "request_id": "remote-req-2", "by": "Zeltcaller", "via": "FleetBulkStop", "effect": "close_tab", "deadline_ms": 42, "joined": false },
                     }))
                 }),
             );
@@ -3642,7 +3642,7 @@ mod fleet_tests {
         let state = test_state();
 
         let (now, pending, left_open) =
-            crate::server::app_api::fleet::fleet_close_agents_with_override(&state, "Korp", None, vec![block_id.clone()]).await;
+            crate::server::app_api::fleet::fleet_close_agents_with_override(&state, "Zeltcaller", None, vec![block_id.clone()]).await;
         std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
 
         assert!(now.succeeded.is_empty() && now.failed.is_empty() && left_open.is_empty());
@@ -3651,7 +3651,7 @@ mod fleet_tests {
         assert_eq!(hits.len(), 1, "asked there once, never the plain stop: {hits:?}");
         assert_eq!(hits[0]["route"], "stop-pending");
         assert_eq!(hits[0]["body"]["mode"], "close");
-        assert_eq!(hits[0]["body"]["by"], "Korp");
+        assert_eq!(hits[0]["body"]["by"], "Zeltcaller");
     }
 
     /// An instance that predates the override only stops, leaving the pane: the
@@ -3734,7 +3734,7 @@ mod fleet_tests {
         let resp = super::super::handle_agent_stop_pending_forward(
             axum::extract::State(state.clone()),
             None,
-            axum::Json(super::super::AgentStopPendingForwardRequest { block_id: block_id.clone(), signal: None, by: "Korp".into(), mode: String::new() }),
+            axum::Json(super::super::AgentStopPendingForwardRequest { block_id: block_id.clone(), signal: None, by: "Zeltcaller".into(), mode: String::new() }),
         )
         .await
         .into_response();
@@ -3743,7 +3743,7 @@ mod fleet_tests {
         assert_eq!(v["success"], true);
         let request_id = v["pending"]["request_id"].as_str().unwrap().to_string();
         let here = crate::sagas::pending_shutdown::status(&request_id).unwrap();
-        assert_eq!((here.status, here.by.as_str(), here.via.as_str()), ("pending", "Korp (as claimed by another AgentMux)", "FleetBulkStop"));
+        assert_eq!((here.status, here.by.as_str(), here.via.as_str()), ("pending", "Zeltcaller (as claimed by another AgentMux)", "FleetBulkStop"));
         assert!(!stopped.load(std::sync::atomic::Ordering::SeqCst), "not stopped during the window");
         assert_eq!(crate::sagas::pending_shutdown::keep(&state, &block_id, &request_id), "kept_by_user");
         crate::backend::blockcontroller::delete_controller(&block_id);
@@ -3752,7 +3752,7 @@ mod fleet_tests {
         let resp = super::super::handle_agent_stop_pending_forward(
             axum::extract::State(state.clone()),
             None,
-            axum::Json(super::super::AgentStopPendingForwardRequest { block_id: "nowhere".into(), signal: None, by: "Korp".into(), mode: String::new() }),
+            axum::Json(super::super::AgentStopPendingForwardRequest { block_id: "nowhere".into(), signal: None, by: "Zeltcaller".into(), mode: String::new() }),
         )
         .await
         .into_response();
@@ -3811,7 +3811,7 @@ async fn shutdown_status_route_reaches_its_handler() {
     let v = crate::sagas::pending_shutdown::request(
         &state,
         "blk-status-route",
-        "Korp",
+        "Zeltcaller",
         "FleetBulkStop",
         "",
         crate::sagas::pending_shutdown::Action::Stop { signal: None, stop_background: None },
