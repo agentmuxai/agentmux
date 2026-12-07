@@ -24,6 +24,13 @@ fn wall() -> u64 {
 /// these tests would refuse their own files for a reason that is the machine's, not the code's.
 fn private_dir() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
+    // The temp folder is made with the process umask (0777 minus it): under a umask of 002, as a user-private-group login has,
+    // it comes out group-writable and the file's folder check refuses it. The check is right; the folder must be the owner's.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).expect("make the temp folder private");
+    }
     #[cfg(windows)]
     agentmux_common::owner_only::restrict_to_user(dir.path()).expect("make the temp folder private");
     dir
