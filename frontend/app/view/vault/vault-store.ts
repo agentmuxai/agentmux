@@ -113,18 +113,28 @@ export const VAULT_FRESH_MS = 30_000;
 export function vaultReadMemo(now: () => number = () => Date.now()) {
     let at = Number.NEGATIVE_INFINITY;
     let changed = -1;
+    let madeIn = 0;
     return {
         /** A read starts now: a change that arrives while it runs leaves it not fresh. */
         start() {
             at = now();
             changed = store.changedMs();
+            madeIn = readEpoch;
         },
         /** The read failed: the next one is made. */
         failed() {
             at = Number.NEGATIVE_INFINITY;
         },
-        fresh: () => now() - at < VAULT_FRESH_MS && store.changedMs() === changed,
+        fresh: () => now() - at < VAULT_FRESH_MS && store.changedMs() === changed && madeIn === readEpoch,
     };
+}
+/** Bumped by `dropVaultReads`: a read made before it is never fresh. */
+let readEpoch = 0;
+/** Takes every Vault read as stale, in every pane and section: the next time one appears it reads again. For what
+ *  changes what the Vault shows without a `vault` event, such as an account's sign-in or sign-out (the Kept list), and
+ *  for a lock or sign-out of the Vault itself, should srv gain one (it has none today: the key is the OS keychain's). */
+export function dropVaultReads(): void {
+    readEpoch++;
 }
 const listRead = vaultReadMemo();
 /** Test seam: the list is read again the next time a Vault view appears. */
@@ -206,6 +216,8 @@ let holders = 0;
 export function followVault(): void {
     if (following) return;
     following = true;
+    // An account signing in or out changes what the Kept list names, and sends no `vault` event of its own.
+    onMuxEvent(WpsEvent.IdentityAccountsChanged, () => dropVaultReads());
     onMuxEvent(WpsEvent.Vault, (data) => {
         store.setRequests(data.requests);
         store.setUses(data.uses);
