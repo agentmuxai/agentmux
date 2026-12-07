@@ -7243,6 +7243,25 @@
     }
   },
   {
+    "command": "people.atlas_publish",
+    "request": "agentmux_srv::server::people_atlas::CommandPeopleAtlasPublishData",
+    "requestName": "CommandPeopleAtlasPublishData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleAtlasPublishData"
+      ],
+      "name": "CommandPeopleAtlasPublishData"
+    },
+    "response": "agentmux_srv::server::people_atlas::PeopleAtlasPublishResult",
+    "responseName": "PeopleAtlasPublishResult",
+    "responseTs": {
+      "imports": [
+        "PeopleAtlasPublishResult"
+      ],
+      "name": "PeopleAtlasPublishResult"
+    }
+  },
+  {
     "command": "people.get",
     "request": "agentmux_srv::server::people::CommandPeoplePersonData",
     "requestName": "CommandPeoplePersonData",

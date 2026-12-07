@@ -2255,6 +2255,10 @@
         {
             "command": "people.split",
             "method": "PeopleSplitCommand"
+        },
+        {
+            "command": "people.atlas_publish",
+            "method": "PeopleAtlasPublishCommand"
         }
     ]
 }

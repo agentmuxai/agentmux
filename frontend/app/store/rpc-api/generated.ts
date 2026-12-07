@@ -290,6 +290,7 @@ import type { CommandPaneMoveTabData } from "@/types/rpc/CommandPaneMoveTabData"
 import type { CommandPaneMoveTabsData } from "@/types/rpc/CommandPaneMoveTabsData";
 import type { CommandPaneOpenData } from "@/types/rpc/CommandPaneOpenData";
 import type { CommandPaneTabData } from "@/types/rpc/CommandPaneTabData";
+import type { CommandPeopleAtlasPublishData } from "@/types/rpc/CommandPeopleAtlasPublishData";
 import type { CommandPeopleGrantData } from "@/types/rpc/CommandPeopleGrantData";
 import type { CommandPeopleMergeData } from "@/types/rpc/CommandPeopleMergeData";
 import type { CommandPeoplePersonData } from "@/types/rpc/CommandPeoplePersonData";
@@ -588,6 +589,7 @@ import type { PaneOpenResult } from "@/types/rpc/PaneOpenResult";
 import type { PaneTabEditResult } from "@/types/rpc/PaneTabEditResult";
 import type { PayloadSchemaReq } from "@/types/rpc/PayloadSchemaReq";
 import type { PayloadSchemaResp } from "@/types/rpc/PayloadSchemaResp";
+import type { PeopleAtlasPublishResult } from "@/types/rpc/PeopleAtlasPublishResult";
 import type { PeopleDoneResult } from "@/types/rpc/PeopleDoneResult";
 import type { PeopleGetResult } from "@/types/rpc/PeopleGetResult";
 import type { PeopleGrantResult } from "@/types/rpc/PeopleGrantResult";
@@ -3845,5 +3847,13 @@ export const GeneratedApi = {
   // command "people.split"
   PeopleSplitCommand(client: RpcClient, data: CommandPeopleMergeData, opts?: RpcOpts): Promise<PeopleDoneResult> {
     return client.rpcCall("people.split", data, opts);
+  },
+  // command "people.atlas_publish"
+  PeopleAtlasPublishCommand(
+    client: RpcClient,
+    data: CommandPeopleAtlasPublishData,
+    opts?: RpcOpts
+  ): Promise<PeopleAtlasPublishResult> {
+    return client.rpcCall("people.atlas_publish", data, opts);
   },
 };

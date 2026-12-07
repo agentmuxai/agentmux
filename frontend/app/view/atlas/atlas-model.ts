@@ -15,11 +15,13 @@ import { MOS } from "@/app/store/global";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { awaitsBrowserAnswer, isAwaitingUser } from "@/app/store/swarm-line";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
+import type { SharedAtlas } from "@/types/rpc/SharedAtlas";
 import { parseRuntimeKind, runtimeKindOfBlockMeta } from "@/util/runtime-kind";
 import { createMemo, type Accessor } from "solid-js";
 import { containerRuntimeNote, containersByAgent, orphanContainers } from "./atlas-containers";
 import type { AtlasFlow } from "./atlas-flow";
 import { useAtlasFlows } from "./atlas-flow-store";
+import { redactAtlasGraph } from "./atlas-share";
 import {
     buildAtlasGraph,
     type AtlasAgent,
@@ -175,6 +177,8 @@ function remoteAgent(row: RemoteRow, key: string, agentId: string | null, seat: 
 
 export interface AtlasData {
     graph: Accessor<AtlasGraph>;
+    /** The map as it is shared with another person (atlas-share.ts). */
+    shared: Accessor<SharedAtlas>;
     /** The Swarm's model: its selection and fleet actions are the map's too. */
     model: SwarmViewModel;
     /** The Swarm's list, for its filter bar. */
@@ -219,8 +223,8 @@ export function useAtlasData(model: SwarmViewModel, ctx: PaneTabHostContext): At
     const containerStatus = sharedContainerStatus();
     const agentContainers = createMemo(() => containersByAgent(containerStatus.containers()));
 
-    const agentList = createMemo<AtlasAgent[]>(() => {
-        const shown = swarm.filter.shown();
+    /** The agents on the map; `shown` is the Swarm filter's keys, or null for every agent. */
+    const collectAgents = (shown: ReadonlySet<string> | null): AtlasAgent[] => {
         const info = seats.info();
         const containers = agentContainers();
         const out: AtlasAgent[] = [];
@@ -238,7 +242,8 @@ export function useAtlasData(model: SwarmViewModel, ctx: PaneTabHostContext): At
             out.push(remoteAgent(row, key, i?.agentId ?? null, i?.seat ?? readSeatMeta({ "agent:seat": row.agent.seat })));
         }
         return out;
-    });
+    };
+    const agentList = createMemo<AtlasAgent[]>(() => collectAgents(swarm.filter.shown()));
 
     // This machine, with what is wrong with its container runtime, if anything.
     const notedMachines = createMemo(() => {
@@ -251,8 +256,10 @@ export function useAtlasData(model: SwarmViewModel, ctx: PaneTabHostContext): At
     const live = useAtlasFlows();
 
     const graph = createMemo(() => buildAtlasGraph(notedMachines(), agentList(), { orphans: orphans() }));
+    // What another person is shown: every agent, whatever this pane's Swarm filter hides, and no more than names, states and lines.
+    const shared = createMemo(() => redactAtlasGraph(swarm.filter.shown() ? buildAtlasGraph(notedMachines(), collectAgents(null)) : graph()));
     const agents = createMemo(() => new Map(agentList().map((a) => [a.key, a] as const)));
     const machineMap = createMemo(() => new Map(machines().map((m) => [m.key, m] as const)));
     const cloudUnavailable = () => model.otherInstancesAtom()?.cloud === "unavailable";
-    return { graph, model, swarm, agents, machines: machineMap, flows: live.flows, cloudUnavailable };
+    return { graph, shared, model, swarm, agents, machines: machineMap, flows: live.flows, cloudUnavailable };
 }
