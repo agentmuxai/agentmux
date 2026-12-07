@@ -36,6 +36,13 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
+/// The one tracker of this srv. Handlers are registered once per window's connection, so a tracker made there would be
+/// one per window: each would hold its own state and publish its own changes, and the windows would flip each other.
+fn shared_presence() -> Arc<PresenceTracker> {
+    static TRACKER: std::sync::OnceLock<Arc<PresenceTracker>> = std::sync::OnceLock::new();
+    TRACKER.get_or_init(|| Arc::new(PresenceTracker::new())).clone()
+}
+
 /// What a handler works on: the store, the broker, and who is calling (the local person).
 #[derive(Clone)]
 pub(crate) struct ChatHandle {
@@ -46,7 +53,7 @@ pub(crate) struct ChatHandle {
 
 impl ChatHandle {
     pub(crate) fn new(state: &AppState) -> Self {
-        Self { store: state.mstore.clone(), broker: state.broker.clone(), presence: Arc::new(PresenceTracker::new()) }
+        Self { store: state.mstore.clone(), broker: state.broker.clone(), presence: shared_presence() }
     }
 
     /// Tell the windows about a change in `conversation`, with `me`'s counts as they are now.
@@ -286,4 +293,19 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
         let h = h.clone();
         async move { h.remove_member(&person(&ctx)?, cmd).map_err(shown) }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn every_window_connection_shares_one_presence_tracker() {
+        let state = crate::server::tests::test_state();
+        let (a, b) = (ChatHandle::new(&state), ChatHandle::new(&state));
+        assert!(Arc::ptr_eq(&a.presence, &b.presence), "a tracker per connection would give each window its own state");
+        let me = local_person();
+        a.presence.set_person(&me, ChatPresenceState::Away, now_ms()).unwrap();
+        assert_eq!(b.presence.person(&me, now_ms()), ChatPresenceState::Away, "one window's word is read by the other");
+    }
 }
