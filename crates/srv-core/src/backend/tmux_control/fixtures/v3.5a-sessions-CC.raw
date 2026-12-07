@@ -1,0 +1,41 @@
+P1000p%begin 1796617042 268 0
+%end 1796617042 268 0
+%window-add @0
+%sessions-changed
+%session-changed $0 rec
+%output %0 $ 
+%begin 1796617043 274 1
+%end 1796617043 274 1
+%pane-mode-changed %0
+%window-renamed @0 [tmux]
+%begin 1796617043 277 1
+%end 1796617043 277 1
+%pane-mode-changed %0
+%window-renamed @0 sh
+%begin 1796617043 280 1
+%end 1796617043 280 1
+%unlinked-window-add @1
+%sessions-changed
+%unlinked-window-renamed @1 tmux
+%begin 1796617044 284 1
+%end 1796617044 284 1
+%session-renamed $0 renamed
+%unlinked-window-renamed @1 sh
+%begin 1796617044 287 1
+%end 1796617044 287 1
+%session-changed $1 other
+%begin 1796617045 291 1
+$1 other
+$0 renamed
+%end 1796617045 291 1
+%begin 1796617045 292 1
+%end 1796617045 292 1
+%session-changed $0 renamed
+%begin 1796617045 296 1
+%end 1796617045 296 1
+%sessions-changed
+%unlinked-window-close @1
+%begin 1796617046 299 1
+%end 1796617046 299 1
+%exit
+\

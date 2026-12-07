@@ -1,0 +1,36 @@
+P1000p%begin 1796617066 268 0
+%end 1796617066 268 0
+%window-add @0
+%sessions-changed
+%session-changed $0 rec
+%output %0 $ 
+%begin 1796617066 274 1
+%end 1796617066 274 1
+%begin 1796617067 275 1
+%end 1796617067 275 1
+%begin 1796617067 277 1
+%end 1796617067 277 1
+%subscription-changed names $0 @0 0 - : sh
+%subscription-changed title $0 @0 0 %0 : hello
+%begin 1796617068 278 1
+%end 1796617068 278 1
+%window-renamed @0 other
+%begin 1796617068 280 1
+%end 1796617068 280 1
+%subscription-changed names $0 @0 0 - : other
+%begin 1796617068 281 1
+%message hello-message
+%end 1796617068 281 1
+%begin 1796617069 282 1
+%0
+%end 1796617069 282 1
+%begin 1796617069 283 1
+%end 1796617069 283 1
+%paste-buffer-changed b1
+%begin 1796617070 285 1
+%end 1796617070 285 1
+%paste-buffer-deleted b1
+%begin 1796617070 287 1
+%end 1796617070 287 1
+%exit
+\

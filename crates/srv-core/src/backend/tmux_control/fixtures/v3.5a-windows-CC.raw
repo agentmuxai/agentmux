@@ -1,0 +1,35 @@
+P1000p%begin 1796617023 268 0
+%end 1796617023 268 0
+%window-add @0
+%sessions-changed
+%session-changed $0 rec
+%output %0 $ 
+%begin 1796617024 274 1
+%end 1796617024 274 1
+%session-window-changed $0 @1
+%window-add @1
+%output %1 $ 
+%begin 1796617024 277 1
+%end 1796617024 277 1
+%window-renamed @1 renamed
+%begin 1796617025 279 1
+0: sh- (1 panes) [80x24] [layout b25d,80x24,0,0,0] @0
+1: renamed* (1 panes) [80x24] [layout b25e,80x24,0,0,1] @1 (active)
+%end 1796617025 279 1
+%begin 1796617025 280 1
+@0 0 sh b25d,80x24,0,0,0
+@1 1 renamed b25e,80x24,0,0,1
+%end 1796617025 280 1
+%begin 1796617026 281 1
+%end 1796617026 281 1
+%session-window-changed $0 @0
+%begin 1796617026 283 1
+%end 1796617026 283 1
+%unlinked-window-close @1
+%begin 1796617026 285 1
+0: sh* (1 panes) [80x24] [layout b25d,80x24,0,0,0] @0 (active)
+%end 1796617026 285 1
+%begin 1796617027 286 1
+%end 1796617027 286 1
+%exit
+\

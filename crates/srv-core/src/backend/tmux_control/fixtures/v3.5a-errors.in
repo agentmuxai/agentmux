@@ -1,0 +1,6 @@
+no-such-command
+select-window -t :9
+send-keys -t %9 x
+
+list-windows -F '#{window_id}'
+detach-client

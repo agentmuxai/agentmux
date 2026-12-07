@@ -1,0 +1,47 @@
+P1000p%begin 1796617053 268 0
+%end 1796617053 268 0
+%window-add @0
+%sessions-changed
+%session-changed $0 rec
+%output %0 $ 
+%begin 1796617054 274 1
+%end 1796617054 274 1
+%output %0 echo hi\015\012
+%output %0 hi\015\012$ 
+%begin 1796617054 275 1
+%end 1796617054 275 1
+%output %0 echo it's a test
+%begin 1796617055 276 1
+%end 1796617055 276 1
+%output %0 \015\012
+%output %0 > 
+%begin 1796617056 277 1
+$ echo hi
+hi
+$ echo it's a test
+> 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+%end 1796617056 277 1
+%begin 1796617056 278 1
+%end 1796617056 278 1
+%exit
+\

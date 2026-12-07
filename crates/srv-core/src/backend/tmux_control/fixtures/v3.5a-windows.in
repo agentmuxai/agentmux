@@ -1,0 +1,8 @@
+new-window -n second
+rename-window renamed
+list-windows
+list-windows -F '#{window_id} #{window_index} #{window_name} #{window_layout}'
+select-window -t :0
+kill-window -t :1
+list-windows
+detach-client
