@@ -37,23 +37,38 @@ export function redactAtlasGraph(graph: AtlasGraph): SharedAtlas {
     return atlas;
 }
 
-/** How soon after a change the map is reported, and how often an unchanged one is reported again (its age on show). */
-export const PUBLISH_DEBOUNCE_MS = 2000;
+
+/** The shortest gap between two reports after changes, and how often an unchanged map is reported again (its age on show). */
+export const PUBLISH_MIN_GAP_MS = 2000;
 export const PUBLISH_HEARTBEAT_MS = 60_000;
 
+/** Whether two copies of the map say the same: a change the copy drops (tokens, a summary line, a tool) is no change. */
+export function sameSharedAtlas(a: SharedAtlas, b: SharedAtlas): boolean {
+    return JSON.stringify(a) === JSON.stringify(b);
+}
+
 /**
- * Reports the map to srv while this pane is open: after a change (debounced), and every minute otherwise, so the age
- * a person sees is how long ago this pane last had the map, not how long it has been unchanged.
+ * Reports the map to srv while this pane is open: the first at once, then after a change at most once every
+ * `PUBLISH_MIN_GAP_MS` (a map that never stops changing is still reported, not held back), and every minute
+ * otherwise, so the age a person sees is how long ago this pane last had the map, not how long it has been unchanged.
  */
 export function useAtlasSharePublish(shared: Accessor<SharedAtlas>): void {
+    let latest: SharedAtlas | null = null;
+    let lastSentAt = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const send = () => {
+        timer = undefined;
+        if (!latest) return;
+        lastSentAt = Date.now();
+        void RpcApi.PeopleAtlasPublishCommand(TabRpcClient, { atlas: latest }).catch(() => {});
+    };
     createEffect(() => {
-        const atlas = shared();
-        const send = () => void RpcApi.PeopleAtlasPublishCommand(TabRpcClient, { atlas }).catch(() => {});
-        const soon = setTimeout(send, PUBLISH_DEBOUNCE_MS);
-        const beat = setInterval(send, PUBLISH_HEARTBEAT_MS);
-        onCleanup(() => {
-            clearTimeout(soon);
-            clearInterval(beat);
-        });
+        latest = shared();
+        if (timer === undefined) timer = setTimeout(send, Math.max(0, lastSentAt + PUBLISH_MIN_GAP_MS - Date.now()));
+    });
+    const beat = setInterval(send, PUBLISH_HEARTBEAT_MS);
+    onCleanup(() => {
+        clearTimeout(timer);
+        clearInterval(beat);
     });
 }

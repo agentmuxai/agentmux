@@ -1,9 +1,21 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { createRoot, createSignal } from "solid-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SharedAtlas } from "@/types/rpc/SharedAtlas";
+
+const h = vi.hoisted(() => ({ sent: [] as unknown[] }));
+vi.mock("@/app/store/rpc-api", () => ({
+    RpcApi: {
+        PeopleAtlasPublishCommand: async (_c: unknown, data: unknown) => {
+            h.sent.push(data);
+        },
+    },
+}));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 import { buildAtlasGraph, type AtlasAgent, type AtlasMachine } from "./atlas-graph";
-import { agentRef, hostRef, redactAtlasGraph } from "./atlas-share";
+import { agentRef, hostRef, PUBLISH_HEARTBEAT_MS, PUBLISH_MIN_GAP_MS, redactAtlasGraph, sameSharedAtlas, useAtlasSharePublish } from "./atlas-share";
 
 const machine = (key: string, title: string): AtlasMachine => ({ key, title, badge: "LAN", platform: "linux", stale: false, seenAtMs: 1 });
 
@@ -71,5 +83,57 @@ describe("the map handed on to another person", () => {
         const out = redactAtlasGraph(graph());
         expect(out.agents.find((a) => a.key === "lead")?.ref).toBe(agentRef("uid-lead"));
         expect(out.agents.find((a) => a.key === "far")?.ref).toBeUndefined();
+    });
+});
+
+const atlasOf = (n: number): SharedAtlas => ({ hosts: [], agents: [{ key: "a", name: "a" + n, state: "working", host: "host:local" }], edges: [] });
+
+describe("reporting the map to srv", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        h.sent.length = 0;
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("counts a change the copy drops as no change", () => {
+        const later = graph();
+        Object.assign(later.regions[0].shown[0], { line: "another line", contextTokens: 1, currentTool: "Read" });
+        expect(sameSharedAtlas(redactAtlasGraph(graph()), redactAtlasGraph(later))).toBe(true);
+        later.regions[0].shown[0].state = "waiting";
+        expect(sameSharedAtlas(redactAtlasGraph(graph()), redactAtlasGraph(later))).toBe(false);
+        expect(sameSharedAtlas(atlasOf(1), atlasOf(2))).toBe(false);
+    });
+
+    it("reports at once, then at most every gap, even while the map never stops changing", async () => {
+        const [atlas, setAtlas] = createSignal(atlasOf(0));
+        const dispose = createRoot((d) => {
+            useAtlasSharePublish(atlas);
+            return d;
+        });
+        await vi.advanceTimersByTimeAsync(1);
+        expect(h.sent).toHaveLength(1);
+        // A change every 500 ms for ten seconds: a trailing debounce would send nothing more.
+        for (let i = 1; i <= 20; i++) {
+            setAtlas(atlasOf(i));
+            await vi.advanceTimersByTimeAsync(500);
+        }
+        expect(h.sent.length).toBeGreaterThanOrEqual(1 + Math.floor(10_000 / PUBLISH_MIN_GAP_MS) - 1);
+        expect(h.sent.length).toBeLessThanOrEqual(1 + Math.ceil(10_000 / PUBLISH_MIN_GAP_MS));
+        expect((h.sent.at(-1) as { atlas: SharedAtlas }).atlas.agents[0].name).toMatch(/^a(19|20)$/);
+        dispose();
+    });
+
+    it("reports an unchanged map again every minute, and stops when the pane goes", async () => {
+        const dispose = createRoot((d) => {
+            useAtlasSharePublish(() => atlasOf(0));
+            return d;
+        });
+        await vi.advanceTimersByTimeAsync(1);
+        expect(h.sent).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(PUBLISH_HEARTBEAT_MS * 3);
+        expect(h.sent).toHaveLength(4);
+        dispose();
+        await vi.advanceTimersByTimeAsync(PUBLISH_HEARTBEAT_MS * 2);
+        expect(h.sent).toHaveLength(4);
     });
 });

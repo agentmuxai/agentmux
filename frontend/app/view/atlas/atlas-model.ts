@@ -21,7 +21,7 @@ import { createMemo, type Accessor } from "solid-js";
 import { containerRuntimeNote, containersByAgent, orphanContainers } from "./atlas-containers";
 import type { AtlasFlow } from "./atlas-flow";
 import { useAtlasFlows } from "./atlas-flow-store";
-import { redactAtlasGraph } from "./atlas-share";
+import { redactAtlasGraph, sameSharedAtlas } from "./atlas-share";
 import {
     buildAtlasGraph,
     type AtlasAgent,
@@ -257,7 +257,9 @@ export function useAtlasData(model: SwarmViewModel, ctx: PaneTabHostContext): At
 
     const graph = createMemo(() => buildAtlasGraph(notedMachines(), agentList(), { orphans: orphans() }));
     // What another person is shown: every agent, whatever this pane's Swarm filter hides, and no more than names, states and lines.
-    const shared = createMemo(() => redactAtlasGraph(swarm.filter.shown() ? buildAtlasGraph(notedMachines(), collectAgents(null)) : graph()));
+    const shared = createMemo(() => redactAtlasGraph(swarm.filter.shown() ? buildAtlasGraph(notedMachines(), collectAgents(null)) : graph()), undefined, {
+        equals: sameSharedAtlas,
+    });
     const agents = createMemo(() => new Map(agentList().map((a) => [a.key, a] as const)));
     const machineMap = createMemo(() => new Map(machines().map((m) => [m.key, m] as const)));
     const cloudUnavailable = () => model.otherInstancesAtom()?.cloud === "unavailable";
