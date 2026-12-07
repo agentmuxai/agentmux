@@ -223,9 +223,12 @@ export function createDragPreviewIntent(
             }, pressMs);
         },
         release: () => {
+            // Only a press that set a hover aside gives it back: a release over the header of a press that began elsewhere
+            // (a button, the body) leaves a running hover to run.
+            const wasPressed = pressed;
             pressed = false;
             stopPress();
-            if (hoverLeft !== undefined) armHover(hoverLeft);
+            if (wasPressed && hoverLeft !== undefined) armHover(hoverLeft);
         },
         dispose: leave,
     };

@@ -217,6 +217,18 @@ describe("createDragPreviewIntent", () => {
         expect(rasterise).toHaveBeenCalledTimes(1);
     });
 
+    it("a release with no press of its own leaves a running hover to run (a press that began on a button, released over the header)", () => {
+        const rasterise = vi.fn();
+        const intent = createDragPreviewIntent(rasterise);
+        intent.enter();
+        vi.advanceTimersByTime(100);
+        intent.release();
+        vi.advanceTimersByTime(DRAG_PREVIEW_HOVER_MS - 100 - 1);
+        expect(rasterise).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1);
+        expect(rasterise).toHaveBeenCalledTimes(1);
+    });
+
     it("leaving ends the hover that a press set aside", () => {
         const rasterise = vi.fn();
         const intent = createDragPreviewIntent(rasterise);
