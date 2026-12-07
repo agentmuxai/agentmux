@@ -1,0 +1,33 @@
+# Competitive benchmark harness
+
+Measures memory and load time of AgentMux and of the products people compare it with, on Windows, macOS and Linux, once a
+month, with a method a third party can repeat. The method, the fairness rules and the reasons are in
+[`SPEC_COMPETITIVE_BENCHMARK_MEMORY_AND_LOAD_TIME_2026_12_07.md`](../../../docs/specs/SPEC_COMPETITIVE_BENCHMARK_MEMORY_AND_LOAD_TIME_2026_12_07.md);
+this file says what is here and how to extend it.
+
+It is a lab: it takes the screen of the machine it runs on. It runs on a testbed host under a lab card, never on a person's own
+machine, and only against products whose terms have been read (the spec's section 7).
+
+## What is here
+
+| Folder | What it holds | State |
+|---|---|---|
+| `core/` | statistics and the claim rule (`stats.mjs`), the result-file checker (`schema.mjs`), when a run counts (`validity.mjs`), the result store and monthly summary (`results.mjs`) | built |
+| `schema/` | `run.schema.json`, `summary.schema.json` | built |
+| `config/` | `products.json` with the terms gate, `hosts.json`, `profiles.json` | next |
+| `platform/` | one driver per operating system behind one interface | later |
+| `adapters/` | one file per product | later |
+| `mock-model/` | the local model server the products are pointed at | later |
+
+## Results
+
+One JSON file per run, validated against `schema/run.schema.json`, stored as
+`results/<yyyy-mm>/<host-id>/<product>/<run-id>.json`; `core/results.mjs` writes the month's `summary.json` from them and
+nobody edits it. Results are kept in a private location, not in this repository; what is published from them is a decision
+made after the data is in.
+
+## Tests
+
+```
+npx vitest run scripts/perf/competitive
+```

@@ -65,6 +65,8 @@ export interface ChatConversation {
 export interface ChatChanged {
     conversation: string;
     message?: ChatMessage;
+    /** The conversation itself changed (created, renamed, members, mute, removed): list again. */
+    conversation_changed?: boolean;
     unread: number;
     mentions: number;
 }

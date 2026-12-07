@@ -294,6 +294,11 @@ import type { CommandPaneMoveTabData } from "@/types/rpc/CommandPaneMoveTabData"
 import type { CommandPaneMoveTabsData } from "@/types/rpc/CommandPaneMoveTabsData";
 import type { CommandPaneOpenData } from "@/types/rpc/CommandPaneOpenData";
 import type { CommandPaneTabData } from "@/types/rpc/CommandPaneTabData";
+import type { CommandPeopleGrantData } from "@/types/rpc/CommandPeopleGrantData";
+import type { CommandPeopleMergeData } from "@/types/rpc/CommandPeopleMergeData";
+import type { CommandPeoplePersonData } from "@/types/rpc/CommandPeoplePersonData";
+import type { CommandPeopleRenameData } from "@/types/rpc/CommandPeopleRenameData";
+import type { CommandPeopleShareData } from "@/types/rpc/CommandPeopleShareData";
 import type { CommandPinsAskAnswerData } from "@/types/rpc/CommandPinsAskAnswerData";
 import type { CommandPinsChangeData } from "@/types/rpc/CommandPinsChangeData";
 import type { CommandPinsListData } from "@/types/rpc/CommandPinsListData";
@@ -587,6 +592,10 @@ import type { PaneOpenResult } from "@/types/rpc/PaneOpenResult";
 import type { PaneTabEditResult } from "@/types/rpc/PaneTabEditResult";
 import type { PayloadSchemaReq } from "@/types/rpc/PayloadSchemaReq";
 import type { PayloadSchemaResp } from "@/types/rpc/PayloadSchemaResp";
+import type { PeopleDoneResult } from "@/types/rpc/PeopleDoneResult";
+import type { PeopleGetResult } from "@/types/rpc/PeopleGetResult";
+import type { PeopleGrantResult } from "@/types/rpc/PeopleGrantResult";
+import type { PeopleListResult } from "@/types/rpc/PeopleListResult";
 import type { PinnedSendersResult } from "@/types/rpc/PinnedSendersResult";
 import type { PinsAskAnswerResult } from "@/types/rpc/PinsAskAnswerResult";
 import type { PinsAsksResult } from "@/types/rpc/PinsAsksResult";
@@ -3816,5 +3825,41 @@ export const GeneratedApi = {
   // command "wsllist"
   WslListCommand(client: RpcClient, opts?: RpcOpts): Promise<Array<string>> {
     return client.rpcCall("wsllist", null, opts);
+  },
+  // command "people.list"
+  PeopleListCommand(client: RpcClient, opts?: RpcOpts): Promise<PeopleListResult> {
+    return client.rpcCall("people.list", null, opts);
+  },
+  // command "people.get"
+  PeopleGetCommand(client: RpcClient, data: CommandPeoplePersonData, opts?: RpcOpts): Promise<PeopleGetResult> {
+    return client.rpcCall("people.get", data, opts);
+  },
+  // command "people.grant"
+  PeopleGrantCommand(client: RpcClient, data: CommandPeopleGrantData, opts?: RpcOpts): Promise<PeopleGrantResult> {
+    return client.rpcCall("people.grant", data, opts);
+  },
+  // command "people.revoke"
+  PeopleRevokeCommand(client: RpcClient, data: CommandPeopleShareData, opts?: RpcOpts): Promise<PeopleDoneResult> {
+    return client.rpcCall("people.revoke", data, opts);
+  },
+  // command "people.restore"
+  PeopleRestoreCommand(client: RpcClient, data: CommandPeopleShareData, opts?: RpcOpts): Promise<PeopleDoneResult> {
+    return client.rpcCall("people.restore", data, opts);
+  },
+  // command "people.rename"
+  PeopleRenameCommand(client: RpcClient, data: CommandPeopleRenameData, opts?: RpcOpts): Promise<PeopleDoneResult> {
+    return client.rpcCall("people.rename", data, opts);
+  },
+  // command "people.remove"
+  PeopleRemoveCommand(client: RpcClient, data: CommandPeoplePersonData, opts?: RpcOpts): Promise<PeopleDoneResult> {
+    return client.rpcCall("people.remove", data, opts);
+  },
+  // command "people.merge"
+  PeopleMergeCommand(client: RpcClient, data: CommandPeopleMergeData, opts?: RpcOpts): Promise<PeopleDoneResult> {
+    return client.rpcCall("people.merge", data, opts);
+  },
+  // command "people.split"
+  PeopleSplitCommand(client: RpcClient, data: CommandPeopleMergeData, opts?: RpcOpts): Promise<PeopleDoneResult> {
+    return client.rpcCall("people.split", data, opts);
   },
 };
