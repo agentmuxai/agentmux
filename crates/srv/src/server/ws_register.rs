@@ -1090,6 +1090,9 @@ fn register_service_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_
     // Agent handlers (definitions, content, skills, history, import, reseed)
     super::agent_handlers::register_agent_handlers(engine, &state);
 
+    // Chat (docs/specs/SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md): the window's own calls.
+    super::chat_handlers::register_chat_handlers(engine, &state);
+
     // Drone handlers (issue #753 — Drone pane DAG executor)
     super::drone_handlers::register_drone_handlers(engine, &state);
     super::drone_template_handlers::register(engine, &state);

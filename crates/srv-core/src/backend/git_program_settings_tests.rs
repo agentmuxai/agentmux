@@ -783,8 +783,16 @@ fn a_push_that_adds_a_plain_file_where_the_attributes_name_lfs_is_refused_and_a_
     std::fs::write(repo.join("big.bin"), "not a pointer, the real bytes\n").unwrap();
     folder.git(&["commit", "-q", "-a", "-m", "plain"], &given);
     let refused = folder.git(&["push", "origin", "HEAD:refs/heads/plain"], &given);
-    assert!(refused.contains("big.bin is marked filter=lfs but is not a Git LFS pointer"), "{refused}");
+    assert!(refused.contains("big.bin is marked filter=lfs but is not a valid Git LFS pointer"), "{refused}");
     assert!(!folder.git(&["ls-remote", "origin", "refs/heads/plain"], &given).contains("refs/heads/plain"), "nothing was pushed");
+
+    // A file that starts like a pointer and is not one is refused too.
+    std::fs::write(repo.join("big.bin"), "version https://git-lfs.github.com/spec/v1\nand then anything\n").unwrap();
+    folder.git(&["commit", "-q", "-a", "-m", "malformed"], &given);
+    let refused = folder.git(&["push", "origin", "HEAD:refs/heads/malformed"], &given);
+    assert!(refused.contains("big.bin is marked filter=lfs but is not a valid Git LFS pointer"), "{refused}");
+    std::fs::write(repo.join("big.bin"), "not a pointer, the real bytes\n").unwrap();
+    folder.git(&["commit", "-q", "-a", "-m", "plain again"], &given);
 
     // A branch that moved on the remote to a commit this clone does not have is checked the same way.
     let (remote, ident) = (folder.dir.path().join("remote.git"), HashMap::from([("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@example.invalid"), ("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@example.invalid")].map(|(k, v)| (k.to_string(), v.to_string()))));
@@ -793,7 +801,50 @@ fn a_push_that_adds_a_plain_file_where_the_attributes_name_lfs_is_refused_and_a_
     let elsewhere = out(&["commit-tree", &tree, "-m", "elsewhere"], &ident);
     out(&["update-ref", "refs/heads/moved", &elsewhere], &HashMap::new());
     let refused = folder.git(&["push", "--force", "origin", "HEAD:refs/heads/moved"], &given);
-    assert!(refused.contains("big.bin is marked filter=lfs but is not a Git LFS pointer"), "an unknown old remote sha does not let it through: {refused}");
+    assert!(refused.contains("big.bin is marked filter=lfs but is not a valid Git LFS pointer"), "an unknown old remote sha does not let it through: {refused}");
+}
+
+#[test]
+fn a_file_that_only_a_merges_resolution_adds_at_an_lfs_path_is_refused() {
+    let (folder, home) = (Folder::new(), tempfile::tempdir().unwrap());
+    let repo = folder.repo();
+    for key in ["core.fsmonitor", "core.hooksPath"] {
+        let _ = folder.git(&["config", "--unset", key], &HashMap::new());
+    }
+    let given = as_env(entries_with(none, &HashMap::new(), &neutral_of(home.path(), None)));
+    std::fs::write(repo.join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+    folder.git(&["add", ".gitattributes"], &given);
+    folder.git(&["commit", "-q", "-m", "attributes"], &given);
+    folder.git(&["checkout", "-q", "-b", "side"], &given);
+    std::fs::write(repo.join("side.txt"), "side\n").unwrap();
+    folder.git(&["add", "side.txt"], &given);
+    folder.git(&["commit", "-q", "-m", "side"], &given);
+    folder.git(&["checkout", "-q", "-"], &given);
+    std::fs::write(repo.join("main.txt"), "main\n").unwrap();
+    folder.git(&["add", "main.txt"], &given);
+    folder.git(&["commit", "-q", "-m", "main"], &given);
+    folder.git(&["merge", "-q", "--no-commit", "--no-ff", "side"], &given);
+    std::fs::write(repo.join("new.bin"), "plain bytes added by the resolution\n").unwrap();
+    folder.git(&["add", "new.bin"], &given);
+    folder.git(&["commit", "-q", "-m", "merge"], &given);
+    let refused = folder.git(&["push", "origin", "HEAD:refs/heads/merged"], &given);
+    assert!(refused.contains("new.bin is marked filter=lfs but is not a valid Git LFS pointer"), "{refused}");
+    assert!(!folder.git(&["ls-remote", "origin", "refs/heads/merged"], &given).contains("refs/heads/merged"), "nothing was pushed");
+}
+
+#[test]
+fn the_replacement_diff_shows_a_mode_change_and_a_new_or_removed_file() {
+    let (folder, home) = (Folder::new(), tempfile::tempdir().unwrap());
+    folder.add_hooks_and_drivers();
+    let given = as_env(entries_with(none, &HashMap::new(), &neutral_of(home.path(), None)));
+    folder.git(&["update-index", "--chmod=+x", "b.dat"], &given);
+    std::fs::write(folder.repo().join("n.dat"), "n\n").unwrap();
+    folder.git(&["add", "n.dat"], &given);
+    folder.git(&["rm", "-q", "--cached", "c.log"], &given);
+    let patch = folder.git(&["diff", "--cached"], &given);
+    for want in ["diff --git a/b.dat b/b.dat\nold mode 100644\nnew mode 100755", "diff --git a/n.dat b/n.dat\nnew file mode 100644", "diff --git a/c.log b/c.log\ndeleted file mode 100644"] {
+        assert!(patch.contains(want), "the patch has {want:?}: {patch}");
+    }
 }
 
 #[test]

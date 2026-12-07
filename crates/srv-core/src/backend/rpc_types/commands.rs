@@ -160,6 +160,19 @@ pub const COMMAND_AGENT_SHUTDOWN_PREVIEW: &str = "agentshutdownpreview";
 pub const COMMAND_AGENT_STOP: &str = "agentstop";
 /// Take back a message that waits in srv's queue behind the agent's running process (ArrowUp on an empty composer).
 pub const COMMAND_AGENT_WITHDRAW: &str = "agentwithdraw";
+/// Chat (docs/specs/SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md): the AgentMux window's own calls; an agent uses the Chat tool.
+pub const COMMAND_CHAT_LIST: &str = "chat.list";
+pub const COMMAND_CHAT_CREATE: &str = "chat.create";
+pub const COMMAND_CHAT_READ: &str = "chat.read";
+pub const COMMAND_CHAT_MESSAGE: &str = "chat.message";
+pub const COMMAND_CHAT_POST: &str = "chat.post";
+pub const COMMAND_CHAT_MARKREAD: &str = "chat.markread";
+pub const COMMAND_CHAT_EDIT: &str = "chat.edit";
+pub const COMMAND_CHAT_DELETE: &str = "chat.delete";
+pub const COMMAND_CHAT_REACT: &str = "chat.react";
+pub const COMMAND_CHAT_MUTE: &str = "chat.mute";
+pub const COMMAND_CHAT_ADDMEMBER: &str = "chat.addmember";
+pub const COMMAND_CHAT_REMOVEMEMBER: &str = "chat.removemember";
 /// The API retry a pane's CLI is waiting on, as of now (`backend::agent_api_retry`).
 pub const COMMAND_AGENT_API_RETRY: &str = "agentapiretry";
 /// Each service's reachability, as of now (`connectivity`).

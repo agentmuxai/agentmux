@@ -97,10 +97,21 @@ function merge(list: ChatMessage[], incoming: ChatMessage): ChatMessage[] {
     return isLocalOnly(incoming) ? [...stored, ...pending, incoming] : [...stored, incoming].sort(byId).concat(pending);
 }
 
+/**
+ * The answer to a send: the stored message takes the place of the pending copy. The chat:changed event of the same message
+ * can arrive first and add it under its own id, so the pending copy is dropped by its client id before the merge.
+ */
+function settle(list: ChatMessage[], stored: ChatMessage, client_id: string): ChatMessage[] {
+    return merge(
+        list.filter((m) => !(isLocalOnly(m) && m.client_id === client_id)),
+        { ...stored, client_id },
+    );
+}
+
 function onChanged(event: ChatChanged): void {
     batch(() => {
         const known = conversations().some((c) => c.id === event.conversation);
-        if (!known) {
+        if (!known || event.conversation_changed) {
             void refresh();
         } else {
             setConversations((list) =>
@@ -211,7 +222,7 @@ export async function sendMessage(conversation: string, text: string, replyTo?: 
     setMessages((all) => (all[conversation] ? { ...all, [conversation]: [...all[conversation], pending] } : all));
     try {
         const stored = await c.post({ conversation, body, reply_to: replyTo, client_id });
-        setMessages((all) => (all[conversation] ? { ...all, [conversation]: merge(all[conversation], { ...stored, client_id }) } : all));
+        setMessages((all) => (all[conversation] ? { ...all, [conversation]: settle(all[conversation], stored, client_id) } : all));
         return { ok: true };
     } catch (e) {
         if (e instanceof ChatRefusal) {
@@ -241,7 +252,7 @@ export async function resendMessage(message: ChatMessage): Promise<void> {
     }));
     try {
         const stored = await c.post({ conversation, body, reply_to: message.reply_to, client_id });
-        setMessages((all) => ({ ...all, [conversation]: merge(all[conversation] ?? [], { ...stored, client_id }) }));
+        setMessages((all) => ({ ...all, [conversation]: settle(all[conversation] ?? [], stored, client_id) }));
         setFailures((f) => {
             const { [client_id]: _gone, ...rest } = f;
             return rest;

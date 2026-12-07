@@ -5,13 +5,16 @@
 // people-sections.ts, so the pane does not know them; this file loads with the first pane (people.tsx).
 
 import { PersonPageView } from "./person-page";
+import { getPeopleClient, setPeopleClient } from "./people-client";
+import { createRpcPeopleClient } from "./people-client-rpc";
 import { PeopleSection } from "./people-section";
 import { registerPeopleSection, registerPersonPage } from "./people-sections";
 
 let registered = false;
 
-/** Registers the People section (rail order 10) and the person's page, once. */
+/** Registers the People section (rail order 10) and the person's page, once, and gives them srv's client unless one is set. */
 export function registerPeopleParts(): void {
+    if (!getPeopleClient()) setPeopleClient(createRpcPeopleClient());
     if (registered) return;
     registered = true;
     registerPeopleSection({ id: "people", labelKey: "people.section.people", order: 10, render: (host) => <PeopleSection host={host} /> });

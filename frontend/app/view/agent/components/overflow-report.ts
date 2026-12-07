@@ -38,30 +38,44 @@ function pendingAnimations(panel: Element | null | undefined): Animation[] {
     });
 }
 
-/** Returns `check`, to call when the box or its content changes size. Calls `onChange` only when the answer changes. */
-export function createOverflowReporter(opts: OverflowReporterOptions): { check: () => void } {
+/**
+ * Returns `check`, to call when the box or its content changes size, and the two halves it is made of for a batch of
+ * resize callbacks (scroll/resize-batch.ts): `measure` reads layout and writes nothing, `apply` tells the owner and reads
+ * nothing. Calls `onChange` only when the answer changes.
+ */
+export function createOverflowReporter(opts: OverflowReporterOptions): {
+    check: () => void;
+    measure: () => boolean | undefined;
+    apply: (overflows: boolean | undefined) => void;
+} {
     let last: boolean | undefined;
     let waiting = false;
 
-    const check = (): void => {
+    /** Whether the box scrolls now; undefined when there is nothing to report (or a reading is waiting for a transition). */
+    const measure = (): boolean | undefined => {
         const el = opts.el();
         const notify = opts.onChange();
-        if (!el || !notify || !el.isConnected || opts.hidden()) return;
+        if (!el || !notify || !el.isConnected || opts.hidden()) return undefined;
         const pending = pendingAnimations(el.closest(".agent-tool-panel"));
         if (pending.length > 0) {
-            if (waiting) return;
+            if (waiting) return undefined;
             waiting = true;
             // Settled, not resolved: a cancelled transition rejects `finished`.
             void Promise.allSettled(pending.map((a) => a.finished)).then(() => {
                 waiting = false;
                 check();
             });
-            return;
+            return undefined;
         }
-        const next = el.scrollHeight - el.clientHeight > SLACK_PX;
-        if (next === last) return;
+        return el.scrollHeight - el.clientHeight > SLACK_PX;
+    };
+    const apply = (next: boolean | undefined): void => {
+        if (next === undefined || next === last) return;
+        const notify = opts.onChange();
+        if (!notify) return;
         last = next;
         notify(next);
     };
-    return { check };
+    const check = (): void => apply(measure());
+    return { check, measure, apply };
 }

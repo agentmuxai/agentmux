@@ -59,6 +59,14 @@ pub(crate) fn allow_timed(state: &AppState, sender_key: &str) -> Result<(), Refu
     allow_at(sender_key, limit_of(state), agentmux_common::time::now_ms_u64())
 }
 
+/// Test only: count one start by `sender_key` at `at_ms`, so a test can put a start in the sender's
+/// window without waiting out the minute. [`allow_timed`] treats it as any other start.
+#[cfg(test)]
+pub(crate) fn record_start_at(sender_key: &str, at_ms: u64) {
+    let mut table = table().lock().unwrap_or_else(|e| e.into_inner());
+    table.entry(sender_key.to_string()).or_default().push_back(at_ms);
+}
+
 fn allow_at(sender_key: &str, limit: usize, now_ms: u64) -> Result<(), Refused> {
     if limit == 0 {
         return Ok(());

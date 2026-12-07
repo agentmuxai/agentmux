@@ -270,8 +270,12 @@ export const WpsEvent = {
     DeepLinkOpen: "deeplink:open",
     /** A window capture asks for the rectangles of this window's private and secret panes; it answers with capture.mask.report (crates/srv/src/sagas/capture_mask.rs). */
     CaptureMask: "capture:mask",
+    /** Something changed in a Chat conversation (crates/srv/src/server/chat_handlers.rs); the People pane never polls. */
+    ChatChanged: "chat:changed",
     /** The agents the person said "Always" to, after a change (crates/srv-core/src/backend/agent_grants.rs). */
     AgentGrants: "agent:grants",
+    /** Who is one of your people, or what is shared with them, changed (crates/srv/src/server/people.rs). */
+    PeopleChanged: "people:changed",
     AmbientSpent: "ambient:spent",
     BlockReveal: "block:reveal",
     /** An agent opened a pane without taking the person's tab; the window they are in offers to show it (crates/srv/src/server/http_open.rs). */
