@@ -332,13 +332,12 @@ fn query_peers_concurrently<'a>(
         let peer_url = peer_base_url(&peer.address, peer.port);
         let auth_key = peer.auth_key.clone();
         futures.push(async move {
-            let result = http
+            let request = http
                 .get(format!("{peer_url}/agentmux/reactive/agent"))
                 .query(&[("id", agent_id)])
                 .header(agentmux_common::AUTH_KEY_HEADER, &auth_key)
-                .timeout(std::time::Duration::from_secs(LAN_PEER_QUERY_TIMEOUT_SECS))
-                .send()
-                .await;
+                .timeout(std::time::Duration::from_secs(LAN_PEER_QUERY_TIMEOUT_SECS));
+            let result = super::envelope_send::attach(request, &peer_url).send().await;
             (peer_url, auth_key, result)
         });
     }
@@ -802,7 +801,7 @@ impl LanDiscovery {
         lan_key: &str,
     ) -> Option<PeerAgents> {
         let url = format!("{base_url}/agentmux/reactive/agent-names");
-        let resp = match http.get(&url).header(agentmux_common::AUTH_KEY_HEADER, lan_key).send().await {
+        let resp = match super::envelope_send::attach(http.get(&url).header(agentmux_common::AUTH_KEY_HEADER, lan_key), base_url).send().await {
             Ok(r) => r,
             Err(e) => {
                 tracing::debug!(peer = %base_url, error = %e, "LAN agent-name refresh: unreachable");

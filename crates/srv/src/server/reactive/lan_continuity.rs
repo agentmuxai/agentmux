@@ -44,6 +44,8 @@ pub(crate) enum Path {
     PinnedInstance,
     /// The signed-in account's install list shows it live and not revoked.
     AccountDirectory,
+    /// Paired as my own machine by code or by hand.
+    Paired,
 }
 
 impl Path {
@@ -51,6 +53,7 @@ impl Path {
         match self {
             Path::PinnedInstance => "pinned-instance",
             Path::AccountDirectory => "account-directory",
+            Path::Paired => "paired",
         }
     }
 }
@@ -161,87 +164,34 @@ pub(crate) fn check_cert(cert: &WanKeyRecord, agent: &str, observed_key: &[u8], 
 /// trusted, as against a directory that could not be asked.
 pub(crate) const REVOKED: &str = "the install is revoked";
 
-/// Whether this machine trusts the install `instance_id`: pinned here for some
-/// agent already, else live in the account's directory. An install this machine
-/// knows to be revoked is trusted by neither way, and a pin does not outlive a
-/// revocation the directory holds.
+/// Whether this machine trusts the install `instance_id` to vouch for a key: it is part of my own fleet, as
+/// `SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE` section 5.4 says, which is to say it is in the signed-in account's directory, paired
+/// as my own, or pinned before pairing existed and still within its grace. Another person's paired install is never trusted
+/// here: its pin, its certificate and its pairing do not vouch for a key of my own agents. An install this machine knows
+/// to be revoked is trusted by none of these.
 pub(crate) async fn instance_trust(state: &AppState, instance_id: &str) -> Result<Path, String> {
-    let wan = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global);
-    if let Some(wan) = &wan {
-        let known = wan.known_instance_get(instance_id).map_err(|e| format!("the known installs could not be read: {e}"))?;
-        if known.is_some_and(|k| k.revoked_at.is_some()) {
-            return Err(REVOKED.to_string());
-        }
+    use crate::backend::lan::gate::PeerState;
+    let classified = crate::server::lan_gate::classify::classify(state, instance_id).await;
+    match classified.state {
+        PeerState::Account => Ok(Path::AccountDirectory),
+        PeerState::PairedOwn => Ok(Path::Paired),
+        PeerState::Legacy => Ok(Path::PinnedInstance),
+        PeerState::PairedPerson => Err("the install is another person's machine: it does not vouch for my own agents".to_string()),
+        PeerState::Unpaired if classified.why == REVOKED => Err(REVOKED.to_string()),
+        PeerState::Unpaired if classified.why.is_empty() => Err("the install is not pinned here, not paired and not listed by the account's directory as a live install".to_string()),
+        PeerState::Unpaired => Err(format!("the install is not pinned here: {}", classified.why)),
     }
-    let pinned = match &wan {
-        Some(wan) => wan
-            .agent_instance_pins_list()
-            .map_err(|e| format!("the WAN pins could not be read: {e}"))?
-            .iter()
-            .any(|p| p.instance_id == instance_id),
-        None => false,
-    };
-    within(DIRECTORY_WAIT, pinned, instance_id, ask_directory(state, wan.as_deref(), instance_id, pinned)).await
 }
 
-/// How long a check of a message from another machine waits on the account's directory: the sign-in token
-/// (which can sit behind a refresh that hangs) and the lookups. The sender gives up on its forward after
-/// 10 s, so a longer wait only ends in a lost message (task #2512).
+/// How long a check of a message from another machine waits on the account's directory (`lan_gate::classify`) or on its
+/// answer about a handover: the sign-in token (which can sit behind a refresh that hangs) and the lookups. The sender gives up
+/// on its forward after 10 s, so a longer wait only ends in a lost message (task #2512).
 const DIRECTORY_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
-
-/// `asking`, within `wait`. Past it the answer is exactly what it is when the directory cannot be asked at all (no
-/// sign-in): a pinned install is trusted as pinned (`Path::PinnedInstance`), claiming nothing from a lookup that did
-/// not happen, and an unpinned one is not trusted, with the reason. An install already known locally to be revoked
-/// was refused before this was asked.
-async fn within(wait: std::time::Duration, pinned: bool, instance_id: &str, asking: impl std::future::Future<Output = Result<Path, String>>) -> Result<Path, String> {
-    match tokio::time::timeout(wait, asking).await {
-        Ok(answer) => answer,
-        Err(_) => {
-            tracing::warn!(instance = %instance_id, pinned, wait_secs = wait.as_secs_f32(), "lan check: the account's directory did not answer in time; going on without it");
-            if pinned {
-                Ok(Path::PinnedInstance)
-            } else {
-                Err("the install is not pinned here and the account's directory did not answer in time".to_string())
-            }
-        }
-    }
-}
-
-/// [`instance_trust`]'s asks of the account's directory: the token, the revocation of a pinned install, the
-/// listing of an unpinned one.
-async fn ask_directory(state: &AppState, wan: Option<&crate::backend::storage::wan_identity::WanIdentityStore>, instance_id: &str, pinned: bool) -> Result<Path, String> {
-    use crate::muxbus::wan_verify::{instance_is_live_install, instance_is_revoked, Directory, GLOBAL_BUDGET};
-    let token = match crate::broker::get_global() {
-        Some(scheduler) => crate::muxbus::cloud_subscriber::load_valid_token(&state.id_store, &scheduler).await,
-        None => None,
-    };
-    let base_url = crate::muxbus::relay::rest_base_url();
-    let dir = token.as_ref().map(|token| Directory { base_url: &base_url, http: &state.http_client, token, budget: &GLOBAL_BUDGET });
-    if pinned {
-        if let Some(dir) = &dir {
-            if instance_is_revoked(dir, instance_id).await == Some(true) {
-                if let Some(wan) = wan {
-                    remember_revoked(wan, instance_id, agentmux_common::time::now_secs());
-                }
-                return Err(REVOKED.to_string());
-            }
-        }
-        return Ok(Path::PinnedInstance);
-    }
-    let Some(dir) = dir else {
-        return Err("the install is not pinned here and this machine is not signed in to ask the account's directory".to_string());
-    };
-    match instance_is_live_install(&dir, instance_id).await {
-        Some(true) => Ok(Path::AccountDirectory),
-        Some(false) => Err("the install is not pinned here and the account's directory does not list it as a live install".to_string()),
-        None => Err("the install is not pinned here and the account's directory could not be read".to_string()),
-    }
-}
 
 /// Keep a revocation learned from the directory, so it still stands when the directory cannot be
 /// asked. The install may have no known-install row yet (a pin the user adopted never went through
 /// WAN verification), and recording a check updates a row only, so make the row first.
-fn remember_revoked(wan: &crate::backend::storage::wan_identity::WanIdentityStore, instance_id: &str, now: i64) {
+pub(crate) fn remember_revoked(wan: &crate::backend::storage::wan_identity::WanIdentityStore, instance_id: &str, now: i64) {
     let _ = wan.known_instance_observe(instance_id, "?", now);
     let _ = wan.known_instance_record_revocation_check(instance_id, true, now);
 }
@@ -373,7 +323,7 @@ fn bind_to(state: &AppState, agent: &str, key_b64: &str, cert: &WanKeyRecord) {
 /// Whether the agent itself, under the key `key_b64`, says the install behind `cert` hosts it: the statement
 /// the host adds to its lookup answer. A certificate alone proves only that some trusted install wrapped the
 /// key in one, which any of the account's installs can do for a public key it merely saw.
-fn agent_says_hosted_by(state: &AppState, agent: &str, key_b64: &str, cert: &WanKeyRecord) -> bool {
+pub(crate) fn agent_says_hosted_by(state: &AppState, agent: &str, key_b64: &str, cert: &WanKeyRecord) -> bool {
     let (Some(sig), Ok(key)) = (state.lan_discovery.cached_lan_install_sig(agent), BASE64.decode(key_b64)) else { return false };
     let Ok(key) = <[u8; 32]>::try_from(key.as_slice()) else { return false };
     agentmux_common::lan_install_binding::verify_lan_install_binding(&key, agent, &cert.instance_id, cert.issued_at, &sig)

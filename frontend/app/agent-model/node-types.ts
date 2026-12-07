@@ -137,6 +137,7 @@ export type JektTrust =
     | "host-verified"
     | "channel-verified"
     | "lan-verified"
+    | "person-verified"
     | "wan-verified"
     | "self-declared"
     | "unverified"

@@ -353,7 +353,7 @@ pub(crate) fn derives_on_receipt(req: &InjectionRequest) -> bool {
         && req.wan_verified == Some(true)
         && req.wan_instance.as_ref().is_some_and(|i| i.status == WanInstanceStatus::Approved);
     matches!(
-        crate::backend::reactive::sanitize::jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_pinned.then_some(true)),
+        crate::backend::reactive::sanitize::jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_pinned.then_some(true), req.person_other()),
         OriginTrust::HostVerified | OriginTrust::ChannelVerified | OriginTrust::LanVerified | OriginTrust::WanVerified
     )
 }
@@ -476,6 +476,7 @@ pub(crate) async fn peer_accepts_files(client: &reqwest::Client, url: &str, auth
     if !auth_key.is_empty() {
         get = get.header(agentmux_common::AUTH_KEY_HEADER, auth_key);
     }
+    let get = crate::backend::lan::envelope_send::attach(get, url);
     let resp = get.send().await.ok().filter(|r| r.status().is_success())?;
     let body = resp.json::<serde_json::Value>().await.ok()?;
     Some(
@@ -507,6 +508,7 @@ pub(super) async fn handle_reactive_inject_files(
     axum::extract::State(state): axum::extract::State<super::AppState>,
     axum::extract::Extension(auth_via): axum::extract::Extension<super::ReactiveAuthVia>,
     caller: Option<axum::extract::Extension<super::caller::Caller>>,
+    origin: Option<axum::extract::Extension<super::lan_gate::layer::OriginExt>>,
     body: axum::body::Body,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
@@ -521,13 +523,14 @@ pub(super) async fn handle_reactive_inject_files(
     let stream = body.into_data_stream().map(|r| r.map_err(std::io::Error::other));
     let mut reader = tokio_util::io::StreamReader::new(stream);
     let header = tokio::time::timeout(HEADER_TIMEOUT, read_request(&mut reader)).await;
-    let req = match header.unwrap_or_else(|_| Err("request timed out".to_string())) {
+    let mut req = match header.unwrap_or_else(|_| Err("request timed out".to_string())) {
         Ok(req) => req,
         Err(e) => {
             let body = serde_json::json!({ "success": false, "error": e });
             return (axum::http::StatusCode::BAD_REQUEST, axum::Json(body)).into_response();
         }
     };
+    req.lan_origin = origin.map(|axum::extract::Extension(o)| o.0).unwrap_or_default();
     super::lan_watch::claimed(req.source_agent.as_deref().unwrap_or(""));
     super::lan_watch::stage("delivery");
     super::actor::check_actor(&state, caller.as_deref(), super::actor::ActorSite::Inject, req.source_agent.as_deref());
@@ -558,9 +561,11 @@ async fn receive<R: tokio::io::AsyncRead + Unpin>(
     req.delivery_tier = Some(resolve_delivery_tier(auth_via, req.delivery_tier.as_deref()));
     req.audit_source_uid = caller_uid.to_string();
     super::actor::source_from_token(&state.mstore, caller_uid, &mut req);
+    if let Err(answer) = super::lan_gate::jekt::early(state, auth_via, &req).await { return answer; }
     verify_jekt_signature(state, &mut req);
     verify_reagent_signature(&mut req, agentmux_common::time::now_secs());
     verify_lan_signature(state, &mut req).await;
+    if let Err(answer) = super::lan_gate::jekt::late(state, auth_via, &mut req).await { return answer; }
     verify_cross_channel_signature(state, &mut req);
     let mut replay = replay::reserve(&mut req, agentmux_common::time::now_secs());
     req.route_unsigned_target();

@@ -5,6 +5,7 @@ use super::*;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use tower::ServiceExt;
+use crate::server::lan_gate::test_support::LanSigned as _;
 
 use crate::backend::reactive as backend_reactive;
 use crate::backend::wconfig;
@@ -1670,11 +1671,13 @@ async fn self_endpoint_resolves_seeded_agent() {
 
 #[tokio::test]
 async fn lan_key_is_accepted_on_reactive_agent_lookup() {
-    let app = test_router();
+    let state = test_state();
+    let app = build_router(state.clone());
     let req = Request::builder()
         .method(Method::GET)
         .uri("/agentmux/reactive/agent?id=nonexistent")
         .header("X-AuthKey", "test-lan-key")
+        .lan_signed(&state, "GET", "/agentmux/reactive/agent?id=nonexistent", b"")
         .body(Body::empty())
         .unwrap();
     let resp = app.oneshot(req).await.unwrap();
@@ -1759,11 +1762,12 @@ async fn lan_key_can_list_agent_names() {
         .register_agent(&agent_id, &format!("names-test-block-{unique}"), None)
         .unwrap();
 
-    let app = build_router(state);
+    let app = build_router(state.clone());
     let req = Request::builder()
         .method(Method::GET)
         .uri("/agentmux/reactive/agent-names")
         .header("X-AuthKey", "test-lan-key")
+        .lan_signed(&state, "GET", "/agentmux/reactive/agent-names", b"")
         .body(Body::empty())
         .unwrap();
     let resp = app.oneshot(req).await.unwrap();
@@ -1799,11 +1803,12 @@ async fn agent_names_exposes_names_only_not_registration_internals() {
         )
         .unwrap();
 
-    let app = build_router(state);
+    let app = build_router(state.clone());
     let req = Request::builder()
         .method(Method::GET)
         .uri("/agentmux/reactive/agent-names")
         .header("X-AuthKey", "test-lan-key")
+        .lan_signed(&state, "GET", "/agentmux/reactive/agent-names", b"")
         .body(Body::empty())
         .unwrap();
     let resp = app.oneshot(req).await.unwrap();
@@ -1852,6 +1857,7 @@ async fn agent_names_carries_kinds_from_the_block() {
         .method(Method::GET)
         .uri("/agentmux/reactive/agent-names")
         .header("X-AuthKey", "test-lan-key")
+        .lan_signed(&state, "GET", "/agentmux/reactive/agent-names", b"")
         .body(Body::empty())
         .unwrap();
     let resp = build_router(state).oneshot(req).await.unwrap();
@@ -1897,6 +1903,7 @@ async fn agent_names_carries_known_provider_ids() {
         .method(Method::GET)
         .uri("/agentmux/reactive/agent-names")
         .header("X-AuthKey", "test-lan-key")
+        .lan_signed(&state, "GET", "/agentmux/reactive/agent-names", b"")
         .body(Body::empty())
         .unwrap();
     let resp = build_router(state).oneshot(req).await.unwrap();
@@ -1937,6 +1944,7 @@ async fn agent_names_carries_status_and_now_ms() {
         .method(Method::GET)
         .uri("/agentmux/reactive/agent-names")
         .header("X-AuthKey", "test-lan-key")
+        .lan_signed(&state, "GET", "/agentmux/reactive/agent-names", b"")
         .body(Body::empty())
         .unwrap();
     let resp = build_router(state).oneshot(req).await.unwrap();
@@ -1977,6 +1985,7 @@ async fn agent_names_carries_summary_lines_unless_sharing_is_off() {
             .method(Method::GET)
             .uri("/agentmux/reactive/agent-names")
             .header("X-AuthKey", "test-lan-key")
+            .lan_signed(&state, "GET", "/agentmux/reactive/agent-names", b"")
             .body(Body::empty())
             .unwrap();
         let resp = build_router(state).oneshot(req).await.unwrap();
@@ -6027,6 +6036,7 @@ async fn m4a_a_token_on_a_lan_key_request_is_not_attributed() {
     let req = Request::builder()
         .uri("/agentmux/reactive/agent-names")
         .header("X-AuthKey", "test-lan-key")
+        .lan_signed(&state, "GET", "/agentmux/reactive/agent-names", b"")
         .header("X-Agent-Token", &token)
         .body(Body::empty())
         .unwrap();
@@ -7428,7 +7438,7 @@ async fn a_message_to_an_agent_out_of_quota_is_held_until_it_can_work() {
     assert_eq!(state.mstore.jekt_held_for_target(&uid, 10).unwrap()[0].attempts, 0);
 
     // A LAN caller is never held: refused with the reason instead.
-    let v = super::reactive::deliver(&state, super::ReactiveAuthVia::LanKey, "", req("req-quota-lan")).await;
+    let v = super::reactive::deliver(&state, super::ReactiveAuthVia::LanKey, "", InjectionRequest { lan_origin: super::lan_gate::test_support::origin(&state), ..req("req-quota-lan") }).await;
     assert_eq!(v["success"], false, "{v}");
     assert!(v.get("held").is_none(), "{v}");
     let error = v["error"].as_str().unwrap();
@@ -7462,7 +7472,7 @@ async fn a_message_to_an_agent_out_of_quota_is_held_until_it_can_work() {
     assert_eq!(rows.iter().find(|row| row.request_id == "req-signed-out").unwrap().attempts, 0);
     assert_eq!(deliveries.lock().unwrap().len(), 1);
 
-    let refused = super::reactive::deliver(&state, super::ReactiveAuthVia::LanKey, "", req("req-signed-out-lan")).await;
+    let refused = super::reactive::deliver(&state, super::ReactiveAuthVia::LanKey, "", InjectionRequest { lan_origin: super::lan_gate::test_support::origin(&state), ..req("req-signed-out-lan") }).await;
     assert_eq!(refused["success"], false, "{refused}");
     assert!(refused.get("held").is_none(), "{refused}");
     assert!(crate::backend::reactive::is_unavailable_refusal(refused["error"].as_str().unwrap()), "{refused}");
@@ -7644,13 +7654,16 @@ async fn lan_router_serves_health() {
 
 #[tokio::test]
 async fn lan_router_serves_the_lan_forwarding_routes() {
+    let state = test_state();
+    let lan = build_routers(state.clone()).lan;
     let req = Request::builder()
         .method(Method::GET)
         .uri("/agentmux/reactive/agent-names")
         .header("X-AuthKey", "test-lan-key")
+        .lan_signed(&state, "GET", "/agentmux/reactive/agent-names", b"")
         .body(Body::empty())
         .unwrap();
-    let resp = lan_router().oneshot(req).await.unwrap();
+    let resp = lan.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
     let req = Request::builder()
@@ -7658,11 +7671,12 @@ async fn lan_router_serves_the_lan_forwarding_routes() {
         .uri("/agentmux/reactive/inject")
         .header("X-AuthKey", "test-lan-key")
         .header("Content-Type", "application/json")
+        .lan_signed(&state, "POST", "/agentmux/reactive/inject", serde_json::json!({"target_agent": "nonexistent", "message": "hi"}).to_string().as_bytes())
         .body(Body::from(
             serde_json::json!({"target_agent": "nonexistent", "message": "hi"}).to_string(),
         ))
         .unwrap();
-    let resp = lan_router().oneshot(req).await.unwrap();
+    let resp = lan.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 }
 
