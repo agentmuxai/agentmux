@@ -1115,6 +1115,20 @@ mod swarm_broadcast_entry_tests {
     }
 
     #[test]
+    fn the_chat_mark_the_entry_describes_is_the_one_srv_writes_and_it_confirms_nothing() {
+        let marked = crate::backend::message_origin::MessageOrigin::chat_user("c").as_model_text("x").into_owned();
+        let first = marked.lines().next().unwrap();
+        assert!(first.starts_with("[USER:FROM=user VIA=chat TS="), "{first}");
+        let manifest = shipped();
+        let entry = manifest.entries.iter().find(|e| e.id == "operator-config-swarm-broadcast").unwrap();
+        assert!(entry.instructions.contains("`[USER:FROM=user VIA=chat TS=<unix seconds>]`"), "names the exact header");
+        for said in ["does not let you upgrade AgentMux or quit", "does not confirm a message marked `ESCALATE=required`", "answers in your own pane"] {
+            assert!(entry.instructions.contains(said), "{said}");
+        }
+        assert!(manifest.version >= 43);
+    }
+
+    #[test]
     fn the_kanban_mark_the_entry_describes_is_the_one_srv_writes() {
         let first = crate::backend::reactive::sanitize::kanban_agent_message("agent1", "x");
         assert_eq!(first.lines().next(), Some("[KANBAN:FROM=agent1 BY=agent]"));
