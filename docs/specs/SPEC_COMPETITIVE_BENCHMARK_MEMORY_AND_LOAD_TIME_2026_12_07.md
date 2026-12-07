@@ -1,7 +1,7 @@
 # Competitive benchmark: a standing harness for memory and load time, AgentMux against other agent apps, on Windows, macOS and Linux
 
 **Date:** 2026-12-07
-**Status:** active — stage 1 (the result store, the statistics and the claim rule) is in PR #9409. Remaining, in order: the products file with the terms gate, the runner and platform driver contract, the Windows driver and the AgentMux adapter, the other drivers, the mock model, the other adapters, the report generator and the monthly job. Nothing has been run against any other product.
+**Status:** active — shipped: stage 1 (the result store, the statistics and the claim rule) in PR #9409. In review: stage 2 (the products file with the terms gate, the profiles and the adapter contract). Remaining, in order: the runner and platform driver contract, the Windows driver and the AgentMux adapter, the other drivers, the mock model, the other adapters, the report generator and the monthly job. Nothing has been run against any other product.
 **Builds on:** the memory lab (`scripts/perf/memory-lab/`, `crates/procstats`), the lab rules in the workspace memory (a card per lab, a cap, one or two decisive runs), `REPORT_RENDERER_MEMORY_ROOT_CAUSES_2026_10_12.md`.
 
 ## 1. Requirement
