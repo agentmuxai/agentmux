@@ -36,6 +36,7 @@ import { forgetRefusedSend, isOpenInOtherPaneError, rememberRefusedSend } from "
 import type { LogFn } from "./useAgentControllerStatus";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
+import { recallLatestWaiting, type Recalled, type WaitingRecall } from "./recall-waiting";
 
 /**
  * How long a pending message can sit unacknowledged before the reducer
@@ -220,6 +221,12 @@ export interface UseAgentCommands {
      * queue is empty. The message was never sent, so this is a true un-send.
      */
     recallLatestHeld: () => { text: string; attachments?: AttachmentRef[] } | null;
+    /**
+     * ArrowUp on an empty composer: take back the latest message the person typed that is still waiting, wherever.
+     * One still held in the pane comes back at once (`recallLatestHeld`); one srv holds behind the agent's running
+     * process comes back when srv has removed it (a promise; null if it was too late). Null: nothing waits.
+     */
+    recallLatestQueued: () => Recalled | Promise<Recalled | null> | null;
     /** True when there are queued-while-busy messages awaiting delivery. */
     hasHeldMessages: () => boolean;
     /** Return to the agent picker by clearing the agent-identity meta keys. */
@@ -301,6 +308,7 @@ export function useAgentCommands(opts: UseAgentCommandsOptions): UseAgentCommand
         escapeOnEmptyComposer: () => escapeOnEmptyComposer(opts, s),
         flushHeldMessages: () => flushHeldMessages(opts, s),
         recallLatestHeld: () => recallLatestHeld(opts, s),
+        recallLatestQueued: () => recallLatestHeld(opts, s) ?? recallLatestWaiting(waitingRecall(opts, s)),
         hasHeldMessages: () => s.heldQueue.length > 0,
         back: () => back(opts),
         stopAgent: () => stopAgent(opts),
@@ -1297,6 +1305,17 @@ function recallLatestHeld(opts: UseAgentCommandsOptions, s: CommandsState): { te
     s.attachmentsByMessage.delete(item.id);
     s.systemMessages.delete(item.id);
     return attachments?.length ? { text: item.text, attachments } : { text: item.text };
+}
+
+/** What taking back a message srv holds needs from this pane. */
+function waitingRecall(opts: UseAgentCommandsOptions, s: CommandsState): WaitingRecall {
+    return {
+        blockId: opts.blockId,
+        systemMessages: s.systemMessages,
+        attachmentsByMessage: s.attachmentsByMessage,
+        reject: (id) => opts.model.dispatchPane({ type: "PendingMessageRejected", id }),
+        log: opts.log,
+    };
 }
 
 // Delegate to the model so the pane-frame header button and any other

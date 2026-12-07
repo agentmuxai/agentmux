@@ -480,6 +480,24 @@ pub struct CommandAgentStopData {
     pub force: bool,
 }
 
+/// Data for AgentWithdrawCommand — take back a message srv holds behind the agent's running process.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandAgentWithdrawData {
+    pub blockid: String,
+    /// The `message_id` the message was sent with (`agentinput`).
+    pub message_id: String,
+}
+
+/// What AgentWithdrawCommand answers.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct AgentWithdrawResult {
+    /// True: the message was still waiting and is gone from srv's queue, so it will never reach the agent. False:
+    /// it is too late (delivery has started, or it is not in a queue srv can take it from); nothing changed.
+    pub withdrawn: bool,
+}
+
 /// Data for ShellExecCommand — run a shell command in the agent's working directory.
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]

@@ -182,6 +182,10 @@
             "method": "AgentStopCommand"
         },
         {
+            "command": "agentwithdraw",
+            "method": "AgentWithdrawCommand"
+        },
+        {
             "command": "agent.open",
             "method": "AgentOpenCommand",
             "opts": "{ timeout: 300000, ...opts }"

@@ -7,8 +7,9 @@ use crate::backend::blockcontroller;
 use crate::backend::obj::Block;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
-    AttachmentRef, CommandAgentInputData, CommandAgentStopData, CommandSubprocessSpawnData, COMMAND_AGENT_INPUT,
-    COMMAND_AGENT_STOP, COMMAND_SUBPROCESS_SPAWN, RpcContext,
+    AgentWithdrawResult, AttachmentRef, CommandAgentInputData, CommandAgentStopData, CommandAgentWithdrawData,
+    CommandSubprocessSpawnData, COMMAND_AGENT_INPUT, COMMAND_AGENT_STOP, COMMAND_AGENT_WITHDRAW, COMMAND_SUBPROCESS_SPAWN,
+    RpcContext,
 };
 
 use super::super::AppState;
@@ -290,6 +291,17 @@ pub fn register_agent_input_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
             agent_stop(cmd)
         }
     });
+
+    // agentwithdraw → take back a message the person typed that still waits in srv's queue.
+    engine.register_typed(COMMAND_AGENT_WITHDRAW, move |cmd: CommandAgentWithdrawData, ctx| async move { agent_withdraw(&ctx, &cmd) });
+}
+
+/// `agentwithdraw`: the person takes back a message of theirs that waits behind the agent's running process, before the
+/// agent has it. Only the AgentMux window may ask (an agent is refused whichever pane it names), and only a message the
+/// person typed can go: `withdrawn: false` is "too late" or "not one you can take back", and nothing has changed.
+pub(crate) fn agent_withdraw(ctx: &RpcContext, cmd: &CommandAgentWithdrawData) -> Result<AgentWithdrawResult, String> {
+    super::window_only(ctx)?;
+    Ok(AgentWithdrawResult { withdrawn: blockcontroller::withdraw_queued_message(&cmd.blockid, &cmd.message_id) })
 }
 
 /// `subprocessspawn`: run the CLI for one turn in the block's subprocess controller, creating it if needed.
