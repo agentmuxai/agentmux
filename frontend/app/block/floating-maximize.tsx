@@ -16,7 +16,7 @@ import { getApi } from "@/util/app-api";
 import * as MOS from "@/app/store/mos";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { PaneMaximizeGlyph } from "@/app/element/pane-control-glyphs";
+import { PaneMaximizeGlyph, PaneRestoreGlyph } from "@/app/element/pane-control-glyphs";
 import { DeclIconButton } from "@/app/element/ui/DeclIconButton";
 import type { JSX } from "solid-js";
 import { createMemo, onCleanup, onMount } from "solid-js";
@@ -83,9 +83,8 @@ export function useFloatingPlacementSync(label: () => string, blockId: () => str
     });
 }
 
-/** A floater's Maximize button, which shows Restore (two overlapping windows) while the floater is
- *  maximized. A floater is a real OS window, so its restore is the ordinary window restore and gets
- *  the window glyph, not the tile glyph docked panes use for "back into the tile". */
+/** A floater's Maximize button, which shows Restore while the floater is maximized. It uses the same
+ *  hard-cornered Restore glyph as a docked pane's, so the button's two states match under the Omarchy skin. */
 export function FloatingMaximizeButton(props: { label: string; blockId: string }): JSX.Element {
     useFloatingPlacementSync(
         () => props.label,
@@ -96,7 +95,7 @@ export function FloatingMaximizeButton(props: { label: string; blockId: string }
     );
     const decl = createMemo<IconButtonDecl>(() => ({
         elemtype: "iconbutton",
-        icon: maximized() ? "regular@window-restore" : <PaneMaximizeGlyph />,
+        icon: maximized() ? <PaneRestoreGlyph /> : <PaneMaximizeGlyph />,
         title: maximized() ? "Restore" : "Maximize",
         click: () => {
             getApi().windows.toggleFloatingMaximize(props.label, props.blockId).catch(console.error);
