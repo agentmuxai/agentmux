@@ -2218,6 +2218,43 @@
             "command": "wsllist",
             "method": "WslListCommand",
             "send": "null"
+        },
+        {
+            "command": "people.list",
+            "method": "PeopleListCommand",
+            "send": "null"
+        },
+        {
+            "command": "people.get",
+            "method": "PeopleGetCommand"
+        },
+        {
+            "command": "people.grant",
+            "method": "PeopleGrantCommand"
+        },
+        {
+            "command": "people.revoke",
+            "method": "PeopleRevokeCommand"
+        },
+        {
+            "command": "people.restore",
+            "method": "PeopleRestoreCommand"
+        },
+        {
+            "command": "people.rename",
+            "method": "PeopleRenameCommand"
+        },
+        {
+            "command": "people.remove",
+            "method": "PeopleRemoveCommand"
+        },
+        {
+            "command": "people.merge",
+            "method": "PeopleMergeCommand"
+        },
+        {
+            "command": "people.split",
+            "method": "PeopleSplitCommand"
         }
     ]
 }

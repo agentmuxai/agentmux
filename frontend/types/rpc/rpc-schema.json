@@ -7243,6 +7243,177 @@
     }
   },
   {
+    "command": "people.get",
+    "request": "agentmux_srv::server::people::CommandPeoplePersonData",
+    "requestName": "CommandPeoplePersonData",
+    "requestTs": {
+      "imports": [
+        "CommandPeoplePersonData"
+      ],
+      "name": "CommandPeoplePersonData"
+    },
+    "response": "agentmux_srv::server::people::PeopleGetResult",
+    "responseName": "PeopleGetResult",
+    "responseTs": {
+      "imports": [
+        "PeopleGetResult"
+      ],
+      "name": "PeopleGetResult"
+    }
+  },
+  {
+    "command": "people.grant",
+    "request": "agentmux_srv::server::people::CommandPeopleGrantData",
+    "requestName": "CommandPeopleGrantData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleGrantData"
+      ],
+      "name": "CommandPeopleGrantData"
+    },
+    "response": "agentmux_srv::server::people::PeopleGrantResult",
+    "responseName": "PeopleGrantResult",
+    "responseTs": {
+      "imports": [
+        "PeopleGrantResult"
+      ],
+      "name": "PeopleGrantResult"
+    }
+  },
+  {
+    "command": "people.list",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv::server::people::PeopleListResult",
+    "responseName": "PeopleListResult",
+    "responseTs": {
+      "imports": [
+        "PeopleListResult"
+      ],
+      "name": "PeopleListResult"
+    }
+  },
+  {
+    "command": "people.merge",
+    "request": "agentmux_srv::server::people::CommandPeopleMergeData",
+    "requestName": "CommandPeopleMergeData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleMergeData"
+      ],
+      "name": "CommandPeopleMergeData"
+    },
+    "response": "agentmux_srv::server::people::PeopleDoneResult",
+    "responseName": "PeopleDoneResult",
+    "responseTs": {
+      "imports": [
+        "PeopleDoneResult"
+      ],
+      "name": "PeopleDoneResult"
+    }
+  },
+  {
+    "command": "people.remove",
+    "request": "agentmux_srv::server::people::CommandPeoplePersonData",
+    "requestName": "CommandPeoplePersonData",
+    "requestTs": {
+      "imports": [
+        "CommandPeoplePersonData"
+      ],
+      "name": "CommandPeoplePersonData"
+    },
+    "response": "agentmux_srv::server::people::PeopleDoneResult",
+    "responseName": "PeopleDoneResult",
+    "responseTs": {
+      "imports": [
+        "PeopleDoneResult"
+      ],
+      "name": "PeopleDoneResult"
+    }
+  },
+  {
+    "command": "people.rename",
+    "request": "agentmux_srv::server::people::CommandPeopleRenameData",
+    "requestName": "CommandPeopleRenameData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleRenameData"
+      ],
+      "name": "CommandPeopleRenameData"
+    },
+    "response": "agentmux_srv::server::people::PeopleDoneResult",
+    "responseName": "PeopleDoneResult",
+    "responseTs": {
+      "imports": [
+        "PeopleDoneResult"
+      ],
+      "name": "PeopleDoneResult"
+    }
+  },
+  {
+    "command": "people.restore",
+    "request": "agentmux_srv::server::people::CommandPeopleShareData",
+    "requestName": "CommandPeopleShareData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleShareData"
+      ],
+      "name": "CommandPeopleShareData"
+    },
+    "response": "agentmux_srv::server::people::PeopleDoneResult",
+    "responseName": "PeopleDoneResult",
+    "responseTs": {
+      "imports": [
+        "PeopleDoneResult"
+      ],
+      "name": "PeopleDoneResult"
+    }
+  },
+  {
+    "command": "people.revoke",
+    "request": "agentmux_srv::server::people::CommandPeopleShareData",
+    "requestName": "CommandPeopleShareData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleShareData"
+      ],
+      "name": "CommandPeopleShareData"
+    },
+    "response": "agentmux_srv::server::people::PeopleDoneResult",
+    "responseName": "PeopleDoneResult",
+    "responseTs": {
+      "imports": [
+        "PeopleDoneResult"
+      ],
+      "name": "PeopleDoneResult"
+    }
+  },
+  {
+    "command": "people.split",
+    "request": "agentmux_srv::server::people::CommandPeopleMergeData",
+    "requestName": "CommandPeopleMergeData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleMergeData"
+      ],
+      "name": "CommandPeopleMergeData"
+    },
+    "response": "agentmux_srv::server::people::PeopleDoneResult",
+    "responseName": "PeopleDoneResult",
+    "responseTs": {
+      "imports": [
+        "PeopleDoneResult"
+      ],
+      "name": "PeopleDoneResult"
+    }
+  },
+  {
     "command": "pins.adopt",
     "request": "agentmux_srv_core::backend::rpc_types::pins::CommandPinsChangeData",
     "requestName": "CommandPinsChangeData",

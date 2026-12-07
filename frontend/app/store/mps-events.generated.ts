@@ -82,6 +82,7 @@ import type { PaneConfirmView } from "@/types/rpc/PaneConfirmView";
 import type { PathChangedEvent } from "@/types/rpc/PathChangedEvent";
 import type { PendingClearedEvent } from "@/types/rpc/PendingClearedEvent";
 import type { PendingView } from "@/types/rpc/PendingView";
+import type { PeopleChangedEvent } from "@/types/rpc/PeopleChangedEvent";
 import type { PinAsksEvent } from "@/types/rpc/PinAsksEvent";
 import type { PlaceFloatingPaneEvent } from "@/types/rpc/PlaceFloatingPaneEvent";
 import type { ProcessAddedEvent } from "@/types/rpc/ProcessAddedEvent";
@@ -225,6 +226,7 @@ export type MuxEventPayloads = {
   output: ProtocolFrame;
   "pane:agentopened": PaneAgentOpenedEvent;
   "pane:confirm": PaneConfirmView;
+  "people:changed": PeopleChangedEvent;
   pinasks: PinAsksEvent;
   "pins:changed": null;
   placefloatingpane: PlaceFloatingPaneEvent;
@@ -376,6 +378,7 @@ export const TYPED_MUX_EVENTS = [
   "output",
   "pane:agentopened",
   "pane:confirm",
+  "people:changed",
   "pinasks",
   "pins:changed",
   "placefloatingpane",
