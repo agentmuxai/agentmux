@@ -156,26 +156,58 @@ pub fn starts_background_job(command: &str) -> bool {
     scan.found && !scan.handled
 }
 
+/// The index after the quoted or escaped text that starts at `i` (`'...'`, `"..."` with its backslash escapes, or a
+/// backslash and the character it escapes), or `None` when `chars[i]` starts none. An unclosed quote runs to the end.
+fn after_quoted(chars: &[char], i: usize) -> Option<usize> {
+    match chars[i] {
+        '\\' => Some((i + 2).min(chars.len())),
+        '\'' => Some(chars[i + 1..].iter().position(|c| *c == '\'').map_or(chars.len(), |end| i + 1 + end + 1)),
+        '"' => {
+            let mut j = i + 1;
+            while j < chars.len() {
+                match chars[j] {
+                    '\\' => j += 2,
+                    '"' => return Some(j + 1),
+                    _ => j += 1,
+                }
+            }
+            Some(chars.len())
+        }
+        _ => None,
+    }
+}
+
 /// Whether the `((` that ended before `from` opens an arithmetic command: its first `)` outside any inner
-/// parentheses is followed by another `)`. Otherwise it is a subshell inside a subshell.
+/// parentheses and any quotes is followed by another `)`. Otherwise it is a subshell inside a subshell.
 fn is_arithmetic_command(chars: &[char], from: usize) -> bool {
     let mut depth = 0usize;
-    for i in from..chars.len() {
+    let mut i = from;
+    while i < chars.len() {
+        if let Some(next) = after_quoted(chars, i) {
+            i = next;
+            continue;
+        }
         match chars[i] {
             '(' => depth += 1,
             ')' if depth > 0 => depth -= 1,
             ')' => return chars.get(i + 1) == Some(&')'),
             _ => {}
         }
+        i += 1;
     }
     true
 }
 
-/// The index after the `))` that closes an arithmetic expansion whose `$((` ended before `from`.
+/// The index after the `))` that closes an arithmetic expansion whose `$((` ended before `from`; a `)` inside quotes
+/// does not close it.
 fn skip_arithmetic(chars: &[char], from: usize) -> usize {
     let mut depth = 0usize;
     let mut i = from;
     while i < chars.len() {
+        if let Some(next) = after_quoted(chars, i) {
+            i = next;
+            continue;
+        }
         match chars[i] {
             '(' => depth += 1,
             ')' if depth > 0 => depth -= 1,
@@ -316,6 +348,19 @@ mod tests {
         assert!(starts_background_job("((sleep 30) &)"));
         assert!(starts_background_job("((./server &); echo up)"));
         assert!(!starts_background_job("(( (a + 1) & 1 ))"));
+    }
+
+    #[test]
+    fn a_parenthesis_inside_quotes_does_not_close_an_arithmetic_command() {
+        assert!(!starts_background_job("(( values[\")\"] & 1 ))"));
+        assert!(!starts_background_job("(( values[')'] & 1 )) && echo set"));
+        assert!(!starts_background_job("(( values[\"a\\\")\"] & 1 ))"));
+        assert!(!starts_background_job("(( x \\) & 1 ))"));
+        assert!(!starts_background_job("echo $(( values[\")\"] & 1 ))"));
+        // The quotes do not hide a real job after the command, or a subshell that merely holds a quoted string.
+        assert!(starts_background_job("(( values[\")\"] & 1 )); ./server &"));
+        assert!(starts_background_job("((echo \")\") &)"));
+        assert!(starts_background_job("((sleep 30; echo ')') &)"));
     }
 
     #[test]

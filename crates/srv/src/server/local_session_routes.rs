@@ -382,11 +382,12 @@ async fn handle_shutdown(headers: HeaderMap, body: Bytes) -> Response {
     let token = SHUTDOWN.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let known = token.is_some();
     if let Some(token) = token {
-        tracing::info!("shutdown asked for by `agentmux stop`");
+        // The request is made first and the line written after, so a log that blocks cannot hold the shutdown back.
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(300)).await;
             token.cancel();
         });
+        tracing::info!("shutdown asked for by `agentmux stop`");
     }
     proved(&admitted, json!({ "stopping": known }))
 }

@@ -16,7 +16,7 @@
 //! The folders are those of the two agents' definitions: a container agent's workspace and its writable host
 //! volumes (`container::mounts::writable`), a host agent's working folder.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -251,8 +251,41 @@ pub fn forget_what_was_recorded_for_test() {
     recorded_pairs().lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
+/// How long a pair a refused save named stays askable, though the saved definitions share no folder yet: as long as an
+/// ask lasts.
+const REFUSED_FOR_MS: u64 = 60 * 60 * 1000;
+
+/// The pairs a save or open was refused for, keyed like the recorded pairs, with when: the refusal was made against the folders the
+/// caller proposed, which are not saved, so the pair is not found in the definitions an ask reads.
+fn refused_pairs() -> &'static Mutex<HashMap<String, u64>> {
+    static REFUSED: std::sync::OnceLock<Mutex<HashMap<String, u64>>> = std::sync::OnceLock::new();
+    REFUSED.get_or_init(Mutex::default)
+}
+
+fn note_refused(pending: &[Overlap], now_ms: u64) {
+    let mut refused = refused_pairs().lock().unwrap_or_else(|e| e.into_inner());
+    refused.retain(|_, at| now_ms.saturating_sub(*at) < REFUSED_FOR_MS);
+    for o in pending {
+        refused.insert(recorded_key(&o.host_id, &o.container_id), now_ms);
+    }
+}
+
+/// Whether a save or open was refused for this pair within the last hour: an ask for it is needed although the saved
+/// definitions share no folder, because the folders that were refused were not saved.
+pub fn was_refused(host_id: &str, container_id: &str, now_ms: u64) -> bool {
+    let refused = refused_pairs().lock().unwrap_or_else(|e| e.into_inner());
+    refused.get(&recorded_key(host_id, container_id)).is_some_and(|at| now_ms.saturating_sub(*at) < REFUSED_FOR_MS)
+}
+
+/// Records a refusal at a time a test names.
+#[cfg(any(test, feature = "test-support"))]
+pub fn note_refused_for_test(host_id: &str, container_id: &str, at_ms: u64) {
+    refused_pairs().lock().unwrap_or_else(|e| e.into_inner()).insert(recorded_key(host_id, container_id), at_ms);
+}
+
 /// Forgets every choice the person made for a pair that includes agent `id`: the agent is deleted.
 pub fn forget_agent(id: &str) {
+    refused_pairs().lock().unwrap_or_else(|e| e.into_inner()).retain(|key, _| !key.lines().any(|line| line == id));
     recorded_pairs().lock().unwrap_or_else(|e| e.into_inner()).retain(|key| !key.lines().any(|line| line == id));
     let Some(dir) = choices_dir() else { return };
     let Ok(entries) = std::fs::read_dir(&dir) else { return };
@@ -292,7 +325,11 @@ pub fn refusal(overlaps: &[Overlap]) -> String {
 /// the person has not gone ahead with.
 pub fn check(store: &Store, def: &AgentDefinition, host_folder: Option<&Path>) -> Result<(), String> {
     let pending = unchosen(of(store, def, host_folder));
-    if pending.is_empty() { Ok(()) } else { Err(refusal(&pending)) }
+    if pending.is_empty() {
+        return Ok(());
+    }
+    note_refused(&pending, agentmux_common::time::now_ms_u64());
+    Err(refusal(&pending))
 }
 
 /// What an `agent.open` refusal for a shared folder starts with, so the window knows to ask the person and try again.

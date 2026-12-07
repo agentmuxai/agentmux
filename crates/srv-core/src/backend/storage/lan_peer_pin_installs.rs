@@ -44,6 +44,16 @@ impl Store {
         }
     }
 
+    /// Every install a LAN pin is bound to now (a binding made for a key the pin has moved off is not one), once each.
+    pub fn lan_pin_installs_list(&self) -> Result<Vec<PinInstall>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT i.instance_id, i.host_hint FROM db_lan_pin_installs i              JOIN db_lan_peer_pubkey_pins p ON p.agent_id = i.agent_id AND p.public_key = i.public_key              ORDER BY i.instance_id",
+        )?;
+        let rows = stmt.query_map([], |r| Ok(PinInstall { instance_id: r.get(0)?, host_hint: r.get(1)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
     /// Bind `agent_id`'s pin to `install`, but only if the pin holds `key_b64` and is not bound already.
     /// `true` when it is bound to that install afterwards. A binding is never rewritten here: moving it is
     /// the pin's own move (`lan_peer_pubkey_pin_move`), which the caller binds again.
@@ -111,6 +121,19 @@ mod tests {
         assert_eq!(s.lan_pin_installed("korp").unwrap(), Some(install("i1")));
         assert!(!s.lan_pin_bind("korp", "key-a", &install("i2"), 2).unwrap(), "a binding is not rewritten");
         assert_eq!(s.lan_pin_installed("korp").unwrap(), Some(install("i1")));
+    }
+
+    #[test]
+    fn the_installs_a_pin_is_bound_to_are_listed_once_and_not_for_a_key_the_pin_left() {
+        let s = store();
+        s.lan_peer_pubkey_pin_get_or_set("korp", "key-a").unwrap();
+        s.lan_peer_pubkey_pin_get_or_set("lazo", "key-l").unwrap();
+        s.lan_pin_bind("korp", "key-a", &install("i1"), 1).unwrap();
+        s.lan_pin_bind("lazo", "key-l", &install("i1"), 1).unwrap();
+        assert_eq!(s.lan_pin_installs_list().unwrap(), vec![install("i1")], "one install, though two names are bound to it");
+        s.lan_peer_pubkey_pin_replace("korp", "key-b").unwrap();
+        s.lan_peer_pubkey_pin_replace("lazo", "key-m").unwrap();
+        assert!(s.lan_pin_installs_list().unwrap().is_empty());
     }
 
     #[test]

@@ -294,6 +294,9 @@ pub fn veto(state: &AppState, request_id: &str) -> &'static str {
     };
     let _ = requests::registry().finish(request_id, Status::Vetoed, now_ms());
     let request = requests::registry().get(request_id);
+    if let Some(r) = request.as_ref().filter(|r| r.op == "drone_fire") {
+        crate::server::drone_fire::note_stopped(r);
+    }
     if let Some(r) = &request {
         if !crate::server::app_api::desktop::settled(r, crate::server::app_api::desktop_group::Settled::Vetoed) {
             tell_askers(r, &vetoed_note(r));

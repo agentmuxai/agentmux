@@ -160,6 +160,7 @@ mod tests {
             download_blocked: None,
             download: None,
             install_first: None,
+            behind: Vec::new(),
             rev: 0,
         }
     }

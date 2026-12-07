@@ -128,15 +128,59 @@ export function census(): Census | null {
     return active;
 }
 
-/** Counts every resize report by target class; the callback still gets exactly what it would have. Returns how to undo it. */
+/** A resize callback that ran this long or longer (ms) is named in a `[perf] ro-slow` line of its own. */
+export const SLOW_RO_MS = 50;
+/** The most `ro-slow` lines in one census window. */
+export const SLOW_RO_LINES = 6;
+/** How many kinds of element a `ro-slow` line lists. */
+const SLOW_RO_KINDS = 3;
+
+/**
+ * The line for a resize callback that ran for `ms`: how many reports it had and which kinds of element they were for (tag and
+ * first class, as the census names them; never text, ids or attributes), the most reported first. The page's long-frame lines
+ * can only name the function the browser called, and every resize callback goes through the census's own wrapper, so they all
+ * read as the same place; this line says whose reports the slow one was handling.
+ */
+export function slowResizeLine(ms: number, entries: ArrayLike<{ target: Node | null }>): string {
+    const kinds = new Map<string, number>();
+    for (let i = 0; i < entries.length; i++) {
+        const label = labelOf(entries[i].target);
+        kinds.set(label, (kinds.get(label) ?? 0) + 1);
+    }
+    const top = [...kinds.entries()].sort((x, y) => y[1] - x[1]).slice(0, SLOW_RO_KINDS);
+    const list = top.map(([label, n]) => (n > 1 ? `${label} x${n}` : label)).join(", ");
+    return `${PERF_LOG_PREFIX} ro-slow ms=${Math.round(ms)} reports=${entries.length} for ${list}`;
+}
+
+/**
+ * Counts every resize report by target class and names a callback that took `SLOW_RO_MS` or more; the callback still gets exactly
+ * what it would have. Returns how to undo it.
+ */
 function countResizeReports(c: Census): () => void {
     const Native = typeof window !== "undefined" ? window.ResizeObserver : undefined;
     if (!Native) return () => {};
+    let windowStart = 0;
+    let named = 0;
     class Counting extends Native {
         constructor(callback: ResizeObserverCallback) {
             super((entries, observer) => {
                 for (let i = 0; i < entries.length; i++) c.count("ro", labelOf(entries[i].target));
-                callback(entries, observer);
+                const began = performance.now();
+                try {
+                    callback(entries, observer);
+                } finally {
+                    const ms = performance.now() - began;
+                    if (ms >= SLOW_RO_MS) {
+                        if (began - windowStart >= CENSUS_WINDOW_MS) {
+                            windowStart = began;
+                            named = 0;
+                        }
+                        if (named < SLOW_RO_LINES) {
+                            named++;
+                            console.warn(slowResizeLine(ms, entries));
+                        }
+                    }
+                }
             });
         }
     }

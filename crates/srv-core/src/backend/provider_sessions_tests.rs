@@ -40,11 +40,15 @@ impl Env {
     }
 
     fn start(&self, at: i64, sid: &str, config: &str) -> String {
+        self.start_as("claude", at, sid, config)
+    }
+
+    fn start_as(&self, provider: &str, at: i64, sid: &str, config: &str) -> String {
         let s = Start {
             segment_id: String::new(),
             agent_uid: UID.to_string(),
             definition_id: Some(DEF.to_string()),
-            provider: "claude".to_string(),
+            provider: provider.to_string(),
             config_dir: Some(config.to_string()),
             provider_session_id: None,
             cwd: self.cwd.clone(),
@@ -346,6 +350,22 @@ fn a_text_cache_shared_with_a_session_that_is_still_there_stays() {
     assert!(!alone.exists(), "only the ended session was told of this one");
 }
 
+
+#[test]
+fn a_text_cache_stays_while_a_session_of_another_provider_cannot_be_checked_for_it() {
+    let e = Env::new();
+    let (_, shared) = text_cache(&e, 'a');
+    let a = e.start(1_000, SID1, &e.config);
+    e.end(&a, 2_000);
+    e.start(3_000, SID2, &e.config);
+    e.put(SID1, &told(&shared));
+    e.store(&format!("agent:{DEF}:current"), SID1, &told(&shared));
+    // The same document was also given to a Codex session of this agent, whose file is not read here.
+    e.start_as("codex", 2_500, "cccccccc-1111-2222-3333-444444444444", &e.config);
+    let r = sweep(&e.fs, &e.roots, &on(60), later(), &e.admit);
+    assert_eq!((r.removed_files, r.removed_text_caches), (1, 0), "{r:?}");
+    assert!(shared.exists(), "a path in another provider's session would point at nothing");
+}
 
 #[test]
 fn a_session_whose_segment_never_ended_is_swept_once_idle_and_not_while_the_agent_holds_its_lease() {

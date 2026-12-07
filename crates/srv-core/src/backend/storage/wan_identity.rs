@@ -387,6 +387,12 @@ impl WanIdentityStore {
         Self::instance_load(&conn)?.ok_or_else(|| StoreError::Other("wan_instance row missing after mint".into()))
     }
 
+    /// This install's instance if it has one, without minting it: for a reader that only asks who this install is.
+    pub fn instance_get(&self) -> Result<Option<WanInstance>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Self::instance_load(&conn)
+    }
+
     fn instance_load(conn: &Connection) -> Result<Option<WanInstance>, StoreError> {
         let row = conn
             .query_row(

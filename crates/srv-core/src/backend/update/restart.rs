@@ -765,6 +765,7 @@ mod tests {
             download_blocked: None,
             download,
             install_first: None,
+            behind: Vec::new(),
             rev: 0,
         }
     }

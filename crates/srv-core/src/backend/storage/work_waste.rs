@@ -91,6 +91,13 @@ pub struct TaskWaste {
     pub tools: Vec<ToolWeight>,
 }
 
+impl TaskWaste {
+    /// Whether any round or count is above 0 (the rounds are noted apart from the spend, so they can come first).
+    pub fn has_counts(&self) -> bool {
+        self.rework_rounds + self.ci_rounds + self.outside_review_rounds + self.repeated_reads + self.compactions + self.rebuilt_calls > 0 || !self.tools.is_empty()
+    }
+}
+
 /// Note a round of `kind` for `work_id` on a connection already held. `key` is what makes it a round (a commit, a
 /// reviewer and its commit, a time), so noting the same round again changes nothing. Whether it was new.
 pub(crate) fn round_in(conn: &rusqlite::Connection, work_id: &str, kind: &str, key: &str, at: i64) -> Result<bool, StoreError> {

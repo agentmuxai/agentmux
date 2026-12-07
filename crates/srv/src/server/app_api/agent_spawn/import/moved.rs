@@ -122,13 +122,17 @@ pub(crate) fn verify(state: &AppState, path: &Path, expect: &Expect<'_>) -> Resu
     if plan.uid != expect.uid || plan.name != expect.name {
         return Err(bad("the definition in the archive is of another agent than the one offered".to_string()));
     }
+    // Signed by the key the source's certificate names, and the person decided on its offer: not an unknown computer, whatever pins are here.
+    let mut plan = plan;
+    if !plan.origin.verified() {
+        plan.origin = super::Origin::Pinned { computer: super::one_line(&loaded.manifest.source.host_hint, 40), how: super::origin::Pin::Offer };
+    }
     if !plan.blockers.is_empty() {
         return Err(Why::Blocked(plan.blockers.join("; ")));
     }
     // A paid model route is kept only when the person was shown it (the signed offer names it, and the consent said who pays),
     // the archive names exactly that route, and this computer has it and its key. Any other route is not installed: the agent
     // arrives on its harness's own sign-in and a route is chosen here.
-    let mut plan = plan;
     let mut needs_key = None;
     if let Some(r) = plan.definition.route.take() {
         let named_by_offer = expect.route.is_some_and(|n| n.harness == plan.definition.harness && n.route == r.route && n.model == r.model);

@@ -1,5 +1,54 @@
 # AgentMux Version History
 
+## 0.60.61 — 2026-12-06
+
+- A Kanban card's task number runs inline at the start of its title, so the title uses the card's full width
+- Logs the window count at each launch and quit, and warns when a launch restores more than 8 windows
+- jekt endpoint: verify the local server before sending a token; unproven sends never wake an agent
+- Text Close and Dismiss buttons go red on hover like every other close button
+- Drone: an agent can cancel, resume, skip, run again and replay a drone's runs through the Drone tool
+- fix(browser): a Browser open that names no placement opens floating when the agent's own tab is behind another, so the person sees the pane and the agent's clicks work; the answer says why
+- Seed dsh compaction from the compact point and say when a harness cannot compact
+- An agent can set the model and effort of another agent that runs on an ACP harness (Grok Build, Pi, OpenCode), from the models the harness itself lists
+- Agent environment handling: shared helpers in place of repeated ones, behaviour unchanged
+- Align the tmux version probe's error mapping
+- Drone pane: when an agent saves the drone you have open, the pane shows their version, or asks before replacing your unsaved edits
+- jekt endpoint: the client also requires the server's integrity and opens the pipe at identification level
+- Browser: a generated strong password also fills the confirm field of a sign-up, however the page names it, and never a current password or a PIN
+- The tmux control channel closes at once while its in-flight limit is full, and flushes what it writes so a buffering writer cannot hold a command back
+- fix(dsh): let Windows shells start credential helpers
+- LAN: the status bar names the peer count and the firewall verdict without contradicting itself, and Settings stops naming a menu it has
+- Vault: a request can start a login's form with its site and username, and the agent that asked for the login may set its site afterwards
+- jekt: a setting turns off messages from a local program without a token, and the pane names their sender
+- srv tests: a retried unproven send no longer spends the rate-limit budget twice
+- Vault: the origin check warns on a local address written inside an IPv6 one, and compares names under a shared host such as github.io
+- Vault: the origin warnings say a punycode name is written as, show look-alike letters by code point, and quote the site in the proposal sentence
+- Vault: a proposal's Accept and Dismiss stay in view at the bottom of the capped changes strip
+- Landing screenshots: a capture suite for whole-workspace scenes by mode of work, and a crop in the landing manifest
+- An agent's shell never asks for a credential: git and ssh get a failing askpass, no terminal prompt and no Git Credential Manager window
+- A floating window's outer frame has square corners when restored, as it does maximized: Windows 11 rounded it, so it now asks DWM not to
+- Release skill: never rerun a release run after Publish release succeeded, how to watch a run, and the container digest and Store and WinGet checks as they are now
+- CI caches: the cache clean-up runs every six hours and after each release, drops a superseded copy after one hour, and the red nightly issue names a step that timed out
+- fix(recycle): an overlay the 30s save already wrote no longer blocks the renderer reset
+- agent.open and agent.start wait out a first launch (harness CLI install) instead of timing out at 5 s
+- Agents create: a created agent is in My Agents at once, before its first launch
+- typing-backlog lab: the layout-read test injects a clock instead of racing wall time
+- model_gateway token log test: a global capture subscriber, independent of the tests sharing its process
+- fix(perf): the pane-minimize lab raises --agents to the panes its repeats need
+- fix(auth): keep the Grok device code on the in-app sign-in URL
+- fix(auth): hide the paste step on a Grok device sign-in
+- fix(update): Check for update locks with the kit pending state, no Checking label that jumps the width
+- The Discord links in the app and the issue chooser use agentmux.ai/discord
+- Notices say "itself" or "its own" when an agent acts on itself (Google grants, seat and environment changes, model-server notices, audit lines, Kanban take-back), through one shared helper
+- Omarchy look: the agent's prose and thinking, and markdown previews, use JetBrains Mono NL (thinking in its real italic)
+- The conversation history panel names its kinds Prose and From other agents, with a hover note on each
+- test(tmux): tmux 3.5a recordings and a test that reads them, with the script that makes them
+- ArrowUp on an empty composer takes back a waiting message that srv holds behind the agent's running turn, not only one still held in the pane
+- Landing scenes: no toast or new-conversation notice in the frames, a card that starts after another, and the runner's helpers exported
+- Linux: a GPU swapped for another model on the same driver no longer inherits the old safe-mode record (the setup key now includes the PCI vendor and device ids)
+- Linux uninstall --purge refuses while any AgentMux of the user is running, since they all share ~/.agentmux
+- A maximized floating window's Restore button uses the same hard-cornered glyph as a docked pane's
+
 ## 0.60.60 — 2026-12-06
 
 - Agent pane: two or more consecutive Browser calls fold into one live line with a hover list of the steps
