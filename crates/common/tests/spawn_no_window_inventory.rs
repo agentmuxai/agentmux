@@ -374,6 +374,8 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "not-windows: a unix-only test (the tmux module is cfg(all(test, unix))) asking bash, with a tmux alias defined, to search PATH for the executable"),
     ("crates/srv-core/src/backend/git_program_settings.rs", "\"git\"", 1,
      "no-window: calls no_window()/creation_flags in this file"),
+    ("crates/srv-core/src/backend/git_program_settings.rs", "\"wsl.exe\"", 1,
+     "no-window: calls no_window()/creation_flags in this file"),
     ("crates/srv-core/src/backend/git_program_settings_tests.rs", "tool", 1,
      "pty: portable-pty CommandBuilder, runs on a ConPTY pseudoconsole"),
     ("crates/srv-core/src/backend/git_program_settings_tests.rs", "program", 1,

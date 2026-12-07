@@ -489,6 +489,8 @@ mod spawn_site_coverage {
          "test: Unix only; asks bash, with a tmux alias defined, to search PATH for the executable rather than answer with the alias"),
         ("src/backend/git_program_settings.rs", "\"git\"", 1,
          "sanitized: reads the person's own system and global git configuration for their ssh command, signing programs and editors (`git config --show-scope --get-regexp`, outside any repository), sanitize_external_std_command; no input, output parsed then discarded"),
+        ("src/backend/git_program_settings.rs", "\"wsl.exe\"", 1,
+         "sanitized: reads a WSL distro's own system and global git configuration (`git config --show-scope --get-regexp`, run in the distro's /tmp, outside any repository), sanitize_external_std_command; no input, output parsed then discarded"),
         ("src/backend/git_program_settings_tests.rs", "tool", 1,
          "test: runs git on a pseudoterminal in a scratch repository whose own configuration names marker programs, to prove no pager it names runs; no agent code"),
         ("src/backend/git_program_settings_tests.rs", "program", 1,

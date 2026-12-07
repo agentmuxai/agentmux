@@ -94,7 +94,10 @@ describe("the workflows", () => {
         expect(yml.split("\n")[0]).toMatch(/^# owner: /);
         expect(yml).toMatch(/schedule:\n\s+- cron:/);
         // GitHub drops scheduled runs: the clean-up also follows a release and the nightly, whose run is the one that needs the room.
-        expect(yml).toMatch(/workflow_run:\n\s+workflows: \[Release, 'CI — nightly cross-platform build \+ test'\]/);
+        expect(yml).toMatch(/workflow_run:\n\s+workflows: \[Release, 'CI — nightly cross-platform build \+ test', 'CI \(PR\) — compile tests \+ run'\]/);
+        // ... and after a push to main's CI, which is where main's caches are saved; one clean-up at a time.
+        expect(yml).toMatch(/github\.event\.workflow_run\.event == 'push'/);
+        expect(yml).toMatch(/concurrency:\n\s+group: actions-cache-cleanup\n\s+cancel-in-progress: false/);
         expect(yml).toMatch(/^ {2}actions: write$/m);
         expect(yml).toMatch(/node scripts\/actions-cache-cleanup\.mjs/);
     });

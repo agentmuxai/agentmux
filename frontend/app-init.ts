@@ -551,9 +551,9 @@ export function initApp(): Promise<void> {
 async function initAppInner() {
     // window.api is guaranteed to exist here — bootstrap.ts calls
     // setupCefApi() before calling initApp().
-    // Defensive wait: if a race condition leaves window.api unset, poll briefly.
+    // Defensive wait (the browser host waits here on purpose, web-host-module.ts: a note, not an error; a failed wait rejects below).
     if (!window.api) {
-        console.error("[initApp] window.api not ready — polling (max 5s)");
+        console.info("[initApp] waiting for window.api (max 5s)");
         await new Promise<void>((resolve, reject) => {
             const check = setInterval(() => {
                 if (window.api) { clearInterval(check); resolve(); }

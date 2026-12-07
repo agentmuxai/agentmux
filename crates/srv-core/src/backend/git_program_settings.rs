@@ -27,6 +27,11 @@
 //!   environment lists after it (the GitHub broker's, under `credential.<url>.helper`) are the only ones; a
 //!   `credential.helper` the environment itself lists is left;
 //! - `GIT_PROXY_COMMAND` empty (no proxy command), unless the environment already has a value.
+//!
+//! A WSL shell of such an agent gets the same settings through `WSLENV` ([`wsl_entries`]): the person's own values
+//! are read from the distro's own system and global configuration, never from Windows, and nothing else of the
+//! Windows environment's `GIT_CONFIG_*` list (the publish guard's hooks path is a Windows path) crosses. An SSH
+//! shell gets none: the shared folder is on this machine, and a remote host's git does not read it.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -207,11 +212,98 @@ pub fn entries_over(get: impl Fn(&str) -> Option<String>, own: &HashMap<String, 
 /// The spawn environment of an agent whose pane has `block_meta`: given the settings when it is a host agent in a
 /// folder the rule holds for, and left as it is otherwise.
 pub fn apply_for_spawn(env: &mut HashMap<String, String>, block_meta: &crate::backend::obj::MetaMapType) {
+    apply_for_spawn_in(env, block_meta, None);
+}
+
+/// [`apply_for_spawn`] for a command that runs in the WSL distro `distro` (`None`: on this machine). For a distro the
+/// environment carries [`wsl_entries`] and none of the `GIT_CONFIG_*` list or proxy command the caller named, and
+/// [`wsl_keys`] names what has to be listed in `WSLENV` for it to cross. Whether the settings were given: false for a
+/// folder the rule does not hold for, where `env` is left as it is.
+pub fn apply_for_spawn_in(env: &mut HashMap<String, String>, block_meta: &crate::backend::obj::MetaMapType, distro: Option<&str>) -> bool {
     if crate::backend::mcp_folder_rule::folder_of(block_meta).is_none() {
-        return;
+        return false;
     }
-    let entries = entries_over(|k| env.get(k).cloned().or_else(|| std::env::var(k).ok()), &persons_values());
-    env.extend(entries);
+    match distro {
+        None => {
+            let entries = entries_over(|k| env.get(k).cloned().or_else(|| std::env::var(k).ok()), &persons_values());
+            env.extend(entries);
+        }
+        Some(distro) => {
+            env.retain(|k, _| !is_git_config_variable(k));
+            env.extend(wsl_entries(distro));
+        }
+    }
+    true
+}
+
+/// Whether `name` is one of the variables [`entries_over`] writes.
+fn is_git_config_variable(name: &str) -> bool {
+    name == PROXY_COMMAND || name == "GIT_CONFIG_COUNT" || name.starts_with("GIT_CONFIG_KEY_") || name.starts_with("GIT_CONFIG_VALUE_")
+}
+
+/// The names in `env` that a WSL shell needs in `WSLENV` to be given [`wsl_entries`].
+pub fn wsl_keys(env: &HashMap<String, String>) -> Vec<String> {
+    env.keys().filter(|k| is_git_config_variable(k)).cloned().collect()
+}
+
+/// The settings for a shell in the WSL distro `distro`: [`entries_for_wsl`] over what the distro's own system and
+/// global git configuration gives.
+pub fn wsl_entries(distro: &str) -> Vec<(String, String)> {
+    entries_for_wsl(&persons_in(distro))
+}
+
+/// The settings for a WSL shell given the person's own values `own` (read in the distro): the list of
+/// [`entries_over`] on an environment with no `GIT_CONFIG_*` of its own, so the Windows side's entries (a Windows
+/// hooks path, a Windows credential helper) are not among them.
+pub fn entries_for_wsl(own: &HashMap<String, String>) -> Vec<(String, String)> {
+    entries_over(|_| None, own)
+}
+
+/// How long a read of a distro's configuration may take before the person's values are taken as none (the neutral
+/// values are then used): a distro that is not running starts for it.
+const DISTRO_READ_LIMIT: Duration = Duration::from_secs(20);
+
+/// [`persons_values`] for the distro `distro`, kept for a short while.
+fn persons_in(distro: &str) -> HashMap<String, String> {
+    static KEPT: Mutex<Option<HashMap<String, (Instant, HashMap<String, String>)>>> = Mutex::new(None);
+    {
+        let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, values)) = kept.as_ref().and_then(|all| all.get(distro)) {
+            if at.elapsed() < PERSONS_KEPT {
+                return values.clone();
+            }
+        }
+    }
+    let values = without_stalling_a_worker(|| read_persons_in(distro));
+    KEPT.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(distro.to_string(), (Instant::now(), values.clone()));
+    values
+}
+
+/// `f`, which waits on another program, run so that a runtime worker thread it is called on is handed back to the runtime
+/// for the wait (a pane starts from async handlers, and a distro that is not running takes a while to answer). Outside
+/// a runtime, or on a single-threaded one, it just runs.
+fn without_stalling_a_worker<T>(f: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(f),
+        _ => f(),
+    }
+}
+
+/// [`read_persons`] in the distro: `git` there, outside any repository (its own `/tmp`), so only the distro's system
+/// and global configuration speak. No answer in [`DISTRO_READ_LIMIT`], or no git there, is no values.
+fn read_persons_in(distro: &str) -> HashMap<String, String> {
+    let mut cmd = std::process::Command::new("wsl.exe");
+    cmd.args(["-d", distro, "--cd", "/tmp", "--exec", "git", "config", "--show-scope", "--get-regexp", PERSONS_PATTERN]);
+    cmd.no_window();
+    crate::backend::pane_env::sanitize_external_std_command(&mut cmd);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(cmd.output());
+    });
+    match rx.recv_timeout(DISTRO_READ_LIMIT) {
+        Ok(Ok(out)) if out.status.success() => parse_scoped(&String::from_utf8_lossy(&out.stdout)),
+        _ => HashMap::new(),
+    }
 }
 
 #[cfg(test)]

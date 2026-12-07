@@ -7,7 +7,9 @@
 # 10 GB (2026-12-06: the nightly's macOS cache was gone when the nightly started; a daily run, which did not fire that day,
 # was not often enough). It also runs when the nightly finishes: GitHub dropped most scheduled runs of 12-06 (one ran in 26 hours),
 # and a cache the nightly saves is read once a day, so it is the first one GitHub evicts when the next release's second copy of
-# main's caches passes 10 GB. The rules are in scripts/actions-cache-cleanup.mjs (and tested in
+# main's caches passes 10 GB. It also runs when a push to main finishes its CI, which is when main's new caches are saved: on
+# 2026-12-07 the total went from 7.9 to 11.3 GB in three and a half hours of releases and merges, between two runs, and GitHub
+# evicted the nightly's macOS cache. The rules are in scripts/actions-cache-cleanup.mjs (and tested in
 # scripts/actions-cache-cleanup.test.mjs); the totals before and after are in the log.
 name: Actions cache clean-up
 
@@ -15,7 +17,7 @@ on:
   schedule:
     - cron: '30 */6 * * *' # every six hours, at :30 (the top of the hour is where GitHub drops scheduled runs)
   workflow_run:
-    workflows: [Release, 'CI — nightly cross-platform build + test']
+    workflows: [Release, 'CI — nightly cross-platform build + test', 'CI (PR) — compile tests + run']
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -28,8 +30,15 @@ permissions:
   actions: write
   pull-requests: read
 
+# One clean-up at a time, and a newer request waits behind the one running (one waiting is kept, the rest replaced).
+concurrency:
+  group: actions-cache-cleanup
+  cancel-in-progress: false
+
 jobs:
   cleanup:
+    # Of the CI runs that trigger it, only a push to main saves main's big caches (a pull request's run is covered by the schedule).
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.name != 'CI (PR) — compile tests + run' || github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

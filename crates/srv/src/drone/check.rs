@@ -339,7 +339,10 @@ fn has_reference(v: &Value) -> bool {
 
 /// What is wrong with `v` as the value of `param`, or `None`. A text that holds a `{{reference}}` stands for any type.
 fn value_problem(id: &str, kind: &Kind, param: &Param, v: &Value) -> Option<Problem> {
-    if v.as_str().is_some_and(|s| s.contains("{{")) {
+    // A text that holds a reference stands for the value it will be, where the executor fills references in. Where it reads the
+    // field as written (a number, an object, a list, a choice), a reference from outside is not a value: it is a setting that is
+    // lost when the run reaches the node, so it falls through to the type and choice checks and is refused there.
+    if v.as_str().is_some_and(|s| s.contains("{{")) && (param.resolves || !has_reference(v)) {
         return None;
     }
     let bad_type = |want: &str| {
