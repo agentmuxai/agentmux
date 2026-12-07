@@ -1,5 +1,41 @@
 # AgentMux Version History
 
+## 0.60.62 — 2026-12-07
+
+- Drone: an agent can run its own drone that reaches outside AgentMux after the person's countdown, and the notice names what the run can do
+- Landing scenes: terminal font matches the text around it, patch lines are whole, security terminal and patch each in a whole column
+- History: extracted-text caches are kept while a session of another provider, whose file is not read, may still name them
+- fix(menu): a pane header's "Pane Color" menu is named "Color", as the pick colours the whole pane and not only its border
+- Headless upgrade helper refuses a run whose channel or folder differs from its plan's
+- Test fix: the session-file tests make their temp folder owner-only, so they pass under a umask of 002
+- Test threads get an 8 MiB stack, so the drone replay tests no longer sit near the 2 MiB limit in debug builds
+- A refused save can be asked about: ask_go_ahead accepts a pair the last refusal named, so the retried update passes after the person goes ahead
+- Token ledger: a Codex call is counted under the stage its task was in when the call was made, not the stage at the end of the turn
+- Token ledger: the calls a stopped Codex turn had completed are counted too
+- A spawn or create that fails after the agent was made now removes it with the full delete, so no gateway token or container storage is left
+- The slow-ws-handler log line now also names a websocket message whose time is in work that runs after its listener
+- Srv starts its shutdown deadline at the shutdown request, before any log line
+- Tasks tokens: a task with rework or review rounds but no counted calls still shows them
+- red-watch reads up to five pages of scheduled runs before deciding a streak, so cancelled runs cannot hide failures
+- task init and task dev no longer run npm ci when node_modules is a link to another clone's, which wiped that clone
+- An ask for a shared-folder go-ahead that nobody answers leaves the window when its hour ends, not when the list is next read
+- A quoted parenthesis inside an arithmetic command no longer closes it, so the background hint stays quiet
+- perf(agent): the document list's row observers read a row's height from the resize report, not from layout, and a slow resize callback is named in a [perf] ro-slow line
+- Kanban cards: an agent's tokens are classed by its effective provider (its bundle's when its definition names none), and an agent renamed since it held a task is still named when its tokens are not counted
+- A Vault pane that comes back after a window-tab switch no longer re-reads the Vault when nothing changed (6 vault_op calls down to 2) (#49419)
+- The Headless upgrade panel names the other instances that stay on their old version
+- Token ledger: the growth of a call counted before its task closed goes to the after-release line, not the final figure
+- Token roll-up: a task's merge day comes from its linked pull requests as well as the legacy row
+- Importing an agent file says it is from a computer only when this computer pins the key that signed it, and otherwise says it is from an unknown computer
+- A restart-resume go-ahead card nobody answered comes back after the next restart, and the person's go-ahead then starts the agent
+- A GIT_CONFIG list one entry past the most, whose last entry is the publish guard's hooks path, keeps the guard instead of being reset
+- Drone: an agent's change to another's drone asks the person first, and replay, run-by-RPC and run output follow the same rule as fire
+- Landing scenes: panes drawn in the page (Files, Markdown) instead of blank browser panes, the acme-web project written by the runner, a shot fails on a pane that couldn't open
+- The test guard for checkouts that share a cargo target directory now says how to recover: cargo clean -p for each workspace crate, since a plain rebuild changes nothing
+- Who added, changed or bound an MCP server is recorded under the same lock as the write, so two edits or a bind against an unbind never leave the wrong actor named
+- Landing scenes: a Browser pane's own page is captured and laid over the pane, so the frames show the page
+- The cargo config no longer sets RUST_MIN_STACK for every process: it reached rustc, which overflowed its stack compiling minidump-common on Windows
+
 ## 0.60.61 — 2026-12-06
 
 - A Kanban card's task number runs inline at the start of its title, so the title uses the card's full width
