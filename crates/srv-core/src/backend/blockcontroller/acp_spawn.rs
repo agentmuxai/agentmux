@@ -18,6 +18,8 @@ struct AcpStdoutReader {
     health_clone: Arc<TurnActivityTracker>,
     rpc_id_clone: Arc<AtomicU64>,
     outstanding_prompt_ids_clone: Arc<Mutex<HashSet<u64>>>,
+    /// The outstanding prompts srv asked `session/cancel` for: their `cancelled` answer is srv's doing.
+    srv_cancelled_prompts_clone: Arc<Mutex<HashSet<u64>>>,
     mstore_clone: Option<Arc<Store>>,
     event_bus_clone: Option<Arc<EventBus>>,
     global_output_zone: Option<String>,
@@ -173,6 +175,7 @@ impl AcpController {
         let health_clone = self.health_monitor.clone();
         let rpc_id_clone = self.next_rpc_id.clone();
         let outstanding_prompt_ids_clone = self.outstanding_prompt_ids.clone();
+        let srv_cancelled_prompts_clone = self.srv_cancelled_prompts.clone();
         let mstore_clone = self.mstore.clone();
         let event_bus_clone = self.event_bus.clone();
         // Resolve the agent's GLOBAL transcript zone once (see persistent/spawn.rs).
@@ -186,6 +189,7 @@ impl AcpController {
             health_clone,
             rpc_id_clone,
             outstanding_prompt_ids_clone,
+            srv_cancelled_prompts_clone,
             mstore_clone,
             event_bus_clone,
             global_output_zone,
@@ -383,7 +387,13 @@ impl AcpStdoutReader {
         let inner = self.inner_clone.lock().unwrap();
         let (Some(tx), Some(session_id)) = (inner.stdin_tx.as_ref(), inner.session_id.as_ref()) else { return false };
         let cancel = serde_json::json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session_id } });
-        tx.try_send(cancel.to_string()).is_ok()
+        if tx.try_send(cancel.to_string()).is_err() {
+            return false;
+        }
+        // srv asked for this cancel: the answers' `cancelled` is not the harness aborting mid-task.
+        let outstanding = self.outstanding_prompt_ids_clone.lock().unwrap();
+        self.srv_cancelled_prompts_clone.lock().unwrap().extend(outstanding.iter().copied());
+        true
     }
 
     /// The commands the agent announces (`available_commands_update`): compaction is offered when `compact` is one.
@@ -747,6 +757,9 @@ impl AcpStdoutReader {
             None
         };
         if let Some(resolved_id) = resolved_id {
+            // srv's own cancel (the loop guard, a restart) answers `cancelled` too: that is not a
+            // harness abort, so it is never recorded as a cancelled turn or resumed.
+            let srv_cancelled = self.srv_cancelled_prompts_clone.lock().unwrap().remove(&resolved_id);
             let turn_is_over = {
                 let mut outstanding = self.outstanding_prompt_ids_clone.lock().unwrap();
                 resolve_prompt_and_check_idle(&mut outstanding, resolved_id)
@@ -760,7 +773,7 @@ impl AcpStdoutReader {
                 // compaction), not one that finished: its turn is recorded as cancelled so the quiet
                 // watch can say so and srv can resume it once, and it is not a clean turn for the
                 // compaction/hint bookkeeping below.
-                let cancelled = json.pointer("/result/stopReason").and_then(|v| v.as_str()) == Some("cancelled");
+                let cancelled = !srv_cancelled && json.pointer("/result/stopReason").and_then(|v| v.as_str()) == Some("cancelled");
                 if cancelled {
                     self.health_clone.note_cancelled();
                 }
@@ -947,6 +960,7 @@ mod brake_tests {
             health_clone: c.health_monitor.clone(),
             rpc_id_clone: c.next_rpc_id.clone(),
             outstanding_prompt_ids_clone: c.outstanding_prompt_ids.clone(),
+            srv_cancelled_prompts_clone: c.srv_cancelled_prompts.clone(),
             mstore_clone: None,
             event_bus_clone: None,
             global_output_zone: None,
@@ -1099,6 +1113,13 @@ mod brake_tests {
         r.outstanding_prompt_ids_clone.lock().unwrap().insert(4);
         r.handle_line(json!({ "jsonrpc": "2.0", "id": 4, "result": { "stopReason": "end_turn" } }).to_string());
         assert_eq!(r.health_clone.last_end(), Some(TurnEnd::Completed), "a turn that finished is not cancelled");
+        // srv's own cancel (the loop guard, a restart) is not a harness abort: that turn is not cancelled.
+        let (srv, _srv_rx) = reader();
+        srv.health_clone.set_active_turn(true);
+        srv.outstanding_prompt_ids_clone.lock().unwrap().insert(5);
+        assert!(srv.cancel_turn(), "session/cancel was sent");
+        srv.handle_line(json!({ "jsonrpc": "2.0", "id": 5, "result": { "stopReason": "cancelled" } }).to_string());
+        assert_eq!(srv.health_clone.last_end(), Some(TurnEnd::Completed), "srv asked for the cancel, so it is not a cancelled turn");
     }
 
     /// A steering prompt the agent rejects while an earlier prompt still runs answers a prompt, but the turn goes on: the
