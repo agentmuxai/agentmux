@@ -224,17 +224,29 @@ function featureShot(f) {
         },
         selector: "body",
         cleanup: async (session) => {
-            await session.pressKey("Escape");
-            if (tab.tabId) await closeTab(session, tab.tabId);
+            // Each step is tried twice and never ends the run: with six agents stopping, srv can take longer than the RPC's 5 s to
+            // answer, and a picture already taken must not be reported as failed because of it (the next shot clears what is left).
+            const step = async (what, fn) => {
+                for (let attempt = 0; attempt < 2; attempt++) {
+                    try {
+                        return await fn();
+                    } catch (e) {
+                        if (attempt === 1) console.warn(`  cleanup: ${what} did not finish: ${String(e).slice(0, 120)}`);
+                        else await session.wait(2000);
+                    }
+                }
+            };
+            await step("Escape", () => session.pressKey("Escape"));
+            if (tab.tabId) await step("closing the tab", () => closeTab(session, tab.tabId));
             tab.tabId = null;
-            if (droneId) await session.evaluate(`RpcApi.DeleteDroneCommand(TabRpcClient, { id: ${JSON.stringify(droneId)} })`).catch(() => {});
-            if (f.theme) await chooseTheme(session, DEFAULT_THEME_LABEL).catch(() => {});
+            if (droneId) await step("deleting the drone", () => session.evaluate(`RpcApi.DeleteDroneCommand(TabRpcClient, { id: ${JSON.stringify(droneId)} })`));
+            if (f.theme) await step("putting the theme back", () => chooseTheme(session, DEFAULT_THEME_LABEL));
             await session.wait(1000);
-            for (const name of f.agents) await deleteAgent(session, name);
-            await session.evaluate(`document.getElementById("feature-highlights-style")?.remove()`);
-            await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": true, "notify:waiting:toast": true, "term:disablewebgl": false })`);
-            await session.clearViewport();
-            if (f.zoom) await setChromeZoom(session, process.env.LANDING_CHROME_ZOOM || "1");
+            for (const name of f.agents) await step(`deleting ${name}`, () => deleteAgent(session, name));
+            await step("the style", () => session.evaluate(`document.getElementById("feature-highlights-style")?.remove()`));
+            await step("the settings", () => session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": true, "notify:waiting:toast": true, "term:disablewebgl": false })`));
+            await step("the viewport", () => session.clearViewport());
+            if (f.zoom) await step("the chrome zoom", () => setChromeZoom(session, process.env.LANDING_CHROME_ZOOM || "1"));
         },
     };
 }
