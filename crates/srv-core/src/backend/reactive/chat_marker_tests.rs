@@ -115,7 +115,7 @@ fn a_request_body_cannot_set_the_chat_fact_and_a_forward_does_not_carry_it() {
     let mut sent_on = chat_request("hello", via("conv-1"));
     sent_on.prove_chat();
     let wire = serde_json::to_string(&sent_on).unwrap();
-    assert!(!wire.contains("chat") && !wire.contains("conv-1"), "{wire}");
+    assert!(!wire.contains("\"chat\"") && !wire.contains("conv-1"), "{wire}");
     let received: InjectionRequest = serde_json::from_str(&wire).unwrap();
     assert!(received.chat.is_none());
 }

@@ -45,7 +45,7 @@ async fn an_agent_posts_as_the_agent_its_token_names_whatever_the_body_says() {
 async fn an_agent_sees_and_posts_only_where_a_person_put_it() {
     let state = test_state();
     let c = dm_with(&state, "toolmember");
-    person_says(&state, &c, "secret plans", 2_000);
+    person_says(&state, &c, "the plan for friday", 2_000);
     let outsider = agent("tooloutsider");
     assert_eq!(call(&state, &outsider, "list", json!({}), 3_000).unwrap()["conversations"], json!([]));
     for (action, body) in [
