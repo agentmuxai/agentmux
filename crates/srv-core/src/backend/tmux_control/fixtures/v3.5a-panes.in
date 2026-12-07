@@ -1,0 +1,9 @@
+split-window -h
+split-window -v
+list-panes -F '#{pane_id} #{pane_width}x#{pane_height}'
+resize-pane -t %1 -x 20
+refresh-client -C 100x30
+refresh-client -C 120,40
+list-windows -F '#{window_layout}'
+kill-pane -t %2
+detach-client

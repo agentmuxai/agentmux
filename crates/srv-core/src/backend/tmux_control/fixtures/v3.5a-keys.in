@@ -1,0 +1,5 @@
+send-keys -t %0 -H 65 63 68 6f 20 68 69 0a
+send-keys -t %0 -l 'echo it'\''s a test'
+send-keys -t %0 Enter
+capture-pane -p -J -t %0 -S -5
+detach-client

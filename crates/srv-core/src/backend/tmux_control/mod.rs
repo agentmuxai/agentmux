@@ -42,6 +42,8 @@ mod damage_tests;
 mod layout_tests;
 #[cfg(test)]
 mod parser_tests;
+#[cfg(test)]
+mod v3_5a_tests;
 
 pub use channel::{
     start as start_channel, Channel, ChannelConfig, ChannelError, ChannelEvent, CloseReason,

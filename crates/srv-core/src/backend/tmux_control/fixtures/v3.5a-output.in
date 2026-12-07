@@ -1,0 +1,13 @@
+send-keys -t %0 -l "printf 'plain\n'"
+send-keys -t %0 Enter
+send-keys -t %0 -l "printf '\033[31mred\033[0m back\\\\slash\n'"
+send-keys -t %0 Enter
+send-keys -t %0 -l "printf 'caf\303\251 \342\202\254 \360\237\230\200\n'"
+send-keys -t %0 Enter
+send-keys -t %0 -l "printf '\001\002\177 ctrl\n'"
+send-keys -t %0 Enter
+capture-pane -p -t %0
+capture-pane -p -e -t %0
+send-keys -t %0 -l "head -c 3000 /dev/zero | tr '\\0' 'x'; echo"
+send-keys -t %0 Enter
+detach-client

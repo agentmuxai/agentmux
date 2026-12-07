@@ -1,0 +1,18 @@
+P1000p%begin 1796617051 268 0
+%end 1796617051 268 0
+%window-add @0
+%sessions-changed
+%session-changed $0 rec
+%output %0 $ 
+%begin 1796617052 274 1
+ac9d,200x50,0,0,0
+%end 1796617052 274 1
+%begin 1796617052 275 1
+%end 1796617052 275 1
+%window-pane-changed @0 %1
+%layout-change @0 e553,200x50,0,0[200x25,0,0,0,200x24,0,26,1] e553,200x50,0,0[200x25,0,0,0,200x24,0,26,1] *
+%output %1 $ 
+%begin 1796617053 278 1
+%end 1796617053 278 1
+%exit
+\
