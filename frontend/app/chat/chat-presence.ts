@@ -90,6 +90,11 @@ export class ChatPresenceStore {
         return left;
     }
 
+    /** Whether anyone's typing hint shows (or may still show) in `conversation`. */
+    hasTyping(conversation: string): boolean {
+        return (this.typists.get(conversation)?.size ?? 0) > 0;
+    }
+
     /** A person who posted is not typing any more. */
     stoppedTyping(conversation: string, principal: ChatPrincipal): void {
         if (this.typists.get(conversation)?.delete(keyOf(principal))) this.typingVersion[1]((v) => v + 1);

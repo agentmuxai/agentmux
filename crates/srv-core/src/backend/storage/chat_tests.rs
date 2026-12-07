@@ -341,3 +341,63 @@ fn writing_marks_the_conversation_read_and_a_new_member_starts_with_nothing_unre
     say(&s, &c, &jory, "three", 21);
     assert_eq!(s.chat_unread(&c, &late).unwrap().unread, 1);
 }
+
+#[test]
+fn an_agent_never_inherits_a_channel() {
+    let s = store();
+    let (me, jory, p2) = (person("me"), agent("jory"), person("p2"));
+    // The owner leaves a channel of an agent and a person: the person takes it.
+    let c = channel(&s, "dev", &me, vec![jory.clone(), p2.clone()]);
+    s.chat_remove_member(&c, &me, "person:me").unwrap();
+    let after = s.chat_conversation_for(&c, &p2).unwrap();
+    let owners: Vec<_> = after.members.iter().filter(|m| m.role == ChatRole::Owner).map(|m| m.principal.key()).collect();
+    assert_eq!(owners, vec!["person:p2".to_string()]);
+    // The owner leaves a channel with only agents left: it ends, rather than an agent owning it.
+    let lone = channel(&s, "agents", &me, vec![jory.clone(), agent("fenn")]);
+    assert_eq!(s.chat_remove_member(&lone, &me, "person:me").unwrap(), None);
+    assert!(matches!(s.chat_conversation_for(&lone, &jory), Err(ChatError::NotFound(_))));
+}
+
+#[test]
+fn ids_names_and_mentions_are_checked_before_they_are_stored() {
+    let s = store();
+    let me = person("me");
+    let c = channel(&s, "dev", &me, vec![]);
+    let post = |new: NewMessage| s.chat_post(&c, &me, &new, 5);
+    let body = || "hi".to_string();
+    // A client id and the mentions are capped; a mention that is not a clean key is dropped.
+    assert!(post(NewMessage { body: body(), client_id: Some("x".repeat(65)), ..Default::default() }).is_err());
+    let mentions: Vec<String> = (0..80).map(|i| format!("person:p{i}")).chain(["person:a,b".to_string(), "person:p1".to_string()]).collect();
+    let stored = post(NewMessage { body: body(), mentions, ..Default::default() }).unwrap().0;
+    assert_eq!(stored.mentions.len(), 50);
+    assert!(stored.mentions.iter().all(|m| !m.contains("a,b")));
+    // Attachments: the hash is the shape of a stored file's name, the file name is a name and not a path.
+    let bad = |hash: &str| post(NewMessage { body: body(), attachments: vec![ChatAttachmentRef { hash: hash.into(), name: "x".into() }], ..Default::default() });
+    assert!(bad("../etc/passwd").is_err() && bad("").is_err());
+    let ok = post(NewMessage {
+        body: body(),
+        attachments: vec![ChatAttachmentRef { hash: "9f86d081".into(), name: "dir/sub\\shot.png".into() }],
+        ..Default::default()
+    })
+    .unwrap()
+    .0;
+    assert_eq!(ok.attachments[0].name, "dir sub shot.png");
+    // A member id that would break the key columns is refused.
+    for id in ["a,b", "a:b", "a b", ""] {
+        let new = NewConversation { kind: ChatConversationKind::Group, name: None, topic: None, members: vec![person(id), person("ok")] };
+        assert!(s.chat_conversation_create(&new, &me, 6).is_err(), "{id:?}");
+        assert!(s.chat_add_member(&c, &me, &person(id), 6).is_err(), "{id:?}");
+    }
+}
+
+#[test]
+fn a_mention_is_matched_exactly_and_not_as_a_pattern() {
+    let s = store();
+    let (me, other) = (person("me"), person("m_"));
+    let c = channel(&s, "dev", &me, vec![other.clone(), person("MY")]);
+    // `m_` is a LIKE pattern for "m" and any character: it must not count for `me`, nor `MY` for `my`.
+    let note = NewMessage { body: "for the other one".into(), mentions: vec!["person:m_".into()], ..Default::default() };
+    s.chat_post(&c, &person("MY"), &note, 5).unwrap();
+    assert_eq!(s.chat_unread(&c, &me).unwrap().mentions, 0);
+    assert_eq!(s.chat_unread(&c, &other).unwrap().mentions, 1);
+}

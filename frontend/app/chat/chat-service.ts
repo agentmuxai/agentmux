@@ -17,6 +17,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { setNotificationAction } from "@/app/notification/usenotification";
 import { makeWindowFocusSignal } from "@/app/window/window-focus";
+import type { ChatMessage } from "@/types/rpc/ChatMessage";
 import type { ChatPrincipal } from "@/types/rpc/ChatPrincipal";
 import { ChatNotifier, type ChatToast } from "./chat-notify";
 import { ChatPresenceStore, PresenceReporter, TypingSender } from "./chat-presence";
@@ -59,7 +60,15 @@ function showToast(t: ChatToast): void {
     });
 }
 
-export const chatNotifier = new ChatNotifier({ toast: showToast, inViewAndFocused: conversationInViewAndFocused });
+async function readMessage(id: string): Promise<ChatMessage | null> {
+    try {
+        return await RpcApi.ChatMessageCommand(TabRpcClient, { message_id: id });
+    } catch {
+        return null;
+    }
+}
+
+export const chatNotifier = new ChatNotifier({ toast: showToast, inViewAndFocused: conversationInViewAndFocused, readMessage });
 export const chatPresence = new ChatPresenceStore();
 
 let me: ChatPrincipal | null = null;
@@ -108,8 +117,8 @@ export function startChat(): () => void {
     void readList();
     stops.push(
         onMuxEvent(WpsEvent.ChatChanged, (event) => {
-            chatNotifier.applyChanged(event);
-            if (event.message) chatPresence.stoppedTyping(event.conversation, event.message.author);
+            void chatNotifier.applyChanged(event);
+            void endTypingOf(event.conversation, event.message_id);
             // A change to the conversation itself (renamed, members, muted) is read again: the counts alone do not carry it.
             if (event.conversation_changed) void readList();
         })
@@ -122,6 +131,13 @@ export function startChat(): () => void {
         started = null;
     };
     return started;
+}
+
+/** A message ends its author's typing hint. The event does not carry the message, so it is read, and only while a hint shows. */
+async function endTypingOf(conversation: string, messageId: string | null): Promise<void> {
+    if (!messageId || !chatPresence.hasTyping(conversation)) return;
+    const message = await readMessage(messageId);
+    if (message) chatPresence.stoppedTyping(conversation, message.author);
 }
 
 /** This window says it is here, away after ten idle minutes, and repeats it so srv knows it is still open. */

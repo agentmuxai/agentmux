@@ -2936,6 +2936,25 @@
     }
   },
   {
+    "command": "chat.message",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatMessageData",
+    "requestName": "CommandChatMessageData",
+    "requestTs": {
+      "imports": [
+        "CommandChatMessageData"
+      ],
+      "name": "CommandChatMessageData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatMessage",
+    "responseName": "ChatMessage",
+    "responseTs": {
+      "imports": [
+        "ChatMessage"
+      ],
+      "name": "ChatMessage"
+    }
+  },
+  {
     "command": "chat.mute",
     "request": "agentmux_srv_core::backend::chat::types::CommandChatMuteData",
     "requestName": "CommandChatMuteData",

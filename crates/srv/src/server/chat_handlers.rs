@@ -13,10 +13,10 @@ use std::sync::Arc;
 
 use crate::backend::agent_runtime_state::AgentRuntimeState;
 use crate::backend::chat::{
-    local_person, presence_of_agent, ChatConversation, ChatConversationKind, ChatChangedEvent, ChatError, ChatListResult, ChatMessage,
+    local_person, presence_of_agent, ChatChangedEvent, ChatConversation, ChatConversationKind, ChatError, ChatListResult, ChatMessage,
     ChatPresenceEntry, ChatPresenceEvent, ChatPresenceState, ChatPrincipal, ChatPrincipalKind, ChatReadResult, ChatUnread,
-    CommandChatPresenceData, CommandChatSetPresenceData, CommandChatTypingData, PresenceTracker,
     CommandChatAddMemberData, CommandChatCreateData, CommandChatDeleteData, CommandChatEditData, CommandChatListData, CommandChatMarkReadData,
+    CommandChatMessageData, CommandChatPresenceData, CommandChatSetPresenceData, CommandChatTypingData, PresenceTracker,
     CommandChatMuteData, CommandChatPostData, CommandChatReactData, CommandChatReadData, CommandChatRemoveMemberData,
 };
 use crate::backend::mps::Broker;
@@ -24,17 +24,15 @@ use crate::backend::mps_events::{ChatChanged, ChatPresence};
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
     COMMAND_CHAT_ADDMEMBER, COMMAND_CHAT_CREATE, COMMAND_CHAT_DELETE, COMMAND_CHAT_EDIT, COMMAND_CHAT_LIST, COMMAND_CHAT_MARKREAD,
-    COMMAND_CHAT_MUTE, COMMAND_CHAT_POST, COMMAND_CHAT_PRESENCE, COMMAND_CHAT_READ, COMMAND_CHAT_REACT, COMMAND_CHAT_REMOVEMEMBER,
-    COMMAND_CHAT_SETPRESENCE, COMMAND_CHAT_TYPING,
+    COMMAND_CHAT_MESSAGE, COMMAND_CHAT_MUTE, COMMAND_CHAT_POST, COMMAND_CHAT_PRESENCE, COMMAND_CHAT_READ, COMMAND_CHAT_REACT,
+    COMMAND_CHAT_REMOVEMEMBER, COMMAND_CHAT_SETPRESENCE, COMMAND_CHAT_TYPING,
 };
 use crate::backend::storage::chat::{NewConversation, NewMessage};
 use crate::backend::storage::store::Store;
 
 use super::AppState;
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
-}
+use agentmux_common::time::now_ms;
 
 /// The one tracker of this srv. Handlers are registered once per window's connection, so a tracker made there would be
 /// one per window: each would hold its own state and publish its own changes, and the windows would flip each other.
@@ -57,9 +55,15 @@ impl ChatHandle {
     }
 
     /// Tell the windows about a change in `conversation`, with `me`'s counts as they are now.
-    pub(crate) fn changed(&self, me: &ChatPrincipal, conversation: &str, message: Option<ChatMessage>, conversation_changed: bool) {
+    pub(crate) fn changed(&self, me: &ChatPrincipal, conversation: &str, message_id: Option<&str>, conversation_changed: bool) {
         let counts = self.store.chat_unread(conversation, me).unwrap_or(ChatUnread { conversation: conversation.to_string(), unread: 0, mentions: 0 });
-        let event = ChatChangedEvent { conversation: conversation.to_string(), message, conversation_changed, unread: counts.unread, mentions: counts.mentions };
+        let event = ChatChangedEvent {
+            conversation: conversation.to_string(),
+            message_id: message_id.map(str::to_string),
+            conversation_changed,
+            unread: counts.unread,
+            mentions: counts.mentions,
+        };
         self.broker.publish_event::<ChatChanged>(&event, vec![], 0);
     }
 
@@ -79,6 +83,11 @@ impl ChatHandle {
         Ok(ChatReadResult { messages: page.messages, has_older: page.has_older, has_newer: page.has_newer })
     }
 
+    /// One message, for a member of its conversation: what the pane reads after `chat:changed` names it.
+    pub(crate) fn message(&self, me: &ChatPrincipal, cmd: CommandChatMessageData) -> Result<ChatMessage, ChatError> {
+        self.store.chat_message(&cmd.message_id, me)
+    }
+
     pub(crate) fn post(&self, me: &ChatPrincipal, cmd: CommandChatPostData) -> Result<ChatMessage, ChatError> {
         let new = NewMessage {
             body: cmd.body,
@@ -91,7 +100,7 @@ impl ChatHandle {
         let (message, inserted) = self.store.chat_post(&cmd.conversation, me, &new, now_ms())?;
         if inserted {
             crate::backend::chat::bridge::on_posted(&message, me);
-            self.changed(me, &cmd.conversation, Some(message.clone()), false);
+            self.changed(me, &cmd.conversation, Some(&message.id), false);
         }
         Ok(message)
     }
@@ -104,19 +113,19 @@ impl ChatHandle {
 
     pub(crate) fn edit(&self, me: &ChatPrincipal, cmd: CommandChatEditData) -> Result<ChatMessage, ChatError> {
         let message = self.store.chat_edit(&cmd.message_id, me, &cmd.body, now_ms())?;
-        self.changed(me, &message.conversation, Some(message.clone()), false);
+        self.changed(me, &message.conversation, Some(&message.id), false);
         Ok(message)
     }
 
     pub(crate) fn delete(&self, me: &ChatPrincipal, cmd: CommandChatDeleteData) -> Result<ChatMessage, ChatError> {
         let message = self.store.chat_delete(&cmd.message_id, me, now_ms())?;
-        self.changed(me, &message.conversation, Some(message.clone()), false);
+        self.changed(me, &message.conversation, Some(&message.id), false);
         Ok(message)
     }
 
     pub(crate) fn react(&self, me: &ChatPrincipal, cmd: CommandChatReactData) -> Result<ChatMessage, ChatError> {
         let message = self.store.chat_react(&cmd.message_id, me, &cmd.emoji, cmd.on, now_ms())?;
-        self.changed(me, &message.conversation, Some(message.clone()), false);
+        self.changed(me, &message.conversation, Some(&message.id), false);
         Ok(message)
     }
 
@@ -229,6 +238,11 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
     engine.register_typed(COMMAND_CHAT_READ, move |cmd: CommandChatReadData, ctx| {
         let h = h.clone();
         async move { h.read(&person(&ctx)?, cmd).map_err(shown) }
+    });
+    let h = handle.clone();
+    engine.register_typed(COMMAND_CHAT_MESSAGE, move |cmd: CommandChatMessageData, ctx| {
+        let h = h.clone();
+        async move { h.message(&person(&ctx)?, cmd).map_err(shown) }
     });
     let h = handle.clone();
     engine.register_typed(COMMAND_CHAT_POST, move |cmd: CommandChatPostData, ctx| {

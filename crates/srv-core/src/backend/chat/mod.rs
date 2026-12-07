@@ -17,5 +17,5 @@ pub use presence::{
     presence_of_agent, ChatPresenceEntry, ChatPresenceEvent, ChatPresenceState, CommandChatPresenceData, CommandChatSetPresenceData,
     CommandChatTypingData, PresenceTracker,
 };
-pub use rules::{clean_body, local_person, new_message_id, ChatError, MAX_BODY_BYTES, MAX_MEMBERS};
+pub use rules::{clean_body, local_person, new_message_id, valid_hash, valid_principal_id, ChatError, MAX_BODY_BYTES, MAX_MEMBERS};
 pub use types::*;

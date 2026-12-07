@@ -605,6 +605,20 @@ fn input(from: MessageOrigin, text: &str) -> TurnInput {
 }
 
 #[test]
+fn a_turn_the_persons_chat_message_started_remembers_it_came_from_chat() {
+    let chat = TurnProvenance::from_input(input(MessageOrigin::chat_user("conv-1"), "do the thing"));
+    assert_eq!(chat.origin, TurnOrigin::User);
+    assert!(chat.is_chat() && !chat.is_broadcast());
+    assert_eq!(chat.user_text.as_deref(), Some("do the thing"), "their words are kept for the quote check, as for any user turn");
+    for other in [MessageOrigin::user(), MessageOrigin::broadcast(), MessageOrigin::from_sender("agentx"), MessageOrigin::system()] {
+        assert!(!TurnProvenance::from_input(input(other.clone(), "x")).is_chat(), "{other:?}");
+    }
+    // An agent's message that names a chat is still an agent's.
+    let from_agent = MessageOrigin { chat: Some("conv-1".into()), ..MessageOrigin::from_sender("agentx") };
+    assert!(!TurnProvenance::from_input(input(from_agent, "x")).is_chat());
+}
+
+#[test]
 fn a_trigger_is_named_by_the_origin_srv_set() {
     let of = |from: MessageOrigin| TurnTrigger::from_message(&from);
     assert_eq!(of(MessageOrigin::from_sender("agentx")), trig(TriggerKind::Agent, Some("agentx")));

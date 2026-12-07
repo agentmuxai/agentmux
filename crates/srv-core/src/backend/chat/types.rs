@@ -150,7 +150,8 @@ pub enum ChatAttachmentKind {
 }
 
 /// A file or image on a message: the hash of a file in the attachment store (as the files of a jekt are named), kept by
-/// reference. What is allowed (size, type, inert rendering) is the attachment code's rule, not the store's.
+/// reference. The store checks the shape of the hash and cleans the name; that the file exists, its type and size (`mime`
+/// and `size` are empty until the attachment code fills them) and the rules for showing it are the attachment code's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct ChatAttachment {
@@ -370,14 +371,25 @@ pub struct CommandChatRemoveMemberData {
     pub principal: String,
 }
 
+/// `chat.message`: one message, by id, for a member of its conversation.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandChatMessageData {
+    pub message_id: String,
+}
+
 /// The one event (`chat:changed`): something changed in a conversation. The pane never polls.
+///
+/// It carries no text, author or attachment: a broker event reaches every subscriber, and who may read a message is the
+/// store's rule (a member of its conversation, through the window's own `chat.read` and `chat.message`). The pane reads
+/// the message it names.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct ChatChangedEvent {
     pub conversation: String,
-    /// The message that was posted, edited, deleted or reacted to (as it is now).
+    /// The message that was posted, edited, deleted or reacted to: read it with `chat.message`.
     #[serde(default)]
-    pub message: Option<ChatMessage>,
+    pub message_id: Option<String>,
     /// The conversation itself changed (created, renamed, members, mute, removed): list it again.
     #[serde(default)]
     pub conversation_changed: bool,
@@ -386,4 +398,18 @@ pub struct ChatChangedEvent {
     pub unread: i64,
     #[ts(type = "number")]
     pub mentions: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_changed_event_names_a_message_and_carries_none_of_its_content() {
+        let event = ChatChangedEvent { conversation: "c1".into(), message_id: Some("m1".into()), conversation_changed: false, unread: 2, mentions: 1 };
+        let json = serde_json::to_value(&event).unwrap();
+        let mut keys: Vec<_> = json.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, vec!["conversation", "conversation_changed", "mentions", "message_id", "unread"]);
+    }
 }

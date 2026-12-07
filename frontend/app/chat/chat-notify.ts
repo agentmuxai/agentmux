@@ -7,11 +7,12 @@
  * direct message.
  *
  * The counts are srv's: `chat.list` gives them once and each `chat:changed` carries the conversation's counts as they
- * are now, so nothing here counts messages. A toast needs more than a count, so this decides it from the event:
- * a message that is new (not an edit, a delete or a reaction, and not one already toasted), from someone else, that
- * mentions the person or is in a direct message, in a conversation that is not muted, not a system one, and not the one in
- * view with the window in front. A message that came in through a bridge (`via`: a repository's channel, a drone)
- * is the system's traffic, and raises none.
+ * are now, so nothing here counts messages. The event names a message but carries none of it (a broker event reaches every
+ * subscriber), so a toast needs the message read with `chat.message`, and that is done only for a change that could
+ * toast: the unread count went up (a message from someone else, not an edit, delete or reaction), the conversation is a
+ * direct message or its mentions went up, it is not muted or a system one, and it is not the one in view with the window
+ * in front. Then the message itself decides: not the person's own, not deleted, and not one that came in through a
+ * bridge (`via`: a repository's channel, a drone), which is the system's traffic.
  */
 
 import type { ChatChangedEvent } from "@/types/rpc/ChatChangedEvent";
@@ -50,6 +51,8 @@ export interface ChatNotifierDeps {
     toast: (t: ChatToast) => void;
     /** Whether this conversation is the one the person is looking at with the window in front. */
     inViewAndFocused: (conversation: string) => boolean;
+    /** `chat.message`: the message an event names; null when it can't be read. */
+    readMessage: (id: string) => Promise<ChatMessage | null>;
 }
 
 /** Message ids already toasted that are remembered; older ones can't come back as new. */
@@ -98,20 +101,19 @@ export class ChatNotifier {
         this.publish();
     }
 
-    /** A `chat:changed`. A conversation not known yet is counted from the event and named when the list is read again. */
-    applyChanged(event: ChatChangedEvent): void {
+    /** A `chat:changed`. A conversation not known yet is counted from the event and named when the list is read again.
+     *  Resolves when the toast, if any, has been shown. */
+    async applyChanged(event: ChatChangedEvent): Promise<void> {
         const known = this.byConversation.get(event.conversation);
         const counted: Counted = { kind: known?.kind ?? "channel", name: known?.name ?? "", muted: known?.muted ?? false, unread: event.unread, mentions: event.mentions };
         this.byConversation.set(event.conversation, counted);
         this.publish();
-        if (event.message && this.worthToast(event.message, counted)) {
-            this.remember(event.message.id);
-            this.deps.toast({
-                conversation: event.conversation,
-                title: this.titleOf(event.message, counted),
-                preview: previewOf(event.message.body),
-                mention: this.mentionsMe(event.message),
-            });
+        const id = event.message_id;
+        if (!id || this.seen.has(id) || !this.couldToast(event, known, counted)) return;
+        this.remember(id); // before the read, so the same event twice reads it once
+        const message = await this.deps.readMessage(id).catch(() => null);
+        if (message && this.worthToast(message, counted)) {
+            this.deps.toast({ conversation: event.conversation, title: this.titleOf(message, counted), preview: previewOf(message.body), mention: this.mentionsMe(message) });
         }
     }
 
@@ -124,14 +126,18 @@ export class ChatNotifier {
         return this.me !== null && message.mentions.includes(`${this.me.kind}:${this.me.id}`);
     }
 
+    /** From the counts alone, whether this change could be a message the person should hear about. */
+    private couldToast(event: ChatChangedEvent, before: Counted | undefined, now: Counted): boolean {
+        if (!this.me || now.muted || now.kind === "system") return false;
+        if (now.unread <= (before?.unread ?? 0)) return false; // not a new message from someone else
+        if (now.kind !== "dm" && now.mentions <= (before?.mentions ?? 0)) return false; // ordinary channel traffic
+        return !this.deps.inViewAndFocused(event.conversation);
+    }
+
     private worthToast(message: ChatMessage, c: Counted): boolean {
-        if (!this.me || this.seen.has(message.id)) return false;
-        if (message.deleted || message.edited !== null || message.reactions.length > 0) return false; // a change to a message, not a new one
-        if (c.muted || c.kind === "system") return false;
+        if (!this.me || message.deleted || message.via !== null) return false; // a bridge's or a drone's post: the system's traffic
         if (message.author.kind === this.me.kind && message.author.id === this.me.id) return false;
-        if (message.via !== null) return false; // a bridge's or a drone's post: the system's traffic
-        if (!this.mentionsMe(message) && c.kind !== "dm") return false;
-        return !this.deps.inViewAndFocused(message.conversation);
+        return c.kind === "dm" || this.mentionsMe(message);
     }
 
     private titleOf(message: ChatMessage, c: Counted): string {

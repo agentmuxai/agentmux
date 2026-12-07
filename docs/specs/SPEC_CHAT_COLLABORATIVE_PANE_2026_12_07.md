@@ -1,6 +1,7 @@
 # Spec: Chat, conversations in the People pane: channels, private messages and group messages
 
-Task #49450 (spec), build #49451. Author: Jory@narko, 2026-12-07. Status: draft, for the operator's "looks good".
+Task #49450 (spec), build #49451. Author: Jory@narko, 2026-12-07.
+**Status:** active. Approved by the operator on 2026-12-07; the build is #49451 (PR 1 is the store and the `chat.*` commands).
 Related: `SPEC_AGENT_COORDINATION_CHANNEL_2026_10_15.md` (the repository channel: bridged, section 3.1),
 `SPEC_JEKT_DELIVERY_STATES_AND_MAILBOX_2026_10_01.md` (delivery, states, mailbox: reused, section 4.3),
 `SPEC_CHEAPER_FLEET_MESSAGING_2026_10_30.md` (bulletins, no-ack rules: kept, section 3.5),
@@ -241,6 +242,10 @@ srv gets chat commands (list/open/create conversation, read since a cursor, post
 add/remove member, mute, block, search) generated into the existing RPC types. One MCP tool, `Chat`, for agents:
 `list`, `read` (conversations it is a member of, newest first, with a hard cap), `post`, `react`, `mark_read`,
 `members`. `Message send` to `chat:<conversation>` is an alias for `Chat post`. Both go through the same checks.
+
+The `chat:changed` event names a conversation and a message id and carries the person's counts, **never the text, author or
+attachments**: a broker event reaches every subscriber, so the pane reads the message through the window-only
+`chat.message` and `chat.read`, which apply the membership rules.
 
 ### 4.3 Delivery and trust (question 5)
 

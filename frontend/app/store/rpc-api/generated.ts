@@ -185,6 +185,7 @@ import type { CommandChatDeleteData } from "@/types/rpc/CommandChatDeleteData";
 import type { CommandChatEditData } from "@/types/rpc/CommandChatEditData";
 import type { CommandChatListData } from "@/types/rpc/CommandChatListData";
 import type { CommandChatMarkReadData } from "@/types/rpc/CommandChatMarkReadData";
+import type { CommandChatMessageData } from "@/types/rpc/CommandChatMessageData";
 import type { CommandChatMuteData } from "@/types/rpc/CommandChatMuteData";
 import type { CommandChatPostData } from "@/types/rpc/CommandChatPostData";
 import type { CommandChatPresenceData } from "@/types/rpc/CommandChatPresenceData";
@@ -1046,6 +1047,10 @@ export const GeneratedApi = {
   // command "chat.read"
   ChatReadCommand(client: RpcClient, data: CommandChatReadData, opts?: RpcOpts): Promise<ChatReadResult> {
     return client.rpcCall("chat.read", data, opts);
+  },
+  // command "chat.message"
+  ChatMessageCommand(client: RpcClient, data: CommandChatMessageData, opts?: RpcOpts): Promise<ChatMessage> {
+    return client.rpcCall("chat.message", data, opts);
   },
   // command "chat.post"
   ChatPostCommand(client: RpcClient, data: CommandChatPostData, opts?: RpcOpts): Promise<ChatMessage> {

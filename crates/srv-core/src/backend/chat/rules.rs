@@ -17,6 +17,11 @@ pub const MAX_TOPIC_CHARS: usize = 200;
 pub const MAX_EMOJI_CHARS: usize = 16;
 /// The most attachments on one message.
 pub const MAX_ATTACHMENTS: usize = 10;
+/// The most principals one post mentions, and the longest id of a principal, client id, attachment hash and file name.
+pub const MAX_MENTIONS: usize = 50;
+pub const MAX_ID_CHARS: usize = 128;
+pub const MAX_CLIENT_ID_CHARS: usize = 64;
+pub const MAX_FILE_NAME_CHARS: usize = 200;
 
 /// Why a Chat call was refused. The text is what the person (or the agent's tool) is told.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +101,17 @@ pub fn clean_body(text: &str) -> Result<String, ChatError> {
     Ok(body)
 }
 
+/// A principal's id: it is part of a key (`person:local`) kept in comma-delimited columns, so it has no comma, colon,
+/// space or control character, and a sensible length.
+pub fn valid_principal_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().count() <= MAX_ID_CHARS && !id.chars().any(|c| c.is_control() || c == ',' || c == ':' || c.is_whitespace())
+}
+
+/// An attachment hash: the name of a file in the attachment store, letters, digits, `-` and `_` only.
+pub fn valid_hash(hash: &str) -> bool {
+    !hash.is_empty() && hash.len() <= MAX_ID_CHARS && hash.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 /// A name or topic: one line, trimmed, within `max` characters.
 pub fn clean_line(text: &str, max: usize, what: &str) -> Result<String, ChatError> {
     let line: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
@@ -133,6 +149,19 @@ mod tests {
         assert_eq!(clean_body("my password is hunter2").unwrap_err(), ChatError::Sensitive);
         assert_eq!(clean_body("just run rm -rf /").unwrap_err(), ChatError::Sensitive);
         assert!(clean_body("the build is green").is_ok());
+    }
+
+    #[test]
+    fn ids_and_hashes_are_checked() {
+        assert!(valid_principal_id("jory") && valid_principal_id("acct-1_x"));
+        for bad in ["", "a,b", "a:b", "a b", "a\u{7}b"] {
+            assert!(!valid_principal_id(bad), "{bad:?}");
+        }
+        assert!(!valid_principal_id(&"x".repeat(MAX_ID_CHARS + 1)));
+        assert!(valid_hash("9f86d081884c7d65") && valid_hash("a_b-C1"));
+        for bad in ["", "../x", "a b", "a.b"] {
+            assert!(!valid_hash(bad), "{bad:?}");
+        }
     }
 
     #[test]
