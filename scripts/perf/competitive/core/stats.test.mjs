@@ -43,12 +43,24 @@ describe("compare: the claim rule", () => {
         expect(r.verdict).toBe("no-difference-beyond-spread");
         expect(r.pct).toBeCloseTo(4.9, 0);
     });
-    it("treats exactly the minimum as a difference", () => {
-        expect(compare(summarize([110]), summarize([100])).verdict).toBe("higher");
+    it("treats exactly the minimum as a difference, from either side", () => {
+        expect(compare(summarize([110]), summarize([100]))).toEqual({ verdict: "higher", pct: 10 });
+        expect(compare(summarize([100]), summarize([110]))).toEqual({ verdict: "lower", pct: -10 });
+        expect(compare(summarize([100]), summarize([109])).verdict).toBe("no-difference-beyond-spread");
+        expect(compare(summarize([109]), summarize([100])).verdict).toBe("no-difference-beyond-spread");
+    });
+    it("gives the same verdict whichever side is a", () => {
+        for (const [x, y] of [[[100, 102], [120, 125]], [[100, 140], [120, 125]], [[50], [100]]]) {
+            const f = compare(summarize(x), summarize(y));
+            const r = compare(summarize(y), summarize(x));
+            const flip = { lower: "higher", higher: "lower", "no-difference-beyond-spread": "no-difference-beyond-spread" };
+            expect(r.verdict).toBe(flip[f.verdict]);
+        }
     });
     it("makes no claim when a side has no runs or a zero median", () => {
         expect(compare(summarize([]), a)).toEqual({ verdict: "no-difference-beyond-spread", pct: null });
         expect(compare(a, summarize([0, 0])).verdict).toBe("no-difference-beyond-spread");
+        expect(compare(summarize([0, 0]), a).verdict).toBe("no-difference-beyond-spread");
         expect(compare(null, a).pct).toBeNull();
     });
 });

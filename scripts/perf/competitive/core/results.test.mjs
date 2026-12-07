@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { monthOf, readRuns, runPath, summarizeRuns, upgradeRun, writeRun, writeSummary } from "./results.mjs";
+import { compareVersions, monthOf, readRuns, runPath, summarizeRuns, upgradeRun, writeRun, writeSummary } from "./results.mjs";
 import { sampleRun } from "./testdata.mjs";
 
 const MB = 1024 * 1024;
@@ -51,6 +51,17 @@ describe("the store", () => {
     });
 });
 
+describe("compareVersions", () => {
+    it("orders by numbers, with a pre-release below its release", () => {
+        expect(compareVersions("0.60.9", "0.60.10")).toBeLessThan(0);
+        expect(compareVersions("2026.12.4", "2026.9.7")).toBeGreaterThan(0);
+        expect(compareVersions("1.4.14-R7309.1", "1.4.14")).toBeLessThan(0);
+        expect(compareVersions("0.2.2-rc.5", "0.2.2-rc.10")).toBeLessThan(0);
+        expect(compareVersions("1.2.3", "1.2.3")).toBe(0);
+        expect(compareVersions("1.2", "1.2.0")).toBe(0);
+    });
+});
+
 describe("summarizeRuns", () => {
     const runs = () => [
         launch(1, "cold", 2600),
@@ -83,6 +94,20 @@ describe("summarizeRuns", () => {
         expect(() => summarizeRuns([launch(1, "cold", 1), launch(2, "cold", 2, { host: { ...sampleRun().host, id: "other" } })], "2026-12")).toThrow(/more than one host/);
         expect(() => summarizeRuns([launch(1, "cold", 1)], "2027-01")).toThrow(/outside 2027-01/);
         expect(() => summarizeRuns([], "2026-12")).toThrow(/no runs/);
+    });
+    it("refuses runs of one product id that are of different clients, so a window is never pooled with a CLI", () => {
+        const cli = launch(9, "cold", 2600);
+        cli.product = { ...cli.product, client: "cli", kind: "cli" };
+        expect(() => summarizeRuns([launch(1, "cold", 2600), cli], "2026-12")).toThrow(/more than one client or kind/);
+    });
+    it("reports the newest version by number, not by characters", () => {
+        const old = launch(1, "cold", 2600);
+        old.product = { ...old.product, version: "0.60.9" };
+        const newer = launch(2, "cold", 2600);
+        newer.product = { ...newer.product, version: "0.60.10" };
+        const p = summarizeRuns([old, newer], "2026-12").products.agentmux;
+        expect(p.version).toBe("0.60.10");
+        expect(p.versions).toEqual(["0.60.9", "0.60.10"]);
     });
     it("is stored beside the runs by writeSummary, and null with no runs", () => {
         expect(writeSummary(root, "2026-12", "win-test")).toBeNull();

@@ -14,6 +14,27 @@ import { median, slope, summarize } from "./stats.mjs";
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const MARKERS = ["t1Ms", "t2Ms", "t3Ms", "t4Ms"];
 
+/**
+ * Orders two version strings by their numbers, not their characters: 0.60.9 comes before 0.60.10, and 0.2.2-rc.5 before 0.2.2.
+ * Returns a negative number, 0 or a positive number.
+ */
+export function compareVersions(a, b) {
+    const split = (v) => {
+        const [main, ...pre] = String(v).split("-");
+        return { nums: main.split(/[^0-9]+/).filter(Boolean).map(Number), pre: pre.join("-") };
+    };
+    const x = split(a);
+    const y = split(b);
+    for (let i = 0; i < Math.max(x.nums.length, y.nums.length); i++) {
+        const d = (x.nums[i] ?? 0) - (y.nums[i] ?? 0);
+        if (d !== 0) return d;
+    }
+    if (x.pre === y.pre) return 0;
+    if (!x.pre) return 1;
+    if (!y.pre) return -1;
+    return x.pre.localeCompare(y.pre, "en", { numeric: true });
+}
+
 /** "2026-12" for a run's start, in UTC, so a month does not depend on the host's time zone. */
 export function monthOf(startedAt) {
     const d = new Date(startedAt);
@@ -122,9 +143,14 @@ export function summarizeRuns(runs, month) {
     if (runs.some((r) => monthOf(r.startedAt) !== month)) throw new Error(`runs outside ${month}`);
     const byProduct = new Map();
     for (const r of runs) byProduct.set(r.product.id, [...(byProduct.get(r.product.id) ?? []), r]);
+    for (const [id, of] of byProduct) {
+        if (new Set(of.map((r) => `${r.product.client}/${r.product.kind}`)).size > 1) {
+            throw new Error(`product ${id} has runs of more than one client or kind: each client is its own product id, so a window is never pooled with a CLI`);
+        }
+    }
     const products = {};
     for (const [id, of] of [...byProduct].sort(([a], [b]) => a.localeCompare(b))) {
-        const versions = [...new Set(of.map((r) => r.product.version))].sort();
+        const versions = [...new Set(of.map((r) => r.product.version))].sort(compareVersions);
         products[id] = {
             client: of[0].product.client,
             kind: of[0].product.kind,
