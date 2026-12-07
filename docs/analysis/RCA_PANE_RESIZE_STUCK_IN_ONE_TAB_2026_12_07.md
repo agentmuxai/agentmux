@@ -1,6 +1,6 @@
 # RCA: pane resize by drag stuck in one window tab
 
-Date: 2026-12-07. Status: fixed in the PR that carries this file.
+**Status:** analysis. Fixed by the PR that carries this file. Written 2026-12-07.
 
 ## Symptom
 
