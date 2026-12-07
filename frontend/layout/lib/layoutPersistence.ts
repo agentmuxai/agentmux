@@ -333,6 +333,8 @@ async function handleBackendAction(model: LayoutModel, action: LayoutActionData)
                 type: action.actiontype,
                 targetNodeId: targetNode.id,
                 newNode: mirroredLeaf(action),
+                // An absolute size on the action is the new pane's own; with none, the split sizes it (applySizeFraction).
+                keepSize: !!action.nodesize,
                 position: action.position,
                 sizeFraction: action.nodesizefraction,
                 // A split-placed open (muxsh open/web, OpenEditor next to the
