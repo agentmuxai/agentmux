@@ -100,7 +100,7 @@ import type { CaptureMaskReportResult } from "@/types/rpc/CaptureMaskReportResul
 import type { ChatConversation } from "@/types/rpc/ChatConversation";
 import type { ChatListResult } from "@/types/rpc/ChatListResult";
 import type { ChatMessage } from "@/types/rpc/ChatMessage";
-import type { ChatPresenceEntry } from "@/types/rpc/ChatPresenceEntry";
+import type { ChatPresenceResult } from "@/types/rpc/ChatPresenceResult";
 import type { ChatReadResult } from "@/types/rpc/ChatReadResult";
 import type { ChatUnread } from "@/types/rpc/ChatUnread";
 import type { CheckCliAuthResult } from "@/types/rpc/CheckCliAuthResult";
@@ -1093,11 +1093,7 @@ export const GeneratedApi = {
     return client.rpcCall("chat.typing", data, opts);
   },
   // command "chat.presence"
-  ChatPresenceCommand(
-    client: RpcClient,
-    data: CommandChatPresenceData,
-    opts?: RpcOpts
-  ): Promise<Array<ChatPresenceEntry>> {
+  ChatPresenceCommand(client: RpcClient, data: CommandChatPresenceData, opts?: RpcOpts): Promise<ChatPresenceResult> {
     return client.rpcCall("chat.presence", data, opts);
   },
   // command "chat.setpresence"

@@ -1,57 +1,55 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ChatPresenceEvent } from "@/types/rpc/ChatPresenceEvent";
+import type { ChatPresenceResult } from "@/types/rpc/ChatPresenceResult";
+import type { ChatPresenceState } from "@/types/rpc/ChatPresenceState";
 import type { ChatPrincipal } from "@/types/rpc/ChatPrincipal";
 import { describe, expect, it } from "vitest";
 import {
-    ChatPresenceStore, HEARTBEAT_MS, IDLE_AWAY_MS, PresenceReporter, TYPING_SEND_GAP_MS, TYPING_SHOW_MS, TypingSender, typingText,
+    ChatPresenceStore, HEARTBEAT_MS, IDLE_AWAY_MS, PresenceReporter, TYPING_SEND_GAP_MS, TypingSender, typingText,
 } from "./chat-presence";
 
 const me: ChatPrincipal = { kind: "person", id: "local", name: "You" };
 const jory: ChatPrincipal = { kind: "agent", id: "jory", name: "Jory" };
 const loap: ChatPrincipal = { kind: "agent", id: "loap", name: "Loap" };
 
-const typing = (principal: ChatPrincipal): ChatPresenceEvent => ({ conversation: "c", principal, state: "online", typing: true });
+const result = (members: [ChatPrincipal, ChatPresenceState][], typing: [ChatPrincipal, number][] = []): ChatPresenceResult => ({
+    members: members.map(([principal, state]) => ({ principal, state })),
+    typing: typing.map(([principal, ms_left]) => ({ principal, ms_left })),
+});
 
 describe("ChatPresenceStore", () => {
     it("reads each member as srv said, and offline for one it has not heard of", () => {
         const store = new ChatPresenceStore();
-        store.setConversation("c", [{ principal: jory, state: "working" }, { principal: me, state: "online" }]);
+        store.setConversation("c", result([[jory, "working"], [me, "online"]]), 0);
         expect(store.stateOf("c", jory)).toBe("working");
         expect(store.stateOf("c", loap)).toBe("offline");
         expect(store.stateOf("other", jory)).toBe("offline");
     });
 
-    it("follows a change event", () => {
+    it("is read again only for a conversation it has read", () => {
         const store = new ChatPresenceStore();
-        store.setConversation("c", [{ principal: jory, state: "online" }]);
-        store.applyEvent({ conversation: "c", principal: jory, state: "away" }, 0);
-        expect(store.stateOf("c", jory)).toBe("away");
+        expect(store.isKnown("c")).toBe(false);
+        store.setConversation("c", result([[jory, "online"]]), 0);
+        expect(store.isKnown("c")).toBe(true);
+        expect(store.isKnown("other")).toBe(false);
     });
 
-    it("shows a typing hint for a few seconds, without the caller", () => {
+    it("shows a typing hint for as long as srv says is left, without the caller", () => {
         const store = new ChatPresenceStore();
-        store.applyEvent(typing(jory), 1000);
-        store.applyEvent(typing(me), 1000);
-        expect(store.typingNames("c", me, 1000 + TYPING_SHOW_MS - 1)).toEqual(["Jory"]);
-        expect(store.typingNames("c", me, 1000 + TYPING_SHOW_MS)).toEqual([]);
+        store.setConversation("c", result([], [[jory, 3000], [me, 3000]]), 1000);
+        expect(store.typingNames("c", me, 1000 + 2999)).toEqual(["Jory"]);
+        expect(store.typingNames("c", me, 1000 + 3000)).toEqual([]);
     });
 
-    it("renews a hint that arrives again, and forgets a lapsed one on expire", () => {
+    it("forgets a lapsed hint on expire, and a new answer replaces the old one", () => {
         const store = new ChatPresenceStore();
-        store.applyEvent(typing(jory), 0);
-        store.applyEvent(typing(jory), 4000);
-        expect(store.expire(TYPING_SHOW_MS + 1)).toBe(true); // renewed, still showing
-        expect(store.expire(4000 + TYPING_SHOW_MS)).toBe(false);
-        expect(store.typingNames("c", me, 4000)).toEqual([]);
-    });
-
-    it("ends a hint when the message of that person arrives", () => {
-        const store = new ChatPresenceStore();
-        store.applyEvent(typing(jory), 0);
-        store.stoppedTyping("c", jory);
-        expect(store.typingNames("c", me, 1)).toEqual([]);
+        store.setConversation("c", result([], [[jory, 2000]]), 0);
+        expect(store.expire(1000)).toBe(true);
+        expect(store.expire(2000)).toBe(false);
+        store.setConversation("c", result([], [[jory, 4000]]), 5000);
+        store.setConversation("c", result([], []), 5100); // the person posted: srv says nobody types
+        expect(store.typingNames("c", me, 5200)).toEqual([]);
     });
 });
 

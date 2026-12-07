@@ -3002,13 +3002,13 @@
       ],
       "name": "CommandChatPresenceData"
     },
-    "response": "alloc::vec::Vec<agentmux_srv_core::backend::chat::presence::ChatPresenceEntry>",
-    "responseName": "alloc::vec::Vec<agentmux_srv_core::backend::chat::presence::ChatPresenceEntry>",
+    "response": "agentmux_srv_core::backend::chat::presence::ChatPresenceResult",
+    "responseName": "ChatPresenceResult",
     "responseTs": {
       "imports": [
-        "ChatPresenceEntry"
+        "ChatPresenceResult"
       ],
-      "name": "Array<ChatPresenceEntry>"
+      "name": "ChatPresenceResult"
     }
   },
   {

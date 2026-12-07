@@ -25,6 +25,8 @@ import { conversationInViewAndFocused } from "./chat-visibility";
 
 /** How long a chat toast stays. */
 const TOAST_MS = 10_000;
+/** A burst of presence events is answered with one read, this long after the first. */
+const ASK_AGAIN_MS = 250;
 /** How often this window looks at whether it is idle, and whether to repeat its state. */
 const TICK_MS = 30_000;
 
@@ -92,7 +94,7 @@ export function noteChatSent(conversation: string): void {
 /** Reads who is here in `conversation` (a pane calls it when it shows one). */
 export async function loadChatPresence(conversation: string): Promise<void> {
     try {
-        chatPresence.setConversation(conversation, await RpcApi.ChatPresenceCommand(TabRpcClient, { conversation }));
+        chatPresence.setConversation(conversation, await RpcApi.ChatPresenceCommand(TabRpcClient, { conversation }), Date.now());
     } catch {
         // Not a member any more, or Chat is not available in this build: no dots.
     }
@@ -118,12 +120,12 @@ export function startChat(): () => void {
     stops.push(
         onMuxEvent(WpsEvent.ChatChanged, (event) => {
             void chatNotifier.applyChanged(event);
-            void endTypingOf(event.conversation, event.message_id);
             // A change to the conversation itself (renamed, members, muted) is read again: the counts alone do not carry it.
             if (event.conversation_changed) void readList();
         })
     );
-    stops.push(onMuxEvent(WpsEvent.ChatPresence, (event) => chatPresence.applyEvent(event, Date.now())));
+    // The event names the conversation only; a conversation this window shows is asked again (a burst is asked once).
+    stops.push(onMuxEvent(WpsEvent.ChatPresence, (event) => askAgain(event.conversation)));
     stops.push(startReporting());
     stops.push(startTypingExpiry());
     started = () => {
@@ -133,11 +135,16 @@ export function startChat(): () => void {
     return started;
 }
 
-/** A message ends its author's typing hint. The event does not carry the message, so it is read, and only while a hint shows. */
-async function endTypingOf(conversation: string, messageId: string | null): Promise<void> {
-    if (!messageId || !chatPresence.hasTyping(conversation)) return;
-    const message = await readMessage(messageId);
-    if (message) chatPresence.stoppedTyping(conversation, message.author);
+const asking = new Set<string>();
+
+/** Reads `conversation`'s presence again if this window shows it, once for a burst of events. */
+function askAgain(conversation: string): void {
+    if (!chatPresence.isKnown(conversation) || asking.has(conversation)) return;
+    asking.add(conversation);
+    window.setTimeout(() => {
+        asking.delete(conversation);
+        void loadChatPresence(conversation);
+    }, ASK_AGAIN_MS);
 }
 
 /** This window says it is here, away after ten idle minutes, and repeats it so srv knows it is still open. */

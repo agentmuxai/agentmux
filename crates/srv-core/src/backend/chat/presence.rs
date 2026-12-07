@@ -3,10 +3,11 @@
 //
 //! Presence and typing (docs/specs/SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md 4.5): who is here, and who is typing.
 //!
-//! Nothing here is stored. A person's state is what their window last said (`chat.setpresence`, repeated as a heartbeat),
+//! Nothing here is stored on disk. A person's state is what their window last said (`chat.setpresence`, repeated as a heartbeat),
 //! and it lapses to offline when the window goes quiet. An agent's state is the one the Swarm shows. Typing is a hint
-//! the home relays and forgets. All of it is told only about the members of one conversation: a caller who is not a
-//! member gets nothing (`chat_handlers` checks that before it asks this module anything).
+//! the home keeps for a few seconds. All of it is told only about the members of one conversation: `chat.presence` checks
+//! membership before it answers. The `chat:presence` event reaches every subscriber, so it names a conversation and nothing
+//! else; a window that shows the conversation asks `chat.presence` again.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -22,6 +23,8 @@ pub const PERSON_TTL_MS: i64 = 3 * 60_000;
 pub const AWAY_AFTER_MS: i64 = 10 * 60_000;
 /// A typing hint from the same person in the same conversation closer than this to the last one is dropped.
 pub const TYPING_MIN_GAP_MS: i64 = 1_000;
+/// A typing hint counts for this long after it was sent.
+pub const TYPING_SHOW_MS: i64 = 5_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -62,17 +65,31 @@ pub struct ChatPresenceEntry {
     pub state: ChatPresenceState,
 }
 
-/// The event (`chat:presence`): a member's state changed in a conversation, or they are typing (`typing` true; a
-/// hint that lapses by itself after a few seconds, so there is no event for "stopped").
+/// Someone who is typing in a conversation now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct ChatTypingEntry {
+    pub principal: ChatPrincipal,
+    /// How much longer the hint counts; the window lets it lapse by itself.
+    #[ts(type = "number")]
+    pub ms_left: i64,
+}
+
+/// What `chat.presence` answers: each member's state, and who is typing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct ChatPresenceResult {
+    pub members: Vec<ChatPresenceEntry>,
+    pub typing: Vec<ChatTypingEntry>,
+}
+
+/// The event (`chat:presence`): who is here or typing changed in a conversation. It names the conversation and nothing
+/// else (a broker event reaches every subscriber, member or not); a window that shows it reads `chat.presence`, which
+/// answers only a member.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct ChatPresenceEvent {
     pub conversation: String,
-    pub principal: ChatPrincipal,
-    pub state: ChatPresenceState,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub typing: Option<bool>,
 }
 
 /// What an agent's runtime state reads as in a conversation.
@@ -90,8 +107,10 @@ pub fn presence_of_agent(state: AgentRuntimeState) -> ChatPresenceState {
 struct Inner {
     /// Principal key -> what the window said and when.
     people: HashMap<String, (ChatPresenceState, i64)>,
-    /// (conversation, principal key) -> when its last typing hint was relayed.
-    typing: HashMap<(String, String), i64>,
+    /// Agent chat id -> the state last told to the windows, so a Swarm change that reads the same is not told again.
+    agents: HashMap<String, ChatPresenceState>,
+    /// (conversation, principal key) -> who, and when their last typing hint was taken.
+    typing: HashMap<(String, String), (ChatPrincipal, i64)>,
 }
 
 /// The state this process holds about who is here. One per srv.
@@ -148,19 +167,43 @@ impl PresenceTracker {
             .collect()
     }
 
-    /// Whether this typing hint is worth relaying: the first one in a conversation from this person, or one at least
-    /// [`TYPING_MIN_GAP_MS`] after the last. Forgets the hints that have long lapsed, so the map stays small.
+    /// Whether this typing hint is worth taking: the first one in a conversation from this person, or one at least
+    /// [`TYPING_MIN_GAP_MS`] after the last. Takes it when it is. Forgets the hints that have long lapsed.
     pub fn typing_due(&self, conversation: &str, who: &ChatPrincipal, now_ms: i64) -> bool {
         let mut inner = self.inner.lock().unwrap();
-        inner.typing.retain(|_, at| now_ms - *at < 60_000);
+        inner.typing.retain(|_, (_, at)| now_ms - *at < 60_000);
         let slot = (conversation.to_string(), who.key());
         match inner.typing.get(&slot) {
-            Some(at) if now_ms - *at < TYPING_MIN_GAP_MS => false,
+            Some((_, at)) if now_ms - *at < TYPING_MIN_GAP_MS => false,
             _ => {
-                inner.typing.insert(slot, now_ms);
+                inner.typing.insert(slot, (who.clone(), now_ms));
                 true
             }
         }
+    }
+
+    /// An agent's Swarm state is now `state`: whether that reads differently from what was last told (the first time
+    /// counts), and so is worth an event.
+    pub fn agent_changed(&self, id: &str, state: ChatPresenceState) -> bool {
+        self.inner.lock().unwrap().agents.insert(id.to_string(), state) != Some(state)
+    }
+
+    /// Who is typing in `conversation` at `now_ms`, and how much longer each hint counts.
+    pub fn typing_now(&self, conversation: &str, now_ms: i64) -> Vec<ChatTypingEntry> {
+        let inner = self.inner.lock().unwrap();
+        let mut out: Vec<(i64, ChatTypingEntry)> = inner
+            .typing
+            .iter()
+            .filter(|((c, _), (_, at))| c == conversation && now_ms - *at < TYPING_SHOW_MS)
+            .map(|(_, (who, at))| (*at, ChatTypingEntry { principal: who.clone(), ms_left: TYPING_SHOW_MS - (now_ms - *at) }))
+            .collect();
+        out.sort_by_key(|(at, _)| *at); // in the order they started
+        out.into_iter().map(|(_, e)| e).collect()
+    }
+
+    /// A person who posted is not typing any more.
+    pub fn stopped_typing(&self, conversation: &str, who: &ChatPrincipal) -> bool {
+        self.inner.lock().unwrap().typing.remove(&(conversation.to_string(), who.key())).is_some()
     }
 }
 
@@ -247,6 +290,32 @@ mod tests {
     }
 
     #[test]
+    fn who_is_typing_is_kept_for_five_seconds_in_the_order_they_started_and_a_post_ends_it() {
+        let t = PresenceTracker::new();
+        let jory = agent("jory");
+        assert!(t.typing_due("c", &jory, 1_000));
+        assert!(t.typing_due("c", &person(), 2_000));
+        assert!(t.typing_due("other", &jory, 2_000));
+        let now = t.typing_now("c", 3_000);
+        assert_eq!(now.iter().map(|e| e.principal.id.as_str()).collect::<Vec<_>>(), ["jory", "local"]);
+        assert_eq!(now[0].ms_left, TYPING_SHOW_MS - 2_000);
+        let later = t.typing_now("c", 1_000 + TYPING_SHOW_MS);
+        assert_eq!(later.iter().map(|e| e.principal.id.as_str()).collect::<Vec<_>>(), ["local"], "jory's lapsed, the person's has not");
+        assert!(t.stopped_typing("c", &person()));
+        assert!(!t.stopped_typing("c", &person()));
+        assert!(t.typing_now("c", 1_500).iter().all(|e| e.principal.id != "local"));
+    }
+
+    #[test]
+    fn an_agent_state_that_reads_the_same_is_not_told_again() {
+        let t = PresenceTracker::new();
+        assert!(t.agent_changed("jory", ChatPresenceState::Online), "the first time");
+        assert!(!t.agent_changed("jory", ChatPresenceState::Online));
+        assert!(t.agent_changed("jory", ChatPresenceState::Working));
+        assert!(t.agent_changed("loap", ChatPresenceState::Working), "each agent has its own");
+    }
+
+    #[test]
     fn an_agent_reads_as_the_swarm_shows_it() {
         use AgentRuntimeState as S;
         assert_eq!(presence_of_agent(S::Working), ChatPresenceState::Working);
@@ -259,10 +328,8 @@ mod tests {
     }
 
     #[test]
-    fn the_event_carries_no_typing_field_for_a_plain_state_change() {
-        let e = ChatPresenceEvent { conversation: "c".into(), principal: person(), state: ChatPresenceState::Away, typing: None };
-        assert!(!serde_json::to_string(&e).unwrap().contains("typing"));
-        let t = ChatPresenceEvent { typing: Some(true), ..e };
-        assert!(serde_json::to_string(&t).unwrap().contains("\"typing\":true"));
+    fn the_event_names_the_conversation_and_nothing_about_its_members() {
+        let json = serde_json::to_string(&ChatPresenceEvent { conversation: "c".into() }).unwrap();
+        assert_eq!(json, r#"{"conversation":"c"}"#, "a broker event reaches every subscriber");
     }
 }

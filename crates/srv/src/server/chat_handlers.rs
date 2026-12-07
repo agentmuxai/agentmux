@@ -14,7 +14,7 @@ use std::sync::Arc;
 use crate::backend::agent_runtime_state::AgentRuntimeState;
 use crate::backend::chat::{
     local_person, presence_of_agent, ChatChangedEvent, ChatConversation, ChatConversationKind, ChatError, ChatListResult, ChatMessage,
-    ChatPresenceEntry, ChatPresenceEvent, ChatPresenceState, ChatPrincipal, ChatPrincipalKind, ChatReadResult, ChatUnread,
+    ChatPresenceEvent, ChatPresenceResult, ChatPresenceState, ChatPrincipal, ChatPrincipalKind, ChatReadResult, ChatUnread,
     CommandChatAddMemberData, CommandChatCreateData, CommandChatDeleteData, CommandChatEditData, CommandChatListData, CommandChatMarkReadData,
     CommandChatMessageData, CommandChatPresenceData, CommandChatSetPresenceData, CommandChatTypingData, PresenceTracker,
     CommandChatMuteData, CommandChatPostData, CommandChatReactData, CommandChatReadData, CommandChatRemoveMemberData,
@@ -99,6 +99,9 @@ impl ChatHandle {
         };
         let (message, inserted) = self.store.chat_post(&cmd.conversation, me, &new, now_ms())?;
         if inserted {
+            if self.presence.stopped_typing(&message.conversation, me) {
+                self.publish_presence(&message.conversation); // a message ends the typing hint
+            }
             crate::backend::chat::bridge::on_posted(&message, me);
             self.changed(me, &cmd.conversation, Some(&message.id), false);
         }
@@ -148,9 +151,10 @@ impl ChatHandle {
         Ok(conversation)
     }
 
-    fn publish_presence(&self, conversation: &str, who: &ChatPrincipal, state: ChatPresenceState, typing: Option<bool>) {
-        let event = ChatPresenceEvent { conversation: conversation.to_string(), principal: who.clone(), state, typing };
-        self.broker.publish_event::<ChatPresence>(&event, vec![], 0);
+    /// Who is here or typing changed in `conversation`. The event names the conversation only: a broker event reaches
+    /// every subscriber, so a window that shows it asks `chat.presence`, which answers a member.
+    fn publish_presence(&self, conversation: &str) {
+        self.broker.publish_event::<ChatPresence>(&ChatPresenceEvent { conversation: conversation.to_string() }, vec![], 0);
     }
 
     /// The caller is typing in a conversation they are in: told to the windows, at most once a second, and not stored.
@@ -160,7 +164,7 @@ impl ChatHandle {
             return Ok(());
         }
         self.store.chat_conversation_for(&cmd.conversation, me)?; // a member, or this fails
-        self.publish_presence(&cmd.conversation, me, self.presence.person(me, now), Some(true));
+        self.publish_presence(&cmd.conversation);
         Ok(())
     }
 
@@ -169,20 +173,25 @@ impl ChatHandle {
         let before = self.presence.set_person(me, cmd.state, now_ms()).map_err(ChatError::Invalid)?;
         if before != cmd.state {
             for c in self.store.chat_conversations(me)?.into_iter().filter(|c| c.kind != ChatConversationKind::System) {
-                self.publish_presence(&c.id, me, cmd.state, None);
+                self.publish_presence(&c.id);
             }
         }
         Ok(())
     }
 
-    /// Each member of a conversation the caller is in, and how they read now. `agents` is the Swarm's view by chat id.
+    /// Each member of a conversation the caller is in, how they read now, and who is typing. `agents` is the Swarm's
+    /// view by chat id.
     pub(crate) fn presence(
         &self,
         me: &ChatPrincipal,
         conversation: &ChatConversation,
         agents: &HashMap<String, ChatPresenceState>,
-    ) -> Vec<ChatPresenceEntry> {
-        self.presence.entries(&conversation.members, me, agents, now_ms())
+    ) -> ChatPresenceResult {
+        let now = now_ms();
+        ChatPresenceResult {
+            members: self.presence.entries(&conversation.members, me, agents, now),
+            typing: self.presence.typing_now(&conversation.id, now),
+        }
     }
 }
 
@@ -210,11 +219,12 @@ async fn agent_states(state: AppState) -> HashMap<String, ChatPresenceState> {
 /// An agent's state changed (the Swarm's loop calls this): tell each conversation it is in. Blocking (reads the store).
 pub(crate) fn agent_state_changed(state: &AppState, name: &str, runtime: AgentRuntimeState) {
     let who = ChatPrincipal { kind: ChatPrincipalKind::Agent, id: agent_chat_id(name), name: name.to_string() };
+    if !shared_presence().agent_changed(&who.id, presence_of_agent(runtime)) {
+        return; // it reads the same as what the windows were last told
+    }
     let Ok(conversations) = state.mstore.chat_conversations(&who) else { return };
-    let presence = presence_of_agent(runtime);
     for c in conversations.into_iter().filter(|c| c.kind != ChatConversationKind::System) {
-        let event = ChatPresenceEvent { conversation: c.id, principal: who.clone(), state: presence, typing: None };
-        state.broker.publish_event::<ChatPresence>(&event, vec![], 0);
+        state.broker.publish_event::<ChatPresence>(&ChatPresenceEvent { conversation: c.id }, vec![], 0);
     }
 }
 

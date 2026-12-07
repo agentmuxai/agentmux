@@ -4,14 +4,13 @@
 /**
  * Who is here and who is typing in a Chat conversation (docs/specs/SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md 4.5).
  *
- * srv holds the truth and tells only the members of a conversation: `chat.presence` answers once for a conversation
- * and `chat:presence` follows. A typing hint is not stored anywhere: it shows for a few seconds and lapses by itself, so
- * there is no "stopped typing" to lose. This window's own part is small: it says it is here (`chat.setpresence`, as a
+ * srv holds the truth and tells only the members of a conversation: `chat.presence` answers for a conversation, and
+ * `chat:presence` (which names the conversation and nothing else) says to ask again. A typing hint shows for the few
+ * seconds srv says it has left and lapses by itself, so there is no "stopped typing" to lose. This window's own part is small: it says it is here (`chat.setpresence`, as a
  * heartbeat), says it is away after ten minutes without input, and sends a typing hint at most once every three seconds.
  */
 
-import type { ChatPresenceEntry } from "@/types/rpc/ChatPresenceEntry";
-import type { ChatPresenceEvent } from "@/types/rpc/ChatPresenceEvent";
+import type { ChatPresenceResult } from "@/types/rpc/ChatPresenceResult";
 import type { ChatPresenceState } from "@/types/rpc/ChatPresenceState";
 import type { ChatPrincipal } from "@/types/rpc/ChatPrincipal";
 import { createSignal } from "solid-js";
@@ -38,23 +37,21 @@ export class ChatPresenceStore {
     private readonly typingVersion = createSignal(0);
     private readonly typists = new Map<string, Map<string, Typist>>();
 
-    /** `chat.presence` answered for `conversation`. */
-    setConversation(conversation: string, entries: ChatPresenceEntry[]): void {
+    /** `chat.presence` answered for `conversation`: the members' states, and who is typing for how much longer. */
+    setConversation(conversation: string, result: ChatPresenceResult, now: number): void {
         const next: Record<string, ChatPresenceState> = {};
-        for (const e of entries) next[keyOf(e.principal)] = e.state;
+        for (const e of result.members) next[keyOf(e.principal)] = e.state;
         this.states[1]((all) => ({ ...all, [conversation]: next }));
+        const here = new Map<string, Typist>();
+        for (const t of result.typing) here.set(keyOf(t.principal), { name: t.principal.name || t.principal.id, until: now + t.ms_left });
+        if (here.size > 0) this.typists.set(conversation, here);
+        else this.typists.delete(conversation);
+        this.typingVersion[1]((v) => v + 1);
     }
 
-    /** A `chat:presence`. */
-    applyEvent(event: ChatPresenceEvent, now: number): void {
-        const key = keyOf(event.principal);
-        this.states[1]((all) => ({ ...all, [event.conversation]: { ...all[event.conversation], [key]: event.state } }));
-        if (event.typing) {
-            let here = this.typists.get(event.conversation);
-            if (!here) this.typists.set(event.conversation, (here = new Map()));
-            here.set(key, { name: event.principal.name || event.principal.id, until: now + TYPING_SHOW_MS });
-            this.typingVersion[1]((v) => v + 1);
-        }
+    /** Whether this window has read `conversation`'s presence: only those are read again on an event. */
+    isKnown(conversation: string): boolean {
+        return conversation in this.states[0]();
     }
 
     /** How `principal` reads in `conversation`: offline when srv has not said. Reactive. */
@@ -90,15 +87,6 @@ export class ChatPresenceStore {
         return left;
     }
 
-    /** Whether anyone's typing hint shows (or may still show) in `conversation`. */
-    hasTyping(conversation: string): boolean {
-        return (this.typists.get(conversation)?.size ?? 0) > 0;
-    }
-
-    /** A person who posted is not typing any more. */
-    stoppedTyping(conversation: string, principal: ChatPrincipal): void {
-        if (this.typists.get(conversation)?.delete(keyOf(principal))) this.typingVersion[1]((v) => v + 1);
-    }
 }
 
 /** "Jory is typing", "Jory and Loap are typing", "Jory, Loap and 2 others are typing"; empty for nobody. */
