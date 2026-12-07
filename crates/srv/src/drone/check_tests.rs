@@ -272,6 +272,31 @@ fn the_drone_templates_agentmux_ships_pass_the_check() {
     assert!(seen >= 8, "found only {seen} templates in {dir:?}");
 }
 
+/// A `{{reference}}` stands for a value only where the executor fills references in. A turn limit, a timeout or a choice is read as
+/// written, so a reference there is refused (the cap would be lost silently); a text field, a wait's length and a task note take one.
+#[test]
+fn a_reference_is_refused_where_the_executor_reads_the_field_as_written() {
+    let report = |data: Value| run(&graph(json!([node("x", data), node("r", json!({ "kind": "response", "template": "ok" }))]), json!([])));
+    let bad = |data: Value| -> Vec<(String, &'static str)> { report(data).errors.iter().filter_map(|p| p.field.clone().map(|f| (f, p.code))).collect() };
+    let agent = |extra: Value| {
+        let mut d = json!({ "kind": "agent", "task": "do it" });
+        d.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        d
+    };
+    assert_eq!(bad(agent(json!({ "max_turns": "{{var.turns}}" }))), [("max_turns".to_string(), "bad_type")], "the cap would be lost at run time");
+    assert!(bad(agent(json!({ "max_turns": 5 }))).is_empty());
+    assert_eq!(bad(json!({ "kind": "api", "url": "https://example.com", "timeout_ms": "{{var.t}}" })), [("timeout_ms".to_string(), "bad_type")]);
+    assert_eq!(bad(json!({ "kind": "message", "to": "loap", "body": "hi", "reply": "{{var.r}}" })), [("reply".to_string(), "bad_value")], "a choice is read as written");
+    assert_eq!(bad(json!({ "kind": "api", "url": "https://example.com", "headers": "{{var.h}}" })), [("headers".to_string(), "bad_type")]);
+    // Where the executor fills references in, a reference is a value.
+    assert!(bad(json!({ "kind": "api", "url": "https://example.com/{{trigger.id}}", "method": "GET" })).is_empty());
+    assert!(bad(json!({ "kind": "wait", "for": "{{trigger.delay}}" })).is_empty(), "a wait's length is a template");
+    assert!(bad(json!({ "kind": "app_query", "query": "tasks", "idle_days": "{{trigger.days}}" })).is_empty());
+    assert!(bad(json!({ "kind": "task", "note_task": "{{trigger.task}}", "note": "x" })).is_empty());
+    // A template's own `{{param.x}}` is filled in before the graph is kept, so it is no reference from outside.
+    assert!(bad(agent(json!({ "max_turns": "{{param.turns}}" }))).is_empty());
+}
+
 /// A choice is accepted in the spellings its executor runs, and refused in the others: a check that said yes to `reply: "OK"`
 /// would let a message that asks for no reply go out, and one that refused `method: "post"` would turn back what runs.
 #[test]
