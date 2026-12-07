@@ -332,13 +332,12 @@ fn query_peers_concurrently<'a>(
         let peer_url = peer_base_url(&peer.address, peer.port);
         let auth_key = peer.auth_key.clone();
         futures.push(async move {
-            let result = http
+            let request = http
                 .get(format!("{peer_url}/agentmux/reactive/agent"))
                 .query(&[("id", agent_id)])
                 .header(agentmux_common::AUTH_KEY_HEADER, &auth_key)
-                .timeout(std::time::Duration::from_secs(LAN_PEER_QUERY_TIMEOUT_SECS))
-                .send()
-                .await;
+                .timeout(std::time::Duration::from_secs(LAN_PEER_QUERY_TIMEOUT_SECS));
+            let result = super::envelope_send::attach(request, &peer_url).send().await;
             (peer_url, auth_key, result)
         });
     }
@@ -801,8 +800,9 @@ impl LanDiscovery {
         base_url: &str,
         lan_key: &str,
     ) -> Option<PeerAgents> {
+        if super::envelope_send::may_send(base_url, super::gate::Surface::Names).await.is_err() { return None; } // not trusted: listed, and nothing asked of it
         let url = format!("{base_url}/agentmux/reactive/agent-names");
-        let resp = match http.get(&url).header(agentmux_common::AUTH_KEY_HEADER, lan_key).send().await {
+        let resp = match super::envelope_send::attach(http.get(&url).header(agentmux_common::AUTH_KEY_HEADER, lan_key), base_url).send().await {
             Ok(r) => r,
             Err(e) => {
                 tracing::debug!(peer = %base_url, error = %e, "LAN agent-name refresh: unreachable");
@@ -1691,6 +1691,7 @@ impl LanDiscoveryController {
         let mut answered = false;
         {
             use futures_util::StreamExt as _;
+            let peers = &super::envelope_send::permitted(peers, super::gate::Surface::Names).await;
             let mut inflight = query_peers_concurrently(peers, agent_id, http);
             while let Some((peer_url, _auth_key, result)) = inflight.next().await {
                 let Ok(resp) = result else { continue };

@@ -43,7 +43,8 @@ pub(super) async fn forward_inject_to_peer(
     if forwarded_req.unproven {
         return ForwardOutcome::Refused(super::jekt_files::refused(req, "an unproven message cannot be forwarded to another AgentMux"));
     }
-    // A jekt with files carries them, after it (file transfer spec §4).
+    // This machine's own records decide whether it may send there at all (section 5.3 of the LAN gate), then a jekt with files carries them, after it (§4).
+    if let Some(refusal) = super::lan_gate::forward_refusal(state, req, peer.kind, peer.url, forwarded_req.files.is_some()).await { return ForwardOutcome::Refused(refusal); }
     let route = if forwarded_req.files.is_some() { "inject-files" } else { "inject" };
     let forward_url = format!("{}/agentmux/reactive/{route}", peer.url);
     let channel = peer.channel.unwrap_or("-");
@@ -54,19 +55,14 @@ pub(super) async fn forward_inject_to_peer(
         channel,
         "inject forward"
     );
-
-    let mut fwd = state.http_client.post(&forward_url);
-    fwd = if forwarded_req.files.is_some() {
-        match super::jekt_files::transfer_body(forwarded_req).await {
-            Ok(body) => fwd.body(body).timeout(super::jekt_files::TRANSFER_TIMEOUT),
-            Err(e) => return ForwardOutcome::Refused(super::jekt_files::refused(req, e)),
-        }
-    } else {
-        fwd.json(forwarded_req)
+    let (mut fwd, files_head) = match super::jekt_files::forward_body(state.http_client.post(&forward_url), forwarded_req).await {
+        Ok(built) => built,
+        Err(e) => return ForwardOutcome::Refused(super::jekt_files::refused(req, e)),
     };
     if !peer.auth_key.is_empty() {
         fwd = fwd.header(AUTH_KEY_HEADER, peer.auth_key);
     }
+    fwd = crate::backend::lan::envelope_send::attach_forward(fwd, crate::backend::lan::envelope_send::is_lan_forward_kind(peer.kind), peer.url, files_head.as_deref());
 
     match fwd.send().await {
         Ok(r) if r.status().is_success() => {
@@ -475,8 +471,10 @@ pub(super) async fn handle_reactive_inject(
     State(state): State<AppState>,
     Extension(auth_via): Extension<super::ReactiveAuthVia>,
     caller: Option<Extension<super::caller::Caller>>,
-    Json(req): Json<InjectionRequest>,
+    origin: Option<Extension<super::lan_gate::layer::OriginExt>>,
+    Json(mut req): Json<InjectionRequest>,
 ) -> Json<serde_json::Value> {
+    req.lan_origin = origin.map(|Extension(o)| o.0).unwrap_or_default();
     if let Err(error) = super::lan_watch::acting(req.source_agent.as_deref(), super::actor::require_actor(&state, caller.as_deref(), super::actor::ActorSite::Inject, req.source_agent.as_deref())).await {
         return Json(serde_json::json!({ "success": false, "error": error }));
     }
@@ -562,6 +560,7 @@ async fn admit(
     // Identity M4c-2d: the sender's UID, for the audit only (`#[serde(skip)]`).
     req.audit_source_uid = caller_uid.to_string();
     super::actor::source_from_token(&state.mstore, caller_uid, req);
+    super::lan_gate::jekt::early(state, auth_via, req).await?; // an unpaired install is refused before anything is looked up
     // Identity M4d-6: count a signed source_uid other than the token's UID.
     if !caller_uid.is_empty() && req.source_uid.as_deref().is_some_and(|s| s != caller_uid) {
         crate::backend::agent_resolve::record_uid_fallback("m4.source_uid_mismatch");
@@ -570,6 +569,7 @@ async fn admit(
     verify_jekt_signature(state, req);
     verify_reagent_signature(req, now_unix_secs());
     super::lan_watch::during("sender signature check", verify_lan_signature(state, req)).await;
+    super::lan_gate::jekt::late(state, auth_via, req).await?; // which install it came from, and whether this machine takes this of it
     verify_cross_channel_signature(state, req);
     lan_v2::log_receipt(req);
     let mut replay = replay::reserve(req, now_unix_secs());
