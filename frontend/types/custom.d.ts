@@ -225,6 +225,15 @@ declare global {
         /** Copy one Vault value on the host (it never reaches the page) and clear
          *  the clipboard 30 s later. Answers `{ clears_in_secs }`. */
         vaultCopy?(args: { id: string; part: string; label: string }): Promise<unknown>;
+        /** The first step of Reveal and Copy: the host asks the system to confirm the person (Windows, macOS), or
+         *  answers what the Vault's own panel asks (Linux). Answers `{ way, confirmed, set?, wait_secs? }`. */
+        vaultConfirmBegin?(args: { id: string; part: string; action: "revealed" | "copied"; label: string }): Promise<unknown>;
+        /** The panel's answer (the Vault passphrase, typed twice when it is being set). Answers `{ confirmed, wrong?, free?, wait_secs? }`. */
+        vaultConfirmAnswer?(args: { id: string; part: string; action: "revealed" | "copied"; passphrase: string; repeat?: string }): Promise<unknown>;
+        /** What confirms the person on this computer, for Settings and the pane's note. */
+        vaultConfirmStatus?(): Promise<unknown>;
+        /** Settings' Change passphrase and Forgot it. */
+        vaultConfirmPassphrase?(args: { op: "change" | "forgot" | "forgot_cancel" | "reset"; old?: string; new?: string; repeat?: string }): Promise<unknown>;
         /** Export the Vault to a `.vault` file: the host asks where to save, then srv
          *  writes it encrypted to `passphrase`. Answers `{ count, file_name }`, or
          *  `{ cancelled: true }`. `links_only` writes a `.vault` file of the linked entries

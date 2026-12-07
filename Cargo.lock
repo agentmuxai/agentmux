@@ -148,6 +148,8 @@ dependencies = [
  "proptest",
  "reqwest",
  "rfd",
+ "ring",
+ "rust-argon2",
  "serde",
  "serde_json",
  "tempfile",

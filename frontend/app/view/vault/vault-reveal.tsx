@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Reveal and Copy (docs/specs/SPEC_VAULT_PANE_AGENTS_USE_SECRETS_UNSEEN_2026_10_19.md §5.3).
-// Each asks the OS to confirm the person first, through the host. Copy never
+// Each confirms the person first, through the host: the system's own prompt (Windows Hello, Touch ID), or
+// on Linux a panel of ours in this card (vault-confirm-panel.tsx). Copy never
 // brings the value into the page: the host puts it on the clipboard and clears
 // it 30 seconds later. Reveal shows the value for a few seconds, and hides it
 // when the dialog closes or the window loses focus.
@@ -18,22 +19,25 @@ import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
 import { getPlatform } from "@/util/platformutil";
 import { errorText } from "./vault-action";
 import { vaultKind } from "./vault-kinds";
-import { copyVaultPart, revealVaultPart } from "./vault-store";
+import { VaultConfirmPanel } from "./vault-confirm-panel";
+import { answerConfirm, beginConfirm, copyVaultPart, revealVaultPart, type ConfirmUse } from "./vault-store";
 
 /** How long a revealed value stays on screen. */
 export const REVEAL_SHOWN_MS = 15_000;
 
-/** Whether Reveal and Copy can run on this OS: Windows Hello and Touch ID are built, Linux has no prompt to use. */
-export function canConfirmPerson(platform: string = getPlatform()): boolean {
-    return platform === "win32" || platform === "darwin";
-}
-
-/** What confirms the person on this OS, in its own words. */
+/** What confirms the person on this OS, in its own words: the system's prompt, or on Linux the Vault passphrase. */
 function confirmedBy(platform: string): string {
-    return platform === "darwin" ? t("vault.reveal.byMac") : t("vault.reveal.byWindows");
+    if (platform === "darwin") return t("vault.reveal.byMac");
+    return platform === "win32" ? t("vault.reveal.byWindows") : t("vault.reveal.byPassphrase");
 }
 
-export const confirmUnavailable = (): string => t("vault.reveal.unavailable");
+/** The panel that asks inside the card: which part and use it is for, and what it asks. */
+interface Asking {
+    part: string;
+    use: ConfirmUse;
+    setting: boolean;
+    waitSecs: number;
+}
 
 /** Whether the Vault is on screen: its pane is in the active tab of a shown window. */
 export const VaultShown = createContext<Accessor<boolean>>(() => true);
@@ -47,7 +51,7 @@ export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () =>
     const [error, setError] = createSignal<string | null>(null);
     const [notice, setNotice] = createSignal<string | null>(null);
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
-    const available = canConfirmPerson();
+    const [asking, setAsking] = createSignal<Asking | null>(null);
 
     const hide = (part: string) => {
         clearTimeout(timers.get(part));
@@ -88,30 +92,48 @@ export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () =>
         }
     };
 
+    const showValue = async (part: string) => {
+        const before = closed;
+        const value = await revealVaultPart(entry.id, part, entry.label);
+        if (closed !== before) return;
+        setShown(part, value);
+        timers.set(part, setTimeout(() => hide(part), REVEAL_SHOWN_MS));
+    };
+
+    const copyValue = async (part: string) => {
+        const secs = await copyVaultPart(entry.id, part, entry.label);
+        setNotice(t("vault.reveal.copied", { secs }));
+    };
+
+    /** Asks the host to confirm the person. True when they are (the system's prompt said so); false when the panel in the card is to ask. */
+    const confirmFirst = async (part: string, use: ConfirmUse): Promise<boolean> => {
+        const begun = await beginConfirm(entry.id, part, use, entry.label);
+        if (begun.confirmed) return true;
+        setAsking({ part, use, setting: begun.set === false, waitSecs: begun.wait_secs ?? 0 });
+        return false;
+    };
+
     const reveal = (part: string) =>
         run(part, async () => {
-            const before = closed;
-            const value = await revealVaultPart(entry.id, part, entry.label);
-            if (closed !== before) return;
-            setShown(part, value);
-            timers.set(part, setTimeout(() => hide(part), REVEAL_SHOWN_MS));
+            if (await confirmFirst(part, "revealed")) await showValue(part);
         });
 
     const copy = (part: string) =>
         run(`copy:${part}`, async () => {
-            const secs = await copyVaultPart(entry.id, part, entry.label);
-            setNotice(t("vault.reveal.copied", { secs }));
+            if (await confirmFirst(part, "copied")) await copyValue(part);
         });
+
+    /** The panel confirmed the person: go on with what they asked. */
+    const confirmed = (a: Asking) => {
+        setAsking(null);
+        void (a.use === "copied" ? run(`copy:${a.part}`, () => copyValue(a.part)) : run(a.part, () => showValue(a.part)));
+    };
 
     return (
         <Modal open={true} scope="pane" onClose={props.onClose} size="md" closeOnBackdropClick={false} panelClass="vault-form">
             <ModalHeader
                 title={t("vault.reveal.title", { label: entry.label })}
-                description={
-                    available
-                        ? t("vault.reveal.description", { by: confirmedBy(getPlatform()) })
-                        : confirmUnavailable()
-                }
+                description={t("vault.reveal.description", { by: confirmedBy(getPlatform()) })}
             />
             <ModalBody>
                 <div class="vault-reveal-parts">
@@ -128,9 +150,7 @@ export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () =>
                                         <Button
                                             density="compact"
                                             icon="eye"
-                                            disabled={!available}
                                             busy={busy() === p.name}
-                                            title={available ? undefined : confirmUnavailable()}
                                             onClick={() => void reveal(p.name)}
                                         >
                                             {t("vault.reveal.reveal")}
@@ -144,9 +164,7 @@ export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () =>
                                 <Button
                                     density="compact"
                                     icon="copy"
-                                    disabled={!available}
                                     busy={busy() === `copy:${p.name}`}
-                                    title={available ? undefined : confirmUnavailable()}
                                     onClick={() => copy(p.name)}
                                 >
                                     {t("vault.reveal.copy")}
@@ -155,6 +173,19 @@ export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () =>
                         )}
                     </For>
                 </div>
+                <Show when={asking()}>
+                    {(a) => (
+                        <VaultConfirmPanel
+                            what={`${entry.label} (${parts.find((p) => p.name === a().part)?.label ?? a().part})`}
+                            use={a().use}
+                            setting={a().setting}
+                            waitSecs={a().waitSecs}
+                            answer={(passphrase, repeat) => answerConfirm(entry.id, a().part, a().use, passphrase, repeat)}
+                            onConfirmed={() => confirmed(a())}
+                            onCancel={() => setAsking(null)}
+                        />
+                    )}
+                </Show>
                 <Show when={notice()}>
                     <p class="warden-manager-dim" role="status">
                         {notice()}

@@ -479,6 +479,10 @@ async fn route_command(
         // ---- Vault (the Vault pane's host-side operations; `vault_op` is further down) ----
         "vault_reveal" => commands::vault::reveal(state, args).await,
         "vault_copy" => commands::vault::copy(state, args).await,
+        "vault_confirm_begin" => commands::vault_confirm::begin(state, args).await,
+        "vault_confirm_answer" => commands::vault_confirm::answer(state, args).await,
+        "vault_confirm_status" => commands::vault_confirm::status(state, args).await,
+        "vault_confirm_passphrase" => commands::vault_confirm::passphrase_settings(state, args).await,
         "vault_export" => commands::vault_files::export(state, args).await,
         "vault_import" => commands::vault_files::import(state, args).await,
         "vault_import_delete" => commands::vault_files::delete_picked(args).await,
@@ -824,8 +828,8 @@ async fn route_command(
             // vault_copy), after the OS has confirmed the person: a value is only
             // fetched then, and only then is a copy reported. The page can't send
             // them through here.
-            if matches!(op.as_str(), "reveal" | "record_copy") {
-                return Err("that is only done by Reveal and Copy, after Windows Hello confirms it's you".to_string());
+            if matches!(op.as_str(), "reveal" | "record_copy" | "pass") {
+                return Err("that is only done by Reveal and Copy, after the person has been confirmed".to_string());
             }
             // A file path is only ever one the person chose in the host's own
             // dialog (vault_export, vault_import), never one the page names.

@@ -4,8 +4,9 @@
 // The Vault's Reveal and Copy
 // (docs/specs/SPEC_VAULT_PANE_AGENTS_USE_SECRETS_UNSEEN_2026_10_19.md §5.3).
 //
-// Both start by asking the OS to confirm the person is at the keyboard
-// (Windows Hello). Only then does the host ask srv for the value, as the host.
+// Both follow a confirmation of the person (vault_confirm: Windows Hello, Touch ID, or on Linux the
+// Vault passphrase), which leaves a pass with srv. The host asks srv for the value, as the host, and
+// srv gives it only against that pass.
 // Copy never hands the value to the page: the host puts it on the clipboard
 // itself and clears it 30 seconds later if it is still there. Reveal returns
 // the value to the pane, which shows it for a few seconds.
@@ -153,8 +154,8 @@ pub fn verify_person(message: &str) -> Result<(), String> {
     }
 }
 
-/// Linux has no prompt to build on: polkit asks for an administrator, which the Vault never does, and
-/// needs a policy file installed for an action of AgentMux's own. Reveal and Copy stay off, and say why.
+/// Linux has no prompt of the system's to ask here: the person is confirmed in a panel of the Vault's own
+/// (vault_confirm), so this is never the way on Linux.
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub fn verify_person(_message: &str) -> Result<(), String> {
     Err("Reveal and Copy aren't available on this system yet: there is no standard way to confirm it is you without administrator rights, which the Vault never asks for".to_string())
@@ -194,19 +195,17 @@ async fn report_copy(state: &Arc<AppState>, id: &str, part: &str, done: bool) {
     }
 }
 
-/// Whether this system has a prompt that confirms the person (see [`verify_person`]).
+/// Whether the system has a prompt of its own that confirms the person (see [`verify_person`]); where it has not, the Vault asks in its own panel.
 pub(super) const CAN_CONFIRM: bool = cfg!(any(target_os = "windows", target_os = "macos"));
 
 pub(super) async fn confirmed(message: String) -> Result<(), String> {
     tokio::task::spawn_blocking(move || verify_person(&message)).await.map_err(|e| format!("vault: {e}"))?
 }
 
-/// `vault_reveal`: confirm the person, then return one part's value to the pane.
+/// `vault_reveal`: return one part's value to the pane, once the person has been confirmed for it (srv checks the pass).
 pub async fn reveal(state: &Arc<AppState>, args: &Value) -> Result<Value, String> {
     let (id, part) = target(args)?;
-    let what = args.get("label").and_then(Value::as_str).unwrap_or(&id).chars().take(80).collect::<String>();
-    confirmed(format!("Show {what} in the AgentMux Vault")).await?;
-    tracing::info!("[vault] reveal confirmed for an entry (value not logged)");
+    tracing::info!("[vault] reveal asked for an entry (value not logged)");
     let value = fetch_value(state, &id, &part, "revealed").await?;
     Ok(json!({ "value": value.as_str() }))
 }
@@ -252,12 +251,10 @@ pub fn clear_clipboard_on_shutdown() {
     }
 }
 
-/// `vault_copy`: confirm the person, then copy one part's value to the
-/// clipboard without it passing through the page, and clear it later.
+/// `vault_copy`: copy one part's value to the clipboard without it passing
+/// through the page, and clear it later, once the person has been confirmed for it (srv checks the pass).
 pub async fn copy(state: &Arc<AppState>, args: &Value) -> Result<Value, String> {
     let (id, part) = target(args)?;
-    let what = args.get("label").and_then(Value::as_str).unwrap_or(&id).chars().take(80).collect::<String>();
-    confirmed(format!("Copy {what} from the AgentMux Vault")).await?;
     let value = fetch_value(state, &id, &part, "copied").await?;
     let n = {
         let _one_at_a_time = COPY_LOCK.lock().await;

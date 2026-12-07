@@ -222,6 +222,64 @@ export async function copyVaultPart(id: string, part: string, label: string): Pr
     return res?.clears_in_secs ?? 30;
 }
 
+/** What a confirmation is for: showing a value or copying it. */
+export type ConfirmUse = "revealed" | "copied";
+
+/** What the host said when a Reveal or Copy began: the system confirmed the person (`os`), or the panel is to ask (`passphrase`). */
+export interface ConfirmStart {
+    way: "os" | "passphrase";
+    confirmed: boolean;
+    /** Whether a Vault passphrase exists; false means the panel is for setting one. */
+    set?: boolean;
+    /** Seconds this way is paused for. */
+    wait_secs?: number;
+}
+
+/** What came of an answer in the panel. */
+export interface ConfirmReply {
+    confirmed: boolean;
+    wrong?: boolean;
+    /** Wrong answers left before the first wait. */
+    free?: number;
+    wait_secs?: number;
+}
+
+/** What confirms the person on this computer, for Settings and the pane's note. */
+export interface ConfirmStatus {
+    way: "os" | "passphrase";
+    set?: boolean;
+    wait_secs?: number;
+    forgot_left_secs?: number | null;
+    display?: "wayland" | "x11";
+}
+
+/** Starts a confirmation of the person for one use of one part. Rejects "cancelled" if they dismiss the system's prompt. */
+export async function beginConfirm(id: string, part: string, action: ConfirmUse, label: string): Promise<ConfirmStart> {
+    const relay = getApi()?.approvals?.vaultConfirmBegin;
+    if (!relay) throw new Error("Confirming it is you needs the AgentMux desktop app.");
+    return (await relay({ id, part, action, label })) as ConfirmStart;
+}
+
+/** The panel's answer. The passphrase goes to the host and nowhere else. */
+export async function answerConfirm(id: string, part: string, action: ConfirmUse, passphrase: string, repeat?: string): Promise<ConfirmReply> {
+    const relay = getApi()?.approvals?.vaultConfirmAnswer;
+    if (!relay) throw new Error("Confirming it is you needs the AgentMux desktop app.");
+    return (await relay({ id, part, action, passphrase, ...(repeat === undefined ? {} : { repeat }) })) as ConfirmReply;
+}
+
+/** What confirms the person here; null where the host can't say. */
+export async function confirmStatus(): Promise<ConfirmStatus | null> {
+    const relay = getApi()?.approvals?.vaultConfirmStatus;
+    return relay ? ((await relay()) as ConfirmStatus) : null;
+}
+
+/** Settings' Change passphrase, Forgot it, and the new passphrase after the wait. */
+export async function passphraseStep(args: { op: "change" | "forgot" | "forgot_cancel" | "reset"; old?: string; new?: string; repeat?: string }): Promise<ConfirmReply & { forgot_left_secs?: number }> {
+    const relay = getApi()?.approvals?.vaultConfirmPassphrase;
+    if (!relay) throw new Error("Confirming it is you needs the AgentMux desktop app.");
+    return (await relay(args)) as ConfirmReply & { forgot_left_secs?: number };
+}
+
 export type UseDecision = "once" | "always" | "deny";
 
 /** The person's answer to an agent's use of an entry; srv takes it only from the host.

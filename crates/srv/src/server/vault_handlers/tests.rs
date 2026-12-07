@@ -236,9 +236,20 @@ async fn only_the_host_can_fetch_a_value() {
     let (s, body) = send(&app, post("/api/v1/host/vault", &[], ask.clone())).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
     assert!(!body.to_string().contains("123-45"), "{body}");
-    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], ask)).await;
+    // Not without a fresh pass, which the host makes once the person has confirmed it is them.
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], ask.clone())).await;
+    assert_ne!(s, StatusCode::OK, "{body}");
+    assert!(!body.to_string().contains("123-45"), "{body}");
+    let pass = json!({ "op": "pass", "id": id, "part": "value", "action": "copied" });
+    let (s, _) = send(&app, post("/api/v1/host/vault", &[], pass.clone())).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "an agent can't make a pass");
+    let (s, _) = send(&app, post("/api/v1/host/vault", &[HOST], pass)).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], ask.clone())).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(body["data"]["value"], "123-45-6789");
+    let (s, _) = send(&app, post("/api/v1/host/vault", &[HOST], ask)).await;
+    assert_ne!(s, StatusCode::OK, "a pass is spent once");
     // Nothing an agent can read carries it.
     let (_, listed) = send(&app, get("/api/v1/vault")).await;
     assert!(!listed.to_string().contains("123-45"));
@@ -488,6 +499,7 @@ async fn generate_answers_with_the_entry_and_never_the_value() {
     assert_eq!(s, StatusCode::OK, "{body}");
     let id = body["id"].as_str().unwrap().to_string();
     assert_eq!(body["status"], "created");
+    crate::backend::vault::pass::issue(&id, "value", "revealed");
     let value = crate::backend::vault::reveal(&state.identity_store, &id, "value", "revealed").unwrap();
     assert!(!body.to_string().contains(value.as_str()), "the answer holds the value");
     let rows = crate::backend::vault::activity(&state.identity_store, 10).unwrap();
