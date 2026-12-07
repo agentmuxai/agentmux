@@ -66,7 +66,14 @@ function page({ vw = 800, vh = 600, topmost } = {}) {
             labels: opts.labels || [],
             control: opts.control || null,
             getAttribute: () => null,
-            getClientRects: () => [r],
+            getClientRects: () => (opts.noBox ? [] : [r]),
+            contains: n => {
+                for (let x = n; x; x = x.parentNode) if (x === e) return true;
+                return false;
+            },
+            matches: () => false,
+            querySelectorAll: sel =>
+                els.filter(c => c !== e && e.contains(c) && (sel === "*" || (c.tagName === "INPUT" && /^(checkbox|radio|file)$/.test(c.type)))),
             getBoundingClientRect: () => r,
             scrollIntoView: () => {},
         };
@@ -326,5 +333,67 @@ describe("click_point: the page's words", () => {
         el("div", rect(0, 0, 800, 200), { text: secret + " (copy it now)" });
         const e = marked(b);
         expect(e).toContain("\u0001" + secret + " (copy it now)\u0002");
+    });
+});
+
+describe("click_point: a tick box the page draws itself", () => {
+    // A styled tick box: the native input is visually hidden (a pixel wide, clipped), and its label or a
+    // wrapper is the box a person sees (the LinkedIn data-download list).
+    const hidden = (el, r, opts = {}) => {
+        const input = el("input", r, opts);
+        input.type = "checkbox";
+        return input;
+    };
+
+    // The clipped input's pixel is under something else (the page's section); the label or wrapper is hit
+    // everywhere else.
+    const drawn = tag => {
+        const got = page({ topmost: (x, y, els) => (x < 102 && y < 102 ? els.find(e => e.tagName === "SECTION") : els.find(e => e.tagName === tag)) || null });
+        got.el("section", rect(0, 0, 800, 600));
+        return got;
+    };
+
+    it("clicks the label when the visually hidden input is covered by the page behind it", () => {
+        // The 1 x 1 input is clipped, so a click at it lands on the label's page, not on the input.
+        const { el } = drawn("LABEL");
+        const label = el("label", rect(100, 100, 300, 140), { text: "Articles" });
+        const input = hidden(el, rect(100, 100, 101, 101), { labels: [label] });
+        expect(clickPoint.call(input)).toEqual({ x: 200, y: 120 });
+    });
+
+    it("clicks the wrapper when the visually hidden input has no label", () => {
+        const { el } = drawn("DIV");
+        const wrap = el("div", rect(100, 100, 300, 140), { text: "Articles" });
+        const input = hidden(el, rect(100, 100, 101, 101), { parent: wrap });
+        expect(clickPoint.call(input)).toEqual({ x: 200, y: 120 });
+    });
+
+    it("clicks the wrapper of an input with no box at all (display: none) and no label", () => {
+        const { el } = drawn("DIV");
+        const wrap = el("div", rect(100, 100, 300, 140), { text: "Articles" });
+        const input = hidden(el, rect(0, 0, 0, 0), { parent: wrap, noBox: true });
+        expect(clickPoint.call(input)).toEqual({ x: 200, y: 120 });
+    });
+
+    it("does not click a wrapper that holds other tick boxes: it can't tell which one the click is for", () => {
+        const { el } = drawn("DIV");
+        const wrap = el("div", rect(100, 100, 300, 140));
+        const input = hidden(el, rect(100, 100, 101, 101), { parent: wrap });
+        hidden(el, rect(100, 100, 101, 101), { parent: wrap });
+        expect(clickPoint.call(input).error).toBeTruthy();
+    });
+
+    it("keeps the direct click when the input itself takes it (a transparent input over the drawn box)", () => {
+        const { el } = page({ topmost: (x, y, els) => els.find(e => e.tagName === "INPUT") || null });
+        const label = el("label", rect(100, 100, 300, 140), { text: "Articles" });
+        const input = hidden(el, rect(100, 100, 130, 130), { labels: [label] });
+        expect(clickPoint.call(input)).toEqual({ x: 115, y: 115 });
+    });
+
+    it("says why when neither the input nor its label can be clicked", () => {
+        const { el } = page({ topmost: () => null });
+        const label = el("label", rect(100, 100, 300, 140), { text: "Articles" });
+        const input = hidden(el, rect(100, 100, 101, 101), { labels: [label] });
+        expect(clickPoint.call(input).error).toBeTruthy();
     });
 });

@@ -61,35 +61,7 @@ const MAX_HOPS: usize = frames::MAX_FRAME_DEPTH + 1;
 /// element of the unbroken run of pointer-cursor elements around it (a script-made click target: the
 /// cursor is inherited, so the first one found is the leaf), never the page's body. `null` for plain text
 /// or a canvas, which has nothing to take a reference by.
-const NEAREST_CONTROL: &str = r#"function () {
-  const up = (n) => n.parentElement || (n.getRootNode && n.getRootNode().host) || null;
-  const ROLES = ["button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "menuitemcheckbox",
-    "menuitemradio", "option", "combobox", "textbox", "searchbox", "slider", "spinbutton", "treeitem"];
-  const TAGS = ["BUTTON", "SELECT", "TEXTAREA", "SUMMARY", "OPTION", "LABEL"];
-  const usable = (e) => {
-    const t = e.tagName;
-    if (t === "A") return e.hasAttribute("href");
-    if (t === "INPUT") return String(e.type).toLowerCase() !== "hidden";
-    if (TAGS.includes(t)) return true;
-    if (ROLES.includes((e.getAttribute("role") || "").toLowerCase())) return true;
-    if (e.getAttribute("contenteditable") !== null && e.isContentEditable) return true;
-    if (e.hasAttribute("onclick")) return true;
-    const stop = e.getAttribute("tabindex");
-    return stop !== null && Number(stop) >= 0;
-  };
-  const start = this.nodeType === 1 ? this : up(this);
-  for (let n = start, d = 0; n && d < 12; n = up(n), d++) {
-    if (usable(n)) return n;
-  }
-  const pointer = (e) => getComputedStyle(e).cursor === "pointer";
-  if (!start || !pointer(start)) return null;
-  let best = start;
-  for (let n = up(start), d = 0; n && d < 4 && pointer(n); n = up(n), d++) {
-    if (n === n.ownerDocument.body || n === n.ownerDocument.documentElement) break;
-    best = n;
-  }
-  return best === start.ownerDocument.body ? null : best;
-}"#;
+const NEAREST_CONTROL: &str = include_str!("scripts/nearest_control.js");
 
 /// The point in the page's CSS pixels: a screenshot of the page is `image_width` pixels across for a page
 /// `viewport_width` CSS pixels wide, whatever the display's density or the pane's zoom.
