@@ -32,7 +32,7 @@ export const TUTORIALS = [
         // The scene's Swarm is kept: the steps are read from it. The scene's own panes (a browser on the demo docs, one more page and the
         // notes in editors, the docs folder in Files) are the workspace the research happens in.
         keep: ["swarm"],
-        boardShare: 0.68,
+        boardShare: 0.82,
         // One card per agent, aimed at it: what each is to bring back. The board in the last frame is the tutorial's audit trail.
         cards: [
             { title: "Read the three queue docs and list what each guarantees about retries", state: "open", agent: "sources-reader" },
