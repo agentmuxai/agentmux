@@ -12,7 +12,10 @@
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use super::store::Store;
-use crate::backend::chat::rules::{clean_body, clean_line, new_message_id, MAX_ATTACHMENTS, MAX_EMOJI_CHARS, MAX_MEMBERS, MAX_NAME_CHARS, MAX_TOPIC_CHARS};
+use crate::backend::chat::rules::{
+    clean_body, clean_line, new_message_id, valid_hash, valid_principal_id, MAX_ATTACHMENTS, MAX_CLIENT_ID_CHARS, MAX_EMOJI_CHARS, MAX_FILE_NAME_CHARS,
+    MAX_MEMBERS, MAX_MENTIONS, MAX_NAME_CHARS, MAX_TOPIC_CHARS,
+};
 use crate::backend::chat::{
     ChatAttachment, ChatAttachmentKind, ChatAttachmentRef, ChatConversation, ChatConversationKind, ChatError, ChatMember, ChatMessage,
     ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatReaction, ChatRole, ChatUnread,
@@ -150,7 +153,7 @@ fn split_mentions(col: &str) -> Vec<String> {
 /// The `key` of a principal key string (`person:local`) as (kind, id).
 fn split_key(key: &str) -> Option<(ChatPrincipalKind, String)> {
     let (kind, id) = key.split_once(':')?;
-    if id.is_empty() {
+    if !valid_principal_id(id) {
         return None;
     }
     Some((ChatPrincipalKind::parse(kind)?, id.to_string()))
@@ -165,8 +168,8 @@ impl Store {
     pub fn chat_conversation_create(&self, new: &NewConversation, creator: &ChatPrincipal, now_ms: i64) -> Result<ChatConversation, ChatError> {
         let mut others: Vec<ChatPrincipal> = Vec::new();
         for m in &new.members {
-            if m.id.is_empty() {
-                return Err(ChatError::Invalid("a member needs an id".to_string()));
+            if !valid_principal_id(&m.id) {
+                return Err(ChatError::Invalid("a member needs an id of letters, digits and dashes".to_string()));
             }
             if m.key() != creator.key() && !others.iter().any(|o| o.key() == m.key()) {
                 others.push(m.clone());
@@ -279,11 +282,26 @@ impl Store {
         if new.attachments.len() > MAX_ATTACHMENTS {
             return Err(ChatError::Invalid(format!("a message has at most {MAX_ATTACHMENTS} attachments")));
         }
-        let mentions: Vec<String> = new.mentions.iter().filter(|k| split_key(k).is_some()).cloned().collect();
+        let mut mentions: Vec<String> = new.mentions.iter().filter(|k| split_key(k).is_some()).cloned().collect();
+        mentions.sort();
+        mentions.dedup();
+        mentions.truncate(MAX_MENTIONS);
+        let client_id = new.client_id.as_deref().filter(|c| !c.is_empty());
+        if client_id.is_some_and(|c| c.chars().count() > MAX_CLIENT_ID_CHARS) {
+            return Err(ChatError::Invalid(format!("a client id is at most {MAX_CLIENT_ID_CHARS} characters")));
+        }
+        let mut attachments: Vec<(String, String)> = Vec::new();
+        for a in &new.attachments {
+            if !valid_hash(&a.hash) {
+                return Err(ChatError::Invalid("an attachment is named by the hash of a file in the attachment store".to_string()));
+            }
+            let name = clean_line(&a.name.replace(['/', '\\'], " "), MAX_FILE_NAME_CHARS, "a file name")?;
+            attachments.push((a.hash.clone(), if name.is_empty() { a.hash.clone() } else { name }));
+        }
         let mut conn = self.conn().lock().unwrap();
         require_visible(&conn, conversation, author)?;
         let tx = conn.transaction()?;
-        if let Some(client_id) = new.client_id.as_deref().filter(|c| !c.is_empty()) {
+        if let Some(client_id) = client_id {
             let have: Option<String> = tx
                 .query_row(
                     "SELECT id FROM chat_message WHERE conversation = ?1 AND author_kind = ?2 AND author_id = ?3 AND client_id = ?4",
@@ -319,14 +337,14 @@ impl Store {
                 new.reply_to,
                 now_ms,
                 new.via,
-                new.client_id.as_deref().filter(|c| !c.is_empty()),
+                client_id,
                 mention_column(&mentions)
             ],
         )?;
-        for a in &new.attachments {
+        for (hash, name) in &attachments {
             tx.execute(
                 "INSERT OR IGNORE INTO chat_attachment (message, hash, name, mime, size, kind) VALUES (?1, ?2, ?3, '', 0, ?4)",
-                params![id, a.hash, a.name, attachment_kind_str(kind_of_name(&a.name))],
+                params![id, hash, name, attachment_kind_str(kind_of_name(name))],
             )?;
         }
         tx.execute("UPDATE chat_conversation SET last_message_at = ?2 WHERE id = ?1", params![conversation, now_ms])?;
@@ -486,8 +504,8 @@ impl Store {
     /// Add `member` to a conversation. The owner of a channel and any member of a group may add; only a person may add
     /// an agent, and an agent adds nobody; a direct message takes no one.
     pub fn chat_add_member(&self, conversation: &str, by: &ChatPrincipal, member: &ChatPrincipal, now_ms: i64) -> Result<ChatConversation, ChatError> {
-        if member.id.is_empty() {
-            return Err(ChatError::Invalid("a member needs an id".to_string()));
+        if !valid_principal_id(&member.id) {
+            return Err(ChatError::Invalid("a member needs an id of letters, digits and dashes".to_string()));
         }
         let conn = self.conn().lock().unwrap();
         require_visible(&conn, conversation, by)?;
@@ -517,8 +535,8 @@ impl Store {
     }
 
     /// Take a member out (or leave: `principal` is the caller's own key). The owner of a channel removes others; a
-    /// group's members leave on their own. A channel's owner who leaves hands it to the member who joined first; the
-    /// last member leaving ends the conversation. A direct message cannot be left. Returns the conversation as `by` now
+    /// group's members leave on their own. A channel's owner who leaves hands it to the person who joined first; a channel with no
+    /// person left, or no member left, ends. A direct message cannot be left. Returns the conversation as `by` now
     /// sees it, or None when `by` is no longer in it.
     pub fn chat_remove_member(&self, conversation: &str, by: &ChatPrincipal, principal_key: &str) -> Result<Option<ChatConversation>, ChatError> {
         let (kind, id) = split_key(principal_key).ok_or_else(|| ChatError::Invalid("a member is named kind:id".to_string()))?;
@@ -548,11 +566,17 @@ impl Store {
             return Ok(None);
         }
         if was_owner {
-            conn.execute(
+            // Only a person takes a channel over (an agent adds nobody, so an agent owner could never add a member again).
+            // A channel left with agents only ends.
+            let handed = conn.execute(
                 "UPDATE chat_member SET role = 'owner' WHERE conversation = ?1 AND (kind, id) = (
-                     SELECT kind, id FROM chat_member WHERE conversation = ?1 ORDER BY joined ASC, id ASC LIMIT 1)",
+                     SELECT kind, id FROM chat_member WHERE conversation = ?1 AND kind = 'person' ORDER BY joined ASC, id ASC LIMIT 1)",
                 params![conversation],
             )?;
+            if handed == 0 {
+                conn.execute("DELETE FROM chat_conversation WHERE id = ?1", params![conversation])?;
+                return Ok(None);
+            }
         }
         if own {
             return Ok(None);
@@ -674,9 +698,9 @@ fn counts(conn: &Connection, conversation: &str, me: &ChatPrincipal) -> Result<(
         )
         .optional()?
         .unwrap_or(i64::MAX);
-    let mention = format!("%,{},%", me.key());
+    let mention = format!(",{},", me.key());
     let row = conn.query_row(
-        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN mentions LIKE ?5 THEN 1 ELSE 0 END), 0) FROM chat_message
+        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN instr(mentions, ?5) > 0 THEN 1 ELSE 0 END), 0) FROM chat_message
           WHERE conversation = ?1 AND seq > ?2 AND deleted = 0 AND NOT (author_kind = ?3 AND author_id = ?4)",
         params![conversation, read_seq, me.kind.as_str(), me.id, mention],
         |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
