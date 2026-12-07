@@ -286,7 +286,19 @@ pub(super) async fn create_shell(
         Err(refused) => return refused,
     };
     let distro = if let AgentTarget::Wsl(distro) = &target { Some(distro.as_str()) } else { None };
-    reserve_agent_env(&state.mstore, &req.agent_block_id, distro, &mut effective_env);
+    // Reading a distro's own git configuration waits on `wsl.exe`, so a WSL command's is read off the async threads.
+    if distro.is_some() {
+        let (mstore, block_id, distro, env) = (state.mstore.clone(), req.agent_block_id.clone(), distro.map(str::to_string), effective_env.clone());
+        effective_env = tokio::task::spawn_blocking(move || {
+            let mut env = env;
+            reserve_agent_env(&mstore, &block_id, distro.as_deref(), &mut env);
+            env
+        })
+        .await
+        .unwrap_or(effective_env);
+    } else {
+        reserve_agent_env(&state.mstore, &req.agent_block_id, None, &mut effective_env);
+    }
     let (launch, askpass_secret) = match launch_for(&state, &req, &target, &ssh_agent, &mut effective_env, effective_cwd.as_deref().unwrap_or_default()) {
         Ok(launched) => launched,
         Err(refused) => return refused,

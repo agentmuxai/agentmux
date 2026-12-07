@@ -138,6 +138,12 @@ pub(super) async fn attach_to_pointed_shell(state: &AppState, req: &PtyShellCrea
 
 /// The new shell block's meta: the headless `term` shape, the agent's env guards, the automatic shell,
 /// and the connection.
+/// Whether a shell on `target` of an agent that is (or is not) in a folder a container agent can write is given the git
+/// program settings: it is on this machine or in a WSL distro, where git reaches the folder.
+fn gets_git_program_settings(target: &AgentTarget, in_shared_folder: bool) -> bool {
+    in_shared_folder && !matches!(target, AgentTarget::Ssh(_))
+}
+
 pub(super) fn shell_block_meta(state: &AppState, req: &PtyShellCreateRequest, target: &AgentTarget, connection: &str) -> crate::backend::obj::MetaMapType {
     let remote = !matches!(target, AgentTarget::Local);
     let mut meta = crate::backend::obj::MetaMapType::new();
@@ -176,14 +182,15 @@ pub(super) fn shell_block_meta(state: &AppState, req: &PtyShellCreateRequest, ta
         );
     }
     // And the git settings that keep the folder's own configuration from running a program, for an agent in a
-    // folder a container agent can write. A host path again, so local shells only.
+    // folder a container agent can write: a local shell and a WSL shell (which reaches the folder through the
+    // host's drives), not an SSH one.
     let in_shared_folder = state
         .mstore
         .get::<crate::backend::obj::Block>(&req.agent_block_id)
         .ok()
         .flatten()
         .is_some_and(|b| crate::backend::mcp_folder_rule::folder_of(&b.meta).is_some());
-    if local && in_shared_folder {
+    if gets_git_program_settings(target, in_shared_folder) {
         meta.insert(crate::backend::git_program_settings::META_KEY_PTYSHELL_GIT_PROGRAM_SETTINGS.to_string(), json!(true));
     }
     meta.insert("view".to_string(), json!("term"));
@@ -529,6 +536,22 @@ pub(super) fn roll_back_failed_spawn(state: &AppState, req: &PtyShellCreateReque
         if changed {
             let _ = state.mstore.update(&mut parent);
             broadcast_agent_block_update(state, &req.agent_block_id, &parent);
+        }
+    }
+}
+
+#[cfg(test)]
+mod git_program_settings_tests {
+    use super::*;
+
+    #[test]
+    fn a_local_shell_and_a_wsl_shell_in_a_shared_folder_get_the_git_settings_and_an_ssh_shell_does_not() {
+        let ssh = AgentTarget::Ssh(crate::backend::remote::conn::SshDest { destination: "me@host".to_string(), port: None });
+        assert!(gets_git_program_settings(&AgentTarget::Local, true));
+        assert!(gets_git_program_settings(&AgentTarget::Wsl("Ubuntu".to_string()), true));
+        assert!(!gets_git_program_settings(&ssh, true));
+        for target in [AgentTarget::Local, AgentTarget::Wsl("Ubuntu".to_string()), ssh] {
+            assert!(!gets_git_program_settings(&target, false), "{target:?} outside a shared folder");
         }
     }
 }
