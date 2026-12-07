@@ -5,11 +5,11 @@
 // Atlas). The faces are the people it is shared with now, and one button opens the share panel. It is shown only where the
 // thing can be shared; a pane that may never be shared (Vault, Terminal, Browser, an agent's own) does not use it.
 
-import { createSignal, For, Show, type JSX } from "solid-js";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
-import { Button } from "@/app/element/ui";
 import { tip } from "@/app/element/tip";
+import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { createSignal, For, Show, type JSX } from "solid-js";
 import { initialOf, personName, type ShareKind } from "../people-model";
 import { SharePanel } from "./share-panel";
 import { createShareState } from "./share-state";
@@ -26,7 +26,7 @@ export function ShareFaces(props: { kind: ShareKind; thingRef: string; title: st
     const faces = () => state.sharedPeople();
     const names = () => faces().map(personName).join(", ");
     return (
-        <span class="share-faces" ref={anchor} data-testid="share-faces">
+        <span class="share-faces" data-testid="share-faces">
             <Show when={faces().length > 0}>
                 <span class="share-faces__stack" {...tip(t("people.share.sharedWith", { names: names() }))}>
                     <For each={faces().slice(0, FACES_SHOWN)}>
@@ -43,16 +43,19 @@ export function ShareFaces(props: { kind: ShareKind; thingRef: string; title: st
                     </Show>
                 </span>
             </Show>
-            <Button
-                density="compact"
-                icon="user-group"
-                aria-expanded={open()}
-                aria-label={t("people.share.open", { what: props.title })}
-                data-testid="share-open"
-                onClick={() => setOpen(!open())}
-            >
-                {t("people.share.button")}
-            </Button>
+            {/* The panel hangs from the button alone: a face added or removed must not move it under the pointer. */}
+            <span ref={anchor} class="share-faces__anchor">
+                <Button
+                    density="compact"
+                    icon="user-group"
+                    aria-expanded={open()}
+                    aria-label={t("people.share.open", { what: props.title })}
+                    data-testid="share-open"
+                    onClick={() => setOpen(!open())}
+                >
+                    {t("people.share.button")}
+                </Button>
+            </span>
             <Show when={open()}>
                 <AnchoredPopover
                     anchor={anchor}
