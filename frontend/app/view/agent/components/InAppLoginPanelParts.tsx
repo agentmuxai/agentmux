@@ -12,13 +12,13 @@ import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
 import type { InAppLoginPanelProps, LoginPasteState } from "./InAppLoginPanelState";
 
-/** Step 1: the sign-in link, to open in the browser or copy. */
-export function AuthorizeStep(props: { url: Accessor<string> }): JSX.Element {
+/** The sign-in link, to open in the browser or copy. `solo` drops the step number when there is no paste step after it. */
+export function AuthorizeStep(props: { url: Accessor<string>; solo?: boolean }): JSX.Element {
     const url = props.url;
     return (
         <div class="in-app-login-step">
             <div class="in-app-login-url-label">
-                {t("login.authorize")}
+                {props.solo ? t("login.authorizeOnly") : t("login.authorize")}
             </div>
             <div class="in-app-login-hint">
                 {t("login.authorizeHint")}

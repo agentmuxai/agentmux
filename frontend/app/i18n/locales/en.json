@@ -217,6 +217,7 @@
     "access.local.failed": "Did not work in AgentMux's own test with {{model}} ({{date}}).",
     "access.local.untested": "Documented by the CLI, not tested by AgentMux.",
     "login.authorize": "1 · Authorize in your browser",
+    "login.authorizeOnly": "Authorize in your browser",
     "login.authorizeHint": "Your browser should have opened automatically. If it didn't, copy this backup link and open it manually:",
     "login.openLink": "Open link",
     "login.copyLink": "Copy link",

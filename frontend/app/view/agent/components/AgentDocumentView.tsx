@@ -293,6 +293,7 @@ export function AgentAuthPanel(props: AgentAuthPanelProps): JSX.Element {
                             providerLabel={PROVIDERS[props.authProviderId ?? ""]?.displayName ?? props.authProviderId ?? "provider"}
                             authUrl={url()}
                             phase={toInAppLoginPhase(url(), props.launchPhase?.() ?? null)}
+                            pasteCode={PROVIDERS[props.authProviderId ?? ""]?.pasteLoginCode !== false}
                             onCancel={() => props.onCancelLogin?.()}
                             onUseTerminal={() => props.onUseTerminal?.()}
                         />
