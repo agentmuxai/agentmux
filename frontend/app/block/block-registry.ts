@@ -20,6 +20,7 @@ import { memoryPaneTab } from "@/app/view/memory/memory";
 import { settingsPaneTab } from "@/app/view/settings/settings";
 import { atlasPaneTab } from "@/app/view/atlas/atlas";
 import { swarmPaneTab } from "@/app/view/swarm/swarm";
+import { peoplePaneTab } from "@/app/view/people/people";
 import { kanbanPaneTab } from "@/app/view/kanban/kanban";
 import { sysinfoPaneTab } from "@/app/view/sysinfo/sysinfo";
 import { toolchainPaneTab } from "@/app/view/toolchain/toolchain";
@@ -53,6 +54,7 @@ const builtins = [
     shortcutsPaneTab, // native — Phase 2c (no header)
     swarmPaneTab, // native — Phase 2c
     kanbanPaneTab, // native — out of the Swarm (#9670)
+    peoplePaneTab, // native: the persons and Chat's conversations (not a singleton)
     atlasPaneTab, // native — the Swarm's agents as a map
     identityPaneTab, // native — Phase 2c
     dronePaneTab, // native — Phase 2c (keeps the "workflows" alias)

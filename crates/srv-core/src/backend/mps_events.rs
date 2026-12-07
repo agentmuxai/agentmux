@@ -78,6 +78,8 @@ macro_rules! events {
 }
 
 events! {
+    /// Something changed in a chat conversation (`server::chat_handlers`); the Chat pane never polls.
+    ChatChanged: "chat:changed" => crate::backend::chat::ChatChangedEvent,
     /// A block controller's runtime status (`publish_controller_status`).
     ControllerStatus: super::mps::EVENT_CONTROLLER_STATUS => crate::backend::blockcontroller::BlockControllerRuntimeStatus,
     /// One sysinfo sample for a connection (`sysinfo::run_sysinfo_loop`).

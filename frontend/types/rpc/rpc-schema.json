@@ -2822,6 +2822,234 @@
     }
   },
   {
+    "command": "chat.addmember",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatAddMemberData",
+    "requestName": "CommandChatAddMemberData",
+    "requestTs": {
+      "imports": [
+        "CommandChatAddMemberData"
+      ],
+      "name": "CommandChatAddMemberData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatConversation",
+    "responseName": "ChatConversation",
+    "responseTs": {
+      "imports": [
+        "ChatConversation"
+      ],
+      "name": "ChatConversation"
+    }
+  },
+  {
+    "command": "chat.create",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatCreateData",
+    "requestName": "CommandChatCreateData",
+    "requestTs": {
+      "imports": [
+        "CommandChatCreateData"
+      ],
+      "name": "CommandChatCreateData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatConversation",
+    "responseName": "ChatConversation",
+    "responseTs": {
+      "imports": [
+        "ChatConversation"
+      ],
+      "name": "ChatConversation"
+    }
+  },
+  {
+    "command": "chat.delete",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatDeleteData",
+    "requestName": "CommandChatDeleteData",
+    "requestTs": {
+      "imports": [
+        "CommandChatDeleteData"
+      ],
+      "name": "CommandChatDeleteData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatMessage",
+    "responseName": "ChatMessage",
+    "responseTs": {
+      "imports": [
+        "ChatMessage"
+      ],
+      "name": "ChatMessage"
+    }
+  },
+  {
+    "command": "chat.edit",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatEditData",
+    "requestName": "CommandChatEditData",
+    "requestTs": {
+      "imports": [
+        "CommandChatEditData"
+      ],
+      "name": "CommandChatEditData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatMessage",
+    "responseName": "ChatMessage",
+    "responseTs": {
+      "imports": [
+        "ChatMessage"
+      ],
+      "name": "ChatMessage"
+    }
+  },
+  {
+    "command": "chat.list",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatListData",
+    "requestName": "CommandChatListData",
+    "requestTs": {
+      "imports": [
+        "CommandChatListData"
+      ],
+      "name": "CommandChatListData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatListResult",
+    "responseName": "ChatListResult",
+    "responseTs": {
+      "imports": [
+        "ChatListResult"
+      ],
+      "name": "ChatListResult"
+    }
+  },
+  {
+    "command": "chat.markread",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatMarkReadData",
+    "requestName": "CommandChatMarkReadData",
+    "requestTs": {
+      "imports": [
+        "CommandChatMarkReadData"
+      ],
+      "name": "CommandChatMarkReadData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatUnread",
+    "responseName": "ChatUnread",
+    "responseTs": {
+      "imports": [
+        "ChatUnread"
+      ],
+      "name": "ChatUnread"
+    }
+  },
+  {
+    "command": "chat.message",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatMessageData",
+    "requestName": "CommandChatMessageData",
+    "requestTs": {
+      "imports": [
+        "CommandChatMessageData"
+      ],
+      "name": "CommandChatMessageData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatMessage",
+    "responseName": "ChatMessage",
+    "responseTs": {
+      "imports": [
+        "ChatMessage"
+      ],
+      "name": "ChatMessage"
+    }
+  },
+  {
+    "command": "chat.mute",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatMuteData",
+    "requestName": "CommandChatMuteData",
+    "requestTs": {
+      "imports": [
+        "CommandChatMuteData"
+      ],
+      "name": "CommandChatMuteData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatConversation",
+    "responseName": "ChatConversation",
+    "responseTs": {
+      "imports": [
+        "ChatConversation"
+      ],
+      "name": "ChatConversation"
+    }
+  },
+  {
+    "command": "chat.post",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatPostData",
+    "requestName": "CommandChatPostData",
+    "requestTs": {
+      "imports": [
+        "CommandChatPostData"
+      ],
+      "name": "CommandChatPostData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatMessage",
+    "responseName": "ChatMessage",
+    "responseTs": {
+      "imports": [
+        "ChatMessage"
+      ],
+      "name": "ChatMessage"
+    }
+  },
+  {
+    "command": "chat.react",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatReactData",
+    "requestName": "CommandChatReactData",
+    "requestTs": {
+      "imports": [
+        "CommandChatReactData"
+      ],
+      "name": "CommandChatReactData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatMessage",
+    "responseName": "ChatMessage",
+    "responseTs": {
+      "imports": [
+        "ChatMessage"
+      ],
+      "name": "ChatMessage"
+    }
+  },
+  {
+    "command": "chat.read",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatReadData",
+    "requestName": "CommandChatReadData",
+    "requestTs": {
+      "imports": [
+        "CommandChatReadData"
+      ],
+      "name": "CommandChatReadData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatReadResult",
+    "responseName": "ChatReadResult",
+    "responseTs": {
+      "imports": [
+        "ChatReadResult"
+      ],
+      "name": "ChatReadResult"
+    }
+  },
+  {
+    "command": "chat.removemember",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatRemoveMemberData",
+    "requestName": "CommandChatRemoveMemberData",
+    "requestTs": {
+      "imports": [
+        "CommandChatRemoveMemberData"
+      ],
+      "name": "CommandChatRemoveMemberData"
+    },
+    "response": "core::option::Option<agentmux_srv_core::backend::chat::types::ChatConversation>",
+    "responseName": "core::option::Option<agentmux_srv_core::backend::chat::types::ChatConversation>",
+    "responseTs": {
+      "imports": [
+        "ChatConversation"
+      ],
+      "name": "ChatConversation | null"
+    }
+  },
+  {
     "command": "checkcliauth",
     "request": "agentmux_srv_core::backend::rpc_types::block::CommandCheckCliAuthData",
     "requestName": "CommandCheckCliAuthData",

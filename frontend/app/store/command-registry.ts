@@ -170,6 +170,14 @@ function registerOpenCommands(): void {
         icon: "tower-observation",
         execute: (opts) => openPane({ meta: { view: "tower" } }, opts?.forceNew),
     });
+    // People is not a singleton: each pane shows one conversation or person, so Open and New both make a pane.
+    commandRegistry.register({
+        id: "open:people",
+        label: "Open People",
+        category: "Open",
+        icon: "users",
+        execute: (opts) => openPane({ meta: { view: "people" } }, opts?.forceNew),
+    });
     commandRegistry.register({
         id: "new:tower",
         label: "New Tower (Task Manager)",

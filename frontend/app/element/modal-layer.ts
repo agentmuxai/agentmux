@@ -61,7 +61,7 @@ export interface BrowserAuthRequest {
 
 /**
  * An agent's seat (role, lead, area), opened by "Seat…" in My Agents' row
- * menu and the agent pane's right-click menu (AgentSeatPanel).
+ * menu and the "More" submenu of the agent pane's right-click menu (AgentSeatPanel).
  * SPEC_AGENT_SEATS_IN_THE_UI_2026_10_23.md §3.
  */
 export interface AgentSeatRequest {
@@ -81,7 +81,7 @@ export interface AgentEnvRequest {
 }
 
 /**
- * Move an agent to another computer on the LAN, opened by "Move to computer…" in the agent pane's right-click menu
+ * Move an agent to another computer on the LAN, opened by "Move to computer…" in the "More" submenu of the agent pane's right-click menu
  * (AgentMovePanel; docs/specs/SPEC_MOVE_AN_AGENT_TO_ANOTHER_COMPUTER_2026_11_24.md §6).
  */
 export interface AgentMoveRequest {
@@ -91,7 +91,7 @@ export interface AgentMoveRequest {
 }
 
 /**
- * A container agent's CPU and memory limits, opened by "Container limits…" in its pane menu and by "Raise the limit"
+ * A container agent's CPU and memory limits, opened by "Container limits…" in the "More" submenu of its pane menu and by "Raise the limit"
  * on an out-of-memory row (AgentContainerLimitsPanel).
  */
 export interface AgentContainerLimitsRequest {
