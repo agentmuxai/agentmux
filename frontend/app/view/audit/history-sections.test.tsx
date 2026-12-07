@@ -204,7 +204,8 @@ describe("the Conversations and Storage sections", () => {
         fireEvent.click(screen.getByRole("radio", { name: "Storage" }));
         await waitFor(() => expect(container.querySelector(".warden-history-total")).toHaveTextContent(/4\.0 KB.*of conversation history/));
         expect(HistoryUsageCommand).toHaveBeenCalledWith({}, { refresh: false });
-        expect(container.querySelector('[data-kind="messages"]')).toHaveTextContent("Messages");
+        expect(container.querySelector('[data-kind="messages"]')).toHaveTextContent("Prose");
+        expect(container.querySelector('[data-kind="messages"] td')).toHaveAttribute("data-hover-tip", "What you and the agent wrote");
         expect(container.querySelector('[data-kind="tool_results"] .warden-history-share-fill')).not.toBeNull();
         expect(screen.getByText(/Agent history is kept forever/)).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Measure again" }));
