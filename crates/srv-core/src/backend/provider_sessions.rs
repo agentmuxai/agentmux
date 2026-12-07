@@ -416,10 +416,18 @@ fn remove_unreferenced_text_caches(fs: &FileStore, roots: &Roots, mut ended: Vec
     ended.sort();
     ended.dedup();
     let mut seen = HashSet::new();
+    // A session of another provider may hold a path to the same shared cache (attachment delivery is not Claude-only),
+    // and only a Claude session file can be read for it here. While one exists, nothing is deleted: a path that was
+    // deleted is not extracted again.
+    let mut unchecked = false;
     for uid in agent_uids(fs) {
-        for s in segs::segments(fs, &uid).iter().filter(|s| s.start.provider == "claude") {
+        for s in segs::segments(fs, &uid).iter() {
             if ended.is_empty() {
                 return 0;
+            }
+            if s.start.provider != "claude" {
+                unchecked |= s.start.provider_session_id.is_some();
+                continue;
             }
             let (Some(sid), Some(config)) = (s.start.provider_session_id.as_deref(), s.start.config_dir.as_deref()) else { continue };
             let Some(file) = crate::backend::session_backfill::session_file_path(config, &s.start.cwd, sid) else { continue };
@@ -429,6 +437,10 @@ fn remove_unreferenced_text_caches(fs: &FileStore, roots: &Roots, mut ended: Vec
                 ended.retain(|id| !named.contains(id));
             }
         }
+    }
+    if unchecked {
+        tracing::debug!(kept = ended.len(), "text caches kept: a session of another provider cannot be checked for them");
+        return 0;
     }
     Store::new(root.clone()).remove_text_caches(&ended)
 }
