@@ -5,7 +5,7 @@
 // decided as before.
 
 import { describe, expect, it } from "vitest";
-import { isSelfRelease, pointerOverOwnPane, selfReleasePayload } from "./pane-self-release";
+import { isSelfRelease, offGuidesReleasePayload, pointerOverOwnPane, selfReleasePayload } from "./pane-self-release";
 
 const rect = { top: 100, left: 50, width: 400, height: 300 };
 const tile = { kind: "tile", node: { id: "n1" }, sourceTabId: "t1" };
@@ -52,5 +52,33 @@ describe("isSelfRelease", () => {
         expect(isSelfRelease(tile)).toBe(false);
         expect(isSelfRelease({ kind: "pane-tab", selfRelease: true })).toBe(false);
         expect(isSelfRelease(null)).toBe(false);
+    });
+});
+
+// A release over another pane's page, on none of its guides, while the red place still offers the tear-off: the
+// pane tears off instead of going back with nothing dropped (#49479; seen with a browser pane under the pointer).
+describe("offGuidesReleasePayload", () => {
+    const off = (over: Partial<Parameters<typeof offGuidesReleasePayload>[0]> = {}) =>
+        offGuidesReleasePayload({ payload: tile, nodeId: "n1", dropPending: false, tearOffOffered: true, inThisLayout: true, ...over });
+
+    it("marks the pane's drag for the tear-off, keeping the rest of the payload", () => {
+        expect(off()).toEqual({ ...tile, selfRelease: true });
+        expect(isSelfRelease(off())).toBe(true);
+    });
+
+    it("leaves a release that has a drop to commit (a guide was under the pointer)", () => {
+        expect(off({ dropPending: true })).toBeNull();
+    });
+
+    it("leaves a release once the red place is gone: the layout has shown a drop or the tear-off", () => {
+        expect(off({ tearOffOffered: false })).toBeNull();
+    });
+
+    it("is not a drag from another window tab, another pane's drag, or a pane-tab or window-tab drag", () => {
+        expect(off({ inThisLayout: false })).toBeNull();
+        expect(off({ nodeId: "n2" })).toBeNull();
+        expect(off({ nodeId: undefined })).toBeNull();
+        expect(off({ payload: { kind: "pane-tab", node: { id: "n1" } } })).toBeNull();
+        expect(off({ payload: null })).toBeNull();
     });
 });
