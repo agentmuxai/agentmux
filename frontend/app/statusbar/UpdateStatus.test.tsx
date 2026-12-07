@@ -589,7 +589,10 @@ describe("Maintenance: Check for update", () => {
         expect(await screen.findByText("v0.59.28 is out")).toBeTruthy();
         // A release on offer: the button stays, to look again.
         expect(screen.queryByRole("button", { name: "Check for update" })).toBeNull();
-        fireEvent.click(await screen.findByRole("button", { name: "Check again" }));
+        const again = (await screen.findByRole("button", { name: "Check again" })) as HTMLButtonElement;
+        // The kit unlocks the button when the click's own promise settles, a tick after the release it found shows.
+        await waitFor(() => expect(again.dataset.pending).toBeUndefined());
+        fireEvent.click(again);
         expect(updateCheck).toHaveBeenCalledTimes(2);
     });
 

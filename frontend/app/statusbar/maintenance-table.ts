@@ -27,8 +27,8 @@ export type RowTone = "dim" | "warn" | "error";
 /** The glyph before a message, and what it stands for. */
 export type RowIcon = { glyph: string; tone: "update" | "working" | "error" };
 
-/** A button under a message. `primary` is the one the row leads to. */
-export type RowAction = { label: string; onClick: () => void; primary?: boolean; disabled?: boolean };
+/** A button under a message. `primary` is the one the row leads to. What `onClick` returns is handed on to the kit Button: a promise holds it pending while it runs. */
+export type RowAction = { label: string; onClick: () => unknown; primary?: boolean; disabled?: boolean };
 
 /** One message with its buttons (zero to three). `tip` is the full text for a hover, when the row shows less. */
 export type RowSpec = { icon?: RowIcon; tone?: RowTone; text: string; tip?: string; actions: RowAction[] };
@@ -243,6 +243,9 @@ export const STORE_ROWS: RowDef[] = [{ id: "store", rows: storeLine }];
  * offer (not while a download or restart into it is under way). A release it finds is downloaded at once when this
  * install can (the Download button is then the way back after a failure, or when `update:autodownload` is off); the
  * restart that installs it stays a click. A `task dev` build, which doesn't upgrade, learns which release is latest.
+ *
+ * The label never says "Checking…": the kit Button takes its pending state from the promise `handleCheck` returns, so
+ * it locks without changing its label and the button keeps the width its label gives it.
  */
 const check = (m: MaintenanceState): RowSpec[] => {
     const actions: RowAction[] = [];
@@ -250,9 +253,9 @@ const check = (m: MaintenanceState): RowSpec[] => {
     const local = appUpdate();
     if (local?.state === "local-build" && local.url) actions.push({ label: "View", onClick: () => void openLink(local.url!) });
     actions.push({
-        label: m.checking() ? "Checking…" : m.release() ? "Check again" : "Check for update",
+        label: m.release() ? "Check again" : "Check for update",
         onClick: m.handleCheck,
-        disabled: m.checking() || upgradeUnderWay(),
+        disabled: upgradeUnderWay(),
     });
     const rows: RowSpec[] = [{ tone: "dim", text: m.standing(), actions }];
     if (m.checkError()) rows.push({ tone: "error", text: m.checkError()!, actions: [] });

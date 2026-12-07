@@ -92,22 +92,23 @@ function createUpdateView() {
 /**
  * Check for update, and what it said when it failed. A check that finds a release this install can download goes on
  * to download it (`downloadFollowsCheck`): the button stays busy until srv has taken the download, so the row goes
- * from Checking to Downloading without the Download button showing in between. A download that fails to start is
+ * from the check to Downloading without the Download button showing in between. A download that fails to start is
  * shown as one (`setStartError`), not as a failed check.
+ *
+ * The promise it returns is what the kit Button waits on: while the check runs the button is locked by the kit's own
+ * pending state (it keeps its label and its width, and shows the kit's spinner when the wait is long enough) rather
+ * than swapping to a label of its own.
  */
 function createCheck(setStartError: (message: string | null) => void) {
-    const [checking, setChecking] = createSignal(false);
     const [checkError, setCheckError] = createSignal<string | null>(null);
     const handleCheck = () => {
-        setChecking(true);
         setCheckError(null);
         setStartError(null);
-        checkForUpdate()
+        return checkForUpdate()
             .then(() => (downloadFollowsCheck() ? startAppUpdateDownload().catch((e) => setStartError(String(e?.message ?? e))) : undefined))
-            .catch((e) => setCheckError(String(e?.message ?? e)))
-            .finally(() => setChecking(false));
+            .catch((e) => setCheckError(String(e?.message ?? e)));
     };
-    return { checking, checkError, handleCheck };
+    return { checkError, handleCheck };
 }
 
 /** The Maintenance section's state: everything its markup reads, and what its buttons do. */
