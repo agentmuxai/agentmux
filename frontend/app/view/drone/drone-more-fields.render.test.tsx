@@ -61,8 +61,13 @@ describe("the node bar", () => {
 describe("the rows of the six later blocks", () => {
     it("Run: one argument per line makes the command list, and the timeout is a number", () => {
         const { view, data } = mountSelected("run");
-        fireEvent.input(view.getByLabelText("command"), { target: { value: "git\nstatus\n\n--short" } });
+        fireEvent.input(view.getByLabelText("command"), { target: { value: "git\nstatus\n--short" } });
         expect(data()["command"]).toEqual(["git", "status", "--short"]);
+        // An argument can be empty or only spaces: every line is kept, but the empty line after the last newline is not one.
+        fireEvent.input(view.getByLabelText("command"), { target: { value: "printf\n%s\n\n  \nx\n" } });
+        expect(data()["command"]).toEqual(["printf", "%s", "", "  ", "x"]);
+        fireEvent.input(view.getByLabelText("command"), { target: { value: "" } });
+        expect(data()["command"]).toEqual([]);
         fireEvent.input(view.getByLabelText("timeout (s)"), { target: { value: "60" } });
         expect(data()["timeout_seconds"]).toBe(60);
         fireEvent.input(view.getByLabelText("timeout (s)"), { target: { value: "soon" } });

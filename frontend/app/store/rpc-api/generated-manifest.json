@@ -158,6 +158,10 @@
             "method": "AgentShutdownCommand"
         },
         {
+            "command": "agentshutdownpreview",
+            "method": "AgentShutdownPreviewCommand"
+        },
+        {
             "command": "agentshutdownnow",
             "method": "AgentShutdownNowCommand"
         },

@@ -1548,6 +1548,25 @@
     }
   },
   {
+    "command": "agentshutdownpreview",
+    "request": "agentmux_srv_core::backend::rpc_types::agent_quit::CommandAgentShutdownPreviewData",
+    "requestName": "CommandAgentShutdownPreviewData",
+    "requestTs": {
+      "imports": [
+        "CommandAgentShutdownPreviewData"
+      ],
+      "name": "CommandAgentShutdownPreviewData"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
     "command": "agentstop",
     "request": "agentmux_srv_core::backend::rpc_types::block::CommandAgentStopData",
     "requestName": "CommandAgentStopData",

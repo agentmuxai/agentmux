@@ -11,7 +11,7 @@ import { agentsOf, scenesScript } from "../landing-scenes/agents.mjs";
 import { SCENES } from "../landing-scenes/scenes.mjs";
 import { PROJECT_FILES } from "../landing-scenes/site.mjs";
 import { shots } from "./shots.mjs";
-import { TUTORIALS, frameShotId } from "./tutorials.mjs";
+import { TUTORIALS, frameShotId, promptedAgents } from "./tutorials.mjs";
 
 describe("the tutorials", () => {
     it("each is set in a scene that exists and keeps only panes a scene can have", () => {
@@ -22,11 +22,20 @@ describe("the tutorials", () => {
         }
     });
 
-    it("every card is aimed at one of the scene's agents, and each agent has a card", () => {
+    it("every card is aimed at one of the scene's agents, and each agent a frame prompts has a card", () => {
         for (const t of TUTORIALS) {
             const names = agentsOf(t.scene).map((a) => a.name);
             expect(t.cards.every((c) => names.includes(c.agent)), t.id).toBe(true);
-            expect(new Set(t.cards.map((c) => c.agent))).toEqual(new Set(names));
+            const carded = new Set(t.cards.map((c) => c.agent));
+            for (const f of t.frames) expect(promptedAgents(f, names).every((n) => carded.has(n)), `${t.id}/${f.id}`).toBe(true);
+        }
+    });
+
+    it("a card that starts after another names an earlier card, and a pane left out is one the scene has", () => {
+        for (const t of TUTORIALS) {
+            for (const [i, c] of t.cards.entries()) if (c.after !== undefined) expect(c.after, `${t.id}: card ${i}`).toBeLessThan(i);
+            const keys = SCENES.find((s) => s.id === t.scene).panes.map((p) => p.key);
+            expect((t.without ?? []).every((k) => keys.includes(k)), t.id).toBe(true);
         }
     });
 
@@ -37,11 +46,19 @@ describe("the tutorials", () => {
                 if (i === 0) continue;
                 const prev = t.frames[i - 1];
                 expect(!prev.cards || f.cards, `${t.id}/${f.id} keeps the cards`).toBe(true);
-                expect(!prev.prompts || f.prompts, `${t.id}/${f.id} keeps the prompts`).toBe(true);
+                const scene = agentsOf(t.scene).map((a) => a.name);
+                const before = promptedAgents(prev, scene);
+                expect(before.every((n) => promptedAgents(f, scene).includes(n)), `${t.id}/${f.id} keeps the prompts`).toBe(true);
                 expect(f.waitMs).toBeGreaterThanOrEqual(prev.waitMs);
             }
             // A step's frame cannot show agents working when nobody has prompted them.
             expect(t.frames.every((f) => f.prompts || !f.waitMs)).toBe(true);
+            // A waiting card's agent is not prompted before the frame that hands it its turn.
+            const names = agentsOf(t.scene).map((a) => a.name);
+            for (const c of t.cards.filter((x) => x.after !== undefined)) {
+                const first = t.frames.findIndex((f) => promptedAgents(f, names).includes(c.agent));
+                expect(first === -1 || first >= 1, `${t.id}: ${c.agent}`).toBe(true);
+            }
         }
     });
 

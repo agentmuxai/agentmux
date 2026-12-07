@@ -285,6 +285,7 @@ pub const UNLESS_OPERATOR: &[&str] = &[
     "agent.input-history-trash",
     "agentquit",
     "agentshutdown",
+    "agentshutdownpreview",
     "ambientnarrate",
     "attachments.cancel",
     "backgroundtaskcompletion",

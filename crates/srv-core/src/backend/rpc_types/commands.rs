@@ -155,6 +155,8 @@ pub const COMMAND_AGENT_SHUTDOWN_NOW: &str = "agentshutdownnow";
 /// AgentMux window alone.
 pub const COMMAND_AGENT_QUIT: &str = "agentquit";
 pub const COMMAND_AGENT_SHUTDOWN: &str = "agentshutdown";
+/// What Shut down would end (a turn, claims, crons), for the person's confirm: from the AgentMux window alone.
+pub const COMMAND_AGENT_SHUTDOWN_PREVIEW: &str = "agentshutdownpreview";
 pub const COMMAND_AGENT_STOP: &str = "agentstop";
 /// Take back a message that waits in srv's queue behind the agent's running process (ArrowUp on an empty composer).
 pub const COMMAND_AGENT_WITHDRAW: &str = "agentwithdraw";

@@ -208,6 +208,7 @@ fn launch_for(
     ssh_agent: &str,
     env: &mut std::collections::HashMap<String, String>,
     cwd_there: &str,
+    git_settings: bool,
 ) -> Result<(Option<(String, Vec<String>)>, Option<String>), Response> {
     match target {
         AgentTarget::Local => Ok((None, None)),
@@ -219,7 +220,7 @@ fn launch_for(
             // a shell in the distro, as every spawn did before the guard became conditional.
             crate::backend::gh_guard::apply_gh_guard_in(env, &crate::backend::gh_guard::guard_config_home());
             let caller_keys: Vec<String> = req.env.iter().flat_map(|e| e.keys().cloned()).collect();
-            let wslenv = shell_wslenv(&std::env::var("WSLENV").unwrap_or_default(), &caller_keys, env);
+            let wslenv = shell_wslenv(&std::env::var("WSLENV").unwrap_or_default(), &caller_keys, env, git_settings);
             env.insert("WSLENV".to_string(), wslenv);
             let args = crate::backend::remote::wsl::launch(distro, &req.cmd, &[], cwd_there).args;
             Ok((Some(("wsl.exe".to_string(), args)), None))
@@ -286,20 +287,11 @@ pub(super) async fn create_shell(
         Err(refused) => return refused,
     };
     let distro = if let AgentTarget::Wsl(distro) = &target { Some(distro.as_str()) } else { None };
-    // Reading a distro's own git configuration waits on `wsl.exe`, so a WSL command's is read off the async threads.
-    if distro.is_some() {
-        let (mstore, block_id, distro, env) = (state.mstore.clone(), req.agent_block_id.clone(), distro.map(str::to_string), effective_env.clone());
-        effective_env = tokio::task::spawn_blocking(move || {
-            let mut env = env;
-            reserve_agent_env(&mstore, &block_id, distro.as_deref(), &mut env);
-            env
-        })
-        .await
-        .unwrap_or(effective_env);
-    } else {
-        reserve_agent_env(&state.mstore, &req.agent_block_id, None, &mut effective_env);
-    }
-    let (launch, askpass_secret) = match launch_for(&state, &req, &target, &ssh_agent, &mut effective_env, effective_cwd.as_deref().unwrap_or_default()) {
+    let git_settings = match reserve_env_for(&state, &req.agent_block_id, distro, &mut effective_env).await {
+        Ok(given) => given,
+        Err(refused) => return refused,
+    };
+    let (launch, askpass_secret) = match launch_for(&state, &req, &target, &ssh_agent, &mut effective_env, effective_cwd.as_deref().unwrap_or_default(), git_settings) {
         Ok(launched) => launched,
         Err(refused) => return refused,
     };
@@ -825,27 +817,62 @@ fn reserve_agent_env(
     agent_block_id: &str,
     distro: Option<&str>,
     env: &mut std::collections::HashMap<String, String>,
-) {
+) -> bool {
+    let mut git_settings = false;
     crate::server::agent_handlers::identity_env::carry_block_slug_identity_env(mstore, agent_block_id, env);
     crate::backend::gh_guard::apply_gh_guard(env);
     if let Some(block) = mstore.get::<crate::backend::obj::Block>(agent_block_id).ok().flatten() {
-        crate::backend::git_program_settings::apply_for_spawn_in(env, &block.meta, distro);
+        git_settings = crate::backend::git_program_settings::apply_for_spawn_in(env, &block.meta, distro);
     }
     crate::backend::account_login_guard::strip_account_login(env);
+    git_settings
+}
+
+/// [`reserve_agent_env`], and for a WSL command off the async threads (reading a distro's own git configuration waits on
+/// `wsl.exe`). Whether the git settings were given, or why the command is refused.
+async fn reserve_env_for(state: &AppState, block_id: &str, distro: Option<&str>, env: &mut std::collections::HashMap<String, String>) -> Result<bool, Response> {
+    let Some(distro) = distro else { return Ok(reserve_agent_env(&state.mstore, block_id, None, env)) };
+    let (mstore, block_id, distro, mut owned) = (state.mstore.clone(), block_id.to_string(), distro.to_string(), std::mem::take(env));
+    let (owned, given) = tokio::task::spawn_blocking(move || {
+        let given = reserve_agent_env(&mstore, &block_id, Some(&distro), &mut owned);
+        (owned, given)
+    })
+    .await
+    .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("the command's environment could not be prepared: {e}")))?;
+    *env = owned;
+    Ok(given)
 }
 
 /// `WSLENV` for a Shell command in a distro: the caller's own variables and
 /// the reserved identity [`reserve_agent_env`] set, so the command names the
 /// agent there as it would on Windows (`wsl::AGENT_IDENTITY_ENV`).
-fn shell_wslenv(existing: &str, caller_keys: &[String], env: &std::collections::HashMap<String, String>) -> String {
+/// With `git_settings` (the folder is one the rule holds for) the variables of the git settings cross too.
+fn shell_wslenv(existing: &str, caller_keys: &[String], env: &std::collections::HashMap<String, String>, git_settings: bool) -> String {
     let identity = crate::backend::remote::wsl::AGENT_IDENTITY_ENV.into_iter().filter(|k| env.contains_key(*k)).map(str::to_string);
-    let keys: Vec<String> = caller_keys.iter().cloned().chain(identity).chain(crate::backend::git_program_settings::wsl_keys(env)).collect();
+    let git = if git_settings { crate::backend::git_program_settings::wsl_keys(env) } else { Vec::new() };
+    let keys: Vec<String> = caller_keys.iter().cloned().chain(identity).chain(git).collect();
     let listed = crate::backend::remote::wsl::wslenv_with(existing, keys.iter().map(String::as_str));
     listed
 }
 
 #[cfg(test)]
 mod reserved_env_tests {
+    /// The Windows side's `GIT_CONFIG_*` entries (the publish guard's hooks path) cross into a distro only with the git
+    /// settings, which are given for a folder the rule holds for; elsewhere what crosses is as it was.
+    #[test]
+    fn the_git_variables_cross_into_wsl_only_with_the_git_settings() {
+        let env: std::collections::HashMap<String, String> = [("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "core.hooksPath"), ("GIT_CONFIG_VALUE_0", "C:/hooks")]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let without = super::shell_wslenv("", &[], &env, false);
+        assert!(!without.contains("GIT_CONFIG"), "{without}");
+        let with = super::shell_wslenv("", &[], &env, true);
+        for key in ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] {
+            assert!(with.split(':').any(|p| p == key), "{key} in {with}");
+        }
+    }
+
     /// The reserved identity crosses into a distro beside the caller's own
     /// variables; `GH_CONFIG_DIR` as a translated path; a key the env lacks
     /// isn't listed.
@@ -856,7 +883,7 @@ mod reserved_env_tests {
                 .into_iter()
                 .map(|k| (k.to_string(), "loap-3".to_string()))
                 .collect();
-        let wslenv = super::shell_wslenv("", &["MY_VAR".to_string()], &env);
+        let wslenv = super::shell_wslenv("", &["MY_VAR".to_string()], &env, false);
         let names: Vec<&str> = wslenv.split(':').collect();
         for key in ["MY_VAR", "AGENTMUX_AGENT_ID", "AGENTMUX_AGENT_SLUG", "MUXBUS_AGENT_ID", "GIT_AUTHOR_EMAIL", "GH_CONFIG_DIR/p"] {
             assert!(names.contains(&key), "{key} in {wslenv}");

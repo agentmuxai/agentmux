@@ -91,6 +91,15 @@ const Json = (p: Props & { name: string; label: string; example: string; empty: 
     );
 };
 
+/** The command a Run row's text says: one argument per line, every line kept, an empty or spaces-only one included (an argument
+ * can be either), except the one empty line after the last newline, which is only the cursor waiting for the next argument. */
+export function commandFromText(text: string): string[] {
+    if (text === "") return [];
+    const lines = text.split("\n").map((l) => l.replace(/\r$/, ""));
+    if (lines[lines.length - 1] === "") lines.pop();
+    return lines;
+}
+
 /** The command as one argument per line: the program, then what it is given. */
 const RunCommand = (p: Props): JSX.Element => {
     const [text, setText] = createSignal(((p.node.data["command"] as string[]) ?? []).join("\n"));
@@ -102,7 +111,7 @@ const RunCommand = (p: Props): JSX.Element => {
                 value={text()}
                 onInput={(e) => {
                     setText(e.currentTarget.value);
-                    p.update({ command: e.currentTarget.value.split("\n").filter((l) => l.trim() !== "") });
+                    p.update({ command: commandFromText(e.currentTarget.value) });
                 }}
                 onContextMenu={showTextInputContextMenu}
             />
