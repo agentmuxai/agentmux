@@ -85,8 +85,17 @@ fn text_of(args: &Value, key: &str) -> zeroize::Zeroizing<String> {
     zeroize::Zeroizing::new(args.get(key).and_then(Value::as_str).unwrap_or("").to_string())
 }
 
+/// Where the system confirms the person (Windows, macOS), the Vault has no passphrase and takes no answer: a typed one never makes a pass.
+fn only_where_the_passphrase_is_the_way(system_confirms: bool) -> Result<(), String> {
+    if system_confirms {
+        return Err("the system confirms it is you here; there is no Vault passphrase".to_string());
+    }
+    Ok(())
+}
+
 /// `vault_confirm_answer`: the answer typed in the panel. With no passphrase set yet, it is the one to set (typed twice).
 pub async fn answer(state: &Arc<AppState>, args: &Value) -> Result<Value, String> {
+    only_where_the_passphrase_is_the_way(super::vault::CAN_CONFIRM)?;
     let (id, part, action) = pass_for(args)?;
     let dir = dir()?;
     let typed = text_of(args, "passphrase");
@@ -139,6 +148,7 @@ pub async fn status(_state: &Arc<AppState>, _args: &Value) -> Result<Value, Stri
 /// `vault_confirm_passphrase`: Settings' Change passphrase and Forgot it.
 /// `op` is `change` (old, new), `forgot` (start the wait), `forgot_cancel`, or `reset` (new, once the wait is over).
 pub async fn passphrase_settings(_state: &Arc<AppState>, args: &Value) -> Result<Value, String> {
+    only_where_the_passphrase_is_the_way(super::vault::CAN_CONFIRM)?;
     let dir = dir()?;
     let op = args.get("op").and_then(Value::as_str).unwrap_or("").to_string();
     let old = text_of(args, "old");
@@ -181,6 +191,12 @@ mod tests {
         assert!(pass_for(&json!({ "id": "a", "part": "value", "action": "exported" })).is_err());
         assert!(pass_for(&json!({ "id": "a", "action": "copied" })).is_err());
         assert!(pass_for(&json!({ "part": "value", "action": "copied" })).is_err());
+    }
+
+    #[test]
+    fn a_typed_answer_is_refused_where_the_system_confirms() {
+        assert!(only_where_the_passphrase_is_the_way(true).is_err());
+        assert!(only_where_the_passphrase_is_the_way(false).is_ok());
     }
 
     #[test]
