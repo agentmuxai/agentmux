@@ -594,6 +594,13 @@ impl AcpStdoutReader {
         }
         let inner = self.inner_clone.lock().unwrap();
         let Some(tx) = inner.stdin_tx.as_ref() else { return };
+        // A model the harness does not list is never switched to: it runs its own instead. Say so, rather than
+        // let a local provider that the harness left out (an Ollama one without its key) look like success.
+        if let Some(text) = model_fallback_warning(&choice, options) {
+            crate::backend::reactive::held_notes::hold(&self.block_id_stdout, MODEL_FALLBACK_NOTE_KEY, &text);
+        } else {
+            crate::backend::reactive::held_notes::forget_key(&self.block_id_stdout, MODEL_FALLBACK_NOTE_KEY);
+        }
         for (config_id, value) in harness_options::switches_to_apply(options, Some(&choice)) {
             let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
             let request = serde_json::json!({
@@ -925,6 +932,29 @@ pub(super) fn model_of_config_options(json: &serde_json::Value) -> Option<String
     name.map(str::to_string).or_else(|| (!current.trim().is_empty() && !current.trim_start().starts_with('[')).then(|| current.trim().to_string()))
 }
 
+/// The pane note key for "the model this agent was asked to run is not one its harness offers".
+pub(super) const MODEL_FALLBACK_NOTE_KEY: &str = "harness-model-fallback";
+
+/// The warning to hold in the pane when the model the pane asks for is not one the harness lists: the
+/// harness runs its own instead, silently otherwise. How a local provider the harness left out (an
+/// Ollama one without its `apiKey`, say) looked like success while the agent ran a hosted model (#49470).
+fn model_fallback_warning(choice: &serde_json::Value, options: &harness_options::Options) -> Option<String> {
+    let asked = choice.get("model").and_then(|v| v.as_str()).map(str::trim).filter(|m| !m.is_empty())?;
+    let select = options.model.as_ref()?;
+    if select.offers(asked) {
+        return None;
+    }
+    let name_of = |value: &str| select.choices.iter().find(|c| c.value == value).map_or_else(|| value.to_string(), |c| c.name.clone());
+    let mut listed: Vec<String> = select.choices.iter().map(|c| c.name.clone()).collect();
+    let more = listed.len().saturating_sub(12);
+    listed.truncate(12);
+    let listed = if more > 0 { format!("{} and {more} more", listed.join(", ")) } else { listed.join(", ") };
+    Some(format!(
+        "This agent is set to run {asked}, but its harness does not list that model and is running {} instead. It lists: {listed}. A local provider (such as Ollama) is left out of a harness's model list when its own configuration is incomplete.",
+        name_of(&select.current)
+    ))
+}
+
 #[cfg(test)]
 mod brake_tests {
     use super::*;
@@ -1053,6 +1083,47 @@ mod brake_tests {
         assert_eq!(before.model.as_ref().unwrap().current, "grok-4.7");
         r.handle_line(grok_rows()[1].replace("\"currentValue\":\"grok-4.7\"", "\"currentValue\":\"grok-4.6\""));
         assert_eq!(c.inner.lock().unwrap().harness.model.as_ref().unwrap().current, "grok-4.6");
+    }
+
+    /// A model the harness does not list is named in a warning, not silently replaced by the harness's own (#49470).
+    #[test]
+    fn a_model_the_harness_does_not_list_is_named_in_a_warning() {
+        let options = harness_options::options_of(&json!([{
+            "id": "model", "category": "model", "currentValue": "grok-4.7",
+            "options": [{"value": "grok-4.7", "name": "Grok 4.7"}, {"value": "grok-4.6", "name": "Grok 4.6"}]
+        }]));
+        let warning = model_fallback_warning(&json!({ "model": "ollama/llama3" }), &options).expect("a warning");
+        assert!(warning.contains("ollama/llama3") && warning.contains("Grok 4.7") && warning.contains("Grok 4.6"), "{warning}");
+        assert!(warning.contains("local provider"), "{warning}");
+        assert!(model_fallback_warning(&json!({ "model": "grok-4.6" }), &options).is_none(), "a listed model is switched to, not warned about");
+        assert!(model_fallback_warning(&json!({}), &options).is_none(), "nothing was asked for");
+    }
+
+    /// A session that opens on a model the pane did not ask for (the harness left the asked one out) holds the
+    /// warning in the pane; a later session that can take the asked model drops it.
+    #[tokio::test]
+    async fn a_session_that_cannot_take_the_asked_model_says_so_in_the_pane() {
+        let block_id = uuid::Uuid::new_v4().to_string();
+        let store = std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+        let mut block = crate::backend::obj::Block { oid: block_id.clone(), ..Default::default() };
+        block.meta.insert("agentProvider".into(), json!("grok"));
+        block.meta.insert(harness_options::CHOICE_META_KEY.into(), json!({ "model": "ollama/llama3" }));
+        store.insert(&mut block).unwrap();
+        let c = AcpController::new("tab".into(), block_id.clone(), None, None, None, None);
+        let (tx, _rx) = mpsc::channel(32);
+        c.set_session_for_test(tx, "sess-1");
+        let mut r = reader_of(&c);
+        r.block_id_stdout = block_id.clone();
+        r.mstore_clone = Some(store.clone());
+
+        r.handle_line(grok_rows()[0].clone());
+        assert!(crate::backend::reactive::held_notes::holds(&block_id, MODEL_FALLBACK_NOTE_KEY), "the asked model is not one the harness lists");
+
+        let mut update = crate::backend::obj::MetaMapType::new();
+        update.insert(harness_options::CHOICE_META_KEY.into(), json!({ "model": "grok-4.6" }));
+        crate::backend::wcore::object_meta::update_object_meta(&store, &format!("block:{block_id}"), &update).unwrap();
+        r.handle_line(grok_rows()[0].clone());
+        assert!(!crate::backend::reactive::held_notes::holds(&block_id, MODEL_FALLBACK_NOTE_KEY), "the harness lists it now: no warning");
     }
 
     #[tokio::test]
