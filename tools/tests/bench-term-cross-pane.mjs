@@ -296,7 +296,7 @@ async function measureEchoLatency(client, blockId, count, warmup, label) {
 async function openTermPane(client) {
     const paneResp = await client.rpc("pane.open", { view: "term" });
     const blockId = paneResp.data?.block_id;
-    if (!blockId) throw new Error(`pane.open failed: ${JSON.stringify(paneResp)}`);
+    if (!blockId) throw new Error(`pane.open failed: ${JSON.stringify(paneResp)}` + (/window/i.test(String(paneResp.error ?? "")) ? " -- the dev build refuses the window's commands to a connection that is not the window: start the instance with AGENTMUX_DEV_OPEN_RPC=1 (for example AGENTMUX_DEV_OPEN_RPC=1 task dev); see tools/tests/README.md" : ""));
     await client.rpc("eventsub", { event: "blockfile", scopes: [`block:${blockId}`], allscopes: false });
     // Fixed settle instead of probing for a "$" prompt: not every configured
     // shell uses a "$"-terminated prompt (e.g. a themed PowerShell prompt

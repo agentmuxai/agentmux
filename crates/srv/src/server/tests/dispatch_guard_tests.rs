@@ -272,3 +272,18 @@ async fn an_unproven_connection_cannot_subscribe_to_another_panes_output() {
     let accepted = answer(&engine, &mut rx, "eventsub", json!({"event": "notification", "scopes": [], "allscopes": true})).await;
     assert_eq!(accepted, "");
 }
+
+/// A harness in `tools/tests` is a connection that holds the instance key and is not the window. Against a srv started with the dev
+/// switch its window-only call reaches the handler; against one started without it, the same call is refused.
+#[tokio::test]
+async fn a_harness_call_reaches_a_dev_srv_started_with_the_switch_and_is_refused_by_one_without() {
+    let harness = RpcContext { client_type: "bench".into(), ..Default::default() };
+    for command in ["pane.open", "agent.kill-tree"] {
+        let (without, mut rx) = guarded(desktop(), harness.clone());
+        let refused = answer(&without, &mut rx, command, json!({ "view": "term", "blockid": "no-such-pane" })).await;
+        assert!(refused.starts_with("FORBIDDEN") && refused.contains(MARKER), "{command} without the switch: {refused}");
+        let (with, mut rx) = guarded(Mode { dev_open: true, ..desktop() }, harness.clone());
+        let reached = answer(&with, &mut rx, command, json!({ "view": "term", "blockid": "no-such-pane" })).await;
+        assert!(!reached.contains(MARKER), "{command} with the switch got past the guard: {reached}");
+    }
+}
