@@ -18,8 +18,9 @@ import "./share.scss";
 /** How many faces show before "+n". */
 const FACES_SHOWN = 3;
 
-export function ShareFaces(props: { kind: ShareKind; ref: string; title: string }): JSX.Element {
-    const state = createShareState(() => ({ kind: props.kind, ref: props.ref }));
+/** `thingRef` is the board id, agent uid, path or `*` (not `ref`: Solid reads a `ref` prop on a component as an element callback). */
+export function ShareFaces(props: { kind: ShareKind; thingRef: string; title: string }): JSX.Element {
+    const state = createShareState(() => ({ kind: props.kind, ref: props.thingRef }));
     const [open, setOpen] = createSignal(false);
     let anchor: HTMLSpanElement | undefined;
     const faces = () => state.sharedPeople();

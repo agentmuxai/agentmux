@@ -52,7 +52,7 @@ export function KanbanToolbar(props: Part): JSX.Element {
         <div class="kanban-toolbar">
             <KanbanBoardPicker s={s} />
             <Show when={s.selectedInfo()}>
-                {(board) => <ShareFaces kind="kanban_board" ref={board().id} title={board().name} />}
+                {(board) => <ShareFaces kind="kanban_board" thingRef={board().id} title={board().name} />}
             </Show>
             <div class="kanban-toolbar__find">
                 <FilterInput

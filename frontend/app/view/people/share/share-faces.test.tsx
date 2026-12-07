@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
@@ -48,7 +49,7 @@ function makeApi(people: Person[], shared: string[] = []) {
     return { api, changed: () => listeners.forEach((h) => h()), listeners, live };
 }
 
-const board = () => <ShareFaces kind="kanban_board" ref="board-1" title="Release" />;
+const board = () => <ShareFaces kind="kanban_board" thingRef="board-1" title="Release" />;
 const openPanel = async () => {
     fireEvent.click(screen.getByTestId("share-open"));
     return await screen.findByTestId("share-panel");
@@ -70,6 +71,18 @@ describe("ShareFaces", () => {
         const faces = [...container.querySelectorAll(".share-face")].map((f) => f.textContent);
         expect(faces).toEqual(["S", "K", "A", "+1"]);
         expect(container.querySelector(".share-faces__stack")?.getAttribute("data-hover-tip")).toBe("Shared with Sam Rivera, Kitty, Ann, Bo");
+    });
+
+    it("takes the board id from an expression, and follows the board when it changes", async () => {
+        const t = makeApi([sam]);
+        setShareApi(t.api);
+        const [id, setId] = createSignal("board-1");
+        render(() => <ShareFaces kind="kanban_board" thingRef={id()} title="Release" />);
+        await waitFor(() => expect(t.api.sharedWith).toHaveBeenCalledWith({ kind: "kanban_board", ref: "board-1" }));
+        await openPanel();
+        setId("board-2");
+        fireEvent.click(await screen.findByRole("switch", { name: "Share with Sam Rivera" }));
+        await waitFor(() => expect(t.api.grant).toHaveBeenCalledWith("acct:sam", { kind: "kanban_board", ref: "board-2" }));
     });
 
     it("shows no faces and still offers Share when nothing is shared", async () => {
