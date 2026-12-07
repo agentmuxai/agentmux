@@ -28,7 +28,7 @@ impl PersonAccessSink for Sink {
 /// A folder tree on disk, a store with one person (Sam), and a sink for the Audit rows.
 ///
 /// ```text
-/// docs/a.md  docs/sub/b.md  docs/bin.dat  docs-private/s.md  other.md
+/// docs/a.md  docs/sub/b.md  docs/bin.dat  docs-private/s.md  other.md  (comment-hygiene: allow)
 /// ```
 pub(super) struct Fx {
     pub(super) _dir: tempfile::TempDir,
