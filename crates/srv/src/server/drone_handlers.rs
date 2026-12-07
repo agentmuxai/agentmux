@@ -447,26 +447,19 @@ pub(crate) fn spawn_run_drain(
     });
 }
 
-/// What an agent's own `rundrone` call may start: the drones the Drone tool may fire (nothing that writes outside
-/// AgentMux, reads a Vault credential, runs a command or calls another drone), so approving a credential or a
-/// write stays the person's. The person's window is not asked. A drone that does not exist is left for the run
-/// to report.
+/// What an agent's own `rundrone` call may start: what the Drone tool's `fire` would start now (a graph the check finds nothing
+/// wrong with, a Vault key the agent may use, and a drone of its own that stays inside AgentMux or whose graph the person has let
+/// it run). Anything that would ask the person is the Drone tool's `fire`. The person's window is not asked. A drone that
+/// does not exist is left for the run to report.
 pub(crate) fn run_allowed_for(state: &AppState, ctx: &RpcContext, drone_id: &str) -> Result<(), String> {
-    if !matches!(actor_of(ctx), Actor::Agent(_)) {
-        return Ok(());
-    }
+    let Actor::Agent(agent) = actor_of(ctx) else { return Ok(()) };
     let Ok(Some(drone)) = state.id_store.drone_get(drone_id) else {
         return Ok(());
     };
-    if let Some(why) = crate::server::drone_agent::why_not_fireable(&drone) {
-        return Err(format!("FORBIDDEN: an agent can't run {:?}: {why}. A person runs it from the Drone pane", drone.name));
-    }
-    // A drone the agent made or was given runs now. Any other is the Drone tool's `fire`, which asks the person.
-    let Actor::Agent(agent) = actor_of(ctx) else { return Ok(()) };
-    match state.id_store.access_get(drone_id) {
-        Ok(access) if access.allows(&agent) => Ok(()),
-        _ => Err(format!(
-            "FORBIDDEN: {:?} is not yours and was not given to you. Use the Drone tool's fire: it asks the person, who has a few seconds to stop it",
+    match crate::server::drone_agent::stand(state, &agent, &drone)? {
+        crate::server::drone_agent::Stand::Now => Ok(()),
+        crate::server::drone_agent::Stand::Asks(_) => Err(format!(
+            "FORBIDDEN: an agent can't run {:?} from here: it is not yours, or it reaches outside AgentMux and the person has not let you run it. Use the Drone tool's fire: it asks the person, who has a few seconds to stop it",
             drone.name
         )),
     }

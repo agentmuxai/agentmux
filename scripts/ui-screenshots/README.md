@@ -90,6 +90,10 @@ AGENTMUX_HOME_OVERRIDE=<that folder> DEMO_DIR=<demo folder>/acme-web LANDING_CHR
 `DEMO_DIR` is the `acme-web` folder `demo-env.mjs` made; the scene projects (`acme-orders`, `acme-ledger`) are written beside it.
 The tool paths and the terminal prompt in a frame show this folder, so give it a short name that reads as invented and sits outside
 the home folder (`C:/acme/acme-web`, `/opt/acme/acme-web`): a path such as `C:/Users/Public/scenes12345/demo/acme-web` ends up in the picture.
+The scenes open only panes that are drawn in the app's own page: a Browser pane's page is a native view that a CDP screenshot does not
+include (it would come out blank), so the scenes show the project's Files pane and Markdown documents in editor panes instead. Set
+`"term:disablewebgl": true` in the instance's `settings.json` before launching it (the runner also sets it at run time), or a terminal comes
+out empty. `shots.mjs` writes the acme-web project into `DEMO_DIR` itself, and a shot fails if any pane says it couldn't open its file.
 `LANDING_CHROME_ZOOM` is the chrome zoom factor, so six to eight panes read. The runner turns the "waiting for you" toast off
 and hides the "will start a new conversation" notice (the scripted agents have no saved session behind them) for the capture. A scene is captured once; the landing's
 `public/screenshots/manifest.json` then crops the details it needs out of that one capture with a `crop` rectangle (fractions

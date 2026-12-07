@@ -114,9 +114,9 @@ async fn an_agents_own_run_call_is_held_to_what_an_agent_may_fire() {
         "keyed",
         json!([node("g", json!({ "kind": "api", "method": "GET", "url": "https://example.com/x", "auth": { "vault": "some-entry", "as": "bearer" } }))]),
     );
-    for d in [&posts, &keyed] {
+    for (d, why) in [(&posts, "Use the Drone tool's fire"), (&keyed, "Vault key")] {
         let err = run_allowed_for(&state, &agent, &d.id).unwrap_err();
-        assert!(err.starts_with("FORBIDDEN") && err.contains("A person runs it from the Drone pane"), "{}: {err}", d.name);
+        assert!(err.starts_with("FORBIDDEN") && err.contains(why), "{}: {err}", d.name);
         assert!(run_allowed_for(&state, &window, &d.id).is_ok(), "{}: the window's own run is unchanged", d.name);
     }
     let harmless = saved(&state, "harmless", json!([node("v", json!({ "kind": "variables" }))]));
@@ -153,6 +153,10 @@ async fn a_drone_that_reads_a_credential_shows_an_agent_no_output() {
     let state = crate::server::tests::test_state();
     let keyed = saved(&state, "keyed", json!([node("g", json!({ "kind": "api", "method": "GET", "url": "https://example.com/x", "auth": { "vault": "secret-entry" } }))]));
     let plain = saved(&state, "plain", json!([]));
+    // The drones are the agent's own: it is the key, not the ownership, that keeps the output from it.
+    for d in [&keyed, &plain] {
+        made_by_opaz(&state, d);
+    }
     for (d, tag) in [(&keyed, "keyed"), (&plain, "plain")] {
         let row = crate::drone::types::DroneRun {
             id: format!("run-{tag}"),
@@ -167,7 +171,8 @@ async fn a_drone_that_reads_a_credential_shows_an_agent_no_output() {
         state.mstore.drone_run_insert(&row).unwrap();
     }
     // A drone that calls the keyed one passes its Response up as its own value: it is withheld too.
-    let caller = saved(&state, "caller", json!([node("c", json!({ "kind": "drone", "drone_id": keyed.id }))]));
+    let caller = saved(&state, "caller", json!([node("c", json!({ "kind": "drone", "drone": keyed.id }))]));
+    made_by_opaz(&state, &caller);
     let row = crate::drone::types::DroneRun {
         id: "run-caller".into(),
         drone_id: caller.id.clone(),
@@ -395,4 +400,47 @@ async fn a_called_drones_vault_key_is_held_to_the_agent_that_starts_it() {
     let err = crate::server::drone_fire::run_after_countdown(state.clone(), open_request(&asked)).await.unwrap_err();
     assert!(err.contains("Vault key"), "{err}");
     assert!(state.mstore.drone_runs_for(&other.id, 10).unwrap().is_empty(), "nothing started");
+}
+
+/// The window's own `rundrone` for an agent starts what `fire` would start now: a graph of the agent's that reaches outside waits for
+/// the person's countdown (which `fire` asks for), and is let through once this graph has been through it.
+#[tokio::test]
+async fn an_agents_own_run_call_follows_the_countdown_a_fire_asked_for() {
+    use crate::backend::rpc_types::RpcContext;
+    use crate::server::drone_handlers::run_allowed_for;
+    let state = crate::server::tests::test_state();
+    let agent = RpcContext { agent_id: "opaz".into(), ..Default::default() };
+    let d = saved(&state, "runs a command", json!([node("r", json!({ "kind": "run", "command": ["true"] }))]));
+    made_by_opaz(&state, &d);
+    assert!(run_allowed_for(&state, &agent, &d.id).unwrap_err().contains("Drone tool's fire"));
+    let hash = crate::drone::versions::graph_hash(&d.graph);
+    state.id_store.approval_set(&d.id, "opaz", &hash, 1).unwrap();
+    assert!(run_allowed_for(&state, &agent, &d.id).is_ok(), "this graph has been through the countdown");
+    let mut edited = state.id_store.drone_get(&d.id).unwrap().unwrap();
+    edited.graph.nodes.push(serde_json::from_value(node("v", json!({ "kind": "variables" }))).unwrap());
+    upsert_drone(&state, edited).unwrap();
+    assert!(run_allowed_for(&state, &agent, &d.id).is_err(), "an edit is a new graph");
+}
+
+/// What a run returned is shown to an agent for a drone that is its own and reads no Vault key, and kept from it for any other.
+#[tokio::test]
+async fn a_run_of_a_drone_that_is_not_the_agents_shows_it_no_output() {
+    let state = crate::server::tests::test_state();
+    let d = saved(&state, "someone else's", json!([]));
+    let row = crate::drone::types::DroneRun {
+        id: "run-theirs".into(),
+        drone_id: d.id.clone(),
+        status: "done".into(),
+        started_at: 1,
+        ended_at: 2,
+        block_states: Default::default(),
+        output: "{\"fetched\":\"private\"}".into(),
+        error: String::new(),
+    };
+    state.mstore.drone_run_insert(&row).unwrap();
+    let hidden = call(&state, "runs", json!({ "drone_id": d.id })).await.unwrap();
+    assert!(!hidden.to_string().contains("private") && hidden["output_withheld"].is_string(), "{hidden}");
+    made_by_opaz(&state, &d);
+    let shown = call(&state, "runs", json!({ "drone_id": d.id })).await.unwrap();
+    assert!(shown["runs"][0]["output"].as_str().unwrap().contains("private"), "{shown}");
 }
