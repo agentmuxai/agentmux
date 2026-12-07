@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { linkedModules, run, skipLine } from "./npm-ci.mjs";
+import { linkedModules, run, skipLine } from "./npm-ci-lib.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -77,6 +77,15 @@ describe("run", () => {
         expect(r.status).toBe(0);
         expect(r.stderr).toContain("npm ci skipped: node_modules is a link to");
         expect(readFileSync(join(first, "node_modules", "left-pad", "index.js"), "utf8")).toBe("module.exports = 1;");
+    });
+
+    it("says the same when the scripts folder is reached through a link (a clone under a junction)", () => {
+        const { second } = twoClones();
+        const viaLink = join(tmp, "scripts-link");
+        symlinkSync(here, viaLink, "junction");
+        const r = spawnSync(process.execPath, [join(viaLink, "npm-ci.mjs")], { cwd: second, encoding: "utf8" });
+        expect(r.status).toBe(0);
+        expect(r.stderr).toContain("npm ci skipped: node_modules is a link to");
     });
 });
 
