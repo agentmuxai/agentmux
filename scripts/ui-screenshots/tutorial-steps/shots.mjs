@@ -52,8 +52,12 @@ const defaultPaneBlock = (title) => `(() => {
 
 /** The CDP mouse events of one drag of the pointer from `from` to `to`, in steps so the page sees a drag and not a jump. */
 async function dragPointer(session, from, to) {
-    const mouse = (type, x, y, buttons) =>
-        session.send("Input.dispatchMouseEvent", { type, x, y, button: buttons ? "left" : "none", buttons, clickCount: buttons ? 1 : 0 });
+    // A release names the button that was let go (`buttons` is what is still held: none). Without it the page never sees the drag end, and the
+    // next click is spent finishing it (every frame that sends a prompt after the board is opened timed out on its first prompt).
+    const mouse = (type, x, y, buttons) => {
+        const left = buttons > 0 || type === "mouseReleased";
+        return session.send("Input.dispatchMouseEvent", { type, x, y, button: left ? "left" : "none", buttons, clickCount: left ? 1 : 0 });
+    };
     await mouse("mouseMoved", from.x, from.y, 0);
     await mouse("mousePressed", from.x, from.y, 1);
     const steps = 12;
@@ -126,9 +130,9 @@ function frameShot(tutorial, frame) {
             await session.setViewport(SCENE_VIEWPORT);
             await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": false, "notify:waiting:toast": false, "term:disablewebgl": true })`);
             await session.pressKey("Escape");
-            // What a frame never shows: the host's own status bar (its disk warning, its build tag), the editor's tooling banner and chip, and the resume preflight.
+            // What a frame never shows: the host's own status bar (its disk warning, its build tag), the editor's tooling banner and chip, the resume preflight, and a finished turn's "Worked" line (its time, tokens and cost).
             // First, so the layout the board is sized in is the layout of the picture.
-            await session.evaluate(`(() => { const s = document.createElement("style"); s.id = "tutorial-steps-style"; s.textContent = ".agent-resume-preflight, .editor-lsp-banner, .editor-lsp-status, .status-bar { display: none !important; }"; document.head.appendChild(s); })()`);
+            await session.evaluate(`(() => { const s = document.createElement("style"); s.id = "tutorial-steps-style"; s.textContent = ".agent-resume-preflight, .editor-lsp-banner, .editor-lsp-status, .status-bar, .agent-working-row--worked { display: none !important; }"; document.head.appendChild(s); })()`);
             // The agents the suite's setup makes for the picker are not in this tutorial: Swarm lists only the ones it is about.
             for (const name of PICKER_AGENTS) await deleteAgent(session, name);
             // What a scripted agent shows but cannot do (its Edit writes nothing) is written here, before the panes that show the file.
