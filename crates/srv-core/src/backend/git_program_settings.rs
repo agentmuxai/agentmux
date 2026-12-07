@@ -217,10 +217,11 @@ pub fn apply_for_spawn(env: &mut HashMap<String, String>, block_meta: &crate::ba
 
 /// [`apply_for_spawn`] for a command that runs in the WSL distro `distro` (`None`: on this machine). For a distro the
 /// environment carries [`wsl_entries`] and none of the `GIT_CONFIG_*` list or proxy command the caller named, and
-/// [`wsl_keys`] names what has to be listed in `WSLENV` for it to cross.
-pub fn apply_for_spawn_in(env: &mut HashMap<String, String>, block_meta: &crate::backend::obj::MetaMapType, distro: Option<&str>) {
+/// [`wsl_keys`] names what has to be listed in `WSLENV` for it to cross. Whether the settings were given: false for a
+/// folder the rule does not hold for, where `env` is left as it is.
+pub fn apply_for_spawn_in(env: &mut HashMap<String, String>, block_meta: &crate::backend::obj::MetaMapType, distro: Option<&str>) -> bool {
     if crate::backend::mcp_folder_rule::folder_of(block_meta).is_none() {
-        return;
+        return false;
     }
     match distro {
         None => {
@@ -232,6 +233,7 @@ pub fn apply_for_spawn_in(env: &mut HashMap<String, String>, block_meta: &crate:
             env.extend(wsl_entries(distro));
         }
     }
+    true
 }
 
 /// Whether `name` is one of the variables [`entries_over`] writes.

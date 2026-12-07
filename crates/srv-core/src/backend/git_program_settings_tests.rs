@@ -605,6 +605,6 @@ fn a_distro_that_gives_no_values_gets_the_neutral_ones() {
 #[test]
 fn a_shell_in_a_folder_the_rule_does_not_hold_for_is_left_as_it_is() {
     let mut env = HashMap::from([("A".to_string(), "1".to_string())]);
-    apply_for_spawn_in(&mut env, &crate::backend::obj::MetaMapType::new(), Some("Ubuntu"));
+    assert!(!apply_for_spawn_in(&mut env, &crate::backend::obj::MetaMapType::new(), Some("Ubuntu")), "and it says nothing was given");
     assert_eq!(env, HashMap::from([("A".to_string(), "1".to_string())]));
 }
