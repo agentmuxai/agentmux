@@ -566,27 +566,6 @@ pub fn spawn_serving_loops(
     );
 }
 
-/// How long a shutdown may take in all: the agents' teardown cap and a few seconds for the rest. A server that is not gone by
-/// then ends itself: a hung shutdown keeps the install, its port and the shared folder for as long as it lasts, and the
-/// upgrade helper or the person is waiting on the process.
-const SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(agentmux_common::process::SRV_APP_EXIT_CAP.as_secs() + 4);
-
-/// End the process when the shutdown has not finished in [`SHUTDOWN_DEADLINE`]. A thread of its own, not a task: what hangs may
-/// be the runtime itself. The process gives up its place among the writers of the shared folder only here, at the instant it
-/// ends (a srv that is still shutting down can still write, and keeps its place); the log line goes from another thread, so a
-/// blocked stderr cannot hold the exit.
-fn arm_shutdown_deadline() {
-    let _ = std::thread::Builder::new().name("shutdown-deadline".into()).spawn(|| {
-        std::thread::sleep(SHUTDOWN_DEADLINE);
-        let _ = std::thread::Builder::new().name("shutdown-deadline-log".into()).spawn(|| {
-            tracing::error!(seconds = SHUTDOWN_DEADLINE.as_secs(), "shutdown: did not finish in time; ending the process");
-        });
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        super::shared_guard::release_this_process();
-        std::process::exit(0);
-    });
-}
-
 /// What runs once the servers have stopped: this channel leaves the LAN, then every agent closes.
 pub async fn shut_down(
     state: &AppState,
