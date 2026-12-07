@@ -74,6 +74,11 @@ async function refresh(): Promise<void> {
     }
 }
 
+/** A message the pane made and the store has not taken: its id is the pane's own, not a store id, so it is no cursor. */
+export function isLocalOnly(m: ChatMessage): boolean {
+    return m.state === "sending" || m.state === "failed";
+}
+
 function byId(a: ChatMessage, b: ChatMessage): number {
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
@@ -87,9 +92,9 @@ function merge(list: ChatMessage[], incoming: ChatMessage): ChatMessage[] {
         return next;
     }
     // Pending messages stay at the end, where they were sent; stored ones are in id (time) order before them.
-    const stored = list.filter((m) => m.state !== "sending");
-    const pending = list.filter((m) => m.state === "sending");
-    return incoming.state === "sending" ? [...stored, ...pending, incoming] : [...stored, incoming].sort(byId).concat(pending);
+    const stored = list.filter((m) => !isLocalOnly(m));
+    const pending = list.filter(isLocalOnly);
+    return isLocalOnly(incoming) ? [...stored, ...pending, incoming] : [...stored, incoming].sort(byId).concat(pending);
 }
 
 function onChanged(event: ChatChanged): void {
@@ -162,7 +167,7 @@ export async function loadMessages(conversation: string): Promise<void> {
 export async function loadOlder(conversation: string): Promise<void> {
     const c = client();
     const shown = messages()[conversation];
-    const oldest = shown?.find((m) => m.state !== "sending");
+    const oldest = shown?.find((m) => !isLocalOnly(m));
     if (!c || !oldest) return;
     const page = await c.read({ conversation, before: oldest.id, limit: CHAT_PAGE });
     batch(() => {
@@ -255,7 +260,7 @@ export async function markRead(conversation: string, upTo: string): Promise<void
     const c = client();
     if (!c) return;
     const list = messages()[conversation] ?? [];
-    const last = [...list].reverse().find((m) => m.state !== "sending");
+    const last = [...list].reverse().find((m) => !isLocalOnly(m));
     if (last && upTo >= last.id) {
         setConversations((all) => all.map((x) => (x.id === conversation ? { ...x, unread: 0, mentions: 0 } : x)));
     }
@@ -269,7 +274,7 @@ export async function markRead(conversation: string, upTo: string): Promise<void
 /** The id the "new messages" divider goes before: the first of the other people's last `unread` messages, or null. */
 export function firstUnreadId(list: readonly ChatMessage[], unread: number, selfId: string | undefined): string | null {
     if (unread <= 0) return null;
-    const others = list.filter((m) => m.author.id !== selfId && m.state !== "sending");
+    const others = list.filter((m) => m.author.id !== selfId && !isLocalOnly(m));
     if (!others.length) return null;
     return others[Math.max(0, others.length - unread)].id;
 }

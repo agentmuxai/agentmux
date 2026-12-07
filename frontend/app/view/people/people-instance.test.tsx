@@ -12,7 +12,7 @@ const { createBlockSplitHorizontally, createBlock } = vi.hoisted(() => ({
 }));
 vi.mock("@/app/store/block-layout-actions", () => ({ createBlockSplitHorizontally, createBlock }));
 
-import { setChatClient } from "../chat/chat-client";
+import { ChatRefusal, setChatClient } from "../chat/chat-client";
 import { conversation, createFakeChat, ME, type FakeChat } from "../chat/chat-fake-client";
 import type { ChatPrincipal } from "../chat/chat-model";
 import { create } from "./people-instance";
@@ -262,5 +262,39 @@ describe("the People pane", () => {
         render(() => <instance.component ctx={host()} />);
         await screen.findByRole("log");
         expect(instance.liveTitle?.().text).toBe("People · general");
+    });
+
+    it("keeps the new-messages divider on the first message that was unread when it opened, as more arrive", async () => {
+        fake.arrive({ conversation: "gen", author: ann, body: "read already", created: Date.now() - 9000 });
+        fake.conversations[0].unread = 0;
+        fake.arrive({ conversation: "gen", author: ann, body: "first unread", created: Date.now() - 8000 });
+        setBlockMeta({ "chat:conversation": "gen" });
+        mount();
+        await screen.findByText("first unread");
+        const before = () => screen.getByRole("separator", { name: "New messages" }).nextElementSibling?.textContent ?? "";
+        expect(before()).toContain("first unread");
+        fake.arrive({ conversation: "gen", author: ann, body: "arrived later", created: Date.now() });
+        await screen.findByText("arrived later");
+        expect(before()).toContain("first unread");
+    });
+
+    it("puts a refused message back in the conversation it was written in, even when another is shown by then", async () => {
+        setBlockMeta({ "chat:conversation": "gen" });
+        mount();
+        const box = (await screen.findByLabelText("Write a message")) as HTMLTextAreaElement;
+        let refuse!: () => void;
+        const slow = new Promise<void>((r) => (refuse = r));
+        fake.post = async () => {
+            await slow;
+            throw new ChatRefusal("it holds a credential");
+        };
+        fireEvent.input(box, { target: { value: "key sk-123" } });
+        fireEvent.keyDown(box, { key: "Enter" });
+        // While it is out, the person moves to another conversation.
+        fireEvent.click(screen.getByRole("button", { name: /^Ann/ }));
+        await screen.findByLabelText("Write a message");
+        refuse();
+        await waitFor(() => expect(blockMeta()["chat:drafts"] ?? {}).toHaveProperty("gen", "key sk-123"));
+        expect((screen.getByLabelText("Write a message") as HTMLTextAreaElement).value).toBe("");
     });
 });

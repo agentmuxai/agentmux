@@ -176,7 +176,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
                     </header>
                     <ChatTimeline conversation={conversation()} active={ctx.visibility() === "active"} />
                     <Show when={conversation().kind !== "system"}>
-                        <ChatComposer conversation={conversation()} draft={drafts()[conversation().id] ?? ""} onDraft={(text) => onDraft(conversation().id, text)} />
+                        <ChatComposer conversation={conversation()} draft={drafts()[conversation().id] ?? ""} onDraft={onDraft} />
                     </Show>
                 </>
             )}

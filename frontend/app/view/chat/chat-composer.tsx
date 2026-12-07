@@ -18,7 +18,8 @@ export interface ChatComposerProps {
     conversation: ChatConversation;
     /** The saved draft of this conversation. */
     draft: string;
-    onDraft: (text: string) => void;
+    /** Keeps a draft for the conversation it was written in (not whichever is shown by the time it is kept). */
+    onDraft: (conversation: string, text: string) => void;
 }
 
 /** What to tell a person about a refusal: the store's own words, except the codes the pane itself knows. */
@@ -58,7 +59,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     function edit(value: string): void {
         setText(value);
         setRefused(null);
-        props.onDraft(value);
+        props.onDraft(props.conversation.id, value);
         chatSlots().onTyping?.(props.conversation.id);
         grow();
     }
@@ -68,16 +69,20 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         if (!value.trim() || busy()) return;
         setBusy(true);
         // Cleared at once, as the message shows in the timeline; restored when the store refuses it.
+        const id = props.conversation.id;
         setText("");
-        props.onDraft("");
+        props.onDraft(id, "");
         grow();
         try {
-            const result = await sendMessage(props.conversation.id, value);
+            const result = await sendMessage(id, value);
             if (result.ok === false) {
-                setText(value);
-                props.onDraft(value);
-                setRefused(refusalText(result.refused));
-                queueMicrotask(grow);
+                // The text goes back to the conversation it was written in, which may not be the one shown now.
+                props.onDraft(id, value);
+                if (props.conversation.id === id) {
+                    setText(value);
+                    setRefused(refusalText(result.refused));
+                    queueMicrotask(grow);
+                }
             }
         } finally {
             setBusy(false);

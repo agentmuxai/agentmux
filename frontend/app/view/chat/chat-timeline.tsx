@@ -11,7 +11,7 @@ import { Markdown } from "@/app/element/markdown";
 import { t } from "@/app/i18n/i18n";
 import type { ChatConversation, ChatMessage } from "./chat-model";
 import { chatSlots } from "./chat-slots";
-import { chatFailures, chatSelf, firstUnreadId, hasOlder, loadMessages, loadOlder, markRead, messagesOf, resendMessage } from "./chat-store";
+import { chatFailures, chatSelf, firstUnreadId, hasOlder, isLocalOnly, loadMessages, loadOlder, markRead, messagesOf, resendMessage } from "./chat-store";
 import { buildTimeline, dayOf } from "./chat-timeline-model";
 
 const NEAR_BOTTOM_PX = 48;
@@ -72,14 +72,14 @@ export function ChatTimeline(props: ChatTimelineProps): JSX.Element {
     const [failed, setFailed] = createSignal(false);
     const [atBottom, setAtBottom] = createSignal(true);
     const [behind, setBehind] = createSignal(0);
-    // How many were unread when this conversation was opened: the divider stays where it was, as the counts fall.
-    const [unreadAtOpen, setUnreadAtOpen] = createSignal(0);
+    // The first message unread when this conversation was opened: the divider stays on it as the counts fall and as
+    // more arrive (a count would move it forward with every arrival).
+    const [unreadFrom, setUnreadFrom] = createSignal<string | null>(null);
     const [loadingOlder, setLoadingOlder] = createSignal(false);
 
     // The id as its own memo: the conversation object is replaced as counts change, the id is not.
     const conversationId = createMemo(() => props.conversation.id);
     const list = createMemo(() => messagesOf(conversationId()));
-    const unreadFrom = createMemo(() => firstUnreadId(list(), unreadAtOpen(), chatSelf()?.id));
     const items = createMemo(() => buildTimeline(list(), unreadFrom()));
 
     const toBottom = () => {
@@ -93,9 +93,15 @@ export function ChatTimeline(props: ChatTimelineProps): JSX.Element {
                 setReady(false);
                 setFailed(false);
                 setBehind(0);
-                setUnreadAtOpen(props.conversation.unread);
+                const unreadAtOpen = props.conversation.unread;
+                setUnreadFrom(null);
                 void loadMessages(id)
                     .then(() => {
+                        // Still the same conversation: a slow read must not set the divider for the one shown now.
+                        if (conversationId() !== id) return;
+                        setUnreadFrom(firstUnreadId(list(), unreadAtOpen, chatSelf()?.id));
+                        seen = list().length;
+                        seenFor = id;
                         setReady(true);
                         queueMicrotask(() => {
                             const divider = scroller?.querySelector<HTMLElement>(".chat-unread");
@@ -111,19 +117,24 @@ export function ChatTimeline(props: ChatTimelineProps): JSX.Element {
 
     // A message that arrives: follow it when the reader is at the newest message; otherwise say how many are below.
     let seen = 0;
+    let seenFor = "";
     createEffect(
         on(list, (now) => {
+            // Another conversation's messages are not arrivals: start counting from them.
+            if (seenFor !== conversationId()) {
+                seenFor = conversationId();
+                seen = now.length;
+                return;
+            }
             const added = Math.max(0, now.length - seen);
-            const first = seen === 0;
             seen = now.length;
-            if (!ready() || first || added === 0) return;
+            if (!ready() || added === 0) return;
             if (atBottom()) queueMicrotask(toBottom);
             else setBehind((n) => n + added);
         }),
     );
-    createEffect(on(conversationId, () => (seen = 0)));
 
-    const lastStored = () => [...list()].reverse().find((m) => m.state !== "sending")?.id;
+    const lastStored = () => [...list()].reverse().find((m) => !isLocalOnly(m))?.id;
     const isVisible = () => typeof document === "undefined" || document.visibilityState !== "hidden";
     createEffect(() => {
         const last = lastStored();

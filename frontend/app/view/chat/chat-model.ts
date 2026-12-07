@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// What the Chat pane reads and shows (SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md §3.2, §4.1). These mirror the types the
+// What the Chat pane reads and shows (the Chat spec §3.2, §4.1). These mirror the types the
 // store's RPC returns (chat.list, chat.read, chat:changed); the pane works on these and a client (chat-client.ts) maps the
 // wire onto them, so a change in the wire is one file.
 

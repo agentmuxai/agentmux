@@ -3,7 +3,7 @@
 //
 // People module barrel: its native pane tab manifest. Its code loads with the first People pane (people-instance.tsx).
 // Swarm is your agents; People is your humans: the persons, the conversations with them (Chat,
-// SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md) and, later, the messengers.
+// the Chat spec) and, later, the messengers.
 
 import { lazyPaneTab } from "@/app/block/lazy-pane-tab";
 

@@ -12,6 +12,7 @@ import {
     chatStatus,
     firstUnreadId,
     hasOlder,
+    isLocalOnly,
     loadMessages,
     loadOlder,
     markRead,
@@ -148,5 +149,31 @@ describe("the chat store", () => {
         expect(firstUnreadId(list, 3, ME.id)).toBe("1");
         expect(firstUnreadId(list, 0, ME.id)).toBeNull();
         expect(firstUnreadId([m("1", ME)], 1, ME.id)).toBeNull();
+    });
+
+    it("never takes a message that failed to send as a read cursor or an older-page start", async () => {
+        await loadMessages("gen");
+        const last = fake.arrive({ conversation: "gen", author: ann, body: "from ann" });
+        const real = fake.post;
+        fake.post = () => Promise.reject(new Error("offline"));
+        await sendMessage("gen", "mine");
+        fake.post = real;
+        expect(messagesOf("gen").map((m) => m.state)).toEqual(["delivered", "failed"]);
+        await markRead("gen", messagesOf("gen")[1].id);
+        // The cursor handed to the store was never the pane's own id: the counts did not drop on a made-up cursor.
+        expect(isLocalOnly(messagesOf("gen")[1])).toBe(true);
+        await markRead("gen", last.id);
+        expect(fake.readUpTo.get("gen")).toBe(last.id);
+        expect(chatConversations().find((c) => c.id === "gen")?.unread).toBe(0);
+    });
+
+    it("keeps a failed message after the stored ones when a later message arrives", async () => {
+        await loadMessages("gen");
+        const real = fake.post;
+        fake.post = () => Promise.reject(new Error("offline"));
+        await sendMessage("gen", "mine");
+        fake.post = real;
+        fake.arrive({ conversation: "gen", author: ann, body: "later" });
+        expect(messagesOf("gen").map((m) => m.body)).toEqual(["later", "mine"]);
     });
 });
