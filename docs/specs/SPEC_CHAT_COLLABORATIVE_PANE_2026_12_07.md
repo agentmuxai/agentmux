@@ -1,6 +1,7 @@
 # Spec: Chat, conversations in the People pane: channels, private messages and group messages
 
-Task #49450 (spec), build #49451. Author: Jory@narko, 2026-12-07. Status: draft, for the operator's "looks good".
+Task #49450 (spec), build #49451. Author: Jory@narko, 2026-12-07.
+**Status:** active. Approved by the operator on 2026-12-07; the build is #49451 (PR 1 is the store and the `chat.*` commands).
 Related: `SPEC_AGENT_COORDINATION_CHANNEL_2026_10_15.md` (the repository channel: bridged, section 3.1),
 `SPEC_JEKT_DELIVERY_STATES_AND_MAILBOX_2026_10_01.md` (delivery, states, mailbox: reused, section 4.3),
 `SPEC_CHEAPER_FLEET_MESSAGING_2026_10_30.md` (bulletins, no-ack rules: kept, section 3.5),
