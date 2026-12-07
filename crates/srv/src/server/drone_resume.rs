@@ -52,11 +52,13 @@ pub(crate) async fn resume_runs(state: &AppState, ledger: Option<&Arc<RunLedger>
                         continue;
                     }
                 };
+                // What the graph this run goes on with reads, before it is moved (the saved drone may no longer read it).
+                let graph_reads_vault = !crate::server::drone_agent::tree_entries(state, &graph).is_empty();
                 match resume_drone(graph, checkpoint, persist, replay).await {
                     Ok(handle) => {
                         let ledger_run = ledger.and_then(|l| l.open_run_of_drone(&run.id).map(|id| (l.clone(), id)));
                         tracing::info!(run_id = %run.id, drone_id = %run.drone_id, step, "drone: taking a run up again after the restart");
-                        let reads_vault = crate::server::chat_drones::saved_reads_vault(state, &run.drone_id);
+                        let reads_vault = graph_reads_vault || crate::server::chat_drones::saved_reads_vault(state, &run.drone_id);
                         crate::server::drone_handlers::spawn_run_drain(state, handle, run.drone_id.clone(), run.started_at, ledger_run, reads_vault);
                         resumed.insert(run.id);
                     }
