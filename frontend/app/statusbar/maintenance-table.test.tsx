@@ -44,7 +44,6 @@ function state(over: Fix = {}): MaintenanceState {
         downloadBlocked: none,
         startError: none,
         standing: () => "v0.60.35 is up to date (checked 01:30 PM)",
-        checking: () => false,
         checkError: none,
         storeLagging: () => false,
         storeBusy: () => false,

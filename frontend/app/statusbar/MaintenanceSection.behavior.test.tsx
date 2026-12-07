@@ -362,16 +362,41 @@ describe("a Microsoft Store install", () => {
 });
 
 describe("Check for update", () => {
-    it("says where this AgentMux stands, and checks, with the button busy meanwhile", async () => {
+    it("says where this AgentMux stands, and checks, with the button pending meanwhile", async () => {
         feed({ state: "up-to-date", current: "0.59.27", latest: "0.59.27", checked_ms: 1, install: "windows-setup", can_download: false });
         await mount();
         look("up to date");
         h.check = AVAILABLE;
         fireEvent.click(screen.getByRole("button", { name: "Check for update" }));
+        // The kit's own pending state holds it, with the label it had: no "Checking…" swap, and no width jump.
+        const button = screen.getByRole("button", { name: "Check for update" }) as HTMLButtonElement;
+        expect(button.textContent).toBe("Check for update");
+        expect(button.dataset.pending).toBe("true");
+        expect(button.getAttribute("aria-busy")).toBe("true");
+        expect(button.disabled).toBe(false);
         look("checking");
         await flush();
         look("a release found");
         await snapshot("check-ok");
+    });
+
+    it("locks with the kit's pending state while a check runs, so a second press does nothing", async () => {
+        feed({ state: "up-to-date", current: "0.59.27", latest: "0.59.27", checked_ms: 1, install: "windows-setup", can_download: false });
+        await mount();
+        let finish!: (v: unknown) => void;
+        h.check = new Promise((r) => (finish = r));
+        const button = () => screen.getByRole("button", { name: "Check for update" }) as HTMLButtonElement;
+        fireEvent.click(button());
+        await flush();
+        // Locked and busy, not disabled: it keeps its look and its focus while the check runs (SPEC_BUTTON_PRESSED… §4.3).
+        expect(button().disabled).toBe(false);
+        expect(button().dataset.pending).toBe("true");
+        fireEvent.click(button());
+        await flush();
+        expect(T.filter((line) => line.startsWith("rpc AppUpdateCheck"))).toHaveLength(1);
+        finish(h.status);
+        await flush();
+        expect(button().dataset.pending).toBeUndefined();
     });
 
     it("shows why a check failed, and a development build links to the latest release", async () => {
