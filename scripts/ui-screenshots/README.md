@@ -88,7 +88,10 @@ AGENTMUX_HOME_OVERRIDE=<that folder> DEMO_DIR=<demo folder>/acme-web LANDING_CHR
 ```
 
 `DEMO_DIR` is the `acme-web` folder `demo-env.mjs` made; the scene projects (`acme-orders`, `acme-ledger`) are written beside it.
-`LANDING_CHROME_ZOOM` is the chrome zoom factor, so six to eight panes read. A scene is captured once; the landing's
+The tool paths and the terminal prompt in a frame show this folder, so give it a short name that reads as invented and sits outside
+the home folder (`C:/acme/acme-web`, `/opt/acme/acme-web`): a path such as `C:/Users/Public/scenes12345/demo/acme-web` ends up in the picture.
+`LANDING_CHROME_ZOOM` is the chrome zoom factor, so six to eight panes read. The runner turns the "waiting for you" toast off
+and hides the "will start a new conversation" notice (the scripted agents have no saved session behind them) for the capture. A scene is captured once; the landing's
 `public/screenshots/manifest.json` then crops the details it needs out of that one capture with a `crop` rectangle (fractions
 of the image: `{ "x": 0.5, "y": 0, "width": 0.5, "height": 0.6 }`), and `publish.mjs --landing` encodes each crop at its
 `width`. Look at every frame before publishing it, as for any shot.
