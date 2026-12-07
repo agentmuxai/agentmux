@@ -9,7 +9,7 @@
 //! names a directory AgentMux owns, with one hook in it: `pre-push`. That hook scans what the push would publish
 //! (the publish guard's own scan, when `gh-agent` has written one) and refuses a push that adds a file the
 //! committed `.gitattributes` marks `filter=lfs` as anything but a Git LFS pointer, since `git-lfs` is not run in
-//! such a folder (its in-tree `.gitattributes` are not read). The repository's own hooks are not run, and no other hook is there.
+//! such a folder (the `.gitattributes` in its tree are not read). The repository's own hooks are not run, and no other hook is there.
 //!
 //! The directory also holds `_diff`, the program `diff.external` names: git calls it for each changed file, and it
 //! draws the patch with git's own `diff --no-index`, so a `git diff` still shows its patch and no diff program the
@@ -55,7 +55,9 @@ lfs_in_commit() {
 feed | while read -r lref lsha rref rsha; do
   [ -n "$lsha" ] || continue
   case "$lsha" in *[!0]*) ;; *) continue ;; esac
-  case "$rsha" in ''|*[!0]*) range="$rsha..$lsha" ;; *) range="$lsha --not --remotes" ;; esac
+  # An old remote sha this clone does not have (the branch moved) gives no range: look at what no remote has.
+  range="$lsha --not --remotes"
+  case "$rsha" in ''|*[!0]*) if git cat-file -e "$rsha^{commit}" 2>/dev/null; then range="$rsha..$lsha"; fi ;; esac
   for c in $(git rev-list -n 200 $range 2>/dev/null); do
     lfs_in_commit "$c" || exit 1
   done

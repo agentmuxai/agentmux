@@ -34,7 +34,10 @@
 //! - `attr.tree` the empty tree: the `.gitattributes` files in the folder's tree are not read, so no `filter`, `diff`
 //!   or `merge` driver they name is run;
 //! - `core.attributesFile` the null device: the attributes file the folder's configuration names is not read. This
-//!   also means the person's own global attributes file is not read by a host agent in such a folder. It is given always: `attr.tree` is git 2.43 and later, and an older
+//!   also means the person's own global attributes file is not read by a host agent in such a folder.
+//!
+//! The settings cover the attributes in the folder's tree and the attributes file the configuration names. Attributes
+//! kept inside the repository's own `.git` directory are protected with that directory. It is given always: `attr.tree` is git 2.43 and later, and an older
 //!   git ignores the key, so there (or when the version cannot be read) one warning is logged and the folder's
 //!   attributes are still read. Tested on git 2.52.
 //!

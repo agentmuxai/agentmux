@@ -785,6 +785,15 @@ fn a_push_that_adds_a_plain_file_where_the_attributes_name_lfs_is_refused_and_a_
     let refused = folder.git(&["push", "origin", "HEAD:refs/heads/plain"], &given);
     assert!(refused.contains("big.bin is marked filter=lfs but is not a Git LFS pointer"), "{refused}");
     assert!(!folder.git(&["ls-remote", "origin", "refs/heads/plain"], &given).contains("refs/heads/plain"), "nothing was pushed");
+
+    // A branch that moved on the remote to a commit this clone does not have is checked the same way.
+    let (remote, ident) = (folder.dir.path().join("remote.git"), HashMap::from([("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@example.invalid"), ("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@example.invalid")].map(|(k, v)| (k.to_string(), v.to_string()))));
+    let out = |args: &[&str], env: &HashMap<String, String>| String::from_utf8_lossy(&run_git(&remote, folder.dir.path(), args, env).stdout).trim().to_string();
+    let tree = out(&["mktree"], &HashMap::new());
+    let elsewhere = out(&["commit-tree", &tree, "-m", "elsewhere"], &ident);
+    out(&["update-ref", "refs/heads/moved", &elsewhere], &HashMap::new());
+    let refused = folder.git(&["push", "--force", "origin", "HEAD:refs/heads/moved"], &given);
+    assert!(refused.contains("big.bin is marked filter=lfs but is not a Git LFS pointer"), "an unknown old remote sha does not let it through: {refused}");
 }
 
 #[test]
@@ -809,6 +818,24 @@ fn an_attributes_file_the_folders_config_names_binds_no_driver_with_the_settings
 ").unwrap();
     folder.git(&["add", "y.dat"], &given);
     assert_eq!(folder.ran(), Vec::<String>::new(), "with the settings it binds none");
+}
+
+/// What the settings do not change: attributes kept in the repository's own git directory still bind a driver, so the
+/// result follows the protection of that directory. A later change to that protection flips this test.
+#[test]
+fn info_attributes_follow_the_git_dir() {
+    let (folder, home) = (Folder::new(), tempfile::tempdir().unwrap());
+    let script = folder.script();
+    let _ = folder.git(&["config", "--unset", "core.fsmonitor"], &HashMap::new());
+    let info = folder.repo().join(".git").join("info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(info.join("attributes"), "*.dat filter=fi\n").unwrap();
+    folder.git(&["config", "filter.fi.clean", &format!("sh {script} clean")], &HashMap::new());
+    let given = as_env(entries_with(none, &HashMap::new(), &neutral_of(home.path(), None)));
+    std::fs::write(folder.repo().join("z.dat"), "z\n").unwrap();
+    folder.forget();
+    folder.git(&["add", "z.dat"], &given);
+    assert_eq!(folder.ran(), vec!["clean".to_string()], "the driver bound in the git directory's own attributes runs");
 }
 
 #[test]
