@@ -4,10 +4,6 @@
 # CEF_PATH is platform-specific — set per-developer or per-CI environment, not here.
 # Windows example: CEF_PATH = "C:/Systems/cef-runtime/cef_148.0.0_windows_x86_64"
 CMAKE_MAKE_PROGRAM = { value = "C:/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe", force = false }
-# Test threads get 8 MiB, not Rust's 2 MiB default. The drone executor's futures are large in a debug build and the tests poll them on the
-# test thread: its replay tests overflow a 1.5 MiB stack, so 2 MiB has little room (the nightly overflowed once, in
-# a_for_each_that_is_stubbed_is_as_tainted_as_it_was). `force = false`: a RUST_MIN_STACK set by the caller or by CI wins.
-RUST_MIN_STACK = { value = "8388608", force = false }
 
 # Static CRT linking for Windows MSVC targets.
 # Embeds VCRUNTIME140.dll into the binary so it runs on bare Windows
