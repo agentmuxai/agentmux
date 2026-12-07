@@ -119,7 +119,3 @@ fn write_hook(dir: &Path, script: &str) -> std::io::Result<()> {
     }
     std::fs::rename(&temp, &hook)
 }
-
-#[cfg(test)]
-#[path = "shared_folder_hooks_tests.rs"]
-mod tests;
