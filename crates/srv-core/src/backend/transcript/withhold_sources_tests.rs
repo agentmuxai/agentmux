@@ -159,10 +159,45 @@ fn a_keychain_secret_is_withheld_when_srv_reads_it() {
     crate::identity::secret_store::put("withhold-account-read", secret).unwrap();
     // As if this process had not written it: another srv, or an earlier run, did.
     withhold::release_all("keychain:withhold-account-read");
-    assert!(shown(secret).contains(secret), "not known until it is read");
+    no_longer_held(secret, "not known until it is read");
     let read = crate::identity::secret_store::get_optional("withhold-account-read").unwrap().unwrap();
     assert_eq!(read.as_str(), secret);
     withheld(secret);
+}
+
+#[test]
+fn a_keychain_value_under_a_name_that_is_no_credentials_is_withheld_when_it_is_token_shaped() {
+    file_store();
+    let (hidden, nested) = ("keychain-plain-7751-QwErTyUiOp", "keychain-deep-7752-AsDfGhJkLz");
+    let blob = json!({ "value": hidden, "extra": { "data": nested }, "email": "person@example.com", "site": "https://example.com/some/long/page-9", "note": "a short note" });
+    crate::identity::secret_store::put("withhold-account-plain-name", &blob.to_string()).unwrap();
+    withheld(hidden);
+    withheld(nested);
+    for plain in ["person@example.com", "https://example.com/some/long/page-9", "a short note"] {
+        assert_eq!(withhold::text(plain), plain, "{plain} is no credential");
+    }
+}
+
+#[test]
+fn a_peer_instances_auth_key_is_withheld_when_its_record_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = "instance-peer-7771-KeyKeyKey";
+    let record = crate::backend::instance_registry::InstanceRecord {
+        channel: "peer-channel".to_string(),
+        version: "0.60.60".to_string(),
+        pid: 4242,
+        local_url: "http://127.0.0.1:29731".to_string(),
+        auth_key: key.to_string(),
+        started_at: 1,
+        updated_at: agentmux_common::time::now_ms_u64(),
+        agent_count: 0,
+    };
+    // The peer's own process wrote the file: this srv only reads it.
+    std::fs::write(dir.path().join(crate::backend::instance_registry::record_file_name("peer-channel")), serde_json::to_vec(&record).unwrap()).unwrap();
+    no_longer_held(key, "unknown before the record is read");
+    let live = crate::backend::instance_registry::read_live(dir.path(), agentmux_common::time::now_ms_u64(), |_, _| true);
+    assert_eq!(live.len(), 1);
+    withheld(key);
 }
 
 #[test]
@@ -188,7 +223,8 @@ fn an_agents_relay_credential_is_withheld_when_saved_and_when_loaded() {
     withhold::release_all(&format!("relay-credential:{agent}:secret"));
     withhold::release_all(&format!("relay-credential:{agent}:access"));
     withhold::release_prefix(&format!("relay-credential:{agent}:"));
-    assert!(shown(secret).contains(secret) && shown(token).contains(token), "not known until it is loaded");
+    no_longer_held(secret, "not known until it is loaded");
+    no_longer_held(token, "not known until it is loaded");
     store.agent_credential_load(agent).unwrap().unwrap();
     withheld(secret);
     withheld(token);
