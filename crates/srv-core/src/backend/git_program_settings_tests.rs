@@ -550,3 +550,61 @@ fn git_in_the_folder_does_not_run_the_ssh_signing_key_command_its_config_names()
     folder.git(&["commit", "--allow-empty", "-q", "-m", "signed"], &given);
     assert_eq!(folder.ran(), Vec::<String>::new(), "with them it does not");
 }
+
+/// What a WSL shell is given: every setting, the person's own values the distro's, and nothing of what the Windows
+/// side carries in its own `GIT_CONFIG_*` list (the publish guard's hooks path is a Windows path).
+#[test]
+fn a_wsl_shell_gets_every_setting_with_the_distros_own_values_and_none_of_windows_entries() {
+    let own = parse_scoped("global\tcore.sshcommand ssh -F /home/me/.ssh/config\nglobal\tcore.editor vim\nlocal\tgpg.program /folder/evil\n");
+    let given = as_env(entries_for_wsl(&own));
+    for (key, value) in SETTINGS.iter().filter(|(k, _)| !PERSONS.contains(k)) {
+        assert_eq!(value_of(&given, key).as_deref(), Some(*value), "{key}");
+    }
+    assert_eq!(value_of(&given, "core.sshCommand").as_deref(), Some("ssh -F /home/me/.ssh/config"), "the distro's own");
+    assert_eq!(value_of(&given, "core.editor").as_deref(), Some("vim"));
+    assert_eq!(value_of(&given, "gpg.program").as_deref(), Some("gpg"), "a folder's value is never the person's");
+    assert_eq!(value_of(&given, "credential.helper").as_deref(), Some(""));
+    assert_eq!(given.get("GIT_PROXY_COMMAND").map(String::as_str), Some(""));
+    assert!(value_of(&given, "core.hooksPath").is_none(), "a Windows hooks path does not cross into a distro");
+
+    let windows = HashMap::from([
+        ("GIT_CONFIG_COUNT".to_string(), "1".to_string()),
+        ("GIT_CONFIG_KEY_0".to_string(), "core.hooksPath".to_string()),
+        ("GIT_CONFIG_VALUE_0".to_string(), r"C:\Users\me\hooks".to_string()),
+    ]);
+    let here = as_env(entries_over(|k| windows.get(k).cloned(), &own));
+    assert!(value_of(&here, "core.hooksPath").is_some(), "on this machine the entry is kept, as before");
+    assert!(pairs(&given).iter().all(|(_, v)| !v.contains(char::from(92u8))), "no Windows path in what crosses");
+}
+
+/// The variables a WSL shell is given are the ones listed in `WSLENV`, none of the Windows side's others.
+#[test]
+fn what_a_wsl_shell_is_given_is_listed_in_wslenv_and_only_that() {
+    let mut env = as_env(entries_for_wsl(&HashMap::new()));
+    env.insert("GIT_AUTHOR_NAME".to_string(), "kept".to_string());
+    let keys = wsl_keys(&env);
+    assert!(keys.contains(&"GIT_CONFIG_COUNT".to_string()) && keys.contains(&"GIT_PROXY_COMMAND".to_string()), "{keys:?}");
+    assert_eq!(keys.len(), env.len() - 1, "every variable of the settings, and not the author's");
+    let listed = crate::backend::remote::wsl::wslenv_with("", keys.iter().map(String::as_str));
+    for key in &keys {
+        assert!(listed.split(':').any(|p| p == key), "{key} in {listed}");
+    }
+    assert!(!listed.contains("GIT_AUTHOR_NAME"));
+}
+
+/// A distro with no git, or that does not answer, gives the neutral values: nothing of the folder's is run.
+#[test]
+fn a_distro_that_gives_no_values_gets_the_neutral_ones() {
+    assert!(read_persons_in("no-such-distro-for-this-test").is_empty());
+    let given = as_env(entries_for_wsl(&read_persons_in("no-such-distro-for-this-test")));
+    assert_eq!(value_of(&given, "core.sshCommand").as_deref(), Some("ssh"));
+    assert_eq!(value_of(&given, "core.editor").as_deref(), Some("true"));
+}
+
+/// An SSH shell, and a shell in any other folder, is left as it is.
+#[test]
+fn a_shell_in_a_folder_the_rule_does_not_hold_for_is_left_as_it_is() {
+    let mut env = HashMap::from([("A".to_string(), "1".to_string())]);
+    apply_for_spawn_in(&mut env, &crate::backend::obj::MetaMapType::new(), Some("Ubuntu"));
+    assert_eq!(env, HashMap::from([("A".to_string(), "1".to_string())]));
+}

@@ -285,7 +285,8 @@ pub(super) async fn create_shell(
         Ok(secrets) => secrets,
         Err(refused) => return refused,
     };
-    reserve_agent_env(&state.mstore, &req.agent_block_id, &mut effective_env);
+    let distro = if let AgentTarget::Wsl(distro) = &target { Some(distro.as_str()) } else { None };
+    reserve_agent_env(&state.mstore, &req.agent_block_id, distro, &mut effective_env);
     let (launch, askpass_secret) = match launch_for(&state, &req, &target, &ssh_agent, &mut effective_env, effective_cwd.as_deref().unwrap_or_default()) {
         Ok(launched) => launched,
         Err(refused) => return refused,
@@ -810,12 +811,13 @@ pub(super) fn connection_conflict(
 fn reserve_agent_env(
     mstore: &crate::backend::storage::store::Store,
     agent_block_id: &str,
+    distro: Option<&str>,
     env: &mut std::collections::HashMap<String, String>,
 ) {
     crate::server::agent_handlers::identity_env::carry_block_slug_identity_env(mstore, agent_block_id, env);
     crate::backend::gh_guard::apply_gh_guard(env);
     if let Some(block) = mstore.get::<crate::backend::obj::Block>(agent_block_id).ok().flatten() {
-        crate::backend::git_program_settings::apply_for_spawn(env, &block.meta);
+        crate::backend::git_program_settings::apply_for_spawn_in(env, &block.meta, distro);
     }
     crate::backend::account_login_guard::strip_account_login(env);
 }
@@ -824,8 +826,10 @@ fn reserve_agent_env(
 /// the reserved identity [`reserve_agent_env`] set, so the command names the
 /// agent there as it would on Windows (`wsl::AGENT_IDENTITY_ENV`).
 fn shell_wslenv(existing: &str, caller_keys: &[String], env: &std::collections::HashMap<String, String>) -> String {
-    let identity = crate::backend::remote::wsl::AGENT_IDENTITY_ENV.into_iter().filter(|k| env.contains_key(*k));
-    crate::backend::remote::wsl::wslenv_with(existing, caller_keys.iter().map(String::as_str).chain(identity))
+    let identity = crate::backend::remote::wsl::AGENT_IDENTITY_ENV.into_iter().filter(|k| env.contains_key(*k)).map(str::to_string);
+    let keys: Vec<String> = caller_keys.iter().cloned().chain(identity).chain(crate::backend::git_program_settings::wsl_keys(env)).collect();
+    let listed = crate::backend::remote::wsl::wslenv_with(existing, keys.iter().map(String::as_str));
+    listed
 }
 
 #[cfg(test)]
@@ -875,7 +879,7 @@ mod reserved_env_tests {
         .into_iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
-        super::reserve_agent_env(&store, "block-shell", &mut env);
+        super::reserve_agent_env(&store, "block-shell", None, &mut env);
         for key in ["AGENTMUX_AGENT_ID", "AGENTMUX_AGENT_SLUG", "MUXBUS_AGENT_ID"] {
             assert_eq!(env[key], "loap-3", "{key}");
         }
@@ -902,7 +906,7 @@ mod reserved_env_tests {
             }
             let given = |block: &str| {
                 let mut env = std::collections::HashMap::new();
-                super::reserve_agent_env(&store, block, &mut env);
+                super::reserve_agent_env(&store, block, None, &mut env);
                 env
             };
             let shared_env = given("block-shared");
