@@ -26,7 +26,13 @@
 //! - `credential.helper` empty, first of the entries, which clears every helper the files named, so the helpers the
 //!   environment lists after it (the GitHub broker's, under `credential.<url>.helper`) are the only ones; a
 //!   `credential.helper` the environment itself lists is left;
-//! - `GIT_PROXY_COMMAND` empty (no proxy command), unless the environment already has a value.
+//! - `GIT_PROXY_COMMAND` empty (no proxy command), unless the environment already has a value;
+//! - `diff.external` empty: no program the folder names runs for a diff;
+//! - `core.hooksPath` the directory of [`shared_folder_hooks`]: the one `pre-push` hook of the publish guard and the
+//!   Git LFS check, and none of the repository's own hooks;
+//! - `attr.tree` the empty tree: the `.gitattributes` of the folder are not read, so no `filter`, `diff` or `merge`
+//!   driver the folder's attributes name is run. `attr.tree` is git 2.43 and later: below that, one warning is logged
+//!   and the other settings are given as usual. Tested on git 2.52.
 //!
 //! A WSL shell of such an agent gets the same settings through `WSLENV` ([`wsl_entries`]): the person's own values
 //! are read from the distro's own system and global configuration, never from Windows, and nothing else of the
@@ -40,6 +46,7 @@ use std::time::{Duration, Instant};
 
 use agentmux_common::win32::NoWindow;
 
+use crate::backend::shared_folder_hooks;
 use crate::backend::publish_guard::{declared_count, git_config_entries, git_config_has_value, git_config_prepend, git_config_slots, HOOKS_PATH_KEY, MAX_CARRIED, MAX_ENTRIES};
 
 /// The settings that name a program, and the value that runs none of the folder's.
@@ -56,7 +63,71 @@ const SETTINGS: &[(&str, &str)] = &[
     ("gpg.x509.program", "gpgsm"),
     ("gpg.ssh.defaultKeyCommand", "true"),
     ("protocol.ext.allow", "never"),
+    ("diff.external", ""),
 ];
+/// The first git that reads `attr.tree`.
+const ATTR_TREE_FROM: (u32, u32) = (2, 43);
+/// The empty tree: `attr.tree` of it means no attributes from the folder.
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+/// What a distro's git is told to read hooks from when the real directory cannot be named there: no such directory,
+/// so no hook runs.
+const NO_HOOKS: &str = "/dev/null";
+
+/// The settings of [`entries_with`] beyond the list of programs: the hooks directory, and whether `attr.tree` is set.
+#[derive(Debug, Clone, Default)]
+pub struct Neutral {
+    /// The value of `core.hooksPath`; none leaves it as the environment has it.
+    pub hooks_path: Option<String>,
+    /// Whether `attr.tree` is set to the empty tree (the git there reads it).
+    pub attr_tree: bool,
+}
+
+/// The first two numbers of `git --version` output (`git version 2.52.0.windows.1`).
+pub fn parse_git_version(text: &str) -> Option<(u32, u32)> {
+    let rest = text.trim().strip_prefix("git version ")?;
+    let mut parts = rest.split('.').map(|p| p.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<u32>().ok());
+    Some((parts.next()??, parts.next()??))
+}
+
+/// Whether a git of `version` reads `attr.tree`; when it does not (or is not known), one warning for `place`.
+fn attr_tree_for(version: Option<(u32, u32)>, place: &str) -> bool {
+    if version.is_some_and(|v| v >= ATTR_TREE_FROM) {
+        return true;
+    }
+    static SAID: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+    if SAID.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(place.to_string()) {
+        tracing::warn!(?version, place, "git program settings: this git does not read attr.tree (2.43 and later), so the folder's attributes are still read; the other settings are given");
+    }
+    false
+}
+
+/// The version of the git on this machine, read once.
+fn local_git_version() -> Option<(u32, u32)> {
+    static VERSION: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
+    *VERSION.get_or_init(|| {
+        let mut cmd = std::process::Command::new("git");
+        cmd.arg("--version");
+        cmd.no_window();
+        crate::backend::pane_env::sanitize_external_std_command(&mut cmd);
+        cmd.output().ok().and_then(|out| parse_git_version(&String::from_utf8_lossy(&out.stdout)))
+    })
+}
+
+/// The directory `gh-agent` wrote its hooks to, as `env` and this process name it, if it is there.
+fn guard_hooks_dir(env: &HashMap<String, String>) -> Option<std::path::PathBuf> {
+    crate::backend::publish_guard::hooks_dir_for(env, |k| std::env::var(k).ok())
+}
+
+/// [`Neutral`] for git on this machine, where the publish guard is looked for in `env`.
+pub fn neutral_here(env: &HashMap<String, String>) -> Neutral {
+    let dir = shared_folder_hooks::dir_in(&crate::backend::gh_guard::guard_config_home(), guard_hooks_dir(env).as_deref(), false);
+    Neutral { hooks_path: Some(dir.to_string_lossy().into_owned()), attr_tree: attr_tree_for(local_git_version(), "this machine") }
+}
+
+/// The settings for git on this machine on top of the entries `get` sees, for a shell whose environment is `env`.
+pub fn entries_here(get: impl Fn(&str) -> Option<String>, env: &HashMap<String, String>) -> Vec<(String, String)> {
+    entries_with(get, &persons_values(), &neutral_here(env))
+}
 /// The commands of git 2.52 (`git --list-cmds=builtins`): `pager.<command>` is `false` for each, since a folder's own
 /// `pager.<command>` is read before `core.pager` and `GIT_PAGER`.
 const PAGED_COMMANDS: &[&str] = &[
@@ -182,6 +253,11 @@ fn cut_to_fit(get: &impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
 /// The variables that give git the settings above, on top of the entries `get` already sees; `own` is
 /// [`persons_values`].
 pub fn entries_over(get: impl Fn(&str) -> Option<String>, own: &HashMap<String, String>) -> Vec<(String, String)> {
+    entries_with(get, own, &Neutral::default())
+}
+
+/// [`entries_over`] with the hooks directory and `attr.tree` of `neutral`.
+pub fn entries_with(get: impl Fn(&str) -> Option<String>, own: &HashMap<String, String>, neutral: &Neutral) -> Vec<(String, String)> {
     // What the environment carries is kept, up to what leaves room for ours: a list longer than
     // `MAX_CARRIED` is cut to its first entries and the last `core.hooksPath` (and said so), never the
     // settings below left out. A count no list can have (past twice `MAX_ENTRIES`) is read as none, as everywhere else.
@@ -202,6 +278,12 @@ pub fn entries_over(get: impl Fn(&str) -> Option<String>, own: &HashMap<String, 
     }
     for command in PAGED_COMMANDS {
         set(&mut out, &format!("pager.{command}"), "false");
+    }
+    if let Some(hooks) = &neutral.hooks_path {
+        set(&mut out, HOOKS_PATH_KEY, hooks);
+    }
+    if neutral.attr_tree {
+        set(&mut out, "attr.tree", EMPTY_TREE);
     }
     if get(PROXY_COMMAND).is_none() {
         out.insert(PROXY_COMMAND.to_string(), String::new());
@@ -224,7 +306,7 @@ pub fn apply_for_spawn_in(env: &mut HashMap<String, String>, block_meta: &crate:
     }
     match distro {
         None => {
-            let entries = entries_over(|k| env.get(k).cloned().or_else(|| std::env::var(k).ok()), &persons_values());
+            let entries = entries_here(|k| env.get(k).cloned().or_else(|| std::env::var(k).ok()), env);
             env.extend(entries);
         }
         Some(distro) => {
@@ -245,9 +327,11 @@ pub fn wsl_keys(env: &HashMap<String, String>) -> Vec<String> {
 }
 
 /// The settings for a shell in the WSL distro `distro`: [`entries_for_wsl`] over what the distro's own system and
-/// global git configuration gives.
+/// global git configuration gives, with the hooks directory as the distro names it and `attr.tree` when its git reads it.
 pub fn wsl_entries(distro: &str) -> Vec<(String, String)> {
-    entries_for_wsl(&persons_in(distro))
+    let facts = facts_of(distro);
+    let neutral = Neutral { hooks_path: Some(facts.hooks.clone().unwrap_or_else(|| NO_HOOKS.to_string())), attr_tree: attr_tree_for(facts.version, distro) };
+    entries_with(|_| None, &facts.persons, &neutral)
 }
 
 /// The settings for a WSL shell given the person's own values `own` (read in the distro): the list of
@@ -261,37 +345,51 @@ pub fn entries_for_wsl(own: &HashMap<String, String>) -> Vec<(String, String)> {
 /// values are then used): a distro that is not running starts for it.
 const DISTRO_READ_LIMIT: Duration = Duration::from_secs(20);
 
-/// [`persons_values`] for the distro `distro`, kept for a short while.
-fn persons_in(distro: &str) -> HashMap<String, String> {
-    static KEPT: Mutex<Option<HashMap<String, (Instant, HashMap<String, String>)>>> = Mutex::new(None);
+/// What a distro gives: the person's own values from its system and global git configuration, the version of its git,
+/// and the shared-folder hooks directory as the distro names it.
+#[derive(Debug, Clone, Default)]
+pub struct DistroFacts {
+    pub persons: HashMap<String, String>,
+    pub version: Option<(u32, u32)>,
+    pub hooks: Option<String>,
+}
+
+/// [`read_distro`] for the distro `distro`, kept for a short while.
+fn facts_of(distro: &str) -> DistroFacts {
+    static KEPT: Mutex<Option<HashMap<String, (Instant, DistroFacts)>>> = Mutex::new(None);
     {
         let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((at, values)) = kept.as_ref().and_then(|all| all.get(distro)) {
+        if let Some((at, facts)) = kept.as_ref().and_then(|all| all.get(distro)) {
             if at.elapsed() < PERSONS_KEPT {
-                return values.clone();
+                return facts.clone();
             }
         }
     }
-    let values = read_persons_in(distro);
-    KEPT.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(distro.to_string(), (Instant::now(), values.clone()));
-    values
+    let facts = read_distro(distro);
+    KEPT.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(distro.to_string(), (Instant::now(), facts.clone()));
+    facts
 }
 
-/// [`read_persons`] in the distro: `git` there, outside any repository (its own `/tmp`), so only the distro's system
-/// and global configuration speak. No answer in [`DISTRO_READ_LIMIT`], or no git there, is no values.
-fn read_persons_in(distro: &str) -> HashMap<String, String> {
-    let mut cmd = std::process::Command::new("wsl.exe");
-    cmd.args(["-d", distro, "--cd", "/tmp", "--exec", "git", "config", "--show-scope", "--get-regexp", PERSONS_PATTERN]);
-    cmd.no_window();
-    crate::backend::pane_env::sanitize_external_std_command(&mut cmd);
+/// The facts of `distro`, read with `wsl.exe` outside any repository (its own `/tmp`), so only the distro's system and
+/// global configuration speak. No answer in [`DISTRO_READ_LIMIT`], or no git there, is no facts.
+pub fn read_distro(distro: &str) -> DistroFacts {
+    let hooks_dir = shared_folder_hooks::dir_in(&crate::backend::gh_guard::guard_config_home(), guard_hooks_dir(&HashMap::new()).as_deref(), true);
+    let distro = distro.to_string();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(cmd.output());
+        let run = |args: &[&str]| {
+            let mut cmd = std::process::Command::new("wsl.exe");
+            cmd.args(["-d", &distro, "--cd", "/tmp", "--exec"]).args(args);
+            cmd.no_window();
+            crate::backend::pane_env::sanitize_external_std_command(&mut cmd);
+            cmd.output().ok().filter(|out| out.status.success()).map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        };
+        let persons = run(&["git", "config", "--show-scope", "--get-regexp", PERSONS_PATTERN]).map(|text| parse_scoped(&text)).unwrap_or_default();
+        let version = run(&["git", "--version"]).and_then(|text| parse_git_version(&text));
+        let hooks = run(&["wslpath", "-u", &hooks_dir.to_string_lossy()]).map(|text| text.trim().to_string()).filter(|path| path.starts_with('/'));
+        let _ = tx.send(DistroFacts { persons, version, hooks });
     });
-    match rx.recv_timeout(DISTRO_READ_LIMIT) {
-        Ok(Ok(out)) if out.status.success() => parse_scoped(&String::from_utf8_lossy(&out.stdout)),
-        _ => HashMap::new(),
-    }
+    rx.recv_timeout(DISTRO_READ_LIMIT).unwrap_or_default()
 }
 
 #[cfg(test)]

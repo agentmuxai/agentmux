@@ -595,8 +595,9 @@ fn what_a_wsl_shell_is_given_is_listed_in_wslenv_and_only_that() {
 /// A distro with no git, or that does not answer, gives the neutral values: nothing of the folder's is run.
 #[test]
 fn a_distro_that_gives_no_values_gets_the_neutral_ones() {
-    assert!(read_persons_in("no-such-distro-for-this-test").is_empty());
-    let given = as_env(entries_for_wsl(&read_persons_in("no-such-distro-for-this-test")));
+    let facts = read_distro("no-such-distro-for-this-test");
+    assert!(facts.persons.is_empty() && facts.version.is_none() && facts.hooks.is_none());
+    let given = as_env(entries_for_wsl(&facts.persons));
     assert_eq!(value_of(&given, "core.sshCommand").as_deref(), Some("ssh"));
     assert_eq!(value_of(&given, "core.editor").as_deref(), Some("true"));
 }
