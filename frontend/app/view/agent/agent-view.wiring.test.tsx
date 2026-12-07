@@ -239,7 +239,7 @@ function freshFns() {
         sendWithState: spy("commands.sendWithState", Promise.resolve()),
         stopAgent: vi.fn(),
         escapeOnEmptyComposer: vi.fn(),
-        recallLatestHeld: vi.fn(),
+        recallLatestQueued: vi.fn(),
         completions: vi.fn(),
         resolvePicker: vi.fn(),
         dismissPicker: vi.fn(),
@@ -383,7 +383,7 @@ describe("AgentPresentationView wiring", () => {
         f.onStopAgent();
         expect(h.fns.commands.escapeOnEmptyComposer).toHaveBeenCalledTimes(1);
         f.onRecallLatestQueued();
-        expect(h.fns.commands.recallLatestHeld).toHaveBeenCalledTimes(1);
+        expect(h.fns.commands.recallLatestQueued).toHaveBeenCalledTimes(1);
         expect(f.getCompletions).toBe(h.fns.commands.completions);
     });
 

@@ -529,8 +529,20 @@ if [ -d /proc/self ]; then
 fi
 # With no other AgentMux entry left the icons go too; --purge --yes deletes the data and asks the keyring tool to clear.
 UN="$(mk_un un2)"; UNH="$UN/home"; UNA="$UNH/.local/share/applications"
-mkdir -p "$UN/bin"; printf '#!/bin/sh\necho "$*" > "%s/secret-tool.args"\n' "$UN" > "$UN/bin/secret-tool"; chmod +x "$UN/bin/secret-tool"
-un_out="$(env HOME="$UNH" PATH="$UN/bin:$PATH" "$UNH/.local/bin/agentmux" --uninstall --purge --yes 2>&1)"
+# --purge deletes ~/.agentmux, which every install and dev build of the user shares: it is refused while any AgentMux
+# process runs, from any folder. The proc folder is a made-up one here, so a real AgentMux on this machine does not matter.
+mkdir -p "$UN/fakeproc/4242" "$UN/fakeproc/4300"
+ln -s "/opt/other-install/usr/bin/agentmux-srv-9.9.9-linux.x64" "$UN/fakeproc/4242/exe"
+ln -s "/usr/bin/bash" "$UN/fakeproc/4300/exe"
+expect "--purge --yes is refused while another AgentMux runs" 1 "AgentMux is running" env HOME="$UNH" AGENTMUX_UNINSTALL_PROC="$UN/fakeproc" "$UNH/.local/bin/agentmux" --uninstall --purge --yes
+un_out="$(env HOME="$UNH" AGENTMUX_UNINSTALL_PROC="$UN/fakeproc" "$UNH/.local/bin/agentmux" --uninstall --purge --yes 2>&1)"
+printf '%s' "$un_out" | grep -qF "4242 /opt/other-install/usr/bin/agentmux-srv-9.9.9-linux.x64" && ! printf '%s' "$un_out" | grep -qF "4300" && pass "and names the AgentMux process, not other programs" || fail "process list: $un_out"
+[ -d "$UNH/.agentmux" ] && [ -d "$UNH/.local/share/agentmux/AgentMux" ] && pass "and removes nothing" || fail "a refused --purge removed something"
+expect "--purge --dry-run is not refused while another AgentMux runs" 0 "would remove $UNH/.agentmux" env HOME="$UNH" AGENTMUX_UNINSTALL_PROC="$UN/fakeproc" "$UNH/.local/bin/agentmux" --uninstall --purge --dry-run
+expect "a plain --uninstall is not held back by another AgentMux that runs elsewhere" 0 "Kept: your data" env HOME="$UNH" AGENTMUX_UNINSTALL_PROC="$UN/fakeproc" "$UNH/.local/bin/agentmux" --uninstall
+UN="$(mk_un un2)"; UNH="$UN/home"; UNA="$UNH/.local/share/applications"
+mkdir -p "$UN/bin" "$UN/emptyproc"; printf '#!/bin/sh\necho "$*" > "%s/secret-tool.args"\n' "$UN" > "$UN/bin/secret-tool"; chmod +x "$UN/bin/secret-tool"
+un_out="$(env HOME="$UNH" PATH="$UN/bin:$PATH" AGENTMUX_UNINSTALL_PROC="$UN/emptyproc" "$UNH/.local/bin/agentmux" --uninstall --purge --yes 2>&1)"
 [ ! -e "$UNH/.local/share/icons/hicolor/256x256/apps/agentmux.png" ] && [ ! -e "$UNH/.local/share/icons/hicolor/scalable/apps/agentmux.svg" ] && pass "the icons are removed when no other entry needs them" || fail "icons left: $un_out"
 [ ! -e "$UNH/.agentmux" ] && pass "--purge --yes deletes the data folder" || fail "--purge left the data: $un_out"
 [ "$(cat "$UN/secret-tool.args" 2> /dev/null)" = "clear service agentmux" ] && pass "--purge asks the keyring tool to clear the AgentMux entries" || fail "keyring call: $(cat "$UN/secret-tool.args" 2> /dev/null)"

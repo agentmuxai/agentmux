@@ -11,6 +11,7 @@ import type { Accessor } from "solid-js";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import type { AttachmentDraft } from "../attachments/attachment-draft";
 import type { SlashCommand } from "../commands/types";
+import type { Recalled } from "../hooks/recall-waiting";
 
 /** The footer props the composer's functions call. Read at call time, so a prop swapped by the pane is seen. */
 export interface ComposerCallbacks {
@@ -41,8 +42,10 @@ export interface ComposerCallbacks {
      * ArrowUp when the composer is empty (Claude-Code-CLI un-queue gesture).
      * Returns the recalled message text (and removes it from the queue), or
      * null when nothing is queued. The composer restores the text for editing.
+     * A message srv holds behind the agent's process comes back as a promise
+     * (srv removes it first; null when it was too late).
      */
-    onRecallLatestQueued?: () => { text: string; attachments?: AttachmentRef[] } | null;
+    onRecallLatestQueued?: () => Recalled | Promise<Recalled | null> | null;
 }
 
 export interface ComposerCtx {

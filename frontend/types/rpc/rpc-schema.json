@@ -1565,6 +1565,25 @@
     }
   },
   {
+    "command": "agentwithdraw",
+    "request": "agentmux_srv_core::backend::rpc_types::block::CommandAgentWithdrawData",
+    "requestName": "CommandAgentWithdrawData",
+    "requestTs": {
+      "imports": [
+        "CommandAgentWithdrawData"
+      ],
+      "name": "CommandAgentWithdrawData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::block::AgentWithdrawResult",
+    "responseName": "AgentWithdrawResult",
+    "responseTs": {
+      "imports": [
+        "AgentWithdrawResult"
+      ],
+      "name": "AgentWithdrawResult"
+    }
+  },
+  {
     "command": "ambient.outcomes",
     "request": "serde_json::value::Value",
     "requestName": "Value",

@@ -50,6 +50,19 @@ register_desktop_entry() {
 # the command to delete it). Kept: ~/.agentmux (agents, workspaces, settings) and the entries AgentMux keeps in the system
 # keyring; --purge deletes those too, after asking (or with --yes). The PATH lines that install.sh added to a shell startup
 # file stay: they only put ~/.local/bin on the PATH.
+# The AgentMux programs running as this user, wherever they were started from: "pid path", one per line. The proc folder is
+# a parameter so the self-test can use a made-up one.
+agentmux_processes() {
+    local exe path pid base proc="${AGENTMUX_UNINSTALL_PROC:-/proc}"
+    for exe in "$proc"/[0-9]*/exe; do
+        path="$(readlink "$exe" 2> /dev/null)" || continue
+        path="${path% (deleted)}"
+        base="${path##*/}"
+        case "$base" in agentmux|agentmux-launcher|agentmux-cef|agentmux-srv|agentmux-srv-*) ;; *) continue ;; esac
+        pid="${exe#"$proc"/}"; pid="${pid%/exe}"
+        echo "$pid $path"
+    done
+}
 uninstall_agentmux() {
     local purge=0 yes=0 dry=0 a execs data="$HOME/.agentmux" standard="$HOME/.local/share/agentmux/AgentMux" link="$HOME/.local/bin/agentmux" ans=""
     [ -n "${HOME:-}" ] || { echo "agentmux --uninstall: HOME is not set" >&2; return 1; }
@@ -84,6 +97,16 @@ uninstall_agentmux() {
             case "$(readlink "$exe" 2> /dev/null)" in "$DIR"/usr/bin/*) running=1; break ;; esac
         done
         if [ "$running" = 1 ]; then echo "AgentMux is running from $DIR: quit it (every window), then run --uninstall again. Nothing was removed." >&2; return 1; fi
+        # --purge deletes ~/.agentmux, which every install, channel and dev build of this user shares: not while any of them runs.
+        if [ "$purge" = 1 ]; then
+            local others
+            others="$(agentmux_processes)"
+            if [ -n "$others" ]; then
+                echo "AgentMux is running (below), and --purge would delete the data it is using in $data. Quit every AgentMux (all windows, installed or dev builds), then run --uninstall --purge again. Nothing was removed." >&2
+                printf '%s\n' "$others" | head -n 5 | sed 's/^/  /' >&2
+                return 1
+            fi
+        fi
     fi
     execs=("$DIR/agentmux.sh")
     link_is_ours && execs+=("$link")
