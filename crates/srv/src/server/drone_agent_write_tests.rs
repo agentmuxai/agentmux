@@ -285,3 +285,20 @@ async fn the_state_of_a_drone_is_its_revision_and_who_saved_it_last() {
     assert_ne!(first.revision, second.revision);
     assert!(crate::server::drone_handlers::get_drone_state(&state, crate::server::drone_handlers::GetDroneReq { id: "no-such".into() }).is_err());
 }
+
+/// The notice for a change to someone else's drone names each added, removed and changed node with its kind, so the person can
+/// see what a node does without opening the drone.
+#[tokio::test]
+async fn the_change_notice_names_each_nodes_kind() {
+    let state = crate::server::tests::test_state();
+    let made = call(&state, "create", json!({ "name": "Theirs", "graph": plain("ok") })).await.unwrap();
+    let before = stored(&state, made["drone_id"].as_str().unwrap());
+    let mut after = before.clone();
+    after.graph.nodes.retain(|n| n.id != "v");
+    after.graph.nodes.push(serde_json::from_value(node("g", json!({ "kind": "api", "method": "GET", "url": "https://example.com/x" }))).unwrap());
+    after.graph.nodes.iter_mut().find(|n| n.id == "done").unwrap().data = json!({ "kind": "notify", "text": "x" });
+    let said = change_summary(&before, Some(&after), "korp", "opaz");
+    assert!(said.contains("added: [g (api)]") && said.contains("removed: [v (variables)]") && said.contains("changed: [done (response -> notify)]"), "{said}");
+    after.graph.nodes.iter_mut().find(|n| n.id == "done").unwrap().data = json!({ "kind": "response", "template": "other" });
+    assert!(change_summary(&before, Some(&after), "korp", "opaz").contains("changed: [done (response)]"));
+}
