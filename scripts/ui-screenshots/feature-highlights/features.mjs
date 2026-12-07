@@ -11,6 +11,8 @@
 //   open    the panes opened beside them, each `{ key, view, open?, split?, widget? }`: a `view` srv's `pane.open` takes (editor,
 //           term, ...) with a split against `of` (an agent's name or an earlier key), or a `widget` opened as a person opens it
 //           (the widget bar, the menu, the palette);
+//   maximize the key of a pane that is maximized for the shot (the whole window is that pane; the agents are still working behind it);
+//   fit     the title of a button of that pane that is clicked to bring the whole drawing into view (Atlas: "Fit all", Drone: "Fit view");
 //   theme   the label of the theme the window is set to for the shot (the logo menu's Theme list), and put back afterwards;
 //   drone   a drone saved before the shot and opened in the Drone pane.
 
@@ -48,26 +50,30 @@ export const MORNING_DRONE = {
     viewport: { x: 40, y: 40, zoom: 0.9 },
 };
 
-const DEV_AGENTS = ["web-frontend", "totals-service", "endpoint-tests"];
+const DEV_AGENTS = ["web-frontend", "totals-service", "endpoint-tests", "readme-writer"];
 
 export const FEATURES = [
     {
         id: "atlas",
         shot: "feature-atlas",
         title: "Atlas: every agent on a map",
-        scenario: "Three agents work on one feature of a small web shop; the Atlas pane draws them as cards on one map, each with what it is doing.",
+        scenario: "Four agents work on one feature of a small web shop; the Atlas pane, taking the whole window, draws them as cards on one map, each with what it is doing.",
         scene: "development",
         agents: DEV_AGENTS,
         open: [{ key: "atlas", widget: "atlas" }],
+        maximize: "atlas",
+        fit: "Fit all",
     },
     {
         id: "drone",
         shot: "feature-drone",
         title: "Drone: work that runs without you",
-        scenario: "A drone of four steps in the Drone pane: an agent reads the night's test run, a condition checks the answer, and a notice goes out on one branch or the other.",
+        scenario: "A drone of four steps in the Drone pane, which takes the whole window: an agent reads the night's test run, a condition checks the answer, and a notice goes out on one branch or the other.",
         scene: "development",
         agents: DEV_AGENTS.slice(0, 2),
         open: [{ key: "drone", widget: "drone" }],
+        maximize: "drone",
+        fit: "Fit view",
         drone: MORNING_DRONE,
     },
     {

@@ -157,6 +157,16 @@ function featureShot(f) {
                 droneId = f.drone.id;
                 await saveAndShowDrone(session, blocks.drone, f.drone);
             }
+            if (f.maximize) {
+                await session.clickSelector(`${paneOf(blocks[f.maximize])} .block-frame-magnify[title="Maximize"]`);
+                await session.wait(800);
+            }
+            if (f.fit) {
+                await session.clickSelector(`${paneOf(blocks[f.maximize ?? Object.keys(blocks).at(-1)])} [title="${f.fit}"]`);
+                await session.wait(800);
+            }
+            // The Atlas filter box has the focus when the pane opens; the picture shows it idle.
+            await session.evaluate("document.activeElement?.blur?.()");
             if (f.theme) await chooseTheme(session, f.theme);
             // The scripted agents have no saved session behind them: hide the notice a real agent with history would not show.
             await session.evaluate(`(() => { const s = document.createElement("style"); s.id = "feature-highlights-style"; s.textContent = ".agent-resume-preflight, .editor-lsp-banner, .editor-lsp-status, .status-bar { display: none !important; }"; document.head.appendChild(s); })()`);
@@ -164,9 +174,14 @@ function featureShot(f) {
         },
         verify: async (session) => {
             if (await session.evaluate(`document.body.innerText.includes("Couldn't open")`)) return "a pane shows \"Couldn't open ...\"";
-            const visible = (await session.evaluate(VISIBLE_BLOCK_IDS)).split(",").filter(Boolean);
-            const wanted = featurePaneCount(f);
-            if (visible.length !== wanted) return `${visible.length} panes are visible; the feature has ${wanted}`;
+            if (f.maximize) {
+                const whole = await session.evaluate(`(() => { const r = document.querySelector('${paneOf(blocks[f.maximize])}')?.getBoundingClientRect(); return !!r && r.width > window.innerWidth * 0.9; })()`);
+                if (!whole) return `the ${f.maximize} pane does not fill the window`;
+            } else {
+                const visible = (await session.evaluate(VISIBLE_BLOCK_IDS)).split(",").filter(Boolean);
+                const wanted = featurePaneCount(f);
+                if (visible.length !== wanted) return `${visible.length} panes are visible; the feature has ${wanted}`;
+            }
             if (f.id === "atlas") {
                 const text = await session.evaluate(`document.querySelector('${paneOf(blocks.atlas)}')?.innerText ?? ""`);
                 const missing = f.agents.filter((a) => !text.includes(a));
