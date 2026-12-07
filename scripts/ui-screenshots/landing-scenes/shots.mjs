@@ -14,14 +14,14 @@
 // 127.0.0.1 for as long as the capture runs. Set LANDING_CHROME_ZOOM (a factor such as 0.85) to capture at a lower chrome
 // zoom so six to eight panes read; the capture also looks at the result before it is published, as for every shot.
 
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { CAPTURE_SCALE } from "../lib/crisp.mjs";
 import { homeProblem, installFakeClaude } from "../install-fake-claude.mjs";
 import { createAgent, deleteAgent, send, setup as agentSetup, waitFor } from "../agent-shots.mjs";
 import { closeTab, openNewTab, openWidget, VISIBLE_BLOCK_IDS } from "../widget-shots.mjs";
-import { demoPathProblem } from "../demo-env.mjs";
+import { DEMO_FILES, demoPathProblem } from "../demo-env.mjs";
 import { agentsOf, scenesScript } from "./agents.mjs";
 import { DEFAULT_PANES, PANE_OPEN_VIEWS, SCENES, WIDGETS, paneCount, withRoot } from "./scenes.mjs";
 import { serveSite, writeSceneProjects } from "./site.mjs";
@@ -161,7 +161,7 @@ function sceneShot(scene) {
             const problem = demoPathProblem(DEMO);
             if (problem) throw new Error(`DEMO_DIR: ${problem}`);
             await session.setViewport(SCENE_VIEWPORT);
-            await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": false, "notify:waiting:toast": false })`);
+            await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": false, "notify:waiting:toast": false, "term:disablewebgl": true })`);
             await session.pressKey("Escape");
             tab.tabId = null;
             await openNewTab(session, tab);
@@ -226,6 +226,9 @@ function sceneShot(scene) {
             await session.parkMouse();
         },
         verify: async (session) => {
+            // A pane that could not open its file or folder says so on screen; that must never reach the picture.
+            const broken = await session.evaluate(`document.body.innerText.includes("Couldn't open")`);
+            if (broken) return "a pane shows \"Couldn't open ...\" (a file or folder the scene names is missing from the demo folder)";
             const visible = (await session.evaluate(VISIBLE_BLOCK_IDS)).split(",").filter(Boolean);
             const wanted = paneCount(scene);
             if (visible.length !== wanted) return `${visible.length} panes are visible; the scene has ${wanted}`;
@@ -246,7 +249,7 @@ function sceneShot(scene) {
             await session.wait(1000);
             for (const name of agentNames) await deleteAgent(session, name);
             await session.evaluate(`document.getElementById("landing-scenes-style")?.remove()`);
-            await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": true, "notify:waiting:toast": true })`);
+            await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": true, "notify:waiting:toast": true, "term:disablewebgl": false })`);
             await session.clearViewport();
         },
     };
@@ -267,6 +270,12 @@ export async function setup(session) {
     const script = join(dir, "conversation.json");
     writeFileSync(script, JSON.stringify(scenesScript(ROOT)));
     installFakeClaude(home, script);
+    // The acme-web project itself (demo-env.mjs writes the same files): a scene's editor and Files pane open it.
+    for (const [rel, content] of Object.entries(DEMO_FILES)) {
+        const p = join(DEMO, rel);
+        mkdirSync(dirname(p), { recursive: true });
+        writeFileSync(p, content);
+    }
     writeSceneProjects(ROOT);
     site ??= await serveSite();
     if (process.env.LANDING_CHROME_ZOOM) await setChromeZoom(session, process.env.LANDING_CHROME_ZOOM);
