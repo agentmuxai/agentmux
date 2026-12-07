@@ -27,6 +27,13 @@ pub const COMPILED_IN: &str = env!("CARGO_MANIFEST_DIR");
 
 use std::path::Path;
 
+/// What to do, said in both refusals. Removing the other checkout (or its worktree) is not enough while the
+/// target directory still holds its builds: cargo sees those artifacts as fresh, so a plain build changes nothing.
+const RECOVERY: &str = "Give each checkout its own target directory (unset CARGO_TARGET_DIR, or point it at a folder \
+     of this checkout's own), then build again. If the shared directory is the one to keep, a plain build will not \
+     replace the other checkout's libraries, which cargo takes as fresh: run `cargo clean -p <crate>` for each \
+     workspace crate (or delete that target directory), then build again.";
+
 /// `Err` with what to do when the test binary was compiled from another
 /// checkout than the one running it. `compiled` is the invoking crate's
 /// `env!("CARGO_MANIFEST_DIR")`. `Ok` when the binary isn't run by cargo (no
@@ -50,8 +57,7 @@ pub fn check_linked(compiled: &str, linked: &[&str]) -> Result<(), String> {
             return Err(format!(
                 "this test binary was built from {compiled} but links a workspace library compiled from {lib}: \
                  checkouts sharing a cargo target directory reuse each other's libraries, so the tests would run \
-                 the other checkout's code. Give each checkout its own target directory (unset CARGO_TARGET_DIR, \
-                 or point it at a folder of this checkout's own), then build again."
+                 the other checkout's code. {RECOVERY}"
             ));
         }
     }
@@ -101,8 +107,7 @@ fn compare(compiled: &Path, running: &Path) -> Result<(), String> {
     Err(format!(
         "this test binary was compiled from {} but cargo is running it for {}: the two checkouts share a \
          cargo target directory, so their builds overwrite each other and tests can run the other checkout's \
-         code. Give each checkout its own target directory (unset CARGO_TARGET_DIR, or point it at a folder \
-         of this checkout's own), then build again.",
+         code. {RECOVERY}",
         compiled.display(),
         running.display()
     ))
@@ -148,6 +153,8 @@ mod tests {
         let err = compare(&a, &b).unwrap_err();
         assert!(err.contains("share a cargo target directory"), "{err}");
         assert!(err.contains("CARGO_TARGET_DIR"), "{err}");
+        // Removing the other checkout is not the cure: the message names the one that is.
+        assert!(err.contains("cargo clean -p"), "{err}");
         // Two copies with the same contents and timestamps are still two.
         let stamp = std::fs::metadata(a.join("Cargo.toml")).unwrap().modified().unwrap();
         std::fs::File::options().write(true).open(b.join("Cargo.toml")).unwrap().set_modified(stamp).unwrap();
@@ -171,6 +178,7 @@ mod tests {
         assert!(check_linked(&dir("clone-a", "app"), &[&dir("clone-a", "lib")]).is_ok());
         let err = check_linked(&dir("clone-a", "app"), &[&dir("clone-a", "lib"), &dir("clone-b", "lib")]).unwrap_err();
         assert!(err.contains("links a workspace library compiled from") && err.contains("clone-b"), "{err}");
+        assert!(err.contains("cargo clean -p") && err.contains("CARGO_TARGET_DIR"), "{err}");
         let _ = std::fs::remove_dir_all(&base);
     }
 }
