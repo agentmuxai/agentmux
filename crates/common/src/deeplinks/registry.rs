@@ -582,6 +582,7 @@ const ALIASES: &[Alias] = &[
 const UNLINKED: &[Unlinked] = &[
     Unlinked { view: "identity", reason: "retired: its parts live in Connectors and the agent pane" },
     Unlinked { view: "warden", reason: "Jobs only, reached through the drone view" },
+    Unlinked { view: "people", reason: "new: its conversation and person places are added with the parts that open them" },
 ];
 
 const ERRORS: &[(&str, &str)] = &[
