@@ -14,7 +14,7 @@
 import { closeTab, openNewTab, openWidget, VISIBLE_BLOCK_IDS } from "../widget-shots.mjs";
 import { createAgent, deleteAgent, PICKER_AGENTS, send } from "../agent-shots.mjs";
 import { demoPathProblem } from "../demo-env.mjs";
-import { agentsOf } from "../landing-scenes/agents.mjs";
+import { AGENTS } from "../landing-scenes/agents.mjs";
 import { DEFAULT_PANES, withRoot } from "../landing-scenes/scenes.mjs";
 import { closePane, openPane, sendLine, sendRaw, SCENE_TERM_FONT_SIZE, SCENE_VIEWPORT, setup } from "../landing-scenes/shots.mjs";
 import { DEFAULT_THEME_LABEL, FEATURES, FEATURE_WIDGETS, featurePaneCount } from "./features.mjs";
@@ -121,8 +121,8 @@ function featureShot(f) {
                 blocks[name] = blockOf(await createAgent(session, name, { maximized: false }));
             }
             for (const name of f.agents) {
-                const agent = agentsOf(f.scene).find((a) => a.name === name);
-                if (!agent) throw new Error(`no scripted agent "${name}" in the "${f.scene}" scene`);
+                const agent = AGENTS.find((a) => a.name === name);
+                if (!agent) throw new Error(`no scripted agent "${name}" in the landing scenes`);
                 await send(session, paneOf(blocks[name]), agent.prompt);
             }
             // A new tab starts with the CPU graph and Swarm; these windows show neither.
@@ -163,9 +163,10 @@ function featureShot(f) {
                 await session.clickSelector(`${paneOf(blocks[f.maximize])} .block-frame-magnify[title="Maximize"]`);
                 await session.wait(800);
             }
-            if (f.fit) {
-                await session.clickSelector(`${paneOf(blocks[f.maximize ?? Object.keys(blocks).at(-1)])} [aria-label="${f.fit}"], ${paneOf(blocks[f.maximize ?? Object.keys(blocks).at(-1)])} [title="${f.fit}"]`);
-                await session.wait(800);
+            for (const label of f.clicks ?? []) {
+                const pane = paneOf(blocks[f.maximize ?? Object.keys(blocks).at(-1)]);
+                await session.clickSelector(`${pane} [aria-label="${label}"], ${pane} [title="${label}"]`);
+                await session.wait(600);
             }
             // The Atlas filter box has the focus when the pane opens; the picture shows it idle.
             await session.evaluate("document.activeElement?.blur?.()");

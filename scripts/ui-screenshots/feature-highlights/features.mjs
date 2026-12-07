@@ -5,14 +5,13 @@
 // workspace of its own with made-up work in it. The agents are the landing scenes' scripted agents (landing-scenes/agents.mjs),
 // so what they do and say is the same as in the scenes; nothing here names a real person, host, account, repository or path.
 //
-// A feature is `{ id, shot, title, scenario, scene, agents, open, theme?, drone? }`:
-//   scene   which landing scene's scripted agents work (their prompts and steps come from agents.mjs);
-//   agents  the ones of that scene that are started, in order;
+// A feature is `{ id, shot, title, scenario, agents, open, maximize?, clicks?, theme?, drone? }`:
+//   agents  the landing scenes' scripted agents that are started, in order (an agent's prompt and steps come from agents.mjs);
 //   open    the panes opened beside them, each `{ key, view, open?, split?, widget?, ready? }` (`ready`: a selector found inside a widget's own pane, which tells it from the agent panes that are still mounting): a `view` srv's `pane.open` takes (editor,
 //           term, ...) with a split against `of` (an agent's name or an earlier key), or a `widget` opened as a person opens it
 //           (the widget bar, the menu, the palette);
 //   maximize the key of a pane that is maximized for the shot (the whole window is that pane; the agents are still working behind it);
-//   fit     the label of a button of that pane that is clicked to bring the whole drawing into view (Atlas: "Fit all", Drone: "Fit view");
+//   clicks  the labels of buttons of that pane, clicked in turn once it is open (a drawing is brought into view and enlarged: Atlas "Fit all" then "Zoom in"; Drone "Fit view");
 //   theme   the label of the theme the window is set to for the shot (the logo menu's Theme list), and put back afterwards;
 //   drone   a drone saved before the shot and opened in the Drone pane.
 
@@ -51,29 +50,29 @@ export const MORNING_DRONE = {
 };
 
 const DEV_AGENTS = ["web-frontend", "totals-service", "endpoint-tests", "readme-writer"];
+// The research scene's three agents, started beside the development ones so the map has a fleet in it.
+const RESEARCH_AGENTS = ["sources-reader", "compare-writer", "bench-runner"];
 
 export const FEATURES = [
     {
         id: "atlas",
         shot: "feature-atlas",
         title: "Atlas: every agent on a map",
-        scenario: "Four agents work on one feature of a small web shop; the Atlas pane, taking the whole window, draws them as cards on one map, each with what it is doing.",
-        scene: "development",
-        agents: DEV_AGENTS,
+        scenario: "Seven agents work at once, four on one feature of a small web shop and three comparing job queues; the Atlas pane, taking the whole window, draws them as cards on one map, each with what it is doing.",
+        agents: [...DEV_AGENTS, ...RESEARCH_AGENTS],
         open: [{ key: "atlas", widget: "atlas", ready: '[data-testid="atlas"]' }],
         maximize: "atlas",
-        fit: "Fit all",
+        clicks: ["Fit all", "Zoom in", "Zoom in", "Zoom in"],
     },
     {
         id: "drone",
         shot: "feature-drone",
         title: "Drone: work that runs without you",
         scenario: "A drone of four steps in the Drone pane, which takes the whole window: an agent reads the night's test run, a condition checks the answer, and a notice goes out on one branch or the other.",
-        scene: "development",
         agents: DEV_AGENTS.slice(0, 2),
         open: [{ key: "drone", widget: "drone", ready: ".drone-pane" }],
         maximize: "drone",
-        fit: "Fit view",
+        clicks: ["Fit view"],
         drone: MORNING_DRONE,
     },
     {
@@ -81,7 +80,6 @@ export const FEATURES = [
         shot: "feature-omarchy-tokyo-night",
         title: "The Omarchy look: Tokyo Night",
         scenario: "The shop's feature in progress, in the Tokyo Night palette: two agents, the file they change and a terminal.",
-        scene: "development",
         agents: DEV_AGENTS.slice(0, 2),
         theme: "Tokyo Night",
         open: [
@@ -94,7 +92,6 @@ export const FEATURES = [
         shot: "feature-omarchy-rose-pine",
         title: "The Omarchy look: Rose Pine, a light palette",
         scenario: "The same workspace in Rose Pine, one of the light palettes.",
-        scene: "development",
         agents: DEV_AGENTS.slice(0, 2),
         theme: "Rose Pine",
         open: [

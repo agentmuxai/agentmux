@@ -8,7 +8,7 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { agentsOf } from "../landing-scenes/agents.mjs";
+import { AGENTS } from "../landing-scenes/agents.mjs";
 import { PANE_OPEN_VIEWS } from "../landing-scenes/scenes.mjs";
 import { DEFAULT_THEME_LABEL, FEATURES, FEATURE_WIDGETS, MORNING_DRONE, featurePaneCount } from "./features.mjs";
 
@@ -23,9 +23,9 @@ describe("the feature highlights", () => {
         for (const f of FEATURES) expect(f.shot).toBe(`feature-${f.id}`);
     });
 
-    it("start only scripted agents of their scene, once each", () => {
+    it("start only scripted agents the landing scenes have, once each", () => {
         for (const f of FEATURES) {
-            const known = agentsOf(f.scene).map((a) => a.name);
+            const known = AGENTS.map((a) => a.name);
             expect(new Set(f.agents).size, f.id).toBe(f.agents.length);
             for (const name of f.agents) expect(known, `${f.id}: ${name}`).toContain(name);
         }
