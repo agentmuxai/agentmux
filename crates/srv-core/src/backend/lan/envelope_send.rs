@@ -116,7 +116,7 @@ mod tests {
     }
 
     fn attach_streamed_for_test(head: &[u8]) -> reqwest::Request {
-        let builder = reqwest::Client::new().post("http://192.0.2.1:29700/agentmux/reactive/inject-files");
+        let builder = reqwest::Client::new().post("https://192.0.2.1:29700/agentmux/reactive/inject-files");
         sign_with(builder, &[9u8; 32], "install-b", "POST", "/agentmux/reactive/inject-files", head).build().unwrap()
     }
 
