@@ -42,12 +42,14 @@ const defaultPaneBlock = (title) => `(() => {
     return null;
 })()`;
 
-/** A widget opened the way a person opens it; the new pane's block id. */
-async function openFeatureWidget(session, key) {
-    const before = new Set(await session.evaluate(BLOCK_IDS));
+/**
+ * A widget opened the way a person opens it; the block id of its pane. The pane is found by what is inside it (`ready`), not as
+ * the first new pane: an agent pane that is still mounting would be one too, and the wrong pane was maximized.
+ */
+async function openFeatureWidget(session, key, ready) {
     await openWidget(session, FEATURE_WIDGETS[key]);
     for (let t = 0; t < 60; t++) {
-        const id = (await session.evaluate(BLOCK_IDS)).find((b) => !before.has(b));
+        const id = await session.evaluate(`document.querySelector('.pane-stack:has(${ready}) [data-blockid]')?.getAttribute("data-blockid") ?? null`);
         if (id) return id;
         await session.wait(250);
     }
@@ -134,7 +136,7 @@ function featureShot(f) {
             for (const p of f.open) {
                 let id;
                 if (p.widget) {
-                    id = await openFeatureWidget(session, p.widget);
+                    id = await openFeatureWidget(session, p.widget, p.ready);
                 } else {
                     id = await openPane(session, tab.tabId, {
                         view: p.view,
@@ -162,7 +164,7 @@ function featureShot(f) {
                 await session.wait(800);
             }
             if (f.fit) {
-                await session.clickSelector(`${paneOf(blocks[f.maximize ?? Object.keys(blocks).at(-1)])} [title="${f.fit}"]`);
+                await session.clickSelector(`${paneOf(blocks[f.maximize ?? Object.keys(blocks).at(-1)])} [aria-label="${f.fit}"], ${paneOf(blocks[f.maximize ?? Object.keys(blocks).at(-1)])} [title="${f.fit}"]`);
                 await session.wait(800);
             }
             // The Atlas filter box has the focus when the pane opens; the picture shows it idle.

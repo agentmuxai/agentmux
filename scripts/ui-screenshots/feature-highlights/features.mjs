@@ -8,11 +8,11 @@
 // A feature is `{ id, shot, title, scenario, scene, agents, open, theme?, drone? }`:
 //   scene   which landing scene's scripted agents work (their prompts and steps come from agents.mjs);
 //   agents  the ones of that scene that are started, in order;
-//   open    the panes opened beside them, each `{ key, view, open?, split?, widget? }`: a `view` srv's `pane.open` takes (editor,
+//   open    the panes opened beside them, each `{ key, view, open?, split?, widget?, ready? }` (`ready`: a selector found inside a widget's own pane, which tells it from the agent panes that are still mounting): a `view` srv's `pane.open` takes (editor,
 //           term, ...) with a split against `of` (an agent's name or an earlier key), or a `widget` opened as a person opens it
 //           (the widget bar, the menu, the palette);
 //   maximize the key of a pane that is maximized for the shot (the whole window is that pane; the agents are still working behind it);
-//   fit     the title of a button of that pane that is clicked to bring the whole drawing into view (Atlas: "Fit all", Drone: "Fit view");
+//   fit     the label of a button of that pane that is clicked to bring the whole drawing into view (Atlas: "Fit all", Drone: "Fit view");
 //   theme   the label of the theme the window is set to for the shot (the logo menu's Theme list), and put back afterwards;
 //   drone   a drone saved before the shot and opened in the Drone pane.
 
@@ -28,7 +28,7 @@ export const FEATURE_WIDGETS = {
 /** A drone of made-up work, saved for the Drone shot: it checks the night's test run, and says so only when something failed. */
 export const MORNING_DRONE = {
     id: "acme-morning-check",
-    name: "Check the night's test run",
+    name: "Night test check",
     description: "Every morning, an agent reads the night's test run and the team is told only when something failed.",
     graph: {
         nodes: [
@@ -60,7 +60,7 @@ export const FEATURES = [
         scenario: "Four agents work on one feature of a small web shop; the Atlas pane, taking the whole window, draws them as cards on one map, each with what it is doing.",
         scene: "development",
         agents: DEV_AGENTS,
-        open: [{ key: "atlas", widget: "atlas" }],
+        open: [{ key: "atlas", widget: "atlas", ready: '[data-testid="atlas"]' }],
         maximize: "atlas",
         fit: "Fit all",
     },
@@ -71,7 +71,7 @@ export const FEATURES = [
         scenario: "A drone of four steps in the Drone pane, which takes the whole window: an agent reads the night's test run, a condition checks the answer, and a notice goes out on one branch or the other.",
         scene: "development",
         agents: DEV_AGENTS.slice(0, 2),
-        open: [{ key: "drone", widget: "drone" }],
+        open: [{ key: "drone", widget: "drone", ready: ".drone-pane" }],
         maximize: "drone",
         fit: "Fit view",
         drone: MORNING_DRONE,
