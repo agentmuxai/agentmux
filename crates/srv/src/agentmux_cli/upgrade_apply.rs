@@ -115,6 +115,41 @@ pub fn check_plan(plan: &Plan, running: &str, program: &Path, plan_path: &Path) 
     version_dir(&plan.base, &plan.to).map(|_| ())
 }
 
+/// Are `a` and `b` the same folder? The same text, or the same place once links and `..` are resolved.
+fn same_folder(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Before anything moves: this run is for the instance the plan is for. The helper stops and starts the plan's service and
+/// reads the server record of the channel and folder it was given, so one started without `--channel` and `--home` (or with
+/// others) would act on another instance's service and record. It changes nothing and says how to start it.
+pub fn check_instance(plan: &Plan, channel: &str, home: Option<&Path>) -> Result<(), String> {
+    let same_home = match (plan.home.as_deref(), home) {
+        (None, None) => true,
+        (Some(a), Some(b)) => same_folder(a, b),
+        _ => false,
+    };
+    if plan.channel == channel && same_home {
+        return Ok(());
+    }
+    let show = |home: Option<&Path>| home.map_or("the default folder".to_string(), |h| h.display().to_string());
+    let flags = match &plan.home {
+        Some(h) => format!("--channel {} --home {}", plan.channel, h.display()),
+        None => format!("--channel {}", plan.channel),
+    };
+    Err(format!(
+        "the plan is for channel {} on {}, and this run is channel {channel} on {}; run it with {flags}",
+        plan.channel,
+        show(plan.home.as_deref()),
+        show(home)
+    ))
+}
+
+/// [`check_instance`] for the channel and folder this program was started with.
+fn check_own_instance(plan: &Plan, paths: &agentmux_common::DataPaths) -> Result<(), String> {
+    check_instance(plan, &paths.channel, super::data_home_override().as_deref())
+}
+
 /// The name of the folder `current` leads to.
 pub fn current_target(base: &Path) -> Option<String> {
     let link = base.join("current");
@@ -406,7 +441,7 @@ fn run_plan(paths: &agentmux_common::DataPaths, plan: &Plan, plan_path: &Path) -
         eprintln!("upgrade-apply: {:?}{}", report.outcome, report.reason.as_deref().map(|r| format!(": {r}")).unwrap_or_default());
         if report.outcome == Outcome::Ok { 0 } else { 3 }
     };
-    if let Err(why) = check_plan(&plan, super::VERSION, &program, plan_path) {
+    if let Err(why) = check_own_instance(plan, paths).and_then(|()| check_plan(plan, super::VERSION, &program, plan_path)) {
         return finish(Report { outcome: Outcome::Failed, from: plan.from.clone(), to: plan.to.clone(), reason: Some(format!("the plan was refused: {why}")), finished_unix: agentmux_common::time::now_secs_u64() });
     }
     let host = RealHost::new(paths);
@@ -424,7 +459,9 @@ pub fn run_here(paths: &agentmux_common::DataPaths, plan_path: &Path) -> i32 {
             return 3;
         }
     };
-    let checked = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}")).and_then(|program| check_plan(&plan, super::VERSION, &program, plan_path));
+    let checked = check_own_instance(&plan, paths)
+        .and_then(|()| std::env::current_exe().map_err(|e| format!("cannot find this program: {e}")))
+        .and_then(|program| check_plan(&plan, super::VERSION, &program, plan_path));
     let report = match checked {
         Err(why) => Report { outcome: Outcome::Failed, from: plan.from.clone(), to: plan.to.clone(), reason: Some(format!("the plan was refused: {why}")), finished_unix: agentmux_common::time::now_secs_u64() },
         Ok(()) => {
@@ -586,6 +623,41 @@ mod tests {
 
     fn quiet() -> impl FnMut(&str) {
         |_: &str| {}
+    }
+
+    #[test]
+    fn a_run_for_the_plans_channel_and_folder_is_accepted() {
+        let (dir, base) = install(&["0.60.54", "0.60.55"], "0.60.54");
+        let mut p = plan(&base, "0.60.54", "0.60.55");
+        assert_eq!(check_instance(&p, "headless", None), Ok(()), "the default folder, as planned");
+        let home = dir.path().join("am");
+        std::fs::create_dir_all(&home).unwrap();
+        p.home = Some(home.clone());
+        assert_eq!(check_instance(&p, "headless", Some(&home)), Ok(()));
+        // The same folder by another way of writing it.
+        let roundabout = home.join("..").join("am");
+        assert_eq!(check_instance(&p, "headless", Some(&roundabout)), Ok(()));
+    }
+
+    #[test]
+    fn a_run_without_the_plans_channel_or_folder_is_refused_and_says_how_to_start_it() {
+        let (dir, base) = install(&["0.60.54", "0.60.55"], "0.60.54");
+        let mut p = plan(&base, "0.60.54", "0.60.55");
+        // The default channel, as a bare `upgrade-apply <plan>` runs.
+        let why = check_instance(&p, "stable", None).unwrap_err();
+        assert!(why.contains("channel headless") && why.contains("channel stable") && why.contains("--channel headless"), "{why}");
+        let home = dir.path().join("am");
+        std::fs::create_dir_all(&home).unwrap();
+        p.home = Some(home.clone());
+        // The channel is right and the folder is missing, or another one.
+        let why = check_instance(&p, "headless", None).unwrap_err();
+        assert!(why.contains("the default folder") && why.contains(&format!("--home {}", home.display())), "{why}");
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        assert!(check_instance(&p, "headless", Some(&other)).is_err());
+        // A folder given where the plan has none.
+        p.home = None;
+        assert!(check_instance(&p, "headless", Some(&other)).is_err());
     }
 
     #[test]
