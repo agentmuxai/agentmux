@@ -203,6 +203,15 @@ pub fn list_panes(all_sessions: bool, format: Option<&str>) -> Command {
     list("list-panes", all_sessions, format)
 }
 
+/// `list-panes -s [-F "format"]`: every pane of the attached session, not only its current window's.
+pub fn list_session_panes(format: Option<&str>) -> Command {
+    let mut line = String::from("list-panes -s");
+    if let Some(format) = format {
+        line.push_str(&format!(" -F {}", quote_arg(format)));
+    }
+    built(line)
+}
+
 /// `list-sessions [-F "format"]`
 pub fn list_sessions(format: Option<&str>) -> Command {
     list("list-sessions", false, format)
