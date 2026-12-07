@@ -18,6 +18,7 @@ import { isValidAgentColor, pickAgentColor } from "./agent-color";
 import { agentmuxHome, ensureProviderAuthDir } from "./agent-launch-env";
 import { parseSeedZoom } from "./agent-zoom-seed";
 import { CONTAINER_META_CLEARED_BY_A_HOST_LAUNCH } from "./leave-pane-agent";
+import { HARNESS_CHOICE_META_KEY, isHarnessProvider } from "./harness-options";
 import { launchController, PROVIDER_FLAGS_META_KEY, TERMINAL_PANE_META } from "./launch-args";
 import { realAccountIdOrEmpty } from "./identity-carry-over";
 import { shouldWriteThroughAccountLink } from "./identity-link-writethrough";
@@ -212,6 +213,8 @@ export function buildLaunchMeta(opts: {
     finalWorkDir: string;
     envVars: Record<string, string>;
     runtimeConfig: AgentRuntimeConfig;
+    /** The model and effort an ACP harness pane starts on (a fork's carried pick, else what the agent remembers). */
+    harnessChoice?: Record<string, string>;
     continueSid: string;
     contentMap: Record<string, string>;
     agentColor: string;
@@ -250,6 +253,9 @@ export function buildLaunchMeta(opts: {
         "agent:prompt_arg_flag": provider.promptArgFlag ?? "",
         "agent:sessionid": opts.continueSid,
         "agent:runtime": opts.runtimeConfig,
+        // An ACP harness applies it when its session opens. Set on every launch of one, to nothing when there is none:
+        // SetMeta merges, so a reused block would otherwise keep the pick of its last occupant.
+        ...(isHarnessProvider(provider.id) ? { [HARNESS_CHOICE_META_KEY]: opts.harnessChoice ?? null } : {}),
         // Seeded from the agent's saved zoom, unconditionally (parseSeedZoom's null, not an omitted key).
         "term:zoom": parseSeedZoom(opts.contentMap["ui:zoom"]),
         "frame:activebordercolor": opts.agentColor,

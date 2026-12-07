@@ -39,6 +39,7 @@ import { resolveForkSessionArgs } from "./fork-session-args";
 import { getRuntimeConfig } from "./buildRuntimeArgs";
 import { PROVIDER_FLAGS_META_KEY } from "./launch-args";
 import { effectiveRuntime } from "./runtime-capabilities";
+import { harnessChoiceOf } from "./harness-options";
 import { PROVIDERS, resolveProviderAlias } from "./providers";
 import { lastLinkedAccountId } from "./providers/provider-id-aliases";
 import type { LaunchOverrides } from "./launch-overrides";
@@ -106,6 +107,17 @@ export async function copyForkHistory(forkId: string, sourceId: string, sessionI
     } catch (e: any) {
         Logger.warn("quick-fork", "copying the parent's history failed", { forkId, error: String(e) });
     }
+}
+
+/**
+ * What a fork takes from the pane it forks, beyond the conversation: the runtime the source is running, and the model and
+ * effort picked on an ACP harness pane (the harness's own strings, which the runtime cannot hold).
+ */
+function forkCarryOver(meta: Record<string, unknown> | undefined) {
+    return {
+        carryOverRuntime: effectiveRuntime(getRuntimeConfig(meta), meta?.[PROVIDER_FLAGS_META_KEY]),
+        harnessChoice: harnessChoiceOf(meta),
+    };
 }
 
 /**
@@ -272,7 +284,7 @@ export async function quickForkAgent(model: QuickForkModel): Promise<boolean> {
                 forkSession: true,
                 // The fork starts as the source is RUNNING (its effective
                 // model/effort/mode), not on the defaults.
-                carryOverRuntime: effectiveRuntime(getRuntimeConfig(meta), meta?.[PROVIDER_FLAGS_META_KEY]),
+                ...forkCarryOver(meta),
             },
             newBlockId,
             ownerTabId,

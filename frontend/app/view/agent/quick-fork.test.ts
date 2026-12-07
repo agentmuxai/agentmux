@@ -203,6 +203,16 @@ describe("quickForkAgent", () => {
             expect(o.carryOverRuntime).toMatchObject({ model: "opus", effort: "low" });
         });
 
+        it("carries the model and effort picked on an ACP harness pane, which the runtime cannot hold", async () => {
+            const o = await launchedOverrides({ "agent:harness-choice": { model: "grok-4", effort: "minimal" } });
+            expect(o.harnessChoice).toEqual({ model: "grok-4", effort: "minimal" });
+        });
+
+        it("carries no harness choice when the source has none", async () => {
+            const o = await launchedOverrides({});
+            expect(o.harnessChoice).toBeUndefined();
+        });
+
         it("a source with no runtime of its own forks onto the defaults it was showing", async () => {
             const o = await launchedOverrides({});
             expect(o.carryOverRuntime).toMatchObject({ model: "sonnet", effort: "high", permissionMode: "bypass" });

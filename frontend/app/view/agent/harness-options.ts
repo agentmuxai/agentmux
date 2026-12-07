@@ -38,6 +38,18 @@ export function harnessPaneOf(meta: Record<string, unknown> | undefined): Harnes
     return raw && typeof raw === "object" ? raw : undefined;
 }
 
+/** The model and effort picked on a pane (`agent:harness-choice`), as strings; undefined when it holds neither. */
+export function harnessChoiceOf(meta: Record<string, unknown> | undefined): Record<string, string> | undefined {
+    const raw = meta?.[HARNESS_CHOICE_META_KEY];
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+    const out: Record<string, string> = {};
+    for (const key of ["model", "effort"] as const) {
+        const value = (raw as Record<string, unknown>)[key];
+        if (typeof value === "string" && value) out[key] = value;
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /** Whether the provider is an ACP harness whose model and effort come from the harness (Claude and Codex keep their own menus). */
 export function isHarnessProvider(providerId: string | undefined): boolean {
     if (!providerId || providerId === "claude" || providerId === "codex") return false;
