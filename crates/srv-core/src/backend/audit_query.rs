@@ -318,11 +318,18 @@ fn from_audit_in(prefix: char, at: u64, e: &AuditLogEntry, ctx: &Ctx) -> AuditEn
             // id, or `you` for the person.
             let actor = source
                 .strip_prefix("agent:")
-                .or_else(|| Some(source).filter(|s| !matches!(*s, "" | "operator" | "unproven" | "you") && !s.contains(|c: char| c.is_whitespace() || c == '@')))
+                .or_else(|| {
+                    Some(source).filter(|s| !matches!(*s, "" | "operator" | "unproven" | "you") && !s.starts_with("person:") && !s.contains(|c: char| c.is_whitespace() || c == '@'))
+                })
                 .map(route)
                 .filter(|a| !a.is_empty());
             let target = Some(to.clone()).filter(|t| !t.is_empty());
-            let name = actor.clone().unwrap_or_else(|| if source.is_empty() { "unknown".to_string() } else { source.to_string() });
+            // `person:<id>` is a person the owner shares with (their read of a shared Audit): not an agent, so no history.
+            let name = actor.clone().unwrap_or_else(|| match source.strip_prefix("person:") {
+                Some(person) => format!("person {person}"),
+                None if source.is_empty() => "unknown".to_string(),
+                None => source.to_string(),
+            });
             // An agent acting on itself reads "on itself", not "on <its own name>" (the routes are compared, not the words).
             let on_itself = actor.as_deref().zip(target.as_deref()).is_some_and(|(a, t)| agentmux_common::self_ref::same_agent(a, t));
             AuditEntry {
