@@ -442,7 +442,8 @@ fn wan_json_of(req: &InjectionRequest) -> String {
 pub(super) fn verified_peer(req: &InjectionRequest) -> bool {
     use crate::backend::reactive::types::WanInstanceStatus;
     match req.delivery_tier.as_deref() {
-        Some("lan") => req.lan_verified == Some(true),
+        // Another person's message is never held: the person it came from is not stored with the hold.
+        Some("lan") => req.lan_verified == Some(true) && req.lan_person.is_none(),
         Some("wan") => {
             req.wan_verified == Some(true)
                 && req.wan_instance.as_ref().is_some_and(|i| i.status == WanInstanceStatus::Approved)

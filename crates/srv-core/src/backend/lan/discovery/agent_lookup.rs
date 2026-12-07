@@ -67,6 +67,7 @@ async fn ask_peers(peers: &[LanInstance], agent_id: &str, http: &reqwest::Client
     use futures_util::StreamExt as _;
     let mut unheard = false;
     let mut timed_out = false;
+    let peers = &super::super::envelope_send::permitted(peers, super::super::gate::Surface::Names).await;
     let mut inflight = query_peers_concurrently(peers, agent_id, http);
     while let Some((peer_url, auth_key, result)) = inflight.next().await {
         match result {

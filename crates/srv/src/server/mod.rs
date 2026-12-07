@@ -19,6 +19,7 @@ mod api_error;
 pub(crate) mod dispatch_guard;
 mod http_action;
 pub(crate) mod agent_move_here;
+pub(crate) mod lan_gate;
 pub(crate) mod lan_watch;
 pub(crate) mod quiet_remote;
 pub(crate) mod messaging_health;

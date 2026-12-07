@@ -6,11 +6,14 @@
 //! swarm broadcast to the peers found.
 
 pub mod discovery;
+pub mod envelope;
+pub mod envelope_send;
 pub mod firewall;
 pub mod firewall_gate;
 pub mod firewall_setup;
 #[cfg(windows)]
 pub mod firewall_windows;
+pub mod gate;
 pub mod listeners;
 pub mod mdns_diag;
 pub mod mdns_health;
