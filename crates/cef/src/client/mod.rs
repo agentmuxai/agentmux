@@ -70,6 +70,7 @@ pub(crate) mod chooser_hold;
 pub(crate) mod filedialog;
 pub(crate) mod jsdialog;
 mod handlers;
+mod first_request_brands;
 mod pane_shortcuts;
 pub(crate) mod page_find;
 pub(crate) mod host_keys;
