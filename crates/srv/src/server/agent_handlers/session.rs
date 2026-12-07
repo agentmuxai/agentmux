@@ -169,10 +169,19 @@ mod tests {
         engine: &std::sync::Arc<WshRpcEngine>,
         output_rx: &mut tokio::sync::mpsc::UnboundedReceiver<RpcMessage>,
     ) -> RpcMessage {
+        dispatch_list_recent_sessions_with(engine, output_rx, serde_json::json!({ "limit": 20 })).await
+    }
+
+    async fn dispatch_list_recent_sessions_with(
+        engine: &std::sync::Arc<WshRpcEngine>,
+        output_rx: &mut tokio::sync::mpsc::UnboundedReceiver<RpcMessage>,
+        data: serde_json::Value,
+    ) -> RpcMessage {
+        static NEXT_REQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         engine.handle_message(RpcMessage {
             command: COMMAND_LIST_RECENT_SESSIONS.to_string(),
-            reqid: "req-1".to_string(),
-            data: Some(serde_json::json!({ "limit": 20 })),
+            reqid: format!("req-{}", NEXT_REQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)),
+            data: Some(data),
             ..Default::default()
         });
         tokio::time::timeout(std::time::Duration::from_secs(2), output_rx.recv())
@@ -710,6 +719,7 @@ mod tests {
         let state = test_state();
         let mut created = crate::backend::storage::agents::test_agent_def("created-before", "Vexa", "pi", "host", 1, "");
         created.is_seeded = 0;
+        created.parent_id = "tpl-pi".to_string(); // `Agents create` clones a template
         state.mstore.agent_def_insert(&mut created).unwrap();
         state
             .mstore
@@ -737,9 +747,24 @@ mod tests {
             .find(|r| r.definition_id == "created-before")
             .expect("a created agent shows without a launch");
         assert_eq!(row.instance_name, "Vexa");
+        assert_eq!(row.started_at, 1, "an old created agent keeps its creation time, not the list's time");
         assert!(
             result.rows.iter().all(|r| r.definition_id != "made-without-stub"),
             "a definition deliberately made without a stub stays out"
+        );
+
+        // A list filtered to one identity does not gain the stub: it carries no account.
+        let filtered = dispatch_list_recent_sessions_with(
+            &engine,
+            &mut output_rx,
+            serde_json::json!({ "limit": 20, "identity_id": "acct-x" }),
+        )
+        .await;
+        let filtered: ListRecentSessionsResult =
+            serde_json::from_value(filtered.data.expect("expected result data")).unwrap();
+        assert!(
+            filtered.rows.iter().all(|r| r.definition_id != "created-before"),
+            "a list filtered to an identity must not add an agent it cannot match"
         );
     }
 }
