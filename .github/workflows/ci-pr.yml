@@ -2,7 +2,7 @@ name: CI (PR) — compile tests + run
 
 # The nightly (ci-nightly-build.yml) compiles + tests all three platforms, but
 # only on a `schedule` — so a broken TEST build or a stale test assertion merges
-# UNNOTICED until the next 07:00 UTC run. That is how both #1823 (a Windows-only
+# UNNOTICED until the next 07:07 UTC run. That is how both #1823 (a Windows-only
 # `cfg` break in agentmux-cef) and #1876 (JEKT `InjectionRequest` gained fields
 # its `reactive/tests.rs` constructors never got, plus 3 tests left asserting the
 # pre-JEKT message format) reached `main`: the release build workflows are
@@ -518,7 +518,7 @@ jobs:
       # nightly already runs `cargo test --workspace` on windows-latest.
       #
       # The trade, stated so it can be re-evaluated: a Windows-only RUNTIME
-      # regression now lands on main and surfaces at 07:00 UTC instead of
+      # regression now lands on main and surfaces at 07:07 UTC instead of
       # pre-merge. That risk is real here — `normalize_working_dir` folds case
       # on Windows only (NTFS is case-insensitive, Linux is not), so it
       # compiles identically on both and is meaningfully exercised on one. If
