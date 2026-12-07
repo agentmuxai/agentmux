@@ -625,6 +625,30 @@ fn a_cancelled_or_failed_task_closes_like_a_released_one_and_is_tagged() {
 }
 
 #[test]
+fn a_call_that_grows_after_its_task_closed_adds_the_growth_to_after_release_not_to_the_final_figure() {
+    for how in ["released", "cancelled", "failed"] {
+        let (_d, s) = store_with_task("claimed");
+        let ledger = Ledger::default();
+        ledger.note(&s, "h", &same(), ZONE, line("msg_1", 10, None).as_bytes(), 3000);
+        ledger.flush(&s);
+        let open = tokens(&s);
+        if how == "released" {
+            s.work_pr_merged("t1", 4000, 4000).unwrap();
+            s.work_pr_released("t1", "v1.0", 5000, 5000).unwrap();
+            s.conn().lock().unwrap().execute("UPDATE db_work_queue SET state = 'done' WHERE id = 't1'", []).unwrap();
+        } else {
+            s.conn().lock().unwrap().execute("UPDATE db_work_queue SET state = ?1 WHERE id = 't1'", [how]).unwrap();
+        }
+        // The same message again, its output grown: a streaming call whose usage rose after the task closed.
+        assert_eq!(ledger.note(&s, "h", &same(), ZONE, line("msg_1", 40, None).as_bytes(), 6000), 0, "{how}: not a new call");
+        ledger.flush(&s);
+        let later = tokens(&s);
+        assert_eq!((later.total, later.calls), (open.total, open.calls), "{how}: the final figure does not move");
+        assert!(later.after_release.is_some_and(|n| n > 0), "{how}: the growth is its own line");
+    }
+}
+
+#[test]
 fn a_released_task_is_not_tagged_as_cancelled() {
     let (_d, s) = store_with_task("claimed");
     s.work_pr_merged("t1", 4000, 4000).unwrap();
