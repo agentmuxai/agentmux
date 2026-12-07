@@ -55,8 +55,10 @@ export const InAppLoginPanel = (p: InAppLoginPanelProps): JSX.Element => {
             >
                 {(url) => (
                     <>
-                        <AuthorizeStep url={url} />
-                        <PasteStep s={s} />
+                        <AuthorizeStep url={url} solo={p.pasteCode === false} />
+                        <Show when={p.pasteCode !== false}>
+                            <PasteStep s={s} />
+                        </Show>
                     </>
                 )}
             </Show>

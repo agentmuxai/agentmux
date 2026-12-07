@@ -133,6 +133,8 @@ export interface ProviderDefinition {
     // `openclaw models auth login --provider <id>`. The host's
     // `run_cli_login` reads this flag and chooses the PTY branch.
     requiresLoginTty?: boolean;
+    /** When false, the sign-in panel hides the paste-code step. A device login finishes once the person confirms in the browser. Omitted means the step is shown. */
+    pasteLoginCode?: boolean;
     // Set when this provider's login subcommand is known to NEVER print a
     // scrapeable OAuth URL (distinct from requiresLoginTty — OpenClaw needs a
     // TTY but does print a URL through it). When true, runProviderLogin's

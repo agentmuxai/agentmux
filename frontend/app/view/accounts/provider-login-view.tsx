@@ -5,6 +5,7 @@
 
 import { Show, type JSX } from "solid-js";
 
+import { t } from "@/app/i18n/i18n";
 import { InAppLoginPanel } from "@/app/view/agent/components/InAppLoginPanel";
 import { Modal, type ModalScope } from "@/element/modal";
 import { Button, CloseButton } from "@/app/element/ui";
@@ -43,6 +44,11 @@ function LoginError(props: { s: LoginState; session: LoginSession }): JSX.Elemen
         <div class="accounts-chooser-modes">
             <div class="oauth-byo-note">{props.s.error()}</div>
             <div class="identity-key-actions">
+                <Show when={props.s.needsInstall()}>
+                    <Button tone="accent" class="identity-btn identity-btn-primary" onClick={() => props.session.install()}>
+                        {t("login.install")}
+                    </Button>
+                </Show>
                 <Button tone="accent" class="identity-btn identity-btn-primary" onClick={() => void props.session.start()}>
                     Retry
                 </Button>
@@ -63,6 +69,7 @@ export function LoginView(props: { s: LoginState; session: LoginSession }): JSX.
                     providerLabel={brandOf(s.props)}
                     authUrl={s.authUrl()}
                     phase={s.phase()}
+                    pasteCode={loginProviderOf(s.props).pasteLoginCode !== false}
                     onCancel={session.onCancel}
                     onUseTerminal={session.useTerminal}
                 />
