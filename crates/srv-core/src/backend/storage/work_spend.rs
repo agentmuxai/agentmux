@@ -343,6 +343,49 @@ pub fn stage_of(t: &super::work_board::BoardTask) -> &'static str {
     }
 }
 
+/// The stage the task was in at `at_ms`, for a call that is counted after it was made (a Codex turn's calls are read
+/// when the turn exits). It is [`stage_of`] moved back past what happened later: a release or a merge after the call
+/// leaves the call before it, and a pull request or a hand-in after the call leaves it in progress.
+/// `review_since` is when the task first showed its pull request or was handed in ([`Store::work_review_since`]).
+pub fn stage_at(t: &super::work_board::BoardTask, review_since: Option<i64>, at_ms: i64) -> &'static str {
+    use super::work_queue::work_state as s;
+    let now = stage_of(t);
+    let closed = t.card.tokens.as_ref().is_some_and(|k| k.closed_as.is_some());
+    let pr = t.card.pr.as_ref();
+    let mut stage = now;
+    if stage == AFTER_RELEASE && !closed && pr.and_then(|p| p.released_at).is_some_and(|r| at_ms < r) {
+        stage = match t.item.state.as_str() {
+            s::DONE | s::CANCELLED => "merged",
+            _ => "review",
+        };
+    }
+    if stage == "merged" && pr.and_then(|p| p.merged_at).is_some_and(|m| at_ms < m) {
+        stage = "review";
+    }
+    if stage == "review" && review_since.is_some_and(|r| at_ms < r) {
+        stage = if matches!(t.item.kind.trim().to_ascii_lowercase().as_str(), "spec" | "research") { "research" } else { "progress" };
+    }
+    stage
+}
+
+impl Store {
+    /// When a task first showed its pull request (the earliest link on its card) or was handed in (its earliest
+    /// `submitted` event); `None` when neither is on record.
+    pub fn work_review_since(&self, work_id: &str) -> Option<i64> {
+        let conn = self.conn().lock().unwrap();
+        conn.query_row(
+            "SELECT MIN(at) FROM (
+                SELECT linked_at AS at FROM db_work_card_prs WHERE work_id = ?1 AND unlinked = 0 AND linked_at > 0
+                UNION ALL
+                SELECT at FROM db_work_events WHERE work_id = ?1 AND kind = 'submitted')",
+            params![work_id],
+            |r| r.get::<_, Option<i64>>(0),
+        )
+        .ok()
+        .flatten()
+    }
+}
+
 #[cfg(test)]
 #[path = "work_spend_tests.rs"]
 mod tests;
