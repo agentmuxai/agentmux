@@ -1212,12 +1212,8 @@ pub fn run(windows_sandbox_info: *mut std::ffi::c_void) -> i32 {
                 // the userns case — this covers genuinely unknown failures).
                 #[cfg(target_os = "linux")]
                 {
-                    let body = format!(
-                        "AgentMux couldn't start its browser engine (CEF init failed, code {exit_code}).\n\n\
-                         Details were written to:\n    ~/.agentmux/logs/cef-debug.log\n\n\
-                         If this mentions a sandbox/userns/AppArmor error, see docs/linux.md."
-                    );
-                    startup_error::show("AgentMux — startup failed", &body);
+                    let (title, body) = startup_error::host_failure_text(exit_code);
+                    startup_error::show(&title, &body);
                 }
                 std::process::exit(exit_code);
             }

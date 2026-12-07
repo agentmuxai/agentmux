@@ -102,7 +102,7 @@ async fn run_open_editor(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 
     let result: PaneOpenResponse = cx.post_as("/api/v1/pane/open", &req, "pane.open").await?;
 
-    let note = format!("{}{}", result.note.as_deref().map(|n| format!(" {n}")).unwrap_or_default(), placed_note(&result));
+    let note = open_note(&result);
     Ok(if media {
         format!(
             "Opened {file} in the editor (block {}); OpenMedia is now an alias of OpenEditor.{note}",
@@ -137,6 +137,12 @@ pub(super) fn placed_note(r: &PaneOpenResponse) -> String {
         return " The floating window has not answered yet (it is hidden or starting): it takes its place when it opens.".to_string();
     }
     String::new()
+}
+
+/// What an open adds to its answer: srv's `note` (the pane is a background tab; a container agent's file is a snapshot),
+/// then where a floating window went. Every open that answers with a block id says it, not only the editor's.
+pub(super) fn open_note(r: &PaneOpenResponse) -> String {
+    format!("{}{}", r.note.as_deref().filter(|n| !n.is_empty()).map(|n| format!(" {n}")).unwrap_or_default(), placed_note(r))
 }
 
 /// What a floating `open` says about where its window went (`placed`, or `queued`), from srv's `data`.
@@ -314,7 +320,7 @@ async fn run_open_files(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
 
     let result: PaneOpenResponse = cx.post_as("/api/v1/pane/open", &req, "pane.open").await?;
 
-    Ok(format!("Opened {path} in a Files pane (block {}).{}", result.block_id, placed_note(&result)))
+    Ok(format!("Opened {path} in a Files pane (block {}).{}", result.block_id, open_note(&result)))
 }
 
 async fn run_open_agent(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {

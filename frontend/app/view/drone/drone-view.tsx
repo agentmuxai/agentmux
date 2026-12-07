@@ -10,6 +10,7 @@ import { showCopyContextMenu, showTextInputContextMenu, type CopyMenuEntry } fro
 import { abbreviateText } from "@/util/format-text";
 import { t } from "@/app/i18n/i18n";
 import { BLOCK_KINDS, blockMeta } from "./block-registry";
+import { MoreFields, moreSummary } from "./drone-more-fields";
 import type { DroneViewModel } from "./drone-model";
 import { DroneChangedNotice } from "./drone-changed-notice";
 import { DroneLanding } from "./drone-landing";
@@ -738,7 +739,7 @@ export function nodeSummary(n: FlowNode): string {
                 : "<no entries>";
         }
         default:
-            return "";
+            return moreSummary(n);
     }
 }
 
@@ -916,6 +917,7 @@ const NodeFields = (p: { model: DroneViewModel; node: FlowNode }): JSX.Element =
                     onChange={(entries) => update({ entries })}
                 />
             </Show>
+            <MoreFields node={p.node} update={update} />
             <TriggerRefsNote model={p.model} node={p.node} />
         </div>
     );

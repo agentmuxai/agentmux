@@ -997,6 +997,13 @@
     margin-top: var(--space-1);
 }
 
+// The words before the chips keep their own width: as a shrinkable flex item of a narrow row they wrapped to two lines
+// ("Agents may run commands with it:" with "it:" alone on the second), where the chips can wrap to the next line instead.
+.vault-grants__lead {
+    flex: 0 0 auto;
+    max-width: 100%;
+}
+
 .vault-grant {
     display: inline-flex;
     align-items: center;

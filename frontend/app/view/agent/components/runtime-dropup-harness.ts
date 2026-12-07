@@ -5,6 +5,7 @@
 
 import { getProvider, type ProviderModel } from "../providers";
 import { harnessEffortLevels, harnessPaneOf, isHarnessProvider, pickHarnessOption, type HarnessLevel } from "../harness-options";
+import { rememberRuntime } from "../remembered-runtime";
 import type { AgentRuntimeConfig } from "../../../agent-model/types";
 import type { AgentRuntimeDropupProps } from "./runtime-dropup-options";
 
@@ -31,6 +32,9 @@ export function createHarnessFacts(
             setApplyError(null);
             // The pane's runtime names the model it was picked onto too: a fork starts from it, and the agent remembers it.
             if (kind === "model") await updateRuntime({ model: value });
+            // Its effort has no place in the runtime (a harness has levels `EffortLevel` does not name): the agent remembers it, so
+            // a pane opened on the agent later starts on it. A fork of this pane takes the pick from its meta.
+            else await rememberRuntime(props.blockAtom()?.meta?.["agentId"] as string | undefined, { effort: value });
         } catch (err: any) {
             setApplyError(err?.message ?? String(err));
         }
