@@ -4,7 +4,7 @@
 
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BEHIND_FRAME_MS, DEFAULT_DRAG_REFRESH_MS, STARVED_ROUNDS, DRAG_PAUSE_MS, dragRefreshMs, dragRefreshTick, splitterDragActive, usePaneBodyHold } from "./pane-body-hold";
+import { BEHIND_FRAME_MS, DEFAULT_DRAG_REFRESH_MS, HEAVY_FRAME_MS, MEDIUM_PACE_MS, STARVED_ROUNDS, DRAG_PAUSE_MS, dragRefreshMs, dragRefreshTick, splitterDragActive, usePaneBodyHold } from "./pane-body-hold";
 
 const KEY = "agentmux:pane-drag-refresh-ms";
 
@@ -174,7 +174,7 @@ describe("usePaneBodyHold during a drag", () => {
                 dispose();
             });
 
-            it("goes back to the pace when a catch-up costs the next frame more than a frame", () => {
+            it("goes to the medium pace when a catch-up costs the next frame more than a frame", () => {
                 const restore = slowFrames();
                 const f = frame({ w: 400, h: 300 });
                 const [dragging, setDragging] = createSignal(true);
@@ -184,11 +184,107 @@ describe("usePaneBodyHold during a drag", () => {
                     move();
                     vi.advanceTimersByTime(26);
                 }
-                // It was tried once (the first frame), found not cheap, and then waits: 8 frames of change, one catch-up.
-                expect(hold()!.width).toBeLessThan(400 + 3 * 10);
+                // It was tried once (the first frame), found not cheap, and then catches up on MEDIUM_PACE_MS, not on every
+                // frame: 8 frames of change (208 ms), the try and one pace.
+                expect(hold()!.width).toBeGreaterThan(400 + 3 * 10);
+                expect(hold()!.width).toBeLessThan(400 + 7 * 10);
                 setDragging(false);
                 dispose();
                 restore();
+            });
+
+            // A frame whose delay is `late` ms after a catch-up and 16 ms otherwise: what an editor (32 ms) or a transcript (70 ms) costs.
+            const costing = (late: number, ran: () => number) =>
+                vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+                    const delay = ran() > 0 ? late : 16;
+                    return window.setTimeout(() => cb(performance.now()), delay) as unknown as number;
+                });
+
+            it("follows a medium body (an editor, 32 ms a catch-up) every MEDIUM_PACE_MS while the pointer moves, not only at a pause", () => {
+                const f = frame({ w: 400, h: 300 });
+                // A catch-up reads the size once; the frame after one that read it begins 32 ms late.
+                let seen = 0;
+                const spy = costing(32, () => {
+                    const n = f.reads.n - seen;
+                    seen = f.reads.n;
+                    return n;
+                });
+                const cancel = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => window.clearTimeout(id));
+                const [dragging, setDragging] = createSignal(true);
+                const { hold, dispose } = mount(dragging, f.el, "editor");
+                const widths: number[] = [];
+                for (let t = 0; t < 1200; t += 16) {
+                    f.size.w = 400 + t;
+                    move();
+                    vi.advanceTimersByTime(16);
+                    widths.push(hold()!.width);
+                }
+                // About one catch-up per pace: from the second on, never more than a pace and a few frames behind.
+                const lastWidth = widths.at(-1)!;
+                expect(lastWidth).toBeGreaterThan(400 + 1200 - (MEDIUM_PACE_MS + 6 * 16));
+                const changes = widths.filter((w, i) => i > 0 && w !== widths[i - 1]).length;
+                expect(changes).toBeLessThanOrEqual(Math.ceil(1200 / MEDIUM_PACE_MS) + 1);
+                setDragging(false);
+                dispose();
+                spy.mockRestore();
+                cancel.mockRestore();
+            });
+
+            it("serves only one medium body per pace, whatever their number", () => {
+                const frs = [0, 1, 2].map((k) => frame({ w: 300 + k * 100, h: 300 }));
+                let seen = 0;
+                const total = () => frs.reduce((n, fr) => n + fr.reads.n, 0);
+                const spy = costing(36, () => {
+                    const n = total() - seen;
+                    seen = total();
+                    return n;
+                });
+                const cancel = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => window.clearTimeout(id));
+                const [dragging, setDragging] = createSignal(true);
+                const ms = frs.map((fr) => mount(dragging, fr.el, "editor"));
+                const changedAt: number[] = [];
+                let last = ms.map((m) => m.hold()!.width);
+                for (let t = 0; t < 1500; t += 16) {
+                    frs.forEach((fr, k) => (fr.size.w = 300 + k * 100 + t));
+                    move();
+                    vi.advanceTimersByTime(16);
+                    const now = ms.map((m) => m.hold()!.width);
+                    changedAt.push(now.filter((w, k) => w !== last[k]).length);
+                    last = now;
+                }
+                // Once each has been tried alone, no frame lays out two of them, and the late frames are a pace apart.
+                expect(Math.max(...changedAt.slice(12))).toBeLessThanOrEqual(1);
+                expect(changedAt.slice(12).filter((n) => n > 0).length).toBeLessThanOrEqual(Math.ceil((1500 - 192) / MEDIUM_PACE_MS) + 1);
+                setDragging(false);
+                ms.forEach((m) => m.dispose());
+                spy.mockRestore();
+                cancel.mockRestore();
+            });
+
+            it("keeps a body whose catch-up costs more than HEAVY_FRAME_MS for a pause, as before", () => {
+                const f = frame({ w: 400, h: 300 });
+                let seen = 0;
+                const spy = costing(HEAVY_FRAME_MS + 20, () => {
+                    const n = f.reads.n - seen;
+                    seen = f.reads.n;
+                    return n;
+                });
+                const cancel = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => window.clearTimeout(id));
+                const [dragging, setDragging] = createSignal(true);
+                const { hold, dispose } = mount(dragging, f.el, "term");
+                for (let t = 0; t < 900; t += 16) {
+                    f.size.w = 400 + t;
+                    move();
+                    vi.advanceTimersByTime(16);
+                }
+                // The try at the start made a very late frame: heavy. Moving for 900 ms moves it by nothing since.
+                expect(hold()!.width).toBeLessThan(400 + 100);
+                vi.advanceTimersByTime(DRAG_PAUSE_MS + 100);
+                expect(hold()!.width).toBeGreaterThan(400 + 800);
+                setDragging(false);
+                dispose();
+                spy.mockRestore();
+                cancel.mockRestore();
             });
 
             it("share a frame when they cost it nothing: six light panes are not six frames behind", () => {
@@ -286,7 +382,7 @@ describe("usePaneBodyHold during a drag", () => {
             });
 
             it("is cheap again after one late frame, once a quiet catch-up shows it is (a body is not heavy for the rest of the drag)", () => {
-                const delays = [16, 40]; // the frame after its first catch-up begins late: the body is called heavy
+                const delays = [16, 70]; // the frame after its first catch-up begins very late: the body is called heavy
                 const spy = vi
                     .spyOn(window, "requestAnimationFrame")
                     .mockImplementation((cb) => window.setTimeout(() => cb(performance.now()), delays.shift() ?? 16) as unknown as number);
@@ -295,7 +391,7 @@ describe("usePaneBodyHold during a drag", () => {
                 const [dragging, setDragging] = createSignal(true);
                 const { hold, dispose } = mount(dragging, f.el);
                 f.size.w = 410;
-                vi.advanceTimersByTime(16 + 40); // caught up in frame 1, found heavy in frame 2
+                vi.advanceTimersByTime(16 + 70); // caught up in frame 1, found heavy in frame 2
                 f.size.w = 500;
                 for (let i = 0; i < 6; i++) {
                     move();
