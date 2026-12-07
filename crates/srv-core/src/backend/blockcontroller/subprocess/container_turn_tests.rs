@@ -18,7 +18,7 @@ use crate::backend::mps::Broker;
 
 #[path = "container_fake_docker.rs"]
 mod fake;
-use fake::{FakeDocker, Kind, Turn};
+use fake::{FakeDocker, InspectReply, Kind, Turn};
 
 const INIT: &str = r#"{"type":"system","subtype":"init","session_id":"sid-one"}"#;
 const ANSWER: &str = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"pong"}]}}"#;
@@ -1554,4 +1554,64 @@ fn a_message_handed_on_to_a_replacement_can_still_be_taken_back() {
     assert!(!ctrl.withdraw_queued("j-1"), "a jekt is not the person's");
     assert!(ctrl.withdraw_queued("m-1"));
     assert_eq!(ctrl.inner.lock().unwrap().queued_for_replacement.len(), 1, "only the jekt is left");
+}
+
+/// The held session of a turn whose ended exec will not exit, with the waits for an unanswering daemon made short: a message waits
+/// behind it. Returns once the wait for the exec to be gone has begun.
+async fn held_behind_an_exec_that_will_not_exit(fake: &FakeDocker, gone: Waits) -> (Arc<SubprocessController>, crate::backend::container::ContainerManager, String) {
+    fake.script(vec![Turn { hold_open: true, still_running: true, ..Turn::says(&[INIT, RESULT_OK], 0) }, Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    {
+        let mut inner = ctrl.inner.lock().unwrap();
+        inner.pass.grace = Duration::from_millis(50);
+        inner.pass.exit_waits = [Duration::from_millis(100), Duration::from_millis(100)];
+        inner.pass.set_gone_waits(gone);
+    }
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("start the build")).unwrap();
+    wait_for("the CLI to answer", || ctrl.inner.lock().unwrap().pass.over).await;
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("waits")).unwrap();
+    wait_for("the KILL", || fake.execs(Kind::Interrupt).len() == 2).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    (ctrl, cm, name)
+}
+
+/// `(first, longest, note after, give up after)`.
+type Waits = (Duration, Duration, Duration, Duration);
+
+fn quick_waits() -> Waits {
+    (Duration::from_millis(5), Duration::from_millis(20), Duration::from_secs(60), Duration::from_secs(60))
+}
+
+/// A daemon that fails to say whether the ended exec is gone, again and again, says nothing about the exec: the session stays held
+/// through any number of failed asks, and is let go only when the daemon says the exec has stopped.
+#[tokio::test]
+async fn a_daemon_that_cannot_say_does_not_free_the_session_until_it_does() {
+    let fake = FakeDocker::start().await;
+    let (ctrl, _cm, _name) = held_behind_an_exec_that_will_not_exit(&fake, quick_waits()).await;
+    fake.state.lock().unwrap().inspect_script.extend([InspectReply::Fail(500); 12]);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(ctrl.turn_in_flight(), "twelve failed asks later the session is still held");
+    assert_eq!(fake.execs(Kind::Turn).len(), 1, "no second process on the session");
+    fake.state.lock().unwrap().inspect_script.push_back(InspectReply::Stopped);
+    wait_for("the queue to run once the daemon says it stopped", || fake.execs(Kind::Turn).len() == 2).await;
+}
+
+/// The daemon saying the exec does not exist is a definite answer: the session is let go at once.
+#[tokio::test]
+async fn an_exec_the_daemon_does_not_know_frees_the_session_at_once() {
+    let fake = FakeDocker::start().await;
+    let (_ctrl, _cm, _name) = held_behind_an_exec_that_will_not_exit(&fake, quick_waits()).await;
+    fake.state.lock().unwrap().inspect_script.push_back(InspectReply::Fail(404));
+    wait_for("the queue to run", || fake.execs(Kind::Turn).len() == 2).await;
+}
+
+/// A daemon silent for the whole limit has lost the container with the exec: the session is let go, after the pane was told.
+#[tokio::test]
+async fn a_daemon_silent_for_the_whole_limit_lets_the_session_go() {
+    let fake = FakeDocker::start().await;
+    let waits = (Duration::from_millis(5), Duration::from_millis(20), Duration::from_millis(60), Duration::from_millis(200));
+    let (_ctrl, _cm, _name) = held_behind_an_exec_that_will_not_exit(&fake, waits).await;
+    fake.state.lock().unwrap().inspect_script.extend([InspectReply::Fail(500); 400]);
+    wait_for("the queue to run after the limit", || fake.execs(Kind::Turn).len() == 2).await;
 }

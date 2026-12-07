@@ -661,24 +661,49 @@ impl Turn {
 
     /// The exec ended for a waiting message did not exit on TERM or KILL. The run lock stays held, so a message sent now
     /// queues as it does behind any running turn, until the exec is gone: a second process on the session forks its history.
-    /// This is what a waiting message met before this change (it waited for the exec), so it is never worse. A daemon that
-    /// cannot be asked, as when the container has been removed, ends the wait.
+    /// Only the daemon saying the exec does not exist (404) or does not run ends the wait at once. An answer that fails for
+    /// another reason (the daemon busy, restarting, or not reachable for a moment) says nothing about the exec, so it is asked
+    /// again, with a longer pause each time up to a limit; the pane is told when that lasts, and after a long time of no answer
+    /// at all the wait ends, since a daemon silent that long has lost the container with the exec.
     async fn wait_exec_gone(&self, exec_id: &str) {
         tracing::warn!(block_id = %self.block_id, "the exec ended for a waiting message did not exit: the session stays held until it does");
-        let mut errors = 0;
+        let waits = self.inner_arc.lock().unwrap().pass.gone;
+        let (mut pause, mut failing_since, mut told) = (waits.first, None::<tokio::time::Instant>, false);
         loop {
             match self.cm.exec_running(exec_id).await {
                 Ok(false) => return,
-                Ok(true) => errors = 0,
-                Err(_) => {
-                    errors += 1;
-                    if errors >= 5 {
+                Ok(true) => (pause, failing_since) = (waits.first, None),
+                Err(e) if exec_is_gone(&e) => return,
+                Err(e) => {
+                    let failing = failing_since.get_or_insert_with(tokio::time::Instant::now).elapsed();
+                    tracing::warn!(block_id = %self.block_id, error = %e, "asking the daemon whether the ended exec is gone failed; the session stays held");
+                    if failing >= waits.give_up_after {
+                        tracing::warn!(block_id = %self.block_id, "the daemon has not answered for a long time: the session is let go");
                         return;
                     }
+                    if failing >= waits.note_after && !told {
+                        told = true;
+                        self.note_in_pane("the container's daemon is not answering, so AgentMux cannot tell whether the command it ended has stopped. Messages wait until it does, or for a few minutes more.");
+                    }
+                    pause = (pause * 2).min(waits.longest);
                 }
             }
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            tokio::time::sleep(pause).await;
         }
+    }
+
+    /// A line of AgentMux's own in the agent's pane.
+    fn note_in_pane(&self, text: &str) {
+        let Some(broker) = &self.broker else { return };
+        let frame = serde_json::json!({
+            "type": "result",
+            "is_error": true,
+            "subtype": "error_during_execution",
+            "error": {"message": format!("[AgentMux] {text}")}
+        })
+        .to_string();
+        let global_zone = crate::backend::transcript::append::resolve_global_output_zone(&self.mstore, &self.block_id);
+        shell::handle_append_block_file(broker, &self.block_id, SUBPROCESS_OUTPUT_SUBJECT, format!("{frame}\n").as_bytes(), self.filestore.as_ref(), global_zone.as_deref());
     }
 
     /// The turn's real exit code: the output ending is not the process ending, so ask the daemon.
@@ -920,4 +945,10 @@ impl QueueDrain {
             }
         }
     }
+}
+
+
+/// Whether the daemon's answer says the exec does not exist (it, or its container, is gone): the one answer that ends the wait.
+fn exec_is_gone(e: &ContainerError) -> bool {
+    matches!(e, ContainerError::Docker(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }))
 }

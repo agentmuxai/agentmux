@@ -26,6 +26,27 @@ pub(super) const GRACE: Duration = Duration::from_secs(20);
 /// it starts only once the first process is gone: two writers fork the session's history.
 const EXIT_WAITS: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(5)];
 
+/// How the wait for an ended exec to be gone goes on while the daemon cannot say whether it is.
+#[derive(Clone, Copy)]
+pub(super) struct GoneWaits {
+    /// The first pause between asks; it doubles after each failed one.
+    pub(super) first: Duration,
+    /// The longest pause between asks.
+    pub(super) longest: Duration,
+    /// After this long of failed asks the pane is told the session is still held.
+    pub(super) note_after: Duration,
+    /// After this long of failed asks the wait ends: a daemon that has not answered for this long has lost the exec with its
+    /// container, and a session held forever is worse than the risk.
+    pub(super) give_up_after: Duration,
+}
+
+const GONE_WAITS: GoneWaits = GoneWaits {
+    first: Duration::from_secs(2),
+    longest: Duration::from_secs(30),
+    note_after: Duration::from_secs(60),
+    give_up_after: Duration::from_secs(600),
+};
+
 /// What the controller tells the model when it ended its background command to deliver a message.
 const NOTE: &str = "Your last reply ended while a command you sent to the background was still running. AgentMux ended it so that this message could reach you; start it again if you still need it.";
 
@@ -41,15 +62,23 @@ pub(super) struct Pass {
     pub(super) grace: Duration,
     /// How long the ended exec is given to exit on a TERM, then on a KILL, before the queue is held instead of run.
     pub(super) exit_waits: [Duration; 2],
+    /// The wait for the ended exec to be gone when the daemon cannot say.
+    pub(super) gone: GoneWaits,
 }
 
 impl Default for Pass {
     fn default() -> Self {
-        Self { over: false, epoch: 0, yield_requested: false, grace: GRACE, exit_waits: EXIT_WAITS }
+        Self { over: false, epoch: 0, yield_requested: false, grace: GRACE, exit_waits: EXIT_WAITS, gone: GONE_WAITS }
     }
 }
 
 impl Pass {
+    /// The waits for an ended exec to be gone, as `(first, longest, note after, give up after)`; for tests, which use short ones.
+    #[cfg(test)]
+    pub(super) fn set_gone_waits(&mut self, (first, longest, note_after, give_up_after): (Duration, Duration, Duration, Duration)) {
+        self.gone = GoneWaits { first, longest, note_after, give_up_after };
+    }
+
     /// A new turn: nothing of the last one carries over.
     pub(super) fn begin_turn(&mut self) {
         self.over = false;
