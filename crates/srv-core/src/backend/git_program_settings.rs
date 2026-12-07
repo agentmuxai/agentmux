@@ -149,7 +149,9 @@ fn parse_scoped(output: &str) -> HashMap<String, String> {
 /// `core.hooksPath` wherever it is (the publish guard), in their order.
 fn cut_to_fit(get: &impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
     let declared = declared_count(get);
-    if declared > MAX_ENTRIES {
+    // A list at `MAX_ENTRIES` that the publish guard's hooks path was appended to is one past it: it is cut, not read as
+    // none (which would reset the guard with it). Only a count past twice that is read as none.
+    if declared > 2 * MAX_ENTRIES {
         tracing::warn!(declared, "git program settings: the GIT_CONFIG count is more than any list has; read as none");
         return git_config_slots(&[]);
     }
@@ -177,7 +179,7 @@ fn cut_to_fit(get: &impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
 pub fn entries_over(get: impl Fn(&str) -> Option<String>, own: &HashMap<String, String>) -> Vec<(String, String)> {
     // What the environment carries is kept, up to what leaves room for ours: a list longer than
     // `MAX_CARRIED` is cut to its first entries and the last `core.hooksPath` (and said so), never the
-    // settings below left out. A count no list can have (past `MAX_ENTRIES`) is read as none, as everywhere else.
+    // settings below left out. A count no list can have (past twice `MAX_ENTRIES`) is read as none, as everywhere else.
     let carried: HashMap<String, String> = cut_to_fit(&get).into_iter().collect();
     let get = |name: &str| carried.get(name).cloned().or_else(|| get(name));
     let mut out: HashMap<String, String> = carried.clone();
