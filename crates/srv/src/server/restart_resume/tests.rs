@@ -478,3 +478,52 @@ async fn a_host_agent_in_a_shared_folder_is_left_stopped_and_the_person_and_its_
     blockcontroller::delete_controller(&blocked);
     blockcontroller::delete_controller(&free);
 }
+
+/// A go-ahead card nobody answered comes back with the next start, and the person's go-ahead then starts the agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_go_ahead_card_left_unanswered_survives_the_next_restart() {
+    use crate::backend::folder_overlap as overlap;
+    use crate::backend::folder_overlap_asks::asks;
+    crate::sagas::park_agents_tests::one_choices_dir_for_test();
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    set_always_available(&state, true);
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("shared").to_string_lossy().to_string();
+    let inside = root.path().join("shared/work").to_string_lossy().to_string();
+    let container_id = format!("ag-aria-{}", uuid::Uuid::new_v4().simple());
+    let mut aria = crate::backend::storage::agents::test_agent_def(&container_id, "Aria", "claude", "container", 1, "");
+    aria.working_directory = workspace;
+    state.mstore.agent_def_insert(&mut aria).unwrap();
+    let host_id = format!("ag-hosty-{}", uuid::Uuid::new_v4().simple());
+    let blocked = resumable(&state, &tabs[0], &host_id).await;
+    let mut hosty = state.mstore.agent_def_get(&host_id).unwrap().unwrap();
+    hosty.working_directory = inside;
+    state.mstore.agent_def_update(&mut hosty).unwrap();
+
+    // First restart: left stopped, the person is asked.
+    assert_eq!(run_once(&state).await, 0);
+    let now = agentmux_common::time::now_ms_u64();
+    assert!(asks().list(now).iter().any(|a| a.host_id == host_id && a.agent.is_empty()));
+
+    // The next exit, the card unanswered: the agent is on the list though it has no controller.
+    let listed = to_record(&state, &HashSet::new(), Vec::new());
+    assert!(listed.contains(&host_id), "{listed:?}");
+
+    // The next start (the asks are in memory only, so they are gone): the list brings the card back.
+    asks().forget_agent(&host_id);
+    assert!(!asks().list(now).iter().any(|a| a.host_id == host_id));
+    let at_exit: HashSet<String> = listed.into_iter().collect();
+    assert_eq!(run_once_with(&state, &at_exit).await, 0);
+    assert!(asks().list(agentmux_common::time::now_ms_u64()).iter().any(|a| a.host_id == host_id && a.block_id == blocked), "the card is back");
+
+    // The person goes ahead: it starts through restart resume.
+    overlap::accept(&host_id, &container_id).unwrap();
+    asks().answer(&host_id, &container_id, true, agentmux_common::time::now_ms_u64());
+    resume_after_go_ahead(&state, &host_id, &blocked).await;
+    assert!(blockcontroller::get_controller(&blocked).is_some(), "the go-ahead started it");
+    blockcontroller::delete_controller(&blocked);
+
+    // An answered card is not carried.
+    assert!(!to_record(&state, &HashSet::new(), Vec::new()).contains(&host_id));
+}
