@@ -20,6 +20,7 @@ export const vaultPaneTab = lazyPaneTab({
     // The sections of its list (vault-list.tsx): opening the pane on one opens and scrolls to it. The pane's
     // title is its label, whichever section it shows.
     sections: VAULT_SECTIONS,
-    members: ["headerActions"],
+    // Its pane tab has no members: Import, Export and the note are in the body (vault-instance.test.tsx).
+    members: [],
     load: () => import("./vault-instance"),
 });
