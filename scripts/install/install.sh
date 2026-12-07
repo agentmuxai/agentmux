@@ -392,7 +392,7 @@ path_files() {
     if [ -z "$shell_name" ] && [ "$OS" = macos ]; then shell_name=zsh; fi
     case "$shell_name" in
         zsh) printf '%s
-' "$HOME/.zprofile" "$HOME/.zshrc" ;; # a login shell, and the interactive one a terminal tab or an editor opens
+' "${ZDOTDIR:-$HOME}/.zprofile" "${ZDOTDIR:-$HOME}/.zshrc" ;; # a login shell, and the interactive one a terminal tab or an editor opens; zsh reads them from $ZDOTDIR when it is set
         bash)
             # A bash login shell reads the first of these that exists; a new file ahead of an existing one would stop that one
             # from loading, so the first that exists is the one used. With none, macOS's Terminal (login shells) gets ~/.bash_profile.
@@ -410,7 +410,7 @@ path_files() {
 ' "$HOME/.bashrc"; fi
             ;;
         fish) printf '%s
-' "$HOME/.config/fish/conf.d/agentmux.fish" ;;
+' "${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/agentmux.fish" ;; # fish reads conf.d from $XDG_CONFIG_HOME when it is set
         *) printf '%s
 ' "$HOME/.profile" ;;
     esac
