@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { CAPTURE_SCALE } from "../lib/crisp.mjs";
 import { homeProblem, installFakeClaude } from "../install-fake-claude.mjs";
-import { createAgent, deleteAgent, send, setup as agentSetup, waitFor } from "../agent-shots.mjs";
+import { createAgent, deleteAgent, PICKER_AGENTS, send, setup as agentSetup, waitFor } from "../agent-shots.mjs";
 import { closeTab, openNewTab, openWidget, VISIBLE_BLOCK_IDS } from "../widget-shots.mjs";
 import { DEMO_FILES, demoPathProblem } from "../demo-env.mjs";
 import { CdpSession } from "../lib/session.mjs";
@@ -213,6 +213,8 @@ function sceneShot(scene) {
             await session.pressKey("Escape");
             tab.tabId = null;
             await openNewTab(session, tab);
+            // The agents the agent suite's setup makes for its picker are not in these scenes: Swarm and the picker list only the scene's own.
+            for (const name of PICKER_AGENTS) await deleteAgent(session, name);
 
             // The agents, started from the picker as a person does, then each given its prompt: every one works at once.
             const blocks = {};
