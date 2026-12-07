@@ -19,14 +19,20 @@
 // Everything is invented (acme-*, `.example`, localhost), as in the scenes; nothing here names a real person, host, account,
 // repository or task.
 
+// Tutorial-level fields besides the cards and frames:
+//   keep        the default panes of a new tab that the tutorial keeps (the CPU graph and Swarm are the others, closed)
+//   without     panes of the scene that the tutorial does not show: here the scene's board, which the frames that need it open themselves
+//   boardShare  the share of its column the board is given when it opens (a card is tall in a pane that narrow)
+
 export const TUTORIALS = [
     {
         id: "research-fan-out",
         scene: "research",
         title: "Research: split one question between agents that work at once",
-        // The scene's Swarm is kept: the steps are read from it. The scene's own panes (two browsers on the demo docs, the notes file,
-        // Memory) are the workspace the research happens in.
+        // The scene's Swarm is kept: the steps are read from it. The scene's own panes (a browser on the demo docs, one more page and the
+        // notes in editors, the docs folder in Files) are the workspace the research happens in.
         keep: ["swarm"],
+        boardShare: 0.68,
         // One card per agent, aimed at it: what each is to bring back. The board in the last frame is the tutorial's audit trail.
         cards: [
             { title: "Read the three queue docs and list what each guarantees about retries", state: "open", agent: "sources-reader" },
@@ -59,6 +65,7 @@ export const TUTORIALS = [
         scene: "development",
         title: "Development: one agent builds, another checks it afterwards",
         keep: ["swarm"],
+        boardShare: 0.6,
         // Two of the scene's four agents are the pattern: totals-service builds the endpoint and endpoint-tests checks it. The checker's card
         // starts after the builder's (`after` is the index of an earlier card), so the board shows that it waits.
         cards: [
@@ -79,6 +86,7 @@ export const TUTORIALS = [
         keep: ["swarm"],
         // The scene's own board pane is opened by the frames that show cards, not up front.
         without: ["kanban"],
+        boardShare: 0.82,
         cards: [
             { title: "Slice 1: write and dry-run the migration", state: "open", agent: "schema-migrator" },
             { title: "Slice 2: compare row counts before and after", state: "open", agent: "data-checker" },

@@ -39,6 +39,15 @@ describe("the tutorials", () => {
         }
     });
 
+    it("a tutorial with cards says how tall its board is, and shows neither Memory nor Tower (this machine's own figures)", () => {
+        for (const t of TUTORIALS) {
+            expect(t.boardShare, t.id).toBeGreaterThan(0.4);
+            expect(t.boardShare, t.id).toBeLessThan(0.9);
+            const shown = SCENES.find((s) => s.id === t.scene).panes.map((p) => p.key).filter((k) => !(t.without ?? []).includes(k));
+            expect(shown.filter((k) => ["memory", "tower"].includes(k)), t.id).toEqual([]);
+        }
+    });
+
     it("the frames add to each other: cards, then prompts, then more waiting, never less", () => {
         for (const t of TUTORIALS) {
             expect(t.frames.length).toBeGreaterThanOrEqual(2);
