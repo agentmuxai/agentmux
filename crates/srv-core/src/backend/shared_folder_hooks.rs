@@ -9,7 +9,7 @@
 //! names a directory AgentMux owns, with one hook in it: `pre-push`. That hook scans what the push would publish
 //! (the publish guard's own scan, when `gh-agent` has written one) and refuses a push that adds a file the
 //! committed `.gitattributes` marks `filter=lfs` as anything but a Git LFS pointer, since `git-lfs` is not run in
-//! such a folder (its attributes are not read). The repository's own hooks are not run, and no other hook is there.
+//! such a folder (its in-tree `.gitattributes` are not read). The repository's own hooks are not run, and no other hook is there.
 //!
 //! The directory also holds `_diff`, the program `diff.external` names: git calls it for each changed file, and it
 //! draws the patch with git's own `diff --no-index`, so a `git diff` still shows its patch and no diff program the

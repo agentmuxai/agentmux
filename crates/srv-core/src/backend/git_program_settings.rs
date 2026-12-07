@@ -31,8 +31,8 @@
 //!   runs for a diff, and `git diff` still shows its patch;
 //! - `core.hooksPath` the directory of [`shared_folder_hooks`]: the one `pre-push` hook of the publish guard and the
 //!   Git LFS check, and none of the repository's own hooks;
-//! - `attr.tree` the empty tree: the `.gitattributes` of the folder are not read, so no `filter`, `diff` or `merge`
-//!   driver the folder's attributes name is run. It is given always: `attr.tree` is git 2.43 and later, and an older
+//! - `attr.tree` the empty tree: the `.gitattributes` files in the folder's tree are not read, so no `filter`, `diff`
+//!   or `merge` driver they name is run. (`.git/info/attributes` and `core.attributesFile` are not touched by it.) It is given always: `attr.tree` is git 2.43 and later, and an older
 //!   git ignores the key, so there (or when the version cannot be read) one warning is logged and the folder's
 //!   attributes are still read. Tested on git 2.52.
 //!
