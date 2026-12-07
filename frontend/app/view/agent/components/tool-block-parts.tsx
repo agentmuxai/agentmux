@@ -26,6 +26,7 @@ import { ShellTokens } from "./shell-highlight/ShellCommand";
 import { ToolBlockOverlay } from "./ToolBlockOverlay";
 import { hasAuthoredSummary, type ToolHeaderParts } from "./tool-header";
 import { markdownPreviewPath } from "./tool-renderers/builtins";
+import { heldWhileDormant } from "./hold-while-dormant";
 import { toolResultPill } from "./tool-result-pill";
 import type { ToolDisclosure, ToolPeek, UnloadedResult } from "./tool-block-state";
 
@@ -310,20 +311,28 @@ function loadedResultBody(props: ToolPanelProps, panelEl: () => HTMLElement | un
 export function ToolPanel(props: ToolPanelProps): JSX.Element {
     let panelEl: HTMLDivElement | undefined;
     const panelMode = (): "hidden" | "flow" => (props.view.expanded() ? "flow" : "hidden");
-    return (
-        <div
-            ref={panelEl}
-            class={clsx("agent-tool-panel", {
+    // What the panel writes to the page on a flip, held while the pane is dormant (hold-while-dormant.ts): the class and
+    // `inert` are what the page works the style of the whole panel out from.
+    const panelClass = heldWhileDormant(
+        () =>
+            clsx("agent-tool-panel", {
                 "agent-tool-panel--hidden": panelMode() === "hidden",
                 "agent-tool-panel--flow": panelMode() === "flow",
                 "agent-tool-panel--tall": props.view.tall() && panelMode() === "flow",
-            })}
+            }),
+        props.view.dormant
+    );
+    const panelInert = heldWhileDormant(() => !props.view.expanded(), props.view.dormant);
+    return (
+        <div
+            ref={panelEl}
+            class={panelClass()}
             // The collapsed panel is visually hidden via max-height / opacity but would still be
             // in the focusable + a11y tree, so keyboard users could tab into action buttons that
-            // aren't visible (#988). `inert` removes the entire subtree from focus and
-            // accessibility while collapsed (Chrome 102+, supported in the bundled CEF runtime).
-            inert={!props.view.expanded()}
-            aria-hidden={!props.view.expanded()}
+            // aren't visible (#988). `inert` removes the entire subtree from focus and from the
+            // accessibility tree while collapsed (Chrome 102+, supported in the bundled CEF runtime),
+            // so it is the one attribute written beside the class: no `aria-hidden` to say it again.
+            inert={panelInert()}
             onClick={(e) => e.stopPropagation()}
         >
             <Show when={props.view.bodyMounted()}>

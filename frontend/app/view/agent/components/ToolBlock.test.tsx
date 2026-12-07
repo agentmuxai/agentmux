@@ -1118,6 +1118,43 @@ describe("ToolBlock — a dormant pane's tool output waits until the pane is sho
     });
 });
 
+describe("ToolBlock — a dormant pane's row writes nothing to the page until the pane is shown", () => {
+    it("keeps the row's classes and the panel's class and inert while dormant, and takes the current ones when shown", () => {
+        const running: ToolNode = { ...baseTool, status: "running", collapsed: false };
+        const [node, setNode] = createSignal<ToolNode>(running);
+        const [dormant, setDormant] = createSignal(false);
+        const { container } = render(() => (
+            <AgentDormancyProvider dormant={dormant}>
+                <ToolBlock node={node()} pinned={false} onTogglePin={() => {}} />
+            </AgentDormancyProvider>
+        ));
+        const row = () => container.querySelector(".agent-tool-block") as HTMLElement;
+        const panel = () => container.querySelector(".agent-tool-panel") as HTMLElement;
+        expect(row().classList.contains("running")).toBe(true);
+        expect((panel() as HTMLElement & { inert: boolean }).inert).toBe(false);
+        setDormant(true);
+        // The tool finishes in the hidden pane: a closed, successful row.
+        setNode({ ...running, status: "success" });
+        expect(row().classList.contains("running")).toBe(true);
+        expect(row().classList.contains("success")).toBe(false);
+        expect((panel() as HTMLElement & { inert: boolean }).inert).toBe(false);
+        setDormant(false);
+        expect(row().classList.contains("success")).toBe(true);
+        expect(row().classList.contains("running")).toBe(false);
+        expect(row().classList.contains("collapsed")).toBe(true);
+        expect((panel() as HTMLElement & { inert: boolean }).inert).toBe(true);
+        expect(panel().classList.contains("agent-tool-panel--hidden")).toBe(true);
+    });
+
+    it("hides a collapsed panel with inert alone, with no aria-hidden beside it", () => {
+        const done: ToolNode = { ...baseTool, status: "success" };
+        const { container } = render(() => <ToolBlock node={done} pinned={false} onTogglePin={() => {}} />);
+        const panel = container.querySelector(".agent-tool-panel") as HTMLElement;
+        expect((panel as HTMLElement & { inert: boolean }).inert).toBe(true);
+        expect(panel.hasAttribute("aria-hidden")).toBe(false);
+    });
+});
+
 // REPORT_AGENT_PANE_HELD_TOOLS_COLLAPSE_ON_RETURN_RCA_2026_10_17.md: a hidden
 // pane's held rows stay open while their text may leave memory; they read it
 // back when the pane is shown, not while hidden (which would undo the unload).

@@ -43,6 +43,7 @@ import clsx from "clsx";
 import { Show, createMemo, type JSX } from "solid-js";
 import type { ToolNode } from "../../../agent-model/types";
 import { AnsweredQuestionMessage } from "./AnsweredQuestionMessage";
+import { heldWhileDormant } from "./hold-while-dormant";
 import { toolHeaderParts } from "./tool-header";
 import { ToolPanel, ToolPeekOverlay, ToolSummary } from "./tool-block-parts";
 import {
@@ -104,6 +105,24 @@ export const ToolBlock = (props: ToolBlockProps): JSX.Element => {
     // see tool-header.ts. Empty (and so not shown) when there's nothing tool-kind-specific to show.
     const header = createMemo(() => toolHeaderParts(props.node));
     const peek = useToolPeek(props, header);
+    // The row's classes are what the page works the style of its whole subtree out from; a pane nobody can see keeps what it
+    // had until it is shown (hold-while-dormant.ts).
+    const blockClass = heldWhileDormant(
+        () =>
+            clsx("agent-tool-block", {
+                collapsed: !view.expanded(),
+                expanded: view.expanded(),
+                pinned: props.pinned,
+                running: props.node.status === "running",
+                success: props.node.status === "success",
+                failed: props.node.status === "failed",
+                canceled: props.node.status === "canceled",
+                pending_approval: props.node.status === "pending_approval",
+                awaiting_answer: props.node.status === "awaiting_answer",
+                denied: props.node.status === "denied",
+            }),
+        view.dormant
+    );
 
     return (
         <Show
@@ -111,18 +130,7 @@ export const ToolBlock = (props: ToolBlockProps): JSX.Element => {
             fallback={<AnsweredQuestionMessage node={props.node} cancelled={isCancelledQuestion(props.node)} />}
         >
             <div
-                class={clsx("agent-tool-block", {
-                    collapsed: !view.expanded(),
-                    expanded: view.expanded(),
-                    pinned: props.pinned,
-                    running: props.node.status === "running",
-                    success: props.node.status === "success",
-                    failed: props.node.status === "failed",
-                    canceled: props.node.status === "canceled",
-                    pending_approval: props.node.status === "pending_approval",
-                    awaiting_answer: props.node.status === "awaiting_answer",
-                    denied: props.node.status === "denied",
-                })}
+                class={blockClass()}
                 data-tool={props.node.tool.toLowerCase()}
                 // Raw provider tool name, distinct from `data-tool` above: `tool` is normalized to
                 // a coarse closed set (unrecognized names, e.g. "AskUserQuestion", collapse to
