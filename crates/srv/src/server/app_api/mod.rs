@@ -154,6 +154,7 @@ mod other_build_layouts;
 mod browser_start_page;
 mod voice;
 pub(crate) mod fleet;
+pub(crate) mod stop_rule;
 mod fleet_check_limits;
 mod fleet_forward;
 mod fleet_pacing;
