@@ -3,7 +3,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { census, createCensus, formatCensus, IDLE_MUTATIONS_MIN, labelOf, MUTATION_SAMPLE_MS, startCensus, TOP } from "./census";
+import { census, createCensus, formatCensus, IDLE_MUTATIONS_MIN, labelOf, MUTATION_SAMPLE_MS, SLOW_RO_LINES, SLOW_RO_MS, slowResizeLine, startCensus, TOP } from "./census";
 
 afterEach(() => {
     vi.useRealTimers();
@@ -139,5 +139,57 @@ describe("on the page", () => {
         expect(String(warn.mock.calls[0][0])).toMatch(/^\[perf\] census window=60s keys=1 panes=0.*ws message 1/);
         stop();
         warn.mockRestore();
+    });
+});
+
+describe("a slow resize callback", () => {
+    const entry = (cls: string) => {
+        const target = document.createElement("div");
+        target.className = cls;
+        target.id = "private-id";
+        target.textContent = "private text";
+        return { target } as unknown as ResizeObserverEntry;
+    };
+
+    it("is named by the kinds of element it was handling, most first, and never by an id or text", () => {
+        const line = slowResizeLine(708.4, [entry("agent-document-row"), entry("pane-tab"), entry("agent-document-row"), entry("a"), entry("b")]);
+        expect(line).toBe("[perf] ro-slow ms=708 reports=5 for div.agent-document-row x2, div.pane-tab, div.a");
+        expect(line).not.toMatch(/private/);
+    });
+
+    it("makes a line when a callback runs for SLOW_RO_MS or more, at most SLOW_RO_LINES in a minute, and a quick one makes none", () => {
+        const reports: ResizeObserverCallback[] = [];
+        class Fake {
+            constructor(cb: ResizeObserverCallback) {
+                reports.push(cb);
+            }
+            observe() {}
+            unobserve() {}
+            disconnect() {}
+        }
+        const original = window.ResizeObserver;
+        window.ResizeObserver = Fake as unknown as typeof ResizeObserver;
+        let now = 1_000;
+        const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const stop = startCensus()!;
+        let took = 5;
+        new window.ResizeObserver(() => {
+            now += took;
+        });
+        const run = () => reports[0]([entry("agent-document-row")], {} as ResizeObserver);
+        run();
+        expect(warn).not.toHaveBeenCalled();
+        took = SLOW_RO_MS;
+        for (let i = 0; i < SLOW_RO_LINES + 3; i++) run();
+        expect(warn).toHaveBeenCalledTimes(SLOW_RO_LINES);
+        expect(String(warn.mock.calls[0][0])).toBe(`[perf] ro-slow ms=${SLOW_RO_MS} reports=1 for div.agent-document-row`);
+        now += 60_000;
+        run();
+        expect(warn).toHaveBeenCalledTimes(SLOW_RO_LINES + 1);
+        stop();
+        warn.mockRestore();
+        clock.mockRestore();
+        window.ResizeObserver = original;
     });
 });

@@ -48,6 +48,8 @@ function createUpdateView() {
     const updaterVersion = () => release()?.version ?? atoms.updaterVersionAtom();
     // Older than the release upgrades from: its floor version first, from its page.
     const installFirst = () => (release() ? appUpdate()?.install_first : undefined);
+    // Other instances of this Headless install that stay on their old version until restarted (`<channel> runs <version>`).
+    const behind = (): string[] => (release() ? (appUpdate()?.behind ?? []) : []);
     // A Store install below that floor has no safe route: the Store installs only
     // the latest (which can't migrate this data), and a standalone build from the
     // page would sit beside the Store copy, not upgrade it.
@@ -86,7 +88,7 @@ function createUpdateView() {
     // A release GitHub has that the Store has not listed for this PC yet: the panel says so and offers the Store page.
     const storeLagging = () => storePublishedNotListed() !== null;
     const openStorePage = () => void openLink(MS_STORE_PAGE_URL);
-    return { release, download, updaterStatus, percent, updaterVersion, installFirst, storeBelowFloor, storeOffers, storeLagging, openStorePage, opensDownloadPage, downloadBlocked, standing, badge };
+    return { release, download, updaterStatus, percent, updaterVersion, installFirst, behind, storeBelowFloor, storeOffers, storeLagging, openStorePage, opensDownloadPage, downloadBlocked, standing, badge };
 }
 
 /**

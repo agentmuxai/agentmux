@@ -35,7 +35,7 @@ import { focusHeldPlace } from "@/util/link-focus";
 import { VaultViewModel } from "./vault-model";
 import { focusedRequest, VaultView } from "./vault-view";
 import { resetPinnedCard } from "./vault-details-card";
-import { refreshVault } from "./vault-store";
+import { forgetListRead, refreshVault, VAULT_FRESH_MS } from "./vault-store";
 
 const [blockMeta, setBlockMeta] = createSignal<Record<string, unknown>>({});
 const [visibility, setVisibility] = createSignal<"active" | "dormant">("active");
@@ -108,6 +108,7 @@ describe("the Vault pane", () => {
         pendingChanges = [];
         vaultInfos = [];
         vault.mockClear();
+        forgetListRead();
         sizeCallbacks.length = 0;
         vi.stubGlobal("ResizeObserver", FakeResizeObserver);
     });
@@ -409,6 +410,51 @@ describe("the Vault pane", () => {
         await waitFor(() => expect(calls("on_screen")).toEqual([on, off]));
     });
 
+    it("makes one Vault call, not several, when its tab is switched away and back with nothing changed", async () => {
+        renderVault();
+        await screen.findByText("Alex");
+        // The two sections that read on their own when open.
+        fireEvent.click(toggleOf("Kept by AgentMux"));
+        await waitFor(() => expect(calls("kept")).toHaveLength(1));
+        await new Promise((r) => setTimeout(r, 10));
+        fireEvent.click(toggleOf("Activity"));
+        await waitFor(() => expect(calls("activity")).toHaveLength(1));
+        await new Promise((r) => setTimeout(r, 10));
+        // Opening the second section reads nothing more of the first.
+        expect(calls("kept")).toHaveLength(1);
+        await waitFor(() => expect(calls("on_screen")).toHaveLength(1));
+        const opsBefore = vault.mock.calls.length;
+
+        // Another tab comes forward and this one returns.
+        setVisibility("dormant");
+        setVisibility("active");
+        await waitFor(() => expect(calls("on_screen").map((c) => c.on)).toEqual([true, false, true]));
+        await new Promise((r) => setTimeout(r, 30));
+
+        // The two notes to srv that the Vault is on or off screen are the whole of it: nothing is read again.
+        const ops = vault.mock.calls.slice(opsBefore).map((c) => c[0]);
+        expect(ops).toEqual(["on_screen", "on_screen"]);
+    });
+
+    it("reads again when the tab returns after the Vault changed, or after the read has gone stale", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+            renderVault();
+            await vi.waitFor(() => expect(calls("list")).toHaveLength(1));
+            setVisibility("dormant");
+            setVisibility("active");
+            await vi.waitFor(() => expect(calls("on_screen")).toHaveLength(3));
+            expect(calls("list")).toHaveLength(1);
+            // Past the time a read is taken as current.
+            setVisibility("dormant");
+            vi.setSystemTime(Date.now() + VAULT_FRESH_MS + 1000);
+            setVisibility("active");
+            await vi.waitFor(() => expect(calls("list")).toHaveLength(2));
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("sends a quick hide and show in order, one at a time", async () => {
         let release: () => void = () => {};
         const held = new Promise<void>((r) => (release = r));
@@ -552,6 +598,7 @@ describe("the Vault pane's changes strip", () => {
     beforeEach(() => {
         requests = [];
         vault.mockClear();
+        forgetListRead();
         setMeta.mockClear();
         sizeCallbacks.length = 0;
         vi.stubGlobal("ResizeObserver", FakeResizeObserver);
