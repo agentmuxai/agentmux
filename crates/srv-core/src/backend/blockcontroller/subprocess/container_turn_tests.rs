@@ -1439,3 +1439,119 @@ async fn an_update_asked_for_during_a_turn_that_fails_still_runs_before_the_queu
     let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
     assert_eq!(texts, ["first", "second"]);
 }
+
+// ---- taking a waiting message back (`agentwithdraw`) ------------------------------------------------------------
+
+fn typed(text: &str, id: &str) -> SubprocessSpawnConfig {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    SubprocessSpawnConfig { message_id: Some(id.to_string()), record: Some(RecordOrigin::new(MessageOrigin::user())), ..config(text) }
+}
+
+fn sent_by(sender: &str, text: &str, id: &str) -> SubprocessSpawnConfig {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    SubprocessSpawnConfig { message_id: Some(id.to_string()), record: Some(RecordOrigin::new(MessageOrigin::from_sender(sender))), ..config(text) }
+}
+
+/// The turn is held open by a background command, so every message sent now waits behind it: the case a person sees as
+/// "Waiting ... Stop it and send now".
+async fn running_with_a_held_exec(fake: &FakeDocker, block: &str) -> (Arc<SubprocessController>, crate::backend::container::ContainerManager, String) {
+    fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT, RESULT_OK], 0) }, Turn::says(&[RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(block, None);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), typed("start the build", "m-0")).unwrap();
+    wait_for("the CLI to be started", || ctrl.session_id().as_deref() == Some("sid-one")).await;
+    (ctrl, cm, name)
+}
+
+#[tokio::test]
+async fn a_message_the_person_typed_can_be_taken_back_while_it_waits_and_never_reaches_the_agent() {
+    let fake = FakeDocker::start().await;
+    let (ctrl, cm, name) = running_with_a_held_exec(&fake, &unique("blk")).await;
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), typed("take me back", "m-1")).unwrap();
+    ctrl.spawn_container_turn(cm, name, cli(), typed("stay", "m-2")).unwrap();
+
+    assert!(ctrl.withdraw_queued("m-1"), "it was still waiting");
+    assert!(!ctrl.withdraw_queued("m-1"), "a second take-back finds nothing");
+    assert_eq!(ctrl.inner.lock().unwrap().pending_messages.len(), 1, "only the other message is left");
+
+    ctrl.stop_subprocess(true).unwrap();
+    wait_for("the message that stayed to run", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts, ["start the build", "stay"], "the message taken back was never delivered");
+}
+
+#[tokio::test]
+async fn a_message_that_has_started_is_too_late_to_take_back() {
+    let fake = FakeDocker::start().await;
+    let (ctrl, cm, name) = running_with_a_held_exec(&fake, &unique("blk")).await;
+    ctrl.spawn_container_turn(cm, name, cli(), typed("already going", "m-1")).unwrap();
+    ctrl.stop_subprocess(true).unwrap();
+    wait_for("the waiting message to run", || fake.execs(Kind::Turn).len() == 2).await;
+    assert!(!ctrl.withdraw_queued("m-1"), "its delivery has started: nothing to take back, and it stays delivered");
+    assert!(!ctrl.withdraw_queued("m-0"), "the message that began the turn is not a waiting one either");
+    wait_for("the turn to end", || !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts, ["start the build", "already going"]);
+}
+
+#[tokio::test]
+async fn only_what_the_person_typed_can_be_taken_back_not_a_jekt_or_anything_that_carries_its_id() {
+    let fake = FakeDocker::start().await;
+    let (ctrl, cm, name) = running_with_a_held_exec(&fake, &unique("blk")).await;
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), sent_by("some-agent", "a jekt", "j-1")).unwrap();
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), SubprocessSpawnConfig { record: None, ..typed("no origin", "n-1") }).unwrap();
+    ctrl.spawn_container_turn(cm, name, cli(), typed("mine", "m-1")).unwrap();
+
+    assert!(!ctrl.withdraw_queued("j-1"), "a jekt is not the person's, whatever id it carries");
+    assert!(!ctrl.withdraw_queued("n-1"), "a message with no recorded origin is never taken as the person's");
+    assert!(!ctrl.withdraw_queued("nobody"), "an unknown id changes nothing");
+    assert_eq!(ctrl.inner.lock().unwrap().pending_messages.len(), 3, "nothing was removed");
+    assert!(ctrl.withdraw_queued("m-1"));
+
+    ctrl.stop_subprocess(true).unwrap();
+    wait_for("both others to run", || fake.execs(Kind::Turn).len() == 3 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts, ["start the build", "a jekt", "no origin"]);
+}
+
+#[tokio::test]
+async fn a_message_a_stop_held_can_still_be_taken_back() {
+    let fake = FakeDocker::start().await;
+    let (ctrl, cm, name) = running_with_a_held_exec(&fake, &unique("blk")).await;
+    ctrl.spawn_container_turn(cm, name, cli(), typed("held by the stop", "m-1")).unwrap();
+    Controller::stop(ctrl.as_ref(), true, STATUS_DONE).expect("the stop is accepted");
+    wait_done(&ctrl).await;
+    assert_eq!(ctrl.inner.lock().unwrap().held_after_stop.len(), 1, "the stop held it");
+    assert!(ctrl.withdraw_queued("m-1"));
+    assert!(ctrl.inner.lock().unwrap().held_after_stop.is_empty());
+}
+
+#[tokio::test]
+async fn the_block_level_call_reaches_the_registered_controller_and_answers_false_for_an_unknown_block() {
+    let fake = FakeDocker::start().await;
+    let block = unique("blk");
+    let (ctrl, cm, name) = running_with_a_held_exec(&fake, &block).await;
+    crate::backend::blockcontroller::register_controller(&block, ctrl.clone());
+    ctrl.spawn_container_turn(cm, name, cli(), typed("through the registry", "m-1")).unwrap();
+
+    assert!(!crate::backend::blockcontroller::withdraw_queued_message("blk-that-does-not-exist", "m-1"));
+    assert!(crate::backend::blockcontroller::withdraw_queued_message(&block, "m-1"));
+    assert!(!crate::backend::blockcontroller::withdraw_queued_message(&block, "m-1"));
+
+    Controller::stop(ctrl.as_ref(), true, STATUS_DONE).expect("the stop is accepted");
+    wait_done(&ctrl).await;
+    crate::backend::blockcontroller::delete_controller(&block);
+}
+
+#[test]
+fn a_message_handed_on_to_a_replacement_can_still_be_taken_back() {
+    let ctrl = controller(&unique("blk"), None);
+    {
+        let mut inner = ctrl.inner.lock().unwrap();
+        inner.queued_for_replacement.push_back(sent_by("some-agent", "a jekt", "j-1"));
+        inner.queued_for_replacement.push_back(typed("mine", "m-1"));
+    }
+    assert!(!ctrl.withdraw_queued("j-1"), "a jekt is not the person's");
+    assert!(ctrl.withdraw_queued("m-1"));
+    assert_eq!(ctrl.inner.lock().unwrap().queued_for_replacement.len(), 1, "only the jekt is left");
+}

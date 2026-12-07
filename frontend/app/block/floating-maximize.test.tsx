@@ -96,12 +96,13 @@ describe("FloatingMaximizeButton", () => {
         expect(toggle).toHaveBeenCalledWith("floating-1", blockId);
     });
 
-    it("shows Restore, the two-windows glyph, while maximized, and the click still toggles", () => {
+    it("shows Restore, the hard-cornered pane glyph, while maximized, and the click still toggles", () => {
         const blockId = seedBlock({ view: "term", "pane:floating_placement": "maximized" });
         const { container } = render(() => <FloatingMaximizeButton label="floating-2" blockId={blockId} />);
         const btn = container.querySelector("button")!;
         expect(btn.getAttribute("title")).toBe("Restore");
-        expect(btn.querySelector("i")!.className).toContain("fa-window-restore");
+        expect(btn.querySelector("svg.pane-restore-glyph")).not.toBeNull();
+        expect(btn.querySelector("i")).toBeNull();
         btn.click();
         expect(toggle).toHaveBeenCalledTimes(1);
     });

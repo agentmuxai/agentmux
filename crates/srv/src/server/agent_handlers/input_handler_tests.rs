@@ -32,3 +32,22 @@ fn stopping_a_block_with_no_controller_is_a_no_op_not_an_error() {
     let cmd: CommandAgentStopData = serde_json::from_value(serde_json::json!({ "blockid": "blk-never-started" })).unwrap();
     assert!(agent_stop(cmd).is_ok());
 }
+
+fn withdraw(block_id: &str) -> CommandAgentWithdrawData {
+    CommandAgentWithdrawData { blockid: block_id.into(), message_id: "user_1".into() }
+}
+
+#[test]
+fn an_agent_connection_cannot_take_a_message_back_from_any_pane() {
+    for proven in [false, true] {
+        let agent = RpcContext { agent_id: "SomeAgent".into(), operator_proven: proven, ..Default::default() };
+        let err = agent_withdraw(&agent, &withdraw("blk-withdraw")).unwrap_err();
+        assert!(err.starts_with("FORBIDDEN: only the AgentMux window"), "{err}");
+    }
+}
+
+#[test]
+fn the_window_taking_back_a_message_that_is_not_waiting_is_told_too_late() {
+    let answer = agent_withdraw(&RpcContext::operator_for_tests(), &withdraw("blk-no-controller")).unwrap();
+    assert!(!answer.withdrawn);
+}

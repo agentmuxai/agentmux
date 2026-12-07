@@ -175,6 +175,8 @@ A portable install has no package to remove, so the launcher has an uninstaller:
 
 It **keeps** `~/.agentmux` (your agents, workspaces and settings) and the entries AgentMux keeps in the system keyring, and says so. `--purge` deletes those two as well, after asking you to type `yes` in a terminal (`--yes` skips the question); it clears the keyring entries with `secret-tool` when that is installed and otherwise tells you to remove the entries named `agentmux` in your keyring app. `--dry-run` lists what would be removed and changes nothing. It refuses to run while AgentMux is running from that folder. The lines `install.sh` added to your shell's startup file to put `~/.local/bin` on the `PATH` (between `# >>> agentmux PATH >>>` and `# <<< agentmux PATH <<<`) are left: delete them if you do not want them.
 
+`--purge` is refused, and nothing is removed, while any AgentMux of yours is running (this install, another install, an installed package or a dev build): they all share `~/.agentmux`, and the uninstaller lists what it found. Quit them all and run it again. `--dry-run` is never refused.
+
 All four formats are built from the identical staged runtime
 ([`scripts/stage-linux-runtime.sh`](../scripts/stage-linux-runtime.sh)) — same binaries, same CEF runtime, same
 BeginWindowDrag release gate — only the final packaging step differs. See

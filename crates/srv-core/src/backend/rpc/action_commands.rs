@@ -68,6 +68,7 @@ pub const ALWAYS: &[&str] = &[
     "agentshutdownkeep",
     "agentshutdownnow",
     "agentstop",
+    "agentwithdraw",
     "answerdroneapproval",
     "app.desktop",
     "app.upgrade-requests",

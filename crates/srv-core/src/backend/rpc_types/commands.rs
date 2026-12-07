@@ -156,6 +156,8 @@ pub const COMMAND_AGENT_SHUTDOWN_NOW: &str = "agentshutdownnow";
 pub const COMMAND_AGENT_QUIT: &str = "agentquit";
 pub const COMMAND_AGENT_SHUTDOWN: &str = "agentshutdown";
 pub const COMMAND_AGENT_STOP: &str = "agentstop";
+/// Take back a message that waits in srv's queue behind the agent's running process (ArrowUp on an empty composer).
+pub const COMMAND_AGENT_WITHDRAW: &str = "agentwithdraw";
 /// The API retry a pane's CLI is waiting on, as of now (`backend::agent_api_retry`).
 pub const COMMAND_AGENT_API_RETRY: &str = "agentapiretry";
 /// Each service's reachability, as of now (`connectivity`).

@@ -130,7 +130,7 @@ export function AgentComposerRegion(props: {
                         onSendMessage={props.offline.submit}
                         onTyping={props.onTyping}
                         onStopAgent={props.commands.escapeOnEmptyComposer}
-                        onRecallLatestQueued={props.commands.recallLatestHeld}
+                        onRecallLatestQueued={props.commands.recallLatestQueued}
                         getCompletions={props.commands.completions}
                         viewModel={props.model}
                         isComposerEmptyRef={props.isComposerEmptyRef}

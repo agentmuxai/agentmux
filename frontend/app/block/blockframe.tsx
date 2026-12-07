@@ -151,7 +151,7 @@ export function computeNonAgentHeaderBg(isLightTheme: boolean): string {
 }
 
 /**
- * Build a "Pane Color" submenu — a native submenu (`type: "submenu"`). Looks and acts exactly like the rest of the context menu:
+ * Build the "Color" submenu — a native submenu (`type: "submenu"`). Looks and acts exactly like the rest of the context menu:
  * expands on hover, fully clickable, consistent with every other menu. Each
  * item carries an inline color swatch in its exact hue (the context menu is a
  * DOM overlay, so `swatchColor` renders a real colored square before the label
@@ -223,7 +223,7 @@ export function buildPaneColorSubmenu(blockData: Block, live?: () => Block | und
     const backdropItems = supportsBackdrop(blockData?.meta?.view) ? [backdropSubmenuItem(blockData, live)] : [];
     return [
         { type: "separator" as const },
-        { label: "Pane Color", icon: MENU_ICON.paneColor, type: "submenu" as const, submenu: colorItems },
+        { label: "Color", icon: MENU_ICON.paneColor, type: "submenu" as const, submenu: colorItems },
         ...backdropItems,
     ];
 }

@@ -141,3 +141,52 @@ async fn a_message_sent_during_a_turn_runs_after_it_resuming_the_captured_sessio
     assert!(ctrl.inner.lock().unwrap().pending_messages.is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A stub CLI that holds its turn open for a while, so a message sent now waits behind it.
+fn slow_stub(dir: &std::path::Path) -> std::path::PathBuf {
+    let script = dir.join("slow.sh");
+    let log = dir.join("log");
+    std::fs::write(
+        &script,
+        format!(
+            "read line\necho \"heard=$line\" >> '{log}'\nsleep 2\n\
+             echo '{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"sid-w\"}}'\n",
+            log = log.display()
+        ),
+    )
+    .unwrap();
+    script
+}
+
+/// The host path queues behind a running turn exactly as the container path does, so the person's ArrowUp takes a
+/// message back from it the same way, and only theirs.
+#[tokio::test]
+async fn a_message_the_person_typed_behind_a_host_turn_can_be_taken_back_and_never_runs() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    let dir = scratch("withdraw");
+    let ctrl = Arc::new(controller("turn-withdraw"));
+    SubprocessController::set_self_ref(&ctrl);
+    let script = slow_stub(&dir);
+    ctrl.spawn_turn(config(&script, "first")).unwrap();
+    let waiting = |text: &str, id: &str, origin: MessageOrigin| SubprocessSpawnConfig {
+        message_id: Some(id.to_string()),
+        record: Some(RecordOrigin::new(origin)),
+        ..config(&script, text)
+    };
+    ctrl.spawn_turn(waiting("a jekt", "j-1", MessageOrigin::from_sender("some-agent"))).unwrap();
+    ctrl.spawn_turn(waiting("typed", "m-1", MessageOrigin::user())).unwrap();
+    assert_eq!(ctrl.inner.lock().unwrap().pending_messages.len(), 2);
+
+    assert!(!ctrl.withdraw_queued("j-1"), "a jekt is not the person's to take back");
+    assert!(ctrl.withdraw_queued("m-1"), "what the person typed is still waiting");
+    assert_eq!(ctrl.inner.lock().unwrap().pending_messages.len(), 1);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while log_lines(&dir).len() < 2 {
+        assert!(std::time::Instant::now() < deadline, "the jekt never ran: {:?}", log_lines(&dir));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    wait_done(&ctrl).await;
+    assert_eq!(log_lines(&dir), vec!["heard=first", "heard=a jekt"].into_iter().map(String::from).collect::<Vec<_>>());
+    let _ = std::fs::remove_dir_all(dir);
+}
