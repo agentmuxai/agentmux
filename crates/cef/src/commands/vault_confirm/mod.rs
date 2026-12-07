@@ -14,6 +14,8 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
+use agentmux_common::time::now_ms_u64;
+
 use crate::state::AppState;
 
 pub mod passphrase;
@@ -22,10 +24,6 @@ use passphrase::Answer;
 
 /// One answer at a time: each costs 64 MiB of memory and about a tenth of a second, and nobody needs two at once.
 static ANSWERING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
-}
 
 /// Where the passphrase file and its counts are: the folder the account's installs share.
 fn dir() -> Result<PathBuf, String> {
@@ -70,7 +68,7 @@ pub async fn begin(state: &Arc<AppState>, args: &Value) -> Result<Value, String>
         "way": "passphrase",
         "confirmed": false,
         "set": passphrase::is_set(&dir),
-        "wait_secs": passphrase::paused_for(&dir, now_ms()),
+        "wait_secs": passphrase::paused_for(&dir, now_ms_u64()),
     }))
 }
 
@@ -102,7 +100,7 @@ pub async fn answer(state: &Arc<AppState>, args: &Value) -> Result<Value, String
             passphrase::set(&dir, &typed)?;
             return Ok(Answer::Right);
         }
-        passphrase::check(&dir, &typed, now_ms())
+        passphrase::check(&dir, &typed, now_ms_u64())
     })
     .await
     .map_err(|e| format!("vault: {e}"))??;
@@ -128,7 +126,7 @@ pub async fn status(_state: &Arc<AppState>, _args: &Value) -> Result<Value, Stri
         return Ok(json!({ "way": "os" }));
     }
     let dir = dir()?;
-    let now = now_ms();
+    let now = now_ms_u64();
     Ok(json!({
         "way": "passphrase",
         "set": passphrase::is_set(&dir),
@@ -148,7 +146,7 @@ pub async fn passphrase_settings(_state: &Arc<AppState>, args: &Value) -> Result
     let repeat = text_of(args, "repeat");
     let _one = ANSWERING.lock().await;
     tokio::task::spawn_blocking(move || -> Result<Value, String> {
-        let now = now_ms();
+        let now = now_ms_u64();
         match op.as_str() {
             "change" | "reset" => {
                 if *new != *repeat {

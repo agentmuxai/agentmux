@@ -104,10 +104,10 @@ export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
         >
             <p>
                 {props.setting
-                    ? t("vault.confirm.setIntro")
+                    ? t("vault.confirm.setIntro", { n: MIN_PASSPHRASE })
                     : t(props.use === "copied" ? "vault.confirm.askCopy" : "vault.confirm.askShow", { what: props.what })}
             </p>
-            {field(typed, setTyped, props.setting ? t("vault.confirm.newPassphrase", { n: MIN_PASSPHRASE }) : t("vault.confirm.passphrase"), true)}
+            {field(typed, setTyped, props.setting ? t("vault.confirm.newPassphrase") : t("vault.confirm.passphrase"), true)}
             <Show when={props.setting}>
                 {field(again, setAgain, t("vault.confirm.repeat"), false)}
                 <p class="warden-manager-dim">{t("vault.confirm.setNote")}</p>

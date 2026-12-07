@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::backend::vault::vaults::VaultAgents;
-use crate::backend::vault::{create_in, reveal, seal, NewEntry};
+use crate::backend::vault::{create_in, reveal_confirmed as reveal, seal, NewEntry};
 use crate::identity::aws_broker::mint::{RunError, RunOutput, RunSpec};
 
 const VALUE: &str = "batch-sentinel-5512-zk";

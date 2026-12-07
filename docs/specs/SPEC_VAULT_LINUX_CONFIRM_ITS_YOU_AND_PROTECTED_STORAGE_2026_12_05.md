@@ -199,8 +199,6 @@ depend on what a daemon decides to ask.
   srv's `reveal` operation refuses, and records the refusal in the entry's activity, unless it holds a fresh pass for
   exactly that entry, part and action; it spends the pass as it answers. The pass is never in the page's storage and never
   logged. So the guarantee does not rest on the host's check alone: **srv refuses a reveal without a fresh pass.**
-  How the host proves itself to srv is reviewed with the security lead before the rest is built.
-
 ## 5. Which way is used, and what each install gets
 
 **Automatic order:** polkit, then PAM, then the passphrase. The first that is available *and* answers is used; "available"

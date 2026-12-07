@@ -704,6 +704,16 @@ pub fn reveal(store: &Store, id: &str, part: &str, action: &str) -> Result<zeroi
     Ok(value)
 }
 
+/// For tests of other behaviour: `reveal` after the person's confirmation, as the host makes it.
+#[cfg(test)]
+pub(crate) fn reveal_confirmed(store: &Store, id: &str, part: &str, action: &str) -> Result<zeroize::Zeroizing<String>, String> {
+    pass::issue(id, part, action);
+    let out = reveal(store, id, part, action);
+    // A reveal that failed before it reached the pass leaves it unspent: take it back.
+    let _ = pass::spend(id, part, action);
+    out
+}
+
 /// The host's report of what became of a copy: `done` notes the use, `failed`
 /// only says it didn't happen.
 pub fn record_copy(store: &Store, id: &str, part: &str, done: bool) -> Result<(), String> {

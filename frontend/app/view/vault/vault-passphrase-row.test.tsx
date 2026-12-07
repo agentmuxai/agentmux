@@ -41,7 +41,7 @@ describe("the Vault passphrase row", () => {
         render(() => <VaultPassphraseRow />);
         fireEvent.click(await screen.findByRole("button", { name: "Change passphrase" }));
         fireEvent.input(screen.getByLabelText("Current passphrase"), { target: { value: "the old passphrase" } });
-        fireEvent.input(screen.getByLabelText("New passphrase (at least 8 characters)"), { target: { value: "a new passphrase" } });
+        fireEvent.input(screen.getByLabelText("New passphrase"), { target: { value: "a new passphrase" } });
         fireEvent.input(screen.getByLabelText("Repeat the passphrase"), { target: { value: "another one" } });
         fireEvent.click(screen.getByRole("button", { name: "Save" }));
         await screen.findByText("The two passphrases are not the same.");

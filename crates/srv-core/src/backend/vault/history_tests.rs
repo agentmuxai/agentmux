@@ -6,7 +6,7 @@
 
 use super::history::{self, Asker, Head, Why};
 use super::vaults::{self, VaultAgents};
-use super::{create, create_in, delete, generate_entry, record, record_row, reveal, seal, update, EntryChange, GenerateRequest, NewEntry};
+use super::{create, create_in, delete, generate_entry, record, record_row, reveal_confirmed as reveal, seal, update, EntryChange, GenerateRequest, NewEntry};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::VaultActivityRow;
 

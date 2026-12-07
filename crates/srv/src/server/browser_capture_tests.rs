@@ -3,7 +3,16 @@
 
 use super::*;
 use crate::backend::storage::store::Store;
-use crate::backend::vault::{activity, create, reveal, seal, versions, NewEntry};
+use crate::backend::vault::{activity, create, seal, versions, NewEntry};
+
+/// A reveal after the person's confirmation, as the host registers it: for tests of other behaviour.
+fn reveal(s: &Store, id: &str, part: &str, action: &str) -> Result<zeroize::Zeroizing<String>, String> {
+    crate::backend::vault::pass::issue(id, part, action);
+    let out = crate::backend::vault::reveal(s, id, part, action);
+    let _ = crate::backend::vault::pass::spend(id, part, action);
+    out
+}
+
 
 const SECRET: &str = "Xy8Q~abcDEF1234ghijKLmnoPQRstu.vwxYZ0123";
 

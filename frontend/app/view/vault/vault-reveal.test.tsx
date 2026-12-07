@@ -296,7 +296,7 @@ describe("Reveal and Copy", () => {
             vaultConfirmAnswer.mockResolvedValue({ confirmed: true });
             vaultReveal.mockResolvedValue({ value: "4111111111111111" });
             await reveal();
-            const first = (await screen.findByLabelText("New passphrase (at least 8 characters)")) as HTMLInputElement;
+            const first = (await screen.findByLabelText("New passphrase")) as HTMLInputElement;
             const second = screen.getByLabelText("Repeat the passphrase") as HTMLInputElement;
             expect(screen.getByText(/does not protect the Vault by itself/)).toBeTruthy();
             expect(screen.getByText("Don't reuse a password you use anywhere else.")).toBeTruthy();

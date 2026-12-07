@@ -60,8 +60,8 @@ export function VaultPassphraseRow(): JSX.Element {
             await load();
         });
 
-    const field = (value: () => string, set: (v: string) => void, label: string) => (
-        <TextInput type="password" autocomplete="new-password" spellcheck={false} detached aria-label={label} placeholder={label} value={value()} onInput={(e) => set(e.currentTarget.value)} />
+    const field = (value: () => string, set: (v: string) => void, label: string, first = false) => (
+        <TextInput type="password" autocomplete="new-password" spellcheck={false} autofocus={first} detached aria-label={label} placeholder={label} value={value()} onInput={(e) => set(e.currentTarget.value)} />
     );
     const left = () => status()?.forgot_left_secs;
 
@@ -101,8 +101,8 @@ export function VaultPassphraseRow(): JSX.Element {
                 </Show>
                 <Show when={form()}>
                     <div class="vault-passphrase-form">
-                        <Show when={form() === "change"}>{field(old, setOld, t("vault.passphrase.old"))}</Show>
-                        {field(next, setNext, t("vault.confirm.newPassphrase", { n: MIN_PASSPHRASE }))}
+                        <Show when={form() === "change"}>{field(old, setOld, t("vault.passphrase.old"), true)}</Show>
+                        {field(next, setNext, t("vault.confirm.newPassphrase"), form() === "reset")}
                         {field(again, setAgain, t("vault.confirm.repeat"))}
                         <Button tone="accent" density="compact" busy={busy()} onClick={() => submit()}>
                             {t("vault.passphrase.save")}
