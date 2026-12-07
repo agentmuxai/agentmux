@@ -47,16 +47,17 @@ export const SCENES = [
         title: "Development: a cart total in the header",
         project: "acme-web",
         scenario:
-            "Four agents work in parallel on one feature of a small web shop: the front end adds the total to the header, the checkout service adds the endpoint, the test agent covers it and the docs agent writes it down. The window is what a developer would have open: two agents mid-turn, the file they are changing, the test run, the project's files, and Swarm listing all four.",
+            "Four agents work in parallel on one feature of a small web shop: the front end adds the total to the header, the checkout service adds the endpoint, the test agent covers it and the docs agent writes it down. The window is what a developer would have open: two agents mid-turn, the file they are changing, the test run, the shop in a browser, and Swarm listing all four.",
         agents: ["web-frontend", "totals-service", "endpoint-tests", "readme-writer"],
         keep: ["swarm"],
         panes: [
             { key: "editor", view: "editor", open: { file: "{ROOT}/acme-web/src/components/Header.tsx" }, split: { of: "agents", dir: "right" } },
-            // The project's own folder, not a browser: a browser pane's page is a native view that a screenshot of the app does not include.
-            { key: "files", view: "files", open: { cwd: "{ROOT}/acme-web/src" }, split: { of: "editor", dir: "right" } },
+            // A browser pane's page is a native view that a screenshot of the app does not include; the runner captures the page's own
+            // target and lays it over the pane (shots.mjs, compositeBrowserPanes).
+            { key: "browser", view: "browser", open: { url: siteUrl("shop.html") }, split: { of: "editor", dir: "right" } },
             { key: "terminal", view: "term", open: { cwd: "{ROOT}/acme-web" }, split: { of: "editor", dir: "down" }, run: "node tools/test-output.js" },
         ],
-        layout: ["web-frontend | totals-service | editor | files", "endpoint-tests | readme-writer | terminal | swarm"],
+        layout: ["web-frontend | totals-service | editor | browser", "endpoint-tests | readme-writer | terminal | swarm"],
         kanban: [],
     },
     {
@@ -65,19 +66,19 @@ export const SCENES = [
         title: "Research: which job queue should the shop use?",
         project: "acme-orders",
         scenario:
-            "Three agents compare three open-source job queues for a shop's order processing: one reads each queue's documentation, one fills in the comparison table in the team's notes, one benchmarks them. Two documentation pages and the notes are open in editor panes; Memory holds the note the agents read again after a restart, and the picker is the one the agents were started from.",
+            "Three agents compare three open-source job queues for a shop's order processing: one reads each queue's documentation, one fills in the comparison table in the team's notes, one benchmarks them. One documentation page is open in a browser, another and the notes in editor panes; Memory holds the note the agents read again after a restart, and the picker is the one the agents were started from.",
         agents: ["sources-reader", "compare-writer", "bench-runner"],
         keep: [],
         picker: true,
         panes: [
-            // The documentation pages are Markdown in editor panes (a browser pane's page is a native view that a screenshot of the app
-            // does not include).
-            { key: "doc-a", view: "editor", open: { file: "{ROOT}/acme-orders/docs/queue-a.md" }, split: { of: "agents", dir: "right" } },
-            { key: "doc-b", view: "editor", open: { file: "{ROOT}/acme-orders/docs/queue-b.md" }, split: { of: "doc-a", dir: "right" } },
+            // One documentation page in a browser and one as Markdown in an editor (a browser pane's page is laid over the pane by the
+            // runner, shots.mjs compositeBrowserPanes).
+            { key: "browser-a", view: "browser", open: { url: siteUrl("queue-a.html") }, split: { of: "agents", dir: "right" } },
+            { key: "doc-b", view: "editor", open: { file: "{ROOT}/acme-orders/docs/queue-b.md" }, split: { of: "browser-a", dir: "right" } },
             { key: "editor", view: "editor", open: { file: "{ROOT}/acme-orders/notes.md" }, split: { of: "doc-b", dir: "right" } },
             { key: "memory", view: "memory" },
         ],
-        layout: ["picker | doc A | doc B | notes", "sources-reader | compare-writer | bench-runner | memory"],
+        layout: ["picker | browser (queue A docs) | doc B | notes", "sources-reader | compare-writer | bench-runner | memory"],
         kanban: [],
     },
     {
