@@ -88,3 +88,38 @@ async fn the_model_vendor_base_url_is_inherited_unless_the_caller_sets_or_clears
     let cleared = clone_of(&state, serde_json::json!({ "template_id": "tpl-url", "name": "Clears", "model_vendor_base_url": "" })).unwrap();
     assert_eq!(cleared.model_vendor_base_url, "", "an empty string clears what the template set");
 }
+
+#[tokio::test]
+async fn an_agent_made_with_an_account_is_listed_for_that_account_before_its_first_launch() {
+    use crate::backend::storage::identities::SecretRef;
+    use crate::backend::storage::store::IdentityAccount;
+
+    let state = test_state();
+    template(&state, "tpl-acct", "host", "");
+    let account = IdentityAccount {
+        id: "acct-1".into(),
+        name: "n".into(),
+        provider: "claude".into(),
+        kind: "oauth".into(),
+        display_name: String::new(),
+        secret_ref: SecretRef::Env { env_var: "X".into() },
+        context: serde_json::json!({}),
+        status: "valid".into(),
+        created_at: 0,
+        updated_at: 0,
+    };
+    state.id_store.identity_upsert(&account).unwrap();
+
+    // The picker's list for the account asks for the rows whose identity is the account's: the new agent's is one.
+    clone_of(&state, serde_json::json!({ "template_id": "tpl-acct", "name": "Listed Agent", "identity_id": "acct-1" })).unwrap();
+    let for_account: Vec<String> = state.mstore.instance_list_named(20, None, Some("acct-1"), true).unwrap().into_iter().map(|i| i.instance_name).collect();
+    assert_eq!(for_account, vec!["Listed Agent".to_string()]);
+
+    // With no account chosen and none to infer (two of the provider's), the row carries none, as before.
+    let mut second = account.clone();
+    second.id = "acct-2".into();
+    state.id_store.identity_upsert(&second).unwrap();
+    clone_of(&state, serde_json::json!({ "template_id": "tpl-acct", "name": "Unbound Agent" })).unwrap();
+    let unbound = state.mstore.instance_list_named(20, None, Some(""), true).unwrap();
+    assert!(unbound.iter().any(|i| i.instance_name == "Unbound Agent"), "the agent with no account has an empty identity");
+}
