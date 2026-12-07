@@ -212,6 +212,15 @@ pub fn expired_note(expired: &[ExpiredItem]) -> Option<String> {
     expired_summary(expired).map(|s| format!("{NOTE_MARKER} Cloud messages expired undelivered: {s}."))
 }
 
+/// The note for review and CI notices that were not delivered because the PR had merged, or a newer commit had been
+/// pushed, by the time they came. It tells the agent where to look, and asks nothing of it.
+pub fn overtaken_note(agent: &str, items: &[ExpiredItem]) -> Option<Note> {
+    let text = expired_summary(items).map(|s| {
+        format!("{NOTE_MARKER} Notices that were out of date when they came (the PR merged, or a newer commit was pushed) were not delivered: {s}.")
+    })?;
+    Some(Note::new(agent, text, NoteKind::Overtaken))
+}
+
 /// `created_at` (RFC 3339) as unix ms.
 pub fn parse_created_at(created_at: &str) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(created_at.trim()).ok().map(|t| t.timestamp_millis())
@@ -261,6 +270,8 @@ pub enum NoteKind {
     Outage { seen: String },
     Resumed,
     Expired,
+    /// Review or CI notices not delivered because they were out of date when they came.
+    Overtaken,
     /// Messages were left at the relay while the agent could not work.
     Limited,
 }
@@ -287,6 +298,7 @@ impl Note {
             NoteKind::Outage { .. } => OUTAGE_KEY.to_string(),
             NoteKind::Resumed => RESUMED_KEY.to_string(),
             NoteKind::Expired => format!("muxbus:expired:{}", self.text),
+            NoteKind::Overtaken => format!("muxbus:overtaken:{}", self.text),
             NoteKind::Limited => LIMITED_KEY.to_string(),
         }
     }
@@ -542,6 +554,17 @@ mod tests {
         assert!(expired_summary(&three).unwrap().starts_with("review, CI and merge notices for PR #1 "));
         let no_pr = [item(ExpiredKind::Ci, "github-consumer", None), item(ExpiredKind::Ci, "github-consumer", None)];
         assert_eq!(expired_summary(&no_pr).unwrap(), "2 notices from github-consumer");
+    }
+
+    #[test]
+    fn the_note_for_overtaken_notices_names_the_pr_and_asks_nothing() {
+        let items = [item(ExpiredKind::Ci, "github-consumer", Some("64")), item(ExpiredKind::Review, "github-consumer", Some("64"))];
+        let note = overtaken_note("camper", &items).unwrap();
+        assert_eq!(note.kind, NoteKind::Overtaken);
+        assert!(note.text.starts_with(NOTE_MARKER), "{}", note.text);
+        assert!(note.text.contains("review and CI notices for PR #64 (check their current state)"), "{}", note.text);
+        assert!(note.text.contains("not delivered"), "{}", note.text);
+        assert_eq!(overtaken_note("camper", &[]), None);
     }
 
     #[test]
