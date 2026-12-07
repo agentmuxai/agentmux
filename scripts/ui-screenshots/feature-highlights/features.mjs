@@ -5,8 +5,11 @@
 // workspace of its own with made-up work in it. The agents are the landing scenes' scripted agents (landing-scenes/agents.mjs),
 // so what they do and say is the same as in the scenes; nothing here names a real person, host, account, repository or path.
 //
-// A feature is `{ id, shot, title, scenario, agents, open, maximize?, clicks?, theme?, drone? }`:
+// A feature is `{ id, shot, title, scenario, agents, prompted?, seats?, open, maximize?, clicks?, zoom?, theme?, drone? }`:
 //   agents  the landing scenes' scripted agents that are started, in order (an agent's prompt and steps come from agents.mjs);
+//   prompted the agents that are given their prompt (the others stay idle); default: all;
+//   seats   `{ agent, role, lead?, area? }` set through the app's own RPC, so the Atlas draws the lines from a lead to its reports;
+//   zoom    the chrome zoom factor the window is set to for the shot (a bigger one makes a drawing's text read when the picture is small);
 //   open    the panes opened beside them, each `{ key, view, open?, split?, widget?, ready? }` (`ready`: a selector found inside a widget's own pane, which tells it from the agent panes that are still mounting): a `view` srv's `pane.open` takes (editor,
 //           term, ...) with a split against `of` (an agent's name or an earlier key), or a `widget` opened as a person opens it
 //           (the widget bar, the menu, the palette);
@@ -36,9 +39,9 @@ export const MORNING_DRONE = {
                 position: { x: 0, y: 120 },
                 data: { kind: "agent", task: "Read last night's test run and list every test that failed, with the file it is in. Answer with the number of failures first.", agent_ref: { identityId: "", instanceName: "", memoryId: "", workingDirectory: "" } },
             },
-            { id: "any", position: { x: 380, y: 120 }, data: { kind: "condition", expr: "{{read.output}} contains failed" } },
-            { id: "tell", position: { x: 760, y: 20 }, data: { kind: "notify", title: "The night's tests failed", body: "{{read.output}}" } },
-            { id: "quiet", position: { x: 760, y: 240 }, data: { kind: "notify", title: "The night's tests passed", body: "Nothing to look at." } },
+            { id: "any", position: { x: 340, y: 120 }, data: { kind: "condition", expr: "{{read.output}} contains failed" } },
+            { id: "tell", position: { x: 680, y: 20 }, data: { kind: "notify", title: "The night's tests failed", body: "{{read.output}}" } },
+            { id: "quiet", position: { x: 680, y: 240 }, data: { kind: "notify", title: "The night's tests passed", body: "Nothing to look at." } },
         ],
         edges: [
             { id: "e1", source: "read", sourceHandle: "out", target: "any", targetHandle: "in" },
@@ -58,11 +61,19 @@ export const FEATURES = [
         id: "atlas",
         shot: "feature-atlas",
         title: "Atlas: every agent on a map",
-        scenario: "Seven agents work at once, four on one feature of a small web shop and three comparing job queues; the Atlas pane, taking the whole window, draws them as cards on one map, each with what it is doing.",
-        agents: [...DEV_AGENTS, ...RESEARCH_AGENTS],
+        scenario: "Six agents of one made-up shop, each with a seat and a lead, drawn on the Atlas map: a line runs from an agent to each agent that reports to it. Three are mid-turn and three are idle.",
+        agents: ["web-frontend", "fix-writer", "readme-writer", "dep-auditor", "data-checker", "bench-runner"],
+        prompted: ["web-frontend", "fix-writer", "readme-writer"],
+        seats: [
+            { agent: "web-frontend", role: "leader", area: "The shop's front end" },
+            { agent: "fix-writer", role: "worker", lead: "web-frontend", area: "Fixes from the audit" },
+            { agent: "readme-writer", role: "worker", lead: "web-frontend", area: "Docs" },
+            { agent: "data-checker", role: "specialist", lead: "web-frontend", area: "Checks the numbers" },
+            { agent: "dep-auditor", role: "specialist", lead: "fix-writer", area: "Dependency audit" },
+        ],
         open: [{ key: "atlas", widget: "atlas", ready: '[data-testid="atlas"]' }],
         maximize: "atlas",
-        clicks: ["Fit all", "Zoom in", "Zoom in", "Zoom in"],
+        clicks: ["Fit all", "Zoom in", "Zoom in"],
     },
     {
         id: "drone",
@@ -73,6 +84,7 @@ export const FEATURES = [
         open: [{ key: "drone", widget: "drone", ready: ".drone-pane" }],
         maximize: "drone",
         clicks: ["Fit view"],
+        zoom: 1.75,
         drone: MORNING_DRONE,
     },
     {

@@ -31,6 +31,22 @@ describe("the feature highlights", () => {
         }
     });
 
+    it("give seats only to agents they start, under leads they start, and prompt only agents they start", () => {
+        for (const f of FEATURES) {
+            for (const x of f.prompted ?? []) expect(f.agents, `${f.id}: ${x}`).toContain(x);
+            for (const seat of f.seats ?? []) {
+                expect(f.agents, `${f.id}: ${seat.agent}`).toContain(seat.agent);
+                if (seat.lead) expect(f.agents, `${f.id}: lead ${seat.lead}`).toContain(seat.lead);
+                expect(seat.lead, `${f.id}: ${seat.agent} leads itself`).not.toBe(seat.agent);
+                expect(["leader", "worker", "specialist", "platform_tester", "analyst", "super"]).toContain(seat.role);
+            }
+        }
+    });
+
+    it("keep the names the Atlas card has room for (up to 13 letters)", () => {
+        for (const f of FEATURES.filter((x) => x.id === "atlas")) for (const n of f.agents) expect(n.length, n).toBeLessThanOrEqual(13);
+    });
+
     it("open panes that can be opened, split against a pane that is already there", () => {
         for (const f of FEATURES) {
             const there = new Set(f.agents);

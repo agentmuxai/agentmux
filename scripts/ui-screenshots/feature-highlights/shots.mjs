@@ -16,7 +16,7 @@ import { createAgent, deleteAgent, PICKER_AGENTS, send } from "../agent-shots.mj
 import { demoPathProblem } from "../demo-env.mjs";
 import { AGENTS } from "../landing-scenes/agents.mjs";
 import { DEFAULT_PANES, withRoot } from "../landing-scenes/scenes.mjs";
-import { closePane, openPane, sendLine, sendRaw, SCENE_TERM_FONT_SIZE, SCENE_VIEWPORT, setup } from "../landing-scenes/shots.mjs";
+import { closePane, openPane, sendLine, sendRaw, SCENE_TERM_FONT_SIZE, SCENE_VIEWPORT, setChromeZoom, setup } from "../landing-scenes/shots.mjs";
 import { DEFAULT_THEME_LABEL, FEATURES, FEATURE_WIDGETS, featurePaneCount } from "./features.mjs";
 
 export { setup };
@@ -80,6 +80,23 @@ async function chooseTheme(session, label) {
     await session.wait(300);
 }
 
+/** The ids (uids) of the user's agents with these names, by name. */
+const agentIds = (session, names) =>
+    session.evaluate(`(async () => {
+        const r = await TabRpcClient.rpcCall("listagents", {});
+        return Object.fromEntries((r.agents ?? r).filter((d) => !d.is_seeded && ${JSON.stringify(names)}.includes(d.name)).map((d) => [d.name, d.id]));
+    })()`);
+
+/** Seats set through the app's own RPC (the person's client), so the Atlas draws a line from a lead to each agent that reports to it. */
+async function setSeats(session, seats) {
+    const ids = await agentIds(session, seats.flatMap((s) => [s.agent, s.lead].filter(Boolean)));
+    for (const s of seats) {
+        if (!ids[s.agent] || (s.lead && !ids[s.lead])) throw new Error(`no agent to give the seat of ${s.agent}`);
+        const seat = { role: s.role, area: s.area, ...(s.lead ? { lead: ids[s.lead] } : {}) };
+        await session.evaluate(`RpcApi.AgentSetSeatCommand(TabRpcClient, ${JSON.stringify({ agent_id: ids[s.agent], seat })})`);
+    }
+}
+
 /** A drone saved through the app's own RPC, then shown in a Drone pane (the pane's `drone:open` meta, as a link to a drone sets it). */
 async function saveAndShowDrone(session, blockId, drone) {
     const now = Math.floor(Date.now() / 1000);
@@ -106,6 +123,7 @@ function featureShot(f) {
         prep: async (session) => {
             const problem = demoPathProblem(DEMO);
             if (problem) throw new Error(`DEMO_DIR: ${problem}`);
+            if (f.zoom) await setChromeZoom(session, f.zoom);
             await session.setViewport(SCENE_VIEWPORT);
             await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": false, "notify:waiting:toast": false, "term:disablewebgl": true })`);
             await session.pressKey("Escape");
@@ -120,7 +138,8 @@ function featureShot(f) {
                 if (i > 0) await openPicker(session);
                 blocks[name] = blockOf(await createAgent(session, name, { maximized: false }));
             }
-            for (const name of f.agents) {
+            if (f.seats) await setSeats(session, f.seats);
+            for (const name of f.prompted ?? f.agents) {
                 const agent = AGENTS.find((a) => a.name === name);
                 if (!agent) throw new Error(`no scripted agent "${name}" in the landing scenes`);
                 await send(session, paneOf(blocks[name]), agent.prompt);
@@ -215,6 +234,7 @@ function featureShot(f) {
             await session.evaluate(`document.getElementById("feature-highlights-style")?.remove()`);
             await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": true, "notify:waiting:toast": true, "term:disablewebgl": false })`);
             await session.clearViewport();
+            if (f.zoom) await setChromeZoom(session, process.env.LANDING_CHROME_ZOOM || "1");
         },
     };
 }
