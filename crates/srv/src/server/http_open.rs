@@ -94,6 +94,7 @@ pub(crate) async fn open_pane_for(
     let floating = req.floating == Some(true);
     // An agent that names no place gets a tab of its own pane group, not a split.
     app_api::agent_tab_default::apply(&state, by_agent, opener.as_deref(), &mut req);
+    let behind = by_agent && opens_behind(&req);
     match app_api::open_pane(&state, req).await {
         Ok(result) => {
             if by_agent {
@@ -110,7 +111,8 @@ pub(crate) async fn open_pane_for(
             if let Some(snap) = &snapshot {
                 snap.opened(&result.block_id);
             }
-            let notes: Vec<String> = kept_note.into_iter().chain(snapshot.as_ref().map(|s| s.note())).collect();
+            let behind_note = (behind && result.created).then(|| BACKGROUND_TAB_NOTE.to_string());
+            let notes: Vec<String> = kept_note.into_iter().chain(behind_note).chain(snapshot.as_ref().map(|s| s.note())).collect();
             if !notes.is_empty() {
                 body["note"] = json!(notes.join(" "));
             }
@@ -123,6 +125,16 @@ pub(crate) async fn open_pane_for(
             (pane_open_error_status(&e), Json(json!({ "error": e }))).into_response()
         }
     }
+}
+
+/// What an agent is told when its pane opened as a tab behind the one its group shows.
+const BACKGROUND_TAB_NOTE: &str = "It is a background tab of the pane group that holds your pane: the person does not see it until they switch to it. To show it, open it with a split (right, left, up or down) or floating: true.";
+
+/// Whether an open makes a new tab of a pane group that is not the group's active one: stacked, not floating, and not
+/// asked to take focus (`open_stacked` activates the new tab only when `focus` is not false, and an agent's open never
+/// asks: `quiet_pane_open`). An agent's browser after its first is the exception that asks, so it shows.
+fn opens_behind(req: &crate::backend::rpc_types::CommandPaneOpenData) -> bool {
+    req.floating != Some(true) && req.stack_onto_block_id.as_deref().is_some_and(|b| !b.is_empty()) && req.focus == Some(false)
 }
 
 /// The caller's `meta`, with srv's own keys taken out: a named browser profile only if the user lets the agent use it.
@@ -271,6 +283,40 @@ mod quiet_open_tests {
         let whole = include_str!("http_open.rs");
         let production = &whole[..whole.find("#[cfg(test)]").unwrap()];
         assert_eq!(production.matches("if by_agent").count(), 2, "pane.open and agent.open each announce, for an agent only");
+    }
+
+    fn stacked(focus: Option<bool>) -> crate::backend::rpc_types::CommandPaneOpenData {
+        crate::backend::rpc_types::CommandPaneOpenData { view: "files".into(), stack_onto_block_id: Some("own".into()), focus, ..Default::default() }
+    }
+
+    /// An agent's Files open in a tab of 24 panes was a tab behind the visible one, and the answer said "Opened".
+    #[test]
+    fn a_stacked_open_that_does_not_take_focus_is_a_background_tab_and_says_so() {
+        assert!(opens_behind(&stacked(Some(false))));
+        assert!(BACKGROUND_TAB_NOTE.contains("background tab") && BACKGROUND_TAB_NOTE.contains("floating: true"));
+    }
+
+    #[test]
+    fn an_open_that_shows_is_not_called_a_background_tab() {
+        assert!(!opens_behind(&stacked(Some(true))), "an agent's later browser asks for focus: it is shown");
+        assert!(!opens_behind(&stacked(None)), "no focus given activates the new tab");
+        let mut floating = stacked(Some(false));
+        floating.floating = Some(true);
+        assert!(!opens_behind(&floating));
+        let mut split = stacked(Some(false));
+        split.stack_onto_block_id = None;
+        split.split_direction = Some("right".into());
+        assert!(!opens_behind(&split), "a split is its own pane");
+        let mut empty = stacked(Some(false));
+        empty.stack_onto_block_id = Some(String::new());
+        assert!(!opens_behind(&empty));
+    }
+
+    /// The answer's decision is the one the stack step acts on: it activates the new tab unless `focus` is false.
+    #[test]
+    fn the_decision_matches_what_the_stack_step_activates() {
+        let whole = include_str!("app_api/pane_open_steps.rs");
+        assert!(whole.contains("let activate = cmd.focus.unwrap_or(true);"), "open_stacked changed how it activates: update opens_behind");
     }
 
     #[test]
