@@ -22,6 +22,7 @@ import {
     SCENE_TERM_FONT_SIZE,
     SCENE_VIEWPORT,
     closePane,
+    compositeBrowserPanes,
     dropBoard,
     openPane,
     openWidgetPane,
@@ -104,6 +105,7 @@ function frameShot(tutorial, frame) {
 
             // The scene's own panes, as the scene opens them.
             const terminals = [];
+            const browsers = [];
             for (const p of scene.panes) {
                 const id = PANE_OPEN_VIEWS.has(p.view)
                     ? await openPane(session, tab.tabId, {
@@ -117,6 +119,7 @@ function frameShot(tutorial, frame) {
                 const meta = p.view === "term" ? { "term:fontsize": SCENE_TERM_FONT_SIZE } : p.view === "editor" ? { "editor:word_wrap": false } : null;
                 if (meta) await session.evaluate(`RpcApi.SetMetaCommand(TabRpcClient, { oref: "block:${id}", meta: ${JSON.stringify(meta)} })`);
                 if (p.run) terminals.push({ id, run: p.run });
+                if (p.view === "browser") browsers.push({ blockId: id, url: p.open.url });
             }
             for (const t of terminals) {
                 await session.wait(2500);
@@ -140,6 +143,8 @@ function frameShot(tutorial, frame) {
                 }
             }
             if (frame.waitMs) await session.wait(frame.waitMs);
+            // A browser pane's page is a native view a window screenshot leaves out: laid over its pane as a picture, last, once the layout is settled.
+            await compositeBrowserPanes(session, browsers);
             await session.evaluate(`(() => { const s = document.createElement("style"); s.id = "tutorial-steps-style"; s.textContent = ".agent-resume-preflight { display: none !important; }"; document.head.appendChild(s); })()`);
             await session.parkMouse();
         },
@@ -171,6 +176,7 @@ function frameShot(tutorial, frame) {
             for (const c of changed.splice(0)) writeFileSync(c.path, c.before);
             await session.wait(1000);
             for (const name of scene.agents) await deleteAgent(session, name);
+            await session.evaluate(`document.querySelectorAll(".landing-scenes-browser-overlay").forEach((e) => e.remove())`);
             await session.evaluate(`document.getElementById("tutorial-steps-style")?.remove()`);
             await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": true, "notify:waiting:toast": true })`);
             await session.clearViewport();
