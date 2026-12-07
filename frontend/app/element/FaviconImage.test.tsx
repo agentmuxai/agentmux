@@ -5,10 +5,19 @@
 
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { CEF_HOST_CAPS, NO_HOST_CAPS } from "@/util/host-caps";
 import { FaviconImage } from "./FaviconImage";
 
-afterEach(cleanup);
+const onHost = (caps: Readonly<HostCaps>) => {
+    (window as any).api = { getHostCaps: () => caps };
+};
+
+beforeEach(() => onHost(CEF_HOST_CAPS));
+afterEach(() => {
+    delete (window as any).api;
+    cleanup();
+});
 
 describe("FaviconImage", () => {
     it("shows the favicon when there is one", () => {
@@ -40,5 +49,22 @@ describe("FaviconImage", () => {
         setSrc("https://b.test/favicon.ico");
         expect(container.querySelector("img")?.getAttribute("src")).toBe("https://b.test/favicon.ico");
         expect(container.querySelector(".favicon-globe")).toBeNull();
+    });
+    describe("in AgentMux Web, whose page may load images only from itself, data: and blob:", () => {
+        beforeEach(() => onHost(NO_HOST_CAPS));
+
+        it("shows the globe for a site's own favicon, without asking the site for it", () => {
+            const { container } = render(() => <FaviconImage src="https://agentmux.ai/favicon.ico" />);
+            expect(container.querySelector("img")).toBeNull();
+            expect(container.querySelector(".favicon-globe")).not.toBeNull();
+        });
+
+        it("still shows an icon that comes from the page's own origin, as a data URL or as a blob", () => {
+            for (const src of [`${window.location.origin}/icon.png`, "data:image/png;base64,AAAA", "blob:http://localhost/abc"]) {
+                const { container, unmount } = render(() => <FaviconImage src={src} />);
+                expect(container.querySelector("img")?.getAttribute("src"), src).toBe(src);
+                unmount();
+            }
+        });
     });
 });

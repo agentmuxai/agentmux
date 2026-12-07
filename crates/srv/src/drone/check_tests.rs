@@ -272,6 +272,35 @@ fn the_drone_templates_agentmux_ships_pass_the_check() {
     assert!(seen >= 8, "found only {seen} templates in {dir:?}");
 }
 
+/// Each App Query mode's own required fields are reported before the run, not by the run: the executor refuses `agent` with no
+/// `agent`, `memory` with no `entry`, and `presence` with none of `repo`, `path` and `branch`.
+#[test]
+fn an_app_query_names_what_its_mode_needs() {
+    let fields = |data: Value| -> Vec<(String, &'static str)> {
+        let report = run(&graph(json!([node("q", data), node("r", json!({ "kind": "response", "template": "ok" }))]), json!([])));
+        report.errors.iter().filter_map(|p| p.field.clone().map(|f| (f, p.code))).collect()
+    };
+    let q = |query: &str, extra: Value| {
+        let mut data = json!({ "kind": "app_query", "query": query });
+        data.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        data
+    };
+    assert_eq!(fields(q("agent", json!({}))), [("agent".to_string(), "missing_param")]);
+    assert_eq!(fields(q("agent", json!({ "agent": "   " }))), [("agent".to_string(), "missing_param")], "spaces are no name");
+    assert!(fields(q("agent", json!({ "agent": "loap" }))).is_empty());
+    assert_eq!(fields(q("memory", json!({}))), [("entry".to_string(), "missing_param")]);
+    assert!(fields(q("memory", json!({ "entry": "Wishlist" }))).is_empty());
+    assert_eq!(fields(q("presence", json!({}))), [("repo".to_string(), "missing_param")]);
+    assert_eq!(fields(q("presence", json!({ "repo": " ", "path": "" }))), [("repo".to_string(), "missing_param")]);
+    for one in [json!({ "repo": "agentmuxai/agentmux" }), json!({ "path": "crates/srv" }), json!({ "branch": "main" }), json!({ "path": "{{var.where}}" })] {
+        assert!(fields(q("presence", one.clone())).is_empty(), "{one}");
+    }
+    // The modes that need nothing, and a field for another mode, are left alone.
+    for mode in ["muxbus", "agents", "lan_peers", "tasks", "jobs"] {
+        assert!(fields(q(mode, json!({}))).is_empty(), "{mode}");
+    }
+}
+
 /// A `{{reference}}` stands for a value only where the executor fills references in. A turn limit, a timeout or a choice is read as
 /// written, so a reference there is refused (the cap would be lost silently); a text field, a wait's length and a task note take one.
 #[test]
