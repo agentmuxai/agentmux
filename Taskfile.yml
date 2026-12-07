@@ -473,7 +473,7 @@ tasks:
         desc: 'Initialize the project for development: verify the required toolchain is present (Rust/Node/CMake/Ninja/git), then npm ci. See scripts/bootstrap.sh / scripts/bootstrap.ps1 first if Task itself was just installed.'
         cmds:
             - sh scripts/check-toolchain.sh
-            - npm ci
+            - node scripts/npm-ci.mjs
 
     dev:cleardata:windows:
         internal: true
@@ -494,14 +494,16 @@ tasks:
         # `npm ci`, not `npm install`: it installs exactly what package-lock.json says and never writes it.
         # `npm install` rewrote the lockfile under a different npm (dropped "peer": true, marked vite "dev"),
         # and a `git commit -am` then committed that. A dependency changes with `npm install <package>`.
-        desc: Runs `npm ci`
+        # scripts/npm-ci.mjs runs `npm ci`, except when node_modules is a symlink or junction: `npm ci` empties
+        # node_modules first and follows the link, which wiped the packages of the clone it pointed at.
+        desc: Runs `npm ci` (skipped, with one line saying so, when node_modules is a link)
         internal: true
         generates:
             - node_modules/**/*
         sources:
             - package-lock.json
             - package.json
-        cmd: npm ci
+        cmd: node scripts/npm-ci.mjs
 
     copyfiles:*:*:
         desc: Recursively copy directory and its contents.
