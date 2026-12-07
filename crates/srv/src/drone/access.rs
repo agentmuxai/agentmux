@@ -14,6 +14,8 @@ use crate::backend::storage::store::Store;
 
 const OWNER: &str = "owner";
 const GRANTED: &str = "granted";
+/// A graph the person let an agent run, after the countdown: the kind is `approved:<graph hash>`, so the row is for one agent and one graph.
+const APPROVED: &str = "approved:";
 
 /// What an agent may do with a drone, as far as firing goes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
@@ -47,6 +49,10 @@ pub trait DroneAccessStore {
     fn access_set_agents(&self, drone_id: &str, agents: &[String], by: &str, now_ms: i64) -> Result<(), StoreError>;
     /// Forget everything about `drone_id` (it was deleted).
     fn access_delete_for(&self, drone_id: &str) -> Result<usize, StoreError>;
+    /// Record that the person let `agent` run this graph (its hash) of `drone_id`, by way of the countdown.
+    fn approval_set(&self, drone_id: &str, agent: &str, graph_hash: &str, now_ms: i64) -> Result<(), StoreError>;
+    /// Whether the person let `agent` run this graph of `drone_id`.
+    fn approval_has(&self, drone_id: &str, agent: &str, graph_hash: &str) -> Result<bool, StoreError>;
 }
 
 impl DroneAccessStore for Store {
@@ -99,6 +105,29 @@ impl DroneAccessStore for Store {
         let conn = self.conn().lock().unwrap();
         Ok(conn.execute("DELETE FROM db_drone_access WHERE drone_id = ?1", params![drone_id])?)
     }
+
+    fn approval_set(&self, drone_id: &str, agent: &str, graph_hash: &str, now_ms: i64) -> Result<(), StoreError> {
+        let agent = key(agent);
+        if agent.is_empty() || graph_hash.is_empty() {
+            return Ok(());
+        }
+        let conn = self.conn().lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO db_drone_access (drone_id, agent, kind, set_at, set_by) VALUES (?1, ?2, ?3, ?4, 'person: countdown')",
+            params![drone_id, agent, format!("{APPROVED}{graph_hash}"), now_ms],
+        )?;
+        Ok(())
+    }
+
+    fn approval_has(&self, drone_id: &str, agent: &str, graph_hash: &str) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let n: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM db_drone_access WHERE drone_id = ?1 AND agent = ?2 AND kind = ?3",
+            params![drone_id, key(agent), format!("{APPROVED}{graph_hash}")],
+            |r| r.get(0),
+        )?;
+        Ok(n > 0)
+    }
 }
 
 #[cfg(test)]
@@ -107,6 +136,19 @@ mod tests {
 
     fn store() -> std::sync::Arc<Store> {
         crate::server::tests::test_state().id_store.clone()
+    }
+
+    #[tokio::test]
+    async fn a_graph_the_person_let_an_agent_run_is_that_agents_and_that_graphs_alone() {
+        let store = store();
+        assert!(!store.approval_has("d-appr", "opaz", "h1").unwrap());
+        store.approval_set("d-appr", "Opaz", "h1", 1).unwrap();
+        assert!(store.approval_has("d-appr", "opaz", "h1").unwrap(), "an agent's name is one name");
+        assert!(!store.approval_has("d-appr", "opaz", "h2").unwrap(), "another graph");
+        assert!(!store.approval_has("d-appr", "loap", "h1").unwrap(), "another agent");
+        assert_eq!(store.access_get("d-appr").unwrap(), DroneAccess::default(), "an approval is not ownership or a grant");
+        store.access_delete_for("d-appr").unwrap();
+        assert!(!store.approval_has("d-appr", "opaz", "h1").unwrap(), "deleting the drone forgets it");
     }
 
     #[tokio::test]

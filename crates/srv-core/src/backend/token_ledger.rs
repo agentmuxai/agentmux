@@ -28,7 +28,7 @@ use serde_json::Value;
 
 use crate::backend::storage::store::Store;
 use crate::backend::token_cause::{self, CauseState};
-use crate::backend::storage::work_spend::{stage_of, CallKnown, AFTER_RELEASE, CountedCall, SpendAdd, SpendKey, SpendMove};
+use crate::backend::storage::work_spend::{stage_at, CallKnown, CountedCall, SpendAdd, SpendKey, SpendMove, AFTER_RELEASE};
 use crate::backend::storage::work_waste::{count, ToolGrowth, WasteBatch, WasteCount};
 use crate::backend::usage_of::{usage_of, Buckets, CallKind, CallUsage, Source};
 
@@ -184,12 +184,15 @@ struct Placed {
 /// The task the agent held at `at_ms` (under any of its `names`) and the stage it is in, with whether it held several.
 fn held(store: &Store, names: &[String], at_ms: i64) -> Option<Placed> {
     let holds = names.iter().find_map(|name| store.work_holds_at(name, at_ms).ok().filter(|h| !h.is_empty()))?;
-    placed(store, holds.first()?, if holds.len() > 1 { "shared" } else { "held" })
+    placed(store, holds.first()?, if holds.len() > 1 { "shared" } else { "held" }, at_ms)
 }
 
-fn placed(store: &Store, work_id: &str, basis: &'static str) -> Option<Placed> {
+/// The task and the stage it was in at `at_ms`: a call counted late (a Codex turn's, read at its end) keeps the stage
+/// it was made in, and one counted as it happens is in the stage the task is in.
+fn placed(store: &Store, work_id: &str, basis: &'static str, at_ms: i64) -> Option<Placed> {
     let task = store.work_board_get(work_id).ok()??;
-    Some(Placed { work_id: work_id.to_string(), stage: stage_of(&task).to_string(), basis })
+    let stage = stage_at(&task, store.work_review_since(work_id), at_ms);
+    Some(Placed { work_id: work_id.to_string(), stage: stage.to_string(), basis })
 }
 
 /// The task a line's `Tasks` call names, as the board numbers it: only the number is read, never the call's text.
@@ -219,7 +222,7 @@ fn place(store: &Store, dir: &dyn Directory, agent: &str, line: &str, at_ms: i64
     if let Some(p) = held(store, &dir.names_of(agent), at_ms) {
         return p;
     }
-    if let Some(p) = named_task(line).and_then(|r| store.work_board_get(&r).ok().flatten()).and_then(|t| placed(store, &t.item.id, "named")) {
+    if let Some(p) = named_task(line).and_then(|r| store.work_board_get(&r).ok().flatten()).and_then(|t| placed(store, &t.item.id, "named", at_ms)) {
         return p;
     }
     if let Some(p) = dir.leader_of(agent).and_then(|leader| held(store, &dir.names_of(&leader), at_ms)) {
@@ -305,7 +308,7 @@ impl Ledger {
                 // The growth of a call whose task has closed since (released, cancelled or failed) is later spend, not
                 // part of the final figure: it goes to its own line, while the call keeps the stage it was counted in.
                 let mut key = c.key.clone();
-                let closed = key.stage != AFTER_RELEASE && !key.work_id.is_empty() && placed(store, &key.work_id, "").is_some_and(|p| p.stage == AFTER_RELEASE);
+                let closed = key.stage != AFTER_RELEASE && !key.work_id.is_empty() && placed(store, &key.work_id, "", at_ms).is_some_and(|p| p.stage == AFTER_RELEASE);
                 if closed && grown != Buckets::default() {
                     key.stage = AFTER_RELEASE.to_string();
                 }
@@ -395,7 +398,7 @@ fn note_weight(inner: &mut Inner, zone: &str, id: &str, key: &SpendKey, call: &C
 /// Move `call`, counted as overhead, to the task its line names, when it names one: its counts go from the overhead
 /// row to the task's, and what is kept for it says so. Whether it moved.
 fn rename(inner: &mut Inner, store: &Store, call: &mut CountedCall, line: &str, at_ms: i64) -> bool {
-    let Some(p) = named_task(line).and_then(|r| store.work_board_get(&r).ok().flatten()).and_then(|t| placed(store, &t.item.id, "named")) else { return false };
+    let Some(p) = named_task(line).and_then(|r| store.work_board_get(&r).ok().flatten()).and_then(|t| placed(store, &t.item.id, "named", at_ms)) else { return false };
     let to = SpendKey { work_id: p.work_id, stage: p.stage, basis: p.basis.to_string(), ..call.key.clone() };
     inner.moves.push(SpendMove { from: call.key.clone(), to: to.clone(), calls: 1, buckets: call.counted, at: at_ms });
     call.key = to;

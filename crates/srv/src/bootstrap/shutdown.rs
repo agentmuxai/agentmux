@@ -50,15 +50,17 @@ pub fn install_shutdown_handlers(watch_stdin: bool) -> tokio_util::sync::Cancell
             let mut buf = [0u8; 1024];
             loop {
                 match stdin.read(&mut buf) {
+                    // The request first, the line after: the deadline starts at the cancel, and a stderr that
+                    // nothing reads must not be able to hold it (`shutdown_deadline`).
                     Ok(0) => {
-                        eprintln_lossy!("stdin closed, shutting down");
                         stdin_shutdown.cancel();
+                        eprintln_lossy!("stdin closed, shutting down");
                         break;
                     }
                     Ok(_) => {}
                     Err(e) => {
-                        eprintln_lossy!("stdin read error: {}, shutting down", e);
                         stdin_shutdown.cancel();
+                        eprintln_lossy!("stdin read error: {}, shutting down", e);
                         break;
                     }
                 }
@@ -71,26 +73,26 @@ pub fn install_shutdown_handlers(watch_stdin: bool) -> tokio_util::sync::Cancell
     tokio::spawn(async move {
         let ctrl_c = tokio::signal::ctrl_c();
         #[cfg(unix)]
-        {
+        let signal = {
             let mut sigterm =
                 tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
             tokio::select! {
-                _ = ctrl_c => {
-                    tracing::info!("received SIGINT, shutting down");
-                }
-                _ = sigterm.recv() => {
-                    tracing::info!("received SIGTERM, shutting down");
-                }
+                _ = ctrl_c => "SIGINT",
+                _ = sigterm.recv() => "SIGTERM",
             }
-        }
+        };
         #[cfg(not(unix))]
-        {
+        let signal = {
             ctrl_c.await.ok();
-            tracing::info!("received Ctrl+C, shutting down");
-        }
+            "Ctrl+C"
+        };
+        // The request first, the line after (see the stdin watch above).
         signal_token.cancel();
+        tracing::info!("received {signal}, shutting down");
     });
 
+    // The deadline starts at the cancel, from a thread of its own.
+    super::shutdown_deadline::watch_for_shutdown(stdin_token.clone());
     stdin_token
 }
 

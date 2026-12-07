@@ -105,6 +105,18 @@ async fn a_dry_run_says_what_would_be_made_and_makes_nothing() {
 }
 
 #[tokio::test]
+async fn an_archive_no_pin_holds_the_key_of_is_never_worded_as_verified() {
+    // Tests have no install identity, so the archive is unsigned: the same wording as a signed one nothing here pins.
+    let w = world().await;
+    let (status, body) = import(&w.state, &w.importer, &w.file, Some("copy"), None, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["source"]["verified"], json!(false));
+    let said = body["source"]["signature"].as_str().unwrap();
+    assert!(said.contains("unknown computer") && !said.contains("verified"), "{said}");
+    assert!(body["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("not signed")), "{body}");
+}
+
+#[tokio::test]
 async fn a_copy_is_a_new_stopped_agent_with_the_conversation_unmarked_and_the_memory_and_a_note() {
     let w = world().await;
     let (status, body) = import(&w.state, &w.importer, &w.file, Some("copy"), Some("Wanderer"), false).await;

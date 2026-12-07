@@ -17,7 +17,11 @@ fn drone(state: &AppState, name: &str) -> DroneDefinition {
 
 /// File the request the way the Drone tool does, and read it back as the runner gets it.
 async fn asked(state: &AppState, d: &DroneDefinition, input: Value) -> Request {
-    let answer = ask(state, ("uid-clamk", "clamk"), d, input).await.unwrap();
+    // Each request is from its own agent: the tests run side by side and an agent may have only two waiting.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (uid, slug) = (format!("uid-asker-{n}"), format!("asker-{n}"));
+    let answer = ask(state, (&uid, &slug), d, input, What::FireNotYours).await.unwrap();
     registry().get(answer["request_id"].as_str().unwrap()).expect("the request is open")
 }
 
@@ -71,7 +75,7 @@ async fn a_payload_is_let_go_when_its_request_ends_without_running() {
     let d = drone(&state, "Withdrawn");
     let first = asked(&state, &d, json!({ "n": 1 })).await;
     assert!(held().contains_key(&first.id));
-    registry().cancel(&first.id, "uid-clamk", 1).unwrap();
+    registry().cancel(&first.id, &first.requester_uid, 1).unwrap();
     let second = asked(&state, &d, json!({ "n": 2 })).await;
     assert!(!held().contains_key(&first.id), "the withdrawn request's payload is gone");
     assert!(held().contains_key(&second.id));
@@ -93,4 +97,20 @@ fn the_payload_is_told_by_size_and_a_short_digest_so_two_payloads_are_two_reques
     let one = payload_fact(&json!({ "a": 1 }));
     let two = payload_fact(&json!({ "a": 2 }));
     assert!(one.starts_with("7 bytes, sha256 ") && one != two, "{one} / {two}");
+}
+
+#[test]
+fn the_banner_names_three_outside_calls_writes_first_and_counts_the_rest() {
+    let nodes: Vec<Value> = ["GET https://a.example/x", "POST https://b.example/y", "GET https://c.example/z", "GET https://d.example/q?k=1", "DELETE https://e.example/w"]
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let (m, u) = c.split_once(' ').unwrap();
+            json!({ "id": format!("n{i}"), "position": { "x": 0, "y": 0 }, "data": { "kind": "api", "method": m, "url": u } })
+        })
+        .collect();
+    let def: DroneDefinition = serde_json::from_value(json!({ "id": "d", "name": "n", "created_at": 0, "updated_at": 0, "graph": { "nodes": nodes, "edges": [] } })).unwrap();
+    let said = outside_calls(&def);
+    assert!(said.starts_with("; calls: POST https://b.example/y, DELETE https://e.example/w, GET "), "{said}");
+    assert!(said.ends_with("+2 more"), "{said}");
 }

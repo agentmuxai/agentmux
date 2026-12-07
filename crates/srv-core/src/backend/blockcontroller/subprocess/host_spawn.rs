@@ -586,7 +586,12 @@ impl SubprocessController {
                     )
                     .await
                 }
-                None => None,
+                // A stopped turn is not classified, but the calls it completed are in its session file: they are read
+                // here, or a later turn's start-time filter would skip them for good.
+                None => {
+                    end.publish_codex_context(codex_home).await;
+                    None
+                }
             };
             end.report_end(clean_exit.is_some(), run_failure.as_ref());
             end.release_turn(&turn_done, &claimed_lease);
@@ -761,8 +766,8 @@ impl TurnEnd {
         run_failure
     }
 
-    /// A Codex turn's context and the calls it made, read from its session file once it exits (`codex_context.rs`,
-    /// `codex_usage.rs`): `codex exec` reports only the thread's totals.
+    /// A Codex turn's context and the calls it made, read from its session file once it exits or is stopped
+    /// (`codex_context.rs`, `codex_usage.rs`): `codex exec` reports only the thread's totals.
     async fn publish_codex_context(&self, codex: Option<CodexTurn>) {
         let thread_id = self.inner.lock().unwrap().session_id.clone();
         let (Some(CodexTurn { home, started_ms }), Some(thread_id)) = (codex, thread_id) else { return };

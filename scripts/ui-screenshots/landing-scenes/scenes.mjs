@@ -87,13 +87,15 @@ export const SCENES = [
         agents: ["dep-auditor", "authz-reviewer", "fix-writer"],
         keep: [],
         panes: [
+            // The terminal sits under the agent that runs the audit and the patch under the agent that writes it, each in a whole column
+            // (the two used to share one column, which left each too narrow for a line of the patch).
             { key: "terminal", view: "term", open: { cwd: "{ROOT}/acme-web" }, split: { of: "agents", dir: "down" }, run: "node tools/audit-output.js" },
-            { key: "editor", view: "editor", open: { file: "{ROOT}/acme-web/fix-key.patch" }, split: { of: "terminal", dir: "right" } },
+            { key: "editor", view: "editor", open: { file: "{ROOT}/acme-web/fix-key.patch" }, split: { of: "fix-writer", dir: "down" } },
             { key: "kanban", view: "kanban" },
             { key: "audit", view: "audit" },
             { key: "connectors", view: "connectors" },
         ],
-        layout: ["dep-auditor | authz-reviewer | fix-writer (asks) | kanban (findings)", "terminal | editor (patch) | audit | connectors"],
+        layout: ["dep-auditor | authz-reviewer | fix-writer (asks) | kanban (findings) | audit", "terminal (under dep-auditor) | editor (patch, under fix-writer) | connectors"],
         kanban: [
             { title: "Committed API key in config/app.json", severity: "high", state: "fixing", agent: "fix-writer" },
             { title: "/admin/export has no session check", severity: "high", state: "open", agent: "authz-reviewer" },

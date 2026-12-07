@@ -368,6 +368,30 @@ fn calls_found_in_a_codex_file_are_counted_once_each_for_the_task_held_when_they
     assert_eq!(tokens(&s).calls, 2);
 }
 
+#[test]
+fn a_codex_call_read_at_the_end_of_its_turn_keeps_the_stage_the_task_was_in_when_it_was_made() {
+    let (_d, s) = store_with_task("claimed");
+    // The task moved on while the turn ran: a pull request at 3500, its merge at 4500, its release at 5500.
+    s.work_card_update("t1", &CardUpdate { pr_url: Some("https://github.com/o/r/pull/9".into()), ..Default::default() }, 3500).unwrap();
+    s.work_pr_merged("t1", 4500, 4500).unwrap();
+    s.work_pr_released("t1", "v1.0", 5500, 5500).unwrap();
+    s.conn().lock().unwrap().execute("UPDATE db_work_queue SET state = 'done' WHERE id = 't1'", []).unwrap();
+    let ledger = Ledger::default();
+    let found: Vec<FoundCall> = [(3000, "a"), (4000, "b"), (5000, "c"), (6000, "d")]
+        .iter()
+        .map(|(at, id)| FoundCall { id: format!("codex|th|{id}"), at_ms: *at, call: codex_call(10, 0, 1, "gpt-a") })
+        .collect();
+    assert_eq!(ledger.note_found(&s, "h", &same(), ZONE, &found), 4);
+    ledger.flush(&s);
+    let mut got: Vec<(String, u64)> = rows(&s).into_iter().map(|r| (r.0, r.3)).collect();
+    got.sort();
+    assert_eq!(
+        got,
+        vec![("after_release".to_string(), 1), ("merged".to_string(), 1), ("progress".to_string(), 1), ("review".to_string(), 1)],
+        "before the pull request: progress; after it, before the merge: review; after the merge, before the release: merged; after the release: after_release"
+    );
+}
+
 fn causes(s: &Store) -> Vec<(String, u64)> {
     let conn = s.conn().lock().unwrap();
     let mut stmt = conn.prepare("SELECT cause, SUM(calls) FROM db_work_spend GROUP BY cause ORDER BY cause").unwrap();

@@ -65,6 +65,12 @@ download?: DownloadStatus,
  */
 install_first?: string, 
 /**
+ * Other instances of this Headless install still on an older version, as `<channel> runs <version>`: an upgrade moves
+ * `current` for all of them and restarts only this one, so they move when restarted. The page says so beside the restart.
+ * Read when a check answers and when a download becomes ready; empty for any other install.
+ */
+behind?: Array<string>, 
+/**
  * Rises with every change srv makes to this status. The answer to a click and the event for a later change
  * reach a window in either order, so a window keeps the one with the higher `rev`. Unix ms, pushed up when
  * two changes share a millisecond; 0 from an srv that doesn't say.

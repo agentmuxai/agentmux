@@ -87,7 +87,8 @@ pub(crate) fn ask(state: &AppState, asker: &Asker, req: &AskRequest, now_ms: u64
     if overlap::accepted(&host.id, &container.id) {
         return Ok(json!({ "status": "chosen", "note": "the person has gone ahead with these two agents: retry what was refused" }));
     }
-    let shared = overlap::of(&state.mstore, &host, Some(&overlap::open_folder(&host))).iter().any(|o| o.container_id == container.id);
+    let shared = overlap::of(&state.mstore, &host, Some(&overlap::open_folder(&host))).iter().any(|o| o.container_id == container.id)
+        || overlap::was_refused(&host.id, &container.id, now_ms);
     if !shared {
         return Ok(json!({ "status": "not_needed", "note": "these two agents share no folder, so there is nothing to go ahead with" }));
     }
