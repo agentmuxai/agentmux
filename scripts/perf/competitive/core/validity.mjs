@@ -29,8 +29,10 @@ export function invalidReasons(run, facts = {}) {
             if (run.markers[m] == null) reasons.push(`marker ${m} was not reached`);
         }
         const m = run.markers;
-        const seq = [m.t1Ms, m.t2Ms, m.t3Ms, m.t4Ms].filter((v) => v != null);
-        if (seq.some((v, i) => i > 0 && v < seq[i - 1])) reasons.push("the markers are out of order");
+        // The window, its content and its first echoed input come in that order; the agent can be ready at any time after the window.
+        const chain = [m.t1Ms, m.t2Ms, m.t3Ms].filter((v) => v != null);
+        const ordered = chain.every((v, i) => i === 0 || v >= chain[i - 1]) && (m.t4Ms == null || m.t1Ms == null || m.t4Ms >= m.t1Ms);
+        if (!ordered) reasons.push("the markers are out of order");
     } else if (run.kind === "memory") {
         const states = Object.entries(run.states);
         if (states.length === 0) reasons.push("no memory state was recorded");
