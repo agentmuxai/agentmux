@@ -353,10 +353,13 @@ async fn stop_agents_refuses_every_pane_of_the_callers_own_agent_and_asks_about_
     .unwrap();
     let beside = create_agent_block(&state, &tab_id, &format!("beside-{}", uuid::Uuid::new_v4())).await;
 
-    let (result, pending, _) = super::fleet::fleet_close_agents_with_override(
+    // The panes record the agent's id; the request names it by its slug too (two agents may share a slug, so the id
+    // cannot be looked up from the slug: the token gives both).
+    let asker = super::stop_rule::Asker::new([me.clone(), "asker-slug".to_string()], Some(&asked_from));
+    let (result, pending, _) = super::fleet::fleet_close_agents_as(
         &state,
-        &me,
-        Some(&asked_from),
+        "asker-slug",
+        &asker,
         vec![asked_from.clone(), sibling_of_mine.clone(), beside.clone()],
     )
     .await;

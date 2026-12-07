@@ -878,10 +878,22 @@ async fn ask_other_instances(
 /// A target on another AgentMux instance on this machine is asked there. The
 /// third answer lists targets that an older instance only stopped at once, so
 /// the caller can say their panes were left open.
+#[cfg(test)]
 pub(crate) async fn fleet_close_agents_with_override(
     state: &AppState,
     by: &str,
     caller_block: Option<&str>,
+    targets: Vec<String>,
+) -> (FleetActionResult, Vec<crate::sagas::pending_shutdown::PendingView>, Vec<String>) {
+    fleet_close_agents_as(state, by, &super::stop_rule::Asker::new([by.to_string()], caller_block), targets).await
+}
+
+/// [`fleet_close_agents_with_override`] for an asker that carries every name its panes may record (its id and its
+/// slug), as the request's token gives them.
+pub(crate) async fn fleet_close_agents_as(
+    state: &AppState,
+    by: &str,
+    asker: &super::stop_rule::Asker<'_>,
     targets: Vec<String>,
 ) -> (FleetActionResult, Vec<crate::sagas::pending_shutdown::PendingView>, Vec<String>) {
     let mut now = FleetActionResult::default();
@@ -889,7 +901,6 @@ pub(crate) async fn fleet_close_agents_with_override(
     let mut forwards = Vec::new();
     let mut agents: Vec<String> = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let asker = super::stop_rule::Asker::by_slug(state, by, caller_block);
     for block_id in targets {
         if !seen.insert(block_id.clone()) {
             continue;
@@ -902,7 +913,7 @@ pub(crate) async fn fleet_close_agents_with_override(
             }
             continue;
         }
-        if let Some(refusal) = super::stop_rule::refusal(state, &block_id, &asker) {
+        if let Some(refusal) = super::stop_rule::refusal(state, &block_id, asker) {
             now.failed.push(FleetActionFailure { id: block_id, error: refusal.pointer().to_string() });
             continue;
         }

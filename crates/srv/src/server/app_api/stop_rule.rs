@@ -41,12 +41,6 @@ impl<'a> Asker<'a> {
         Self { names: names.into_iter().filter(|n| !n.is_empty()).collect(), block }
     }
 
-    /// The asker `slug` names, as `Stop agents` knows it: by its slug, and by its id when srv has an agent of that slug.
-    pub(crate) fn by_slug(state: &AppState, slug: &str, block: Option<&'a str>) -> Self {
-        let id = state.mstore.instance_get_by_slug(slug).ok().flatten().map(|inst| inst.id);
-        Self::new([slug.to_string()].into_iter().chain(id), block)
-    }
-
     /// Whether the agent in `block_id` is this asker.
     pub(crate) fn owns(&self, state: &AppState, block_id: &str) -> bool {
         agent_of(state, block_id).is_some_and(|owner| self.names.iter().any(|n| *n == owner))
