@@ -11,7 +11,8 @@ import { Button } from "@/app/element/ui";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { formatLocale, t } from "@/app/i18n/i18n";
-import { kindLabel, kindShare, problemText, shownKinds } from "@/app/statusbar/history-usage-kinds";
+import { tip } from "@/app/element/tip";
+import { kindLabel, kindNote, kindShare, problemText, shownKinds } from "@/app/statusbar/history-usage-kinds";
 import { measuredAgo } from "@/app/statusbar/HistoryUsagePopover";
 import type { HistoryUsage } from "@/types/rpc/HistoryUsage";
 import { formatBytes } from "@/util/format-bytes";
@@ -34,7 +35,7 @@ const KindsTable = (props: { usage: HistoryUsage }): JSX.Element => (
                 <For each={shownKinds(props.usage)}>
                     {(k) => (
                         <tr data-kind={k.key}>
-                            <td>{kindLabel(k.key)}</td>
+                            <td {...tip(kindNote(k.key))}>{kindLabel(k.key)}</td>
                             <td class="warden-history-share-col">
                                 <span class="warden-history-share" aria-hidden="true">
                                     <span class="warden-history-share-fill" style={{ width: `${kindShare(k.bytes, props.usage.total_bytes)}%` }} />
