@@ -42,6 +42,8 @@ function mount() {
 }
 
 beforeEach(() => {
+    // jsdom has no layout, so no scrollIntoView: the timeline scrolls to its divider with it.
+    Element.prototype.scrollIntoView = vi.fn();
     fake = createFakeChat([
         conversation({ id: "gen", name: "general", kind: "channel", topic: "Everything", last_message_at: 3, members: [{ principal: ann, role: "owner", joined: 1 }, { principal: ME, role: "member", joined: 1 }] }),
         conversation({ id: "ann", name: "Ann", kind: "dm", last_message_at: 2 }),
