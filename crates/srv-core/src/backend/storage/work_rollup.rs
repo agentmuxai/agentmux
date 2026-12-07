@@ -112,7 +112,9 @@ fn is_merged(t: &BoardTask) -> bool {
 /// its last counted spend; failing all that, when it last changed.
 fn anchor(t: &BoardTask, closed_at: Option<i64>, last_spend: Option<i64>) -> i64 {
     let pr = t.card.pr.as_ref();
-    pr.and_then(|p| p.released_at).or(closed_at).or(pr.and_then(|p| p.merged_at)).or(last_spend).unwrap_or(t.item.updated_at)
+    // A merge noted by a pull request event is on the card's linked pull requests, not on the legacy row.
+    let merged = t.card.prs.iter().filter_map(|p| p.merged_at).max().or_else(|| pr.and_then(|p| p.merged_at));
+    pr.and_then(|p| p.released_at).or(closed_at).or(merged).or(last_spend).unwrap_or(t.item.updated_at)
 }
 
 impl Store {
