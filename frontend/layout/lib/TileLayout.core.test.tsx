@@ -111,7 +111,7 @@ vi.mock("./tile-drag", () => ({
 
 import { tileItemType } from "@/app/drag/drag-types";
 import { createTileLayout, type TileLayoutPlatform } from "./TileLayout.core";
-import { DRAG_PREVIEW_HOVER_MS } from "./drag-preview-size";
+import { DRAG_PREVIEW_HOVER_MS, DRAG_PREVIEW_PRESS_MS } from "./drag-preview-size";
 import { beginPageCut, resetPageCutGateForTests } from "@/app/drag/page-cut-gate";
 import { beginPaneCapture, resetPaneCaptureGateForTests } from "@/app/drag/pane-capture-gate";
 import { REFLOW_CLIP, REFLOW_TRANSFORM, type ReflowEntry } from "./liveReflow";
@@ -956,15 +956,36 @@ describe("createTileLayout: a tile", () => {
             expect(h.toPng).not.toHaveBeenCalled();
         });
 
-        it("is rasterised at once by a press on the header, but not by one on a pane tab pill or the body", async () => {
+        it("is rasterised by a press on the header only once it has been held, and never by one on a pane tab pill or the body", async () => {
+            vi.useFakeTimers();
             const { el } = mountWithTile(makePlatform());
             const press = (target: Element) => target.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
             press(el.querySelector(".pane-tab")!);
             press(el.querySelector(".tile-leaf")!);
-            await Promise.resolve();
+            await vi.advanceTimersByTimeAsync(DRAG_PREVIEW_PRESS_MS * 2);
             expect(h.toPng).not.toHaveBeenCalled();
             press(el.querySelector(".gap")!);
-            await vi.waitFor(() => expect(h.toPng).toHaveBeenCalledTimes(1));
+            await vi.advanceTimersByTimeAsync(DRAG_PREVIEW_PRESS_MS - 1);
+            expect(h.toPng).not.toHaveBeenCalled(); // not at the press, nor in the stretch a drag starts in
+            await vi.advanceTimersByTimeAsync(1);
+            expect(h.toPng).toHaveBeenCalledTimes(1);
+        });
+
+        it("is not rasterised for a press that becomes a drag, or is let go, before it has been held", async () => {
+            vi.useFakeTimers();
+            const { el } = mountWithTile(makePlatform());
+            const press = (target: Element) => target.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+            const gap = el.querySelector(".gap")!;
+            press(gap);
+            await vi.advanceTimersByTimeAsync(90);
+            gap.dispatchEvent(new Event("dragstart", { bubbles: true }));
+            await vi.advanceTimersByTimeAsync(DRAG_PREVIEW_PRESS_MS * 3);
+            expect(h.toPng).not.toHaveBeenCalled();
+            press(gap);
+            await vi.advanceTimersByTimeAsync(90);
+            gap.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+            await vi.advanceTimersByTimeAsync(DRAG_PREVIEW_PRESS_MS * 3);
+            expect(h.toPng).not.toHaveBeenCalled();
         });
 
         it("leaves an image it can't inline blank, and a failed picture is a warning, not an unhandled rejection", async () => {
@@ -1015,9 +1036,11 @@ describe("createTileLayout: a tile", () => {
         });
 
         it("sizes the hidden preview element from the pane being dragged", async () => {
+            vi.useFakeTimers();
             const { el } = mountWithTile(makePlatform());
             el.getBoundingClientRect = () => ({ width: 400, height: 200 }) as DOMRect;
             el.querySelector(".gap")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+            await vi.advanceTimersByTimeAsync(DRAG_PREVIEW_PRESS_MS);
             const preview = el.querySelector<HTMLElement>(".tile-preview")!;
             expect(preview.style.width).not.toBe("");
             expect(preview.style.height).not.toBe("");

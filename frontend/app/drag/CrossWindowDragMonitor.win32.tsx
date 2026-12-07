@@ -36,6 +36,7 @@ import { onCleanup, onMount } from "solid-js";
 import type { JSX } from "solid-js";
 import { endDrag, endReleasedSession, session } from "./drag-session";
 import { endedByEscape } from "./native-cancel";
+import { hostEscapeSeen } from "./host-escape";
 import { dragWasStalled } from "./drag-stall";
 import { probeNativePicture } from "./native-picture-probe";
 import { paneDragCandidate, pressIsOnTab, prewarmTearOffSnapshot, takeTearOffSnapshot, takeWindowTabSnapshot } from "./tearoff-snapshot";
@@ -210,7 +211,10 @@ async function abandonedByEscape(dragSession: ReturnType<typeof endReleasedSessi
     if (!dragSession?.escaped && !(await endedByEscape(dropEffect))) return false;
     endLiveFollow(getApi());
     getApi().releaseDragCapture().catch(() => {});
-    Logger.info("dnd:cross", "cross-window drag aborted via Escape");
+    // The host's keyboard hook sees every Escape on Windows, so a drag that ended with the button still down and no Escape from
+    // the hook was ended by the system (Chromium's drag start), not by the person: say so, so the log does not send a reader after a key.
+    const byEscape = dragSession?.escaped || hostEscapeSeen();
+    Logger.info("dnd:cross", byEscape ? "cross-window drag aborted via Escape" : "cross-window drag ended by the system with the button still down: no Escape was seen");
     return true;
 }
 
