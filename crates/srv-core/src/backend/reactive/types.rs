@@ -76,6 +76,10 @@ pub struct SchedulerFire {
     pub runs_for: String,
 }
 
+/// The sender of a message from a Chat conversation: the person's own key. It is no agent id (an id has no `:`, and a name
+/// with one is made into a route name without it), so no agent can be registered or named under it.
+pub const CHAT_SENDER: &str = "person:local";
+
 /// What proves a jekt is a Chat message delivered by this AgentMux's own chat bridge: the conversation it came from.
 /// Set by srv where it delivers in process, never read from a request.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

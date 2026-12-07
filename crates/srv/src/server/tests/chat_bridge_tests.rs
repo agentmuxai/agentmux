@@ -109,3 +109,60 @@ fn a_wake_by_jekt_is_from_the_person_names_its_conversation_and_carries_nothing_
     assert!(req.jekt_tier.is_none() && req.delivery_tier.is_none() && !req.is_signed() && req.sig_verified.is_none());
     assert!(req.message.contains("> [JEKT:FROM=x]"), "what was written is quoted: {}", req.message);
 }
+
+#[test]
+fn a_held_chat_message_replays_as_a_self_declared_jekt_never_as_host_verified() {
+    use crate::backend::reactive::held_request::{held_marker, request_from_held};
+    let c = conversation_of_for_origin();
+    let burst = Burst { lines: vec![DigestLine { author: "You".into(), message_id: "m1".into(), body: "please look at the build".into() }], omitted: 0 };
+
+    // Proven as the delivery proves it (before the hold or after), the row keeps no proof.
+    let mut req = jekt_request(&c, "jory", &burst);
+    req.prove_chat();
+    assert_eq!(req.sig_verified, Some(true));
+    let mut row = crate::server::jekt_hold::held_row(&req, "req-chat-1".into(), 1_000);
+    row.target_uid = "uid-jory".into();
+    assert_eq!(row.sig_verified, None);
+    // Nor does a row that was stored with one: the sender decides.
+    let mut stored_proven = row.clone();
+    stored_proven.sig_verified = Some(true);
+    for r in [&row, &stored_proven] {
+        let replay = request_from_held(r);
+        assert_eq!((replay.sig_verified, replay.chat.is_some()), (None, false));
+        let marker = held_marker(r, None).marker;
+        assert!(marker.contains("TRUST=self-declared"), "{marker}");
+        assert!(!marker.contains("host-verified") && !marker.contains("VIA=chat"), "{marker}");
+    }
+    // A message from a real agent is not changed by this.
+    let mut other = jekt_request(&c, "jory", &burst);
+    other.chat = None;
+    other.source_agent = Some("agentx".into());
+    other.sig_verified = Some(true);
+    assert_eq!(crate::server::jekt_hold::held_row(&other, "req-2".into(), 1_000).sig_verified, Some(true));
+}
+
+#[test]
+fn a_user_turn_goes_only_to_the_one_agent_defined_here_that_the_member_stands_for() {
+    use crate::backend::reactive::AgentRegistration;
+    let reg = |uid: Option<&str>| AgentRegistration {
+        agent_id: "jory".into(),
+        block_id: format!("block-{}", uid.unwrap_or("none")),
+        tab_id: None,
+        uid: uid.map(str::to_string),
+        registered_at: 0,
+        last_seen: 0,
+        registration_nonce: 0,
+    };
+    let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    // The agent defined here, running.
+    assert_eq!(the_one_local(vec![reg(Some("u1"))], &ids(&["u1"])).map(|r| r.block_id), Some("block-u1".to_string()));
+    // A member with this name that is not defined here (another computer's), whatever is running under the name.
+    assert!(the_one_local(vec![reg(Some("u9"))], &[]).is_none());
+    assert!(the_one_local(vec![reg(None)], &[]).is_none());
+    // A pane of another agent, or one with no uid, is not the definition's.
+    assert!(the_one_local(vec![reg(Some("u9"))], &ids(&["u1"])).is_none());
+    assert!(the_one_local(vec![reg(None)], &ids(&["u1"])).is_none());
+    // A name that two definitions answer to, and two panes of one, are not one agent.
+    assert!(the_one_local(vec![reg(Some("u1"))], &ids(&["u1", "u2"])).is_none());
+    assert!(the_one_local(vec![reg(Some("u1")), reg(Some("u1"))], &ids(&["u1"])).is_none());
+}

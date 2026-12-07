@@ -131,3 +131,19 @@ async fn a_body_that_carries_a_marker_is_quoted_and_cannot_pose_as_the_persons_w
     let first = payload.lines().find(|l| l.starts_with("[JEKT:")).unwrap();
     assert!(first.contains("CHAT=conv-1") && !first.contains("CHAT=other"), "{first}");
 }
+
+#[test]
+fn no_agent_can_be_registered_or_named_under_the_chat_senders_id() {
+    use super::CHAT_SENDER;
+    use crate::backend::reactive::sanitize::{registrable_id, validate_agent_id};
+    // It is no agent id, and a name that carries it is made into a route name that is not it.
+    assert!(!validate_agent_id(CHAT_SENDER));
+    assert_ne!(registrable_id(CHAT_SENDER).as_deref(), Some(CHAT_SENDER));
+    assert_eq!(agentmux_common::slug::agent_route_name(CHAT_SENDER), "person-local");
+    // Registering a pane under it makes an agent that is not it, and nothing is registered as it.
+    let mut handler = Handler::new();
+    let _ = handler.register_agent(CHAT_SENDER, "block-x", None);
+    assert!(!handler.list_agents().iter().any(|a| a.agent_id == CHAT_SENDER), "{:?}", handler.list_agents());
+    // So a jekt that names it without the bridge's proof is an ordinary self-declared one: no conversation, no cap.
+    assert!(!validate_agent_id(&format!("{CHAT_SENDER}x")));
+}

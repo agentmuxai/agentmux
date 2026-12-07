@@ -25,19 +25,13 @@ use std::sync::{LazyLock, Mutex};
 use crate::backend::chat::bridge::{self, Arrival, DigestLine, Digests, Flush, Sender, Wake};
 use crate::backend::chat::{local_person, ChatConversation, ChatMessage};
 use crate::backend::message_origin::MessageOrigin;
-use crate::backend::reactive::{ChatVia, InjectionRequest};
+use crate::backend::reactive::{ChatVia, InjectionRequest, CHAT_SENDER};
+
+use agentmux_common::time::now_ms;
 
 use super::AppState;
 
-/// The sender a chat jekt names: the person's own key. It is no agent id, so the marker shows it as `?person:local` and
-/// offers no reply to it.
-const PERSON_SENDER: &str = "person:local";
-
 static DIGESTS: LazyLock<Mutex<Digests>> = LazyLock::new(Default::default);
-
-fn now_ms() -> i64 {
-    agentmux_common::time::now_ms()
-}
 
 /// A stored post: wake the agents it addresses. Returns who it woke (for the caller and the tests); the deliveries run on
 /// their own, so a post never waits for an agent.
@@ -86,10 +80,19 @@ async fn flush_later(state: AppState, conversation: ChatConversation, agent: Str
     }
 }
 
-/// The agent `name` is, when exactly one agent of this instance runs under it.
+/// The running agent a member named `name` stands for, when it is one of this instance's own: exactly one agent defined
+/// here answers to the name, and exactly one running pane carries that agent's uid. A member that is not defined here (an
+/// agent of another computer with the same name) gets no turn of the person's, only a jekt.
 fn registered(state: &AppState, name: &str) -> Option<crate::backend::reactive::AgentRegistration> {
-    let mut named = state.reactive_handler.list_agents().into_iter().filter(|r| r.agent_id.eq_ignore_ascii_case(name));
-    match (named.next(), named.next()) {
+    let defs: Vec<String> = state.mstore.agent_defs_for_target(name).ok()?.into_iter().map(|d| d.id).collect();
+    the_one_local(state.reactive_handler.list_agents(), &defs)
+}
+
+/// The one registration of the one local definition.
+fn the_one_local(registrations: Vec<crate::backend::reactive::AgentRegistration>, local_ids: &[String]) -> Option<crate::backend::reactive::AgentRegistration> {
+    let [uid] = local_ids else { return None };
+    let mut of_it = registrations.into_iter().filter(|r| r.uid.as_deref() == Some(uid.as_str()));
+    match (of_it.next(), of_it.next()) {
         (Some(one), None) => Some(one),
         _ => None,
     }
@@ -122,7 +125,7 @@ fn jekt_request(conversation: &ChatConversation, agent: &str, burst: &bridge::Bu
     InjectionRequest {
         target_agent: agent.to_string(),
         message: bridge::digest_text(&label, &conversation.id, burst),
-        source_agent: Some(PERSON_SENDER.to_string()),
+        source_agent: Some(CHAT_SENDER.to_string()),
         chat: Some(ChatVia { conversation: conversation.id.clone() }),
         ..Default::default()
     }
