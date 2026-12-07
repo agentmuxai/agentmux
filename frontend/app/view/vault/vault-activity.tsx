@@ -15,7 +15,7 @@ import { formatWhen, outcomeOf } from "./vault-format";
 import { VaultHistoryDialog, whoOf, whyOf } from "./vault-history";
 import type { VaultListSectionProps } from "./vault-kept";
 import { VaultSectionBox } from "./vault-section";
-import { loadActivity, vaultChangedMs, vaultEntries } from "./vault-store";
+import { loadActivity, vaultChangedMs, vaultEntries, vaultReadMemo } from "./vault-store";
 
 /** One line of the Activity section; an entry that still exists opens its History. A batch's own line (`secrets`
  *  lines of its own) opens and closes the lines of its secrets; `nested` is one of those. */
@@ -107,17 +107,27 @@ export function VaultActivityLog(props: VaultListSectionProps): JSX.Element {
     const [rows, setRows] = createSignal<VaultActivity[] | null>(null);
     const [historyOf, setHistoryOf] = createSignal<VaultActivity | null>(null);
     const [error, setError] = createSignal<string | null>(null);
-    const load = () =>
-        loadActivity()
+    const readMemo = vaultReadMemo();
+    const load = () => {
+        readMemo.start();
+        return loadActivity()
             .then((r) => {
                 setRows(r);
                 setError(null);
             })
-            .catch((e) => setError(String(e)));
-    // Loads when first opened, and again whenever the Vault changes while open.
+            .catch((e) => {
+                readMemo.failed();
+                setError(String(e));
+            });
+    };
+    // Loads when first opened, and again whenever the Vault changes while open; not when the pane comes back a
+    // moment later with the section as it was (a tab switched away and back) and nothing changed.
     createEffect(
-        on([() => props.shown && props.open, vaultChangedMs], ([visible]) => {
-            if (visible) void load();
+        on([() => props.shown, () => props.open, vaultChangedMs], ([shown, open], prev) => {
+            if (!shown || !open) return;
+            const sameFold = prev?.[1] === true;
+            if (sameFold && rows() !== null && readMemo.fresh()) return;
+            void load();
         })
     );
     const all = createMemo(() => groupBatches(rows() ?? []));
