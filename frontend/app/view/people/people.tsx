@@ -6,6 +6,11 @@
 // the Chat spec) and, later, the messengers.
 
 import { lazyPaneTab } from "@/app/block/lazy-pane-tab";
+import { getChatClient, setChatClient } from "../chat/chat-client";
+import { createRpcChatClient } from "../chat/chat-client-rpc";
+
+// The pane's way to srv's chat store; a test that has set its own is left alone.
+if (!getChatClient()) setChatClient(createRpcChatClient());
 
 /** People as a native pane tab. Not a singleton: several at once are several panes, each showing one conversation or person. */
 export const peoplePaneTab = lazyPaneTab({

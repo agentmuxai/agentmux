@@ -155,6 +155,18 @@
             }
         }
     },
+    "defwidget@people": {
+        "display:order": 16,
+        "display:pinned": false,
+        "icon": "users",
+        "label": "People",
+        "description": "The people you work with: conversations with them and with your agents",
+        "blockdef": {
+            "meta": {
+                "view": "people"
+            }
+        }
+    },
     "defwidget@vault": {
         "singleton": true,
         "display:order": 15,
