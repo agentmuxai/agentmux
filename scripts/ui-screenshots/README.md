@@ -99,3 +99,13 @@ and hides the "will start a new conversation" notice (the scripted agents have n
 `public/screenshots/manifest.json` then crops the details it needs out of that one capture with a `crop` rectangle (fractions
 of the image: `{ "x": 0.5, "y": 0, "width": 0.5, "height": 0.6 }`), and `publish.mjs --landing` encodes each crop at its
 `width`. Look at every frame before publishing it, as for any shot.
+
+### tutorial-steps
+
+`capture.mjs --suite tutorial-steps` takes one shot per step of a pattern tutorial (the blog's `patterns` series), set in one of the
+landing scenes above: the same made-up workspace, but as it stands at each step, not as the finished window
+(`tutorial-steps/tutorials.mjs`: the scene, the cards, and for each frame whether the cards are on the board, whether the agents
+have their prompts, and how long they run). It uses that suite's setup, demo folder and scripted agents, and every frame is a
+capture of its own that brings the scene up to that step, so a frame never depends on the one before it. Same command and
+environment as above with `--suite tutorial-steps`; `--only tutorial-<tutorial>-<frame>` takes one frame. Shot ids are
+`tutorial-<tutorial id>-<frame id>`.

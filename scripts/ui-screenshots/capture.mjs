@@ -11,7 +11,7 @@
 //
 // Usage:
 //   node scripts/ui-screenshots/capture.mjs [--port N] [--out DIR] [--only id1,id2]
-//       [--suite manual|widgets|chrome|agent|memory|landing|landing-scenes|sysinfo] [--sizes small,medium,large|all]
+//       [--suite manual|widgets|chrome|agent|memory|landing|landing-scenes|tutorial-steps|sysinfo] [--sizes small,medium,large|all]
 //       [--redact from=to]... [--no-redact]
 //
 // --suite picks the manifest: `manual` (shots.mjs, the default), `widgets`
@@ -21,6 +21,7 @@
 // (memory-shots.mjs: Memory, Connectors and a widget approval, spec §11) or
 // `landing` (landing-shots.mjs: shots for agentmux.ai, each proving one claim) or
 // `landing-scenes` (landing-scenes/shots.mjs: one whole workspace per mode of work, scripted agents working at once) or
+// `tutorial-steps` (tutorial-steps/shots.mjs: one shot per step of a pattern tutorial on the blog, in the same scenes) or
 // `sysinfo` (sysinfo-shots.mjs: every plot of the Sysinfo pane, for the System Metrics page).
 // --sizes limits which of
 // sizes.mjs's sizes a shot with `sizes: true` is captured in (default: all);
@@ -53,7 +54,7 @@ import { scaleProblem } from "./lib/crisp.mjs";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 /** Suite name → manifest module (relative to this directory). */
-const SUITES = { manual: "./shots.mjs", widgets: "./widget-shots.mjs", chrome: "./chrome-shots.mjs", agent: "./agent-shots.mjs", memory: "./memory-shots.mjs", landing: "./landing-shots.mjs", "landing-scenes": "./landing-scenes/shots.mjs", sysinfo: "./sysinfo-shots.mjs" };
+const SUITES = { manual: "./shots.mjs", widgets: "./widget-shots.mjs", chrome: "./chrome-shots.mjs", agent: "./agent-shots.mjs", memory: "./memory-shots.mjs", landing: "./landing-shots.mjs", "landing-scenes": "./landing-scenes/shots.mjs", "tutorial-steps": "./tutorial-steps/shots.mjs", sysinfo: "./sysinfo-shots.mjs" };
 
 function parseArgs(argv) {
     const args = {
