@@ -1,0 +1,28 @@
+{
+  "$comment": "The summary of one host's runs in one month, computed by core/results.mjs and never edited by hand.",
+  "type": "object",
+  "required": ["schemaVersion", "month", "host", "products"],
+  "properties": {
+    "schemaVersion": { "type": "integer", "minimum": 1 },
+    "month": { "type": "string" },
+    "host": { "type": "object", "required": ["id", "os", "osBuild"], "properties": { "id": { "type": "string" }, "os": { "enum": ["windows", "macos", "linux"] }, "osBuild": { "type": "string" } } },
+    "products": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["client", "kind", "version", "runs", "validRuns", "markers", "memory", "growth"],
+        "properties": {
+          "client": { "type": "string" },
+          "kind": { "enum": ["desktop", "cli"] },
+          "version": { "type": "string" },
+          "versions": { "type": "array", "items": { "type": "string" } },
+          "runs": { "type": "integer", "minimum": 0 },
+          "validRuns": { "type": "integer", "minimum": 0 },
+          "markers": { "type": "object" },
+          "memory": { "type": "object" },
+          "growth": { "type": ["object", "null"] }
+        }
+      }
+    }
+  }
+}
