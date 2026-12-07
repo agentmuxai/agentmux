@@ -159,6 +159,8 @@ pub(crate) mod transcript_tail;
 mod coord_channel_handlers;
 mod bulletin_handlers;
 pub(crate) mod chat_handlers;
+mod chat_agent;
+mod chat_bridge;
 mod quota_mode_handler;
 mod agent_status_handlers;
 mod work_claims_handlers;
@@ -313,6 +315,9 @@ mod mcp_origin_tests;
 #[cfg(test)]
 #[path = "tests/person_only_ws_tests.rs"]
 mod person_only_ws_tests;
+#[cfg(test)]
+#[path = "tests/chat_window_only_tests.rs"]
+mod chat_window_only_tests;
 #[cfg(test)]
 #[path = "tests/quit_window_only_tests.rs"]
 mod quit_window_only_tests;

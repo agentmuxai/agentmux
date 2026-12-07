@@ -5,11 +5,14 @@
 //! the conversation store (`backend/storage/chat.rs`), and the one event (`chat:changed`) that tells every window
 //! something changed, so the pane never polls.
 //!
-//! Window only. A person's call is made as the local person; an agent reaches Chat through its own tool (a later PR),
-//! which goes through the same store rules. An agent's connection is refused here, whoever it claims to be.
+//! Window only. A person's call is made as the local person; an agent reaches Chat through its own tool
+//! (`chat_agent.rs`, `POST /api/v1/chat/:action`), which goes through the same store rules. An agent's connection is
+//! refused here, whoever it claims to be, so `chat.post` is the one place a message is made as the person: the only
+//! source of the person's chat mark (`chat_bridge.rs`).
 
 use std::sync::Arc;
 
+use crate::backend::chat::bridge::Sender;
 use crate::backend::chat::{
     local_person, ChatConversation, ChatChangedEvent, ChatError, ChatListResult, ChatMessage, ChatPrincipal, ChatReadResult, ChatUnread,
     CommandChatAddMemberData, CommandChatCreateData, CommandChatDeleteData, CommandChatEditData, CommandChatListData, CommandChatMarkReadData,
@@ -36,16 +39,18 @@ fn now_ms() -> i64 {
 pub(crate) struct ChatHandle {
     store: Arc<Store>,
     broker: Arc<Broker>,
+    state: AppState,
 }
 
 impl ChatHandle {
     pub(crate) fn new(state: &AppState) -> Self {
-        Self { store: state.mstore.clone(), broker: state.broker.clone() }
+        Self { store: state.mstore.clone(), broker: state.broker.clone(), state: state.clone() }
     }
 
-    /// Tell the windows about a change in `conversation`, with `me`'s counts as they are now.
-    pub(crate) fn changed(&self, me: &ChatPrincipal, conversation: &str, message: Option<ChatMessage>, conversation_changed: bool) {
-        let counts = self.store.chat_unread(conversation, me).unwrap_or(ChatUnread { conversation: conversation.to_string(), unread: 0, mentions: 0 });
+    /// Tell the windows about a change in `conversation`, with the local person's counts as they are now (whoever made the
+    /// change: the windows show the person's).
+    pub(crate) fn changed(&self, _by: &ChatPrincipal, conversation: &str, message: Option<ChatMessage>, conversation_changed: bool) {
+        let counts = self.store.chat_unread(conversation, &local_person()).unwrap_or(ChatUnread { conversation: conversation.to_string(), unread: 0, mentions: 0 });
         let event = ChatChangedEvent { conversation: conversation.to_string(), message, conversation_changed, unread: counts.unread, mentions: counts.mentions };
         self.broker.publish_event::<ChatChanged>(&event, vec![], 0);
     }
@@ -66,7 +71,9 @@ impl ChatHandle {
         Ok(ChatReadResult { messages: page.messages, has_older: page.has_older, has_newer: page.has_newer })
     }
 
-    pub(crate) fn post(&self, me: &ChatPrincipal, cmd: CommandChatPostData) -> Result<ChatMessage, ChatError> {
+    /// Store `cmd` as `me`'s message and wake the agents it addresses. `sender` is what the route proved (the window's
+    /// proof, or an agent's token): the bridge decides from it and not from the message.
+    pub(crate) fn post(&self, me: &ChatPrincipal, sender: Sender, cmd: CommandChatPostData) -> Result<ChatMessage, ChatError> {
         let new = NewMessage {
             body: cmd.body,
             reply_to: cmd.reply_to,
@@ -77,7 +84,7 @@ impl ChatHandle {
         };
         let (message, inserted) = self.store.chat_post(&cmd.conversation, me, &new, now_ms())?;
         if inserted {
-            crate::backend::chat::bridge::on_posted(&message, me);
+            super::chat_bridge::posted(&self.state, sender, &message);
             self.changed(me, &cmd.conversation, Some(message.clone()), false);
         }
         Ok(message)
@@ -157,7 +164,7 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
     let h = handle.clone();
     engine.register_typed(COMMAND_CHAT_POST, move |cmd: CommandChatPostData, ctx| {
         let h = h.clone();
-        async move { h.post(&person(&ctx)?, cmd).map_err(shown) }
+        async move { h.post(&person(&ctx)?, Sender::LocalPerson, cmd).map_err(shown) }
     });
     let h = handle.clone();
     engine.register_typed(COMMAND_CHAT_MARKREAD, move |cmd: CommandChatMarkReadData, ctx| {

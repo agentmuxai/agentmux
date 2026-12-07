@@ -126,6 +126,7 @@ pub fn held_marker(row: &HeldJekt, files: Option<&FilesDelivery>) -> HeldMarker 
         req.reply.as_deref() == Some("none"),
         req.scheduler_fire.as_ref(),
         req.unproven,
+        req.chat.as_ref(),
     );
     HeldMarker { marker, requires_stop, effective_tier }
 }

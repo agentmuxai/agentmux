@@ -126,6 +126,11 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     if req.unproven {
         return TierDecision { effective_tier: "info", requires_stop: false };
     }
+    // A message from a Chat conversation (spec 4.3): never above `info` and never `ESCALATE`, whatever its words or its
+    // declared tier say. A message in Chat is not an approval of anything, so it can't ask for one either.
+    if req.chat.is_some() {
+        return TierDecision { effective_tier: "info", requires_stop: false };
+    }
     let declared_tier = req.jekt_tier.as_ref();
     let delivery_tier = req.delivery_tier.as_deref().unwrap_or("host");
     let is_network_tier = delivery_tier == "wan" || delivery_tier == "lan";
@@ -249,6 +254,7 @@ impl Handler {
     pub(super) fn prepare_request(&mut self, req: &mut InjectionRequest) -> String {
         downgrade_untrusted_reagent(req);
         req.prove_scheduler_fire(); // the scheduler's own in-process fire: proven (`types.rs`)
+        req.prove_chat(); // the chat bridge's own in-process delivery: proven (`types.rs`)
 
         self.refuse_former_slug_sender(req); // never speaks, on any path (`former_slug.rs`)
         // Generate request ID if missing
