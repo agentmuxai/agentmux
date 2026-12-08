@@ -979,3 +979,123 @@ fn a_pass_asked_to_stop_while_it_reads_a_long_gap_ends_as_stopped_and_writes_not
     assert_eq!(text(&fs, "output"), before);
     assert!(!exists(&fs, "output.next"));
 }
+
+// ---- ACP chunk coalescing: incremental, lossless -------------------------------------------------
+
+fn acp_update(u: Value) -> String {
+    line(json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "x", "update": u } }))
+}
+
+fn acp_chunk(kind: &str, text: &str) -> String {
+    acp_update(json!({ "sessionUpdate": kind, "content": { "type": "text", "text": text } }))
+}
+
+/// A turn of an ACP harness: the question, a few thought chunks, the reply in `pieces` chunks, a tool call and its
+/// update, the answer. With `closed` false it ends in the reply's chunks (the turn is still streaming).
+fn acp_turn(n: usize, pieces: usize, closed: bool) -> Vec<String> {
+    let mut v = vec![user(&format!("question {n}"))];
+    v.extend(["hm ", "let me ", "see"].iter().map(|t| acp_chunk("agent_thought_chunk", t)));
+    v.extend((0..pieces).map(|i| acp_chunk("agent_message_chunk", &format!("w{n}.{i} wörld 日本 \"q\" \\ \n "))));
+    if closed {
+        v.push(acp_update(json!({ "sessionUpdate": "tool_call", "toolCallId": format!("c{n}"), "title": "ls", "status": "pending", "rawInput": { "command": "ls" } })));
+        v.push(acp_update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": format!("c{n}"), "status": "completed" })));
+        v.push(line(json!({ "jsonrpc": "2.0", "id": n, "result": { "stopReason": "end_turn" } })));
+    }
+    v
+}
+
+fn acp_text(lines: &[String], kind: &str) -> String {
+    lines.iter().filter_map(|l| coalesce_text(l, kind)).collect()
+}
+
+fn coalesce_text(l: &str, kind: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(l).ok()?;
+    let u = v.pointer("/params/update")?;
+    (u.get("sessionUpdate")?.as_str()? == kind).then(|| u.pointer("/content/text").and_then(Value::as_str).unwrap_or_default().to_string())
+}
+
+fn stored_lines(fs: &FileStore) -> Vec<String> {
+    text(fs, "output").lines().map(str::to_string).collect()
+}
+
+#[test]
+fn a_streamed_acp_reply_becomes_one_line_with_the_exact_text_and_everything_else_is_the_line_it_was() {
+    let raw: Vec<String> = (0..4).flat_map(|n| acp_turn(n, 40, true)).collect();
+    let fs = store(&raw);
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let got = stored_lines(&fs);
+    assert_eq!(got.len(), 4 * 6, "per turn: the question, one thought, one reply, the tool call, its update and the answer");
+    for kind in ["agent_message_chunk", "agent_thought_chunk"] {
+        assert_eq!(acp_text(&got, kind), acp_text(&raw, kind), "{kind}: the text is the concatenation of the chunks, to the byte");
+    }
+    let others = |ls: &[String]| ls.iter().filter(|l| !l.contains("_chunk\"")).cloned().collect::<Vec<_>>();
+    assert_eq!(others(&got), others(&raw), "the lines that are not chunks are byte for byte what they were");
+    let d = done(&fs);
+    assert_eq!(d["coalesced_chunks"], 4 * 43, "the pass says how many chunks it joined");
+    assert_eq!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::AlreadyCompact);
+}
+
+#[test]
+fn a_pass_joins_only_the_chunks_appended_since_the_last_one_and_leaves_the_rest_of_the_file_alone() {
+    let first: Vec<String> = (0..3).flat_map(|n| acp_turn(n, 30, true)).collect();
+    let fs = store(&first);
+    migrate_zone(&fs, ZONE, &quick(), &never());
+    let prefix = text(&fs, "output");
+    let g1 = gen(&fs);
+    let more: Vec<String> = (3..6).flat_map(|n| acp_turn(n, 30, true)).collect();
+    fs.append_lines(ZONE, "output", join(&more).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let after = text(&fs, "output");
+    assert!(after.starts_with(&prefix), "what an earlier pass wrote is not rewritten");
+    let d = done(&fs);
+    assert_eq!(d["scope"], "window", "the appended lines were rewritten in place, not the whole zone");
+    assert_eq!(d["gen_before"], g1.as_str());
+    assert_eq!(d["coalesced_chunks"], 3 * 33);
+    // The same file as one pass over every line.
+    let all: Vec<String> = first.iter().chain(&more).cloned().collect();
+    assert_eq!(after, join(&compact::compact_lines(&all, WindowEnd::Final).0));
+}
+
+#[test]
+fn a_reply_still_streaming_is_joined_once_it_is_closed_and_never_loses_a_piece_between_passes() {
+    let fs = store(&acp_turn(0, 10, true));
+    migrate_zone(&fs, ZONE, &quick(), &never());
+    let mut raw = acp_turn(0, 10, true);
+    // The next turn is streaming: its chunks are the end of the file.
+    let streaming = acp_turn(1, 25, false);
+    fs.append_lines(ZONE, "output", join(&streaming).as_bytes()).unwrap();
+    raw.extend(streaming.clone());
+    migrate_zone(&fs, ZONE, &quick(), &never());
+    let mid = stored_lines(&fs);
+    assert_eq!(acp_text(&mid, "agent_message_chunk"), acp_text(&raw, "agent_message_chunk"), "nothing lost while it streams");
+    assert!(mid.len() <= raw.len(), "{} lines for {}", mid.len(), raw.len());
+    // More of it arrives, then it closes.
+    let rest = {
+        let mut r: Vec<String> = (25..40).map(|i| acp_chunk("agent_message_chunk", &format!("w1.{i} wörld 日本 \"q\" \\ \n "))).collect();
+        r.extend(acp_turn(1, 0, true).into_iter().skip(4));
+        r
+    };
+    fs.append_lines(ZONE, "output", join(&rest).as_bytes()).unwrap();
+    raw.extend(rest);
+    migrate_zone(&fs, ZONE, &quick(), &never());
+    let got = stored_lines(&fs);
+    assert_eq!(acp_text(&got, "agent_message_chunk"), acp_text(&raw, "agent_message_chunk"));
+    assert_eq!(acp_text(&got, "agent_thought_chunk"), acp_text(&raw, "agent_thought_chunk"));
+    // A reader that appends chunks sees the same conversation; the check of the store's lines against the old ones holds.
+    compact::verify(&raw, &got).expect("the stored lines are the conversation that was streamed");
+    assert!(got.len() < raw.len() / 2, "the closed reply is joined ({} of {} lines)", got.len(), raw.len());
+    assert_eq!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::AlreadyCompact);
+}
+
+#[test]
+fn a_pass_that_sees_a_dropped_chunk_in_its_result_writes_nothing() {
+    // The check can fail: a plan whose result lost a piece of the text is refused by `verify`, so a bug in the joining
+    // can never reach the store. (The planner's own result is proven in `coalesce_tests`; here, the store's side.)
+    let raw: Vec<String> = acp_turn(0, 12, true);
+    let mut wrong = compact::compact_lines(&raw, WindowEnd::Final).0;
+    let at = wrong.iter().position(|l| l.contains("agent_message_chunk")).unwrap();
+    wrong[at] = wrong[at].replacen("w0.7 ", "w0.7", 1);
+    assert!(compact::verify(&raw, &wrong).is_err());
+}

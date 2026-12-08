@@ -131,6 +131,13 @@ fn expected(h: &Harness, turns: std::ops::Range<usize>) -> String {
     turns.flat_map(h.turn).filter(|line| !is_fragment(line)).map(|line| format!("{line}\n")).collect()
 }
 
+/// What the store holds after the migration: the same lines, with each run of streamed text chunks joined into one
+/// line (the chunks of an ACP harness; no other harness has any) and nothing else changed.
+fn compacted(h: &Harness, turns: std::ops::Range<usize>) -> String {
+    let lines: Vec<String> = turns.flat_map(h.turn).filter(|line| !is_fragment(line)).collect();
+    super::compact::compact_lines(&lines, super::compact::WindowEnd::Final).0.iter().map(|line| format!("{line}\n")).collect()
+}
+
 #[test]
 fn every_harness_keeps_every_line_it_wrote_through_the_writer_and_the_migration() {
     for h in HARNESSES {
@@ -149,7 +156,7 @@ fn every_harness_keeps_every_line_it_wrote_through_the_writer_and_the_migration(
 
         let first = migrate_zone(&fs, ZONE, &quick(), &never());
         assert!(matches!(first.outcome, Outcome::Swapped { .. } | Outcome::AlreadyCompact), "{}: {:?}", h.id, first.outcome);
-        assert_eq!(stored(&fs, "output"), expected(h, 0..3), "{}: the migration changed a line", h.id);
+        assert_eq!(stored(&fs, "output"), compacted(h, 0..3), "{}: the migration changed a line it should not", h.id);
         let again = migrate_zone(&fs, ZONE, &quick(), &never());
         assert_eq!(again.outcome, Outcome::AlreadyCompact, "{}: a second pass has nothing to do", h.id);
     }
@@ -157,7 +164,8 @@ fn every_harness_keeps_every_line_it_wrote_through_the_writer_and_the_migration(
 
 #[test]
 fn a_harness_that_streams_no_fragments_is_not_rebuilt_for_how_much_it_appended() {
-    for h in HARNESSES.iter().filter(|h| !h.fragments) {
+    // Only harnesses whose lines are whole already: a chunked stream (ACP) has runs to join, which is a rewrite by design.
+    for h in HARNESSES.iter().filter(|h| !h.fragments && !(h.turn)(0).iter().any(|x| x.contains("_chunk\""))) {
         let block = format!("blk-budget-{}", h.id);
         super::live::forget(&block);
         let fs = Arc::new(FileStore::open_in_memory().unwrap());
@@ -198,4 +206,58 @@ fn the_budget_check_can_fail_a_fragment_in_the_appends_forces_the_rebuild() {
     let past = migrate_zone(&fs, ZONE, &long, &never());
     assert_ne!(past.outcome, Outcome::AlreadyCompact, "a gap past the scan limit is not taken as compact unread");
     assert!(matches!(past.outcome, Outcome::Swapped { .. }), "{:?}", past.outcome);
+}
+
+/// A turn of a chunked stream as a long reply makes it: the question, the reply in many pieces of every width of text
+/// (one of them empty), the reasoning in a few, a tool call, its update, the answer.
+fn long_stream(n: usize) -> Vec<String> {
+    let update = |u: Value| l(json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "x", "update": u } }));
+    let chunk = |kind: &str, t: String| update(json!({ "sessionUpdate": kind, "content": { "type": "text", "text": t } }));
+    let mut v = vec![user(n)];
+    v.extend((0..5).map(|i| chunk("agent_thought_chunk", format!("thought {n}.{i} "))));
+    v.extend((0..150).map(|i| chunk("agent_message_chunk", if i == 7 { String::new() } else { format!("piece {n}.{i} wörld 日本 🧑‍💻 \"q\" \\ \u{0} \n ") })));
+    v.push(update(json!({ "sessionUpdate": "tool_call", "toolCallId": format!("c{n}"), "title": "ls", "status": "pending", "rawInput": { "command": "ls" } })));
+    v.push(update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": format!("c{n}"), "status": "completed" })));
+    v.push(l(json!({ "jsonrpc": "2.0", "id": n, "result": { "stopReason": "end_turn" } })));
+    v
+}
+
+fn text_of(lines: &[String], kind: &str) -> String {
+    lines
+        .iter()
+        .filter_map(|x| serde_json::from_str::<Value>(x).ok())
+        .filter_map(|v| {
+            let u = v.pointer("/params/update")?.clone();
+            (u.get("sessionUpdate")?.as_str()? == kind).then(|| u.pointer("/content/text").and_then(Value::as_str).unwrap_or("").to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn every_harness_that_streams_chunks_has_them_joined_to_the_exact_text_and_nothing_else_changed() {
+    let chunked: Vec<&Harness> = HARNESSES.iter().filter(|h| (h.turn)(0).iter().any(|x| x.contains("_chunk\""))).collect();
+    // Muse speaks its own session protocol, not ACP: its stream is not `session/update` chunks, so it has none to join.
+    let chunked: Vec<&Harness> = chunked.into_iter().filter(|h| h.id != "muse").collect();
+    let ids: Vec<&str> = chunked.iter().map(|h| h.id).collect();
+    assert_eq!(ids, ["copilot", "dsh", "grok", "pi", "opencode"], "every ACP harness is covered");
+    for h in chunked {
+        let block = format!("blk-chunks-{}", h.id);
+        super::live::forget(&block);
+        let fs = Arc::new(FileStore::open_in_memory().unwrap());
+        let raw: Vec<String> = (0..3).flat_map(long_stream).collect();
+        write(&block, &fs, &raw);
+        assert_eq!(stored(&fs, "output").lines().count(), raw.len(), "{}: the writer stores one line per chunk", h.id);
+        for pass in 0..2 {
+            let report = migrate_zone(&fs, ZONE, &quick(), &never());
+            assert!(matches!(report.outcome, Outcome::Swapped { .. } | Outcome::AlreadyCompact), "{} pass {pass}: {:?}", h.id, report.outcome);
+        }
+        let got: Vec<String> = stored(&fs, "output").lines().map(str::to_string).collect();
+        assert_eq!(got.len(), 3 * 6, "{}: per turn, the question, one thought, one reply, a tool call, its update and the answer", h.id);
+        for kind in ["agent_message_chunk", "agent_thought_chunk"] {
+            assert!(text_of(&got, kind) == text_of(&raw, kind), "{}: the {kind} text is not the byte-exact concatenation of its chunks", h.id);
+        }
+        let others = |ls: &[String]| ls.iter().filter(|x| !x.contains("_chunk\"")).cloned().collect::<Vec<_>>();
+        assert_eq!(others(&got), others(&raw), "{}: tool calls, updates and answers are the lines they were", h.id);
+        assert_eq!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::AlreadyCompact, "{}", h.id);
+    }
 }

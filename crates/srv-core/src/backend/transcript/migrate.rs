@@ -520,6 +520,7 @@ impl Build<'_> {
             "stamps_at": stamps_at,
             "dropped_fragments": self.report.stats.dropped_fragments,
             "interrupted_lines": self.report.stats.interrupted_lines,
+            "coalesced_chunks": self.report.stats.coalesced_chunks,
             "unproven_fragments": self.report.stats.unproven_fragments,
             "pending_fragments": self.report.stats.pending_fragments,
             "orphan_fragments": self.report.stats.orphan_fragments,
@@ -605,7 +606,9 @@ fn already_compact(fs: &FileStore, zone: &str, gen: &str, size: i64, opts: &Opti
 /// do, so a long gap neither holds up a shutdown nor reads at full speed. `No` when it holds a mark, when it is longer
 /// than `opts.already_scan_bytes`, or when it cannot be read.
 fn no_fragment_between(fs: &FileStore, zone: &str, from: i64, size: i64, opts: &Options, stop: &AtomicBool) -> Compact {
-    const MARK: &[u8] = b"\"stream_event\"";
+    // A Claude fragment, and the chunks of an ACP harness's streamed text (a pass joins runs of them).
+    let marks: Vec<&[u8]> = std::iter::once(&b"\"stream_event\""[..]).chain(super::coalesce::MARKS.iter().map(|m| m.as_bytes())).collect();
+    let keep = marks.iter().map(|m| m.len()).max().unwrap_or(1) - 1;
     const CHUNK: i64 = 8 << 20;
     if size - from > opts.already_scan_bytes {
         return Compact::No;
@@ -618,10 +621,10 @@ fn no_fragment_between(fs: &FileStore, zone: &str, from: i64, size: i64, opts: &
         let len = CHUNK.min(size - pos);
         let Ok(bytes) = fs.read_bytes_db(zone, "output", pos, len) else { return Compact::No };
         carry.extend_from_slice(&bytes);
-        if carry.windows(MARK.len()).any(|w| w == MARK) {
+        if marks.iter().any(|mark| carry.windows(mark.len()).any(|w| w == *mark)) {
             return Compact::No;
         }
-        carry.drain(..carry.len().saturating_sub(MARK.len() - 1));
+        carry.drain(..carry.len().saturating_sub(keep));
         pos += len;
         if pos < size && !opts.pause.is_zero() {
             std::thread::sleep(opts.pause);
@@ -905,7 +908,7 @@ fn build_windows(
             // Everything that holds a finished turn is read: what is left is the live window.
             // An in-place pass that dropped nothing has nothing to rewrite (a reply still in
             // progress is left where it is; the next pass takes it once its turn settles).
-            let drops_nothing = b.report.stats.dropped_fragments == 0 && b.report.stats.interrupted_lines == 0;
+            let drops_nothing = b.report.stats.dropped_fragments == 0 && b.report.stats.interrupted_lines == 0 && b.report.stats.coalesced_chunks == 0;
             if in_place_covered.is_some() && drops_nothing {
                 return Ok(Outcome::AlreadyCompact);
             }
@@ -1219,6 +1222,7 @@ fn record_in_place(b: &Build<'_>, base: &SwapBase, new_gen: &str, map: &Map, old
         "covered_before": base.size, "stamps_at": stamps_at, "scope": "window",
         "dropped_fragments": b.report.stats.dropped_fragments,
         "interrupted_lines": b.report.stats.interrupted_lines,
+        "coalesced_chunks": b.report.stats.coalesced_chunks,
         "unproven_fragments": b.report.stats.unproven_fragments,
         "pending_fragments": b.report.stats.pending_fragments,
         "orphan_fragments": b.report.stats.orphan_fragments,

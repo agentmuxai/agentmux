@@ -89,6 +89,9 @@ pub struct Stats {
     pub pending_fragments: usize,
     /// Fragments kept because no message start was seen for them.
     pub orphan_fragments: usize,
+    /// Runs of ACP text chunks joined into one line each (`coalesce.rs`), and the chunk lines they replaced.
+    pub coalesced_runs: usize,
+    pub coalesced_chunks: usize,
     /// The event and delta kinds this module does not reassemble, by name (`event:<type>`, `delta:<type>`), each with the
     /// number of messages that named it. Protocol names only, no content.
     pub unknown_kinds: BTreeMap<String, usize>,
@@ -107,6 +110,8 @@ impl Stats {
         }
         self.pending_fragments += s.pending_fragments;
         self.orphan_fragments += s.orphan_fragments;
+        self.coalesced_runs += s.coalesced_runs;
+        self.coalesced_chunks += s.coalesced_chunks;
         for (kind, n) in &s.unknown_kinds {
             // Bounded: a stream cannot make the report grow.
             if self.unknown_kinds.len() < 32 || self.unknown_kinds.contains_key(kind) {
@@ -286,6 +291,11 @@ fn line_type(v: &Value) -> &str {
 
 /// Whether a line is a turn boundary: after one, no complete line of an earlier message follows.
 fn is_boundary(v: &Value) -> bool {
+    // An ACP harness has no `result` line: its prompt is answered by a response that names why the turn stopped, and no
+    // chunk of that turn follows it.
+    if v.pointer("/result/stopReason").is_some() {
+        return true;
+    }
     match line_type(v) {
         "result" => true,
         "system" => v.get("subtype").and_then(Value::as_str) == Some("init"),
@@ -615,8 +625,18 @@ pub fn plan_window<S: AsRef<str>>(lines: &[S], end: WindowEnd) -> Plan {
             }
         }
     }
-    synth.sort_by_key(|s| s.after);
     stats.interrupted_lines = synth.len();
+    // The streamed text of an ACP harness: a run of chunk lines that differ in nothing but their text becomes one.
+    // They are lines of no other kind a plan above touches, so the two never claim one line.
+    for run in super::coalesce::runs(lines, end) {
+        for action in &mut actions[run.first..=run.last] {
+            *action = Action::Drop;
+        }
+        stats.coalesced_runs += 1;
+        stats.coalesced_chunks += run.last - run.first + 1;
+        synth.push(Synth { after: run.last, message_id: String::new(), line: run.line });
+    }
+    synth.sort_by_key(|s| s.after);
     stats.kept = actions.iter().filter(|a| **a == Action::Keep).count();
     Plan { actions, synth, stats }
 }
@@ -1042,6 +1062,10 @@ fn check_l3<S: AsRef<str>, T: AsRef<str>>(old: &[S], new: &[T], split: &Split<'_
 /// Checks L1 to L3 of the spec: `new` is a correct compact form of `old`. Written apart from
 /// [`plan_window`]: its own reassembly, so a fault in one does not pass the other.
 pub fn verify<S: AsRef<str>, T: AsRef<str>>(old: &[S], new: &[T]) -> Result<(), CheckFailure> {
+    // The streamed text of an ACP harness is compared with every run of it joined, on both sides (`coalesce::canonical`):
+    // a line of the text that was lost, changed or moved makes the two differ, whatever the plan did with the chunks.
+    let (old, new) = (super::coalesce::canonical(old), super::coalesce::canonical(new));
+    let (old, new) = (&old[..], &new[..]);
     let split = check_l1(old, new)?;
     let by_msg = reassemble_dropped(&split.dropped)?;
     check_l2(&split, &by_msg)?;
