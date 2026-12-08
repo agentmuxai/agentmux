@@ -1,0 +1,127 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The pairing panels (Swarm and Settings > Devices): in the flow, covering nothing. Line style, square corners, tokens only.
+
+.lan-pair-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: var(--space-2) var(--space-3);
+    border-bottom: 1px solid var(--border-color);
+}
+
+.lan-pair-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--accent-color);
+    background: var(--panel-bg-color);
+}
+
+.lan-pair-title,
+.lan-pair-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+// A long name wraps inside the pane: a pill is nowrap and clipped by default, which cut the person's name at the pane's edge.
+.lan-pair-pill {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.lan-pair-who {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.lan-pair-host,
+.lan-pair-note,
+.lan-pair-clock {
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+}
+
+.lan-pair-ask {
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+}
+
+.lan-pair-spacer {
+    flex: 1 1 auto;
+}
+
+.lan-pair-step {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+// The code is read out loud, so it is large and in a face with distinct digits.
+.lan-pair-code {
+    font-family: var(--font-mono);
+    font-size: var(--text-3xl);
+    font-weight: 700;
+    letter-spacing: 0.15em;
+    color: var(--main-text-color);
+}
+
+.lan-pair-entry,
+.lan-pair-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1-5);
+}
+
+.lan-pair-entry > input {
+    flex: 1 1 8rem;
+    min-width: 0;
+    font-family: var(--font-mono);
+    letter-spacing: 0.1em;
+}
+
+.lan-pair-row {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+    padding: var(--space-1) 0;
+}
+
+.lan-pair-heading {
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.lan-pair-checks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.lan-pair-check {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+}
+
+.lan-pair-failed {
+    color: var(--warning-text-color);
+    font-size: var(--text-sm);
+}
+
+.lan-pair-refused {
+    color: var(--secondary-text-color);
+}
