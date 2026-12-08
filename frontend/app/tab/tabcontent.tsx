@@ -42,6 +42,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { createMemo, Show } from "solid-js";
 import type { JSX } from "solid-js";
+import { TmuxLinkBanner } from "./tmux-tab-parts";
 
 /**
  * Build a widget menu for right-clicking an empty tab (no panes). Grouped
@@ -249,6 +250,7 @@ function TabContent(props: { tabId: string }): JSX.Element {
             style={rootStyle()}
             onContextMenu={(e) => onEmptyTabContextMenu(s, e)}
         >
+            <TmuxLinkBanner meta={s.tabData()?.meta} />
             <Show
                 when={s.tabData() != null}
                 fallback={<CenteredDiv>Tab Not Found</CenteredDiv>}

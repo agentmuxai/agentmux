@@ -278,6 +278,39 @@ body:not(.nohover) .tab.tab-colored.active.dragging {
 }
 
 
+// A tab mirrored from a tmux session (tmux-tab-parts.tsx): a small chip before its name, dimmed while the link to
+// tmux is down, and a line over its panes saying AgentMux is reconnecting.
+.tab-tmux {
+    flex: none;
+    margin-right: var(--space-1);
+    padding: 0 var(--space-1);
+    font-size: var(--text-xs);
+    line-height: 1.4;
+    color: var(--secondary-text-color);
+    border: 1px solid currentColor;
+    border-radius: var(--radius-sm);
+    opacity: 0.8;
+
+    &.tab-tmux-down {
+        color: var(--warning-color);
+    }
+}
+
+.tmux-link-banner {
+    position: absolute;
+    top: var(--space-2);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: var(--z-pane-overlay);
+    width: max-content;
+    max-width: calc(100% - var(--space-4));
+    padding: var(--space-1) var(--space-2);
+    font-size: var(--text-xs);
+    color: var(--main-text-color);
+    background: var(--modal-bg-color);
+    border: 1px solid var(--warning-color);
+}
+
 // An agent pane whose view has not started after 20 s (agent-stalled-banner.tsx):
 // a line at the top of the pane, over what is there, with a Reload button.
 .agent-stalled-banner {
