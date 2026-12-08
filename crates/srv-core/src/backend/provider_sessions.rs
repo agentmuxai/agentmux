@@ -421,12 +421,16 @@ fn remove_unreferenced_text_caches(fs: &FileStore, roots: &Roots, mut ended: Vec
     // deleted is not extracted again.
     let mut unchecked = false;
     for uid in agent_uids(fs) {
-        for s in segs::segments(fs, &uid).iter() {
+        let segments = segs::segments(fs, &uid);
+        // Only the session an agent would resume next can still name a cache: an older session of another provider is
+        // never resumed, so it does not keep every cache in the store.
+        let newest = segments.iter().rposition(|s| s.start.provider_session_id.is_some());
+        for (i, s) in segments.iter().enumerate() {
             if ended.is_empty() {
                 return 0;
             }
             if s.start.provider != "claude" {
-                unchecked |= s.start.provider_session_id.is_some();
+                unchecked |= Some(i) == newest;
                 continue;
             }
             let (Some(sid), Some(config)) = (s.start.provider_session_id.as_deref(), s.start.config_dir.as_deref()) else { continue };

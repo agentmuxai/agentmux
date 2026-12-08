@@ -384,11 +384,29 @@ fn a_text_cache_stays_while_a_session_of_another_provider_cannot_be_checked_for_
     e.start(3_000, SID2, &e.config);
     e.put(SID1, &told(&shared));
     e.store(&format!("agent:{DEF}:current"), SID1, &told(&shared));
-    // The same document was also given to a Codex session of this agent, whose file is not read here.
-    e.start_as("codex", 2_500, "cccccccc-1111-2222-3333-444444444444", &e.config);
+    // The same document was also given to a Codex session of this agent, whose file is not read here. It is the
+    // session the agent is in now, so it is the one that would be resumed with the path in it.
+    e.start_as("codex", 4_000, "cccccccc-1111-2222-3333-444444444444", &e.config);
     let r = sweep(&e.fs, &e.roots, &on(60), later(), &e.admit);
     assert_eq!((r.removed_files, r.removed_text_caches), (1, 0), "{r:?}");
     assert!(shared.exists(), "a path in another provider's session would point at nothing");
+}
+
+#[test]
+fn a_text_cache_is_not_kept_for_an_older_session_of_another_provider_that_the_agent_has_left() {
+    // A harness other than Claude records its sessions too, and an agent that moved on from one never resumes it: only the
+    // session the agent is in keeps the caches of the store, or the first Codex session ever run would keep them all.
+    let e = Env::new();
+    let (_, shared) = text_cache(&e, 'a');
+    let a = e.start(1_000, SID1, &e.config);
+    e.end(&a, 2_000);
+    e.put(SID1, &told(&shared));
+    e.store(&format!("agent:{DEF}:current"), SID1, &told(&shared));
+    e.start_as("codex", 2_500, "cccccccc-1111-2222-3333-444444444444", &e.config);
+    e.start(3_000, SID2, &e.config);
+    let r = sweep(&e.fs, &e.roots, &on(60), later(), &e.admit);
+    assert_eq!((r.removed_files, r.removed_text_caches), (1, 1), "{r:?}");
+    assert!(!shared.exists(), "no session the agent could resume names it");
 }
 
 #[test]
