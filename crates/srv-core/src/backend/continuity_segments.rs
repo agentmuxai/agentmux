@@ -301,7 +301,7 @@ pub(crate) fn head_session(segments: &[Segment], current: Option<&str>) -> Optio
 /// Whether a segment is part of the chain Claude's resume gate and recovery read. A harness other than Claude records its
 /// sessions in the same log (`launch_note`) as provenance for the provider-file proof; its session id is not one Claude
 /// can resume, so it is never the head of the chain. A record from before the provider was kept counts as Claude's.
-fn in_resume_chain(s: &Segment) -> bool {
+pub(crate) fn in_resume_chain(s: &Segment) -> bool {
     s.start.provider.is_empty() || s.start.provider == "claude"
 }
 

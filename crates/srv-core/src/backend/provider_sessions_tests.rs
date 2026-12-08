@@ -393,6 +393,19 @@ fn a_text_cache_stays_while_a_session_of_another_provider_cannot_be_checked_for_
 }
 
 #[test]
+fn a_later_session_of_another_harness_does_not_make_claudes_session_a_replaced_one() {
+    // The harness records its sessions in the agent's log; Claude's newest session is still the one the agent resumes.
+    let e = Env::new();
+    let a = e.start(1_000, SID1, &e.config);
+    e.end(&a, 2_000);
+    e.put(SID1, "the conversation");
+    e.store(&format!("agent:{DEF}:current"), SID1, "the conversation");
+    e.start_as("codex", 3_000, "cccccccc-1111-2222-3333-444444444444", &e.config);
+    let ended = e.ended(&on(60), later());
+    assert_eq!(ended.iter().map(|x| x.reason).collect::<Vec<_>>(), [Reason::Idle], "idle, not replaced by a session it was never resumed into");
+}
+
+#[test]
 fn a_text_cache_is_not_kept_for_an_older_session_of_another_provider_that_the_agent_has_left() {
     // A harness other than Claude records its sessions too, and an agent that moved on from one never resumes it: only the
     // session the agent is in keeps the caches of the store, or the first Codex session ever run would keep them all.

@@ -55,6 +55,11 @@ pub(crate) fn note(block_id: &str, mstore: &Option<std::sync::Arc<Store>>, env: 
     }
 }
 
+/// Drops the note of a pane that is gone.
+pub(crate) fn forget(block_id: &str) {
+    notes().lock().unwrap().remove(block_id);
+}
+
 /// The note a pane's last spawn left.
 pub(crate) fn launch_of(block_id: &str) -> Option<Launch> {
     notes().lock().unwrap().get(block_id).cloned()
@@ -71,6 +76,10 @@ pub(crate) fn record_session(store: &Store, block_id: &str, sid: &str) {
         return;
     }
     let meta = store.get::<crate::backend::obj::Block>(block_id).ok().flatten().map(|b| b.meta).unwrap_or_default();
+    // A pane that became another harness since the note was left (Claude's controller leaves none) is not that provider's.
+    if crate::backend::obj::meta_get_string(&meta, "agentProvider", "") != launch.provider {
+        return;
+    }
     let zone = crate::backend::agent_session::agent_zone_for_block_meta(&meta);
     let start = segs::Start {
         segment_id: String::new(),

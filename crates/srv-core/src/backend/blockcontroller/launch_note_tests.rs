@@ -87,6 +87,22 @@ fn nothing_is_recorded_without_a_note_for_an_empty_id_for_claude_or_for_an_agent
 }
 
 #[test]
+fn a_pane_that_became_another_harness_keeps_no_stale_provider_and_a_closed_pane_keeps_no_note() {
+    installed();
+    let (store, block, _) = pane("codex");
+    let uid = format!("uid-{}", uuid::Uuid::new_v4());
+    note(&block, &Some(store.clone()), &env_of("codex", &uid, "/h"), "/w");
+    // The pane's agent is now another provider (Claude's controller leaves no note of its own).
+    let mut meta = MetaMapType::new();
+    meta.insert("agentProvider".to_string(), serde_json::json!("claude"));
+    crate::backend::wcore::object_meta::update_object_meta(&store, &format!("block:{block}"), &meta).unwrap();
+    persist_session_id(&block, &format!("session-{}", uuid::Uuid::new_v4()), &Some(store.clone()), &None);
+    assert!(sessions_of(&uid).is_empty(), "no segment under the provider the pane no longer runs");
+    forget(&block);
+    assert!(launch_of(&block).is_none());
+}
+
+#[test]
 fn a_later_spawn_replaces_the_note_of_the_pane() {
     installed();
     let (store, block, _) = pane("codex");
