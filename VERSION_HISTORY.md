@@ -1,5 +1,96 @@
 # AgentMux Version History
 
+## 0.60.63 — 2026-12-07
+
+- The runtime menu's header line is no longer cut off
+- An effort picked on an ACP harness pane carries to quick forks and to the agent's next launch
+- The Vault entry row's 'Agents may run commands with it:' label no longer wraps with its last word alone on a second line
+- A pane dragged soon after the press is no longer cancelled by the system: the drag ghost is no longer drawn across the moment the drag starts, and a drag the system ends is logged as that, not as Escape
+- A status pill never breaks across two lines: in a narrow Kanban column it moves to the next row whole
+- A code editor pane follows a dragged splitter a few times a second, not only when the pointer pauses
+- Linux: the startup-failure notice puts the log path in its title and replaces an earlier notice instead of stacking one per restart
+- Omarchy squares pills, tags and chips like the rest of its shapes
+- screenshots: a tutorial-steps suite takes one shot per step of a pattern tutorial, in the landing scenes
+- Drone: a test keeps the canvas's node defaults equal to the registry's
+- Drone canvas: the node bar offers all 18 kinds (Run, Transform, Join, For each, Wait and Drone were missing)
+- Drone: a chain of called drones deeper than the check follows reads as a credential an agent can't use, and the change notice names each node's kind
+- dev-seed and the screenshot runners find the app's own window when a Browser pane on a loopback address comes first
+- A task's document path is flagged to an agent in a container when it is a host path the container cannot open, and who can send the file
+- An agent made from a template with an account is listed under My Agents for that account before its first launch
+- One who-may-stop-whom rule for Stop agents and the service route: every pane of the caller's own agent is refused
+- Pane open and OpenFiles say when the new pane is a background tab of its group, and the Files answer now shows srv's note
+- What a shutdown would end is read over the window's websocket, not the service route
+- Dev harnesses: a refused window command names the AGENTMUX_DEV_OPEN_RPC switch, and a test runs a harness-style call against a guarded connection with and without it
+- Drone replay tests run on a thread with its own 8 MiB stack (no build or environment setting)
+- A pane dragged right after a click on its header still shows the pane's picture as the drag image, not the bare header
+- screenshots: frames for the builder-and-reviewer and migration tutorials, prompts per agent
+- Drone: the person's say on a graph and a stopped graph are kept by the agent's uid, not its name
+- Drone: a Run block's command keeps empty and spaces-only arguments
+- A review or CI notice that was already out of date when it arrived (its PR merged, or a newer commit was pushed) is no longer delivered as a turn; the agent gets one note naming the PR instead.
+- A WSL shell of a host agent in a shared folder is given the same git program settings, with the person's own values read in the distro
+- A container agent's session stays held while the daemon cannot say whether the ended command has stopped
+- A held message is not stored twice when two copies arrive together, and an expired row no longer counts as a copy
+- screenshots: tutorial frames show the terminal, no editor banner, the whole board, and no Memory or Tower panes
+- Landing scenes: Files panes instead of Memory and Tower, the status bar and the language-server banner hidden, so no frame shows real host data
+- Drone check: a choice field is checked the way its executor reads it (letter case and spaces)
+- The menu mark's left edge sits on a whole device pixel at fractional chrome zoom: its left margin and the room around it are whole device pixels.
+- fix(console): a clean AgentMux Web load logs no waiting-for-window.api error, and opening a Vault pane logs no pane-tab members error
+- CI: the cache clean-up also runs after the nightly and clears queue-group caches after two hours; the nightly saves only its macOS test cache
+- Terminal: faint (dim) text no longer draws on a black band in a transparent pane, and is no longer faded twice
+- Drone check: an App Query reports the fields its mode needs (agent, entry, or one of repo, path and branch) before the run
+- perf(agent): the tool previews' resize callbacks run as one batch (all reads, then all pins, then all overflow reports), so one preview's page update no longer makes the next one's reads lay the page out again
+- Drone check: a reference is refused where the executor reads the field as written (a turn limit, a timeout, a choice)
+- AgentMux Web: the streamed Browser probe is answered 200 with whether it is offered, so a server without it logs no failed load
+- First-run check: after an install the headless program is preferred, and a stopped container engine reads as one to start, not to install
+- Install script: the PATH line goes where zsh reads it when ZDOTDIR is set, and where fish reads it when XDG_CONFIG_HOME is set
+- perf lab: --reuse-panes adopts only the scripted agents' panes on their own tabs, and the patch wait is 15 s
+- App upgrade: the tool text and the MuxAPI Operator Config entry say what an upgrade asks of the person
+- The cache clean-up also runs after each push to main's CI, so a burst of merges cannot push the caches past 10 GB and evict the nightly's macOS cache
+- Landing scenes: the picker's setup agents are removed, so Swarm and the picker list only the scene's own agents
+- AgentMux Web: a new Terminal pane's first read of its saved output is answered 204 (nothing saved yet), not 404, so the console logs no failed load
+- Drone run: a run that is still going shows the steps it has got through, not only its saved start
+- Browser: click, check and click_at now work on a tick box the page draws itself (a visually hidden input), by clicking its label or wrapper
+- The research tutorial's step pictures give the Kanban more height, so its third card is not cut off
+- Omarchy look: the agent's prose and thinking are back on the system sans; code stays JetBrains Mono
+- A host agent in a shared folder runs none of the folder's hooks or diff programs, and no attribute driver from the folder's tree: only the publish guard's pre-push and a Git LFS pointer check run
+- Linux startup-failure notice: shown once per burst of restarts, and it names the host's real log folder
+- AgentMux Web: a page's favicon is not requested from another site, so the console shows no blocked-image errors
+- A browser pane's first request carries the Google Chrome brand in Sec-Ch-Ua, so a sign-in page that starts its risk check on the first request sees Chrome
+- The screenshot runner saves a picture of the screen when a shot fails its check
+- Agent pane right-click menu: Agent History, Quick Fork and Shut down stay on top; Seat, Move to computer, Container limits, Personal memory and the without-asking toggles are under More
+- People: a new pane for conversations, with a rail, a timeline and a composer (not yet reachable: its store comes in a later change)
+- Chat: the person's message from a Chat pane to one agent carries its own VIA=chat mark, and does not authorise an upgrade, a quit or an ESCALATE confirmation
+- Chat: the conversation store and the chat.* commands behind the People pane (no pane yet). Spec: docs/specs/SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md
+- People: AgentMux keeps the people you know and what you share with each of them, and one check decides every request from another person (nothing is shared by default); no screen uses it yet
+- A fleet test no longer reads this computer's real agent names
+- Screenshots: the tutorial frames' cards-on-screen check passes when any copy of a task's card is visible (Backlog or In progress)
+- Chat: presence, typing hints and notifications (a status-bar unread count, a toast for a mention or a direct message)
+- The shared-folder push check also looks at files a merge adds and accepts only a valid LFS pointer, and the replacement git diff shows file-mode changes
+- People: the People section of the rail and a person's page (people you know, what you share with each, rename, merge, remove)
+- screenshots: a feature-highlights suite takes one picture each of Atlas, Drone and the Omarchy look for the home page
+- test(fleet): a rate-refused start is retried and its held message delivered once
+- LAN: a machine on the network is listed and nothing more until it is trusted: every request names its install, unpaired installs are refused, another person's agents arrive as person-verified
+- People: the pane reaches Chat through srv (conversations, messages, read marks and live changes), and People is in the widget bar's More
+- Keychain values under any field name and a peer instance's auth key are withheld from transcripts
+- The loading mark: each of its four blocks now flips on its own axis, with a short wind-up (spin 1.5 s), in the pane loader, the browser's load mark and the startup splash
+- fix(fleet): a turn the harness cancels mid-task is named cancelled and resumed once
+- A window tab can be renamed even when a browser pane holds the keyboard (a tab that panes were dragged into): every way to rename takes the keys back first, and the name is checked in one place
+- Security patch bumps: dompurify 3.5.1 (used by mermaid), rustls 0.23.48, and serde_json 1.0.157 (RUSTSEC-2026-0649 and RUSTSEC-2026-0650)
+- fix(agents): a model the harness does not list is warned about, not silently replaced
+- People: the People section reads and changes your people through srv
+- tmux control mode: a session manager keeps one control channel per connection and session alive, reconnects with backoff, and holds back a pane's output when the app falls behind
+- browser panes: a tab pill no longer opens a hover card over the address bar
+- Security patch bumps: tokio 1.53.3 (RUSTSEC-2026-0386) and pin-project-lite 0.2.19; deny.toml drops the ignores that no longer apply
+- A pane dragged and released over another pane but on none of its guides, while the red tear-off place shows, now tears off instead of going back
+- a competitive benchmark harness: the result store, the statistics and the claim rule (internal tooling)
+- the competitive benchmark harness reads its products, profiles and hosts, and refuses a product whose terms are unread or restrict benchmarking (internal tooling)
+- CI: a watchdog starts a scheduled run GitHub dropped, the cache clean-up now follows the nightly and each push to main (a plus in the workflow name had stopped it), and scheduled runs move off :00 and :30
+- the competitive benchmark harness has a runner for launch, memory and growth runs, with the process-tree rule and the platform driver contract (internal tooling)
+- A pane an agent opens beside another shares the slot with it instead of leaving it a sliver, and a border beside a pane already under its minimum size can be dragged again
+- tmux control mode: read a session's windows and panes at attach and turn tmux's layout into the tab layout (not yet shown in the UI)
+- CI: the one-process srv step gets 25 minutes (it takes about 15), and a jekt_start test waits for the agent's registration
+- The reading's hover in the agent composer now says plainly that the agent picks its own moment to compact, and where it compacts on its own
+
 ## 0.60.62 — 2026-12-07
 
 - Drone: an agent can run its own drone that reaches outside AgentMux after the person's countdown, and the notice names what the run can do
