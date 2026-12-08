@@ -24,6 +24,12 @@ export const DRIVER_METHODS = {
     terminate: "end the given pids, children first, and resolve when none is left",
 };
 
+/**
+ * Methods only some drivers have: `spawnPty({ exe, args, cwd, env })` starts a command-line product in a pseudo-terminal and resolves with
+ * `{ pid, startedAt, terminal }` (macOS and Linux; see `pty.mjs`). A run of a command-line product refuses a driver without it.
+ */
+export const OPTIONAL_METHODS = { spawnPty: "start a command-line product in a pseudo-terminal: { pid, startedAt, terminal }" };
+
 /** Throws with every missing member when `driver` is not complete. Returns it. */
 export function assertDriver(driver, name = "driver") {
     if (!driver || typeof driver !== "object") throw new Error(`${name}: not an object`);

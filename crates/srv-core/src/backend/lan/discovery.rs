@@ -232,7 +232,7 @@ pub struct LanInstance {
     /// advertise it (SPEC_SWARM_REMOTE_AGENTS_PLATFORM_TAG_AND_SELECTION_2026_10_03.md §3).
     #[serde(default)] pub os: String,
     /// The install's WAN instance id as the peer advertises it, a well-formed one only; empty for a peer that predates it. An identifier, never proof (`peer_words::install_id_token`).
-    #[serde(default)] #[ts(skip)] pub install_id: String,
+    #[serde(default)] #[ts(as = "Option<String>", optional)] pub install_id: String,
     /// How the peer is installed (`InstallKind::label`, e.g. `windows-store`); empty when it predates advertising it.
     #[serde(default)] pub install: String,
     /// The kind of build the peer says its binary is (`BuildKind::label`), never read off its channel; empty when it predates advertising it.
