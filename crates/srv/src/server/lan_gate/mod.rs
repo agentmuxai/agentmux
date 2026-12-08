@@ -26,6 +26,8 @@ pub(crate) mod replay;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod compat_tests;
 
 /// A LAN peer for the tests of other modules that call a LAN route: a machine with an install key of its own and a peer paired
 /// with it as one of its own machines, whose envelope a request can carry.
