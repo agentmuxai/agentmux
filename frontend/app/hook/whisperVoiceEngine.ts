@@ -34,16 +34,15 @@ import { getWebServerEndpoint } from "@/util/endpoints";
 import { getSettingsKeyAtom } from "@/app/store/global";
 import { computeRms, micLevelOf } from "./audioLevel";
 import type { PaneVoiceHandle, VoiceSession, VoiceSetupGap } from "./useVoiceInput";
+import { DEFAULT_SEND_PHRASE, createDictationClock, createOrdered, newVad, resetVad, splitSendIt, vadStep, worthSending, type DictationClock } from "./voiceSegmenter";
 
-// VAD tuning. RMS below SILENCE_RMS for >= SILENCE_MS after speech ends an
-// utterance; a hard cap keeps any single clip small (Whisper isn't streaming,
-// so shorter clips = lower latency). LEVEL_POLL_MS samples the analyser in webm
+// Where the audio is cut, and the voice gate, are in voiceSegmenter.ts. LEVEL_POLL_MS samples the analyser in webm
 // mode — a periodic read is inherent to Web-Audio level metering, not a hack.
-const SILENCE_RMS = 0.012;
-const SILENCE_MS = 800;
-const MAX_SEGMENT_MS = 12_000;
-const MIN_SEGMENT_MS = 350; // drop blips with no real speech
 const LEVEL_POLL_MS = 100;
+/** Speech bitrate for the compact Opus the webm mode records: a fraction of the browser's default, plenty for words. */
+const SPEECH_BITS_PER_SECOND = 24_000;
+/** How long a stop click waits for the recorder to hand over its last chunk before it goes on without it. */
+const RECORDER_STOP_WAIT_MS = 2_000;
 const WAV_SAMPLE_RATE = 16_000; // whisper.cpp requires 16 kHz mono
 
 /** Pick the best MediaRecorder mime the runtime supports (opus preferred). */
@@ -117,20 +116,76 @@ interface WhisperState {
     processor: ScriptProcessorNode | null;
     pcm: Float32Array[];
 
-    // shared VAD state
+    // shared VAD state (voiceSegmenter.ts `VadState`)
     sawSpeech: boolean;
+    voiced: number;
     silenceStart: number;
     segmentStart: number;
 
-    // Serialize transcription so utterances are applied in spoken order.
-    // Capture keeps running concurrently; only the network call + appendFinal
-    // are chained — Groq/whisper latency varies, so POSTing concurrently could
-    // resolve out of order and scramble the composer text (reagent P1 #1623).
-    postChain: Promise<void>;
+    // Chunks are uploaded the moment they are cut, and their text is applied in spoken order whichever answer
+    // arrives first: applying answers as they came scrambled the composer (#1623).
+    ordered: ReturnType<typeof createOrdered>;
+    /** Chunks sent whose text is not in yet: the "…" placeholder shows while there are any. One per dictation, so a
+     *  chunk of an earlier dictation that is answered late counts down its own dictation, never the new one. */
+    pending: { n: number };
+    /** The pane the mic was on when the stop click came: the chunk that click sends is answered after the target is cleared. */
+    stoppedTarget: string | null;
+    /** The dictation being timed, for its one `[perf] voice` line. */
+    clock: DictationClock;
 }
 
-function enqueuePost(s: WhisperState, blob: Blob) {
-    s.postChain = s.postChain.then(() => postSegment(s, blob)).catch(() => {});
+/** Sends one chunk now; its text is applied in order, and the dictation's `[perf]` line is logged once the last is in. */
+function enqueuePost(s: WhisperState, blob: Blob, audioMs: number) {
+    const handle = s.activeHandle;
+    if (!handle || blob.size === 0) return;
+    const id = s.clock.chunkReady(performance.now(), audioMs, blob.size);
+    // Taken when the chunk is cut: by the time it is answered, a stop click has cleared the target.
+    const askedFor = s.currentTargetId() ?? s.stoppedTarget;
+    const pending = s.pending;
+    pending.n++;
+    safely(() => handle.setInterim("…")); // non-streaming: spinner-ish placeholder
+    const work = postSegment(s, blob, id, askedFor);
+    const clock = s.clock;
+    void s.ordered
+        .submit(work, (text) => applyText(handle, text))
+        .finally(() => {
+            clock.chunkApplied(id, performance.now());
+            if (--pending.n <= 0) pending.n = 0;
+            // The placeholder is the current dictation's: a late chunk of an earlier one does not clear it.
+            if (s.pending.n === 0) safely(() => handle.setInterim(""));
+            logDictation(clock);
+        });
+}
+
+/** Settings > Recording: saying the phrase sends (on unless switched off), and what the phrase is. */
+const sendPhraseOn = () => getSettingsKeyAtom("voice:sendEnabled")() !== false;
+const sendPhrase = () => {
+    const phrase = getSettingsKeyAtom("voice:sendPhrase")();
+    return typeof phrase === "string" && phrase.trim() ? phrase : DEFAULT_SEND_PHRASE;
+};
+
+/** Puts a chunk's text in the pane; a chunk that ends in "send it" is then sent, when the pane can send. */
+function applyText(handle: PaneVoiceHandle, text: string) {
+    const said = handle.submit && sendPhraseOn() ? splitSendIt(text, sendPhrase()) : { text, send: false };
+    if (said.text.trim()) handle.appendFinal(said.text);
+    // Nothing to add: the "…" this chunk showed must not be sent as if it were words.
+    else if (said.send) handle.setInterim("");
+    if (said.send) handle.submit?.();
+}
+
+/** A pane's handle that throws must not stop the capture or the chunks after it. */
+function safely(f: () => void) {
+    try {
+        f();
+    } catch {
+        /* ignore */
+    }
+}
+
+/** The dictation's `[perf] voice` line, once it has stopped and every chunk is in. */
+function logDictation(clock: DictationClock) {
+    const line = clock.line();
+    if (line) console.info(line);
 }
 
 function fail(s: WhisperState, code: string) {
@@ -139,12 +194,10 @@ function fail(s: WhisperState, code: string) {
     void stopCapture(s);
 }
 
-async function postSegment(s: WhisperState, blob: Blob) {
-    if (blob.size === 0) return;
+/** Posts one chunk and answers its text (null: nothing came, the error is reported as before). */
+async function postSegment(s: WhisperState, blob: Blob, id: number, askedFor: string | null): Promise<string | null> {
     const handle = s.activeHandle;
-    if (!handle) return;
-    const askedFor = s.currentTargetId();
-    handle.setInterim("…"); // non-streaming: spinner-ish placeholder
+    if (!handle) return null;
     try {
         const base = getWebServerEndpoint();
         const url = `${base}/api/v1/voice/transcribe?mime=${encodeURIComponent(s.mime)}&lang=${encodeURIComponent(
@@ -155,8 +208,8 @@ async function postSegment(s: WhisperState, blob: Blob) {
             headers: authHeaders({ "Content-Type": s.mime }),
             body: blob,
         });
-        handle.setInterim("");
         if (!resp.ok) {
+            s.clock.chunkAnswered(id, performance.now());
             // Thread the server's actual error body through as a detail —
             // additive: existing coarse `lastError` categories used by
             // MicButton.tsx's tooltip stay unchanged, this only adds a
@@ -170,7 +223,7 @@ async function postSegment(s: WhisperState, blob: Blob) {
             if (missing) {
                 reportGap(s, askedFor, !!handle.showsSetupNotice, { missing, detail: said.error });
                 void stopCapture(s);
-                return;
+                return null;
             }
             if (resp.status === 501) {
                 fail(s, "service-not-allowed"); // backend not configured
@@ -178,17 +231,18 @@ async function postSegment(s: WhisperState, blob: Blob) {
                 s.lastError._set("service-not-allowed");
                 window.dispatchEvent(new CustomEvent("voice-input-error", { detail: "service-not-allowed" }));
             }
-            return;
+            return null;
         }
         s.lastErrorDetail._set(null);
-        const data = (await resp.json()) as { text?: string };
-        const text = (data.text || "").trim();
-        if (text) handle.appendFinal(text);
+        const data = (await resp.json()) as { text?: string; ms?: { engine?: number } };
+        s.clock.chunkAnswered(id, performance.now(), data.ms?.engine);
+        return (data.text || "").trim() || null;
     } catch (e) {
-        handle.setInterim("");
+        s.clock.chunkAnswered(id, performance.now());
         s.lastError._set("service-not-allowed");
         s.lastErrorDetail._set(e instanceof Error ? e.message : null);
         window.dispatchEvent(new CustomEvent("voice-input-error", { detail: "service-not-allowed" }));
+        return null;
     }
 }
 
@@ -220,28 +274,8 @@ function reportGap(s: WhisperState, askedFor: string | null, paneHasNotice: bool
     }
 }
 
-// VAD applied to a fresh RMS reading; returns true when the utterance should
-// be cut. Shared by both modes.
-function vadShouldCut(s: WhisperState, rms: number): boolean {
-    const now = Date.now();
-    if (rms >= SILENCE_RMS) {
-        s.sawSpeech = true;
-        s.silenceStart = 0;
-    } else if (s.sawSpeech) {
-        if (s.silenceStart === 0) s.silenceStart = now;
-        else if (now - s.silenceStart >= SILENCE_MS) return true;
-    }
-    // Hard cap fires regardless of sawSpeech so the WAV-mode PCM buffer
-    // can't grow unbounded under sustained sub-threshold input — a
-    // speechless cut just discards + resets (postSegment/cut are gated on
-    // sawSpeech). webm mode is bounded by MediaRecorder internally.
-    return now - s.segmentStart >= MAX_SEGMENT_MS;
-}
-
 function resetSegment(s: WhisperState) {
-    s.sawSpeech = false;
-    s.silenceStart = 0;
-    s.segmentStart = Date.now();
+    resetVad(s, Date.now());
 }
 
 // ── webm mode (MediaRecorder + AnalyserNode VAD) ─────────────────────────
@@ -250,15 +284,16 @@ function startRecorder(s: WhisperState) {
     if (!s.stream) return;
     s.chunks = [];
     resetSegment(s);
-    s.recorder = new MediaRecorder(s.stream, { mimeType: s.mime });
+    s.recorder = new MediaRecorder(s.stream, { mimeType: s.mime, audioBitsPerSecond: SPEECH_BITS_PER_SECOND });
     s.recorder.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) s.chunks.push(e.data);
     };
     s.recorder.onstop = () => {
-        const dur = Date.now() - s.segmentStart;
+        const now = Date.now();
         const blob = new Blob(s.chunks, { type: s.mime });
         s.chunks = [];
-        if (s.sawSpeech && dur >= MIN_SEGMENT_MS) enqueuePost(s, blob);
+        if (worthSending(s, now)) enqueuePost(s, blob, now - s.segmentStart);
+        // Still listening: the next chunk starts. A stop click is not listening any more, and its last chunk was sent just above.
         if (s.isListening()) startRecorder(s);
     };
     s.recorder.start();
@@ -268,7 +303,7 @@ function pollLevel(s: WhisperState) {
     if (!s.analyser) return;
     const rms = computeRms(s.analyser);
     s.level._set(micLevelOf(rms));
-    if (vadShouldCut(s, rms)) {
+    if (vadStep(s, rms, Date.now())) {
         if (s.recorder && s.recorder.state !== "inactive") s.recorder.stop();
     }
 }
@@ -276,7 +311,8 @@ function pollLevel(s: WhisperState) {
 // ── wav mode (ScriptProcessor PCM @ 16 kHz) ──────────────────────────────
 
 function cutWavSegment(s: WhisperState) {
-    const dur = Date.now() - s.segmentStart;
+    const now = Date.now();
+    const dur = now - s.segmentStart;
     const total = s.pcm.reduce((n, c) => n + c.length, 0);
     const merged = new Float32Array(total);
     let off = 0;
@@ -285,8 +321,8 @@ function cutWavSegment(s: WhisperState) {
         off += c.length;
     }
     s.pcm = [];
-    if (s.sawSpeech && dur >= MIN_SEGMENT_MS && merged.length > 0) {
-        enqueuePost(s, encodeWav(merged, WAV_SAMPLE_RATE));
+    if (merged.length > 0 && worthSending(s, now)) {
+        enqueuePost(s, encodeWav(merged, WAV_SAMPLE_RATE), dur);
     }
     resetSegment(s);
 }
@@ -299,13 +335,19 @@ function onAudioProcess(s: WhisperState, e: AudioProcessingEvent) {
     for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
     const rms = Math.sqrt(sum / input.length);
     s.level._set(micLevelOf(rms));
-    if (vadShouldCut(s, rms)) cutWavSegment(s);
+    if (vadStep(s, rms, Date.now())) cutWavSegment(s);
     // Leave outputBuffer silent (don't write it) → no mic echo to speakers.
 }
 
 // ── lifecycle ────────────────────────────────────────────────────────────
 
-async function stopCapture(s: WhisperState) {
+/**
+ * Stops listening. A stop click (`flush`) sends what was said since the last cut and waits for it to be cut before the wait is
+ * timed; a stop a failure caused discards it, so a backend that just refused the audio is not sent more.
+ */
+async function stopCapture(s: WhisperState, flush = false) {
+    const stoppedAt = performance.now();
+    s.stoppedTarget = s.currentTargetId();
     s.isListening._set(false);
     s.currentTargetId._set(null);
     s.level._set(0);
@@ -313,34 +355,63 @@ async function stopCapture(s: WhisperState) {
         clearInterval(s.levelTimer);
         s.levelTimer = null;
     }
-    if (s.recorder && s.recorder.state !== "inactive") {
-        try {
-            s.recorder.onstop = null as any; // don't restart on deliberate stop
-            s.recorder.stop();
-        } catch {
-            /* ignore */
-        }
-    }
+    // What was said since the last cut is sent, not dropped: the person who clicks stop right after speaking
+    // gets those words. (`onstop` sends the chunk and does not restart, as the mic is no longer listening.)
+    const rec = s.recorder;
     s.recorder = null;
+    if (rec && rec.state !== "inactive") {
+        let cut: Promise<void> = Promise.resolve();
+        try {
+            if (flush) {
+                // The recorder's last chunk is cut asynchronously: it is registered with the clock before the wait is timed.
+                const sent = new Promise<void>((resolve) => {
+                    const send = rec.onstop;
+                    rec.onstop = (e: Event) => {
+                        try {
+                            send?.call(rec, e);
+                        } finally {
+                            resolve();
+                        }
+                    };
+                });
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                const gaveUp = new Promise<void>((resolve) => (timer = setTimeout(resolve, RECORDER_STOP_WAIT_MS)));
+                cut = Promise.race([sent, gaveUp]).finally(() => clearTimeout(timer));
+            } else {
+                rec.onstop = null as any; // a failure stops the capture: the open chunk is not sent
+            }
+            rec.stop();
+        } catch {
+            cut = Promise.resolve();
+        }
+        await cut;
+    }
     if (s.processor) {
         try {
             s.processor.onaudioprocess = null as any;
             s.processor.disconnect();
+            if (flush && s.sawSpeech) cutWavSegment(s);
         } catch {
             /* ignore */
         }
         s.processor = null;
     }
     s.analyser = null;
-    if (s.audioCtx) {
-        try { await s.audioCtx.close(); } catch { /* ignore */ }
-        s.audioCtx = null;
+    // Taken before anything is awaited: chunks are answered at the same time now, and two failures that stop the capture
+    // together must close the audio context and the microphone once.
+    const audioCtx = s.audioCtx;
+    s.audioCtx = null;
+    if (audioCtx) {
+        try { await audioCtx.close(); } catch { /* ignore */ }
     }
-    if (s.stream) {
-        s.stream.getTracks().forEach((t) => t.stop());
-        s.stream = null;
-    }
-    s.activeHandle?.setInterim("");
+    const stream = s.stream;
+    s.stream = null;
+    stream?.getTracks().forEach((t) => t.stop());
+    // Nothing left to wait for: the placeholder goes. Chunks still on their way clear it when the last is in.
+    if (s.pending.n === 0) safely(() => s.activeHandle?.setInterim(""));
+    // The wait is timed from the click; with nothing left to wait for, the line is logged now.
+    s.clock.stopped(stoppedAt);
+    logDictation(s.clock);
 }
 
 async function startCapture(s: WhisperState) {
@@ -348,8 +419,14 @@ async function startCapture(s: WhisperState) {
         // voice:inputDeviceId (Settings -> Recording device picker):
         // absent/"default" keeps the original unconstrained behavior.
         const deviceId = getSettingsKeyAtom("voice:inputDeviceId")();
-        const audioConstraint: boolean | MediaTrackConstraints =
-            deviceId && deviceId !== "default" ? { deviceId: { exact: deviceId } } : true;
+        // The browser's own echo cancellation, noise suppression and gain control are asked for by name, not left to the
+        // runtime's default: they are what keeps a television in the room below the voice gate (voiceSegmenter.ts).
+        const audioConstraint: MediaTrackConstraints = {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+            ...(deviceId && deviceId !== "default" ? { deviceId: { exact: deviceId } } : {}),
+        };
         s.stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
     } catch (e: any) {
         const name = e?.name || "";
@@ -360,6 +437,10 @@ async function startCapture(s: WhisperState) {
     }
     s.lastError._set(null);
     s.notSetUp._set(null);
+    s.clock = createDictationClock();
+    s.ordered = createOrdered();
+    s.pending = { n: 0 };
+    s.stoppedTarget = null;
     s.isListening._set(true);
 
     // Building the audio graph can throw — e.g. a runtime that rejects the
@@ -420,7 +501,7 @@ async function start(s: WhisperState) {
 
 function toggleListening(s: WhisperState) {
     if (s.isListening()) {
-        void stopCapture(s);
+        void stopCapture(s, true);
         return;
     }
     if (s.starting) return;
@@ -479,10 +560,11 @@ export function createWhisperVoiceSession(): VoiceSession {
         chunks: [],
         processor: null,
         pcm: [],
-        sawSpeech: false,
-        silenceStart: 0,
-        segmentStart: 0,
-        postChain: Promise.resolve(),
+        ...newVad(0),
+        ordered: createOrdered(),
+        pending: { n: 0 },
+        stoppedTarget: null,
+        clock: createDictationClock(),
     };
 
     return {

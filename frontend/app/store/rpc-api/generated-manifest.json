@@ -2303,6 +2303,10 @@
         {
             "command": "tmux.sessions",
             "method": "TmuxSessionsCommand"
+        },
+        {
+            "command": "tmux.window",
+            "method": "TmuxWindowCommand"
         }
     ]
 }

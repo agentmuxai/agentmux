@@ -249,6 +249,8 @@ declared_routes! {
     POST "/agentmux/lan/pair/abort", Handler => super::lan_pairing::peer::handle_abort;
     POST "/agentmux/lan/pair/unpair", Handler => super::lan_pairing::peer::handle_unpair;
     POST "/agentmux/lan/pair/share", Handler => super::lan_pairing::peer::handle_share;
+    // A conversation shared with a person of another machine (SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md 3.4.4): one sealed message from a paired machine.
+    POST "/agentmux/chat/lan", Handler => super::chat_lan::handle_chat_lan;
 }
 
 /// The routes an LAN peer actually calls when forwarding a jekt or

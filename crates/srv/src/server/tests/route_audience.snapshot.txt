@@ -11,6 +11,7 @@
 /agentmux/agents/resolve	everyone	open
 /agentmux/agents/self/keys	app only	refused: srv signs for a container agent, which holds no key to fetch.
 /agentmux/audit/own	app only	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/chat/lan	app only	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/cron	everyone	open
 /agentmux/cron/runs/x/report	everyone	open
 /agentmux/cron/x	everyone	open

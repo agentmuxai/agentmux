@@ -57,3 +57,32 @@ pub struct TmuxSessionResult {
     /// What it did: attached a session that was not, or detached one that was.
     pub changed: bool,
 }
+
+/// Request for `tmux.window`: what the person chose for one window of a mirrored session.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+#[serde(rename_all = "camelCase")]
+pub struct TmuxWindowReq {
+    pub connection: String,
+    pub session: String,
+    /// The tmux window id as the tab's meta holds it (`@2`).
+    pub window: String,
+    /// `hide`: the tab goes and the window keeps running in tmux. `kill`: the window ends in tmux and
+    /// its tab goes with it. `resize`: the window takes `cols` by `rows` cells, as the tab's area gives them.
+    pub action: String,
+    /// The window's size in cells, for `resize`.
+    #[serde(default)]
+    #[ts(optional)]
+    pub cols: Option<u32>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub rows: Option<u32>,
+}
+
+/// Response of `tmux.window`.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct TmuxWindowResult {
+    /// The session is mirrored, so the choice reached its mirror.
+    pub sent: bool,
+}

@@ -16,7 +16,8 @@ import { useComposerPaste } from "../hooks/useComposerPaste";
 import { useComposerFocusHandle, useComposerVoiceHandle } from "../hooks/useComposerHandles";
 import { useComposerPlaceholder } from "../hooks/useComposerPlaceholder";
 import type { ComposerCallbacks, ComposerCtx } from "./composer-context";
-import { restoreDraftOnMount, setComposerValue } from "./composer-actions";
+import { t } from "@/app/i18n/i18n";
+import { handleSend, restoreDraftOnMount, setComposerValue } from "./composer-actions";
 
 /** What the pane passes the footer. The four callbacks the composer's functions call are `ComposerCallbacks`,
  *  declared once (composer-context.ts). */
@@ -168,7 +169,10 @@ export function createAgentFooter(props: AgentFooterProps) {
     useComposerRestore(draftBlockId, () => textareaRef, (text) => setComposerValue(c, text));
     onMount(() => restoreDraftOnMount(c));
 
-    useComposerVoiceHandle(props.viewModel, () => textareaRef);
+    useComposerVoiceHandle(props.viewModel, () => textareaRef, () => {
+        // Only a message that went is said to have: an empty box, or a send held back, keeps its own hint.
+        if (handleSend(c)) showSendHint(t("agent.composer.sentByVoice"));
+    });
     useComposerFocusHandle(props.viewModel, () => textareaRef);
 
     return {

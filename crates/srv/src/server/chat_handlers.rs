@@ -77,9 +77,11 @@ impl ChatHandle {
     }
 
     pub(crate) fn create(&self, me: &ChatPrincipal, cmd: CommandChatCreateData) -> Result<ChatConversation, ChatError> {
+        super::chat_lan::members_reachable(&self.state, &cmd.members)?;
         let new = NewConversation { kind: cmd.kind, name: cmd.name, topic: cmd.topic, members: cmd.members };
         let conversation = self.store.chat_conversation_create(&new, me, now_ms())?;
         self.changed(me, &conversation.id, None, true);
+        super::chat_lan::conversation_changed(&self.state, &conversation.id, Vec::new());
         Ok(conversation)
     }
 
@@ -122,9 +124,22 @@ impl ChatHandle {
             attachments: attachments.0,
             details: attachments.1,
             via: None,
+            id: None,
+            created: None,
+            // A conversation another machine started waits for that machine to take the message; only a person's words go there for now.
+            sending: self.store.chat_home(&cmd.conversation)?.is_some(),
         };
+        if !new.attachments.is_empty() && self.store.chat_is_shared(&cmd.conversation).unwrap_or(false) {
+            return Err(ChatError::Forbidden("files are not sent to other machines yet: send the text, or share the file another way".to_string()));
+        }
+        if new.sending && me.kind != ChatPrincipalKind::Person {
+            return Err(ChatError::Forbidden("an agent cannot yet post in a conversation another machine started".to_string()));
+        }
         let (message, inserted) = self.store.chat_post(&cmd.conversation, me, &new, now_ms())?;
         if inserted {
+            if self.store.chat_is_shared(&message.conversation).unwrap_or(false) {
+                super::chat_lan::message_stored(&self.state, &message);
+            }
             if self.presence.stopped_typing(&message.conversation, me) {
                 self.publish_presence(&message.conversation); // a message ends the typing hint
             }
@@ -165,15 +180,21 @@ impl ChatHandle {
     }
 
     pub(crate) fn add_member(&self, me: &ChatPrincipal, cmd: CommandChatAddMemberData) -> Result<ChatConversation, ChatError> {
+        super::chat_lan::members_reachable(&self.state, std::slice::from_ref(&cmd.member))?;
         let conversation = self.store.chat_add_member(&cmd.conversation, me, &cmd.member, now_ms())?;
         self.changed(me, &cmd.conversation, None, true);
+        super::chat_lan::conversation_changed(&self.state, &cmd.conversation, Vec::new());
         Ok(conversation)
     }
 
     /// The conversation as the caller now sees it; none when the caller left (or it ended).
     pub(crate) fn remove_member(&self, me: &ChatPrincipal, cmd: CommandChatRemoveMemberData) -> Result<Option<ChatConversation>, ChatError> {
+        // The machines of the people in it now, before one is taken out: they are all told who is left (the one taken out learns it is out).
+        let holders = super::chat_lan::holders_of(&self.state, &cmd.conversation);
         let conversation = self.store.chat_remove_member(&cmd.conversation, me, &cmd.principal)?;
         self.changed(me, &cmd.conversation, None, true);
+        // Also when the local person left: the others are told who is in it now.
+        super::chat_lan::conversation_changed(&self.state, &cmd.conversation, holders);
         Ok(conversation)
     }
 

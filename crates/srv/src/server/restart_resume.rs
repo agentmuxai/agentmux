@@ -31,6 +31,8 @@ use crate::backend::obj;
 use super::app_api::agent_attach::{desired_of, stopped_this_run, DESIRED_RUNNING};
 use super::AppState;
 
+mod handover;
+
 /// How long after startup the resume runs: long enough for srv to be up and the first windows to ask
 /// for their panes. It does not wait for the windows to finish: a window that shows an agent first is
 /// seen by the check right before each start (`still_wanted`), and a window that attaches to an agent
@@ -63,6 +65,9 @@ pub(crate) async fn record_running_at_exit(state: &AppState, ids: &[String]) {
     let running = tokio::task::spawn_blocking(move || to_record(&st, &ids, pending)).await.unwrap_or_default();
     if let Some(paths) = agentmux_common::DataPaths::from_env() {
         save_exit_snapshot(&EXIT_SNAPSHOT, &paths.instance_dir, &running);
+        // And every agent that is up, with or without a pane, for a server of another channel with no windows to take over (the desktop quits, Headless starts).
+        let up: Vec<String> = super::agent_lifecycle::live_agents(state).into_iter().map(|l| l.uid).collect();
+        handover::record_exit(&paths.shared_dir, &crate::backend::reactive::registry::local_channel_id(), agentmux_common::server_kind::server_kind().name(), agentmux_common::time::now_ms_u64(), &up);
     }
 }
 
@@ -185,15 +190,25 @@ pub(crate) fn install(state: &AppState) {
     let running_at_exit = dir.as_deref().map(read_running).unwrap_or_default();
     *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = running_at_exit.clone();
     let running_at_exit: HashSet<String> = running_at_exit.into_iter().collect();
+    // A server with no window (Headless, Web) has no pane of the desktop's to bring back: the agents a desktop on this computer left
+    // running are taken now (and marked as taken), and started below with the auto-start ones.
+    let handed_over = if agentmux_common::server_kind::server_kind().is_hostless() {
+        agentmux_common::DataPaths::from_env()
+            .map(|p| handover::take(&p.shared_dir, &crate::backend::reactive::registry::local_channel_id(), agentmux_common::server_kind::server_kind().name(), agentmux_common::time::now_ms_u64()))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     tokio::spawn(async move {
         tokio::time::sleep(DELAY).await;
         let n = run_once_with(&state, &running_at_exit).await;
+        let extra = start_extra(&state, &handed_over).await;
         PENDING.lock().unwrap_or_else(|e| e.into_inner()).clear();
         if let Some(dir) = &dir {
             spend_start_snapshot(&EXIT_SNAPSHOT, dir);
         }
         // Always one line: a start that logs nothing cannot be told from a resume that never ran.
-        tracing::info!(resumed = n, on_exit_list = running_at_exit.len(), "restart resume: started the parked agents that were running");
+        tracing::info!(resumed = n, on_exit_list = running_at_exit.len(), handed_over = handed_over.len(), started_by_handover_or_auto_start = extra, "restart resume: started the parked agents that were running");
     });
 }
 
@@ -352,6 +367,83 @@ fn candidates_with(state: &AppState, running_at_exit: &HashSet<String>) -> Vec<C
     let mut seen = std::collections::HashSet::new();
     found.retain(|c| seen.insert(c.uid.clone()));
     found
+}
+
+/// The agents with `auto_start` on (the definition's "start it when AgentMux starts"), by definition id. A seeded template, a
+/// hidden one and one whose harness runs in a terminal view (a term view starts it) are not.
+fn auto_start_agents(state: &AppState) -> Vec<String> {
+    let Ok(defs) = state.mstore.agent_def_list() else {
+        return Vec::new();
+    };
+    defs.into_iter().filter(|d| d.auto_start != 0 && d.is_seeded == 0 && d.user_hidden == 0 && !runs_in_a_terminal(&d.provider)).map(|d| d.id).collect()
+}
+
+/// Whether the harness runs in a terminal view (which starts it once attached: a start has no view), or was removed.
+fn runs_in_a_terminal(provider: &str) -> bool {
+    crate::backend::providers::retired_reason(provider).is_some()
+        || crate::backend::providers::get_provider(provider).is_some_and(|p| p.controller_type == crate::backend::providers::ControllerType::Terminal)
+}
+
+/// The agents [`start_extra`] starts, each once: the handed-over ones, then the `auto_start` ones, without an agent that already runs, one
+/// stopped in this run, one that was deleted since, or one whose harness runs in a terminal view.
+fn extra_wanted(state: &AppState, handed_over: &[String]) -> Vec<String> {
+    let running: HashSet<String> = super::agent_lifecycle::live_agents(state).into_iter().map(|l| l.uid).collect();
+    let mut wanted: Vec<String> = handed_over.to_vec();
+    wanted.extend(auto_start_agents(state));
+    let mut seen = HashSet::new();
+    wanted.retain(|uid| seen.insert(uid.clone()) && !running.contains(uid) && !stopped_in_this_run(state, uid));
+    wanted.retain(|uid| matches!(state.mstore.agent_def_get(uid), Ok(Some(def)) if !runs_in_a_terminal(&def.provider)));
+    wanted
+}
+
+/// Whether `uid` is still one to start: not running now (a message or a window may have started it) and not stopped in this run.
+fn extra_still_wanted(state: &AppState, uid: &str) -> bool {
+    !stopped_in_this_run(state, uid) && !super::agent_lifecycle::live_agents(state).into_iter().any(|l| l.uid == uid)
+}
+
+/// Starts, with no pane, the agents that no block of this channel brings back: the `handed_over` ones (running when the desktop of
+/// another channel quit) and the `auto_start` ones, each once, after the parked agents that were running here. An agent that
+/// already runs, one stopped in this run and one another AgentMux on this computer holds (the start's own lease check refuses it)
+/// are left. A stop recorded in an earlier run does not hold an `auto_start` agent back: the person asked for it to start with
+/// AgentMux. With the setting that keeps agents without a pane off (`agents:always_available`) nothing is started, as for the parked
+/// agents ([`run_once_with`]). Returns how many started.
+async fn start_extra(state: &AppState, handed_over: &[String]) -> usize {
+    if !crate::sagas::park_agents::enabled(state) {
+        return 0;
+    }
+    let wanted = extra_wanted(state, handed_over);
+    let mut started = 0;
+    let last = wanted.len().saturating_sub(1);
+    for (i, uid) in wanted.iter().enumerate() {
+        // It may have been stopped, or started by a message or a window, while the ones before it started.
+        if !extra_still_wanted(state, uid) {
+            continue;
+        }
+        let start = super::app_api::agent_attach::start_agent_without_eviction(state, uid);
+        tokio::pin!(start);
+        let result = tokio::select! {
+            r = &mut start => r,
+            () = tokio::time::sleep(SLOW_START) => {
+                tracing::warn!(agent = %uid, secs = SLOW_START.as_secs(), position = i + 1, of = last + 1, "restart resume: still starting this agent (handed over or auto start); the ones after it wait");
+                start.await
+            }
+        };
+        match result {
+            Ok(_) => started += 1,
+            Err(e) if e.starts_with("capacity:") => {
+                tracing::info!("restart resume: {e}; the rest stay stopped and start on their first message");
+                break;
+            }
+            Err(e) if e.contains(crate::backend::folder_overlap::OPEN_REFUSAL_CODE) => {
+                tracing::warn!(agent = %uid, "restart resume: left stopped, it waits for the person's go-ahead for a shared folder");
+            }
+            Err(e) => tracing::warn!(agent = %uid, "restart resume: could not start it (handed over or auto start): {e}"),
+        }
+        if i < last {
+            tokio::time::sleep(GAP).await;
+        }
+    }
+    started
 }
 
 /// The person went ahead with every pair that held parked agent `uid` (its block `block_id`) stopped at restart: it

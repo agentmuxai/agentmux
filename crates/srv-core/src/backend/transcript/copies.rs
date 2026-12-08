@@ -195,6 +195,18 @@ const WINDOW_BYTES: usize = 8 << 20;
 /// is never taken for redundant. Each call has where the line is in the copy: a kept line at its own offset, a
 /// reply that was cut off at its last fragment's.
 fn reduced_lines(fs: &FileStore, block: &str, on_line: &mut dyn FnMut(u64, &[u8])) -> Result<Seen, Fail> {
+    // The streamed text of an ACP harness is compared with every run of chunks joined, on both sides: the store joined
+    // them in its own windows, and the copy's windows end elsewhere.
+    let mut joiner = super::coalesce::Joiner::default();
+    let was = reduced_windows(fs, block, &mut |off, line| match std::str::from_utf8(line) {
+        Ok(text) => joiner.push(off, text, on_line),
+        Err(_) => joiner.pass(off, line, on_line),
+    })?;
+    joiner.finish(on_line);
+    Ok(was)
+}
+
+fn reduced_windows(fs: &FileStore, block: &str, on_line: &mut dyn FnMut(u64, &[u8])) -> Result<Seen, Fail> {
     use super::compact::{compact_lines, is_turn_boundary, WindowEnd};
     // The window's lines, and where each one is in the copy.
     let (mut window, mut at, mut bytes): (Vec<String>, Vec<u64>, usize) = (Vec::new(), Vec::new(), 0);
@@ -252,11 +264,17 @@ fn take_store_lines(global: &FileStore, def: &str, counts: &mut HashMap<u128, us
         if counts.values().all(|n| *n == 0) || stop.load(Ordering::Relaxed) {
             break;
         }
-        stream_lines(global, &zone, OUTPUT_FILE, &mut |line| {
+        let mut joiner = super::coalesce::Joiner::default();
+        let mut take = |_: u64, line: &[u8]| {
             if let Some(n) = counts.get_mut(&key(line)).filter(|n| **n > 0) {
                 *n -= 1;
             }
+        };
+        stream_lines(global, &zone, OUTPUT_FILE, &mut |line| match std::str::from_utf8(line) {
+            Ok(text) => joiner.push(0, text, &mut take),
+            Err(_) => joiner.pass(0, line, &mut take),
         })?;
+        joiner.finish(&mut take);
     }
     Ok(())
 }

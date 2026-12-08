@@ -9,6 +9,9 @@ import { createWhisperVoiceSession } from "./whisperVoiceEngine";
 export interface PaneVoiceHandle {
     appendFinal: (text: string) => void;
     setInterim: (text: string) => void;
+    /** Sends what is in the pane (the composer's Send). A pane that has it lets the person end a dictation with
+     *  "send it"; a pane without it (a terminal) keeps those words as text. */
+    submit?: () => void;
     /** The pane says itself, where the person is looking, that voice input is not set up
      *  (`VoiceSession.notSetUp`). A pane without it gets the app's toast. */
     showsSetupNotice?: boolean;
