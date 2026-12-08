@@ -51,6 +51,7 @@ pub async fn wait_host(child: &mut tokio::process::Child, give_up_at: Option<Ins
     match wait_until(child.wait(), give_up_at).await {
         Waited::Exited(r) => r,
         Waited::GaveUp => {
+            GAVE_UP_ON.store(child.id().unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
             crate::log(&format!(
                 "the host (pid {:?}) is still running {}s after it was stopped: stopping it again ({:?}) and starting the next one now",
                 child.id(),
@@ -60,6 +61,71 @@ pub async fn wait_host(child: &mut tokio::process::Child, give_up_at: Option<Ins
             Ok(std::process::ExitStatus::from_raw(1))
         }
     }
+}
+
+/// The host that was given up on, until it is seen to be gone. 0 for none.
+#[cfg(windows)]
+static GAVE_UP_ON: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Is the host that was given up on still running? A replacement that starts beside it can
+/// lose the profile to it and leave at once.
+#[cfg(windows)]
+pub fn old_host_running() -> bool {
+    use std::sync::atomic::Ordering;
+    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let pid = GAVE_UP_ON.load(Ordering::Relaxed);
+    if pid == 0 {
+        return false;
+    }
+    let running = unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        let mut code = 0u32;
+        let running = !h.is_null() && GetExitCodeProcess(h, &mut code) != 0 && code == STILL_ACTIVE as u32;
+        if !h.is_null() {
+            CloseHandle(h);
+        }
+        running
+    };
+    if !running {
+        GAVE_UP_ON.store(0, Ordering::Relaxed);
+    }
+    running
+}
+
+/// A host that exited with code 0 when nobody asked it to quit, while the host given up on is
+/// still running: the replacement most likely lost the profile to it. That is not a finish.
+#[cfg(windows)]
+pub fn lost_to_old_host() -> bool {
+    old_host_running() && !crate::host_quit::quit_requested()
+}
+
+/// How long to wait for the host given up on to be gone before starting the next replacement.
+const OLD_HOST_GONE_WITHIN: Duration = Duration::from_secs(120);
+const OLD_HOST_POLL: Duration = Duration::from_millis(500);
+
+/// Waits until `running` says no more, at most `within`. True if it is gone.
+pub async fn until_gone(mut running: impl FnMut() -> bool, poll: Duration, within: Duration) -> bool {
+    let ends = Instant::now() + within;
+    while running() {
+        if Instant::now() >= ends {
+            return false;
+        }
+        tokio::time::sleep(poll).await;
+    }
+    true
+}
+
+/// Before starting a replacement after one that lost to the host given up on: waits for that host
+/// to go, so the next one finds the profile free. Returns at once when there is none.
+#[cfg(windows)]
+pub async fn until_old_host_gone() {
+    if !old_host_running() {
+        return;
+    }
+    crate::log("the replacement host left while the old one is still running: waiting for the old one to go before starting another");
+    let gone = until_gone(old_host_running, OLD_HOST_POLL, OLD_HOST_GONE_WITHIN).await;
+    crate::log(&format!("the old host is {}", if gone { "gone" } else { "still running: starting another anyway" }));
 }
 
 #[cfg(test)]
@@ -100,6 +166,34 @@ mod tests {
         let started = std::time::Instant::now();
         let got = wait_until(hung, Some(Instant::now())).await;
         assert_eq!(got, Waited::GaveUp);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn waiting_for_the_old_host_ends_when_it_is_gone() {
+        let mut left = 3;
+        let gone = until_gone(
+            || {
+                left -= 1;
+                left > 0
+            },
+            Duration::from_millis(5),
+            Duration::from_secs(5),
+        )
+        .await;
+        assert!(gone);
+    }
+
+    #[tokio::test]
+    async fn waiting_for_an_old_host_that_stays_ends_at_the_limit() {
+        let gone = until_gone(|| true, Duration::from_millis(5), SHORT).await;
+        assert!(!gone);
+    }
+
+    #[tokio::test]
+    async fn no_old_host_means_no_wait() {
+        let started = std::time::Instant::now();
+        assert!(until_gone(|| false, Duration::from_secs(5), Duration::from_secs(5)).await);
         assert!(started.elapsed() < Duration::from_secs(1));
     }
 

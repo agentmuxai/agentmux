@@ -938,7 +938,7 @@ pub(crate) async fn run_windows(
                         break 1;
                     }
                 };
-                if code == 0 && crate::host_quit::finished(&state).await {
+                if code == 0 && crate::host_quit::finished(&state).await && !crate::host_stop_wait::lost_to_old_host() {
                     log("CEF host exited cleanly (code 0) — shutting down");
                     break 0;
                 }
@@ -1131,6 +1131,10 @@ pub(crate) async fn run_windows(
                         }
                         restart_splash_seq += 1;
                         splash_event_name = respawn_splash_for_restart(&dir_hash, restart_splash_seq, &startup_sink);
+                        tokio::select! {
+                            _ = crate::host_stop_wait::until_old_host_gone() => {}
+                            _ = crate::host_quit::forced() => break 0,
+                        }
                         match spawn_host_supervised(
                             real_exe,
                             args,
