@@ -110,6 +110,10 @@ for (const pane of document.querySelectorAll("[data-case]")) {
             inline: lr && cr ? Math.abs(lr.top - cr.top) <= 8 : null,
             infoAfterLabel: ir && lr ? ir.left >= lr.right - 0.5 : null,
             controlBasis: control ? getComputedStyle(control).flexBasis : null,
+            labelTop: lr ? Math.round(lr.top) : null,
+            labelRight: lr ? Math.round(lr.right) : null,
+            infoTop: ir ? Math.round(ir.top) : null,
+            infoLeft: ir ? Math.round(ir.left) : null,
         };
     });
     out[pane.dataset.case] = {
@@ -143,7 +147,16 @@ interface Measured {
     order: string | null;
     cols: string | null;
     tops: number[];
-    rowLayout: Array<{ h: number; inline: boolean | null; infoAfterLabel: boolean | null; controlBasis: string | null }>;
+    rowLayout: Array<{
+        h: number;
+        inline: boolean | null;
+        infoAfterLabel: boolean | null;
+        controlBasis: string | null;
+        labelTop: number | null;
+        labelRight: number | null;
+        infoTop: number | null;
+        infoLeft: number | null;
+    }>;
 }
 
 async function measure(panes: string[]): Promise<Record<string, Measured>> {
@@ -241,7 +254,8 @@ describe.skipIf(!BROWSER)("settings columns", () => {
         const body =
             compactField("Word wrap", TOGGLE) +
             compactField("Scrollback lines", NUMBER) +
-            compactField("Font family", SELECT);
+            compactField("Font family", SELECT) +
+            compactField("Allow other computers to watch agents here, and share terminals with paired devices", TOGGLE);
         const single = "settings-section-body settings-section-body--single";
         const r = await measure([
             pane("w260", 260, 1, body, single),
@@ -262,6 +276,16 @@ describe.skipIf(!BROWSER)("settings columns", () => {
             expect(r[w].rowLayout[2].controlBasis, `${w}: the select takes the width`).toBe("100%");
         }
         expect(r.w900.rowLayout[2].inline, "w900: the select is inline").toBe(true);
+        // A heading that wraps keeps the mark on its last line, after the text — not out at the column's edge, which is
+        // where a mark outside the heading would sit (the look check at 360 and 260 px, 2026-12-08).
+        for (const w of ["w260", "w360"]) {
+            const row = r[w].rowLayout[3];
+            expect(row.controlBasis, `${w}: the switch stays on the heading's line`).not.toBe("100%");
+            expect(row.infoLeft!, `${w}: the mark is inside the heading's column`).toBeLessThan(row.labelRight! - 0.5);
+            expect(row.infoTop!, `${w}: the mark is on a later line, after the wrapped text`).toBeGreaterThan(
+                row.labelTop! + 8
+            );
+        }
     }, 60_000);
 
     it("keeps the rows above a row that grows where they were", async () => {

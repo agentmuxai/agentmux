@@ -137,6 +137,22 @@
     // switch row is as tight as a table row.
     .ui-field-compact-row > .ui-field-heading {
         flex: 1 1 0;
+        // The label's text and the (i) flow inline, so the mark follows the last word of a label that wraps, on the
+        // last line, instead of sitting at the column's edge away from the text.
+        display: block;
+    }
+
+    .ui-field-heading > .ui-field-label {
+        display: inline;
+    }
+
+    .ui-field-heading > .ui-field-info {
+        margin-left: var(--space-1-5);
+        vertical-align: middle;
+    }
+
+    .ui-field-heading > .setting-saved {
+        margin-left: var(--space-1-5);
     }
 
     .ui-field--compact {
@@ -426,7 +442,7 @@
         align-items: flex-end;
     }
 
-    .setting-row:has(.setting-select, .setting-text, .setting-slider, .setting-widget-color, .setting-kv-editor, textarea)
+    .setting-row:has(.setting-select, .setting-text, .setting-slider, .setting-widget-color, .setting-kv-editor, .setting-number--wide, textarea)
         .ui-field-control {
         flex: 1 1 100%;
         align-items: stretch;
@@ -528,7 +544,7 @@
         }
 
         :where(.setting-row:not(.setting-row--indent)):has(.setting-select, .setting-text, .setting-slider,
-                .setting-widget-color, .setting-kv-editor, textarea) .ui-field-control.ui-field-control {
+                .setting-widget-color, .setting-kv-editor, .setting-number--wide, textarea) .ui-field-control.ui-field-control {
             flex: 1 1 100%;
             align-items: stretch;
         }
@@ -559,7 +575,7 @@
         }
 
         :where(.setting-row--indent):has(.setting-select, .setting-text, .setting-slider,
-                .setting-widget-color, .setting-kv-editor, textarea) .ui-field-control.ui-field-control {
+                .setting-widget-color, .setting-kv-editor, .setting-number--wide, textarea) .ui-field-control.ui-field-control {
             flex: 1 1 100%;
             align-items: stretch;
         }
