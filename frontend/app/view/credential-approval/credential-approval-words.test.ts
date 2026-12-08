@@ -10,6 +10,7 @@ describe("the credential approval window's words", () => {
     it("asks as before for a login that already names the prompt's realm", () => {
         const w = approvalWords(asked);
         expect(w).toMatchObject({ title: "Use saved sign-in?", allow: "Approve", deny: "Deny", note: "" });
+        expect(w.siteLine).toBe("https://staging.example.com says: Staging realm");
         expect(w.body).toContain("al***");
     });
 
@@ -55,6 +56,7 @@ describe("the credential approval window's words", () => {
     it("reads without a realm or a user name", () => {
         const w = approvalWords({ origin: "", realm: "", isProxy: false, maskedUsername: "", firstUse: true });
         expect(w.body).toContain("this site");
+        expect(w.siteLine).toBe("This site");
         expect(w.body).toContain("this account");
     });
 });

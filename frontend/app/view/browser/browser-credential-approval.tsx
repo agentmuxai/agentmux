@@ -97,10 +97,7 @@ export function BrowserCredentialApproval(props: { blockId: string }): JSX.Eleme
                                 onConfirm={() => decide(ask.approval_id, true)}
                                 onCancel={() => decide(ask.approval_id, false)}
                             >
-                                <p>
-                                    {words.origin || "This site"}
-                                    <Show when={words.realm}>{` says: ${words.realm}`}</Show>
-                                </p>
+                                <p>{words.siteLine}</p>
                                 <p>{words.body}</p>
                                 <Show when={words.note}>
                                     <p>{words.note}</p>
