@@ -14,6 +14,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/te
 import { createSignal, type Accessor, type Setter } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+/** The pinned Claude Code: what an install is compared with. The fixtures below mean "the pin", whichever version it is. */
+const CLAUDE_PIN = getProviderList().find((p) => p.id === "claude")!.pinnedVersion;
+
 type CliHit = { version?: string; cli_path: string; source?: string };
 type Installed = { installed: boolean; version?: string | null; path?: string | null; source?: string | null };
 type Cap = { status: string; version?: string; path?: string; source?: string };
@@ -202,10 +205,10 @@ describe("what each row asks for", () => {
     });
 
     it("reads an agent CLI's version, path and source from the install check", async () => {
-        h.installed.claude = { installed: true, version: "2.1.321", path: "/opt/claude", source: "system_path" };
+        h.installed.claude = { installed: true, version: CLAUDE_PIN, path: "/opt/claude", source: "system_path" };
         await mount();
         expect(within(card("claude")).getByRole("img", { name: "Installed" })).toBeInTheDocument();
-        expect(card("claude").textContent).toContain("2.1.321");
+        expect(card("claude").textContent).toContain(CLAUDE_PIN);
         expect(card("claude").textContent).toContain("your install");
         open(card("claude"));
         expect(await screen.findByText("/opt/claude")).toBeInTheDocument();
@@ -213,7 +216,7 @@ describe("what each row asks for", () => {
     });
 
     it("shows no path for an installed agent CLI that gave none", async () => {
-        h.installed.claude = { installed: true, version: "2.1.321", path: null, source: null };
+        h.installed.claude = { installed: true, version: CLAUDE_PIN, path: null, source: null };
         await mount();
         open(card("claude"));
         await screen.findByText("up to date");
@@ -349,7 +352,7 @@ describe("the shared capability rows", () => {
 
 describe("Refresh", () => {
     it("forgets the old answers, asks again for every row and widget, and forces the agent CLIs", async () => {
-        h.installed.claude = { installed: true, version: "2.1.321" };
+        h.installed.claude = { installed: true, version: CLAUDE_PIN };
         await mount();
         expect(card("git").textContent).toContain("2.40.0");
         const resolves = h.rpc.ResolveCliCommand.mock.calls.length;
@@ -449,16 +452,16 @@ describe("the latest versions", () => {
     });
 
     it("notes a pin that trails upstream on an agent CLI at its pin", async () => {
-        h.installed.claude = { installed: true, version: "2.1.321" };
+        h.installed.claude = { installed: true, version: CLAUDE_PIN };
         h.versions = { claude: "3.0.0" };
         await mount();
-        await waitFor(() => expect(card("claude").textContent).toContain("pin 2.1.321 · upstream 3.0.0"));
+        await waitFor(() => expect(card("claude").textContent).toContain(`pin ${CLAUDE_PIN} · upstream 3.0.0`));
         expect(card("codex").textContent).not.toContain("upstream");
     });
 
     it("takes a later answer from the cache while it is fresh, without asking again", async () => {
         h.versions = { claude: "3.0.0" };
-        h.installed.claude = { installed: true, version: "2.1.321" };
+        h.installed.claude = { installed: true, version: CLAUDE_PIN };
         const first = await mount();
         await waitFor(() => expect(card("claude").textContent).toContain("upstream 3.0.0"));
         first.unmount();
@@ -535,7 +538,7 @@ describe("the latest versions", () => {
 
     it("does not give a tool without a package a latest version", async () => {
         h.installed.grok = { installed: true, version: "1.0.92" };
-        h.installed.claude = { installed: true, version: "2.1.321" };
+        h.installed.claude = { installed: true, version: CLAUDE_PIN };
         h.versions = { grok: "9.9.9", claude: "3.0.0" };
         await mount();
         await waitFor(() => expect(card("claude").textContent).toContain("upstream 3.0.0"));
@@ -544,7 +547,7 @@ describe("the latest versions", () => {
     });
 
     it("keeps a latest version a later check does not mention", async () => {
-        h.installed.claude = { installed: true, version: "2.1.321" };
+        h.installed.claude = { installed: true, version: CLAUDE_PIN };
         h.versions = { claude: "3.0.0" };
         await mount();
         await waitFor(() => expect(card("claude").textContent).toContain("upstream 3.0.0"));
@@ -559,7 +562,7 @@ describe("the latest versions", () => {
 
 describe("the count of tools that are behind", () => {
     it("is absent while nothing is behind its pin, including tools not found", async () => {
-        h.installed.claude = { installed: true, version: "2.1.321" };
+        h.installed.claude = { installed: true, version: CLAUDE_PIN };
         await mount();
         expect(screen.queryByText(/behind/)).toBeNull();
     });
@@ -569,8 +572,8 @@ describe("the count of tools that are behind", () => {
         await mount();
         const one = await screen.findByText("1 tool is behind");
         expect(one.closest(".ui-pill")).toHaveAttribute("title", expect.stringContaining("offers Update"));
-        expect(dot(card("claude"))).toHaveAccessibleName("Update available: 2.1.321");
-        expect(card("claude").textContent).toContain("2.1.321 available");
+        expect(dot(card("claude"))).toHaveAccessibleName(`Update available: ${CLAUDE_PIN}`);
+        expect(card("claude").textContent).toContain(`${CLAUDE_PIN} available`);
         cleanup();
         h.installed.codex = { installed: true, version: "0.1.0" };
         await mount();
@@ -596,7 +599,7 @@ describe("updating a tool that is behind its pin", () => {
     });
 
     it("offers nothing for a tool that is current or not installed", async () => {
-        h.installed.claude = { installed: true, version: "2.1.321" };
+        h.installed.claude = { installed: true, version: CLAUDE_PIN };
         await mount();
         fireEvent.click(card("claude"));
         fireEvent.click(card("codex"));
@@ -621,7 +624,7 @@ describe("installing and removing AgentMux's own copy of an agent CLI", () => {
     it("offers Install for a CLI AgentMux installs and has no copy of, npm or download", async () => {
         await mount();
         fireEvent.click(card("claude"));
-        expect((await screen.findByTestId("provider-install")).textContent).toBe("claude -> 2.1.321");
+        expect((await screen.findByTestId("provider-install")).textContent).toBe(`claude -> ${CLAUDE_PIN}`);
         fireEvent.click(card("claude"));
         fireEvent.click(card("grok"));
         expect((await screen.findByTestId("provider-install")).textContent).toMatch(/^grok -> \d/);
@@ -685,7 +688,7 @@ describe("a card's actions and details", () => {
     });
 
     it("lists a card's longer notes in its details, and only those that have one", async () => {
-        h.installed.claude = { installed: true, version: "2.1.321", path: "/c", source: "system_path" };
+        h.installed.claude = { installed: true, version: CLAUDE_PIN, path: "/c", source: "system_path" };
         await mount();
         open(card("claude"));
         expect(
