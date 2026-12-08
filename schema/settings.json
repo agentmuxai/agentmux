@@ -582,6 +582,7 @@
         },
         "window:zoom": {
           "type": "number",
+          "description": "The zoom of the window's title bar, status bar and pane headers (1 is 100%), as you last set it. AgentMux saves it when you zoom them, and a new window, a new tab or a restart starts at it.",
           "x-section": "Window",
           "default": 1
         },
