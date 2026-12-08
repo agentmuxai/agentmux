@@ -32,6 +32,27 @@ pub fn begin() {
     STOPPED_AT_MS.store(now_ms() as u64, Ordering::Relaxed);
 }
 
+/// The host answered. A restart is over once a host answers that was not the one just stopped, so
+/// the answer counts only after some seconds: right after the old host was told to stop it may still
+/// be the one answering. From then on the tray offers "Start AgentMux" the moment the host is gone again.
+pub fn host_reachable() {
+    let stopped_at = STOPPED_AT_MS.load(Ordering::Relaxed);
+    if over_by_answer(stopped_at, now_ms() as u64) {
+        STOPPED_AT_MS.store(0, Ordering::Relaxed);
+    }
+}
+
+/// How long after the old host was stopped a host that answers is taken to be its replacement.
+///
+/// Longer than the time the supervisor lets a stopped host take before it starts the replacement
+/// (`host_stop_wait::REPLACE_AFTER`, 10 s), with a margin: until then the host that answers can be the
+/// slow-to-stop old one.
+const SETTLE_MS: u64 = 15_000;
+
+fn over_by_answer(stopped_at_ms: u64, now_ms: u64) -> bool {
+    stopped_at_ms != 0 && now_ms.saturating_sub(stopped_at_ms) >= SETTLE_MS
+}
+
 /// Is a restart under way?
 pub fn under_way() -> bool {
     under_way_at(STOPPED_AT_MS.load(Ordering::Relaxed), now_ms() as u64)
@@ -87,6 +108,26 @@ mod tests {
         assert!(under_way_at(10_000, 10_000));
         assert!(under_way_at(10_000, 10_000 + UNDER_WAY_MS - 1));
         assert!(!under_way_at(10_000, 10_000 + UNDER_WAY_MS));
+    }
+
+    #[test]
+    fn a_host_that_answers_after_the_old_one_was_stopped_ends_the_restart() {
+        assert!(!over_by_answer(10_000, 10_000 + SETTLE_MS - 1), "the old host may still be the one answering");
+        assert!(over_by_answer(10_000, 10_000 + SETTLE_MS));
+        assert!(!over_by_answer(0, 99_000), "no restart to end");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_settle_time_outlasts_the_time_a_stopped_host_is_given_to_go() {
+        assert!(SETTLE_MS > crate::host_stop_wait::REPLACE_AFTER.as_millis() as u64);
+    }
+
+    #[test]
+    fn once_the_restart_is_over_the_label_goes_back_to_start() {
+        // `under_way_at` with the stored time cleared to 0.
+        assert!(!under_way_at(0, 20_000));
+        assert_eq!(first_item_label(false, under_way_at(0, 20_000)), "Start AgentMux");
     }
 
     #[test]

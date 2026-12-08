@@ -613,6 +613,7 @@ pub(crate) async fn run_unix(
                 host_kill_at = None;
                 if std::mem::replace(&mut srv_recycle_kill, false) {
                     log("CEF host stopped for the srv restart — relaunching it against the new srv");
+                    crate::host_quit::forget_dead_host_windows(&state).await;
                     match spawn_host_unix(real_exe, args, &srv.result, &host_env, host_degraded) {
                         Some(c) => {
                             host_child = c;
@@ -652,6 +653,7 @@ pub(crate) async fn run_unix(
                     log(&super::final_host_exit_line(code));
                     break code;
                 }
+                crate::host_quit::forget_dead_host_windows(&state).await;
                 // Classify system-OOM (wait it out) vs a genuine host fault
                 // (existing fast budget), mirroring run_windows. SPEC_MEMORY_
                 // PRESSURE_SUPERVISION_2026_06_16 §5.B. On Linux a kernel-OOM-kill
