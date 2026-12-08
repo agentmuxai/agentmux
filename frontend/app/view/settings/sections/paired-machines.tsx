@@ -54,7 +54,7 @@ export function PairedMachines(props: { state?: PairingState }): JSX.Element {
     if (!state) return <></>;
     const actor = createActor(state);
     return (
-        <div id={`setting-${PAIRED_MACHINES_SETTING.id}`} class="setting-row">
+        <div id={`setting-${PAIRED_MACHINES_SETTING.id}`} class="setting-row" data-operator-only="">
             <div class="setting-devices-description">{PAIRED_MACHINES_SETTING.description}</div>
             <Show when={state.error()}>
                 <div class="settings-config-error" role="alert">
