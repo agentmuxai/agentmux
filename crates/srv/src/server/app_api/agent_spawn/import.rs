@@ -19,10 +19,11 @@ use std::path::PathBuf;
 use agentmux_common::api_types::ImportAgentRequest;
 
 use super::*;
-use crate::backend::agent_archive::definition::{ParsedDefinition, PortableDefinition};
+use crate::backend::agent_archive::definition::{arriving_cli_source, ParsedDefinition, PortableDefinition};
 use crate::backend::agent_archive::manifest::Manifest;
 use crate::backend::agent_archive::place::{self, NoteFacts};
 use crate::backend::agent_archive::{ArchiveReader, Limits, SignatureState};
+use crate::backend::storage::agent_cli_source::AgentCliSource;
 
 pub(crate) mod moved;
 mod origin;
@@ -77,6 +78,8 @@ struct Plan {
     origin: Origin,
     /// Whether it runs in a container here (step F): the archive's own runtime unless one was asked for.
     container: bool,
+    /// Which copy of its harness's CLI the agent runs here: the computer's own only where this computer can honour it.
+    cli_source: AgentCliSource,
 }
 
 /// What the archive says of where it is from, in words: "verified" only when a pin here holds the key that signed it. What the
@@ -173,6 +176,11 @@ fn load(path: &std::path::Path) -> Result<Loaded, SpawnError> {
 }
 
 fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&str>, at: &Where) -> Result<Plan, SpawnError> {
+    make_plan_on(state, loaded, mode, asked_name, at, crate::backend::omarchy::Roots::here().is_omarchy())
+}
+
+/// [`make_plan`] for a computer that is, or is not, Omarchy.
+fn make_plan_on(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&str>, at: &Where, omarchy_here: bool) -> Result<Plan, SpawnError> {
     let definition = loaded.parsed.definition.clone();
     let mut blockers = Vec::new();
     let mut warnings = Vec::new();
@@ -236,6 +244,8 @@ fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&
             definition.harness
         ));
     }
+    let (cli_source, cli_note) = arriving_cli_source(definition.cli_source.as_deref(), &definition.harness, omarchy_here);
+    warnings.extend(cli_note);
     if !definition.parent_id.is_empty() {
         warnings.push("it was a fork or a worker of another agent; that link is not carried".to_string());
     }
@@ -259,7 +269,7 @@ fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&
             sessions.push((part.path.clone(), part.size));
         }
     }
-    Ok(Plan { mode, uid, name, definition, blockers, warnings, memory, sessions, route_line, origin, container: at.container })
+    Ok(Plan { mode, uid, name, definition, blockers, warnings, memory, sessions, route_line, origin, container: at.container, cli_source })
 }
 
 /// What `apply` made beyond the plan.
@@ -370,6 +380,12 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
         return Err(fail(format!("the agent could not be made: {e}")));
     }
     extra.slug = def.slug.clone();
+    if plan.cli_source == AgentCliSource::System {
+        // Not kept is said, and the agent runs AgentMux's own copy, which is what its label then says.
+        if let Err(e) = state.mstore.agent_cli_source_set(&plan.uid, AgentCliSource::System) {
+            extra.warnings.push(format!("it could not be set to run the copy already on this computer, so it runs AgentMux's own copy: {e}"));
+        }
+    }
     if let Some(r) = &plan.definition.route {
         match crate::backend::model_gateway::launch::set_choice(&state.mstore, &plan.uid, &plan.definition.harness, &r.route, &r.model) {
             Ok(c) => extra.route = Some((c.route, c.model)),
@@ -464,6 +480,7 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
         "dropped_settings": loaded.parsed.dropped,
         "blockers": plan.blockers,
         "warnings": warnings,
+        "cli_source": if plan.cli_source == AgentCliSource::System { "system" } else { "managed" },
         "history_note": "The history is carried as it is: a secret that was pasted into a conversation and is not a value AgentMux holds is in it.",
     });
     if let Some(e) = extra {
@@ -483,3 +500,7 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
     }
     out
 }
+
+#[cfg(test)]
+#[path = "import/cli_source_tests.rs"]
+mod cli_source_tests;
