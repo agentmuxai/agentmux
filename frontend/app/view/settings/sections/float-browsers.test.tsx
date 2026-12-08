@@ -28,7 +28,7 @@ afterEach(() => {
 describe("Agent browsers float in Settings", () => {
     it("is off until the person turns it on, and turning it on writes agent:floatbrowsers", () => {
         render(() => <AgentsSection />);
-        expect(screen.getByText("Agent browsers float")).toBeTruthy();
+        expect(screen.getByText((_, el) => el?.classList.contains("ui-field-label") && el.textContent === "Agent browsers float")).toBeTruthy();
         expect(floatSwitch()?.getAttribute("aria-checked")).toBe("false");
         fireEvent.click(floatSwitch()!);
         expect(setConfig).toHaveBeenCalledWith({}, { "agent:floatbrowsers": true });

@@ -489,6 +489,12 @@
         }
     }
 
+    // The heading's mark joins the label's last word (a Field that asks for `info="heading"`), so the two wrap down
+    // together and the mark is never alone on a line of its own.
+    .ui-field-label-tail {
+        white-space: nowrap;
+    }
+
     > .ui-field-control {
         flex: 0 1 auto;
         align-items: flex-end;
@@ -545,6 +551,11 @@
     border: 1px solid currentColor;
     border-radius: 50%;
     cursor: help;
+
+    // Drawn rather than text, so the mark adds no text to a label it sits in (a heading's last word).
+    &::before {
+        content: "i";
+    }
 }
 
 .ui-field-tip {

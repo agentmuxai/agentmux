@@ -146,7 +146,11 @@
         display: inline;
     }
 
-    .ui-field-heading > .ui-field-info {
+    // The mark travels with the label's last word (Field wraps the two in `.ui-field-label-tail`), so a last word that
+    // fills the line takes the mark down with it instead of leaving the mark alone on the next line. The gap is the
+    // same whether the mark sits inside the label's tail or, for a label that is not text, beside the heading.
+    .ui-field-heading > .ui-field-info,
+    .ui-field-heading > .ui-field-label > .ui-field-label-tail > .ui-field-info {
         margin-left: var(--space-1-5);
         vertical-align: middle;
     }

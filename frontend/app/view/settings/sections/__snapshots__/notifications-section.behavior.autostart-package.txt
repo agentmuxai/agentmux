@@ -6,10 +6,11 @@ getAutostartStatus
       <div class="ui-field-compact-row">
         <div class="ui-field-heading">
           <label id="ui-field-label-cl-N" class="ui-field-label">
-            "Start at login"
+            "Start at"
+            <span class="ui-field-label-tail">
+              "login"
+              <button type="button" class="ui-field-info" aria-hidden="true">
           <span class="setting-saved" role="status" aria-live="polite">
-          <button type="button" class="ui-field-info" aria-hidden="true">
-            "i"
         <div class="ui-field-control">
           <div class="setting-control-pair">
             <div data-stand="ToggleControl" data-checked="true">
@@ -25,10 +26,11 @@ getAutostartStatus
       <div class="ui-field-compact-row">
         <div class="ui-field-heading">
           <label id="ui-field-label-cl-N" class="ui-field-label">
-            "Start at login"
+            "Start at"
+            <span class="ui-field-label-tail">
+              "login"
+              <button type="button" class="ui-field-info" aria-hidden="true">
           <span class="setting-saved" role="status" aria-live="polite">
-          <button type="button" class="ui-field-info" aria-hidden="true">
-            "i"
         <div class="ui-field-control">
           <div class="setting-control-pair">
             <div data-stand="ToggleControl" data-checked="true">
@@ -44,10 +46,11 @@ getAutostartStatus
       <div class="ui-field-compact-row">
         <div class="ui-field-heading">
           <label id="ui-field-label-cl-N" class="ui-field-label">
-            "Start at login"
+            "Start at"
+            <span class="ui-field-label-tail">
+              "login"
+              <button type="button" class="ui-field-info" aria-hidden="true">
           <span class="setting-saved" role="status" aria-live="polite">
-          <button type="button" class="ui-field-info" aria-hidden="true">
-            "i"
         <div class="ui-field-control">
           <div class="setting-control-pair">
             <div data-stand="ToggleControl" data-checked="true">

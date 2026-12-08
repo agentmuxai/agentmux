@@ -18,10 +18,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Font size"
+                "Font"
+                <span class="ui-field-label-tail">
+                  "size"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number\\\"\",\"max\":\"32\",\"min\":\"8\",\"parse\":\"\\\"int\\\"\",\"step\":\"1\",\"value\":\"15\"}">
                 <span data-cb="onChange">
@@ -34,10 +35,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Font family"
+                "Font"
+                <span class="ui-field-label-tail">
+                  "family"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <input data-stand="TextInput" class="setting-text" type="text" placeholder="Hack, Consolas, monospace" prop-value="">
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
@@ -48,10 +50,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Scrollback lines"
+                "Scrollback"
+                <span class="ui-field-label-tail">
+                  "lines"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"max\":\"100000\",\"min\":\"1000\",\"parse\":\"\\\"int\\\"\",\"step\":\"1000\",\"value\":\"2000\"}">
                 <span data-cb="onChange">
@@ -64,10 +67,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Copy on select"
+                "Copy on"
+                <span class="ui-field-label-tail">
+                  "select"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
@@ -80,10 +84,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Shift+Enter → new line"
+                "Shift+Enter → new"
+                <span class="ui-field-label-tail">
+                  "line"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
@@ -96,10 +101,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Option as Meta (macOS)"
+                "Option as Meta"
+                <span class="ui-field-label-tail">
+                  "(macOS)"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
@@ -112,10 +118,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Keep SSH sessions alive"
+                "Keep SSH sessions"
+                <span class="ui-field-label-tail">
+                  "alive"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="Select" data-props="{\"class\":\"\\\"setting-select\\\"\",\"value\":\"\\\"auto\\\"\"}">
                 <span data-cb="onChange">
@@ -137,10 +144,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Fall back to tmux"
+                "Fall back to"
+                <span class="ui-field-label-tail">
+                  "tmux"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -156,10 +164,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Where tmux is"
+                "Where tmux"
+                <span class="ui-field-label-tail">
+                  "is"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <input data-stand="TextInput" class="setting-text" type="text" placeholder="/opt/homebrew/bin/tmux" prop-value="">
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
@@ -173,10 +182,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Install the helper on new hosts"
+                "Install the helper on new"
+                <span class="ui-field-label-tail">
+                  "hosts"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="Select" data-props="{\"class\":\"\\\"setting-select\\\"\",\"value\":\"\\\"ask\\\"\"}">
                 <span data-cb="onChange">
@@ -198,10 +208,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Bracketed paste"
+                "Bracketed"
+                <span class="ui-field-label-tail">
+                  "paste"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -214,10 +225,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Terminal transparency"
+                "Terminal"
+                <span class="ui-field-label-tail">
+                  "transparency"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="SliderControl" data-props="{\"max\":\"1\",\"min\":\"0\",\"step\":\"0.05\",\"value\":\"0.5\"}">
                 <span data-cb="onChange">
@@ -230,10 +242,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Scroll sensitivity"
+                "Scroll"
+                <span class="ui-field-label-tail">
+                  "sensitivity"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"max\":\"10\",\"min\":\"0.1\",\"step\":\"0.1\",\"value\":\"1\"}">
                 <span data-cb="onChange">
@@ -246,10 +259,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Show CPU/mem badge"
+                "Show CPU/mem"
+                <span class="ui-field-label-tail">
+                  "badge"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -262,10 +276,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Predictive echo"
+                "Predictive"
+                <span class="ui-field-label-tail">
+                  "echo"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -278,10 +293,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Predictive echo threshold"
+                "Predictive echo"
+                <span class="ui-field-label-tail">
+                  "threshold"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"1\",\"value\":\"0\"}">
                 <span data-cb="onChange">
@@ -294,10 +310,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Agent max runtime"
+                "Agent max"
+                <span class="ui-field-label-tail">
+                  "runtime"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"0.5\",\"value\":\"0\"}">
                 <span data-cb="onChange">
@@ -310,10 +327,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Agent idle timeout"
+                "Agent idle"
+                <span class="ui-field-label-tail">
+                  "timeout"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"1\",\"value\":\"0\"}">
                 <span data-cb="onChange">

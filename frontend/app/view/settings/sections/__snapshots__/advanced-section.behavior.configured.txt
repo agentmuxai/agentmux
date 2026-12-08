@@ -9,10 +9,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Disable WebGL rendering"
+                "Disable WebGL"
+                <span class="ui-field-label-tail">
+                  "rendering"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -27,10 +28,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Auto-answer timeout"
+                "Auto-answer"
+                <span class="ui-field-label-tail">
+                  "timeout"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"1\",\"step\":\"1\",\"value\":\"45\"}">
                 <span data-cb="onChange">
@@ -43,10 +45,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Compact agents at"
+                "Compact agents"
+                <span class="ui-field-label-tail">
+                  "at"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"50\",\"value\":\"400\"}">
                 <span data-cb="onChange">
@@ -59,10 +62,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "OpenRouter daily cap"
+                "OpenRouter daily"
+                <span class="ui-field-label-tail">
+                  "cap"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"1\",\"value\":\"0\"}">
                 <span data-cb="onChange">
@@ -75,10 +79,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Bedrock daily cap"
+                "Bedrock daily"
+                <span class="ui-field-label-tail">
+                  "cap"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"1\",\"value\":\"50\"}">
                 <span data-cb="onChange">
@@ -91,10 +96,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Anthropic API key daily cap"
+                "Anthropic API key daily"
+                <span class="ui-field-label-tail">
+                  "cap"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"1\",\"value\":\"500\"}">
                 <span data-cb="onChange">
@@ -110,10 +116,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Bedrock region"
+                "Bedrock"
+                <span class="ui-field-label-tail">
+                  "region"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <input data-stand="TextInput" class="setting-number setting-number--wide" placeholder="us-east-1" value="eu-west-1">
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
@@ -124,10 +131,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Bedrock profile"
+                "Bedrock"
+                <span class="ui-field-label-tail">
+                  "profile"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div role="radiogroup" class="ui-segmented" aria-label="Bedrock profile" aria-describedby="ui-field-desc-cl-N">
                 <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
@@ -142,10 +150,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Preview scroll skid"
+                "Preview scroll"
+                <span class="ui-field-label-tail">
+                  "skid"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number\\\"\",\"max\":\"10\",\"min\":\"0\",\"parse\":\"\\\"int\\\"\",\"step\":\"1\",\"value\":\"7\"}">
                 <span data-cb="onChange">
@@ -158,10 +167,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Container agents' memory"
+                "Container agents'"
+                <span class="ui-field-label-tail">
+                  "memory"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <input data-stand="TextInput" class="setting-number setting-number--wide" placeholder="auto" value="4096">
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
@@ -172,10 +182,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Container agents' CPUs"
+                "Container agents'"
+                <span class="ui-field-label-tail">
+                  "CPUs"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <input data-stand="TextInput" class="setting-number setting-number--wide" placeholder="auto" value="0">
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
@@ -186,10 +197,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Sub-agent model"
+                "Sub-agent"
+                <span class="ui-field-label-tail">
+                  "model"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <input data-stand="TextInput" class="setting-number setting-number--wide" placeholder="sonnet" value="opus">
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
@@ -200,10 +212,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Explore sub-agent model"
+                "Explore sub-agent"
+                <span class="ui-field-label-tail">
+                  "model"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <input data-stand="TextInput" class="setting-number setting-number--wide" placeholder="haiku" value="inherit">
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
@@ -214,10 +227,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Suggest compacting"
+                "Suggest"
+                <span class="ui-field-label-tail">
+                  "compacting"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
@@ -230,10 +244,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Overlap notes"
+                "Overlap"
+                <span class="ui-field-label-tail">
+                  "notes"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
@@ -246,10 +261,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Retry after the API is back"
+                "Retry after the API is"
+                <span class="ui-field-label-tail">
+                  "back"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
@@ -262,10 +278,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Remind idle agents of their backlog"
+                "Remind idle agents of their"
+                <span class="ui-field-label-tail">
+                  "backlog"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
@@ -280,10 +297,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Sample interval"
+                "Sample"
+                <span class="ui-field-label-tail">
+                  "interval"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"1\",\"step\":\"1\",\"value\":\"5\"}">
                 <span data-cb="onChange">
@@ -296,10 +314,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "History length"
+                "History"
+                <span class="ui-field-label-tail">
+                  "length"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"max\":\"1024\",\"min\":\"30\",\"parse\":\"\\\"int\\\"\",\"step\":\"1\",\"value\":\"300\"}">
                 <span data-cb="onChange">
@@ -314,10 +333,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Enable file drop"
+                "Enable file"
+                <span class="ui-field-label-tail">
+                  "drop"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
@@ -330,10 +350,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Insert reference token"
+                "Insert reference"
+                <span class="ui-field-label-tail">
+                  "token"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
@@ -346,10 +367,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Max concurrent uploads"
+                "Max concurrent"
+                <span class="ui-field-label-tail">
+                  "uploads"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <input data-stand="TextInput" class="setting-number setting-number--wide" type="number" min="1" placeholder="unlimited" value="3">
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
@@ -377,9 +399,10 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Where history is kept"
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
+                "Where history is"
+                <span class="ui-field-label-tail">
+                  "kept"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
             <div class="ui-field-control">
               <button type="button" class="ui-button ui-tone-neutral">
                 "Open Storage"
@@ -393,10 +416,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Dev mode"
+                "Dev"
+                <span class="ui-field-label-tail">
+                  "mode"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">

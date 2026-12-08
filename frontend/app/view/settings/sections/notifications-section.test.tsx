@@ -46,7 +46,7 @@ function useHost(caps: Partial<HostCaps> = { tray: true, autostart: true }) {
 }
 
 function toggleFor(label: string): HTMLElement {
-    const row = screen.getByText(label).closest(".setting-row");
+    const row = screen.getByText((_, el) => el?.classList.contains("ui-field-label") && el.textContent === label).closest(".setting-row");
     expect(row).not.toBeNull();
     return row!.querySelector('[role="switch"]') as HTMLElement;
 }
@@ -213,14 +213,14 @@ describe("Notifications & Tray — a host without a tray or login entries", () =
         expect(screen.queryByText("Start at login")).toBeNull();
         expect(screen.queryByText("System tray")).toBeNull();
         // The rest of the section is still there.
-        expect(screen.getByText("Desktop notifications")).toBeTruthy();
+        expect(screen.getByText((_, el) => el?.classList.contains("ui-field-label") && el.textContent === "Desktop notifications")).toBeTruthy();
     });
 
     it("shows only what the host has", () => {
         useHost({ tray: true });
         render(() => <NotificationsSection />);
-        expect(screen.getByText("Show icon in the system tray")).toBeTruthy();
-        expect(screen.getByText("Keep running after all windows are closed")).toBeTruthy();
+        expect(screen.getByText((_, el) => el?.classList.contains("ui-field-label") && el.textContent === "Show icon in the system tray")).toBeTruthy();
+        expect(screen.getByText((_, el) => el?.classList.contains("ui-field-label") && el.textContent === "Keep running after all windows are closed")).toBeTruthy();
         expect(screen.queryByText("Start at login")).toBeNull();
         expect(screen.getByText("System tray")).toBeTruthy();
     });

@@ -37,13 +37,19 @@ const SWATCHES =
     `<div class="setting-widget-color"><span>Chip</span><div class="palette-swatches">${"<i></i>".repeat(15)}</div>` +
     `<button class="ui-button">Reset</button></div>`;
 
-/** A row as Settings builds it: a compact Field, with the (i) inside the heading, after the label. */
-const compactField = (label: string, control: string, description = "Words that explain it") =>
-    `<div class="setting-row"><div class="ui-field ui-field--compact"><div class="ui-field-compact-anchor">` +
-    `<div class="ui-field-compact-row"><div class="ui-field-heading"><label class="ui-field-label">${label}</label>` +
-    `<button class="ui-field-info" aria-hidden="true" tabindex="-1">i</button></div>` +
-    `<div class="ui-field-control">${control}</div></div></div>` +
-    `<div class="ui-field-description ui-field-description--sr">${description}</div></div></div>`;
+/** A row as Settings builds it: a compact Field, with the (i) inside the heading, joined to the label's last word. */
+const compactField = (label: string, control: string, description = "Words that explain it") => {
+    const m = /\S+$/.exec(label);
+    const head = m ? label.slice(0, m.index) : "";
+    const tail = m ? m[0] : label;
+    return (
+        `<div class="setting-row"><div class="ui-field ui-field--compact"><div class="ui-field-compact-anchor">` +
+        `<div class="ui-field-compact-row"><div class="ui-field-heading"><label class="ui-field-label">${head}` +
+        `<span class="ui-field-label-tail">${tail}<button class="ui-field-info" aria-hidden="true" tabindex="-1"></button></span></label></div>` +
+        `<div class="ui-field-control">${control}</div></div></div>` +
+        `<div class="ui-field-description ui-field-description--sr">${description}</div></div></div>`
+    );
+};
 
 /** A section of 6 groups: a header, then 3 to 5 rows, so a column could end on a header if nothing kept it with its row. */
 function flowSection(rows = 24): string {
@@ -112,10 +118,11 @@ for (const pane of document.querySelectorAll("[data-case]")) {
         return {
             h: Math.round(row.getBoundingClientRect().height),
             inline: lr && cr ? Math.abs(lr.top - cr.top) <= 8 : null,
-            infoAfterLabel: ir && lr ? ir.left >= lr.right - 0.5 : null,
+
             controlBasis: control ? getComputedStyle(control).flexBasis : null,
             labelTop: lr ? Math.round(lr.top) : null,
             labelRight: lr ? Math.round(lr.right) : null,
+            labelLineTop: label && label.getClientRects().length ? Math.round(label.getClientRects()[label.getClientRects().length - 1].top) : null,
             infoTop: ir ? Math.round(ir.top) : null,
             infoLeft: ir ? Math.round(ir.left) : null,
         };
@@ -154,10 +161,11 @@ interface Measured {
     rowLayout: Array<{
         h: number;
         inline: boolean | null;
-        infoAfterLabel: boolean | null;
+
         controlBasis: string | null;
         labelTop: number | null;
         labelRight: number | null;
+        labelLineTop: number | null;
         infoTop: number | null;
         infoLeft: number | null;
     }>;
@@ -254,7 +262,7 @@ describe.skipIf(!BROWSER)("settings columns", () => {
     // The operator's report (2026-12-08, Settings > Paired devices at about 460px): a boolean row took three lines —
     // the label, the switch, then the (i) alone. A small control keeps the label's line at every width now; only a
     // control that needs the width takes a line of its own.
-    it("keeps a switch and a number field on the label's line at every width, with the (i) after the heading", async () => {
+    it("keeps a switch and a number field on the label's line at every width, with the (i) on the label's last line", async () => {
         const body =
             compactField("Word wrap", TOGGLE) +
             compactField("Scrollback lines", NUMBER) +
@@ -271,7 +279,14 @@ describe.skipIf(!BROWSER)("settings columns", () => {
         ]);
         for (const w of ["w260", "w360", "w470", "w900"]) {
             expect(r[w].rowLayout[0].inline, `${w}: the switch is on the label's line`).toBe(true);
-            expect(r[w].rowLayout[0].infoAfterLabel, `${w}: the (i) follows the heading`).toBe(true);
+            // The mark never takes a line of its own: it sits on the label's last line, even when that line's last word
+            // fills it (the look check, 2026-12-08). A mark wrapped alone would start a line of its own, a line height
+            // below the label's last line.
+            for (const [i, row] of r[w].rowLayout.entries()) {
+                if (row.infoTop == null || row.labelLineTop == null) continue;
+                expect(row.infoTop - row.labelLineTop, `${w} row ${i}: the (i) is not alone on its own line`).toBeLessThan(10);
+            }
+
             // One line: the label's line box plus the row's 2px padding either side.
             expect(r[w].rowLayout[0].h, `${w}: the switch row is one line`).toBeLessThanOrEqual(30);
             expect(r[w].rowLayout[1].inline, `${w}: the number field is on the label's line`).toBe(true);
@@ -287,7 +302,7 @@ describe.skipIf(!BROWSER)("settings columns", () => {
         for (const w of ["w260", "w360"]) {
             const row = r[w].rowLayout[3];
             expect(row.controlBasis, `${w}: the switch stays on the heading's line`).not.toBe("100%");
-            expect(row.infoLeft!, `${w}: the mark is inside the heading's column`).toBeLessThan(row.labelRight! - 0.5);
+
             expect(row.infoTop!, `${w}: the mark is on a later line, after the wrapped text`).toBeGreaterThan(
                 row.labelTop! + 8
             );

@@ -7,10 +7,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Notification sounds"
+                "Notification"
+                <span class="ui-field-label-tail">
+                  "sounds"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
@@ -25,10 +26,10 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Enable"
+                <span class="ui-field-label-tail">
+                  "Enable"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
@@ -43,10 +44,10 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Enable"
+                <span class="ui-field-label-tail">
+                  "Enable"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
@@ -59,10 +60,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Toast when an agent waits"
+                "Toast when an agent"
+                <span class="ui-field-label-tail">
+                  "waits"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -77,10 +79,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Shutdown warning chime"
+                "Shutdown warning"
+                <span class="ui-field-label-tail">
+                  "chime"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -96,10 +99,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Notification sounds"
+                "Notification"
+                <span class="ui-field-label-tail">
+                  "sounds"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -124,10 +128,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Suppress when focused"
+                "Suppress when"
+                <span class="ui-field-label-tail">
+                  "focused"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -140,10 +145,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Flash the tab and pane when a sound plays"
+                "Flash the tab and pane when a sound"
+                <span class="ui-field-label-tail">
+                  "plays"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -156,10 +162,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Turn complete"
+                "Turn"
+                <span class="ui-field-label-tail">
+                  "complete"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -172,10 +179,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Turn error"
+                "Turn"
+                <span class="ui-field-label-tail">
+                  "error"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -188,10 +196,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Turn interrupted"
+                "Turn"
+                <span class="ui-field-label-tail">
+                  "interrupted"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -204,10 +213,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Message accepted"
+                "Message"
+                <span class="ui-field-label-tail">
+                  "accepted"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -220,10 +230,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Message rejected"
+                "Message"
+                <span class="ui-field-label-tail">
+                  "rejected"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -238,10 +249,10 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Enable"
+                <span class="ui-field-label-tail">
+                  "Enable"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
@@ -256,10 +267,10 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Enable"
+                <span class="ui-field-label-tail">
+                  "Enable"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
@@ -272,10 +283,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Toast when an agent waits"
+                "Toast when an agent"
+                <span class="ui-field-label-tail">
+                  "waits"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -290,10 +302,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Shutdown warning chime"
+                "Shutdown warning"
+                <span class="ui-field-label-tail">
+                  "chime"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -309,10 +322,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Notification sounds"
+                "Notification"
+                <span class="ui-field-label-tail">
+                  "sounds"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
@@ -327,10 +341,10 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Enable"
+                <span class="ui-field-label-tail">
+                  "Enable"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -355,10 +369,10 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Scope"
+                <span class="ui-field-label-tail">
+                  "Scope"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="Select" data-props="{\"class\":\"\\\"setting-select\\\"\",\"value\":\"\\\"all\\\"\"}">
                 <span data-cb="onChange">
@@ -377,10 +391,10 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Enable"
+                <span class="ui-field-label-tail">
+                  "Enable"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -405,10 +419,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Browser hand-offs and approvals"
+                "Browser hand-offs and"
+                <span class="ui-field-label-tail">
+                  "approvals"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -421,10 +436,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Toast when an agent waits"
+                "Toast when an agent"
+                <span class="ui-field-label-tail">
+                  "waits"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -439,10 +455,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Shutdown warning chime"
+                "Shutdown warning"
+                <span class="ui-field-label-tail">
+                  "chime"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -458,10 +475,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Notification sounds"
+                "Notification"
+                <span class="ui-field-label-tail">
+                  "sounds"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -486,10 +504,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Suppress when focused"
+                "Suppress when"
+                <span class="ui-field-label-tail">
+                  "focused"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -502,10 +521,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Flash the tab and pane when a sound plays"
+                "Flash the tab and pane when a sound"
+                <span class="ui-field-label-tail">
+                  "plays"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -518,10 +538,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Turn complete"
+                "Turn"
+                <span class="ui-field-label-tail">
+                  "complete"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -534,10 +555,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Turn error"
+                "Turn"
+                <span class="ui-field-label-tail">
+                  "error"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -550,10 +572,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Turn interrupted"
+                "Turn"
+                <span class="ui-field-label-tail">
+                  "interrupted"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -566,10 +589,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Message accepted"
+                "Message"
+                <span class="ui-field-label-tail">
+                  "accepted"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -582,10 +606,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Message rejected"
+                "Message"
+                <span class="ui-field-label-tail">
+                  "rejected"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -600,10 +625,10 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Enable"
+                <span class="ui-field-label-tail">
+                  "Enable"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -628,10 +653,10 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Scope"
+                <span class="ui-field-label-tail">
+                  "Scope"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="Select" data-props="{\"class\":\"\\\"setting-select\\\"\",\"value\":\"\\\"all\\\"\"}">
                 <span data-cb="onChange">
@@ -650,10 +675,10 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Enable"
+                <span class="ui-field-label-tail">
+                  "Enable"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -678,10 +703,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Browser hand-offs and approvals"
+                "Browser hand-offs and"
+                <span class="ui-field-label-tail">
+                  "approvals"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -694,10 +720,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Toast when an agent waits"
+                "Toast when an agent"
+                <span class="ui-field-label-tail">
+                  "waits"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -712,10 +739,11 @@
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Shutdown warning chime"
+                "Shutdown warning"
+                <span class="ui-field-label-tail">
+                  "chime"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">

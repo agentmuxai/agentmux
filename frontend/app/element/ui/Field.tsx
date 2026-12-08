@@ -164,7 +164,7 @@ function InfoMark(props: { onToggle: () => void }): JSX.Element {
             onMouseDown={(e) => e.preventDefault()}
             onClick={props.onToggle}
         >
-            i
+            {/* The glyph is drawn by `.ui-field-info::before`, so the mark adds nothing to the label's text. */}
         </button>
     );
 }
@@ -194,6 +194,17 @@ function HiddenDescription(props: { id: string; children: JSX.Element }): JSX.El
 }
 
 /**
+ * A text label split into everything before its last word and that word, so the mark can travel with the last word
+ * (see CompactRowContent). A label that is not text cannot be split.
+ */
+function splitLastWord(label: JSX.Element): { head: string; tail: string } | null {
+    if (typeof label !== "string") return null;
+    const m = /\S+$/.exec(label);
+    if (!m) return null;
+    return { head: label.slice(0, m.index), tail: m[0] };
+}
+
+/**
  * The compact row's content: the heading (the label, any adornment, and — when the Field asks for it — the mark that
  * opens the explanation), the control, and the mark alone at the row's end when it does not follow the heading.
  */
@@ -204,6 +215,9 @@ function CompactRowContent(p: { parts: FieldParts; ghosted: () => boolean; onTog
     // are then one item, so a long heading wraps its text instead of pushing the mark (and the control) onto lines of
     // their own. A ghosted heading is only the control's hidden name, so the mark stays at the row's end.
     const inHeading = () => field().info === "heading" && !p.ghosted();
+    // With a text label the mark joins the label's last word, so a last word that fills the line takes the mark down
+    // with it instead of leaving the mark alone on the next line (the look check, 2026-12-08).
+    const tail = () => (inHeading() && field().description != null ? splitLastWord(field().label) : null);
     return (
         <div class="ui-field-compact-row">
             <div class={clsx("ui-field-heading", p.ghosted() && "ui-field-heading--ghosted")}>
@@ -214,10 +228,20 @@ function CompactRowContent(p: { parts: FieldParts; ghosted: () => boolean; onTog
                     id={labelId}
                     for={p.parts.id()}
                 >
-                    {field().label}
+                    <Show when={tail()} fallback={field().label}>
+                        {(t) => (
+                            <>
+                                {t().head}
+                                <span class="ui-field-label-tail">
+                                    {t().tail}
+                                    <InfoMark onToggle={p.onToggle} />
+                                </span>
+                            </>
+                        )}
+                    </Show>
                 </label>
                 {field().adornment}
-                <Show when={field().description != null && inHeading()}>
+                <Show when={field().description != null && inHeading() && tail() == null}>
                     <InfoMark onToggle={p.onToggle} />
                 </Show>
             </div>

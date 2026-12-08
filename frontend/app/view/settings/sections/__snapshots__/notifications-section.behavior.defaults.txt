@@ -10,10 +10,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Desktop notifications"
+                "Desktop"
+                <span class="ui-field-label-tail">
+                  "notifications"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -26,10 +27,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "When to notify"
+                "When to"
+                <span class="ui-field-label-tail">
+                  "notify"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="Select" data-props="{\"class\":\"\\\"setting-select\\\"\",\"value\":\"\\\"unfocused\\\"\"}">
                 <span data-cb="onChange">
@@ -48,10 +50,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Agent has a question"
+                "Agent has a"
+                <span class="ui-field-label-tail">
+                  "question"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -64,10 +67,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Agent finished"
+                "Agent"
+                <span class="ui-field-label-tail">
+                  "finished"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -80,10 +84,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Also for turns you didn't start"
+                "Also for turns you didn't"
+                <span class="ui-field-label-tail">
+                  "start"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
@@ -96,10 +101,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Agent stopped with an error"
+                "Agent stopped with an"
+                <span class="ui-field-label-tail">
+                  "error"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -112,10 +118,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Agent stopped unexpectedly"
+                "Agent stopped"
+                <span class="ui-field-label-tail">
+                  "unexpectedly"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -128,10 +135,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Message needs your review"
+                "Message needs your"
+                <span class="ui-field-label-tail">
+                  "review"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -144,10 +152,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Signed out of AgentMux Cloud"
+                "Signed out of AgentMux"
+                <span class="ui-field-label-tail">
+                  "Cloud"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -160,10 +169,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Agents out of quota or signed out"
+                "Agents out of quota or signed"
+                <span class="ui-field-label-tail">
+                  "out"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -176,10 +186,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "A job failed"
+                "A job"
+                <span class="ui-field-label-tail">
+                  "failed"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -192,10 +203,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "A Vault entry is expiring"
+                "A Vault entry is"
+                <span class="ui-field-label-tail">
+                  "expiring"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -208,10 +220,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Show what the agent is working on"
+                "Show what the agent is working"
+                <span class="ui-field-label-tail">
+                  "on"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -224,10 +237,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Badge the taskbar button"
+                "Badge the taskbar"
+                <span class="ui-field-label-tail">
+                  "button"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -240,10 +254,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Quiet hours"
+                "Quiet"
+                <span class="ui-field-label-tail">
+                  "hours"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <input data-stand="TextInput" class="setting-text" type="text" placeholder="22:00-08:00" prop-value="">
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
@@ -254,10 +269,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "While paused, still alert when an agent needs me"
+                "While paused, still alert when an agent needs"
+                <span class="ui-field-label-tail">
+                  "me"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
@@ -270,10 +286,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Notification content"
+                "Notification"
+                <span class="ui-field-label-tail">
+                  "content"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="Select" data-props="{\"class\":\"\\\"setting-select\\\"\",\"value\":\"\\\"redacted\\\"\"}">
                 <span data-cb="onChange">
@@ -292,9 +309,10 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Send test notification"
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
+                "Send test"
+                <span class="ui-field-label-tail">
+                  "notification"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
             <div class="ui-field-control">
               <span data-stand="Button" data-cb="onClick">
                 "Send"
@@ -308,10 +326,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Show icon in the system tray"
+                "Show icon in the system"
+                <span class="ui-field-label-tail">
+                  "tray"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
@@ -324,10 +343,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Keep running after all windows are closed"
+                "Keep running after all windows are"
+                <span class="ui-field-label-tail">
+                  "closed"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
@@ -340,10 +360,11 @@ getAutostartStatus
           <div class="ui-field-compact-row">
             <div class="ui-field-heading">
               <label id="ui-field-label-cl-N" class="ui-field-label">
-                "Start at login"
+                "Start at"
+                <span class="ui-field-label-tail">
+                  "login"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
               <span class="setting-saved" role="status" aria-live="polite">
-              <button type="button" class="ui-field-info" aria-hidden="true">
-                "i"
             <div class="ui-field-control">
               <div class="setting-control-pair">
                 <div data-stand="ToggleControl" data-checked="false">
