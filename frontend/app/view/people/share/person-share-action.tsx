@@ -48,10 +48,12 @@ function BoardsPanel(props: { personId: string }): JSX.Element {
         try {
             if (shared().has(b.id)) await api.revoke(props.personId, target);
             else await api.grant(props.personId, target);
+            await load();
         } catch {
+            // Read again first: a read that works clears the failure line, and this one has to stay.
+            await load();
             setError(true);
         }
-        await load();
     }
 
     void load();

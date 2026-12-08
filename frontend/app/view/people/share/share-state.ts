@@ -4,7 +4,7 @@
 // The state of one share control: your people, who the thing is shared with, and the revoke that can still be taken back.
 // It reads srv's table (never keeps a copy of its own), reads again on people:changed, and polls nothing.
 
-import { batch, createSignal, onCleanup, type Accessor } from "solid-js";
+import { batch, createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import { personName, type Person } from "../people-model";
 import { getShareApi, type ShareTarget } from "./share-api";
@@ -78,8 +78,9 @@ export function createShareState(target: Accessor<ShareTarget>): ShareState {
             }
             await reload();
         } catch {
-            fail();
+            // Read again first: a read that works clears the failure line, and this one has to stay.
             await reload();
+            fail();
         }
     }
 
@@ -96,6 +97,17 @@ export function createShareState(target: Accessor<ShareTarget>): ShareState {
     }
 
     void reload();
+    // The control stays mounted when its pane moves to another board, so it reads again for the new one (and drops the old one's Undo).
+    createEffect(
+        on(
+            () => `${target().kind}|${target().ref}`,
+            () => {
+                dismissUndo();
+                void reload();
+            },
+            { defer: true },
+        ),
+    );
     const stop = getShareApi().subscribe(() => void reload());
     onCleanup(() => {
         stop();

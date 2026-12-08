@@ -173,6 +173,32 @@ describe("ShareFaces", () => {
         expect(container.querySelector(".share-faces__stack")).toBeNull();
     });
 
+    it("keeps the failure line after the re-read that follows it", async () => {
+        const t = makeApi([sam]);
+        t.api.grant.mockRejectedValueOnce(new Error("no"));
+        setShareApi(t.api);
+        render(board);
+        await openPanel();
+        const reads = t.api.sharedWith.mock.calls.length;
+        fireEvent.click(await screen.findByRole("switch", { name: "Share with Sam Rivera" }));
+        await waitFor(() => expect(t.api.sharedWith.mock.calls.length).toBeGreaterThan(reads));
+        await new Promise((r) => setTimeout(r, 20));
+        expect(screen.getByRole("alert").textContent).toBe("Sharing could not be changed.");
+    });
+
+    it("reads again when the pane moves to another board, so the faces are that board's", async () => {
+        const t = makeApi([sam], ["acct:sam"]);
+        setShareApi(t.api);
+        const [id, setId] = createSignal("board-1");
+        const { container } = render(() => <ShareFaces kind="kanban_board" thingRef={id()} title="Release" />);
+        await waitFor(() => expect(container.querySelectorAll(".share-face").length).toBe(1));
+        setId("board-2");
+        await waitFor(() => expect(t.api.sharedWith).toHaveBeenCalledWith({ kind: "kanban_board", ref: "board-2" }));
+        await waitFor(() => expect(container.querySelectorAll(".share-face").length).toBe(0));
+        setId("board-1");
+        await waitFor(() => expect(container.querySelectorAll(".share-face").length).toBe(1));
+    });
+
     it("says there is no one yet when you have no people", async () => {
         setShareApi(makeApi([]).api);
         render(board);
