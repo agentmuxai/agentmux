@@ -1051,6 +1051,7 @@ pub fn run(windows_sandbox_info: *mut std::ffi::c_void) -> i32 {
     // verbose enough to expose load-library / resource problems but quiet
     // enough not to swamp the file in normal operation.
     let cef_log_path = log_dir.join("cef-debug.log");
+    agentmux_common::log_retention::keep_previous_runs(&cef_log_path, 3);
     let cef_log_file = CefString::from(cef_log_path.to_str().unwrap_or(""));
 
     if force_no_sandbox {
