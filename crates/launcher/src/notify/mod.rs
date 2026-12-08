@@ -643,6 +643,11 @@ fn carry_out_click(
     dir_hash: &str,
 ) {
     use crate::second_instance::{forward_host_cmd_with_args, forward_open_new_window, ForwardError};
+    // A click that has to reach the host waits for it while a restart is under way.
+    let needs_host = !matches!(plan, ClickPlan::Nothing | ClickPlan::Raise(_));
+    if needs_host && !crate::host_restart::host_for_click(data_dir, dir_hash) {
+        crate::logging::log("notify: no host to take the click");
+    }
     let log_err = |what: &str, r: Result<(), ForwardError>| {
         if let Err(ForwardError::Transient(e) | ForwardError::Fatal(e)) = r {
             crate::logging::log(&format!("notify: {what} for click failed: {e}"));
