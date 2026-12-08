@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { PICKER_AGENTS, SHOT_AGENT, setup, shots as agentShots } from "./agent-shots.mjs";
-import { COMPLETE_MARKER, homeProblem, installFakeClaude, pinnedClaudeVersion, posixShim, windowsShim } from "./install-fake-claude.mjs";
+import { appClaudePin, claudePinInImage, COMPLETE_MARKER, discoveryHostPids, homeProblem, installFakeClaude, pinnedClaudeVersion, posixShim, srvExeForHost, windowsShim } from "./install-fake-claude.mjs";
 import conversation from "./fake-claude/conversation.json" with { type: "json" };
 
 const CLI = join(__dirname, "fake-claude", "cli.mjs");
@@ -119,6 +119,56 @@ describe("fake Claude Code", () => {
 });
 
 describe("install-fake-claude", () => {
+    it("reads a release srv's Claude pin from beside the package name", () => {
+        expect(claudePinInImage(Buffer.from("xx@anthropic-ai/claude-code2.1.321yy"))).toBe("2.1.321");
+        expect(claudePinInImage(Buffer.from("@anthropic-ai/claude-code\u00002.1.288"))).toBe("2.1.288");
+        expect(claudePinInImage(Buffer.from("no package here"))).toBeNull();
+    });
+
+    it("takes the srv that shares the capture host's launcher", () => {
+        const processes = [
+            { pid: 1, ppid: 0, exe: "C:/AgentMux/agentmux.exe" },
+            { pid: 2, ppid: 1, exe: "C:/AgentMux/agentmux-host.exe" },
+            { pid: 3, ppid: 1, exe: "C:/AgentMux/agentmux-srv-0.60.63.exe" },
+            { pid: 8, ppid: 7, exe: "C:/Other/agentmux.exe" },
+            { pid: 9, ppid: 8, exe: "C:/Other/agentmux-srv.exe" },
+        ];
+        expect(srvExeForHost(processes, 2)).toBe("C:/AgentMux/agentmux-srv-0.60.63.exe");
+        expect(srvExeForHost(processes, 99)).toBeNull();
+    });
+
+    it("finds the live host pid and ignores a cache copy", () => {
+        const home = mkdtempSync(join(tmpdir(), "fake-claude-discover-"));
+        const data = join(home, "channels", "stable", "versions", "0.60.63", "data");
+        mkdirSync(data, { recursive: true });
+        writeFileSync(join(data, "instance.json"), JSON.stringify({ host_pid: 42, web_endpoint: "http://127.0.0.1:1" }));
+        mkdirSync(join(home, "cef-cache", "Default"), { recursive: true });
+        writeFileSync(join(home, "cef-cache", "Default", "instance.json"), JSON.stringify({ host_pid: 99 }));
+        expect(discoveryHostPids(home)).toEqual([42]);
+    });
+
+    it("installs at the running app's pin, and names this checkout's when that pin cannot be read", () => {
+        const image = Buffer.from("@anthropic-ai/claude-code2.1.321");
+        const processes = [
+            { pid: 1, ppid: 0, exe: "C:/AgentMux/agentmux.exe" },
+            { pid: 2, ppid: 1, exe: "C:/AgentMux/agentmux-host.exe" },
+            { pid: 3, ppid: 1, exe: "C:/AgentMux/agentmux-srv.exe" },
+        ];
+        const deps = {
+            listProcesses: () => processes,
+            hostPids: () => [2],
+            readImage: (exe) => {
+                expect(exe).toContain("agentmux-srv.exe");
+                return image;
+            },
+            checkoutPin: "2.1.337",
+        };
+        expect(appClaudePin("/capture", deps)).toBe("2.1.321");
+        expect(() => appClaudePin("/capture", { ...deps, hostPids: () => [], checkoutPin: pinnedClaudeVersion() })).toThrow(
+            new RegExp(`no running capture instance[\\s\\S]*${pinnedClaudeVersion().replace(/\./g, "\\.")}[\\s\\S]*release's own tag`)
+        );
+    });
+
     it("reads Claude's pinned version from srv's provider table", () => {
         const src = 'npm_package: "@other/cli",\n pinned_version: "9.9.9",\n npm_package: "@anthropic-ai/claude-code",\n // note\n pinned_version: "2.1.288",';
         expect(pinnedClaudeVersion(src)).toBe("2.1.288");
