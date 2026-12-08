@@ -18,6 +18,8 @@ use super::types::{ChatConversationKind, ChatPrincipal, ChatPrincipalKind, ChatR
 pub const WIRE_VERSION: u32 = 1;
 /// The most members a snapshot lists, and the most mentions on a wire message.
 pub const MAX_WIRE_MEMBERS: usize = 200;
+/// The most messages one sync brings back.
+pub const SYNC_PAGE: u32 = 200;
 /// The longest sealed body taken from a peer, in bytes (a post is at most 8 kB; a snapshot of 200 people fits).
 pub const MAX_WIRE_BYTES: usize = 256 * 1024;
 
@@ -73,12 +75,15 @@ pub enum WireOp {
     Msg { v: u32, message: WireMessage },
     /// From a member's install to the home: post this as me.
     Post { v: u32, message: WireMessage },
+    /// From a member's install to the home: what have I missed? The conversation as it is now, and the messages after `after` (the newest
+    /// the copy has; none when it has none).
+    Sync { v: u32, conversation: String, after: Option<String> },
 }
 
 impl WireOp {
     pub fn version(&self) -> u32 {
         match self {
-            Self::Conv { v, .. } | Self::Msg { v, .. } | Self::Post { v, .. } => *v,
+            Self::Conv { v, .. } | Self::Msg { v, .. } | Self::Post { v, .. } | Self::Sync { v, .. } => *v,
         }
     }
 }
@@ -92,17 +97,29 @@ pub struct WireAnswer {
     /// Not taken for now and worth asking again (the home has no person yet, or its store failed): the message waits, it does not fail.
     #[serde(default)]
     pub retry: bool,
+    /// For a sync: the home has no such conversation, or the asker is not in it any more. The copy goes.
+    #[serde(default)]
+    pub gone: bool,
+    /// For a sync: the conversation as it is now, and what the asker missed, oldest first.
+    #[serde(default)]
+    pub conversation: Option<WireConversation>,
+    #[serde(default)]
+    pub messages: Vec<WireMessage>,
 }
 
 impl WireAnswer {
     pub fn yes() -> Self {
-        Self { ok: true, why: String::new(), retry: false }
+        Self { ok: true, why: String::new(), retry: false, gone: false, conversation: None, messages: Vec::new() }
     }
     pub fn no(why: impl Into<String>) -> Self {
-        Self { ok: false, why: why.into(), retry: false }
+        Self { ok: false, why: why.into(), ..Self::yes() }
     }
     pub fn later(why: impl Into<String>) -> Self {
-        Self { ok: false, why: why.into(), retry: true }
+        Self { ok: false, why: why.into(), retry: true, ..Self::yes() }
+    }
+    /// A sync of a conversation the home does not have, or the asker is not in.
+    pub fn gone() -> Self {
+        Self { ok: false, why: "that conversation is not kept for you here".to_string(), gone: true, ..Self::yes() }
     }
 }
 

@@ -173,9 +173,16 @@ What the first LAN build guarantees, and what it leaves for 10b and 10c.
   `delivered` when the home has it.
 - **People only.** An agent's or a drone's words, and an agent or drone as a member, stay on the machine they are on. A
   message from another machine never reaches an agent's context: no jekt is made for it.
-- **Not yet (10b, 10c):** editing, deleting and reacting to a message in a conversation another machine has a part in; a
-  member changing who is in a copy (only the home does); catching up after a gap; a direct message without a home (a direct
-  message has its starter as home for now); attachments over the LAN (they are not sent); proposing a new home.
+- **Catching up (10b).** A copy asks its home, soon after start and every five minutes, what it missed: the conversation as it is now
+  and the messages after the newest it has, as that member may see them (from when they joined). A home that has no such
+  conversation, or in which the asker is no longer a member, answers "gone" and the copy is dropped; only a copy's own home can say
+  so. A pairing that ends stops delivery both ways (what waited fails, nothing is accepted), and the history stays.
+- **Who can be added (10b).** `chat.people` lists the people of other machines this machine is paired with, whether one of their
+  machines is on the network, and whether the pairing can carry a private conversation (made with a code). A person whose
+  machine is not on the network reads as offline in the member list (the pane shows it as unreachable).
+- **Not yet (10c):** editing, deleting and reacting to a message in a conversation another machine has a part in; a member
+  changing who is in a copy (only the home does); a direct message without a home (a direct message has its starter as home
+  for now); attachments over the LAN (they are not sent); proposing a new home.
 
 ### 3.5 Agents in chat (cost and loops)
 

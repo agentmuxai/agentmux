@@ -20,14 +20,14 @@ use crate::backend::chat::{
     ChatPresenceEvent, ChatPresenceResult, ChatPresenceState, ChatPrincipal, ChatPrincipalKind, ChatReadResult, ChatSearchResult, ChatUnread,
     CommandChatAddMemberData, CommandChatCreateData, CommandChatDeleteData, CommandChatEditData, CommandChatListData, CommandChatMarkReadData,
     CommandChatMessageData, CommandChatPresenceData, CommandChatSetPresenceData, CommandChatTypingData, PresenceTracker,
-    CommandChatMuteData, CommandChatPostData, CommandChatReactData, CommandChatReadData, CommandChatRemoveMemberData, CommandChatSearchData,
+    CommandChatMuteData, CommandChatPeopleData, CommandChatPostData, CommandChatReactData, CommandChatReadData, CommandChatRemoveMemberData, CommandChatSearchData,
 };
 use crate::backend::mps::Broker;
 use crate::backend::mps_events::{ChatChanged, ChatPresence};
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
     COMMAND_CHAT_ADDMEMBER, COMMAND_CHAT_CREATE, COMMAND_CHAT_DELETE, COMMAND_CHAT_EDIT, COMMAND_CHAT_LIST, COMMAND_CHAT_MARKREAD,
-    COMMAND_CHAT_MESSAGE, COMMAND_CHAT_MUTE, COMMAND_CHAT_POST, COMMAND_CHAT_PRESENCE, COMMAND_CHAT_READ, COMMAND_CHAT_REACT,
+    COMMAND_CHAT_MESSAGE, COMMAND_CHAT_MUTE, COMMAND_CHAT_PEOPLE, COMMAND_CHAT_POST, COMMAND_CHAT_PRESENCE, COMMAND_CHAT_READ, COMMAND_CHAT_REACT,
     COMMAND_CHAT_REMOVEMEMBER, COMMAND_CHAT_SEARCH, COMMAND_CHAT_SETPRESENCE, COMMAND_CHAT_TYPING,
 };
 use crate::backend::storage::chat::{NewConversation, NewMessage};
@@ -363,6 +363,14 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
         async move { h.message(&person(&ctx)?, cmd).map_err(shown) }
     });
     let h = handle.clone();
+    engine.register_typed(COMMAND_CHAT_PEOPLE, move |_cmd: CommandChatPeopleData, ctx| {
+        let h = h.clone();
+        async move {
+            person(&ctx)?;
+            Ok(super::chat_lan::people(&h.state))
+        }
+    });
+    let h = handle.clone();
     engine.register_typed(COMMAND_CHAT_SEARCH, move |cmd: CommandChatSearchData, ctx| {
         let h = h.clone();
         async move { h.search(&person(&ctx)?, cmd).map_err(shown) }
@@ -411,8 +419,10 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
             let me = person(&ctx)?;
             let conversation = h.store.chat_conversation_for(&cmd.conversation, &me).map_err(shown)?;
             let has_agent = conversation.members.iter().any(|m| m.principal.kind == ChatPrincipalKind::Agent);
-            let agents = if has_agent { agent_states(st).await } else { HashMap::new() };
-            Ok(h.presence(&me, &conversation, &agents))
+            let agents = if has_agent { agent_states(st.clone()).await } else { HashMap::new() };
+            let mut result = h.presence(&me, &conversation, &agents);
+            super::chat_lan::remote_presence(&st, &mut result);
+            Ok(result)
         }
     });
     let h = handle;
