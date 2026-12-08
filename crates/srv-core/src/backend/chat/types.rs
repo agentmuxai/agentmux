@@ -253,6 +253,29 @@ pub struct ChatListResult {
     pub conversations: Vec<ChatConversation>,
 }
 
+/// `chat.people`: the people of other machines this machine is paired with, for the member picker.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandChatPeopleData {}
+
+/// A person of another machine who can be put in a conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct ChatPerson {
+    /// The principal to add (`person:acct_…`), with the name the pairing gave.
+    pub principal: ChatPrincipal,
+    /// Whether the machine is on the network now, so what is said is delivered at once.
+    pub reachable: bool,
+    /// Whether what is said can be sealed to that person's machine: only a pairing made with a code can. When it cannot, adding them is refused.
+    pub can_chat: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct ChatPeopleResult {
+    pub people: Vec<ChatPerson>,
+}
+
 /// `chat.create`: a channel (named), a direct message (one other member) or a group (two or more others). The caller is
 /// always a member, and the owner of a channel.
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]

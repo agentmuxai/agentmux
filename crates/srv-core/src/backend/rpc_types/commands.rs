@@ -166,6 +166,7 @@ pub const COMMAND_CHAT_CREATE: &str = "chat.create";
 pub const COMMAND_CHAT_READ: &str = "chat.read";
 pub const COMMAND_CHAT_MESSAGE: &str = "chat.message";
 pub const COMMAND_CHAT_SEARCH: &str = "chat.search";
+pub const COMMAND_CHAT_PEOPLE: &str = "chat.people";
 pub const COMMAND_CHAT_POST: &str = "chat.post";
 pub const COMMAND_CHAT_MARKREAD: &str = "chat.markread";
 pub const COMMAND_CHAT_EDIT: &str = "chat.edit";

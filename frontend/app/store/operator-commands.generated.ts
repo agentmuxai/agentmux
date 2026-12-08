@@ -164,6 +164,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "chat.markread",
     "chat.message",
     "chat.mute",
+    "chat.people",
     "chat.post",
     "chat.presence",
     "chat.react",

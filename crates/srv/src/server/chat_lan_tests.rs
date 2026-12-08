@@ -190,3 +190,88 @@ async fn the_others_can_be_told_who_is_in_a_conversation_after_the_local_person_
     let seen = state.mstore.chat_conversation_any(&id).unwrap();
     assert!(seen.members.iter().all(|m| m.principal.key() != "person:local") && seen.members.len() == 2);
 }
+
+fn say(state: &AppState, conversation: &str, id: &str, body: &str, at: i64) {
+    let new = NewMessage { body: body.into(), id: Some(id.into()), ..Default::default() };
+    state.mstore.chat_post(conversation, &local_person(), &new, at).unwrap();
+}
+
+#[tokio::test]
+async fn a_member_asks_the_home_what_it_missed_and_is_answered_as_the_member_only() {
+    let state = crate::server::tests::test_state();
+    let id = started_here(&state);
+    say(&state, &id, "01-A", "one", 10);
+    say(&state, &id, "01-B", "two", 20);
+    say(&state, &id, "01-C", "three", 30);
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    let all = serve_sync(&state, &bob, &ids, &id, None);
+    assert!(all.ok);
+    assert_eq!(all.messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), vec!["one", "two", "three"]);
+    assert_eq!(all.messages[0].author, ME, "to Bob, the local person is named by the id he knows it by");
+    let snapshot = all.conversation.expect("the conversation as it is now");
+    assert!(snapshot.members.iter().any(|m| m.person == "loc:cy"));
+    // After the newest it has, only what came later.
+    let later = serve_sync(&state, &bob, &ids, &id, Some("01-B"));
+    assert_eq!(later.messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), vec!["three"]);
+    // Someone who is not in it is told it is gone, and so is a conversation that does not exist; a copy is not asked here.
+    let eve = peer("install-eve", "loc:eve", "Eve");
+    assert!(serve_sync(&state, &eve, &ids_of(ME, &eve), &id, None).gone);
+    assert!(serve_sync(&state, &bob, &ids, "NOPE", None).gone);
+    copy_of(&state, "COPY1", "install-home");
+    assert!(!serve_sync(&state, &bob, &ids, "COPY1", None).ok);
+}
+
+#[tokio::test]
+async fn a_copy_takes_what_its_home_answers_a_sync_and_goes_when_the_home_says_it_is_gone() {
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-bob");
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    let members = ["loc:bob", ME, "loc:cy", "loc:dee"].iter().map(|p| WireMember { person: (*p).into(), name: (*p).into(), owner: false }).collect();
+    let answer = WireAnswer {
+        conversation: Some(WireConversation { id: "COPY1".into(), kind: ChatConversationKind::Group, name: "Crew".into(), topic: String::new(), created: 5, members }),
+        messages: vec![message("01-X", "COPY1", "loc:cy", "you missed this"), message("01-Y", "COPY1", "loc:dee", "and this")],
+        ..WireAnswer::yes()
+    };
+    apply_sync_answer(&state, &bob, &ids, "COPY1", answer);
+    let page = state.mstore.chat_read("COPY1", &local_person(), None, None, None).unwrap();
+    assert_eq!(page.messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), vec!["you missed this", "and this"]);
+    assert!(state.mstore.chat_conversation_for("COPY1", &local_person()).unwrap().members.iter().any(|m| m.principal.key() == "person:loc_dee"));
+    // Only its own home can tell a copy it is gone.
+    let eve = peer("install-eve", "loc:eve", "Eve");
+    apply_sync_answer(&state, &eve, &ids_of(ME, &eve), "COPY1", WireAnswer::gone());
+    assert!(state.mstore.chat_conversation_for("COPY1", &local_person()).is_ok());
+    apply_sync_answer(&state, &bob, &ids, "COPY1", WireAnswer::gone());
+    assert!(state.mstore.chat_conversation_for("COPY1", &local_person()).is_err());
+    // A conversation of this machine's own is never dropped that way.
+    let mine = started_here(&state);
+    apply_sync_answer(&state, &bob, &ids, &mine, WireAnswer::gone());
+    assert!(state.mstore.chat_conversation_for(&mine, &local_person()).is_ok());
+}
+
+#[tokio::test]
+async fn the_picker_lists_people_of_other_machines_and_says_which_can_be_chatted_with() {
+    let state = crate::server::tests::test_state();
+    assert!(people(&state).people.is_empty());
+    crate::server::lan_gate::test_support::peer_id(&state); // gives this machine an identity store, with one machine of its own paired
+    let wan = wan(&state).unwrap();
+    wan.lan_pairing_put(&peer("install-bobby", "loc:bobby", "Bobby")).unwrap();
+    let listed = people(&state).people;
+    assert_eq!(listed.len(), 1, "my own machine is the local person, not someone to add");
+    assert_eq!(listed[0].principal.key(), "person:loc_bobby");
+    assert_eq!(listed[0].principal.name, "Bobby");
+    assert!(!listed[0].can_chat, "a pairing with no sealing key cannot carry a private conversation");
+    assert!(!listed[0].reachable, "and nothing announces that machine on the network");
+    // The member list read as presence: such a person is offline (unreachable), the local person is left as it was.
+    let mut result = ChatPresenceResult {
+        members: vec![
+            crate::backend::chat::ChatPresenceEntry { principal: principal("loc_bobby"), state: ChatPresenceState::Online },
+            crate::backend::chat::ChatPresenceEntry { principal: local_person(), state: ChatPresenceState::Online },
+        ],
+        typing: vec![],
+    };
+    remote_presence(&state, &mut result);
+    assert_eq!(result.members[0].state, ChatPresenceState::Offline);
+    assert_eq!(result.members[1].state, ChatPresenceState::Online);
+}
