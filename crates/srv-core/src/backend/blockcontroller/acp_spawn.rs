@@ -931,10 +931,9 @@ fn flush_held_prompt(
     let Some(prompt) = inner.pending_prompt.take() else { return };
     let id = next_id.fetch_add(1, Ordering::Relaxed);
     outstanding_ids.lock().unwrap().insert(id);
-    // Mark the turn active + publish, mirroring send_input's identical pattern — without this, a prompt flushed here
-    // (queued before the controller finished starting) is invisible to is_active_turn()/wasTurnActive: a concurrently
-    // deferred /login controller refresh could then read isBackendTurnConfirmedIdle() as true and force-restart the
-    // controller while this flushed prompt is genuinely in flight. reagentx P2 on PR #2338 (thirty-first re-review).
+    // Mark the turn active and publish, as send_input does: without it, a prompt flushed here before the controller
+    // finished starting is invisible to is_active_turn()/wasTurnActive, so a deferred /login refresh could read the
+    // pane as idle and force-restart the controller while this prompt is genuinely in flight.
     health.mark_turn_active_returning_was_active();
     if let Some(broker) = broker {
         let status = agent_runtime_status(block_id, inner.status_version, &inner.proc_status, inner.proc_exit_code, true);
