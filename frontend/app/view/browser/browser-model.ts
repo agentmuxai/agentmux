@@ -183,6 +183,11 @@ export class BrowserViewModel {
     faviconUrlAtom: Accessor<string> = this._favicon[0];
     private setFavicon = this._favicon[1];
 
+    /** The person has answered a request in the pane and the answer is on its way: the bar's progress mark turns on. */
+    private _answering = createSignal<boolean>(false);
+    answeringAtom: Accessor<boolean> = this._answering[0];
+    setAnswering = this._answering[1];
+
     private _loading = createSignal<boolean>(false);
     loadingAtom: Accessor<boolean> = this._loading[0];
     setLoading = this._loading[1];
