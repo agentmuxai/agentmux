@@ -29,11 +29,11 @@ import { MIN_STATE_SAMPLES } from "./core/validity.mjs";
 /** The time cap of each of the three runs, in milliseconds; the lab card caps the whole self-check at 2 hours. */
 export const CAP_MS = 20 * 60 * 1000;
 
-/** What is wrong with the self-check's runs, as sentences; empty when it passed. The agent-ready marker is not part of it yet. */
+/** What is wrong with the self-check's runs, as sentences; empty when it passed. The agent-ready marker is not part of a window run's check yet; a terminal run measures it (the end of the reply), so there it counts. */
 export function selfcheckProblems(runs) {
     const problems = [];
     for (const run of runs) {
-        const reasons = run.invalidReasons.filter((r) => r !== "marker t4Ms was not reached");
+        const reasons = run.product?.kind === "cli" ? run.invalidReasons : run.invalidReasons.filter((r) => r !== "marker t4Ms was not reached");
         for (const r of reasons) problems.push(`${run.runId}: ${r}`);
         if (run.kind === "memory") {
             const s0 = run.states.S0;
