@@ -146,6 +146,19 @@ fn a_model_the_harness_does_not_list_is_named_in_a_warning() {
     assert!(model_fallback_warning(&json!({}), &options).is_none(), "nothing was asked for");
 }
 
+/// A harness that runs the asked model but leaves it out of its own list has replaced nothing: no warning (#49532).
+#[test]
+fn a_model_the_harness_runs_but_does_not_list_is_not_warned_about() {
+    let options = harness_options::options_of(&json!([{
+        "id": "model", "category": "model", "currentValue": "grok-4.7-preview",
+        "options": [{"value": "grok-4.7", "name": "Grok 4.7"}, {"value": "grok-4.6", "name": "Grok 4.6"}]
+    }]));
+    assert!(!options.model.as_ref().unwrap().offers("grok-4.7-preview"), "the list leaves the running model out");
+    assert!(model_fallback_warning(&json!({ "model": "grok-4.7-preview" }), &options).is_none(), "it is the model already running");
+    let other = model_fallback_warning(&json!({ "model": "ollama/llama3" }), &options).expect("a different model still warns");
+    assert!(other.contains("ollama/llama3") && other.contains("grok-4.7-preview"), "{other}");
+}
+
 /// A session that opens on a model the pane did not ask for (the harness left the asked one out) holds the
 /// warning in the pane; a later session that can take the asked model drops it.
 #[tokio::test]

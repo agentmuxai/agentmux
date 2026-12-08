@@ -13,7 +13,7 @@ export interface PlayedSound {
     blockId: string;
     /** An event sound, or `tool` for the tone of a tool call. */
     event: SoundId | "tool";
-    /** The tool, for a tool tone. */
+    /** The tool, for a tool tone: its short words for a readout ("Reading a.ts"), not a whole command line. */
     tool?: string;
     /** Unix ms. */
     at: number;

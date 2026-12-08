@@ -7,11 +7,13 @@
 // The clock is the system clock in epoch milliseconds, the clock process start times come on, so both compare directly.
 // Spec: docs/specs/SPEC_COMPETITIVE_BENCHMARK_MEMORY_AND_LOAD_TIME_2026_12_07.md sections 4, 6.4.
 
-import { execFile, spawn as nodeSpawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { spawn as nodeSpawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createWatcher, endAll, execProgram, startLineHelper, waitGone } from "./watcher.mjs";
+
+export { execProgram };
 
 const POWERSHELL = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"];
 const here = dirname(fileURLToPath(import.meta.url));
@@ -20,38 +22,10 @@ const PROBE = join(here, "windows", "probe.ps1");
 /** Processes that must not be running when a run starts: another AgentMux, its server, and the agent CLIs it hosts. */
 export const NOT_QUIET = ["agentmux", "agentmuxsrv", "agentmux-launcher", "claude", "codex", "gemini", "opencode", "copilot", "hermes"];
 
-/** How often the driver writes the tree's process list for the helper to read, in milliseconds. */
-const PIDS_EVERY_MS = 100;
-
-/** The real helper: `powershell -File probe.ps1`, one JSON event per line of its output. Returns `{ onLine, stop }`. */
+/** The real helper: `powershell -File probe.ps1`, one JSON event per line of its output. */
 function startProbe({ pidsFile, echo = true, evidenceDir = null }) {
     const extra = [...(echo ? [] : ["-StopAfter", "content"]), ...(evidenceDir ? ["-EvidenceDir", evidenceDir] : [])];
-    const child = nodeSpawn("powershell.exe", [...POWERSHELL, "-File", PROBE, "-PidsFile", pidsFile, ...extra], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
-    let text = "";
-    const listeners = [];
-    child.stdout.on("data", (chunk) => {
-        text += chunk;
-        let i;
-        while ((i = text.indexOf("\n")) >= 0) {
-            const line = text.slice(0, i).trim();
-            text = text.slice(i + 1);
-            if (line) for (const fn of listeners) fn(line);
-        }
-    });
-    let errors = "";
-    child.stderr.on("data", (chunk) => (errors += chunk));
-    child.on("exit", () => listeners.forEach((fn) => fn(JSON.stringify({ event: "exit", t: null, error: errors.trim().slice(0, 500) }))));
-    return { onLine: (fn) => listeners.push(fn), stop: () => child.kill() };
-}
-
-/** Runs a program and resolves with its output; rejects with its error text. The real system's answer, replaced in tests. */
-export function execProgram(file, args, { timeoutMs = 60000 } = {}) {
-    return new Promise((resolve, reject) => {
-        execFile(file, args, { maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs, windowsHide: true }, (err, stdout, stderr) => {
-            if (err) reject(new Error(`${file}: ${stderr || err.message}`));
-            else resolve(String(stdout));
-        });
-    });
+    return startLineHelper("powershell.exe", [...POWERSHELL, "-File", PROBE, "-PidsFile", pidsFile, ...extra]);
 }
 
 const encoded = (script) => ["-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")];
@@ -99,26 +73,10 @@ $video = Get-CimInstance Win32_VideoController | Where-Object { $_.CurrentHorizo
  * (read from the hosts file, the system's own report of it varies with how the process was started).
  */
 export function createWindowsDriver({ exec = execProgram, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), spawnProcess = nodeSpawn, notQuiet = NOT_QUIET, startHelper = startProbe, writePids = (file, list) => writeFileSync(file, list.join("\n")) } = {}) {
-    let armed = null;
     const run = (script, options) => exec("powershell.exe", [...POWERSHELL, ...encoded(script)], options);
     const snapshot = async ({ memory = false } = {}) =>
         asArray(await run(memory ? SNAPSHOT_WITH_MEMORY : SNAPSHOT)).map((p) => ({ pid: p.pid, ppid: p.ppid, name: p.name ?? "", exe: p.exe ?? "", startedAt: p.startedAt, ...(memory ? { privateBytes: p.privateBytes ?? null } : {}) }));
-
-    /** Waits for the helper's event `name` for up to `timeoutMs`; resolves with its time, or null (not reached, or the helper ended). */
-    const eventTime = async (name, timeoutMs, refresh = null) => {
-        const end = now() + timeoutMs;
-        let nextPids = 0;
-        for (;;) {
-            if (armed.events[name]) return armed.events[name].t;
-            if (armed.events.exit && !armed.events[name]) return null;
-            if (now() >= end) return null;
-            if (refresh && now() >= nextPids) {
-                writePids(armed.pidsFile, await refresh());
-                nextPids = now() + PIDS_EVERY_MS;
-            }
-            await sleep(5);
-        }
-    };
+    const watcher = createWatcher({ now, sleep, startHelper, writePids });
 
     return {
         os: "windows",
@@ -174,81 +132,22 @@ export function createWindowsDriver({ exec = execProgram, now = () => Date.now()
             return { bytes: rows.reduce((sum, r) => sum + r.bytes, 0), byPid, partial: pids.some((p) => !(p in byPid)) };
         },
 
-        /**
-         * Starts the screen helper and waits until it has compiled. Called before the product is launched, so the helper's own
-         * start-up is never inside a marker. `disarm` ends it. `echo: false` never types into the product (a memory run);
-         * `evidenceDir` is where the helper saves a small picture of the window at each step.
-         */
-        async arm({ echo = true, evidenceDir = null } = {}) {
-            if (armed) return;
-            const dir = mkdtempSync(join(tmpdir(), "competitive-"));
-            const pidsFile = join(dir, "pids.txt");
-            writePids(pidsFile, []);
-            const events = {};
-            const helper = startHelper({ pidsFile, echo, evidenceDir });
-            helper.onLine((line) => {
-                try {
-                    const e = JSON.parse(line);
-                    events[e.event] = e;
-                } catch {
-                    // a line that is not an event is the helper's noise
-                }
-            });
-            armed = { dir, pidsFile, events, helper };
-            const ready = await eventTime("ready", 60000);
-            if (ready == null) {
-                await this.disarm();
-                throw new Error(`the screen helper did not start: ${events.exit?.error ?? "no answer in 60 s"}`);
-            }
-        },
-        async disarm() {
-            if (!armed) return;
-            const { helper, dir } = armed;
-            armed = null;
-            helper.stop();
-            rmSync(dir, { recursive: true, force: true });
-        },
-
-        /** The first visible top-level window of the tree with a client area; the helper reads the tree's process list as the driver keeps it. */
-        async firstWindow({ pids, timeoutMs }) {
-            if (!armed) await this.arm();
-            return eventTime("window", timeoutMs, pids);
-        },
-
-        /** The first frame whose picture differs from the window's first frame by more than a small share of its cells. */
-        async firstContent({ timeoutMs }) {
-            return armed ? eventTime("content", timeoutMs) : null;
-        },
-
-        /** Types the marker character every 50 ms and waits for any cell of the lower part of the window, outside the ones that change by themselves, to change. */
-        async firstEcho({ timeoutMs }) {
-            return armed ? eventTime("echo", timeoutMs) : null;
-        },
+        /** Starts the screen helper before the product is launched (see `createWatcher`); `disarm` ends it. */
+        arm: (options) => watcher.arm(options),
+        disarm: () => watcher.disarm(),
+        firstWindow: (options) => watcher.firstWindow(options),
+        firstContent: (options) => watcher.firstContent(options),
+        firstEcho: (options) => watcher.firstEcho(options),
 
         /** Asks the windows of the given processes to close, and waits up to `waitMs` for the processes to leave; true when they did. */
         async quit(pids, waitMs = 15000) {
             await run(`Get-Process -Id ${pids.map(Number).join(",")} -ErrorAction SilentlyContinue | ForEach-Object { [void]$_.CloseMainWindow() }`);
-            const end = now() + waitMs;
-            while (now() < end) {
-                if (!(await snapshot()).some((p) => pids.includes(p.pid))) return true;
-                await sleep(250);
-            }
-            return false;
+            return waitGone({ pids, snapshot, now, sleep, waitMs });
         },
 
         /** Ends the given processes, the deepest in the tree first, and waits until none of them is left. */
         async terminate(pids) {
-            const all = await snapshot();
-            const byPid = new Map(all.map((p) => [p.pid, p]));
-            const depth = (pid, n = 0) => (n > 50 || !byPid.has(pid) || !pids.includes(byPid.get(pid).ppid) ? n : depth(byPid.get(pid).ppid, n + 1));
-            const ordered = [...pids].sort((a, b) => depth(b) - depth(a));
-            if (ordered.length > 0) await run(`Stop-Process -Id ${ordered.map(Number).join(",")} -Force -ErrorAction SilentlyContinue`);
-            for (let i = 0; i < 50; i++) {
-                const left = (await snapshot()).filter((p) => pids.includes(p.pid));
-                if (left.length === 0) return;
-                await sleep(200);
-            }
-            throw new Error(`could not end: ${pids.join(", ")}`);
+            await endAll({ pids, snapshot, sleep, kill: (ordered) => run(`Stop-Process -Id ${ordered.map(Number).join(",")} -Force -ErrorAction SilentlyContinue`) });
         },
     };
 }

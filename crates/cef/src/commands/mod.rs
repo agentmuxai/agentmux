@@ -34,6 +34,7 @@ pub mod startup_pools;
 pub mod clipboard;
 pub mod clipboard_image;
 pub mod vault;
+pub mod vault_confirm;
 pub mod store_progress;
 pub mod store_reopen;
 pub mod store_restart;

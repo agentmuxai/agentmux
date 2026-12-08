@@ -23,7 +23,7 @@ describe("what the Vault may ask the person", () => {
         expect(vaultPromptNotes("win32").join(" ")).toContain("doesn't ask you anything");
         expect(vaultPromptNotes("win32").join(" ")).toContain("Windows Hello");
         expect(vaultPromptNotes("darwin").join(" ")).toContain("Touch ID, or your Mac's password");
-        expect(vaultPromptNotes("linux").join(" ")).toContain("aren't available on this system yet");
+        expect(vaultPromptNotes("linux").join(" ")).toContain("ask for your Vault passphrase each time");
         expect(vaultPromptNotes("darwin").join(" ")).toMatch(/first time.*Always Allow/);
         expect(vaultPromptNotes("linux").join(" ")).toContain("keyring is locked");
     });

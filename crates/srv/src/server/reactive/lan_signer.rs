@@ -27,6 +27,29 @@ pub(crate) enum SignerKey {
     Refused,
 }
 
+/// [`resolve`] for a request that came from `origin`. A request from another person's paired install is checked only against the keys that
+/// install shared with this machine over the pairing (`lan_person_agents`): never asked of the peers, never pinned with, or moving, a pin of my own
+/// fleet, so another person's agent that is named like one of mine is never taken for it.
+pub(crate) async fn resolve_for(state: &AppState, claimed: &str, origin: &crate::backend::reactive::types::LanOrigin) -> SignerKey {
+    if let crate::backend::reactive::types::LanOrigin::Install(id) = origin {
+        if let Some(key) = person_key(state, id, claimed) {
+            return key;
+        }
+    }
+    resolve(state, claimed).await
+}
+
+/// `Some` when `install_id` is another person's paired install: the key it shared for `claimed`, or `Unknown` when it shared none.
+fn person_key(state: &AppState, install_id: &str, claimed: &str) -> Option<SignerKey> {
+    let wan = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global)?;
+    let pairing = wan.lan_pairing_get(install_id).ok().flatten().filter(|p| p.relation == crate::backend::storage::wan_identity::pairings::Relation::Other)?;
+    Some(match wan.lan_person_agent_key(&pairing.install_id, claimed) {
+        Ok(Some(key)) => BASE64.decode(key).ok().filter(|k| k.len() == 32).map_or(SignerKey::Refused, SignerKey::Pinned),
+        Ok(None) => SignerKey::Unknown,
+        Err(_) => SignerKey::Refused,
+    })
+}
+
 /// Ask the LAN peers for `claimed`'s key and check it against this machine's pin.
 pub(crate) async fn resolve(state: &AppState, claimed: &str) -> SignerKey {
     let observed_key = match state.lan_discovery.find_agent_lan_pubkey_asking_again(claimed, &state.http_client).await {

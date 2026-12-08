@@ -33,6 +33,7 @@ pub mod kdbx_names;
 pub mod kinds;
 pub mod linked;
 pub mod pace;
+pub mod pass;
 pub mod proposals;
 pub mod plain_export;
 pub mod prompt_match;
@@ -674,6 +675,9 @@ pub fn update(store: &Store, mut change: EntryChange) -> Result<(), String> {
 /// OS has confirmed the person. A reveal is logged here, the value never is; a
 /// copy is logged by `record_copy` once the host has put it on the clipboard, so
 /// the trail never says copied when nothing was.
+///
+/// Nothing is given without a fresh pass for exactly this entry, part and use (`pass`): a refusal is
+/// logged on the entry and says so.
 pub fn reveal(store: &Store, id: &str, part: &str, action: &str) -> Result<zeroize::Zeroizing<String>, String> {
     if action != "revealed" && action != "copied" {
         return Err(format!("unknown use {action:?}"));
@@ -682,6 +686,12 @@ pub fn reveal(store: &Store, id: &str, part: &str, action: &str) -> Result<zeroi
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {id} has an unknown kind"))?;
     if !kind.parts.contains(&part) {
         return Err(format!("a {} entry has no part {part:?}", kind.name));
+    }
+    if !pass::spend(id, part, action) {
+        // Not as `revealed` or `copied`: the trail never says a value was shown when it was not.
+        let refused = if action == "copied" { "refused a copy" } else { "refused a reveal" };
+        record(store, &row.id, &row.label, PERSON, refused, part, "refused");
+        return Err("the person hasn't confirmed it is them for this".to_string());
     }
     let value = if linked::is_backed_row(&row) {
         // A backed entry keeps its value in AWS Secrets Manager, so what the person sees is what is there now.
@@ -697,6 +707,16 @@ pub fn reveal(store: &Store, id: &str, part: &str, action: &str) -> Result<zeroi
         record(store, &row.id, &row.label, PERSON, action, part, "done");
     }
     Ok(value)
+}
+
+/// For tests of other behaviour: `reveal` after the person's confirmation, as the host makes it.
+#[cfg(test)]
+pub(crate) fn reveal_confirmed(store: &Store, id: &str, part: &str, action: &str) -> Result<zeroize::Zeroizing<String>, String> {
+    pass::issue(id, part, action);
+    let out = reveal(store, id, part, action);
+    // A reveal that failed before it reached the pass leaves it unspent: take it back.
+    let _ = pass::spend(id, part, action);
+    out
 }
 
 /// The host's report of what became of a copy: `done` notes the use, `failed`

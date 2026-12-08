@@ -648,6 +648,7 @@ fn every_route_takes_both_the_cookie_and_the_token_unless_it_is_named_cookie_onl
 const PERSON_ONLY_BODIES: &[(&str, &str)] = &[
     ("/api/v1/person/app_update", r#"{"action":"cancel"}"#),
     ("/api/v1/person/upgrade_request", r#"{"id":"none","version":"0.0.0","accept":false}"#),
+    ("/api/v1/person/lan_pairing", r#"{"action":"list"}"#),
 ];
 
 #[test]

@@ -9,7 +9,7 @@ const settings: Record<string, unknown> = {};
 vi.mock("@/app/store/global", () => ({ getSettingsKeyAtom: (key: string) => () => settings[key] }));
 
 import type { PlayedSound } from "@/app/notification/sound/sound-history";
-import { encodeSoundRef, kindOfSound, lastSound, lastSoundLine, litRowId, parseSoundRef, rowOf, soundFor, soundIsOn, soundText } from "./audit-sound";
+import { encodeSoundRef, kindOfSound, lastSound, lastSoundLine, litRowId, parseSoundRef, rowOf, soundFor, soundIsOn, soundParts, soundText, soundTextFull } from "./audit-sound";
 
 const pane = (block_id: string) => ({ pane: { block_id } });
 function entry(over: Partial<AuditEntry>): AuditEntry {
@@ -97,6 +97,19 @@ describe("the last sound, for the status bar and the Audit's bar", () => {
         expect(lastSound([], 5_000)).toBeUndefined();
         expect(soundText(played({ at: 10_000 }), "korp", 14_000)).toBe("korp · Bash · 4s ago");
         expect(soundText(played({ at: 10_000, event: "agent.turn.complete", tool: undefined }), undefined, 14_000)).toBe("Agent turn completed · 4s ago");
+    });
+
+    it("keeps the sound's words to one short readout, and offers the whole line to the tooltip", () => {
+        const long = played({ tool: 'Execute `Set-Location "C:\\repo"; git diff --stat b19692bb9c origin/main`' });
+        const parts = soundParts(long, "Ghari", 14_100);
+        expect(parts.name).toBe("Ghari");
+        expect(parts.age).toBe("4s ago");
+        expect(parts.what.length).toBe(60);
+        expect(parts.what.endsWith("…")).toBe(true);
+        expect(soundText(long, "Ghari", 14_100)).toBe(`Ghari · ${parts.what} · 4s ago`);
+        // The item cuts its words at the bar's width; the tooltip still has the sound's own words, whole.
+        expect(soundTextFull(long, "Ghari", 14_100)).toContain("git diff --stat b19692bb9c origin/main");
+        expect(soundTextFull(long, "Ghari", 14_100)).toMatch(/^Ghari · Execute `Set-Location .* · 4s ago$/);
     });
 
     it("names the kind of row a sound comes from, so the Audit can show that kind", () => {

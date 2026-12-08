@@ -51,6 +51,10 @@ resources_path = "resources"
 [dependencies]
 agentmux-common = { path = "../common", features = ["tls-provider", "local-http"] }
 zeroize = "1"
+# The Vault passphrase that confirms the person where the system has no prompt (commands/vault_confirm):
+# Argon2id (the same crate srv uses) and ChaCha20-Poly1305 (ring, as the Vault's own sealing).
+argon2 = { package = "rust-argon2", version = "3.0" }
+ring = { version = "0.17", default-features = false, features = ["alloc"] }
 # CEF 156, all platforms (SPEC_CEF_156_UPGRADE_2026_11_10.md);
 # one milestone everywhere since 152's Phase E collapsed the temporary
 # cef_win/cef_unix staged-rollout split. Still goes through [patch.crates-io] below

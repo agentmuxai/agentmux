@@ -47,8 +47,11 @@ impl PeerState {
 pub enum Surface {
     /// A jekt to one of my agents (`reactive/inject`).
     Jekt,
-    /// Names and status (`agent-names`, `fleet`, `agent/holding`, the agent lookup).
+    /// Names and status (`agent-names`, `fleet`, `agent/holding`, the agent lookup): what another machine asks of this one.
     Names,
+    /// My agents asking the install who hosts an agent, which key it signs with, or what it lists: only my own fleet is asked, so a name of one of
+    /// mine is never taken to another person's machine, and its answer never reaches my own fleet's caches.
+    Lookup,
     /// A remote operation (`remote/op`).
     RemoteOp,
     /// Files that come with a jekt (`inject-files`).
@@ -94,7 +97,7 @@ pub fn verdict(state: PeerState, surface: Surface) -> Verdict {
         PeerState::Account | PeerState::PairedOwn | PeerState::Legacy => Verdict::Allow,
         PeerState::PairedPerson => match surface {
             Jekt | Names | Chat | Send => Verdict::Allow,
-            RemoteOp | Files | QuietNote | UrgentAsk | Broadcast | Vault => Verdict::Refuse(NOT_FOR_PEOPLE),
+            Lookup | RemoteOp | Files | QuietNote | UrgentAsk | Broadcast | Vault => Verdict::Refuse(NOT_FOR_PEOPLE),
         },
         PeerState::Unpaired => Verdict::Refuse(NOT_PAIRED),
     }
@@ -104,9 +107,10 @@ pub fn verdict(state: PeerState, surface: Surface) -> Verdict {
 mod tests {
     use super::*;
 
-    const ALL: [Surface; 10] = [
+    const ALL: [Surface; 11] = [
         Surface::Jekt,
         Surface::Names,
+        Surface::Lookup,
         Surface::RemoteOp,
         Surface::Files,
         Surface::QuietNote,
@@ -132,7 +136,7 @@ mod tests {
         for surface in [Surface::Jekt, Surface::Names, Surface::Chat, Surface::Send] {
             assert_eq!(verdict(PeerState::PairedPerson, surface), Verdict::Allow, "{surface:?}");
         }
-        for surface in [Surface::RemoteOp, Surface::Files, Surface::QuietNote, Surface::UrgentAsk, Surface::Broadcast, Surface::Vault] {
+        for surface in [Surface::Lookup, Surface::RemoteOp, Surface::Files, Surface::QuietNote, Surface::UrgentAsk, Surface::Broadcast, Surface::Vault] {
             assert_eq!(verdict(PeerState::PairedPerson, surface), Verdict::Refuse(NOT_FOR_PEOPLE), "{surface:?}");
         }
         assert!(!PeerState::PairedPerson.is_own_fleet());

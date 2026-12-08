@@ -113,6 +113,24 @@ describe("search in a conversation", () => {
         expect(chatJump()).toBeNull();
     });
 
+    it("says so when reading toward the message fails, and does not call it gone; a second click tries again", async () => {
+        const first = fake.arrive({ conversation: "gen", author: ann, body: "the needle is here" });
+        for (let i = 0; i < CHAT_PAGE + 5; i++) fake.arrive({ conversation: "gen", author: ann, body: `filler ${i}` });
+        await loadMessages("gen");
+        render(() => <ChatSearch conversation="gen" onClose={onClose} />);
+        await type("needle");
+        const hit = await screen.findByRole("button", { name: /Ann/ });
+        const read = vi.spyOn(fake, "read").mockRejectedValueOnce(new Error("the store is busy"));
+        fireEvent.click(hit);
+        expect((await screen.findByRole("alert")).textContent).toBe("That message could not be loaded. Try again.");
+        expect(screen.queryByText("That message is not available any more.")).toBeNull();
+        expect(chatJump()).toBeNull();
+        read.mockRestore();
+        fireEvent.click(hit);
+        await waitFor(() => expect(chatJump()?.id).toBe(first.id));
+        expect(screen.queryByRole("alert")).toBeNull();
+    });
+
     it("says so when the message cannot be shown", async () => {
         fake.arrive({ conversation: "gen", author: ann, body: "found once" });
         render(() => <ChatSearch conversation="gen" onClose={onClose} />);

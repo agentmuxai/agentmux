@@ -15,6 +15,7 @@ pub mod firewall_setup;
 pub mod firewall_windows;
 pub mod gate;
 pub mod listeners;
+pub mod pairing;
 pub mod mdns_diag;
 pub mod mdns_health;
 pub mod peer_words;

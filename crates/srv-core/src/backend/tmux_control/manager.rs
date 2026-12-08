@@ -356,6 +356,13 @@ impl Manager {
     }
 }
 
+/// The manager of this process's sessions: the one the app attaches to and a mirrored pane's
+/// controller looks its session up in.
+pub fn global_manager() -> &'static Manager {
+    static GLOBAL: std::sync::OnceLock<Manager> = std::sync::OnceLock::new();
+    GLOBAL.get_or_init(Manager::new)
+}
+
 /// How one connection ended.
 enum Outcome {
     /// The link dropped; try again.

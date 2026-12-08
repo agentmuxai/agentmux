@@ -69,10 +69,40 @@ export function litRowId(entries: readonly AuditEntry[], sounds: readonly Played
     return undefined;
 }
 
-/** The line "agent · Bash · 4s ago": who is left out when unknown. */
-export function soundText(sound: PlayedSound, who: string | undefined, now: number): string {
+/** The most of a sound's own words that line shows: a status bar readout is one short line, not a command dump. */
+export const SOUND_WHAT_MAX = 60;
+
+/** One line, at most [`SOUND_WHAT_MAX`] characters, with an ellipsis where it was longer. */
+export function clipSoundWhat(s: string, max = SOUND_WHAT_MAX): string {
+    const one = s.replace(/\s+/g, " ").trim();
+    return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+}
+
+export interface SoundLine {
+    /** The agent, when it is known. */
+    name?: string;
+    /** What the call was about, short. */
+    what: string;
+    /** "4s ago". */
+    age: string;
+}
+
+/** The line "agent · what · 4s ago" as its parts: who is left out when unknown, and the words are kept short. */
+export function soundParts(sound: PlayedSound, who: string | undefined, now: number): SoundLine {
     const what = sound.tool ?? SOUNDS[sound.event as keyof typeof SOUNDS]?.label ?? sound.event;
-    return [who, what, `${formatAge(ageMs(sound.at, now))} ago`].filter(Boolean).join(" · ");
+    return { name: who || undefined, what: clipSoundWhat(what), age: `${formatAge(ageMs(sound.at, now))} ago` };
+}
+
+/** The line "agent · what · 4s ago": the words kept to one short readout, for the status bar's item. */
+export function soundText(sound: PlayedSound, who: string | undefined, now: number): string {
+    const p = soundParts(sound, who, now);
+    return [p.name, p.what, p.age].filter(Boolean).join(" · ");
+}
+
+/** The same line with the sound's own words whole, for the item's hover tooltip: the item itself may have cut them. */
+export function soundTextFull(sound: PlayedSound, who: string | undefined, now: number): string {
+    const what = sound.tool ?? SOUNDS[sound.event as keyof typeof SOUNDS]?.label ?? sound.event;
+    return [who, what.replace(/\s+/g, " ").trim(), `${formatAge(ageMs(sound.at, now))} ago`].filter(Boolean).join(" · ");
 }
 
 /** The newest sound, if it played in the last minute: what the Audit's bar and the status bar's item show. */

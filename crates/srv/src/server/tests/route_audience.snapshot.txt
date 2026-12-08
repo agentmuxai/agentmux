@@ -30,6 +30,16 @@
 /agentmux/jobs/x	everyone	open
 /agentmux/jobs/x/run	everyone	open
 /agentmux/jobs/x/runs	everyone	open
+/agentmux/lan/pair/	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/abort	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/accept	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/answer	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/hello	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/more	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/reveal	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/seal	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/share	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/unpair	app only	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/not-a-route-yet	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
 /agentmux/notify	everyone	open
 /agentmux/old-versions	everyone	open
@@ -241,6 +251,7 @@
 /api/v1/host/google	app only	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/job_templates	app only	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/jobs	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/lan_pairing	app only	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/more	app only	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/notice	app only	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/operator_attest	app only	refused: this route is for the AgentMux app itself, not for agents.
@@ -273,6 +284,7 @@
 /api/v1/pane/title	everyone	open
 /api/v1/person/	app only	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/person/app_update	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/person/lan_pairing	app only	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/person/more	app only	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/person/upgrade_request	app only	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/pr-flow	everyone	open

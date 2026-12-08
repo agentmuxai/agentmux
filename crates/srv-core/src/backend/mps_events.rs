@@ -232,6 +232,8 @@ events! {
     AgentGrants: crate::backend::prompt_events::EVENT_AGENT_GRANTS => crate::backend::prompt_events::GrantsEvent,
     /// Who is one of your people, or what is shared with them, changed (`server::people`).
     PeopleChanged: crate::backend::people_events::EVENT_PEOPLE_CHANGED => crate::backend::people_events::PeopleChangedEvent,
+    /// A pairing with another machine was made or ended (`server::lan_pairing`).
+    LanPairing: crate::backend::lan::pairing::event::EVENT_LAN_PAIRING => crate::backend::lan::pairing::event::LanPairingEvent,
     /// A provider sign-in link to show as a notice with an Open action (`server::signin_notice`).
     SigninLink: "identity:signinlink" => crate::backend::signin_link_event::SigninLinkEvent,
     /// An OS notification to show, retract or act on (`notify::router`).

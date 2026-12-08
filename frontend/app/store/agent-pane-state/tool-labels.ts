@@ -115,6 +115,29 @@ export function toolActivity(name: string, params: Record<string, unknown> | und
     }
 }
 
+/** The most a status bar readout keeps of a call's words: one line beside the agent's name and the time. */
+export const TOOL_WHAT_MAX = 40;
+
+/**
+ * A tool call in one short readout's worth of words, for the status bar's "last sound" line: the description the
+ * harness wrote for the call when it gives one, else what the call is ("Reading a.ts", "Using SendMessage"), and
+ * for a harness that sends only a title with the command in it ("Execute `Set-Location …; git diff …`"), the
+ * title's first word. Never the whole command line.
+ */
+export function toolWhat(name: string, params: Record<string, unknown> | undefined): string {
+    const p = params ?? {};
+    const description = str(p.description);
+    if (description) return clip(asProgressive(description), TOOL_WHAT_MAX);
+    const activity = toolActivity(name, p);
+    if (activity.family !== "other") return clip(activity.label, TOOL_WHAT_MAX);
+    const title = name.replace(/\s+/g, " ").trim();
+    if (!title) return "a tool";
+    // A name ("SendMessage") or a short title ("Run tests") reads as it is; a title carrying a command line does not.
+    if (title.startsWith("mcp__")) return clip(title.split("__").at(-1) ?? title, TOOL_WHAT_MAX);
+    if (title.includes("`") || title.length > TOOL_WHAT_MAX) return clip(title.split(" ")[0], 24);
+    return clip(title, TOOL_WHAT_MAX);
+}
+
 const FAMILY_PLURAL: Partial<Record<ToolFamily, (n: number) => string>> = {
     read: (n) => `Reading ${n} files`,
     search: (n) => `Running ${n} searches`,

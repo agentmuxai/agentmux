@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+use super::reveal_confirmed as reveal;
 use super::*;
 
 fn store() -> Store {

@@ -84,7 +84,7 @@ export interface TurnLedger {
     /** Between passes, while a next pass is expected: over if none starts by then. */
     settleUntilMs: number | null;
     endedAtMs: number | null;
-    end: "completed" | "exited" | null;
+    end: "completed" | "exited" | "cancelled" | null;
 }
 
 function num(v: unknown): number | null {
@@ -99,7 +99,7 @@ export function parseTurnLedger(data: unknown): TurnLedger | null {
     const startedAtMs = num(d.started_at_ms);
     if (turnId == null || startedAtMs == null || typeof d.active !== "boolean") return null;
     const origin = d.origin === "user" || d.origin === "automated" || d.origin === "system" ? d.origin : null;
-    const end = d.end === "completed" || d.end === "exited" ? d.end : null;
+    const end = d.end === "completed" || d.end === "exited" || d.end === "cancelled" ? d.end : null;
     return {
         turnId,
         seq: num(d.seq) ?? 0,

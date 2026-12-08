@@ -58,8 +58,14 @@ fn export_to(store: &crate::backend::storage::store::Store, body: &Value) -> Res
         other if links_only => Err(format!("the linked entries are exported as a Vault file, not as {other:?}")),
         "kdbx" => vault::kdbx_export::export(store, ids.as_deref(), pass, &path),
         "vault" => vault::transfer::export(store, ids.as_deref(), pass, &path),
-        // Unencrypted, for another manager. The host asked the person and the OS first.
-        plain @ ("csv" | "json") => vault::plain_export::export(store, ids.as_deref(), plain, &path),
+        // Unencrypted, for another manager. Not without a fresh pass for the export, which the host
+        // makes once the person has confirmed it is them.
+        plain @ ("csv" | "json") => {
+            if !vault::pass::spend("", "", vault::pass::EXPORTED) {
+                return Err("the person hasn't confirmed it is them for this".to_string());
+            }
+            vault::plain_export::export(store, ids.as_deref(), plain, &path)
+        }
         other => Err(format!("unknown export format {other:?}")),
     }
 }
@@ -341,6 +347,16 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         "reveal" => {
             let value = vault::reveal(store, &text_arg(&body, "id"), &text_arg(&body, "part"), &text_arg(&body, "action"))?;
             Ok((json!({ "value": value.as_str() }), true))
+        }
+        // A pass: the person has just confirmed it is them, for this entry, part and use. Spent by the
+        // `reveal` (or the unencrypted export) that follows, once, within 30 seconds.
+        "pass" => {
+            let action = text_arg(&body, "action");
+            if !matches!(action.as_str(), "revealed" | "copied" | vault::pass::EXPORTED) {
+                return Err(shape_error("a pass"));
+            }
+            vault::pass::issue(&text_arg(&body, "id"), &text_arg(&body, "part"), &action);
+            Ok((json!({}), false))
         }
         // The host's report on a copy, after it tried the clipboard.
         "record_copy" => {

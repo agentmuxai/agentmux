@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::backend::vault::{activity, create, generate_entry, list_for_agent, reveal, seal, update, EntryChange, GenerateRequest, NewEntry};
+use crate::backend::vault::{activity, create, generate_entry, list_for_agent, reveal_confirmed as reveal, seal, update, EntryChange, GenerateRequest, NewEntry};
 
 fn store() -> Store {
     seal::use_test_key();

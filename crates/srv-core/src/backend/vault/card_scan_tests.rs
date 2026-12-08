@@ -12,6 +12,7 @@ use zeroize::Zeroizing;
 
 use super::capture::{self, Outcome};
 use super::history::{self, Asker};
+use super::reveal_confirmed as reveal;
 use super::*;
 use crate::backend::storage::store::Store;
 
