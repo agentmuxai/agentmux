@@ -327,8 +327,8 @@ struct RegistryEntry {
     /// (re)spawn. `agent_started` excludes them and their non-shell
     /// children (MCP servers) from what we report.
     roots: HashSet<u32>,
-    /// When the tracker's memory limit was last reported as reached, so it is said once an hour.
-    limit_reported: Option<std::time::Instant>,
+    /// When, and at what peak, the tracker's memory limit was last reported as reached.
+    limit_reported: Option<(std::time::Instant, u64)>,
 }
 
 impl AgentProcessRegistry {
@@ -627,17 +627,25 @@ impl AgentProcessRegistry {
 
 }
 
+/// Whether a peak at the limit is worth saying again: the first time, and then only when it has grown.
+fn limit_report_due(reported_peak: Option<u64>, peak: u64) -> bool {
+    reported_peak.is_none_or(|p| peak > p)
+}
+
 /// How often a block's memory limit being reached is reported.
 const LIMIT_REPORT_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
 
 /// Says in the log, once an hour per agent, that its processes reached their memory limit.
 fn report_memory_limit(block_id: &str, entry: &mut RegistryEntry) {
-    let due = entry.limit_reported.is_none_or(|at| at.elapsed() >= LIMIT_REPORT_EVERY);
-    if !due {
+    if entry.limit_reported.is_some_and(|(at, _)| at.elapsed() < LIMIT_REPORT_EVERY) {
         return;
     }
     let Some((peak, limit)) = entry.tracker.memory_limit_reached() else { return };
-    entry.limit_reported = Some(std::time::Instant::now());
+    // The job's peak never goes down: say it again only if it has gone up since.
+    if !limit_report_due(entry.limit_reported.map(|(_, p)| p), peak) {
+        return;
+    }
+    entry.limit_reported = Some((std::time::Instant::now(), peak));
     let gb = |b: u64| format!("{:.1}", b as f64 / (1024.0 * 1024.0 * 1024.0));
     tracing::warn!(
         block_id = %block_id,
@@ -674,6 +682,14 @@ pub fn spawn_poller(registry: Arc<AgentProcessRegistry>) -> tokio::task::JoinHan
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_memory_limit_report_is_repeated_only_when_the_peak_has_grown() {
+        assert!(limit_report_due(None, 10));
+        assert!(!limit_report_due(Some(10), 10));
+        assert!(!limit_report_due(Some(10), 9));
+        assert!(limit_report_due(Some(10), 11));
+    }
 
     #[test]
     fn agent_cpu_priority_policy_defaults_on_and_follows_the_setting() {

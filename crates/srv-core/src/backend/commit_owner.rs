@@ -72,6 +72,31 @@ pub fn by_agent(rows: &[Row], n: usize) -> String {
     sorted.iter().take(n).map(|(o, mb)| format!("{o}:{mb:.0}MB")).collect::<Vec<_>>().join(", ")
 }
 
+/// The most one agent's process tree is walked for.
+const MAX_PIDS_PER_AGENT: usize = 4096;
+
+/// The log field: the biggest processes with parent and agent, then commit per agent.
+/// `sys` must have been refreshed with memory (the attribution does that just before).
+#[cfg(target_os = "windows")]
+pub fn summary(sys: &sysinfo::System) -> String {
+    use crate::backend::blockcontroller::{pidregistry, process_tree};
+    let mut owners: HashMap<u32, String> = HashMap::new();
+    for (block_id, pid) in pidregistry::get_all() {
+        let tree = process_tree::collect_descendants(sys, sysinfo::Pid::from(pid as usize), MAX_PIDS_PER_AGENT);
+        owners.extend(tree.iter().map(|p| (p.as_u32(), block_id.clone())));
+    }
+    let mut parents: HashMap<u32, u32> = HashMap::new();
+    let mut procs: Vec<(u32, String, f64)> = Vec::new();
+    for (pid, proc) in sys.processes() {
+        if let Some(parent) = proc.parent() {
+            parents.insert(pid.as_u32(), parent.as_u32());
+        }
+        procs.push((pid.as_u32(), proc.name().to_string_lossy().into_owned(), proc.virtual_memory() as f64 / (1024.0 * 1024.0)));
+    }
+    let rows = rows(&procs, &parents, &owners);
+    format!("top: {}; agents: {}", top_commit(&rows, TOP_N), by_agent(&rows, 3))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

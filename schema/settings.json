@@ -1619,6 +1619,13 @@
           "description": "Run agents' process trees at below-normal CPU priority, so their builds and tests yield to AgentMux and your foreground apps.",
           "x-section": "Agents"
         },
+        "agent:jobmemorylimitgb": {
+          "type": "number",
+          "minimum": -1,
+          "default": -1,
+          "description": "The most memory, in GB, that one agent's processes may use together (Windows). Past it, a process's allocation fails inside that agent, so a runaway build cannot take the whole machine. -1 (automatic): 30% of what the machine can commit (RAM plus page file), at least 8 GB. 0 turns the limit off. Applies from an agent's next start.",
+          "x-section": "Agents"
+        },
         "fleet:quota_mode": {
           "type": "string",
           "default": "off",

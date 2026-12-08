@@ -16,7 +16,7 @@ use sysinfo::{DiskRefreshKind, Disks, MemoryRefreshKind, Pid, ProcessRefreshKind
 use crate::backend::blockcontroller::pidregistry;
 use crate::backend::blockcontroller::process_tree;
 #[cfg(target_os = "windows")]
-use crate::backend::{commit_owner, own_instance};
+use crate::backend::own_instance;
 use crate::backend::rpc_types::TimeSeriesData;
 use crate::backend::wconfig::ConfigState;
 use crate::backend::mps::Broker;
@@ -356,14 +356,6 @@ pub(crate) fn process_handle_count(pid: u32) -> Option<u32> {
     }
 }
 
-/// Each process with its parent and the agent block that holds it.
-#[cfg(target_os = "windows")]
-fn owned_rows(samples: &[ProcSample], nodes: &[own_instance::ProcNode], owners: &HashMap<u32, String>) -> Vec<commit_owner::Row> {
-    let parents: HashMap<u32, u32> = nodes.iter().filter_map(|n| n.parent.map(|p| (n.pid, p))).collect();
-    let procs: Vec<(u32, String, f64)> = samples.iter().map(|s| (s.pid, s.name.clone(), s.commit_mb)).collect();
-    commit_owner::rows(&procs, &parents, owners)
-}
-
 /// Full-system commit snapshot: refresh every process (heavier than the
 /// per-block passes above, but only ever called on the attribution
 /// cadence — every 30s in steady state, or debounced-urgent under
@@ -389,7 +381,6 @@ fn log_memory_attribution(sys: &mut sysinfo::System, commit_used_gb: f64, commit
     );
 
     let mut pane_pids: HashSet<u32> = HashSet::new();
-    let mut owners: HashMap<u32, String> = HashMap::new();
     for (block_id, pid) in pidregistry::get_all() {
         let tree = process_tree::collect_descendants(
             sys,
@@ -404,7 +395,6 @@ fn log_memory_attribution(sys: &mut sysinfo::System, commit_used_gb: f64, commit
                  some processes may be misclassified into \"other\" instead of \"panes\""
             );
         }
-        owners.extend(tree.iter().map(|pid| (pid.as_u32(), block_id.clone())));
         pane_pids.extend(tree.into_iter().map(|pid| pid.as_u32()));
     }
 
@@ -434,7 +424,6 @@ fn log_memory_attribution(sys: &mut sysinfo::System, commit_used_gb: f64, commit
         .collect();
 
     let result = classify_commit_attribution(&samples, &pane_pids, ATTRIBUTION_OTHER_TOP_N);
-    let owned = owned_rows(&samples, &nodes, &owners);
 
     let other_top_str = result
         .other_top
@@ -534,8 +523,7 @@ fn log_memory_attribution(sys: &mut sysinfo::System, commit_used_gb: f64, commit
         panes_mb = format!("{:.0}", result.panes_mb),
         other_mb = format!("{:.0}", result.other_mb),
         other_top = %other_top_str,
-        top_commit = %commit_owner::top_commit(&owned, commit_owner::TOP_N),
-        by_agent = %commit_owner::by_agent(&owned, 3),
+        commit_owners = %crate::backend::commit_owner::summary(sys),
         unattributed_gb = format!("{:.2}", unattributed_gb),
         handles_top = %handles_top_str,
         process_count = samples.len(),
