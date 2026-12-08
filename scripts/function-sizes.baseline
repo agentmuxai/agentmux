@@ -7,7 +7,7 @@
 280 crates/bashwrap/src/bash_wrap.rs::pty_reader_loop
 136 crates/bashwrap/src/bash_wrap.rs::run_command
 160 crates/bashwrap/src/bash_wrap.rs::run_via_pipes
-265 crates/bashwrap/src/bash_wrap.rs::run_via_pty
+230 crates/bashwrap/src/bash_wrap.rs::run_via_pty
 146 crates/bashwrap/src/bash_wrap.rs::spawn_publisher_loop
 150 crates/bashwrap/src/bash_wrap.rs::stream_reader
 218 crates/bashwrap/src/hook.rs::scan_redirect
