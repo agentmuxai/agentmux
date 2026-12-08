@@ -515,6 +515,36 @@ async fn the_lan_routes_answer_an_unpaired_install_nothing_and_my_own_fleet_as_b
     assert!(super::refusals::count_of(&id) >= 4);
 }
 
+/// An upgrade starts a new srv on the channel's one identity store (`<channel>/wan-identity/wan.db`, outside the version folders): the same
+/// pairings and the same install id, and a new LAN key, which every launch makes. A peer paired before it passes the request checks after
+/// it once it holds the new key; with the old one it is refused at the key check, a 401 (task #49569: a server that could not announce its
+/// new key by mDNS was refused by every peer for that reason, not for any pairing).
+#[tokio::test]
+async fn a_peer_paired_before_an_upgrade_passes_the_request_checks_after_it_with_the_new_key_only() {
+    let (before, dir, wan, me) = machine();
+    let (own_seed, own) = peer(52);
+    wan.lan_pairing_put(&pairing(&own, Relation::Own, "loc:a")).unwrap();
+    let old_key = before.lan_key.clone();
+    drop((wan, before));
+
+    let mut after = test_state();
+    after.lan_key = "the-lan-key-of-the-new-launch".to_string();
+    let wan = Arc::new(WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
+    assert_eq!(wan.instance_ensure("narko").unwrap().instance_id, me, "the same install id after the upgrade");
+    after.mstore.set_wan_identity(wan);
+    let app = crate::server::build_router(after.clone());
+
+    for (method, path, body) in [("GET", "/agentmux/reactive/agent", ""), ("GET", "/agentmux/reactive/agent-names", ""), ("POST", "/agentmux/remote/op", "{}")] {
+        let signed = || envelope::sign(&own_seed, method, path, body.as_bytes(), &me, now());
+        let (status, answer) = call(&app, &after, method, path, body, signed()).await;
+        assert!(status != StatusCode::FORBIDDEN && status != StatusCode::UNAUTHORIZED && !is_refusal(path, status, &answer), "{path}: the paired peer with the new key: {status} {answer}");
+        let mut stale = after.clone();
+        stale.lan_key = old_key.clone();
+        let (status, _) = call(&app, &stale, method, path, body, signed()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}: the old key is no key");
+    }
+}
+
 #[tokio::test]
 async fn another_persons_install_is_listed_and_given_no_operation_and_no_names_yet() {
     let (state, _d, wan, me) = machine();
