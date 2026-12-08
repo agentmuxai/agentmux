@@ -132,8 +132,13 @@
         padding-left: var(--space-6);
     }
 
-    // A row is one line wherever it can be: a compact form field's padding is halved here, so a switch row is as
-    // tight as a table row.
+    // A row is one line wherever it can be: the heading takes the free room instead of asking for 140px (which would
+    // make the row wrap before a short control could fit), and a compact form field's padding is halved here, so a
+    // switch row is as tight as a table row.
+    .ui-field-compact-row > .ui-field-heading {
+        flex: 1 1 0;
+    }
+
     .ui-field--compact {
         padding: var(--space-0-5) 0;
     }

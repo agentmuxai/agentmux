@@ -478,7 +478,9 @@
         display: flex;
         align-items: center;
         gap: var(--space-1-5);
-        flex: 1 1 0;
+        // The heading's room, as the label's used to be: a wide control still wraps under it in a narrow form (a drone
+        // node's, a vault form's). A Settings row, which asks for `info="heading"`, sets 0 so a row never wraps.
+        flex: 1 1 140px;
         min-width: 0;
 
         > .ui-field-label {
