@@ -1340,7 +1340,7 @@ mod tests {
                 "Done waiting after 300 ms (found in the frame showing https://forms.example/step2); the page is https://a.example/. Take a new snapshot before acting."
             );
             let gave_up = json!({ "data": { "waited_ms": 8100, "url": "u", "note": "A progress bar or spinner stayed on the page for 8 s, so it was not waited for." } });
-            assert!(wait_result_text(&gave_up).contains("the page is u. A progress bar or spinner stayed on the page for 8 s, so it was not waited for. Take a new snapshot"));
+            assert!(super::super::wait_result_text(&gave_up).contains("the page is u. A progress bar or spinner stayed on the page for 8 s, so it was not waited for. Take a new snapshot"));
             let top = json!({ "data": { "waited_ms": 0, "url": "u" } });
             assert_eq!(super::super::wait_result_text(&top), "Done waiting after 0 ms; the page is u. Take a new snapshot before acting.");
         }
