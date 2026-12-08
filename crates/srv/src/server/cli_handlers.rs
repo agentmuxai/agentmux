@@ -151,6 +151,14 @@ async fn resolve_cli(
         .to_string_lossy()
         .to_string();
 
+    // An agent made to run the copy on this computer (the picker's "On this computer (Omarchy)" group) gets that copy or
+    // an error: never AgentMux's own, and never an install.
+    if let Some(agent_id) = notices.agent_id.as_deref() {
+        if notices.mstore.agent_cli_source_get(agent_id) == crate::backend::storage::agent_cli_source::AgentCliSource::System {
+            return resolve_system_cli(&cmd, &notices).await;
+        }
+    }
+
     let registered = crate::backend::providers::get_provider(&cmd.provider_id);
     if let Some(found) = locate_for_resolve(&cmd, &paths, &pinned_version).await {
         let version = get_cli_version(&found.path).await;
@@ -182,6 +190,25 @@ async fn resolve_cli(
         "CLI not found locally, installing via npm"
     );
     install_via_npm(&cmd, &broker, &notices, &paths, provider, &pinned_version, &npm_bin).await
+}
+
+/// `resolvecli` for an agent that runs the copy on this computer: the one on PATH, read and never changed or installed.
+async fn resolve_system_cli(cmd: &CommandResolveCliData, notices: &CliNotices) -> Result<ResolveCliResult, String> {
+    match locate_system_cli(&cmd.provider_id).await {
+        Some(found) => {
+            let version = get_cli_version(&found.path).await;
+            tracing::info!(path = %found.path, version = %version, "CLI found (this computer's copy)");
+            notices.observe_version(&version);
+            Ok(ResolveCliResult { cli_path: found.path, version, source: found.source.as_str().to_string() })
+        }
+        None => Err(agentmux_common::AgentMuxError::CliMissingOnPath {
+            provider: cmd.provider_id.clone(),
+            cli: cmd.cli_command.clone(),
+            install_hint: String::new(),
+        }
+        .to_wire()
+        .to_string()),
+    }
 }
 
 /// Steps 1 and 2 of `resolvecli`: already there? A provider in the registry goes
@@ -976,6 +1003,14 @@ pub(crate) async fn locate_provider_cli(provider_id: &str) -> Option<LocatedCli>
 /// [`locate_provider_cli`]'s path, for the ambient calls: registered once at startup (`ambient::cli_locator`).
 pub(crate) fn locate_for_ambient(provider_id: &str) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + '_>> {
     Box::pin(async move { locate_provider_cli(provider_id).await.map(|l| l.path) })
+}
+
+/// The copy of a harness's CLI on this computer's PATH (or in its installer's folder), for an agent made to run it
+/// (`AgentCliSource::System`). Never AgentMux's own, whatever `cli:usepath` says. `None` for an unknown provider.
+pub(crate) async fn locate_system_cli(provider_id: &str) -> Option<LocatedCli> {
+    let provider = crate::backend::providers::get_provider(provider_id)?;
+    let path = resolve_provider_cli_on_path(provider.id, provider.cli_command).await?;
+    Some(LocatedCli { path, source: CliSource::SystemPath })
 }
 
 async fn locate_provider_cli_with(provider_id: &str, use_path: bool) -> Option<LocatedCli> {

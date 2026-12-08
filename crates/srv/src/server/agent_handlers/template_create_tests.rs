@@ -123,3 +123,40 @@ async fn an_agent_made_with_an_account_is_listed_for_that_account_before_its_fir
     let unbound = state.mstore.instance_list_named(20, None, Some(""), true).unwrap();
     assert!(unbound.iter().any(|i| i.instance_name == "Unbound Agent"), "the agent with no account has an empty identity");
 }
+
+#[tokio::test]
+async fn an_agent_runs_agentmuxs_own_cli_unless_the_caller_asks_for_the_one_on_this_computer() {
+    use crate::backend::storage::agent_cli_source::AgentCliSource;
+    let state = test_state();
+    template(&state, "tpl-src", "host", "");
+
+    let plain = clone_of(&state, serde_json::json!({ "template_id": "tpl-src", "name": "Plain" })).unwrap();
+    let managed = clone_of(&state, serde_json::json!({ "template_id": "tpl-src", "name": "Managed", "cli_source": "managed" })).unwrap();
+    let system = clone_of(&state, serde_json::json!({ "template_id": "tpl-src", "name": "Omarchy", "cli_source": "system" })).unwrap();
+
+    assert_eq!(state.mstore.agent_cli_source_get(&plain.id), AgentCliSource::Managed, "no word: the managed copy, as every agent before");
+    assert_eq!(state.mstore.agent_cli_source_get(&managed.id), AgentCliSource::Managed);
+    assert_eq!(state.mstore.agent_cli_source_get(&system.id), AgentCliSource::System);
+    // Making a system agent leaves the others alone.
+    assert_eq!(state.mstore.agent_cli_source_get(&plain.id), AgentCliSource::Managed);
+}
+
+#[tokio::test]
+async fn a_cli_source_that_is_not_managed_or_system_is_refused_and_nothing_is_made() {
+    let state = test_state();
+    template(&state, "tpl-bad", "host", "");
+    let before = state.mstore.agent_def_list().unwrap().len();
+    let err = clone_of(&state, serde_json::json!({ "template_id": "tpl-bad", "name": "Bad", "cli_source": "/usr/bin/claude" })).unwrap_err();
+    assert!(err.contains("cli_source"), "{err}");
+    assert_eq!(state.mstore.agent_def_list().unwrap().len(), before);
+}
+
+#[tokio::test]
+async fn a_container_agent_cannot_run_the_copy_on_this_computer() {
+    let state = test_state();
+    template(&state, "tpl-box", "container", "");
+    let before = state.mstore.agent_def_list().unwrap().len();
+    let err = clone_of(&state, serde_json::json!({ "template_id": "tpl-box", "name": "Boxed", "agent_type": "container", "cli_source": "system" })).unwrap_err();
+    assert!(err.contains("container agent cannot run the copy on this computer"), "{err}");
+    assert_eq!(state.mstore.agent_def_list().unwrap().len(), before, "refused before anything is written");
+}
