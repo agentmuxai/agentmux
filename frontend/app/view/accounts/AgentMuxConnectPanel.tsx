@@ -156,6 +156,15 @@ async function connectThroughThePage(request: Parameters<typeof RpcApi.MuxBusLog
     }
 }
 
+/** Abort an in-flight sign-in. Best effort: the pending connect() call still resolves (worst case via its own 5-min server-side timeout). */
+async function cancelMuxBusLogin(): Promise<void> {
+    try {
+        await RpcApi.MuxBusLoginCancelCommand(TabRpcClient);
+    } catch {
+        // see above
+    }
+}
+
 export function useMuxBusStatus(): MuxBusController {
     const [status, setStatus] = createSignal<MuxBusStatus | null>(null);
     const [loading, setLoading] = createSignal(false);
@@ -220,15 +229,6 @@ export function useMuxBusStatus(): MuxBusController {
         }
     };
 
-    const cancel = async () => {
-        try {
-            await RpcApi.MuxBusLoginCancelCommand(TabRpcClient);
-        } catch {
-            // best effort — the pending connect() call will still resolve
-            // (worst case via its own 5-min server-side timeout)
-        }
-    };
-
     const disconnect = async () => {
         setError(null);
         setLoading(true);
@@ -252,7 +252,7 @@ export function useMuxBusStatus(): MuxBusController {
         error,
         refresh,
         connect,
-        cancel,
+        cancel: cancelMuxBusLogin,
         disconnect,
         isConfigured,
         identityProviders: cloudConfig.identityProviders,
