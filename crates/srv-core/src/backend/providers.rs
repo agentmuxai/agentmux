@@ -650,14 +650,15 @@ const RETENTION_KEY: &str = "cleanupPeriodDays";
 
 /// The `cleanupPeriodDays` AgentMux seeds, from the live settings.
 ///
-/// The flag is `history:sessionfilesweep`, which stays off until the history
-/// migration has proved every session and turns it on. Off: 36500, Claude's
-/// sweep never deletes. On: the idle limit + 30 days (31 to 60), so the sweep is a
+/// The flag is `history:sessionfilesweep` (on unless set to false), and `proved` says the history
+/// migration has settled every zone since this process started
+/// ([`crate::backend::transcript::migrate_run::history_proved`]). Not both: 36500, Claude's
+/// sweep never deletes. Both: the idle limit + 30 days (31 to 60), so the sweep is a
 /// backstop behind AgentMux's own removal. Lowering it earlier would let the
 /// sweep delete files the store does not yet hold.
-pub fn transcript_retention_days(extra: &std::collections::HashMap<String, serde_json::Value>) -> u32 {
+pub fn transcript_retention_days(extra: &std::collections::HashMap<String, serde_json::Value>, proved: bool) -> u32 {
     let policy = crate::backend::provider_sessions::Policy::from_extra(extra);
-    if policy.enabled {
+    if policy.enabled && proved {
         policy.idle_days + TRANSCRIPT_RETENTION_BACKSTOP_DAYS
     } else {
         CLAUDE_TRANSCRIPT_RETENTION_DAYS
@@ -665,7 +666,9 @@ pub fn transcript_retention_days(extra: &std::collections::HashMap<String, serde
 }
 
 fn live_transcript_retention_days() -> u32 {
-    CONFIG.get().map_or(CLAUDE_TRANSCRIPT_RETENTION_DAYS, |c| transcript_retention_days(&c.get_settings().extra))
+    CONFIG.get().map_or(CLAUDE_TRANSCRIPT_RETENTION_DAYS, |c| {
+        transcript_retention_days(&c.get_settings().extra, crate::backend::transcript::migrate_run::history_proved())
+    })
 }
 
 /// Seeds `cleanupPeriodDays` into an isolated Claude Code config dir's
