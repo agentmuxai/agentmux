@@ -109,6 +109,24 @@ export function createOrdered(): { submit: (work: Promise<string | null>, apply:
     };
 }
 
+/** The phrase that sends when it ends a dictation, unless the person changed it or turned it off. */
+export const DEFAULT_SEND_PHRASE = "send it";
+
+/**
+ * The send phrase (default "send it") at the end of what was said is a command, not words, when it stands as a
+ * sentence of its own: the whole chunk, or after a full stop, question mark or exclamation mark. "Tell it to send it"
+ * keeps its words. Case and the punctuation after it do not matter. A blank phrase never sends.
+ */
+export function splitSendIt(text: string, phrase: string = DEFAULT_SEND_PHRASE): { text: string; send: boolean } {
+    const words = phrase.trim().replace(/[.!?]+$/, "").split(/\s+/).filter(Boolean);
+    if (words.length === 0) return { text, send: false };
+    const spoken = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
+    const t = text.trim();
+    const m = new RegExp(`(^|[.!?]['")\\]]*\\s+)${spoken}\\s*[.!?]*$`, "i").exec(t);
+    if (!m) return { text, send: false };
+    return { text: t.slice(0, m.index + m[1].trimEnd().length), send: true };
+}
+
 /** Joins what chunks said into the composer's text: one space between, none doubled. */
 export function joinText(before: string, next: string): string {
     const a = before.trimEnd();

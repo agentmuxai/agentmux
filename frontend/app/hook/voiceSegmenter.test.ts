@@ -12,6 +12,7 @@ import {
     createOrdered,
     joinText,
     newVad,
+    splitSendIt,
     vadStep,
     worthSending,
 } from "./voiceSegmenter";
@@ -173,5 +174,41 @@ describe("the [perf] voice line", () => {
         expect(clock.line()).toBeNull();
         clock.stopped(1_000);
         expect(clock.line()).toBeNull();
+    });
+});
+
+describe('"send it" at the end of what was said', () => {
+    it("is a command when it stands as a sentence of its own, and is taken out of the text", () => {
+        expect(splitSendIt("Send it.")).toEqual({ text: "", send: true });
+        expect(splitSendIt("  send it  ")).toEqual({ text: "", send: true });
+        expect(splitSendIt("Send it!")).toEqual({ text: "", send: true });
+        expect(splitSendIt("Fix the login bug. Send it.")).toEqual({ text: "Fix the login bug.", send: true });
+        expect(splitSendIt("Is it ready? SEND IT")).toEqual({ text: "Is it ready?", send: true });
+        expect(splitSendIt('He said "stop." Send it.')).toEqual({ text: 'He said "stop."', send: true });
+    });
+
+    it("takes the phrase the person chose, whatever its case or spacing, and nothing else", () => {
+        expect(splitSendIt("Fix it. Over and out.", "over  and out")).toEqual({ text: "Fix it.", send: true });
+        expect(splitSendIt("Fix it. Over and out.", "Over and out.")).toEqual({ text: "Fix it.", send: true });
+        expect(splitSendIt("Fix it. Send it.", "over and out")).toEqual({ text: "Fix it. Send it.", send: false });
+        // Characters that mean something in a pattern are only characters here.
+        expect(splitSendIt("Done. Go (now)", "go (now)")).toEqual({ text: "Done.", send: true });
+        expect(splitSendIt("Done. Gonow", "go (now)")).toEqual({ text: "Done. Gonow", send: false });
+        expect(splitSendIt("Send it.", "  ")).toEqual({ text: "Send it.", send: false });
+    });
+
+    it("stays words when it is part of a sentence", () => {
+        for (const said of [
+            "Tell it to send it",
+            "Fix the bug, send it",
+            "Fix the bug and send it.",
+            "Please send it to the team.",
+            "Send it back to the server.",
+            "I will resend it",
+            "Fix the bug",
+            "",
+        ]) {
+            expect(splitSendIt(said), said).toEqual({ text: said, send: false });
+        }
     });
 });

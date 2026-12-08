@@ -1286,6 +1286,8 @@ declare global {
         "voice:whisperCliPath"?: string;
         "voice:whisperModel"?: string;
         "voice:whisperModelPath"?: string;
+        "voice:sendEnabled"?: boolean;
+        "voice:sendPhrase"?: string;
         "voice:inputDeviceId"?: string;
         "notify:*"?: boolean;
         "notify:os:enabled"?: boolean;

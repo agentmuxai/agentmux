@@ -78,6 +78,22 @@ export const RECORDING_SETTINGS = {
         groupKey: "settings.recording.group.microphone",
         keywords: ["microphone device", "audio input", "voice:inputDeviceId"],
     }),
+    sendEnabled: settingEntry({
+        id: "recording.send_enabled",
+        labelKey: "settings.recording.sendEnabled.label",
+        descriptionKey: "settings.recording.sendEnabled.description",
+        section: "recording",
+        groupKey: "settings.recording.group.handsFree",
+        keywords: ["send by voice", "say send", "hands free", "voice:sendEnabled"],
+    }),
+    sendPhrase: settingEntry({
+        id: "recording.send_phrase",
+        labelKey: "settings.recording.sendPhrase.label",
+        descriptionKey: "settings.recording.sendPhrase.description",
+        section: "recording",
+        groupKey: "settings.recording.group.handsFree",
+        keywords: ["send phrase", "end phrase", "voice:sendPhrase"],
+    }),
 } satisfies Record<string, SettingsIndexEntry>;
 
 type PathStatus = "idle" | "checking" | "found" | "not-found";
@@ -468,6 +484,40 @@ function MicrophoneRows(p: { s: SettingsFn; devices: Accessor<MediaDeviceInfo[]>
     );
 }
 
+function HandsFreeRows(p: { s: SettingsFn }): JSX.Element {
+    const on = () => p.s()["voice:sendEnabled"] !== false;
+    return (
+        <>
+            <SectionHeader label={t("settings.recording.group.handsFree")} />
+            <SettingRow
+                settingKey="voice:sendEnabled"
+                id={RECORDING_SETTINGS.sendEnabled.id}
+                label={RECORDING_SETTINGS.sendEnabled.label}
+                description={RECORDING_SETTINGS.sendEnabled.description}
+                control={<ToggleControl checked={on()} onChange={(v) => set("voice:sendEnabled", v)} />}
+            />
+            <Show when={on()}>
+                <SettingRow
+                    settingKey="voice:sendPhrase"
+                    id={RECORDING_SETTINGS.sendPhrase.id}
+                    label={RECORDING_SETTINGS.sendPhrase.label}
+                    description={RECORDING_SETTINGS.sendPhrase.description}
+                    indent
+                    control={
+                        <TextInput
+                            class="setting-text"
+                            type="text"
+                            value={(p.s()["voice:sendPhrase"] as string | undefined) ?? "send it"}
+                            placeholder={t("settings.recording.sendPhrase.placeholder")}
+                            onBlur={(e) => set("voice:sendPhrase", e.currentTarget.value.trim() || null)}
+                        />
+                    }
+                />
+            </Show>
+        </>
+    );
+}
+
 function MicTestRows(p: { t: MicTest }): JSX.Element {
     const listeningOrTranscribing = () => p.t.state() === "listening" || p.t.state() === "transcribing";
     return (
@@ -533,6 +583,7 @@ export function RecordingSection(): JSX.Element {
             <Show when={enabled()}>
                 <EngineRows s={s} engine={engine} modelChoice={modelChoice} setExplicitCustom={setExplicitCustom} />
                 <MicrophoneRows s={s} devices={devices} />
+                <HandsFreeRows s={s} />
                 <MicTestRows t={test} />
             </Show>
         </div>
