@@ -41,6 +41,10 @@ static INSTALLED: OnceLock<Installed> = OnceLock::new();
 /// Set once a quit has been asked for, by the tray or by the agreed restart into a new version.
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 
+/// Set while a quit is being carried out, so a second confirmation joins it instead of starting
+/// another loop beside it.
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
 /// Woken when the launcher must stop the app without the host's help.
 static FORCE: Notify = Notify::const_new();
 
@@ -114,6 +118,11 @@ fn running_host_version(state: &State) -> Option<String> {
         .map(|p| p.version.clone())
 }
 
+/// Takes the "a quit is under way" flag. False when it was already taken.
+fn begin(flag: &AtomicBool) -> bool {
+    !flag.swap(true, Ordering::SeqCst)
+}
+
 /// What a quit does next.
 #[derive(Debug, PartialEq, Eq)]
 enum Next {
@@ -180,6 +189,10 @@ fn drive(
 /// runtime. A quit the host does not carry out is carried out by the launcher.
 pub fn quit_host(data_dir: &std::path::Path, dir_hash: &str) {
     QUIT_REQUESTED.store(true, Ordering::SeqCst);
+    if !begin(&QUITTING) {
+        crate::log("quit: already quitting; this request joins it");
+        return;
+    }
     let Some(ctx) = INSTALLED.get() else {
         crate::tray::forward_tray_cmd(data_dir, dir_hash, "quit_app");
         return;
@@ -293,6 +306,13 @@ mod tests {
         assert!(result.is_err());
         assert!(sends.len() > 1, "retried");
         assert!(took <= SETTLE + POLL, "took {took:?}");
+    }
+
+    #[test]
+    fn a_second_confirmation_joins_the_quit_under_way() {
+        let flag = AtomicBool::new(false);
+        assert!(begin(&flag), "the first one carries it out");
+        assert!(!begin(&flag), "the second one does not start another loop");
     }
 
     #[test]
