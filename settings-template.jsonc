@@ -34,6 +34,11 @@
     // used. Connectors > Remotes can set it per host.
     // "term:tmuxfallback": true,
 
+    // Let an attached tmux session be mirrored as AgentMux tabs: each tmux window is a tab and
+    // each pane a terminal. Needs tmux 3.2 or newer. Your own tmux keys and bindings do not run
+    // in a mirrored pane; the AgentMux ones do. Off by default while the feature is new.
+    // "tmux:control": false,
+
     // Copy selected text to the clipboard as you select it.
     // "term:copyonselect": false,
 
