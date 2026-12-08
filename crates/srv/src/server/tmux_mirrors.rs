@@ -165,6 +165,31 @@ pub(crate) fn detach(req: TmuxSessionReq) -> TmuxSessionResult {
     TmuxSessionResult { changed: was }
 }
 
+/// The views a mirrored tab does not take: the browser, an agent and a widget. It holds the terminals of
+/// its tmux session, and what the person adds to it would go when the window goes.
+fn refused_view(view: &str) -> bool {
+    matches!(view, "browser" | "agent") || view.starts_with("ext:")
+}
+
+/// Refuses a new pane of a view a mirrored tab does not take. A tab is mirrored when its meta names its
+/// tmux session.
+pub(crate) fn refuse_new_pane(state: &AppState, tab_id: &str, meta: &serde_json::Value) -> Result<(), String> {
+    let view = meta.get("view").and_then(|v| v.as_str()).unwrap_or("");
+    if !refused_view(view) {
+        return Ok(());
+    }
+    let mirrored = state
+        .mstore
+        .get::<crate::backend::obj::Tab>(tab_id)
+        .ok()
+        .flatten()
+        .is_some_and(|tab| tab.meta.get("tmux:session").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty()));
+    if mirrored {
+        return Err("this tab shows a tmux session: open the pane in another tab".to_string());
+    }
+    Ok(())
+}
+
 /// What the person did to a window's tab (hide it, bring it back, end the window, size it).
 pub(crate) fn command(connection: &str, session: &str, command: MirrorCommand) -> bool {
     let key = SessionKey::new(connection, session);

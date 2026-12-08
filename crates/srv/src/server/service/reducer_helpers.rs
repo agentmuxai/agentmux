@@ -93,6 +93,7 @@ pub(crate) async fn create_via_reducer(
 /// ": CreateBlock". The block has no place in the layout yet: placing it is the caller's next step.
 pub(crate) async fn create_block_in_tab(state: &AppState, tab_id: &str, meta: serde_json::Value, caller: &str) -> Result<String, String> {
     let what = format!("{caller}: CreateBlock");
+    crate::server::tmux_mirrors::refuse_new_pane(state, tab_id, &meta)?;
     let cmd = agentmux_common::ipc::Command::CreateBlock { tab_id: tab_id.to_string(), meta };
     create_via_reducer(state, cmd, &what, &what, &what).await
 }

@@ -151,3 +151,22 @@ async fn the_last_tab_of_a_workspace_is_replaced_by_a_blank_one_when_it_goes() {
     assert_eq!(tabs.len(), 1, "{tabs:?}");
     assert_ne!(tabs[0], tab_id, "a blank tab took its place");
 }
+
+#[tokio::test]
+async fn a_mirrored_tab_refuses_the_browser_agent_and_widget_panes_but_takes_terminals() {
+    let state = test_state();
+    let host = TmuxHost::new(state.clone(), workspace_with_a_tab(&state).await);
+    let mirrored = host.create_tab("m".into(), meta(&[("tmux:session", "work")])).await.unwrap();
+    let plain = host.create_tab("p".into(), Meta::new()).await.unwrap();
+
+    for view in ["browser", "agent", "ext:acme.notes/main"] {
+        let refused = crate::server::service::create_block_in_tab(&state, &mirrored, serde_json::json!({ "view": view }), "test").await;
+        assert!(refused.unwrap_err().contains("tmux session"), "{view}");
+        crate::server::service::create_block_in_tab(&state, &plain, serde_json::json!({ "view": view }), "test")
+            .await
+            .unwrap_or_else(|e| panic!("{view} in an ordinary tab: {e}"));
+    }
+    crate::server::service::create_block_in_tab(&state, &mirrored, serde_json::json!({ "view": "term" }), "test")
+        .await
+        .expect("a terminal is what a mirrored tab holds");
+}
