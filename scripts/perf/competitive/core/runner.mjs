@@ -30,7 +30,7 @@ async function base({ driver, adapter, product, host, harness, profile, kind, se
         runId: `${stampOf(started)}-${product.id}-${kind}-${seq}`,
         startedAt: started,
         harness,
-        host: host ?? (await driver.hostInfo()),
+        host: await driver.hostInfo(host),
         product: { id: product.id, client: product.client, kind: product.kind, version: await adapter.version(), versionAtEnd: null, installedAt: product.installedAt ?? null },
         profile,
         kind,

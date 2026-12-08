@@ -4,12 +4,12 @@
 // What a platform driver is: one module per operating system (windows, macos, linux) with these methods, so the core and the
 // adapters never name an operating system. The runner calls only these.
 
-/** The methods every driver has, with what each does. Times are milliseconds on the driver's monotonic clock (`now`). */
+/** The methods every driver has, with what each does. Times are milliseconds on the driver's clock (`now`). */
 export const DRIVER_METHODS = {
     os: "the operating system, 'windows', 'macos' or 'linux'",
-    now: "the monotonic clock, in milliseconds",
+    now: "the clock, in milliseconds, that process start times and every marker are on (the system clock, so they compare directly)",
     sleep: "resolve after n milliseconds",
-    hostInfo: "the hardware, operating-system build and display of this host, as the run file records them",
+    hostInfo: "the host entry of the hosts file in, the host as the run file records it out: its id, operating-system build, hardware and display",
     metric: "the name of the memory number this driver reports: private_working_set, physical_footprint or pss",
     quiesce: "check the host is quiet before a run (no other AgentMux or agent process, low load for a while): { ok, reason }",
     prepareCold: "empty the operating system's file cache by the host's own command (a snapshot restore or a reboot step); throws when the host has none",
