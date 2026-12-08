@@ -16,6 +16,7 @@ use super::manifest::{AgentInfo, Manifest, Source};
 use super::writer::{ArchiveWriter, Signer};
 use super::{transcript_md, ArchiveError, Limits};
 use crate::backend::bundle_conversation::{conversations, render};
+use crate::backend::storage::agent_cli_source::{AgentCliSource, CLI_SOURCE_SYSTEM};
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::AgentDefinition;
@@ -79,6 +80,11 @@ pub fn build<W: Write + Seek>(
         stored.seat = inputs.mstore.agent_seat_get(&def.id);
     }
     let mut portable = PortableDefinition::from_definition(&stored, route);
+    // Only the computer's own copy is a word in the file; an agent on AgentMux's own copy, which is every agent that was never
+    // made from the Omarchy group, writes the file it always did.
+    if inputs.mstore.agent_cli_source_get(&def.id) == AgentCliSource::System {
+        portable.cli_source = Some(CLI_SOURCE_SYSTEM.to_string());
+    }
     // Text a person wrote into the definition is cleaned like memory and history: a held value or a key-shaped word in the
     // description does not leave in the file.
     portable.description = clean(&portable.description, opts);
