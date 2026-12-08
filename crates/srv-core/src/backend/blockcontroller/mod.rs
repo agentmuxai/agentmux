@@ -20,6 +20,7 @@ mod app_server_input;
 pub mod app_server_controller;
 pub mod app_server_protocol;
 pub mod core;
+pub(crate) mod launch_note;
 pub mod durable_mode;
 pub mod durable_ssh;
 pub mod durable_tmux;
