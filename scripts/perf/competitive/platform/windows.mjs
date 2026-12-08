@@ -69,7 +69,14 @@ const SNAPSHOT = `Get-CimInstance Win32_Process | ForEach-Object {
 const memoryQuery = (pids) =>
     `Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "${pids.map((p) => `IDProcess=${Number(p)}`).join(" OR ")}" | ForEach-Object { [pscustomobject]@{ pid = [int]$_.IDProcess; bytes = [double]$_.WorkingSetPrivate } } | ConvertTo-Json -Compress`;
 
-const LOAD = `(Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'").PercentProcessorTime`;
+/**
+ * The processor load once a second for `seconds`, from one resident PowerShell process, as a JSON array. A new process per sample
+ * measures its own start-up (a PowerShell and WMI start costs far more than the 10% the check allows), so the counter is read
+ * inside one process, after a priming read and a pause that let that start-up settle.
+ */
+const loadSamples = (seconds) => `$c = New-Object System.Diagnostics.PerformanceCounter("Processor", "% Processor Time", "_Total")
+[void]$c.NextValue(); Start-Sleep -Seconds 2
+@(1..${Number(seconds)} | ForEach-Object { Start-Sleep -Seconds 1; [math]::Round($c.NextValue(), 1) }) | ConvertTo-Json -Compress`;
 
 const HOST = `$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 $os = Get-CimInstance Win32_OperatingSystem
@@ -120,15 +127,13 @@ export function createWindowsDriver({ exec = execProgram, now = () => Date.now()
             };
         },
 
-        /** Not quiet when a process of `notQuiet` is running, or the processor stays busy over `seconds`. */
+        /** Not quiet when a process of `notQuiet` is running, or the processor's average load over `seconds` is above `maxLoadPct`. */
         async quiesce({ seconds = 60, maxLoadPct = 10 } = {}) {
             const running = (await snapshot()).filter((p) => notQuiet.includes(p.name.toLowerCase().replace(/\.exe$/, "")));
             if (running.length > 0) return { ok: false, reason: `another agent or AgentMux process is running: ${[...new Set(running.map((p) => p.name))].join(", ")}` };
-            for (let i = 0; i < seconds; i += 5) {
-                const load = Number(String(await run(LOAD)).trim());
-                if (load > maxLoadPct) return { ok: false, reason: `the processor was ${load}% busy, above ${maxLoadPct}%` };
-                await sleep(5000);
-            }
+            const samples = asArray(await run(loadSamples(seconds), { timeoutMs: (seconds + 120) * 1000 })).map(Number);
+            const mean = samples.reduce((sum, v) => sum + v, 0) / Math.max(1, samples.length);
+            if (samples.length === 0 || mean > maxLoadPct) return { ok: false, reason: `the processor averaged ${mean.toFixed(1)}% busy over ${samples.length} s (peak ${Math.max(0, ...samples)}%), above ${maxLoadPct}%` };
             return { ok: true, reason: null };
         },
 

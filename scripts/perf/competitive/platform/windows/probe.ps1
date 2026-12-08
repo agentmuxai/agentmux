@@ -125,12 +125,20 @@ while ((Now-Ms) -lt $deadline -and $hwnd -eq 0) {
 if ($hwnd -eq 0) { Say "window" $null $null; Say "content" $null $null; Say "echo" $null $null; exit 0 }
 Say "window" $stamp @{ hwnd = $hwnd }
 
-# 2. The first frame that shows something other than the first one (a window closed or minimised meanwhile gives no frame, not an error).
+# 2. The first frame that shows something other than the first one. A window that is gone (a splash that closed) and another
+# window of the tree in its place is the product showing something else: that is content, stamped when the new window is first seen.
+# A window closed or minimised with no other in its place gives no frame, not an error.
 $limit = [int]($Cols * $Rows * $ContentFraction)
 $until = (Now-Ms) + $ContentTimeoutMs
 $content = $null
 while ((Now-Ms) -lt $until -and $null -eq $content) {
     $g = [Probe]::Grid($hwnd, $Cols, $Rows)
+    if ($null -eq $g) {
+        $ids = [uint32[]]@(Get-Content -LiteralPath $PidsFile -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [uint32]$_ })
+        $h = if ($ids.Count -gt 0) { [Probe]::FindWindow($ids) } else { 0 }
+        if ($h -ne 0 -and $h -ne $hwnd) { $content = Now-Ms; $hwnd = $h }
+        continue
+    }
     if ($null -eq $first) { $first = $g; continue }
     if ([Probe]::Changed($first, $g, $null, 0, $Cols, 12) -gt $limit) { $content = Now-Ms }
 }

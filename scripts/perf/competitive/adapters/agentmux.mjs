@@ -88,9 +88,10 @@ export function createAgentMuxAdapter(deps = {}) {
             throw new Error("AgentMux sessions need the local mock model and a way to type into the input: a later stage");
         },
 
-        /** Asks the windows to close and waits, when the driver can; the runner ends whatever is left. */
-        async stop() {
-            if (launched && driver?.quit) await driver.quit([launched.pid]);
+        /** Asks the windows of the whole tree to close when the driver can (the launcher itself may own none); the runner ends whatever is left. */
+        async stop(ctx = {}) {
+            const pids = ctx.tree?.length ? ctx.tree : launched ? [launched.pid] : [];
+            if (pids.length > 0 && driver?.quit) await driver.quit(pids);
         },
     };
 }

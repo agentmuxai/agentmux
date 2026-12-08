@@ -10,7 +10,7 @@ import { sampleFor } from "./memory.mjs";
 import { SCHEMA_VERSION } from "./schema.mjs";
 import { median } from "./stats.mjs";
 import { baselineOf, members } from "./tree.mjs";
-import { judgeRun } from "./validity.mjs";
+import { judgeRun, MIN_STATE_SAMPLES } from "./validity.mjs";
 
 /** The settle time before each memory state is sampled, and how long it is sampled, in seconds. */
 export const STATE_SETTLE_SECONDS = 60;
@@ -57,7 +57,7 @@ async function start({ driver, adapter, ctx }) {
 
 /** Quits the product, and ends anything of its tree that is still running; returns the number of processes it had to end. */
 async function finish({ driver, adapter, ctx }, run) {
-    await adapter.stop(ctx);
+    await adapter.stop({ ...ctx, tree: await run.pids() });
     const left = await run.pids();
     if (left.length > 0) await driver.terminate(left);
     return left.length;
@@ -144,7 +144,7 @@ export async function runMemory(opts) {
             if (name === "S5") await adapter.session(ctx, 5, {});
             if (name === "SW") until = adapter.session(ctx, 5, { workload });
             if (name !== "SW") await driver.sleep(STATE_SETTLE_SECONDS * 1000);
-            const r = await sampleFor(driver, { ...common, seconds: STATE_SAMPLE_SECONDS, until });
+            const r = await sampleFor(driver, { ...common, seconds: STATE_SAMPLE_SECONDS, until, minSamples: MIN_STATE_SAMPLES });
             if (until) await until;
             run.states[name] = { samples: r.samples, processCount: r.processCount };
             gaps += r.partials;

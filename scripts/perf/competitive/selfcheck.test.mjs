@@ -23,7 +23,7 @@ describe("selfcheckProblems", () => {
         const one = { ...few, states: { S0: { samples: Array(60).fill(1), processCount: 1 } } };
         expect(selfcheckProblems([one])[0]).toMatch(/only 1 process/);
     });
-    it("reports a product that left processes running", () => {
-        expect(selfcheckProblems([launch({ notes: ["2 process(es) were still running after the product quit and were ended"] })])[0]).toMatch(/left processes running/);
+    it("does not fail a run for processes the product left behind: that is a note, not a fault", () => {
+        expect(selfcheckProblems([launch({ notes: ["2 process(es) were still running after the product quit and were ended"] })])).toEqual([]);
     });
 });
