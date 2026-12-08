@@ -1,0 +1,144 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Tier 4 of the jekt route: the cloud relay (`try_cloud_relay`), and what it did with an injection, with the reason for
+//! a refusal for a limit kept (`cloud_relay_verdict`).
+
+use super::*;
+
+/// Tier 4. `Some(body)` when the cloud accepted the injection (sender echo emitted); `None` when it
+/// doesn't apply or didn't take, leaving the caller to return its original error.
+///
+/// **Queued is not delivered:** `success: true` means "handed to the relay", the strongest claim
+/// any WAN tier makes (and what `DELIVERY=wan` on the echoed marker says). The recipient's srv
+/// picks it up on its next sync, or never if that instance is offline.
+pub(in crate::server) async fn try_cloud_relay(state: &AppState, req: &InjectionRequest, caller_uid: &str) -> Option<serde_json::Value> {
+    match cloud_relay_verdict(state, req, caller_uid).await {
+        CloudVerdict::Accepted(body) => Some(body),
+        CloudVerdict::Limited(_) | CloudVerdict::Skipped => None,
+    }
+}
+
+/// What the cloud relay did with an injection (`cloud_relay_verdict`).
+pub(in crate::server) enum CloudVerdict {
+    /// The relay took it: the answer to give (sender echo emitted).
+    Accepted(serde_json::Value),
+    /// AgentMux Cloud refused it for a limit (a free allowance spent, free capacity paused, too fast): what to tell the sender, in plain words
+    /// (`muxbus::cloud_limits`). Nothing was sent, and it does not help to try again before the time it names.
+    Limited(String),
+    /// The tier does not apply, or the relay did not take it for another reason.
+    Skipped,
+}
+
+/// The tier 4 attempt, with the reason for a refusal for a limit kept (`try_cloud_relay` drops it).
+pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &InjectionRequest, caller_uid: &str) -> CloudVerdict {
+    // Never re-relay what ARRIVED over the cloud: an agent unknown everywhere would bounce between
+    // the relay and every subscriber forever. `forward_hops` can't catch it (the cloud resets the
+    // count), so this tier needs its own guard.
+    if req.delivery_tier.as_deref() == Some("wan") {
+        return CloudVerdict::Skipped;
+    }
+
+    // The cloud route derives the sender from `X-Agent-ID` and 400s without it,
+    // so a caller with no source agent (cron, external bridge) has no tier 4.
+    let Some(source) = req.source_agent.as_deref().filter(|s| !s.is_empty()) else {
+        return CloudVerdict::Skipped;
+    };
+
+    let credential = crate::muxbus::relay::relay_token(source, &state.id_store, &state.http_client).await;
+    let Some(credential) = credential else {
+        tracing::debug!(
+            target = %req.target_agent,
+            "cloud relay skipped: not logged in to muxbus"
+        );
+        return CloudVerdict::Skipped;
+    };
+
+    let priority = req.priority.as_deref().unwrap_or("normal");
+    // SPEC_WAN_JEKT_SIGNED_BY_SRV_2026_10_14.md: srv signs at the origin for the agent the
+    // request's token names (`wan_signer`). Any unmet condition relays unsigned; the reason rides
+    // on the "queued" log line so the receiver can tell it from a sender that never signed.
+    // `directory` is this relay plus the credential's account.
+    let directory = Some(credential.account_sub.as_str())
+        .filter(|sub| !sub.is_empty())
+        .map(|sub| crate::muxbus::wan_publish::directory_id(&crate::muxbus::relay::rest_base_url(), sub));
+    let (carried, unsigned_reason) = match crate::muxbus::relay::wan_sign_at_origin(
+        req,
+        crate::server::actor::wan_signer(&state.mstore, caller_uid, req),
+        state.mstore.wan_identity().as_deref(),
+        directory.as_deref(),
+        &crate::backend::reactive::registry::local_channel_id(),
+        agentmux_common::time::now_secs(),
+    ) {
+        Ok(carried) => (Some(carried), ""),
+        Err(reason) => (None, reason),
+    };
+    let outcome = crate::muxbus::relay::relay_inject(
+        &crate::muxbus::relay::rest_base_url(),
+        &state.http_client,
+        &credential.token,
+        source,
+        &req.target_agent,
+        &req.message,
+        priority,
+        carried.as_ref(), req.cloud_files.as_deref(), req.jekt_tier.as_ref(), req.expires_at_ms,
+    )
+    .await;
+
+    match outcome {
+        crate::muxbus::relay::RelayOutcome::Queued { injection_id, target_in_account } => {
+            let request_id = injection_id.unwrap_or_default();
+            tracing::info!(
+                target = %req.target_agent,
+                injection_id = %request_id,
+                signed = carried.is_some(),
+                unsigned_reason,
+                // The relay answers with an `inj-w-` id when it kept a valid
+                // carried tuple; any other id means the message travels
+                // unsigned, including when it dropped a tuple as invalid.
+                cloud_kept_signature = request_id.starts_with("inj-w-"),
+                "cloud relay: queued for WAN delivery"
+            );
+            echo_jekt_to_sender_with_files(
+                state,
+                Some(source),
+                &req.target_agent,
+                &req.message,
+                &request_id,
+                None, // no receiver-side escalation to mirror: nobody has
+                None, // seen the message yet, so neither field is known
+                EchoTrust {
+                    delivery_tier: "wan",
+                    // Signing here is #2586's unbuilt WAN half: an outbound relay carries no proof
+                    // of sender identity, and claiming one would put a TRUST value on the marker
+                    // the receiver won't agree with.
+                    sig_verified: None,
+                    reagent_verified: None,
+                    lan_verified: None,
+                    channel_verified: None,
+                },
+                priority, req.files_delivery.as_ref(),
+            );
+            // Watched for the sender's sake: a message nobody picks up is reported, not forgotten
+            // (muxbus::relay_watch). The LAN peers go in the answer: the target is on none of them.
+            crate::muxbus::relay_watch::watch(state.reactive_handler, source, &req.target_agent, &request_id);
+            let peers = state.lan_discovery.get_instances().iter().map(crate::backend::lan::peer_words::describe_peer).collect();
+            let body = crate::server::name_resolution::with_did_you_mean(state, &req.target_agent, crate::muxbus::relay_watch::queued_answer(request_id.clone(), target_in_account, peers, now_unix_secs().max(0) as u64)).await;
+            CloudVerdict::Accepted(flow_notes::queued(state, req, &request_id, body))
+        }
+        crate::muxbus::relay::RelayOutcome::Limited(plain) => {
+            tracing::warn!(target = %req.target_agent, "cloud relay refused for a limit");
+            CloudVerdict::Limited(plain)
+        }
+        crate::muxbus::relay::RelayOutcome::Failed(e) => {
+            tracing::warn!(
+                target = %req.target_agent,
+                error = %e,
+                signed = carried.is_some(),
+                unsigned_reason,
+                "cloud relay failed"
+            );
+            CloudVerdict::Skipped
+        }
+    }
+}
