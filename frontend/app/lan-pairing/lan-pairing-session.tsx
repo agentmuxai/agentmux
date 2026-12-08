@@ -12,7 +12,7 @@ import { useTick } from "@/app/hook/useTick";
 import { t } from "@/app/i18n/i18n";
 import { createMemo, createSignal, Show, type JSX } from "solid-js";
 import type { PairingActor } from "./lan-pairing-actor";
-import { clock, groupedCode, isCodeComplete, secondsLeft, sessionLabel } from "./lan-pairing-model";
+import { clock, groupedCode, isCodeComplete, secondsLeft, sentence, sessionLabel } from "./lan-pairing-model";
 import type { PairSession, Relation } from "./lan-pairing-state";
 
 /** The code, large, for the person to read out to the other machine's person. */
@@ -188,7 +188,7 @@ export function FailedLine(props: { s: PairSession }): JSX.Element {
         <div class="lan-pair-failed" role="status" data-testid="lan-pair-failed">
             {t("lanPairing.didNotMatch", { host: props.s.host || sessionLabel(props.s) })}
             <Show when={props.s.failed}>
-                <span class="lan-pair-note"> {props.s.failed}</span>
+                <span class="lan-pair-note"> {sentence(props.s.failed ?? "")}</span>
             </Show>
         </div>
     );

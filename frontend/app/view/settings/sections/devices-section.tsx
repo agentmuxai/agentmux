@@ -98,6 +98,60 @@ export const DEVICES_SETTINGS = {
     }),
 } satisfies Record<string, SettingsIndexEntry>;
 
+/** Paired machines, with its header, only where there is a host to pair through. */
+function PairedMachinesBlock(): JSX.Element {
+    return (
+        <Show when={pairingAvailable()}>
+            <SectionHeader label={DEVICES_SETTINGS.pairedMachines.label} />
+            <PairedMachines />
+        </Show>
+    );
+}
+
+/** What this machine tells the cloud and the status bar, each on by default. */
+function CloudToggles(): JSX.Element {
+    return (
+        <>
+            <SettingRow
+                settingKey="cloud:publishpresence"
+                id={DEVICES_SETTINGS.publishPresence.id}
+                label={DEVICES_SETTINGS.publishPresence.label}
+                description={DEVICES_SETTINGS.publishPresence.description}
+                control={
+                    <ToggleControl
+                        checked={settingsAtom()?.["cloud:publishpresence"] !== false}
+                        onChange={(v) => set("cloud:publishpresence", v)}
+                    />
+                }
+            />
+            <SettingRow
+                settingKey="swarm:sharesummaries"
+                id={DEVICES_SETTINGS.shareSummaries.id}
+                label={DEVICES_SETTINGS.shareSummaries.label}
+                description={DEVICES_SETTINGS.shareSummaries.description}
+                control={
+                    <ToggleControl
+                        checked={settingsAtom()?.["swarm:sharesummaries"] !== false}
+                        onChange={(v) => set("swarm:sharesummaries", v)}
+                    />
+                }
+            />
+            <SettingRow
+                settingKey="statusbar:showmuxbuscloud"
+                id={DEVICES_SETTINGS.statusbarMuxbusCloud.id}
+                label={DEVICES_SETTINGS.statusbarMuxbusCloud.label}
+                description={DEVICES_SETTINGS.statusbarMuxbusCloud.description}
+                control={
+                    <ToggleControl
+                        checked={settingsAtom()?.["statusbar:showmuxbuscloud"] !== false}
+                        onChange={(v) => set("statusbar:showmuxbuscloud", v)}
+                    />
+                }
+            />
+        </>
+    );
+}
+
 export function DevicesSection(): JSX.Element {
     const s = createDevices();
 
@@ -157,48 +211,10 @@ export function DevicesSection(): JSX.Element {
             <MuxBusSignIn />
             <SectionHeader label={DEVICES_SETTINGS.cloudPresence.label} />
             <CloudPresence />
-            <Show when={pairingAvailable()}>
-                <SectionHeader label={DEVICES_SETTINGS.pairedMachines.label} />
-                <PairedMachines />
-            </Show>
+            <PairedMachinesBlock />
             <SectionHeader label={DEVICES_SETTINGS.pinnedSenders.label} />
             <PinnedSenders />
-            <SettingRow
-                settingKey="cloud:publishpresence"
-                id={DEVICES_SETTINGS.publishPresence.id}
-                label={DEVICES_SETTINGS.publishPresence.label}
-                description={DEVICES_SETTINGS.publishPresence.description}
-                control={
-                    <ToggleControl
-                        checked={settingsAtom()?.["cloud:publishpresence"] !== false}
-                        onChange={(v) => set("cloud:publishpresence", v)}
-                    />
-                }
-            />
-            <SettingRow
-                settingKey="swarm:sharesummaries"
-                id={DEVICES_SETTINGS.shareSummaries.id}
-                label={DEVICES_SETTINGS.shareSummaries.label}
-                description={DEVICES_SETTINGS.shareSummaries.description}
-                control={
-                    <ToggleControl
-                        checked={settingsAtom()?.["swarm:sharesummaries"] !== false}
-                        onChange={(v) => set("swarm:sharesummaries", v)}
-                    />
-                }
-            />
-            <SettingRow
-                settingKey="statusbar:showmuxbuscloud"
-                id={DEVICES_SETTINGS.statusbarMuxbusCloud.id}
-                label={DEVICES_SETTINGS.statusbarMuxbusCloud.label}
-                description={DEVICES_SETTINGS.statusbarMuxbusCloud.description}
-                control={
-                    <ToggleControl
-                        checked={settingsAtom()?.["statusbar:showmuxbuscloud"] !== false}
-                        onChange={(v) => set("statusbar:showmuxbuscloud", v)}
-                    />
-                }
-            />
+            <CloudToggles />
         </div>
     );
 }

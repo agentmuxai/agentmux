@@ -31,6 +31,13 @@
     min-width: 0;
 }
 
+// A long name wraps inside the pane: a pill is nowrap and clipped by default, which cut the person's name at the pane's edge.
+.lan-pair-pill {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
 .lan-pair-who {
     font-weight: 600;
     overflow-wrap: anywhere;

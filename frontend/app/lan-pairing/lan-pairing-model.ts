@@ -97,3 +97,9 @@ export function attentionCount(list: PairingList): number {
 export function dayOf(epochSecs: number, locale?: string): string {
     return new Date(epochSecs * 1000).toLocaleDateString(locale, { month: "short", day: "numeric" });
 }
+
+/** A reason from the backend as the start of a sentence: it arrives in lower case. */
+export function sentence(text: string): string {
+    const t = text.trim();
+    return t === "" ? "" : t[0].toUpperCase() + t.slice(1);
+}

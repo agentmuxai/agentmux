@@ -136,7 +136,7 @@ describe("the pairing section", () => {
         machine({ sessions: [session({ phase: "failed", failed: "the code was wrong three times" })] });
         const line = await screen.findByTestId("lan-pair-failed");
         expect(line.textContent).toContain("A pairing with pats-laptop did not match.");
-        expect(line.textContent).toContain("wrong three times");
+        expect(line.textContent).toContain("The code was wrong three times");
     });
 
     it("counts who tried to reach this machine, naming the host where the network shows it", async () => {
