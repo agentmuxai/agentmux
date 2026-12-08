@@ -103,7 +103,7 @@ enum Way {
 
 fn way_for(args: &Value) -> Way {
     if args.get("way").and_then(Value::as_str) != Some("passphrase") {
-        if let Ok(service) = pam::availability() {
+        if let Ok(service) = password::availability() {
             return Way::Password(service);
         }
     }
@@ -211,7 +211,7 @@ pub async fn status(_state: &Arc<AppState>, _args: &Value) -> Result<Value, Stri
     }
     let dir = dir()?;
     let now = now_ms_u64();
-    let password_way = pam::availability();
+    let password_way = password::availability();
     Ok(json!({
         "way": if password_way.is_ok() { "password" } else { "passphrase" },
         "password_service": password_way.as_ref().ok(),

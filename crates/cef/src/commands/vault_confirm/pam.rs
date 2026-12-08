@@ -8,10 +8,6 @@
 // attempt, on the calling thread. The password is held in a zeroed buffer for the call and goes nowhere else: not to srv,
 // a log or an error text. The system's own lines (a fingerprint prompt, a lockout notice) go to `on_line` as they arrive.
 
-use std::path::Path;
-
-use super::password::choose_service;
-
 /// What the system said about a password.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -23,12 +19,9 @@ pub enum Verdict {
     Unavailable(String),
 }
 
-/// Which PAM service would be asked, or why this way is not available here.
-pub fn availability() -> Result<&'static str, String> {
-    let service = choose_service(Path::new("/etc/pam.d/agentmux").is_file(), Path::new("/etc/pam.d/login").is_file())
-        .ok_or_else(|| "this system has neither /etc/pam.d/agentmux nor /etc/pam.d/login".to_string())?;
-    imp::check_library()?;
-    Ok(service)
+/// Whether `libpam` can be opened on this system; why not when it cannot.
+pub fn check_library() -> Result<(), String> {
+    imp::check_library()
 }
 
 /// The name of the account AgentMux runs as.
@@ -284,7 +277,7 @@ mod tests {
     #[cfg(not(target_os = "linux"))]
     #[test]
     fn off_linux_the_way_is_not_available() {
-        assert!(availability().is_err());
+        assert!(check_library().is_err());
         assert!(matches!(authenticate("login", "x", "y", &|_| {}), Verdict::Unavailable(_)));
     }
 }

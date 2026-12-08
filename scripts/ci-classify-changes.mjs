@@ -183,6 +183,7 @@ const CEF_BUILT_FROM = [
     /^frontend\/app\/store\/low-disk-levels\.json$/,
     /^\.github\/workflows\/ci-pr\.yml$/,
     /^scripts\/(ci-apt|ci-require-tools|ci-classify-changes)\./,
+    /^scripts\/vault-pam-check(\/|\.sh$)/,
 ];
 
 /**

@@ -27,6 +27,14 @@ pub fn choose_service(has_agentmux: bool, has_login: bool) -> Option<&'static st
     }
 }
 
+/// Which PAM service would be asked, or why this way is not available here.
+pub fn availability() -> Result<&'static str, String> {
+    let service = choose_service(Path::new("/etc/pam.d/agentmux").is_file(), Path::new("/etc/pam.d/login").is_file())
+        .ok_or_else(|| "this system has neither /etc/pam.d/agentmux nor /etc/pam.d/login".to_string())?;
+    super::pam::check_library()?;
+    Ok(service)
+}
+
 /// `deny` from the text of `faillock.conf` (`deny = 3`), or `None` when it names none.
 pub fn parse_faillock_deny(text: &str) -> Option<u32> {
     text.lines().find_map(|line| {

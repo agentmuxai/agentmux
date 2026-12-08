@@ -896,6 +896,22 @@ jobs:
       - name: cargo test -p agentmux-cef
         run: cargo test -p agentmux-cef --features test-authfile --no-fail-fast -- --test-threads=1
 
+  # The Vault's login-password check against the system's real PAM
+  # (docs/specs/SPEC_VAULT_LINUX_CONFIRM_ITS_YOU_AND_PROTECTED_STORAGE_2026_12_05.md §9). A small program that includes the
+  # PAM bindings by path (scripts/vault-pam-check), so it builds in about a minute without the CEF crate, and runs as a
+  # throwaway user through the `login` service and an `agentmux` service file. Runs with the `cef-crate` job's trigger.
+  vault-pam:
+    name: Vault login password through real PAM (ubuntu-latest)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.cef != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: Run the PAM check as a throwaway user
+        run: bash scripts/vault-pam-check.sh
+
   docs:
     name: doc status + grep gates
     # Intentionally has NO `needs: changes` / `if:`. Its gates (status
