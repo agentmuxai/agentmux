@@ -222,10 +222,12 @@ fn event_count(events: &str, field: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// Whether the cgroup ever reached its `memory.max`: `max` counts the times its
-/// usage reached the limit, `oom_kill` the processes the kernel ended for it.
-fn limit_event_seen(events: &str) -> bool {
-    event_count(events, "max") > 0 || event_count(events, "oom_kill") > 0
+/// Whether the kernel ended one of the cgroup's processes for passing its
+/// `memory.max`. A `max` event alone is not a hit: the kernel counts page cache
+/// toward the limit and reclaims it on a heavy write or build without refusing
+/// memory or ending anything.
+fn oom_kill_seen(events: &str) -> bool {
+    event_count(events, "oom_kill") > 0
 }
 
 fn read_bytes(dir: &Path, file: &str) -> Option<u64> {
@@ -367,9 +369,12 @@ impl TrackerHandle for CgroupTracker {
         Ok(())
     }
 
-    /// `(peak, limit)` once the cgroup reached its `memory.max`: either the
-    /// kernel's own record of it (`memory.events`) or a peak within 95% of the
-    /// limit. The peak is `memory.peak` (kernel 5.19+), else the current use.
+    /// `(peak, limit)` once the kernel ended one of the cgroup's processes for
+    /// passing its `memory.max` (`memory.events`' `oom_kill`). A `max` event
+    /// or a peak within 95% of the limit is not enough: page cache counts
+    /// toward both, so a heavy write reclaims without a process being refused
+    /// memory or ended. The peak is `memory.peak` (kernel 5.19+), else the
+    /// current use.
     fn memory_limit_reached(&self) -> Option<(u64, u64)> {
         if !self.memory {
             return None;
@@ -377,7 +382,7 @@ impl TrackerHandle for CgroupTracker {
         let limit = memory_max_of(&self.dir)?;
         let peak = read_bytes(&self.dir, "memory.peak").or_else(|| read_bytes(&self.dir, "memory.current"))?;
         let events = std::fs::read_to_string(self.dir.join("memory.events")).unwrap_or_default();
-        (limit_event_seen(&events) || super::memory_limit::reached(peak, limit)).then_some((peak, limit))
+        oom_kill_seen(&events).then_some((peak, limit))
     }
 
     fn spawn_target(&self) -> Option<PathBuf> {
@@ -494,12 +499,12 @@ system_usec 234567
     }
 
     #[test]
-    fn the_kernels_events_say_when_the_limit_was_reached() {
-        assert!(limit_event_seen("low 0\nhigh 0\nmax 3\noom 0\noom_kill 1\n"));
-        assert!(limit_event_seen("max 1\n"), "usage reached the limit");
-        assert!(limit_event_seen("oom_kill 2\n"), "the kernel ended a process");
-        assert!(!limit_event_seen("max 0\nhigh 12\noom_kill 0\n"));
-        assert!(!limit_event_seen(""));
+    fn only_an_oom_kill_says_the_limit_was_hit() {
+        assert!(oom_kill_seen("low 0\nhigh 0\nmax 3\noom 0\noom_kill 1\n"));
+        assert!(oom_kill_seen("oom_kill 2\n"), "the kernel ended a process");
+        assert!(!oom_kill_seen("max 1\n"), "reclaiming page cache is not a hit");
+        assert!(!oom_kill_seen("max 0\nhigh 12\noom_kill 0\n"));
+        assert!(!oom_kill_seen(""));
         assert_eq!(event_count("max 7\n", "max"), 7);
     }
 
