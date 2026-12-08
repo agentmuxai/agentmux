@@ -18,7 +18,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { CAPTURE_SCALE } from "../lib/crisp.mjs";
-import { homeProblem, installFakeClaude } from "../install-fake-claude.mjs";
+import { homeProblem, installCaptureClaude } from "../install-fake-claude.mjs";
 import { createAgent, deleteAgent, PICKER_AGENTS, send, setup as agentSetup, waitFor } from "../agent-shots.mjs";
 import { closeTab, openNewTab, openWidget, VISIBLE_BLOCK_IDS } from "../widget-shots.mjs";
 import { DEMO_FILES, demoPathProblem } from "../demo-env.mjs";
@@ -322,7 +322,7 @@ export async function setup(session) {
     const dir = mkdtempSync(join(tmpdir(), "landing-scenes-"));
     const script = join(dir, "conversation.json");
     writeFileSync(script, JSON.stringify(scenesScript(ROOT)));
-    installFakeClaude(home, script);
+    installCaptureClaude(home, script);
     // The acme-web project itself (demo-env.mjs writes the same files): a scene's editor and Files pane open it.
     for (const [rel, content] of Object.entries(DEMO_FILES)) {
         const p = join(DEMO, rel);

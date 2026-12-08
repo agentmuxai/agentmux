@@ -26,7 +26,7 @@
 import { CAPTURE_SCALE } from "./lib/crisp.mjs";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { homeProblem, installFakeClaude } from "./install-fake-claude.mjs";
+import { homeProblem, installCaptureClaude } from "./install-fake-claude.mjs";
 import { closeTab, openNewTab, visibleCenter } from "./widget-shots.mjs";
 
 /** The agent pane at a size that reads well in a docs column. */
@@ -316,7 +316,7 @@ async function linkPickerAgents(session) {
  *  installed. */
 export async function setup(session) {
     const home = captureHome();
-    installFakeClaude(home);
+    installCaptureClaude(home);
     const accountDir = join(home, "demo-accounts", "claude");
     mkdirSync(accountDir, { recursive: true });
     // srv checks for a credential file before it asks the CLI; this one only
