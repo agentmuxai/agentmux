@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::backend::vault::{activity, create, delete, list_for_pane, reveal, update, EntryChange, NewEntry};
+use crate::backend::vault::{activity, create, delete, list_for_pane, reveal_confirmed as reveal, update, EntryChange, NewEntry};
 
 fn store() -> Store {
     seal::use_test_key();

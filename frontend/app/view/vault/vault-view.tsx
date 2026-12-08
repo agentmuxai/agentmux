@@ -22,6 +22,7 @@ import { VaultImportDialog } from "./vault-import";
 import { VaultEntryForm, type VaultFormTarget } from "./vault-entry-form";
 import { vaultKind, type VaultPaneSection } from "./vault-kinds";
 import { vaultPromptNotes } from "./vault-prompts";
+import { VaultPassphraseRow } from "./vault-passphrase-row";
 import { getPlatform } from "@/util/platformutil";
 import type { VaultViewModel } from "./vault-model";
 import {
@@ -50,6 +51,7 @@ function VaultPromptsNote(props: { onClose: () => void }): JSX.Element {
                 <ul>
                     <For each={vaultPromptNotes(getPlatform())}>{(line) => <li>{line}</li>}</For>
                 </ul>
+                <VaultPassphraseRow />
             </div>
             <Button tone="accent" density="compact" onClick={props.onClose}>
                 Got it

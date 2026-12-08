@@ -308,6 +308,19 @@
       "users": [
         "crates/srv-core/src/backend/providers_custom.rs"
       ]
+    },
+    {
+      "name": "Vault confirmation passphrase",
+      "paths": [
+        "vault-confirm.json",
+        "vault-confirm-state.json"
+      ],
+      "why": "On Linux the person confirms it is them before Reveal and Copy with a Vault passphrase, so every install and channel of the account asks the same one and counts wrong answers together (SPEC_VAULT_LINUX_CONFIRM_ITS_YOU_AND_PROTECTED_STORAGE_2026_12_05).",
+      "gate": "version field in the file, covered with the cost parameters by the seal's tag: a file of another version, or with costs out of bounds, is refused and the person is told, never guessed at.",
+      "lock": "Each file is written whole to a temp file in the same folder and renamed, mode 0600 where the system has modes; one answer is handled at a time inside a host process.",
+      "users": [
+        "crates/cef/src/commands/vault_confirm/mod.rs"
+      ]
     }
   ]
 }

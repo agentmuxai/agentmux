@@ -5,7 +5,7 @@ use agentmux_common::api_types::CaptureInto;
 
 use super::*;
 use crate::backend::storage::vault_versions::CaptureWrite;
-use crate::backend::vault::{activity, create, reveal, versions};
+use crate::backend::vault::{activity, create, reveal_confirmed as reveal, versions};
 
 fn store() -> Store {
     seal::use_test_key();

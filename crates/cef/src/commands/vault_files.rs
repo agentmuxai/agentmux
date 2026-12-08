@@ -128,6 +128,8 @@ async fn export_plain(state: &Arc<AppState>, args: &Value) -> Result<Value, Stri
         _ => return Err("choose where to save the file again".into()),
     };
     super::vault::confirmed("Export every secret in the AgentMux Vault, unencrypted".to_string()).await?;
+    // The pass for this one export: srv writes the file only against it.
+    super::vault_confirm::grant(state, "", "", "exported").await?;
     // One export per choice of place.
     *PLAIN_PICKED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     tracing::info!("[vault] unencrypted export to a file the person chose");
