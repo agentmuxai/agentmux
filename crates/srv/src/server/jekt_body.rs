@@ -23,6 +23,7 @@ use crate::muxbus::wan_lease::{HeldBy, Holder};
 use crate::muxbus::{body_seal, wan_lease};
 
 /// What goes to the relay for one message.
+#[derive(Debug)]
 pub(crate) struct Outgoing<'r> {
     /// The message to put in the relay request: sealed to its target when the target's lease offers a key.
     pub message: Cow<'r, str>,
