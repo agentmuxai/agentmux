@@ -276,6 +276,26 @@ fn from_audit(at: u64, e: &AuditLogEntry, ctx: &Ctx) -> AuditEntry {
     from_audit_in('j', at, e, ctx)
 }
 
+/// The agent an action row names as its actor, from the row's source. The source is `agent:<id>`, `operator`, `unproven`,
+/// `person:<id>` or (a fleet action, `log_fleet_action_audit`) a bare agent id, or `you` for the person: only an agent has
+/// an id and a history. A `person:<id>` is someone the owner shares with (their read of a shared Audit), not an agent.
+fn action_actor(source: &str) -> Option<String> {
+    source
+        .strip_prefix("agent:")
+        .or_else(|| Some(source).filter(|s| !matches!(*s, "" | "operator" | "unproven" | "you") && !s.starts_with("person:") && !s.contains(|c: char| c.is_whitespace() || c == '@')))
+        .map(route)
+        .filter(|a| !a.is_empty())
+}
+
+/// How an action row's summary names its actor: the agent, else the person (`person <id>`), else the source as written.
+fn action_name(actor: Option<&str>, source: &str) -> String {
+    actor.map(str::to_string).unwrap_or_else(|| match source.strip_prefix("person:") {
+        Some(person) => format!("person {person}"),
+        None if source.is_empty() => "unknown".to_string(),
+        None => source.to_string(),
+    })
+}
+
 /// `from_audit` for a line of the file whose entry ids start with `prefix` (a byte offset alone would name a line of the
 /// shared file and one of the srv's own file the same).
 fn from_audit_in(prefix: char, at: u64, e: &AuditLogEntry, ctx: &Ctx) -> AuditEntry {
@@ -312,24 +332,10 @@ fn from_audit_in(prefix: char, at: u64, e: &AuditLogEntry, ctx: &Ctx) -> AuditEn
             ..blank
         },
         "action" => {
-            // The actor is `agent:<id>`, `operator` or `unproven`: only an agent has an id and a history.
             let source = e.source_agent.as_deref().unwrap_or("").trim();
-            // A recorded call names its actor `agent:<id>`; a fleet action (`log_fleet_action_audit`) gives the bare agent
-            // id, or `you` for the person.
-            let actor = source
-                .strip_prefix("agent:")
-                .or_else(|| {
-                    Some(source).filter(|s| !matches!(*s, "" | "operator" | "unproven" | "you") && !s.starts_with("person:") && !s.contains(|c: char| c.is_whitespace() || c == '@'))
-                })
-                .map(route)
-                .filter(|a| !a.is_empty());
+            let actor = action_actor(source);
             let target = Some(to.clone()).filter(|t| !t.is_empty());
-            // `person:<id>` is a person the owner shares with (their read of a shared Audit): not an agent, so no history.
-            let name = actor.clone().unwrap_or_else(|| match source.strip_prefix("person:") {
-                Some(person) => format!("person {person}"),
-                None if source.is_empty() => "unknown".to_string(),
-                None => source.to_string(),
-            });
+            let name = action_name(actor.as_deref(), source);
             // An agent acting on itself reads "on itself", not "on <its own name>" (the routes are compared, not the words).
             let on_itself = actor.as_deref().zip(target.as_deref()).is_some_and(|(a, t)| agentmux_common::self_ref::same_agent(a, t));
             AuditEntry {

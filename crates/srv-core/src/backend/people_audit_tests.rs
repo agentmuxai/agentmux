@@ -289,14 +289,70 @@ fn a_page_is_capped_and_continues_from_where_it_stopped() {
         assert_eq!(asked.borrow()[0].limit, Some(200), "what is asked of the Audit is capped too");
         page
     });
-    assert_eq!(got.rows.len(), 200);
+    // The Audit gave 200 and has more: the oldest of them may be one of several at its time, so the page stops above it
+    // and the next one starts at it.
+    assert_eq!(got.rows.len(), 199);
     let next = got.next_until_ms.expect("more to read");
     assert_eq!(next, got.rows.last().unwrap().ts_ms - 1);
     let rest = read(&s, SAM, &SharedAuditReq { until_ms: Some(next), limit: Some(200), ..Default::default() }, &entries).unwrap();
-    assert_eq!(rest.rows.len(), 100);
+    assert_eq!(rest.rows.len(), 101);
     assert_eq!(rest.next_until_ms, None);
     let few = read(&s, SAM, &SharedAuditReq { limit: Some(0), ..Default::default() }, &entries).unwrap();
     assert_eq!(few.rows.len(), 1, "a limit of nothing gives one row, not all of them");
+}
+
+/// Every row of `entries` reached by following `next_until_ms` from the first page, with the number of pages it took.
+fn walk(s: &Store, entries: &[AuditLogEntry], limit: u32) -> (Vec<String>, usize) {
+    let (mut ids, mut until, mut pages) = (Vec::new(), None, 0);
+    loop {
+        let page = read(s, SAM, &SharedAuditReq { limit: Some(limit), until_ms: until, ..Default::default() }, entries).unwrap();
+        pages += 1;
+        ids.extend(page.rows.iter().map(|r| r.id.clone()));
+        match page.next_until_ms {
+            Some(n) if pages < 50 => until = Some(n),
+            _ => return (ids, pages),
+        }
+    }
+}
+
+#[test]
+fn rows_sharing_a_millisecond_are_never_lost_at_a_page_boundary() {
+    let s = store();
+    add(&s, SAM);
+    share(&s, SAM, "uid-korp");
+    share(&s, SAM, "uid-opaz");
+    // Five of Korp's rows and three of Opaz's at one time, then more below it: a page of 3 would end inside the tie.
+    let mut entries: Vec<AuditLogEntry> = (0..5).map(|i| action(NOW - 1000, "agent:korp", &format!("tie.{i}"), "korp")).collect();
+    entries.extend((0..3).map(|i| action(NOW - 1000, "agent:opaz", &format!("tie.{i}"), "opaz")));
+    entries.extend((0..4).map(|i| action(NOW - 2000 - i, "agent:korp", "older", "korp")));
+    let (ids, pages) = walk(&s, &entries, 3);
+    assert_eq!(ids.len(), 12, "every row is on exactly one page: {ids:?}");
+    let unique: std::collections::HashSet<_> = ids.iter().collect();
+    assert_eq!(unique.len(), 12, "and on only one");
+    assert!(pages >= 2);
+}
+
+#[test]
+fn a_tie_at_the_end_of_an_agents_own_page_is_read_whole_on_the_next() {
+    let s = store();
+    add(&s, SAM);
+    share(&s, SAM, "uid-korp");
+    // 100 distinct times, then 150 rows at one time: the Audit's 200 end 100 rows into the tie.
+    let mut entries: Vec<AuditLogEntry> = (0..100).map(|i| action(NOW - 1000 - i, "agent:korp", "tick", "korp")).collect();
+    entries.extend((0..150).map(|_| action(NOW - 5000, "agent:korp", "tie", "korp")));
+    let (ids, _) = walk(&s, &entries, 200);
+    assert_eq!(ids.len(), 250, "{} of 250", ids.len());
+}
+
+#[test]
+fn more_rows_in_one_millisecond_than_the_audit_holds_still_ends() {
+    let s = store();
+    add(&s, SAM);
+    share(&s, SAM, "uid-korp");
+    let entries: Vec<AuditLogEntry> = (0..250).map(|_| action(NOW - 1000, "agent:korp", "burst", "korp")).collect();
+    let (ids, pages) = walk(&s, &entries, 200);
+    assert_eq!(ids.len(), 200, "what the Audit gave for that time");
+    assert!(pages < 50, "the walk ended: {pages} pages");
 }
 
 #[test]

@@ -175,7 +175,7 @@ pub fn shared_audit_page(
     let limit = req.limit.map_or(DEFAULT_ROWS, |l| l as usize).clamp(1, MAX_ROWS);
 
     let mut rows: Vec<SharedAuditRow> = Vec::new();
-    // Where each agent's query stopped short of the window: the page is whole only down to the newest of these.
+    // Where an agent's query stopped short of the window: the page is whole only above the newest of these.
     let mut cut: Option<u64> = None;
     for agent in &agents {
         let asked = AuditQueryReq {
@@ -194,23 +194,45 @@ pub fn shared_audit_page(
         }
         rows.extend(page.entries.iter().filter_map(|e| project(e, &agent.agent_id, &kinds)));
     }
-    rows.sort_by(|a, b| (b.ts_ms, &b.id).cmp(&(a.ts_ms, &a.id)));
-    rows.dedup_by(|a, b| a.id == b.id);
-    if let Some(c) = cut {
-        rows.retain(|r| r.ts_ms >= c);
-    }
-    if rows.len() > limit {
-        rows.truncate(limit);
-        let oldest = rows.last().map_or(until, |r| r.ts_ms);
-        cut = Some(cut.map_or(oldest, |c| c.max(oldest)));
-    }
+    let next_until_ms = fit_page(&mut rows, cut, limit).filter(|n| *n >= since);
     if let Some(on_read) = on_read {
         for agent in &agents {
             on_read(person_id, agent);
         }
     }
-    let next_until_ms = cut.filter(|c| *c > since).map(|c| c - 1);
     Ok(SharedAuditPage { rows, agents, next_until_ms, since_ms: since })
+}
+
+/// Sorts `rows` newest first and cuts them to a page, and answers where the next page starts: the `until_ms` (inclusive)
+/// that reaches everything this page leaves out, or none when it left nothing out.
+///
+/// Rows share a millisecond (the calls of one turn, several agents acting at once), so a page never ends inside a
+/// millisecond: a row tied with the last one kept is kept too (a page can run a little over `limit`), and rows at the
+/// time an agent's own query stopped (`cut`, where its 200 may end part way through a tie) are left to the next page,
+/// which starts at `cut` itself. The one case it cannot keep whole: one agent with more rows than a query holds in a
+/// single millisecond. There the page takes what the query gave and moves on, so it always makes progress.
+fn fit_page(rows: &mut Vec<SharedAuditRow>, cut: Option<u64>, limit: usize) -> Option<u64> {
+    rows.sort_by(|a, b| (b.ts_ms, &b.id).cmp(&(a.ts_ms, &a.id)));
+    rows.dedup_by(|a, b| a.id == b.id);
+    let mut next = None;
+    if let Some(c) = cut {
+        if rows.iter().any(|r| r.ts_ms > c) {
+            rows.retain(|r| r.ts_ms > c);
+            next = Some(c);
+        } else {
+            rows.retain(|r| r.ts_ms >= c);
+            next = c.checked_sub(1);
+        }
+    }
+    if rows.len() > limit {
+        let last = rows[limit - 1].ts_ms;
+        let end = rows.iter().position(|r| r.ts_ms < last).unwrap_or(rows.len());
+        if end < rows.len() {
+            rows.truncate(end);
+            next = last.checked_sub(1);
+        }
+    }
+    next
 }
 
 /// The first line of `text`, cut to `max` characters.
