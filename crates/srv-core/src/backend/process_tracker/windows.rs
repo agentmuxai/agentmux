@@ -33,7 +33,7 @@ use windows_sys::Win32::System::JobObjects::{
     JobObjectExtendedLimitInformation, QueryInformationJobObject,
     SetInformationJobObject, TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_BASIC_PROCESS_ID_LIST,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
-    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PRIORITY_CLASS,
+    JOB_OBJECT_LIMIT_JOB_MEMORY, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PRIORITY_CLASS,
 };
 use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows_sys::Win32::System::Threading::{
@@ -313,9 +313,74 @@ impl TrackerHandle for JobObjectTracker {
         }
     }
 
+    fn set_memory_limit(&self, limit_bytes: Option<u64>) -> Result<(), String> {
+        // Read-modify-write, like the priority above: KILL_ON_JOB_CLOSE and the
+        // priority class stay as they are.
+        unsafe {
+            let inner = self.inner.lock().unwrap();
+            if inner.closed {
+                return Ok(());
+            }
+            let mut info = query_extended_limits(inner.job)?;
+            match limit_bytes {
+                Some(bytes) => {
+                    info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_JOB_MEMORY;
+                    info.JobMemoryLimit = bytes as usize;
+                }
+                None => {
+                    info.BasicLimitInformation.LimitFlags &= !JOB_OBJECT_LIMIT_JOB_MEMORY;
+                    info.JobMemoryLimit = 0;
+                }
+            }
+            let ok = SetInformationJobObject(
+                inner.job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok == 0 {
+                return Err(format!("SetInformationJobObject failed: {}", std::io::Error::last_os_error()));
+            }
+            tracing::info!(block_id = %self.block_id, limit_bytes = ?limit_bytes, "[process-tracker] job memory limit set");
+            Ok(())
+        }
+    }
+
+    fn memory_limit_reached(&self) -> Option<(u64, u64)> {
+        let inner = self.inner.lock().unwrap();
+        if inner.closed {
+            return None;
+        }
+        let info = unsafe { query_extended_limits(inner.job) }.ok()?;
+        if info.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_JOB_MEMORY == 0 {
+            return None;
+        }
+        let (peak, limit) = (info.PeakJobMemoryUsed as u64, info.JobMemoryLimit as u64);
+        super::memory_limit::reached(peak, limit).then_some((peak, limit))
+    }
+
     fn confidence(&self) -> TrackingConfidence {
         TrackingConfidence::High
     }
+}
+
+/// The job's current extended limits.
+///
+/// # Safety
+/// `job` must be a valid job handle.
+unsafe fn query_extended_limits(job: HANDLE) -> Result<JOBOBJECT_EXTENDED_LIMIT_INFORMATION, String> {
+    let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
+    let ok = QueryInformationJobObject(
+        job,
+        JobObjectExtendedLimitInformation,
+        &mut info as *mut _ as *mut _,
+        size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        std::ptr::null_mut(),
+    );
+    if ok == 0 {
+        return Err(format!("QueryInformationJobObject failed: {}", std::io::Error::last_os_error()));
+    }
+    Ok(info)
 }
 
 impl Drop for JobObjectTracker {
@@ -501,5 +566,53 @@ mod list_tests {
         assert_eq!(me.parent_pid, Some(std::process::id()), "{me:?}");
         assert!(me.command.to_lowercase().ends_with("cmd.exe"), "{me:?}");
         assert!(me.rss_bytes > 0, "{me:?}");
+    }
+}
+
+#[cfg(test)]
+mod memory_limit_tests {
+    use super::*;
+
+    fn extended(t: &JobObjectTracker) -> JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+        let inner = t.inner.lock().unwrap();
+        unsafe { query_extended_limits(inner.job) }.unwrap()
+    }
+
+    #[test]
+    fn the_memory_limit_is_set_cleared_and_leaves_the_other_limits_alone() {
+        let t = JobObjectTracker::new("memory-limit-test").unwrap();
+        t.set_below_normal_priority(true).unwrap();
+
+        t.set_memory_limit(Some(512 * 1024 * 1024)).unwrap();
+        let info = extended(&t);
+        assert_ne!(info.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_JOB_MEMORY, 0);
+        assert_eq!(info.JobMemoryLimit, 512 * 1024 * 1024);
+        assert_ne!(info.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, 0, "KILL_ON_JOB_CLOSE must survive");
+        assert_ne!(info.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_PRIORITY_CLASS, 0, "the CPU priority must survive");
+
+        t.set_memory_limit(None).unwrap();
+        let info = extended(&t);
+        assert_eq!(info.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_JOB_MEMORY, 0);
+        assert_ne!(info.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, 0);
+        assert_ne!(info.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_PRIORITY_CLASS, 0);
+        assert_eq!(t.memory_limit_reached(), None, "no limit, nothing reached");
+    }
+
+    #[test]
+    fn a_job_that_has_used_its_limit_says_so() {
+        let mut child = std::process::Command::new("cmd")
+            .args(["/c", "ping -n 30 127.0.0.1 >nul"])
+            .spawn()
+            .expect("spawn cmd");
+        let t = JobObjectTracker::new("memory-limit-reached-test").unwrap();
+        t.assign_process(child.id()).unwrap();
+        // Far under what any process commits: the job's peak is already past it.
+        t.set_memory_limit(Some(64 * 1024)).unwrap();
+        let reached = t.memory_limit_reached();
+        t.kill_tree();
+        let _ = child.wait();
+        let (peak, limit) = reached.expect("a process using more than the limit reaches it");
+        assert_eq!(limit, 64 * 1024);
+        assert!(peak >= limit, "peak {peak}");
     }
 }

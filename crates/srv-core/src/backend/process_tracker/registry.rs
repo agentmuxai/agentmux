@@ -288,6 +288,9 @@ pub fn track_spawned_agent(block_id: &str, pid: u32) {
     if let Err(e) = registry.set_below_normal_priority(block_id, on) {
         tracing::warn!(block_id = %block_id, err = %e, "[process-tracker] could not set job CPU priority");
     }
+    if let Err(e) = registry.ensure_tracker(block_id).set_memory_limit(registry.agent_job_memory_limit()) {
+        tracing::warn!(block_id = %block_id, err = %e, "[process-tracker] could not set job memory limit");
+    }
 }
 
 /// One block's tracked tree, as [`AgentProcessRegistry::members_by_block`]
@@ -324,6 +327,8 @@ struct RegistryEntry {
     /// (re)spawn. `agent_started` excludes them and their non-shell
     /// children (MCP servers) from what we report.
     roots: HashSet<u32>,
+    /// When, and at what peak, the tracker's memory limit was last reported as reached.
+    limit_reported: Option<(std::time::Instant, u64)>,
 }
 
 impl AgentProcessRegistry {
@@ -348,6 +353,18 @@ impl AgentProcessRegistry {
             .as_ref()
             .and_then(|c| c.get_settings().extra.get(SETTING_AGENT_BELOW_NORMAL_PRIORITY).and_then(|v| v.as_bool()))
             .unwrap_or(true)
+    }
+
+    /// How much memory one agent's processes may use together, in bytes: the
+    /// `agent:jobmemorylimitgb` setting, or a share of what the machine can
+    /// commit when it is not set. `None` is no limit (see `memory_limit`).
+    pub fn agent_job_memory_limit(&self) -> Option<u64> {
+        let setting = self
+            .config
+            .lock()
+            .as_ref()
+            .and_then(|c| c.get_settings().extra.get(super::memory_limit::SETTING_AGENT_JOB_MEMORY_LIMIT_GB).and_then(|v| v.as_f64()));
+        super::memory_limit::limit_bytes(setting, super::memory_limit::commit_limit())
     }
 
     /// The nice level an agent's process tree runs at on Unix: [`AGENT_NICE_LEVEL`]
@@ -390,6 +407,7 @@ impl AgentProcessRegistry {
                 last_pids: HashSet::new(),
                 ancestry: super::ancestry::Ancestry::default(),
                 roots: HashSet::new(),
+                limit_reported: None,
             },
         );
         tracing::info!(
@@ -603,9 +621,39 @@ impl AgentProcessRegistry {
             }
 
             entry.last_pids = current_pids;
+            report_memory_limit(block_id, entry);
         }
     }
 
+}
+
+/// Whether a peak at the limit is worth saying again: the first time, and then only when it has grown.
+fn limit_report_due(reported_peak: Option<u64>, peak: u64) -> bool {
+    reported_peak.is_none_or(|p| peak > p)
+}
+
+/// How often a block's memory limit being reached is reported.
+const LIMIT_REPORT_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Says in the log, once an hour per agent, that its processes reached their memory limit.
+fn report_memory_limit(block_id: &str, entry: &mut RegistryEntry) {
+    if entry.limit_reported.is_some_and(|(at, _)| at.elapsed() < LIMIT_REPORT_EVERY) {
+        return;
+    }
+    let Some((peak, limit)) = entry.tracker.memory_limit_reached() else { return };
+    // The job's peak never goes down: say it again only if it has gone up since.
+    if !limit_report_due(entry.limit_reported.map(|(_, p)| p), peak) {
+        return;
+    }
+    entry.limit_reported = Some((std::time::Instant::now(), peak));
+    let gb = |b: u64| format!("{:.1}", b as f64 / (1024.0 * 1024.0 * 1024.0));
+    tracing::warn!(
+        block_id = %block_id,
+        peak_gb = gb(peak),
+        limit_gb = gb(limit),
+        "[process-tracker] agent job memory limit reached: allocations past it fail inside the agent's processes; the limit is the `{}` setting (0 turns it off)",
+        super::memory_limit::SETTING_AGENT_JOB_MEMORY_LIMIT_GB
+    );
 }
 
 /// Spawn the polling task. It holds the registry weakly and ends once the
@@ -634,6 +682,14 @@ pub fn spawn_poller(registry: Arc<AgentProcessRegistry>) -> tokio::task::JoinHan
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_memory_limit_report_is_repeated_only_when_the_peak_has_grown() {
+        assert!(limit_report_due(None, 10));
+        assert!(!limit_report_due(Some(10), 10));
+        assert!(!limit_report_due(Some(10), 9));
+        assert!(limit_report_due(Some(10), 11));
+    }
 
     #[test]
     fn agent_cpu_priority_policy_defaults_on_and_follows_the_setting() {
