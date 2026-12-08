@@ -73,6 +73,16 @@ describe("ShareFaces", () => {
         expect(container.querySelector(".share-faces__stack")?.getAttribute("data-hover-tip")).toBe("Shared with Sam Rivera, Kitty, Ann, Bo");
     });
 
+    it("keeps the Share button first and the faces after it, so a face added does not push the button sideways", async () => {
+        const t = makeApi([sam, kit], ["acct:sam", "acct:kit"]);
+        setShareApi(t.api);
+        const { container } = render(board);
+        await waitFor(() => expect(container.querySelectorAll(".share-face").length).toBe(2));
+        const root = container.querySelector(".share-faces") as HTMLElement;
+        expect(root.firstElementChild?.classList.contains("share-faces__anchor")).toBe(true);
+        expect(root.lastElementChild?.classList.contains("share-faces__stack")).toBe(true);
+    });
+
     it("takes the board id from an expression, and follows the board when it changes", async () => {
         const t = makeApi([sam]);
         setShareApi(t.api);

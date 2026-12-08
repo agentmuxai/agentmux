@@ -27,6 +27,20 @@ export function ShareFaces(props: { kind: ShareKind; thingRef: string; title: st
     const names = () => faces().map(personName).join(", ");
     return (
         <span class="share-faces" data-testid="share-faces">
+            {/* The panel hangs from the button alone: a face added or removed must not move it under the pointer. */}
+            <span ref={anchor} class="share-faces__anchor">
+                <Button
+                    density="compact"
+                    icon="user-group"
+                    aria-expanded={open()}
+                    aria-label={t("people.share.open", { what: props.title })}
+                    data-testid="share-open"
+                    onClick={() => setOpen(!open())}
+                >
+                    {t("people.share.button")}
+                </Button>
+            </span>
+            {/* The faces come after the button, so a face added or removed does not push the button (and the panel) sideways. */}
             <Show when={faces().length > 0}>
                 <span class="share-faces__stack" {...tip(t("people.share.sharedWith", { names: names() }))}>
                     <For each={faces().slice(0, FACES_SHOWN)}>
@@ -43,19 +57,6 @@ export function ShareFaces(props: { kind: ShareKind; thingRef: string; title: st
                     </Show>
                 </span>
             </Show>
-            {/* The panel hangs from the button alone: a face added or removed must not move it under the pointer. */}
-            <span ref={anchor} class="share-faces__anchor">
-                <Button
-                    density="compact"
-                    icon="user-group"
-                    aria-expanded={open()}
-                    aria-label={t("people.share.open", { what: props.title })}
-                    data-testid="share-open"
-                    onClick={() => setOpen(!open())}
-                >
-                    {t("people.share.button")}
-                </Button>
-            </span>
             <Show when={open()}>
                 <AnchoredPopover
                     anchor={anchor}
