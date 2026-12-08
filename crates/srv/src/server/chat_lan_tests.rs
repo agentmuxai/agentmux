@@ -327,6 +327,12 @@ async fn the_home_changes_a_message_for_a_member_only_as_that_member() {
     assert_eq!(apply(&state, &eve, &ids_of(ME, &eve), change_op(&id, "01-ME-1", WireChange::Delete)).unwrap_err(), ChatError::NotMember);
     copy_of(&state, "COPY1", "install-home");
     assert!(matches!(apply(&state, &bob, &ids, change_op("COPY1", "01-X", WireChange::Delete)), Err(ChatError::Forbidden(_))));
+    // A system conversation is nothing a peer changes, though any principal may see it.
+    let system = state.mstore.chat_system_ensure("feed:system", "System", 0, 1).unwrap();
+    state.mstore.chat_post(&system, &local_person(), &NewMessage { body: "bulletin".into(), id: Some("01-SYS-1".into()), ..Default::default() }, 5).unwrap();
+    let react = change_op(&system, "01-SYS-1", WireChange::React { emoji: "ok".into(), on: true });
+    assert!(matches!(apply(&state, &bob, &ids, react), Err(ChatError::Forbidden(_))));
+    assert!(state.mstore.chat_message("01-SYS-1", &local_person()).unwrap().reactions.is_empty());
 }
 
 #[tokio::test]

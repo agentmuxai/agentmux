@@ -586,6 +586,10 @@ fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), 
                 return Err(ChatError::Forbidden("this machine does not keep that conversation".to_string()));
             }
             let author = ids.author(&peer.person_name).ok_or_else(|| ChatError::Invalid("that machine has no person".to_string()))?;
+            // A system conversation is visible to any principal, so it is refused by what it is, as a post to it is.
+            if state.mstore.chat_conversation_for(&conversation, &author)?.kind == ChatConversationKind::System {
+                return Err(ChatError::Forbidden("a system conversation is not shared".to_string()));
+            }
             let stored = state.mstore.chat_message(&message, &author)?;
             if stored.conversation != conversation {
                 return Err(ChatError::Invalid("that message is in another conversation".to_string()));
