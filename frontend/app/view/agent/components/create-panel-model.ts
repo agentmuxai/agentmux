@@ -33,6 +33,8 @@ export interface AgentCreatePanelProps {
     onClose: () => void;
     /** Creating: the panel refuses to close meanwhile. */
     onBusyChange: (busy: boolean) => void;
+    /** `"system"`: the agent runs the copy of the CLI on this computer (the Omarchy group), not AgentMux's own: native only. */
+    cliSource?: "system";
 }
 
 export function open(url: string): void {

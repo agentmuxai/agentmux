@@ -23,7 +23,7 @@ import type { DocumentNode, DocumentState } from "../../../agent-model/types";
 
 const FILTER = { showThinking: false, showSuccessfulTools: true, showFailedTools: true, showIncoming: true, showOutgoing: true };
 
-function mountPane(blockId = "b1") {
+function mountPane(blockId = "b1", log: (kind: string, msg: string, level?: string) => void = () => {}) {
     return createRoot((dispose) => {
         const [doc] = createSignal<DocumentNode[]>([]);
         const docStateAtom = createSignal<DocumentState>({
@@ -42,7 +42,7 @@ function mountPane(blockId = "b1") {
             getDocument: doc,
             getDetailsOpen: detailsOpen,
             snapshotIsForeignBlock: foreign,
-            log: () => {},
+            log,
         });
         const setDocState = docStateAtom[1];
         return { dispose, setDocState, setDetailsOpen, setForeign };
@@ -200,20 +200,45 @@ describe("useSnapshotPersistence: what blocks a recycle is named, and a pane wit
         pane.dispose();
     });
 
-    it("names a pane whose overlay keeps changing as such, not as a failed write", async () => {
-        const pane = mountPane("blockabcdef1234");
+    it("a pane whose overlay changes on every write still lets the recycle go ahead, and the log names the field", async () => {
+        const logs: string[] = [];
+        const pane = mountPane("blockabcdef1234", (_k, m) => logs.push(m));
         pane.setDocState((prev) => ({ ...prev, pinnedNodes: new Set(["n0"]) }));
         let n = 0;
-        // Each write is followed by another change, as if the user kept pinning rows.
+        // Each write is followed by another change, as if a streaming pane kept pinning rows.
         rpc.writeState.mockImplementation(async () => {
             n++;
             pane.setDocState((prev) => ({ ...prev, pinnedNodes: new Set([...prev.pinnedNodes, `x${n}`]) }));
         });
+        await expect(unsavedPaneSnapshots()).resolves.toEqual([]);
+        expect(n).toBe(5);
+        expect(logs).toHaveLength(1);
+        expect(logs[0]).toContain("kept changing");
+        expect(logs[0]).toContain("pinnedNodes");
+        pane.dispose();
+    });
+
+    it("an equal copy of a set or of the filter is no change: nothing is written for it", async () => {
+        const pane = mountPane("blockabcdef1234");
+        pane.setDocState((prev) => ({ ...prev, collapsedNodes: new Set(["a"]), filter: { ...prev.filter } }));
+        await flushPaneSnapshots();
+        rpc.writeState.mockClear();
+        pane.setDocState((prev) => ({ ...prev, collapsedNodes: new Set(prev.collapsedNodes), pinnedNodes: new Set(prev.pinnedNodes), filter: { ...prev.filter } }));
+        await expect(flushPaneSnapshots()).resolves.toBe(true);
+        expect(rpc.writeState).not.toHaveBeenCalled();
+        pane.dispose();
+    });
+
+    it("a failed write still blocks the recycle when the overlay also keeps changing", async () => {
+        const pane = mountPane("blockabcdef1234");
+        pane.setDocState((prev) => ({ ...prev, pinnedNodes: new Set(["n0"]) }));
+        rpc.writeState.mockImplementation(async () => {
+            pane.setDocState((prev) => ({ ...prev, pinnedNodes: new Set([...prev.pinnedNodes, `y${Math.random()}`]) }));
+            throw new Error("disk");
+        });
         const problems = await unsavedPaneSnapshots();
         expect(problems).toHaveLength(1);
-        expect(problems[0]).toContain("blockabc");
-        expect(problems[0]).toContain("kept changing");
-        expect(problems[0]).not.toContain("write failed");
+        expect(problems[0]).toContain("write failed: disk");
         pane.dispose();
     });
 

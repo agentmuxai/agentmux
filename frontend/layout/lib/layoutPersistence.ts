@@ -137,10 +137,10 @@ function mirroredLeaf(action: LayoutActionData) {
     return leaf;
 }
 
-/** The new pane of a split and whether its size is srv's own: an absolute size on the action is kept; with none, the split sizes it
- *  (`applySizeFraction`, layoutTree.ts). */
+/** The new pane of a split. Its size is not the action's: srv sizes a split from the target's weight or a fraction and
+ *  ignores an absolute size, so the mirror lets the split size it the same way (`applySizeFraction`, layoutTree.ts). */
 function mirroredSplitLeaf(action: LayoutActionData) {
-    return { newNode: mirroredLeaf(action), keepSize: !!action.nodesize };
+    return { newNode: mirroredLeaf(action), keepSize: false };
 }
 
 /** srv moved the pane holding `action.blockid` to an edge of the layout (`move_block_to_edge`; an unpinned pane, back on

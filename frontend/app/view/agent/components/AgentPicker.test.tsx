@@ -57,6 +57,8 @@ vi.mock("@/app/store/rpc-api", () => {
         FolderOverlapCheckCommand: vi.fn().mockResolvedValue({ overlaps: [] }),
         FolderOverlapAcceptCommand: vi.fn().mockResolvedValue({ chosen: true }),
         AgentOpenCommand: vi.fn().mockResolvedValue({}),
+        // Not Omarchy unless a test says so.
+        OmarchyDetectCommand: vi.fn().mockResolvedValue({ present: false, agents: [] }),
         SetMetaCommand: vi.fn().mockResolvedValue(undefined),
     };
     return { RpcApi };
@@ -152,6 +154,10 @@ vi.mock("./AgentCard", () => ({
             data-expanded={String(!!props.expanded)}
             data-block-id={props.blockId}
             data-default-focus={String(!!props.defaultFocus)}
+            data-title-suffix={props.titleSuffix ?? ""}
+            data-disabled={String(!!props.disabled)}
+            data-unavailable={props.unavailable ?? ""}
+            data-extra-tags={(props.extraTags ?? []).map((t: { id: string }) => t.id).join(",")}
             data-has-ctx-menu={String(typeof props.onContextMenu === "function")}
             onClick={(e) => props.onLaunch(props.agent, e)}
             onContextMenu={(e) => {
@@ -171,7 +177,14 @@ const { panelProps } = vi.hoisted(() => ({ panelProps: { current: null as any } 
 vi.mock("./AgentCreatePanel", () => ({
     AgentCreatePanel: (props: any) => {
         panelProps.current = props;
-        return <div data-testid="create-panel-stub" data-template={props.template.id} data-installed={String(props.installed)} />;
+        return (
+            <div
+                data-testid="create-panel-stub"
+                data-template={props.template.id}
+                data-installed={String(props.installed)}
+                data-cli-source={props.cliSource ?? ""}
+            />
+        );
     },
 }));
 
@@ -1017,5 +1030,104 @@ describe("AgentPicker — a pane that srv held an open for", () => {
         render(() => <AgentPicker model={askingModel() as any} />);
         await waitFor(() => expect(RpcApi.FolderOverlapCheckCommand).toHaveBeenCalled());
         expect(screen.queryByTestId("shared-folder-panel")).toBeNull();
+    });
+});
+
+describe("AgentPicker — On this computer (Omarchy)", () => {
+    const omarchyAgent = (id: string, over: Record<string, unknown> = {}) => ({
+        id,
+        providerId: id,
+        isDefault: false,
+        signedIn: false,
+        tierLabel: null,
+        runsFromPath: true,
+        ...over,
+    });
+    const detect = (agents: Array<Record<string, unknown>>) =>
+        vi.mocked(RpcApi.OmarchyDetectCommand).mockResolvedValue({ present: true, agents } as any);
+    const group = () => screen.getByTestId("agent-omarchy-list");
+    const theirs = () => group().querySelector("[data-testid='agent-card-tpl-claude']")!;
+    const ours = () => screen.getByTestId("agent-templates-list").querySelector("[data-testid='agent-card-tpl-claude']")!;
+
+    it("shows no group anywhere but Omarchy, and labels no card", async () => {
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        await waitFor(() => expect(screen.queryByTestId("agent-card-tpl-claude")).not.toBeNull());
+        expect(RpcApi.OmarchyDetectCommand).toHaveBeenCalled();
+        expect(screen.queryByTestId("agent-omarchy-header")).toBeNull();
+        expect(screen.getByTestId("agent-card-tpl-claude").getAttribute("data-title-suffix")).toBe("");
+    });
+
+    it("shows the group, the Omarchy card labelled (Omarchy) and AgentMux's own card of the same harness labelled (AgentMux)", async () => {
+        detect([omarchyAgent("claude", { isDefault: true, signedIn: true, tierLabel: "Max" })]);
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        await waitFor(() => expect(screen.queryByTestId("agent-omarchy-header")).not.toBeNull());
+        expect(theirs().getAttribute("data-title-suffix")).toBe("(Omarchy)");
+        expect(theirs().getAttribute("data-extra-tags")).toBe("omarchy-default,omarchy-signed-in");
+        expect(ours().getAttribute("data-title-suffix")).toBe("(AgentMux)");
+    });
+
+    it("lists only the agents Omarchy has that the picker has a harness for", async () => {
+        detect([omarchyAgent("claude"), omarchyAgent("codex")]);
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        await waitFor(() => expect(screen.queryByTestId("agent-omarchy-header")).not.toBeNull());
+        const ids = [...group().querySelectorAll("[data-testid^='agent-card-']")].map((el) => el.getAttribute("data-testid"));
+        expect(ids).toEqual(["agent-card-tpl-claude"]);
+    });
+
+    it("opens the new-agent panel for the Omarchy card as an agent that runs the copy on this computer", async () => {
+        detect([omarchyAgent("claude")]);
+        vi.mocked(RpcApi.InstallCheckCommand).mockResolvedValue({ installed: false, version: null } as any);
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        await waitFor(() => expect(screen.queryByTestId("agent-omarchy-header")).not.toBeNull());
+        fireEvent.click(theirs());
+        await waitFor(() => expect(screen.queryByTestId("create-panel-stub")).not.toBeNull());
+        // The copy is on PATH: no install step, whatever AgentMux's own copy's check says.
+        expect(screen.getByTestId("create-panel-stub").getAttribute("data-cli-source")).toBe("system");
+        expect(screen.getByTestId("create-panel-stub").getAttribute("data-installed")).toBe("true");
+        expect(theirs().getAttribute("data-expanded")).toBe("true");
+        // The same harness's own card is not the one that opened.
+        expect(ours().getAttribute("data-expanded")).toBe("false");
+    });
+
+    it("opens AgentMux's own card as an agent that runs AgentMux's copy, Omarchy or not", async () => {
+        detect([omarchyAgent("claude")]);
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        await waitFor(() => expect(screen.queryByTestId("agent-omarchy-header")).not.toBeNull());
+        fireEvent.click(ours());
+        await waitFor(() => expect(screen.queryByTestId("create-panel-stub")).not.toBeNull());
+        expect(screen.getByTestId("create-panel-stub").getAttribute("data-cli-source")).toBe("");
+        expect(ours().getAttribute("data-expanded")).toBe("true");
+        expect(theirs().getAttribute("data-expanded")).toBe("false");
+    });
+
+    it("keeps a separate draft for the Omarchy card, so a runtime picked in AgentMux's own panel is not carried over", async () => {
+        detect([omarchyAgent("claude")]);
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        await waitFor(() => expect(screen.queryByTestId("agent-omarchy-header")).not.toBeNull());
+        fireEvent.click(ours());
+        await waitFor(() => expect(panelProps.current?.cliSource).toBeUndefined());
+        const ownDraft = panelProps.current.draft;
+        fireEvent.click(theirs());
+        await waitFor(() => expect(panelProps.current?.cliSource).toBe("system"));
+        expect(panelProps.current.draft).not.toBe(ownDraft);
+        // Back to AgentMux's own card: its draft is the one it had.
+        fireEvent.click(ours());
+        await waitFor(() => expect(panelProps.current?.cliSource).toBeUndefined());
+        expect(panelProps.current.draft).toBe(ownDraft);
+    });
+
+    it("cannot start an Omarchy agent whose command AgentMux runs is not on PATH, and says why", async () => {
+        detect([omarchyAgent("claude", { runsFromPath: false })]);
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        await waitFor(() => expect(screen.queryByTestId("agent-omarchy-header")).not.toBeNull());
+        expect(theirs().getAttribute("data-disabled")).toBe("true");
+        expect(theirs().getAttribute("data-unavailable")).toContain("isn't on PATH");
     });
 });
