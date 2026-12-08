@@ -72,21 +72,6 @@ for tarball in ${tarballs[@]+"${tarballs[@]}"}; do
         [ "$ok" = yes ] || fail "$prog is not a notarized Developer ID program to Gatekeeper after five tries"
     done
     [ "$found" -ge 4 ] || fail "$name has $found programs in bin/, not the four of a Headless package"
-    # The app that stands for AgentMux Headless in the Local Network list, when the package carries it: signed by our team with
-    # its fixed identifier and the hardened runtime, stapled, and a notarized Developer ID app to Gatekeeper.
-    for app in "$dir"/*/"AgentMux Headless.app"; do
-        [ -d "$app" ] || continue
-        a="$name: AgentMux Headless.app"
-        info="$(codesign -dvv "$app" 2>&1 || true)"
-        if [ "$(echo "$info" | sed -n 's/^TeamIdentifier=//p')" != "$TEAM" ]; then fail "$a is not signed by our team"; continue; fi
-        if [ "$(echo "$info" | sed -n 's/^Identifier=//p')" != ai.agentmux.headless ]; then fail "$a does not carry the identifier ai.agentmux.headless"; continue; fi
-        if ! echo "$info" | grep -q "flags=0x[0-9a-f]*(.*runtime"; then fail "$a is not signed with the hardened runtime"; continue; fi
-        if ! codesign --verify --deep --strict "$app"; then fail "$a does not verify, with its whole bundle"; continue; fi
-        if ! xcrun stapler validate "$app"; then fail "$a has no stapled notarization ticket"; continue; fi
-        out="$(spctl -a -t exec -vv "$app" 2>&1 || true)"
-        echo "$out" >&2
-        [[ "$out" == *"source=Notarized Developer ID"* ]] || fail "$a is not a notarized Developer ID app to Gatekeeper"
-    done
 done
 
 if [ -n "$dmg" ]; then

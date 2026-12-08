@@ -754,41 +754,6 @@ jobs:
           for prog in agentmux agentmux-mcp agentmux-bashwrap; do "${SIGN[@]}" "programs/$prog"; done
           for prog in agentmux agentmux-srv agentmux-mcp agentmux-bashwrap; do /usr/bin/codesign --verify --strict --verbose=2 "programs/$prog"; done
 
-      # The app that stands for AgentMux Headless in macOS's Local Network list (crates/srv/src/agentmux_cli/launchd_app.rs says
-      # why). macOS keeps a person's answer for a program's signing identity and executable, so a service that runs a new
-      # agentmux-srv after every upgrade is asked about again each time, with nobody at the screen; the answer is kept for the
-      # app the service's file names, which nothing replaces. The app is a stub that does nothing, with an identifier no program
-      # shares, built here from the text below (this job runs nothing of the built ref) and signed by our team with the hardened
-      # runtime. It sits outside `programs/`: that folder holds the four programs the digest was checked against.
-      - name: Build and sign the AgentMux Headless app
-        shell: bash
-        run: |
-          set -euo pipefail
-          /usr/bin/security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-          CERT="$(/usr/bin/security find-identity -v -p codesigning "$KEYCHAIN_PATH" | /usr/bin/awk -F'"' '/Developer ID Application/ {print $2; exit}')"
-          [ -n "$CERT" ] || { echo "::error::no 'Developer ID Application' identity in the keychain"; exit 1; }
-          app="app/AgentMux Headless.app"
-          /bin/rm -rf app && /bin/mkdir -p "$app/Contents/MacOS"
-          /usr/bin/printf '%s\n' 'int main(void) { return 0; }' | /usr/bin/cc -x c - -o "$app/Contents/MacOS/agentmux-headless"
-          /bin/cat > "$app/Contents/Info.plist" <<'PLIST'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-          <key>CFBundleIdentifier</key><string>ai.agentmux.headless</string>
-          <key>CFBundleName</key><string>AgentMux Headless</string>
-          <key>CFBundleExecutable</key><string>agentmux-headless</string>
-          <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>1</string>
-          <key>CFBundleShortVersionString</key><string>1</string>
-          <key>LSBackgroundOnly</key><true/>
-          <key>NSLocalNetworkUsageDescription</key><string>AgentMux Headless uses your local network to reach your other AgentMux computers.</string>
-          <key>NSBonjourServices</key><array><string>_agentmux._tcp</string></array>
-          </dict></plist>
-          PLIST
-          /usr/bin/plutil -lint "$app/Contents/Info.plist"
-          /usr/bin/codesign --force --timestamp --options runtime --sign "$CERT" --keychain "$KEYCHAIN_PATH" --identifier ai.agentmux.headless "$app"
-          /usr/bin/codesign --verify --strict --deep --verbose=2 "$app"
-
       # Apple's notary service takes a zip, a disk image or an installer, not a bare program: the four go in a zip, which is
       # only the vehicle. A program cannot be stapled, so the ticket stays with Apple and Gatekeeper asks for it when a
       # quarantined copy first runs; the programs are the files that were signed and sent.
@@ -798,40 +763,20 @@ jobs:
           set -euo pipefail
           /usr/bin/security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
           zip_dir="$RUNNER_TEMP/notarize"
-          /bin/rm -rf "$zip_dir" && /bin/mkdir -p "$zip_dir/payload"
-          /usr/bin/ditto programs "$zip_dir/payload/programs"
-          /usr/bin/ditto "app/AgentMux Headless.app" "$zip_dir/payload/AgentMux Headless.app"
-          /usr/bin/ditto -c -k --keepParent "$zip_dir/payload" "$zip_dir/programs.zip"
+          /bin/rm -rf "$zip_dir" && /bin/mkdir -p "$zip_dir"
+          /usr/bin/ditto -c -k --keepParent programs "$zip_dir/programs.zip"
           # The whole output first, then look at it: grep -q on a pipe would end notarytool early.
           out="$(/usr/bin/xcrun notarytool submit "$zip_dir/programs.zip" --keychain-profile notarytool --keychain "$KEYCHAIN_PATH" --wait 2>&1 || true)"
           printf '%s\n' "$out"
           if ! printf '%s\n' "$out" | /usr/bin/grep -q "status: Accepted"; then
-            echo "::error::Apple did not accept the notarization of the server programs and the app (the log above says why)"
+            echo "::error::Apple did not accept the notarization of the server programs (the log above says why)"
             exit 1
           fi
-          # An app can carry its ticket: stapled, it is accepted with no network, which matters for a service that starts at login.
-          /usr/bin/xcrun stapler staple "app/AgentMux Headless.app"
-          /usr/bin/xcrun stapler validate "app/AgentMux Headless.app"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: server-programs-signed-${{ matrix.os }}-${{ matrix.arch }}
           path: programs
-          if-no-files-found: error
-          retention-days: 1
-
-      # One tar file: an uploaded artifact keeps no file mode, and the app's program must stay executable.
-      - name: Keep the signed app in one file
-        shell: bash
-        run: |
-          set -euo pipefail
-          /bin/mkdir -p app-tar
-          COPYFILE_DISABLE=1 /usr/bin/tar -C app -cf app-tar/AgentMux-Headless-app.tar "AgentMux Headless.app"
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: server-app-signed-${{ matrix.os }}-${{ matrix.arch }}
-          path: app-tar/AgentMux-Headless-app.tar
           if-no-files-found: error
           retention-days: 1
 
@@ -889,38 +834,15 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: server-app-signed-${{ matrix.os }}-${{ matrix.arch }}
-          path: signed-app
-
-      # The app is what the signing job made, by the same proof as the programs: our team's Developer ID, and the identifier the
-      # service's file names. It is unpacked here, and the package takes it from here.
-      - name: The app is signed by our team
-        shell: bash
-        env:
-          TEAM: ${{ vars.APPLE_TEAM_ID }}
-        run: |
-          set -euo pipefail
-          [[ "$TEAM" =~ ^[A-Z0-9]{10}$ ]] || { echo "::error::the repository variable APPLE_TEAM_ID is not a team id"; exit 1; }
-          [ "$(find signed-app -mindepth 1 | wc -l | tr -d ' ')" = 1 ] && [ -f signed-app/AgentMux-Headless-app.tar ] && [ ! -L signed-app/AgentMux-Headless-app.tar ] \
-            || { echo "::error::the app artifact holds more or less than the one tar file"; exit 1; }
-          mkdir app-check
-          tar -xf signed-app/AgentMux-Headless-app.tar -C app-check
-          [ "$(ls app-check | wc -l | tr -d ' ')" = 1 ] && [ -d "app-check/AgentMux Headless.app" ] || { echo "::error::the app tar holds more or less than AgentMux Headless.app"; exit 1; }
-          req='identifier "ai.agentmux.headless" and anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "'"$TEAM"'"'
-          codesign --verify --strict --deep -R "=$req" "app-check/AgentMux Headless.app" || { echo "::error::the app does not verify against our team's Developer ID requirement"; exit 1; }
-          xcrun stapler validate "app-check/AgentMux Headless.app" || { echo "::error::the app has no stapled notarization ticket"; exit 1; }
-
-      - uses: actions/download-artifact@v4
-        with:
           name: server-web-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/web
 
-      # The same pack and run as `package`'s, from the signed programs and the signed app.
+      # The same pack and run as `package`'s, from the signed programs.
       - name: Pack
         run: |
           chmod +x signed/*
           bash scripts/package-server.sh --os "${{ matrix.os }}" --arch "${{ matrix.arch }}" \
-            --bin-dir signed --web-dir dist/web --out dist-server --app-dir "app-check/AgentMux Headless.app"
+            --bin-dir signed --web-dir dist/web --out dist-server
           ls -l dist-server
 
       - name: Run the package
@@ -934,7 +856,6 @@ jobs:
           bin="$PWD/unpacked/$top/bin"
           test -f "unpacked/$top/web/index.html"
           test -f "unpacked/$top/VERSION"
-          test -x "unpacked/$top/AgentMux Headless.app/Contents/MacOS/agentmux-headless"
           "$bin/agentmux" version --json
           export AGENTMUX_HOME_OVERRIDE="$RUNNER_TEMP/server-home"
           mkdir -p "$AGENTMUX_HOME_OVERRIDE"
@@ -970,22 +891,6 @@ jobs:
             done
             [ "$ok" = yes ] || { echo "::error::Gatekeeper did not report $prog as a notarized Developer ID program after five tries (no ticket for it at Apple, or Apple was not reachable)"; exit 1; }
           done
-
-      # The app is in the package as it was signed: its identifier, our team, the hardened runtime, its own stapled ticket, and
-      # Gatekeeper reads it as a notarized app (an app bundle, so the assessment for apps: `-t exec`).
-      - name: Check the signature of the packed app
-        run: |
-          set -eu
-          top=$(ls unpacked)
-          app="unpacked/$top/AgentMux Headless.app"
-          info="$(codesign -dvv "$app" 2>&1)"
-          echo "$info" | grep -E "Identifier=|Authority=Developer ID Application|TeamIdentifier=|flags="
-          echo "$info" | grep -q "^Identifier=ai.agentmux.headless$" || { echo "::error::the app does not carry the identifier ai.agentmux.headless"; exit 1; }
-          echo "$info" | grep -q "Authority=Developer ID Application" || { echo "::error::the app is not signed with a Developer ID certificate"; exit 1; }
-          echo "$info" | grep -q "flags=0x[0-9a-f]*(.*runtime" || { echo "::error::the app is not signed with the hardened runtime"; exit 1; }
-          codesign --verify --strict --deep "$app"
-          xcrun stapler validate "$app"
-          spctl -a -t exec -vv "$app" 2>&1 | tee /dev/stderr | grep -q "source=Notarized Developer ID" || { echo "::error::Gatekeeper did not report the app as a notarized Developer ID app"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
