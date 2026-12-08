@@ -8,7 +8,7 @@
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import { Button } from "@/app/element/ui";
-import { invokeCommand } from "@/app/platform/ipc";
+import { getApi } from "@/util/app-api";
 
 export type RememberedSignin = {
     profile: string;
@@ -22,22 +22,34 @@ function rowsOf(data: { signins?: RememberedSignin[] } | null | undefined): Reme
     return Array.isArray(data?.signins) ? data.signins : [];
 }
 
+function askRemembered(args: {
+    forget?: boolean;
+    profile?: string;
+    origin?: string;
+    realm?: string;
+    proxy?: boolean;
+}): Promise<{ signins?: RememberedSignin[] }> {
+    const ask = getApi().approvals.rememberedSignins;
+    if (!ask) return Promise.reject(new Error());
+    return ask(args);
+}
+
 /** Every remembered sign-in. An empty answer is no list, not a failure. */
 export async function loadRemembered(): Promise<RememberedSignin[]> {
-    const data = await invokeCommand<{ signins?: RememberedSignin[] }>("credential_remembered", {});
-    return rowsOf(data);
+    return rowsOf(await askRemembered({}));
 }
 
 /** Forget one remembered yes and return the list that remains. */
 export async function forgetRemembered(row: RememberedSignin): Promise<RememberedSignin[]> {
-    const data = await invokeCommand<{ signins?: RememberedSignin[] }>("credential_remembered", {
-        forget: true,
-        profile: row.profile,
-        origin: row.origin,
-        realm: row.realm,
-        proxy: row.proxy,
-    });
-    return rowsOf(data);
+    return rowsOf(
+        await askRemembered({
+            forget: true,
+            profile: row.profile,
+            origin: row.origin,
+            realm: row.realm,
+            proxy: row.proxy,
+        }),
+    );
 }
 
 function siteLine(row: RememberedSignin): string {

@@ -4,10 +4,10 @@
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const harness = vi.hoisted(() => ({ invoke: vi.fn() }));
+const harness = vi.hoisted(() => ({ rememberedSignins: vi.fn() }));
 
-vi.mock("@/app/platform/ipc", () => ({
-    invokeCommand: (...args: unknown[]) => harness.invoke(...args),
+vi.mock("@/util/app-api", () => ({
+    getApi: () => ({ approvals: { rememberedSignins: (...args: unknown[]) => harness.rememberedSignins(...args) } }),
 }));
 
 import { RememberedSignins } from "./remembered-signins";
@@ -30,20 +30,20 @@ const other = {
 
 afterEach(() => {
     cleanup();
-    harness.invoke.mockReset();
+    harness.rememberedSignins.mockReset();
 });
 
 describe("RememberedSignins", () => {
     it("renders nothing when the profile has no remembered sign-in", async () => {
-        harness.invoke.mockResolvedValue({ signins: [] });
+        harness.rememberedSignins.mockResolvedValue({ signins: [] });
         const { container } = render(() => <RememberedSignins profile="personal" name="Personal" />);
-        await vi.waitFor(() => expect(harness.invoke).toHaveBeenCalledWith("credential_remembered", {}));
+        await vi.waitFor(() => expect(harness.rememberedSignins).toHaveBeenCalledWith({}));
         expect(container.querySelector("[data-operator-only]")).toBeNull();
         expect(screen.queryByRole("button", { name: "Forget" })).toBeNull();
     });
 
     it("lists this profile's remembered sign-in, marked so an agent cannot press Forget", async () => {
-        harness.invoke.mockResolvedValue({ signins: [personal, other] });
+        harness.rememberedSignins.mockResolvedValue({ signins: [personal, other] });
         const { container } = render(() => <RememberedSignins profile="personal" name="Personal" />);
         expect(await screen.findByRole("group", { name: "Remembered sign-ins for Personal" })).toBeTruthy();
         const panel = container.querySelector("[data-operator-only]");
@@ -55,7 +55,7 @@ describe("RememberedSignins", () => {
     });
 
     it("shows a proxy sign-in by its origin", async () => {
-        harness.invoke.mockResolvedValue({ signins: [other] });
+        harness.rememberedSignins.mockResolvedValue({ signins: [other] });
         render(() => <RememberedSignins profile="profile:work" name="Work" />);
         const panel = await screen.findByRole("group", { name: "Remembered sign-ins for Work" });
         expect(panel.textContent).toContain("https://other.example");
@@ -65,11 +65,11 @@ describe("RememberedSignins", () => {
     });
 
     it("forgets that sign-in and shows the list the host returns", async () => {
-        harness.invoke.mockResolvedValueOnce({ signins: [personal] }).mockResolvedValueOnce({ signins: [] });
+        harness.rememberedSignins.mockResolvedValueOnce({ signins: [personal] }).mockResolvedValueOnce({ signins: [] });
         render(() => <RememberedSignins profile="personal" name="Personal" />);
         fireEvent.click(await screen.findByRole("button", { name: "Forget" }));
         await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Forget" })).toBeNull());
-        expect(harness.invoke).toHaveBeenLastCalledWith("credential_remembered", {
+        expect(harness.rememberedSignins).toHaveBeenLastCalledWith({
             forget: true,
             profile: "personal",
             origin: "https://pulse.example",
@@ -79,7 +79,7 @@ describe("RememberedSignins", () => {
     });
 
     it("keeps the list and says so when Forget fails", async () => {
-        harness.invoke.mockResolvedValueOnce({ signins: [personal] }).mockRejectedValueOnce(new Error("no"));
+        harness.rememberedSignins.mockResolvedValueOnce({ signins: [personal] }).mockRejectedValueOnce(new Error("no"));
         render(() => <RememberedSignins profile="personal" name="Personal" />);
         fireEvent.click(await screen.findByRole("button", { name: "Forget" }));
         expect((await screen.findByRole("alert")).textContent).toContain("Couldn't forget that sign-in");
