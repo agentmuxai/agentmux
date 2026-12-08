@@ -27,7 +27,6 @@ function Hit(props: { message: ChatMessage; query: string; current: boolean; onP
                 variant="row"
                 class="chat-search-hit-button"
                 aria-current={props.current ? "true" : undefined}
-                aria-label={t("chat.search.hitLabel", { author: author(), time: formatTime(props.message.created) })}
                 onClick={props.onPick}
             >
                 <span class="chat-search-hit-head">
@@ -141,16 +140,18 @@ export function ChatSearch(props: ChatSearchProps): JSX.Element {
             </Show>
             <Show when={search.results()}>
                 {(results) => (
-                    <Show when={results().messages.length > 0} fallback={<p class="chat-search-note">{search.busy() ? t("chat.search.searching") : t("chat.search.none")}</p>}>
-                        <ul class="chat-search-list">
-                            <For each={results().messages}>{(m) => <Hit message={m} query={results().query} current={picked() === m.id} onPick={() => pick(m)} />}</For>
-                        </ul>
-                        <Show when={results().more}>
-                            <Button class="chat-search-more" density="compact" icon="arrow-down" busy={search.busy()} onClick={search.more}>
-                                {t("chat.search.more")}
-                            </Button>
+                    <div class="chat-search-results">
+                        <Show when={results().messages.length > 0} fallback={<p class="chat-search-note">{search.busy() ? t("chat.search.searching") : t("chat.search.none")}</p>}>
+                            <ul class="chat-search-list">
+                                <For each={results().messages}>{(m) => <Hit message={m} query={results().query} current={picked() === m.id} onPick={() => pick(m)} />}</For>
+                            </ul>
+                            <Show when={results().more}>
+                                <Button class="chat-search-more" density="compact" icon="arrow-down" busy={search.busy()} onClick={search.more}>
+                                    {t("chat.search.more")}
+                                </Button>
+                            </Show>
                         </Show>
-                    </Show>
+                    </div>
                 )}
             </Show>
         </section>

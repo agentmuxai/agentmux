@@ -138,7 +138,7 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
-    // On its own line the chips line up with the name, not the face.
+    // On its own line the chips are right-aligned.
     margin-left: auto;
     gap: var(--space-1);
 }
