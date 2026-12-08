@@ -14,7 +14,9 @@
 use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-static REFRESHED: RwLock<Option<String>> = RwLock::new(None);
+/// The folders reads found, in the order found. Added to the process's PATH when asked for, so a PATH the process changes
+/// later is still the base.
+static ADDED: RwLock<Vec<String>> = RwLock::new(Vec::new());
 static LAST_READ: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Two reads closer than this are one: a panel asking for every tool in turn reads the shell once.
@@ -31,9 +33,11 @@ pub struct Refreshed {
     pub added: Vec<String>,
 }
 
-/// The PATH a read found, once one added anything; `None` until then, and the process's own is what counts.
+/// The process's PATH with the folders reads found added after it; `None` until a read has added one that the PATH still
+/// lacks, and the process's own is what counts.
 pub fn refreshed_path() -> Option<String> {
-    REFRESHED.read().unwrap_or_else(|e| e.into_inner()).clone()
+    let added = ADDED.read().unwrap_or_else(|e| e.into_inner()).clone();
+    with_new_entries(&std::env::var("PATH").unwrap_or_default(), &added).map(|r| r.path)
 }
 
 /// The PATH to look tools up on and to start programs with: the last one a read found, else this process's.
@@ -53,7 +57,7 @@ pub fn refresh_path() -> Option<Refreshed> {
     *last = Some(Instant::now());
     let result = with_new_entries(&effective_path(), &found);
     if let Some(r) = &result {
-        *REFRESHED.write().unwrap_or_else(|e| e.into_inner()) = Some(r.path.clone());
+        ADDED.write().unwrap_or_else(|e| e.into_inner()).extend(r.added.iter().cloned());
     }
     result
 }
@@ -226,6 +230,17 @@ mod tests {
         assert_eq!(expand_vars("100%", &vars), "100%");
         assert_eq!(expand_vars("%%x", &vars), "%%x");
         assert_eq!(expand_vars(r"%ProgramFiles%;%ProgramFiles%", &vars), r"C:\Program Files;C:\Program Files");
+    }
+
+    #[test]
+    fn the_kept_folders_are_added_to_the_live_path_and_not_a_snapshot_of_it() {
+        let live = std::env::var("PATH").unwrap_or_default();
+        ADDED.write().unwrap().push("/agentmux-kept-folder".to_string());
+        let got = refreshed_path().expect("a folder the PATH lacks");
+        ADDED.write().unwrap().clear();
+        assert!(got.starts_with(live.trim_end_matches(SEP)), "the process's own entries come first: {got}");
+        assert!(got.ends_with("/agentmux-kept-folder"), "{got}");
+        assert_eq!(refreshed_path(), None, "nothing kept, nothing changed");
     }
 
     #[test]

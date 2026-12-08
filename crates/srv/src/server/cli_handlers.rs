@@ -1109,7 +1109,7 @@ async fn resolve_cli_candidates_on_path(cli_command: &str) -> Vec<String> {
     }
     // Not there: the person may have installed it after AgentMux started. Read the login shell's PATH again and ask once more
     // (a read that was too recent to repeat has still left its answer in the effective PATH).
-    let _ = tokio::task::spawn_blocking(agentmux_common::refresh_path).await;
+    let _ = tokio::task::spawn_blocking(super::install_handlers::read_path_again).await;
     which_candidates(cli_command).await
 }
 
