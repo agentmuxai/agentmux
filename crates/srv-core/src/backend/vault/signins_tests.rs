@@ -317,3 +317,52 @@ fn a_page_origin_with_a_slash_finds_a_site_saved_without_one() {
     assert!(offered_for(&s, PERSONAL, &["https://intranet.example.com/".to_string()]).unwrap().iter().any(|f| f.0 == id));
     assert!(same_site("https://intranet.example.com", "https://INTRANET.example.com/"));
 }
+
+#[test]
+fn a_remembered_yes_is_listed_masked_until_it_is_forgotten() {
+    let s = store();
+    let sp = space(PERSONAL, "Admin");
+    save(&s, &sp, "alex", "correct horse").unwrap();
+    assert!(remembered(&s).unwrap().is_empty(), "a saved sign-in is not remembered until it is approved");
+    approve_use(&s, &sp).unwrap();
+    let proxy = Space { proxy: true, ..space(PERSONAL, "Admin") };
+    save(&s, &proxy, "alex", "proxy secret").unwrap();
+    approve_use(&s, &proxy).unwrap();
+    let listed = remembered(&s).unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].masked_username, "al***");
+    assert_eq!(listed[0].profile, PERSONAL);
+    assert_eq!(listed[0].realm, "Admin");
+    assert!(!listed[0].proxy);
+    assert!(listed[1].proxy);
+    assert!(!format!("{listed:?}").contains("correct horse"));
+    assert!(!format!("{listed:?}").contains("proxy secret"));
+    assert!(!format!("{listed:?}").contains("alex"));
+    assert_eq!(password(&s, &sp), "correct horse");
+    forget_use(&s, &sp).unwrap();
+    let left = remembered(&s).unwrap();
+    assert_eq!(left.len(), 1);
+    assert!(left[0].proxy);
+}
+
+#[test]
+fn a_remembered_list_shows_the_sign_in_a_later_challenge_fills() {
+    let s = store();
+    let sp = space(PERSONAL, "Admin");
+    let older = save(&s, &sp, "alex", "correct horse").unwrap();
+    approve_use(&s, &sp).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    save(&s, &sp, "sam", "battery staple").unwrap();
+    assert!(remembered(&s).unwrap().is_empty(), "the newer sign-in was not approved, so the next challenge asks");
+    let other_box = Space { realm: "Other".into(), ..space(PERSONAL, "Admin") };
+    let kept = save(&s, &other_box, "alex", "other secret").unwrap();
+    approve_use(&s, &other_box).unwrap();
+    assert_eq!(remembered(&s).unwrap().len(), 1);
+    let spare = super::super::vaults::create(&s, "Spare", super::super::vaults::VaultAgents::None).unwrap();
+    super::super::vaults::move_entry(&s, &kept, &spare.id).unwrap();
+    assert!(remembered(&s).unwrap().is_empty(), "a yes in a Vault the profile does not use is not filled");
+    forget_use(&s, &sp).unwrap();
+    forget_use(&s, &other_box).unwrap();
+    assert!(!approved_use(&s.vault_get(&older).unwrap().unwrap()));
+    assert!(!approved_use(&s.vault_get(&kept).unwrap().unwrap()));
+}

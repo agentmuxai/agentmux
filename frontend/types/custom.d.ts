@@ -214,6 +214,17 @@ declare global {
          *  relayed by the host like an approval: forgetting lets another key pin
          *  that publisher. SPEC_WIDGET_SHARING_2026_10_10.md §2.3. */
         forgetWidgetKey?(publisher: string): Promise<void>;
+        /** Remembered browser sign-ins for Settings. With `forget`, clear that one and return what remains.
+         *  The host asks; the password is not in the answer. Absent where the host has no browser sign-ins. */
+        rememberedSignins?(args: {
+            forget?: boolean;
+            profile?: string;
+            origin?: string;
+            realm?: string;
+            proxy?: boolean;
+        }): Promise<{
+            signins?: { profile: string; origin: string; realm: string; proxy: boolean; masked_username: string }[];
+        }>;
         /** One of the Vault pane's operations (`list`, `create`, `update`,
          *  `delete`, `decline_request`, `activity`, `kept`), relayed by the
          *  host, which srv trusts and agents can't impersonate. Answers srv's

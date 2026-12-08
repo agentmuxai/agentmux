@@ -434,16 +434,92 @@ pub fn approved_use(row: &VaultRow) -> bool {
     tags_of(row).iter().any(|t| t == APPROVED_USE)
 }
 
+/// A remembered yes the person can forget from Settings. The account is masked.
+/// The password stays sealed and is not part of this.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Remembered {
+    pub profile: String,
+    pub origin: String,
+    pub realm: String,
+    pub proxy: bool,
+    pub masked_username: String,
+}
+
+/// The yeses a later challenge would fill without asking, in a stable order.
+/// An older copy, and a copy in a Vault the profile does not use, are left out:
+/// the next challenge does not fill them.
+pub fn remembered(store: &Store) -> Result<Vec<Remembered>, String> {
+    let rows = store.vault_list().map_err(|e| e.to_string())?;
+    let mut chosen: BTreeMap<String, String> = BTreeMap::new();
+    for row in &rows {
+        let Some(profile) = fields_of(row).get(PROFILE).cloned() else { continue };
+        if row.kind == "login" && !chosen.contains_key(&profile) {
+            chosen.insert(profile.clone(), vault_for(store, &profile)?);
+        }
+    }
+    let mut offered_rows: Vec<&VaultRow> = rows
+        .iter()
+        .filter(|row| {
+            let fields = fields_of(row);
+            let Some(profile) = fields.get(PROFILE) else { return false };
+            row.kind == "login" && offered(row) && chosen.get(profile).is_some_and(|vault| &row.vault_id == vault)
+        })
+        .collect();
+    offered_rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    let mut live: Vec<&VaultRow> = Vec::new();
+    for row in offered_rows {
+        let fields = fields_of(row);
+        let space = Space {
+            profile: fields.get(PROFILE).cloned().unwrap_or_default(),
+            origin: fields.get(SITE).cloned().unwrap_or_default(),
+            realm: fields.get(REALM).cloned().unwrap_or_default(),
+            proxy: fields.contains_key(PROXY),
+        };
+        if live.iter().any(|kept| holds(kept, &space)) {
+            continue;
+        }
+        live.push(row);
+    }
+    let mut out = Vec::new();
+    for row in live {
+        if !approved_use(row) {
+            continue;
+        }
+        let fields = fields_of(row);
+        let (Some(profile), Some(origin)) = (fields.get(PROFILE).cloned(), fields.get(SITE).cloned()) else {
+            continue;
+        };
+        out.push(Remembered {
+            profile,
+            origin,
+            realm: fields.get(REALM).cloned().unwrap_or_default(),
+            proxy: fields.contains_key(PROXY),
+            masked_username: mask(fields.get(USERNAME).map(String::as_str).unwrap_or("")),
+        });
+    }
+    out.sort_by(|a, b| {
+        let left = (&a.profile, &a.origin, &a.realm, a.proxy);
+        let right = (&b.profile, &b.origin, &b.realm, b.proxy);
+        left.cmp(&right)
+    });
+    Ok(out)
+}
+
 /// Remember a yes for the sign-in [`find`] offers. A missing sign-in is a no-op.
 pub fn approve_use(store: &Store, s: &Space) -> Result<(), String> {
     let Some((row, _)) = find(store, s)? else { return Ok(()) };
     set_approved(store, &row, true)
 }
 
-/// Forget a remembered yes. A missing sign-in is a no-op.
+/// Forget a remembered yes for this box, on every copy of it. A missing sign-in is a no-op.
 pub fn forget_use(store: &Store, s: &Space) -> Result<(), String> {
-    let Some((row, _)) = find(store, s)? else { return Ok(()) };
-    set_approved(store, &row, false)
+    let rows = store.vault_list().map_err(|e| e.to_string())?;
+    for row in rows {
+        if holds(&row, s) && approved_use(&row) {
+            set_approved(store, &row, false)?;
+        }
+    }
+    Ok(())
 }
 
 fn set_approved(store: &Store, row: &VaultRow, on: bool) -> Result<(), String> {

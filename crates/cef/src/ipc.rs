@@ -1012,34 +1012,8 @@ async fn route_command(
                 Ok(serde_json::json!(false))
             }
         }
-        "browser_pane_auth_save" => {
-            // Opt-in save after a manual credential submit — a wholly new
-            // command rather than a flag on browser_pane_auth_submit, so
-            // that IPC's contract stays byte-for-byte unchanged.
-            // `frontend/app/view/browser/use-browser-auth.ts` fires this
-            // right after `browser_pane_auth_submit` when the user checked
-            // "save this credential." A failure here never affects the
-            // page load — auth already succeeded via the untouched submit
-            // path — so this only ever surfaces as a non-blocking toast on
-            // the renderer side.
-            let block_id = args.get("block_id").and_then(|v| v.as_str()).unwrap_or("");
-            let origin = args.get("origin").and_then(|v| v.as_str()).unwrap_or("");
-            let realm = args.get("realm").and_then(|v| v.as_str()).unwrap_or("");
-            let is_proxy = args.get("is_proxy").and_then(|v| v.as_bool()).unwrap_or(false);
-            let username = args.get("username").and_then(|v| v.as_str()).unwrap_or("");
-            let password = args.get("password").and_then(|v| v.as_str()).unwrap_or("");
-            match crate::credential_broker::save_credential(
-                state, block_id, origin, realm, is_proxy, username, password,
-            )
-            .await
-            {
-                Ok(()) => Ok(serde_json::json!(true)),
-                Err(e) => {
-                    tracing::warn!("[credential-broker] browser_pane_auth_save failed: {e}");
-                    Err(e)
-                }
-            }
-        }
+        "browser_pane_auth_save" => crate::credential_broker::save_from_ipc(state, args).await,
+        "credential_remembered" => crate::credential_broker::remembered_from_ipc(state, args).await,
         "ssh_approval_decide" => {
             // Only the SSH approval subwindow knows the approval_id; its
             // answer goes to srv's waiting request (`ssh_approval`).
@@ -1235,7 +1209,7 @@ mod access_tests {
     #[tokio::test]
     async fn the_forwarding_token_does_not_open_an_operator_command() {
         let forward = crate::ipc_forward::forward_token();
-        for cmd in ["vault_op", "desktop_request", "upgrade_request", "ssh_approval_decide"] {
+        for cmd in ["vault_op", "desktop_request", "upgrade_request", "ssh_approval_decide", "credential_remembered"] {
             assert_eq!(status_of(Some(forward), cmd).await, StatusCode::UNAUTHORIZED, "{cmd}");
         }
     }

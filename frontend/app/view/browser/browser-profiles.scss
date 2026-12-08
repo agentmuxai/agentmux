@@ -68,9 +68,27 @@
     flex-wrap: wrap;
     gap: var(--space-2);
 
+    .browser-remembered {
+        flex-basis: 100%;
+    }
+
     .ui-input {
         max-width: 220px;
     }
+}
+
+.browser-remembered {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    font-size: var(--text-sm);
+}
+
+.browser-remembered-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
 }
 
 // The delete question for a profile with saved sign-ins: move them or delete them too.

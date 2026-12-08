@@ -313,6 +313,7 @@ export const cefApprovals: ApprovalHostApi = {
     forgetWidgetKey: async (publisher) => {
         await invokeCommand("widget_approval_decide", { id: publisher, hash: "", decision: "forget_key" });
     },
+    rememberedSignins: (args) => invokeCommand("credential_remembered", args),
     vault: (op, args) => invokeCommand("vault_op", { ...args, op }),
     google: (op, args) => invokeCommand("google_op", { ...args, op }),
     vaultReveal: (args) => invokeCommand("vault_reveal", args),

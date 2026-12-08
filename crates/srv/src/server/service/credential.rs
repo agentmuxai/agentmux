@@ -80,6 +80,7 @@ pub(super) async fn handle_credential_service(state: &AppState, call: &WebCallTy
         "Lookup" => handle_lookup(state, call),
         "Remember" => handle_remember(state, call),
         "Forget" => handle_forget(state, call),
+        "Remembered" => handle_remembered(state, call),
         "Save" => handle_save(state, call),
         "Delete" => handle_delete(state, call),
         "Rechallenged" => handle_rechallenged(state, call),
@@ -326,6 +327,31 @@ fn handle_remember(state: &AppState, call: &WebCallType) -> WebReturnType {
         Err(e) => {
             tracing::warn!("[credential] Remember failed: {e}");
             WebReturnType::error("remember failed")
+        }
+    }
+}
+
+/// The remembered yeses, for Settings. The password is not in the answer.
+fn handle_remembered(state: &AppState, _call: &WebCallType) -> WebReturnType {
+    match signins::remembered(&state.identity_store) {
+        Ok(rows) => {
+            let signins: Vec<_> = rows
+                .into_iter()
+                .map(|row| {
+                    serde_json::json!({
+                        "profile": row.profile,
+                        "origin": row.origin,
+                        "realm": row.realm,
+                        "proxy": row.proxy,
+                        "masked_username": row.masked_username,
+                    })
+                })
+                .collect();
+            WebReturnType::success(serde_json::json!({ "signins": signins }))
+        }
+        Err(e) => {
+            tracing::warn!("[credential] Remembered failed: {e}");
+            WebReturnType::error("remembered failed")
         }
     }
 }
