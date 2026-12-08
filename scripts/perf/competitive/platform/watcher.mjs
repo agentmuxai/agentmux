@@ -25,8 +25,9 @@ export function execProgram(file, args, { timeoutMs = 60000, env } = {}) {
 }
 
 /** Starts a helper program whose standard output is one JSON event per line. Returns `{ onLine, stop }`; when the helper ends an `exit` event carries what it said on standard error. */
-export function startLineHelper(file, args, { windowsHide = true } = {}) {
-    const child = nodeSpawn(file, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide });
+export function startLineHelper(file, args, { windowsHide = true, stdin = false, env } = {}) {
+    const child = nodeSpawn(file, args, { stdio: [stdin ? "pipe" : "ignore", "pipe", "pipe"], windowsHide, ...(env ? { env } : {}) });
+    if (stdin) child.stdin.on("error", () => {}); // the helper ended while a line was being written
     let text = "";
     const listeners = [];
     child.stdout.on("data", (chunk) => {
@@ -56,7 +57,7 @@ export function startLineHelper(file, args, { windowsHide = true } = {}) {
         if (rest) for (const fn of listeners) fn(rest);
         end(errors.trim().slice(0, 500));
     });
-    return { onLine: (fn) => listeners.push(fn), stop: () => child.kill() };
+    return { onLine: (fn) => listeners.push(fn), stop: () => child.kill(), write: (line) => child.stdin?.write(`${line}\n`) };
 }
 
 /**

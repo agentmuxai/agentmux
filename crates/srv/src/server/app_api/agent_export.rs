@@ -416,8 +416,12 @@ pub(crate) fn host_path_for(caller: &crate::backend::storage::AgentDefinition, b
 }
 
 /// The reverse: the file at host path `host` under `base`, as the container names it. `None` when it is not under `base`.
+/// `host` comes from `resolve_output`, which builds it from the canonical form of the working folder, so `base` is tried as
+/// written and in its canonical spelling (a link in it, or a Windows short name like `RUNNER~1`, makes the two differ).
 pub(crate) fn container_path_for(base: &Path, host: &str) -> Option<String> {
-    let rest = Path::new(host).strip_prefix(base).ok()?;
+    let host = Path::new(host);
+    let canonical = base.canonicalize().ok().map(plain);
+    let rest = host.strip_prefix(base).ok().or_else(|| canonical.as_deref().and_then(|c| host.strip_prefix(c).ok()))?;
     let rest: Vec<String> = rest.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
     Some(format!("{IN_CONTAINER}/{}", rest.join("/")))
 }
@@ -462,6 +466,21 @@ fn plain(path: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_container_names_the_file_by_where_its_working_folder_is_bound_however_the_folder_is_spelled() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("work").join("exports")).unwrap();
+        let canonical = plain(dir.path().join("work").canonicalize().unwrap());
+        let file = canonical.join("exports").join("a.abf");
+        // As written, and spelled another way that is the same folder (`..` is not folded by the path comparison).
+        let respelled = dir.path().join("work").join("exports").join("..");
+        for base in [canonical.clone(), respelled] {
+            assert_eq!(container_path_for(&base, file.to_str().unwrap()).as_deref(), Some("/workspace/exports/a.abf"), "{base:?}");
+        }
+        let elsewhere = tempfile::tempdir().unwrap();
+        assert_eq!(container_path_for(&canonical, elsewhere.path().join("a.abf").to_str().unwrap()), None);
+    }
 
     #[test]
     fn the_file_goes_under_the_working_folder_and_nowhere_else() {

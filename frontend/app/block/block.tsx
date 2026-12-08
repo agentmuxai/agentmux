@@ -25,7 +25,7 @@ import { getApi } from "@/util/app-api";
 import { PaneLoadingCover } from "@/app/element/PaneLoadingCover";
 import { registerPaneMounted } from "@/app/store/pane-content-holds";
 import { createPaneReadiness, PANE_REVEAL_BOUND_MS, type PaneReadinessPhase } from "@/app/store/pane-readiness";
-import { useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
+import { keepInactiveTabsLaidOut, useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
 import { ErrorBoundary } from "@/element/errorboundary";
 import { CenteredDiv } from "@/element/quickelems";
 import { NodeModel, useDebouncedNodeInnerRect } from "@/layout/index";
@@ -33,7 +33,7 @@ import { afterControlPaint } from "@/layout/lib/controls/controlPath";
 import { counterInc } from "@/store/global";
 import { getBlockComponentModel, registerBlockComponentModel, unregisterBlockComponentModel } from "@/store/block-component-registry";
 import { getMuxObjectAtom, makeORef, useMuxObjectValue } from "@/store/mos";
-import { giveBlockFocus } from "@/app/store/focusManager";
+import { focusBlockAfterShown, giveBlockFocus } from "@/app/store/focusManager";
 import { focusedBlockId } from "@/util/focusutil";
 import { isBlank, useAtomValueSafe } from "@/util/util";
 import clsx from "clsx";
@@ -430,6 +430,56 @@ function BlockFull({ nodeModel, viewModel, covered, bodyOpen }: FullBlockProps &
     );
 }
 
+type Activatable = { onActivate?: () => void; onDeactivate?: () => void };
+
+/** Fires a pane tab's activate and deactivate from the one visibility signal, and focuses a focused pane. */
+function watchPaneActivation(viewModel: () => Activatable | null | undefined, blockId: string, focused: () => boolean): () => void {
+    const visibility = usePaneTabVisibility(blockId);
+    const displayed = useWindowTabDisplayed();
+    let activeVm: Activatable | null = null;
+    let wasDisplayed: boolean | null = null;
+    let cancelFocus: (() => void) | null = null;
+    const deactivate = () => {
+        cancelFocus?.();
+        cancelFocus = null;
+        const vm = activeVm;
+        activeVm = null;
+        vm?.onDeactivate?.();
+    };
+    createEffect(() => {
+        const vm = viewModel();
+        const vis = visibility();
+        const nowDisplayed = displayed();
+        // Only the flip that shows this window tab. A pane tab inside a tab
+        // already on screen, and the first mount, stay synchronous.
+        const becameShown = wasDisplayed === false && nowDisplayed;
+        wasDisplayed = nowDisplayed;
+        const active = vm != null && vis === "active" && nowDisplayed;
+        if (activeVm === (active ? vm : null)) return;
+        untrack(() => {
+            deactivate();
+            if (!active || vm == null) return;
+            activeVm = vm;
+            vm.onActivate?.();
+            if (!focused()) return;
+            if (!becameShown) {
+                giveBlockFocus(blockId);
+                return;
+            }
+            // The visibility style is already applied (it is a render binding).
+            // focus() here would flush that style before the first paint.
+            // A kept-laid-out switch focuses the selected pane after the frame
+            // (workspace.tsx); this effect must not add a second one.
+            if (keepInactiveTabsLaidOut()) return;
+            cancelFocus = focusBlockAfterShown(
+                blockId,
+                () => visibility() === "active" && displayed() && focused(),
+            );
+        });
+    });
+    return () => untrack(deactivate);
+}
+
 function Block(props: BlockProps): JSX.Element {
     counterInc("render-Block");
     counterInc("render-Block-" + props.nodeModel?.blockId?.substring(0, 8));
@@ -572,29 +622,11 @@ function Block(props: BlockProps): JSX.Element {
     // pane only had if its FIRST tab was a terminal (spec §2.3, §2.4 #2).
     // A preview never activates anything.
     if (!props.preview) {
-        const visibility = usePaneTabVisibility(props.nodeModel.blockId);
-        let activeVm: ViewModel | null = null;
-        const deactivate = () => {
-            const vm = activeVm;
-            activeVm = null;
-            vm?.onDeactivate?.();
-        };
-        createEffect(() => {
-            const vm = viewModel();
-            const active = vm != null && visibility() === "active";
-            if (activeVm === (active ? vm : null)) return;
-            untrack(() => {
-                deactivate();
-                if (!active) return;
-                activeVm = vm;
-                vm.onActivate?.();
-                // Through the shared routine (caret guard, the data-pane-focus and
-                // dummy fallbacks, the retry for a view still mounting), not a
-                // bare giveFocus(). SPEC_FOCUS_FOLLOWS_SELECTION_2026_10_08.md R1.
-                if (props.nodeModel.isFocused?.()) giveBlockFocus(props.nodeModel.blockId);
-            });
-        });
-        onCleanup(() => untrack(deactivate));
+        onCleanup(watchPaneActivation(
+            viewModel,
+            props.nodeModel.blockId,
+            () => !!props.nodeModel.isFocused?.(),
+        ));
     }
 
     const ready = createMemo(() => !loading() && !isBlank(props.nodeModel.blockId) && blockData() != null && viewModel() != null);
