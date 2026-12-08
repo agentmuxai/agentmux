@@ -563,7 +563,7 @@ impl TmuxClient {
     ) -> Ended {
         let Client {
             mut child,
-            master: _master,
+            master,
             mut writer,
             read_task,
             rx,
@@ -583,6 +583,8 @@ impl TmuxClient {
             // The pane's terminal could not be written: drop this client and reconnect, which
             // asks tmux for the screen again (the helper path drops its ssh on the same failure).
             let _ = child.kill();
+            // The pty goes before the wait, as below.
+            drop(master);
             let _ = tokio::task::spawn_blocking(move || child.wait()).await;
             let _ = read_task.await;
             return Ended::Dropped {
@@ -593,6 +595,9 @@ impl TmuxClient {
         }
         if let Some(how) = left {
             let _ = child.kill();
+            // The pty goes before the wait: with output still unread on it, a client that is closing its
+            // end of the pty waits for that output to be taken (macOS does), and nothing reads it now.
+            drop(master);
             let _ = tokio::task::spawn_blocking(move || child.wait()).await;
             let _ = read_task.await;
             return if how == Leave::End {
