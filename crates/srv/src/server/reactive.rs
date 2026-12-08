@@ -721,16 +721,37 @@ use super::jekt_hold::{hold_applies, hold_before_delivery};
 /// any WAN tier makes (and what `DELIVERY=wan` on the echoed marker says). The recipient's srv
 /// picks it up on its next sync, or never if that instance is offline.
 pub(super) async fn try_cloud_relay(state: &AppState, req: &InjectionRequest, caller_uid: &str) -> Option<serde_json::Value> {
+    match cloud_relay_verdict(state, req, caller_uid).await {
+        CloudVerdict::Accepted(body) => Some(body),
+        CloudVerdict::Limited(_) | CloudVerdict::Skipped => None,
+    }
+}
+
+/// What the cloud relay did with an injection (`cloud_relay_verdict`).
+pub(super) enum CloudVerdict {
+    /// The relay took it: the answer to give (sender echo emitted).
+    Accepted(serde_json::Value),
+    /// AgentMux Cloud refused it for a limit (a free allowance spent, free capacity paused, too fast): what to tell the sender, in plain words
+    /// (`muxbus::cloud_limits`). Nothing was sent, and it does not help to try again before the time it names.
+    Limited(String),
+    /// The tier does not apply, or the relay did not take it for another reason.
+    Skipped,
+}
+
+/// The tier 4 attempt, with the reason for a refusal for a limit kept (`try_cloud_relay` drops it).
+pub(super) async fn cloud_relay_verdict(state: &AppState, req: &InjectionRequest, caller_uid: &str) -> CloudVerdict {
     // Never re-relay what ARRIVED over the cloud: an agent unknown everywhere would bounce between
     // the relay and every subscriber forever. `forward_hops` can't catch it (the cloud resets the
     // count), so this tier needs its own guard.
     if req.delivery_tier.as_deref() == Some("wan") {
-        return None;
+        return CloudVerdict::Skipped;
     }
 
     // The cloud route derives the sender from `X-Agent-ID` and 400s without it,
     // so a caller with no source agent (cron, external bridge) has no tier 4.
-    let source = req.source_agent.as_deref().filter(|s| !s.is_empty())?;
+    let Some(source) = req.source_agent.as_deref().filter(|s| !s.is_empty()) else {
+        return CloudVerdict::Skipped;
+    };
 
     let credential = crate::muxbus::relay::relay_token(source, &state.id_store, &state.http_client).await;
     let Some(credential) = credential else {
@@ -738,7 +759,7 @@ pub(super) async fn try_cloud_relay(state: &AppState, req: &InjectionRequest, ca
             target = %req.target_agent,
             "cloud relay skipped: not logged in to muxbus"
         );
-        return None;
+        return CloudVerdict::Skipped;
     };
 
     let priority = req.priority.as_deref().unwrap_or("normal");
@@ -811,7 +832,11 @@ pub(super) async fn try_cloud_relay(state: &AppState, req: &InjectionRequest, ca
             crate::muxbus::relay_watch::watch(state.reactive_handler, source, &req.target_agent, &request_id);
             let peers = state.lan_discovery.get_instances().iter().map(crate::backend::lan::peer_words::describe_peer).collect();
             let body = super::name_resolution::with_did_you_mean(state, &req.target_agent, crate::muxbus::relay_watch::queued_answer(request_id.clone(), target_in_account, peers, now_unix_secs().max(0) as u64)).await;
-            Some(flow_notes::queued(state, req, &request_id, body))
+            CloudVerdict::Accepted(flow_notes::queued(state, req, &request_id, body))
+        }
+        crate::muxbus::relay::RelayOutcome::Limited(plain) => {
+            tracing::warn!(target = %req.target_agent, "cloud relay refused for a limit");
+            CloudVerdict::Limited(plain)
         }
         crate::muxbus::relay::RelayOutcome::Failed(e) => {
             tracing::warn!(
@@ -821,7 +846,7 @@ pub(super) async fn try_cloud_relay(state: &AppState, req: &InjectionRequest, ca
                 unsigned_reason,
                 "cloud relay failed"
             );
-            None
+            CloudVerdict::Skipped
         }
     }
 }
