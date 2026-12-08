@@ -15,6 +15,7 @@ fn reader_of(c: &AcpController) -> AcpStdoutReader {
         health_clone: c.health_monitor.clone(),
         rpc_id_clone: c.next_rpc_id.clone(),
         outstanding_prompt_ids_clone: c.outstanding_prompt_ids.clone(),
+        srv_cancelled_prompts_clone: c.srv_cancelled_prompts.clone(),
         mstore_clone: None,
         event_bus_clone: None,
         global_output_zone: None,
@@ -170,6 +171,29 @@ async fn a_session_that_cannot_take_the_asked_model_says_so_in_the_pane() {
     crate::backend::wcore::object_meta::update_object_meta(&store, &format!("block:{block_id}"), &update).unwrap();
     r.handle_line(grok_rows()[0].clone());
     assert!(!crate::backend::reactive::held_notes::holds(&block_id, MODEL_FALLBACK_NOTE_KEY), "the harness lists it now: no warning");
+}
+
+/// `cancelled` is a mid-turn abort, not a finished turn: the ledger records it as cancelled (the
+/// quiet watch says so and srv resumes the agent once), while `end_turn` still records a completed turn.
+#[tokio::test]
+async fn a_cancelled_stop_reason_records_the_turn_as_cancelled() {
+    use crate::backend::blockcontroller::health::TurnEnd;
+    let (r, _rx) = reader();
+    r.health_clone.set_active_turn(true);
+    r.outstanding_prompt_ids_clone.lock().unwrap().insert(3);
+    r.handle_line(json!({ "jsonrpc": "2.0", "id": 3, "result": { "stopReason": "cancelled" } }).to_string());
+    assert_eq!(r.health_clone.last_end(), Some(TurnEnd::Cancelled));
+    r.health_clone.set_active_turn(true);
+    r.outstanding_prompt_ids_clone.lock().unwrap().insert(4);
+    r.handle_line(json!({ "jsonrpc": "2.0", "id": 4, "result": { "stopReason": "end_turn" } }).to_string());
+    assert_eq!(r.health_clone.last_end(), Some(TurnEnd::Completed), "a turn that finished is not cancelled");
+    // srv's own cancel (the loop guard, a restart) is not a harness abort: that turn is not cancelled.
+    let (srv, _srv_rx) = reader();
+    srv.health_clone.set_active_turn(true);
+    srv.outstanding_prompt_ids_clone.lock().unwrap().insert(5);
+    assert!(srv.cancel_turn(), "session/cancel was sent");
+    srv.handle_line(json!({ "jsonrpc": "2.0", "id": 5, "result": { "stopReason": "cancelled" } }).to_string());
+    assert_eq!(srv.health_clone.last_end(), Some(TurnEnd::Completed), "srv asked for the cancel, so it is not a cancelled turn");
 }
 
 #[tokio::test]

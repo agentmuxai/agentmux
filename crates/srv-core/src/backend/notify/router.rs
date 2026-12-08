@@ -137,8 +137,13 @@ struct PublishedLedger {
 /// which `agentfailure` reports). `None` for a turn still running or settling.
 pub fn parse_ledger_end(d: &serde_json::Value) -> Option<LedgerEnd> {
     let l = PublishedLedger::deserialize(d).ok()?;
-    if l.end != Some(TurnEnd::Completed) {
-        return None;
+    match l.end? {
+        TurnEnd::Completed => {}
+        // A cancelled turn was interrupted mid-task, not finished: no "done" notification for it.
+        // The quiet watch names it in its note, and srv resumes the agent once.
+        TurnEnd::Cancelled => return None,
+        // An exit is a crash, which `agentfailure` reports.
+        TurnEnd::Exited => return None,
     }
     let kind = l.trigger.map(|t| t.kind);
     Some(LedgerEnd {
@@ -1181,6 +1186,7 @@ mod tests {
         );
         assert_eq!(parse_ledger_end(&ledger(None, "user")), None, "running or settling");
         assert_eq!(parse_ledger_end(&ledger(Some("exited"), "user")), None, "a crash reports itself");
+        assert_eq!(parse_ledger_end(&ledger(Some("cancelled"), "user")), None, "an interrupted turn is not finished: no done notification");
     }
 
     #[test]

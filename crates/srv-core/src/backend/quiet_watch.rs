@@ -461,7 +461,7 @@ fn task_list(tasks: &[OwedTask]) -> String {
 }
 
 /// The note to a watcher about the quiet agent `name`.
-pub fn quiet_body(name: &str, is_worker: bool, tasks: &[OwedTask], idle_minutes: u64, running: bool, last_words: &str, background: &str) -> String {
+pub fn quiet_body(name: &str, is_worker: bool, tasks: &[OwedTask], idle_minutes: u64, running: bool, cancelled: bool, last_words: &str, background: &str) -> String {
     let who = if is_worker { "worker" } else { "agent" };
     let (held, asked) = split_asked(tasks);
     let on = match (held.is_empty(), asked.is_empty()) {
@@ -472,6 +472,13 @@ pub fn quiet_body(name: &str, is_worker: bool, tasks: &[OwedTask], idle_minutes:
     };
     let state = if running {
         "Its turn is still running but has written nothing.".to_string()
+    } else if cancelled {
+        // The harness aborted the turn mid-way (a mid-turn abort): the task it was on is not done.
+        if held.is_empty() {
+            "Its turn was cancelled mid-task.".to_string()
+        } else {
+            format!("Its turn was cancelled mid-task; {} still open.", task_list(&held))
+        }
     } else if !background.is_empty() {
         format!("Its turn ended, and a background command is still running: {background}")
     } else if last_words.is_empty() {
@@ -549,7 +556,8 @@ pub fn sweep(watch: &mut Watch, mstore: &Store, work: &Store, filestore: &FileSt
             None => {}
             Some(Action::Nudge) => nudge(&def.id, block_id, &tasks, lim.quiet_ms / 60_000),
             Some(Action::Tell { running, idle_ms }) => {
-                if tell(mstore, filestore, config, def, block_id, &tasks, running, idle_ms / 60_000, now_ms) {
+                let cancelled = !running && turn_was_cancelled(block_id);
+                if tell(mstore, filestore, config, def, block_id, &tasks, running, cancelled, idle_ms / 60_000, now_ms) {
                     watch.mark_told(&def.id, now_ms);
                 }
             }
@@ -585,6 +593,13 @@ fn read(mstore: &Store, block_id: &str, def: &AgentDefinition, tasks: &[OwedTask
     Some(Reading { activity_ms: output.max(sent).max(moved).max(paused), turn_active, background })
 }
 
+/// Whether the agent's last turn was cancelled by its harness (a mid-turn abort): the quiet note says
+/// so instead of "it is idle".
+fn turn_was_cancelled(block_id: &str) -> bool {
+    use crate::backend::blockcontroller::health::TurnEnd;
+    crate::backend::blockcontroller::get_controller(block_id).and_then(|c| c.turn_tracker()).and_then(|t| t.last_end()) == Some(TurnEnd::Cancelled)
+}
+
 fn nudge(def_id: &str, block_id: &str, tasks: &[OwedTask], quiet_minutes: u64) {
     let Some(target) = notes::note_target(block_id) else { return };
     let text = format!("[AgentMux] {}", crate::backend::reactive::sanitize::quote_in_system_note(&nudge_text(tasks, quiet_minutes)));
@@ -607,7 +622,7 @@ fn background_label(block_id: &str, now_ms: u64) -> String {
     }
 }
 
-fn tell(mstore: &Store, filestore: &FileStore, config: &ConfigState, def: &AgentDefinition, block_id: &str, tasks: &[OwedTask], running: bool, idle_minutes: u64, now_ms: u64) -> bool {
+fn tell(mstore: &Store, filestore: &FileStore, config: &ConfigState, def: &AgentDefinition, block_id: &str, tasks: &[OwedTask], running: bool, cancelled: bool, idle_minutes: u64, now_ms: u64) -> bool {
     let filers: Vec<String> = tasks.iter().map(|t| t.filer_uid.clone()).collect();
     let watchers = watcher_panes(mstore, &def.id, &filers);
     let remote_lead = crate::backend::agent_seat::effective_seat_by_id(mstore, &def.id).and_then(|seat| seat.lead).filter(|lead| crate::backend::agent_seat::is_remote_lead(lead));
@@ -618,7 +633,7 @@ fn tell(mstore: &Store, filestore: &FileStore, config: &ConfigState, def: &Agent
     let local = || {
         let is_worker = crate::backend::agent_seat::worker_of(mstore, &def.id).is_some();
         let background = if running { String::new() } else { background_label(block_id, now_ms) };
-        let body = quiet_body(&def.name, is_worker, tasks, idle_minutes, running, &words, &background);
+        let body = quiet_body(&def.name, is_worker, tasks, idle_minutes, running, cancelled, &words, &background);
         let Some(body) = notes::admit(&def.id, body, now_ms) else { return false };
         // Information that asks nothing: a cold leader hears it at its next turn, and with the other notes about its
         // agents when they fall in the same window (`note_outbox`).
