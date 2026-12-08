@@ -31,6 +31,12 @@ pub fn plain_refusal(status: u16, body: &str) -> Option<String> {
     }
 }
 
+/// The answer for a message with files that the cloud refused for a limit (`plain` is `plain_refusal`'s): the same wording, and that
+/// neither the message nor its files went.
+pub fn files_not_sent(plain: &str) -> String {
+    format!("files refused: {plain} Nothing was sent: neither the message nor its files.")
+}
+
 /// The cloud's own sentence, trimmed to one line and a sensible length.
 fn sentence(v: &Value) -> Option<&str> {
     let m = v.get("message")?.as_str()?.trim();
@@ -159,6 +165,16 @@ mod tests {
         // The status and the error must agree.
         assert!(plain_refusal(503, RELAY).is_none());
         assert!(plain_refusal(402, CAPACITY).is_none());
+    }
+
+    #[test]
+    fn a_message_with_files_says_that_neither_it_nor_its_files_went() {
+        let plain = plain_refusal(402, RELAY).unwrap();
+        let t = files_not_sent(&plain);
+        assert!(t.starts_with("files refused: You have used your 2,000 free messages for December."), "{t}");
+        assert!(t.ends_with("Nothing was sent: neither the message nor its files."), "{t}");
+        assert!(t.contains("do not retry until then"), "{t}");
+        assert!(!t.contains('{') && !t.contains('\n'), "{t}");
     }
 
     #[test]
