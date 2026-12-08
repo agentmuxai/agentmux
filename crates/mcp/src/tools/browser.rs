@@ -1093,7 +1093,9 @@ fn wait_result_text(body: &serde_json::Value) -> String {
         Some(f) => format!(" (found in the frame showing {})", shown_url(f)),
         None => String::new(),
     };
-    format!("Done waiting after {waited} ms{in_frame}; the page is {url}. Take a new snapshot before acting.")
+    // An idle wait that stopped counting a progress mark that stayed says so.
+    let note = body.pointer("/data/note").and_then(|v| v.as_str()).map(|n| format!(" {n}")).unwrap_or_default();
+    format!("Done waiting after {waited} ms{in_frame}; the page is {url}.{note} Take a new snapshot before acting.")
 }
 
 mod granted;
@@ -1337,6 +1339,8 @@ mod tests {
                 super::super::wait_result_text(&d),
                 "Done waiting after 300 ms (found in the frame showing https://forms.example/step2); the page is https://a.example/. Take a new snapshot before acting."
             );
+            let gave_up = json!({ "data": { "waited_ms": 8100, "url": "u", "note": "A progress bar or spinner stayed on the page for 8 s, so it was not waited for." } });
+            assert!(wait_result_text(&gave_up).contains("the page is u. A progress bar or spinner stayed on the page for 8 s, so it was not waited for. Take a new snapshot"));
             let top = json!({ "data": { "waited_ms": 0, "url": "u" } });
             assert_eq!(super::super::wait_result_text(&top), "Done waiting after 0 ms; the page is u. Take a new snapshot before acting.");
         }
