@@ -288,9 +288,12 @@ describe("processPendingBackendActions — Phase 4b Split routes", () => {
         expect(model.treeState.focusedNodeId).toBe(existing.id);
     });
 
-    it("SplitHorizontal with nodesize — outer-direction drop assigns specified size to new node", async () => {
+    it("SplitHorizontal with nodesize — the mirror sizes the split like srv does, not from the absolute size", async () => {
+        // srv's `split` gives the new pane the target's weight (or a fraction of it) and never reads an
+        // absolute size, so a mirror that kept one would disagree with srv's tree (PR #9412 P2).
         const model = createLayoutModel();
-        insertBlock(model, "existing");
+        const existing = insertBlock(model, "existing");
+        existing.size = 7;
 
         setPendingActions(model, [{
             actiontype: LayoutTreeActionType.SplitHorizontal,
@@ -308,7 +311,8 @@ describe("processPendingBackendActions — Phase 4b Split routes", () => {
 
         const root = model.treeState.rootNode!;
         expect(root.children).toHaveLength(2);
-        expect(root.children![0].size).toBe(3);
+        expect(root.children![0].size).toBe(7);
+        expect(root.children![1].size).toBe(7);
     });
 
     it("SplitHorizontal with nodesizefraction — sizes derive from the target's CURRENT size, not a default", async () => {
