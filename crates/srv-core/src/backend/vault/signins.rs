@@ -27,6 +27,9 @@ pub const FROM_KEYCHAIN: &str = "moved from the old sign-in store: check the pro
 /// On a sign-in the site turned down right after it was filled: not offered
 /// again until a new password is saved for it.
 pub const REFUSED: &str = "the site refused it: check the password";
+/// The person approved this saved sign-in for later challenges of the same
+/// box. The tag is the decision, not the password.
+pub const APPROVED_USE: &str = "approved for this sign-in box";
 
 /// Whether `v` names a profile a sign-in can belong to.
 pub fn is_profile(v: &str) -> bool {
@@ -361,6 +364,11 @@ fn save_as(store: &Store, s: &Space, username: &str, password: &str, tag: Option
         if same && !tags.iter().any(marked) {
             return Ok(row.id);
         }
+        // A new password, or clearing a refusal, drops a remembered yes.
+        // The same password with nothing marked returns above and keeps it.
+        if !same || tags.iter().any(|t| t == REFUSED) {
+            tags.retain(|t| t != APPROVED_USE);
+        }
         tags.retain(|t| !marked(t));
         let mut new = Parts::default();
         if !same {
@@ -410,13 +418,50 @@ pub fn refused_shared(store: &Store, s: &Space, owner: &ProfileOwner) -> Result<
 
 fn refused_row(store: &Store, row: &VaultRow, origin: &str) -> Result<(), String> {
     let mut tags = tags_of(row);
-    if tags.len() < super::MAX_TAGS {
+    tags.retain(|t| t != APPROVED_USE);
+    if !tags.iter().any(|t| t == REFUSED) && tags.len() < super::MAX_TAGS {
         tags.push(REFUSED.to_string());
     }
     let changed = VaultRow { tags: serde_json::to_string(&tags).map_err(|e| e.to_string())?, updated_at: now_ms(), ..row.clone() };
     if store.vault_update_kept(&changed, &row.sealed, &row.fields, None).map_err(|e| e.to_string())? {
         record(store, &row.id, &row.label, PERSON, "refused by the site", origin, "done");
     }
+    Ok(())
+}
+
+/// Whether the person already approved this sign-in for its box.
+pub fn approved_use(row: &VaultRow) -> bool {
+    tags_of(row).iter().any(|t| t == APPROVED_USE)
+}
+
+/// Remember a yes for the sign-in [`find`] offers. A missing sign-in is a no-op.
+pub fn approve_use(store: &Store, s: &Space) -> Result<(), String> {
+    let Some((row, _)) = find(store, s)? else { return Ok(()) };
+    set_approved(store, &row, true)
+}
+
+/// Forget a remembered yes. A missing sign-in is a no-op.
+pub fn forget_use(store: &Store, s: &Space) -> Result<(), String> {
+    let Some((row, _)) = find(store, s)? else { return Ok(()) };
+    set_approved(store, &row, false)
+}
+
+fn set_approved(store: &Store, row: &VaultRow, on: bool) -> Result<(), String> {
+    let mut tags = tags_of(row);
+    let has = tags.iter().any(|t| t == APPROVED_USE);
+    if on == has {
+        return Ok(());
+    }
+    if on {
+        if tags.len() >= super::MAX_TAGS {
+            return Ok(());
+        }
+        tags.push(APPROVED_USE.to_string());
+    } else {
+        tags.retain(|t| t != APPROVED_USE);
+    }
+    let changed = VaultRow { tags: serde_json::to_string(&tags).map_err(|e| e.to_string())?, updated_at: now_ms(), ..row.clone() };
+    store.vault_update_kept(&changed, &row.sealed, &row.fields, None).map_err(|e| e.to_string())?;
     Ok(())
 }
 

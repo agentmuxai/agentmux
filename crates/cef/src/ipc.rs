@@ -656,11 +656,7 @@ async fn route_command(
             // singular form dropped every emptied approval past the first
             // (reagent P2 on PR #2824).
             for window_id in crate::credential_broker::approval::cancel_for_block(block_id) {
-                if let Err(e) =
-                    commands::window::close_window_by_label(state, &serde_json::json!({ "label": window_id }))
-                {
-                    tracing::warn!("[credential-broker] failed to close orphaned approval window: {e}");
-                }
+                crate::credential_broker::close_approval_window(&window_id);
             }
             // `closed_by: "person"` when the window asked the person first (the page
             // would prompt "Leave site?") and they chose to close; the log says so.
@@ -1053,54 +1049,8 @@ async fn route_command(
             let checkbox = args.get("checkbox").and_then(|v| v.as_bool()).unwrap_or(false);
             Ok(serde_json::json!(crate::ssh_approval::decide(approval_id, approve, text, checkbox)))
         }
-        "credential_approval_decide" => {
-            // The human resolved the credential-approval subwindow —
-            // approve (Fill + cont() every coalesced parked callback) or
-            // deny (cancel() each). See `credential_broker::approval` for
-            // the coalescing rationale (multiple panes hitting the same
-            // protection space near-simultaneously share one approval).
-            let approval_id = args.get("approval_id").and_then(|v| v.as_str()).unwrap_or("");
-            let approve = args.get("approve").and_then(|v| v.as_bool()).unwrap_or(false);
-            tracing::info!(
-                "[credential-broker] approval_decide approval_id={} approve={}",
-                approval_id,
-                approve,
-            );
-            let Some(resolved) = crate::credential_broker::approval::take(approval_id) else {
-                tracing::warn!(
-                    "[credential-broker] decide for unknown/expired approval_id {} — already \
-                     resolved or timed out",
-                    approval_id,
-                );
-                return Ok(serde_json::json!(false));
-            };
-
-            if approve {
-                crate::credential_broker::answer_approved(state, &resolved).await;
-            } else {
-                use cef::ImplAuthCallback;
-                for parked in &resolved.auth_requests {
-                    if let Some(cb) = crate::browser_pane::auth::take(&parked.request_id) {
-                        cb.cancel();
-                        crate::credential_broker::tell_parked(state, parked, "auth_denied", &resolved);
-                    }
-                }
-            }
-
-            // The approval subwindow's job is done — close it regardless
-            // of approve/deny. Best-effort: a failure here just leaves a
-            // dead window the human closes manually, never blocks the
-            // decision that already took effect above.
-            if let Some(window_id) = resolved.window_id {
-                if let Err(e) =
-                    commands::window::close_window_by_label(state, &serde_json::json!({ "label": window_id }))
-                {
-                    tracing::warn!("[credential-broker] failed to close approval window: {e}");
-                }
-            }
-
-            Ok(serde_json::json!(true))
-        }
+        "credential_approval_decide" => crate::credential_broker::decide(state, args).await,
+        "credential_approval_pending" => Ok(crate::credential_broker::pending(args)),
         "browser_panes_set_overlay_clip" => Ok(set_overlay_clip(state, args)),
         "pane_media_revoke" => {
             // User-facing revoke. Two steps, and BOTH are required:

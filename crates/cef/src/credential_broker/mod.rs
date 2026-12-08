@@ -5,11 +5,10 @@
 //!
 //! Orchestrates `on_auth_credentials` (`client::crash_recovery`) against
 //! the srv-side `credential` service (identity resolve → keychain lookup)
-//! and, when a stored credential exists, a human-approval subwindow
-//! (never a `<Modal>` — see [`approval`]'s doc comment and the plan's
-//! "Why this shape" for why a `<Modal>` would leak the Approve control to
-//! any agent's `UIQuery`/`UIClick`, not just the one whose credential is
-//! being approved). See `docs/status/majestic-painting-minsky` plan.
+//! and, when a stored credential exists, a panel inside the browser pane
+//! that asked (`data-operator-only`, so an agent's query cannot press
+//! Approve). A remembered yes is a tag on that sign-in, not the password.
+//! See `docs/status/majestic-painting-minsky` plan.
 //!
 //! Every failure mode here — srv unreachable, keychain error, no stored
 //! credential, window-creation failure — falls through to the existing,
@@ -17,6 +16,10 @@
 //! ever make auth *more* automatic, never break the baseline flow.
 
 pub mod approval;
+pub(crate) mod challenge_kind;
+mod ask;
+
+pub(crate) use ask::{close_surface, decide, pending};
 
 use agentmux_common::AUTH_KEY_HEADER;
 use std::collections::HashMap;
@@ -116,9 +119,10 @@ pub(crate) fn challenger_origin(origin_url: &str, host: &str, port: i32, is_prox
 
 /// Entry point called from `on_auth_credentials` right after it parks the
 /// CEF `AuthCallback` in `browser_pane::auth` (unchanged). Spawns the
-/// async identity-resolve → keychain-lookup → (approval-window | fall
+/// async identity-resolve → keychain-lookup → (panel in the pane | fall
 /// through) sequence; `on_auth_credentials` itself still returns
-/// synchronously to CEF regardless of what this decides.
+/// synchronously to CEF regardless of what this decides. `subresource`
+/// was decided on the CEF thread, while the browser was still valid.
 pub fn on_auth_challenge(
     state: Arc<AppState>,
     request_id: String,
@@ -128,10 +132,13 @@ pub fn on_auth_challenge(
     port: i32,
     realm: String,
     is_proxy: bool,
+    subresource: bool,
 ) {
     match runtime_handle() {
         Some(handle) => {
-            handle.spawn(run_challenge(state, request_id, block_id, origin, host, port, realm, is_proxy));
+            handle.spawn(run_challenge(
+                state, request_id, block_id, origin, host, port, realm, is_proxy, subresource,
+            ));
         }
         None => {
             tracing::error!(
@@ -140,7 +147,11 @@ pub fn on_auth_challenge(
                  credential_broker::set_runtime_handle?",
                 request_id
             );
-            fall_through_to(&state, &block_id, &request_id, &origin, &host, port, &realm, is_proxy);
+            if subresource {
+                ask::quiet_cancel(&request_id, &origin);
+            } else {
+                fall_through_to(&state, &block_id, &request_id, &origin, &host, port, &realm, is_proxy);
+            }
         }
     }
 }
@@ -247,7 +258,7 @@ pub(crate) async fn answer_approved(state: &Arc<AppState>, resolved: &approval::
 /// person as before.
 ///
 /// Never for a first use ([`is_first_use`]): that answer is the person's "Allow once" or nothing, whatever an earlier
-/// "Always" said, so a `granted` that comes with `first_use` is read as a question.
+/// A remembered yes: `granted`, and not a first use (that one is allow-once).
 fn is_granted(lookup: &serde_json::Value) -> bool {
     lookup.get("approval").and_then(|v| v.as_str()) == Some("granted") && !is_first_use(lookup)
 }
@@ -291,143 +302,37 @@ async fn run_challenge(
     port: i32,
     realm: String,
     is_proxy: bool,
+    subresource: bool,
 ) {
-    let fall_through = || fall_through_noticed(&state, &block_id, &request_id, &origin, &host, port, &realm, is_proxy);
+    let miss = |request_id: &str| {
+        if subresource {
+            ask::quiet_cancel(request_id, &origin);
+        } else {
+            fall_through_noticed(&state, &block_id, request_id, &origin, &host, port, &realm, is_proxy);
+        }
+    };
 
-    let identity_id = match call_credential_service(
-        &state,
-        "ResolveIdentity",
-        serde_json::json!({ "block_id": block_id }),
-    )
-    .await
-    {
-        Ok(data) => data
-            .get("identity_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string(),
+    let identity_id = match call_credential_service(&state, "ResolveIdentity", serde_json::json!({ "block_id": block_id })).await {
+        Ok(data) => data.get("identity_id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
         Err(e) => {
-            tracing::warn!("[credential-broker] ResolveIdentity failed: {e} — falling through");
-            fall_through();
+            tracing::warn!("[credential-broker] ResolveIdentity failed: {e}");
+            miss(&request_id);
             return;
         }
     };
     if identity_id.is_empty() {
-        // No identity bound to this pane's instance — nothing to look up.
-        fall_through();
+        miss(&request_id);
         return;
     }
 
-    // A re-challenge for the exact same protection space shortly after we
-    // auto-filled it means the stored credential was wrong (CEF gives no
-    // "auth succeeded" signal to hook — this is the only observable
-    // proxy). Delete it and fall through rather than looping the same bad
-    // credential forever.
+    // A re-challenge right after a fill means the stored credential was wrong.
     let recent_key = recent_fill::key(&identity_id, &origin, &realm, is_proxy);
     if recent_fill::take_if_recent(&recent_key) {
         refused_again(&state, &request_id, &block_id, &identity_id, &origin, &host, port, &realm, is_proxy).await;
         return;
     }
 
-    let lookup = match call_credential_service(
-        &state,
-        "Lookup",
-        serde_json::json!({
-            "identity_id": identity_id, "origin": origin, "realm": realm, "is_proxy": is_proxy,
-        }),
-    )
-    .await
-    {
-        Ok(data) => data,
-        Err(e) => {
-            tracing::warn!("[credential-broker] Lookup failed: {e} — falling through");
-            fall_through();
-            return;
-        }
-    };
-    let found = lookup.get("found").and_then(|v| v.as_bool()).unwrap_or(false);
-    if !found {
-        fall_through();
-        return;
-    }
-    if is_granted(&lookup) {
-        answer_granted(&state, &identity_id, &origin, &host, port, &realm, is_proxy, request_id.clone(), block_id.clone()).await;
-        return;
-    }
-    let masked_username = lookup.get("username").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    // The person's yes is asked (below); an agent driving the pane is told that is what the page waits for.
-    crate::client::agent_notice::auth_notice(&state, &block_id, "auth_waiting_approval", &origin, &host, port, &realm, is_proxy);
-
-    match approval::reserve_or_join(
-        &identity_id,
-        &origin,
-        &host,
-        port,
-        &realm,
-        is_proxy,
-        request_id.clone(),
-        block_id.clone(),
-    ) {
-        approval::Reservation::Joined => {
-            tracing::info!(
-                "[credential-broker] request_id {} joined an already-pending approval for \
-                 origin={}",
-                request_id,
-                origin,
-            );
-        }
-        approval::Reservation::New { approval_id } => {
-            match open_approval_window(&state, &block_id, &approval_id, &origin, &realm, is_proxy, &masked_username, is_first_use(&lookup))
-            {
-                Ok(window_id) => {
-                    // The reservation can be cancelled (pane closed) or time
-                    // out during `open_approval_window`'s synchronous gap —
-                    // no lock is held across it. If that happened, the window
-                    // now belongs to nothing: `cancel_for_window` can't match
-                    // it, the decide-handler's `take` returns `None`, and the
-                    // TTL entry is already gone — so nothing else will ever
-                    // close it (reagent P1 on PR #2824). Close it here, and
-                    // fall this request through to the manual prompt rather
-                    // than leaving it parked for a decision that can no
-                    // longer be made.
-                    if !approval::finalize_window(&approval_id, window_id.clone()) {
-                        close_approval_window(&window_id);
-                        fall_through();
-                    }
-                }
-                Err(e) => {
-                    // Fall through EVERY request riding this reservation, not
-                    // just our own. Another same-protection-space challenge can
-                    // join on a different Tokio worker while
-                    // `open_approval_window` runs (no lock is held across it),
-                    // and it may belong to a different pane — so each needs a
-                    // prompt addressed to its own `block_id`. Discarding
-                    // `abandon`'s return value left those joined requests
-                    // parked with no prompt until `browser_pane::auth`'s TTL
-                    // fired (codex P2 / reagent P2 on PR #2824).
-                    tracing::warn!(
-                        "[credential-broker] failed to open approval window for origin={}: {e} \
-                         — falling through",
-                        origin,
-                    );
-                    let mut parked = approval::abandon(&approval_id);
-                    // `abandon` returns nothing if the entry was already gone
-                    // (pane closed / TTL) during the window-creation gap. Our
-                    // own request still needs its prompt either way, and must
-                    // not be prompted twice if it is in the list.
-                    if !parked.iter().any(|p| p.request_id == request_id) {
-                        parked.push(approval::ParkedRequest {
-                            request_id: request_id.clone(),
-                            block_id: block_id.clone(),
-                        });
-                    }
-                    for p in &parked {
-                        fall_through_to(&state, &p.block_id, &p.request_id, &origin, &host, port, &realm, is_proxy);
-                    }
-                }
-            }
-        }
-    }
+    ask::finish(state, request_id, block_id, identity_id, origin, host, port, realm, is_proxy, subresource).await;
 }
 
 /// Emit the same `browser-pane-auth-required` event `on_auth_credentials`
@@ -458,49 +363,7 @@ pub(crate) fn fall_through_to(
     );
 }
 
-/// Open the credential-approval subwindow, a genuinely separate top-level
-/// CEF window/DOM (never a `<Modal>`) — see this module's own doc comment
-/// for why. Parented to whichever top-level window currently owns
-/// `block_id`, so it closes along with that window
-/// (`client::lifecycle::on_before_close` → `approval::cancel_for_window`,
-/// wired in a follow-up commit) if the human never decides.
-fn open_approval_window(
-    state: &Arc<AppState>,
-    block_id: &str,
-    approval_id: &str,
-    origin: &str,
-    realm: &str,
-    is_proxy: bool,
-    masked_username: &str,
-    first_use: bool,
-) -> Result<String, String> {
-    let parent_label = state
-        .browser_pane_window_label(block_id)
-        .ok_or_else(|| format!("no owning window found for block {block_id}"))?;
-
-    let meta = serde_json::json!({
-        "approval_id": approval_id,
-        "origin": origin,
-        "realm": realm,
-        "is_proxy": is_proxy,
-        "masked_username": masked_username,
-        "first_use": first_use,
-    })
-    .to_string();
-
-    let result = crate::commands::window::open_subwindow(
-        state,
-        parent_label,
-        Some(crate::commands::window::CREDENTIAL_APPROVAL_VIEW),
-        Some(&meta),
-    )?;
-    result
-        .as_str()
-        .map(|s| s.to_string())
-        .ok_or_else(|| "open_subwindow returned a non-string window label".to_string())
-}
-
-/// Called once a human approves in the subwindow, right before `cb.cont()`
+/// Called once a human approves in the pane, right before `cb.cont()`
 /// — the ONE place a plaintext password crosses into this process. Marks
 /// the protection space as "recently filled" so a fast re-challenge (a
 /// wrong saved credential) is recognized by [`run_challenge`] above.

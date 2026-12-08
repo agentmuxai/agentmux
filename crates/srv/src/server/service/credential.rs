@@ -78,6 +78,8 @@ pub(super) async fn handle_credential_service(state: &AppState, call: &WebCallTy
     match call.method.as_str() {
         "ResolveIdentity" => handle_resolve_identity(state, call),
         "Lookup" => handle_lookup(state, call),
+        "Remember" => handle_remember(state, call),
+        "Forget" => handle_forget(state, call),
         "Save" => handle_save(state, call),
         "Delete" => handle_delete(state, call),
         "Rechallenged" => handle_rechallenged(state, call),
@@ -206,9 +208,10 @@ fn handle_lookup(state: &AppState, call: &WebCallType) -> WebReturnType {
     // The site asked again for a prompt it was just answered: whatever the answer was, nothing is recorded for it.
     crate::server::prompt_realm::cancel(&space);
     match signins::find(&state.identity_store, &space) {
-        Ok(Some((_, username))) => WebReturnType::success(serde_json::json!({
+        Ok(Some((row, username))) => WebReturnType::success(serde_json::json!({
             "found": true,
             "username": mask_username(&username),
+            "approval": if signins::approved_use(&row) { "granted" } else { "ask" },
         })),
         Ok(None) => lookup_shared(state, &space),
         Err(e) => {
@@ -299,6 +302,46 @@ fn handle_save(state: &AppState, call: &WebCallType) -> WebReturnType {
         Err(e) => {
             tracing::warn!("[credential] Save failed: {e}");
             WebReturnType::error("save failed")
+        }
+    }
+}
+
+fn handle_space(call: &WebCallType, what: &str) -> Result<Option<Space>, WebReturnType> {
+    let args: ProtectionSpaceArgs = match get_arg(&call.args, 0) {
+        Ok(a) => a,
+        Err(e) => return Err(WebReturnType::error(format!("credential.{what}: {e}"))),
+    };
+    Ok(args.space())
+}
+
+/// Remember the person's yes for this box. The tag is the decision; the password stays sealed.
+fn handle_remember(state: &AppState, call: &WebCallType) -> WebReturnType {
+    let space = match handle_space(call, "Remember") {
+        Ok(Some(space)) => space,
+        Ok(None) => return WebReturnType::success_empty(),
+        Err(err) => return err,
+    };
+    match signins::approve_use(&state.identity_store, &space) {
+        Ok(()) => WebReturnType::success_empty(),
+        Err(e) => {
+            tracing::warn!("[credential] Remember failed: {e}");
+            WebReturnType::error("remember failed")
+        }
+    }
+}
+
+/// Forget a remembered yes. Deny, and a later challenge asks again.
+fn handle_forget(state: &AppState, call: &WebCallType) -> WebReturnType {
+    let space = match handle_space(call, "Forget") {
+        Ok(Some(space)) => space,
+        Ok(None) => return WebReturnType::success_empty(),
+        Err(err) => return err,
+    };
+    match signins::forget_use(&state.identity_store, &space) {
+        Ok(()) => WebReturnType::success_empty(),
+        Err(e) => {
+            tracing::warn!("[credential] Forget failed: {e}");
+            WebReturnType::error("forget failed")
         }
     }
 }
