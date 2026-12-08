@@ -400,14 +400,41 @@ describe("computeMenuPosition — kept inside a container (browser pane menus)",
         expect(at(res).left).toBeGreaterThanOrEqual(0);
     });
 
-    it("runs below a pane too short for it rather than scrolling in a sliver, and never flips above", async () => {
+    it("stays inside a pane too short for it: the pane's whole height to scroll in, not the sliver under the button", async () => {
         const short = elementWithRect(makeRect(600, 100, 400, 200));
         const res = await computeMenuPosition(
             { anchor: makeRect(960, 110, 28, 28), containWithin: short, alignToAnchorSide: true },
             menu(200, 400),
         );
-        expect(at(res).top).toBe(146);
-        expect(res.maxHeight).toBeGreaterThanOrEqual(400);
+        // The pane is y 100..300, less the 4px margin: the menu takes 100..296 and never flips above.
+        expect(at(res).top).toBe(100);
+        expect(res.maxHeight).toBe(196);
+        expect(at(res).top + res.maxHeight).toBeLessThanOrEqual(300);
+        expect(res.placement).toBe("bottom-end");
+    });
+
+    it("slides up over its button, whole, in a pane shorter than 240px that is tall enough for it", async () => {
+        const short = elementWithRect(makeRect(600, 100, 400, 200));
+        const res = await computeMenuPosition(
+            { anchor: makeRect(960, 110, 28, 28), containWithin: short, alignToAnchorSide: true },
+            menu(200, 180),
+        );
+        // Under the button it would end at 326, past the pane: it ends at the pane's bottom less the margin instead.
+        expect(at(res).top).toBe(116);
+        expect(res.maxHeight).toBe(180);
+        expect(at(res).top + 180).toBe(296);
+    });
+
+    it("stays inside a pane of any height, down to one the button barely fits in", async () => {
+        for (const height of [60, 100, 150, 239, 240, 300]) {
+            const pane = elementWithRect(makeRect(600, 100, 400, height));
+            const res = await computeMenuPosition(
+                { anchor: makeRect(960, 104, 28, 28), containWithin: pane, alignToAnchorSide: true },
+                menu(200, 500),
+            );
+            expect(at(res).top).toBeGreaterThanOrEqual(100);
+            expect(at(res).top + res.maxHeight).toBeLessThanOrEqual(100 + height);
+        }
     });
 
     it("caps a tall menu to the room below the button inside the pane when that room is enough", async () => {

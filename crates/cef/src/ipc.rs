@@ -838,9 +838,8 @@ async fn route_command(
                 .map_err(|e| format!("vault_op: {e}"))?
         }
         "google_op" => {
-            // A Google account panel's operations (who may use which
-            // service), relayed to srv as the host: srv refuses them without
-            // this host's IPC token, so an agent can't grant itself access.
+            // A Google account panel's operations (who may use which service), relayed to srv as the host: srv refuses them
+            // without this host's IPC token, so an agent can't grant itself access.
             let body = args.clone();
             let op = body.get("op").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
@@ -851,6 +850,7 @@ async fn route_command(
                 .await
                 .map_err(|e| format!("google_op: {e}"))?
         }
+        "lan_pairing_op" => lan_pairing_op(state, args).await?,
         "app_update_action" => {
             // Download, Upgrade & restart (or Restart now) and Cancel in the
             // version panel, relayed to srv as the host: an agent holding the
@@ -1134,6 +1134,20 @@ async fn route_command(
 }
 
 /// `browser_panes_set_overlay_clip`: the overlay rects of a window, to cut out of its browser panes.
+/** A pairing panel's action, relayed to srv as the host: srv refuses it without this host's IPC token, so an agent can't pair a machine or
+ * answer a request to (SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md 4.4). */
+async fn lan_pairing_op(state: &Arc<AppState>, args: &serde_json::Value) -> Result<Result<serde_json::Value, String>, String> {
+    let body = args.clone();
+    let action = body.get("action").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
+    let auth_key = state.auth_key.lock().clone();
+    let ipc_token = state.ipc_token.clone();
+    tracing::info!("[ipc] lan_pairing_op action={action}");
+    tokio::task::spawn_blocking(move || crate::client::backend_lan_pairing(&web_endpoint, &auth_key, &ipc_token, &body))
+        .await
+        .map_err(|e| format!("lan_pairing_op: {e}"))
+}
+
 fn set_overlay_clip(state: &Arc<AppState>, args: &serde_json::Value) -> serde_json::Value {
     // Cuts every pane's window around the given overlay rects, so DOM overlays render through the
     // holes; an empty list restores full visibility. `window_label` scopes the clip to the requesting

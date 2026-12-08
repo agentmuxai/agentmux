@@ -45,6 +45,7 @@ mod memory;
 mod memory_tool;
 mod message_tool;
 mod notify_tool;
+mod clone_behind;
 mod open_prs;
 mod overlap;
 mod pane_tool;

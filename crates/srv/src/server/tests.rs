@@ -3892,6 +3892,34 @@ async fn work_enqueue_then_claim_round_trips_and_exposes_the_fence() {
     assert_eq!(v["item"]["title"], "repro the thing");
 }
 
+/// A claim names the repository the task is about (the card's `repo`), so the agent's side can say whether its
+/// clone of it is behind GitHub; a task filed with none names none.
+#[tokio::test]
+async fn work_claim_names_the_tasks_repository() {
+    let (app, tok) = agent_router("a1");
+    let post = |uri: &str, body: &str| {
+        Request::builder()
+            .uri(uri.to_string())
+            .method("POST")
+            .header("X-AuthKey", "test-secret-key")
+            .header("X-Agent-Token", &tok)
+            .header("Content-Type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let resp = app
+        .clone()
+        .oneshot(post("/agentmux/work", r#"{"title":"t","payload":"p","created_by":"a1","repo":"own/repo"}"#))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = app.oneshot(post("/agentmux/work/claim", r#"{"agent_id":"a1"}"#)).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["claimed"], true, "{v}");
+    assert_eq!(v["repo"], "own/repo", "{v}");
+}
+
 /// An empty queue answers "nothing available" with 200, not an error — callers
 /// are expected to poll speculatively when they have spare capacity.
 #[tokio::test]

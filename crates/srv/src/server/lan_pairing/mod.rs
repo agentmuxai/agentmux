@@ -31,12 +31,15 @@ use crate::server::AppState;
 
 pub(crate) use crate::backend::lan::pairing::record::{clean, peer_of};
 
+pub(crate) mod legacy;
 pub(crate) mod ops;
 pub(crate) mod peer;
 pub(crate) mod person;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod legacy_tests;
 
 /// The route the other machines post to; one segment per message.
 pub(crate) const PEER_ROUTE: &str = "/agentmux/lan/pair";
@@ -131,11 +134,8 @@ pub(crate) fn publish(state: &AppState, install_id: &str, person_id: &str, what:
 }
 
 pub(crate) fn ok(extra: serde_json::Value) -> Response {
-    let mut body = json!({ "ok": true });
-    if let (Some(into), Some(from)) = (body.as_object_mut(), extra.as_object()) {
-        into.extend(from.clone());
-    }
-    Json(body).into_response()
+    // `data` is where the host's relay and the browser's request read the answer from.
+    Json(json!({ "ok": true, "data": extra })).into_response()
 }
 
 pub(crate) fn no(status: StatusCode, reason: &str) -> Response {
