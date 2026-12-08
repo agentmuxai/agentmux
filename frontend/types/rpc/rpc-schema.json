@@ -7243,6 +7243,25 @@
     }
   },
   {
+    "command": "people.audit_preview",
+    "request": "agentmux_srv::server::people_audit::CommandPeopleAuditPreviewData",
+    "requestName": "CommandPeopleAuditPreviewData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleAuditPreviewData"
+      ],
+      "name": "CommandPeopleAuditPreviewData"
+    },
+    "response": "agentmux_srv_core::backend::people_audit::SharedAuditPage",
+    "responseName": "SharedAuditPage",
+    "responseTs": {
+      "imports": [
+        "SharedAuditPage"
+      ],
+      "name": "SharedAuditPage"
+    }
+  },
+  {
     "command": "people.get",
     "request": "agentmux_srv::server::people::CommandPeoplePersonData",
     "requestName": "CommandPeoplePersonData",

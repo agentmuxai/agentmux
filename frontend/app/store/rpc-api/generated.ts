@@ -290,6 +290,7 @@ import type { CommandPaneMoveTabData } from "@/types/rpc/CommandPaneMoveTabData"
 import type { CommandPaneMoveTabsData } from "@/types/rpc/CommandPaneMoveTabsData";
 import type { CommandPaneOpenData } from "@/types/rpc/CommandPaneOpenData";
 import type { CommandPaneTabData } from "@/types/rpc/CommandPaneTabData";
+import type { CommandPeopleAuditPreviewData } from "@/types/rpc/CommandPeopleAuditPreviewData";
 import type { CommandPeopleGrantData } from "@/types/rpc/CommandPeopleGrantData";
 import type { CommandPeopleMergeData } from "@/types/rpc/CommandPeopleMergeData";
 import type { CommandPeoplePersonData } from "@/types/rpc/CommandPeoplePersonData";
@@ -643,6 +644,7 @@ import type { SessionExportResult } from "@/types/rpc/SessionExportResult";
 import type { SessionRestoreResult } from "@/types/rpc/SessionRestoreResult";
 import type { SessionResumePreflightResult } from "@/types/rpc/SessionResumePreflightResult";
 import type { SetDroneAgentsReq } from "@/types/rpc/SetDroneAgentsReq";
+import type { SharedAuditPage } from "@/types/rpc/SharedAuditPage";
 import type { ShellExecResult } from "@/types/rpc/ShellExecResult";
 import type { ShellList } from "@/types/rpc/ShellList";
 import type { ShellStatusResult } from "@/types/rpc/ShellStatusResult";
@@ -3845,5 +3847,13 @@ export const GeneratedApi = {
   // command "people.split"
   PeopleSplitCommand(client: RpcClient, data: CommandPeopleMergeData, opts?: RpcOpts): Promise<PeopleDoneResult> {
     return client.rpcCall("people.split", data, opts);
+  },
+  // command "people.audit_preview"
+  PeopleAuditPreviewCommand(
+    client: RpcClient,
+    data: CommandPeopleAuditPreviewData,
+    opts?: RpcOpts
+  ): Promise<SharedAuditPage> {
+    return client.rpcCall("people.audit_preview", data, opts);
   },
 };
