@@ -8,10 +8,12 @@ import type { PaneTabHostContext, PaneTabInstance } from "@/app/store/pane-tab-r
 import { SwarmViewModel } from "../swarm/swarm-model";
 import { AtlasView } from "./atlas-view";
 import { useAtlasData } from "./atlas-model";
+import { useAtlasSharePublish } from "./atlas-share";
 
 export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const model = new SwarmViewModel(ctx.blockId);
     const data = useAtlasData(model, ctx);
+    useAtlasSharePublish(data.shared);
     return {
         component: () => <AtlasView data={data} ctx={ctx} />,
         liveTitle: () => ({ text: "Atlas" }),
