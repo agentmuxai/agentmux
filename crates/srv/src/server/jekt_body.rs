@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The message a jekt carries through the cloud relay, as it is sent.
+//! The message a jekt carries through the cloud relay, as it is sent, and how it is signed.
 //!
 //! When the lease of the agent a message is for offers a sealing key and says its install opens sealed bodies
 //! (`body_seal::FEATURE`), the message goes to the relay sealed to that key (`muxbus::body_seal`), after the key is
@@ -9,24 +9,36 @@
 //! text as written. A lease that offers no key or doesn't say it opens sealed bodies (an older AgentMux) gets the
 //! text as before, and so does a send with no lease answer to go by. A message that can't be sealed to a key that
 //! was offered is not sent: the sender is told why, in a sentence.
+//!
+//! The signature covers the message's priority (`jekt_sign::sign_wan_jekt_v2`) when the lease advertises
+//! [`WAN_V2_FEATURE`]; a lease that doesn't gets the signature as before.
 
 use std::borrow::Cow;
 use std::future::Future;
 
 use crate::backend::jekt_seal::{Recipient, SealOffer};
 use crate::backend::reactive::types::InjectionRequest;
+use agentmux_common::jekt_sign::WAN_V2_FEATURE;
 use crate::muxbus::wan_lease::{HeldBy, Holder};
 use crate::muxbus::{body_seal, wan_lease};
 
-/// The message to put in the relay request for `req`: sealed to its target when the target's lease offers a key.
-/// `Err` is the sentence to tell the sender, when it can't be sent that way; nothing is sent then.
+/// What goes to the relay for one message.
+pub(crate) struct Outgoing<'r> {
+    /// The message to put in the relay request: sealed to its target when the target's lease offers a key.
+    pub message: Cow<'r, str>,
+    /// Whether the WAN signature covers the priority: the target's lease advertises it.
+    pub priority_signed: bool,
+}
+
+/// How `req` goes to the relay, from its target's lease. `Err` is the sentence to tell the sender, when it can't be sent
+/// that way; nothing is sent then.
 pub(crate) async fn for_relay<'r>(
     state: &super::AppState,
     base: &str,
     token: &str,
     source: &str,
     req: &'r InjectionRequest,
-) -> Result<Cow<'r, str>, String> {
+) -> Result<Outgoing<'r>, String> {
     let holder = wan_lease::holder(base, &req.target_agent, source, token, &state.http_client).await;
     wire_message(req, &holder, |held, offer| async move {
         super::jekt_cloud::recipient(state, base, &req.target_agent, &held.channel, &offer, "messages").await
@@ -35,18 +47,21 @@ pub(crate) async fn for_relay<'r>(
 }
 
 /// [`for_relay`] with the lease answer and the checked key given.
-async fn wire_message<'r, F, Fut>(req: &'r InjectionRequest, holder: &Holder, recipient: F) -> Result<Cow<'r, str>, String>
+async fn wire_message<'r, F, Fut>(req: &'r InjectionRequest, holder: &Holder, recipient: F) -> Result<Outgoing<'r>, String>
 where
     F: FnOnce(HeldBy, SealOffer) -> Fut,
     Fut: Future<Output = Result<Recipient, String>>,
 {
-    let Holder::Other(held) = holder else { return Ok(Cow::Borrowed(&req.message)) };
+    let plain = |priority_signed| Ok(Outgoing { message: Cow::Borrowed(&req.message), priority_signed });
+    let Holder::Other(held) = holder else { return plain(false) };
+    let priority_signed = held.features.iter().any(|f| f == WAN_V2_FEATURE);
     let Some(offer) = held.seal.as_ref().filter(|_| held.features.iter().any(|f| f == body_seal::FEATURE)) else {
-        return Ok(Cow::Borrowed(&req.message));
+        return plain(priority_signed);
     };
     let target = &req.target_agent;
     let to = recipient(held.clone(), offer.clone()).await.map_err(|why| format!("{target} {why}; nothing was sent"))?;
-    body_seal::seal(&req.message, &to, target).map(Cow::Owned).map_err(|e| format!("{e}; nothing was sent to {target}"))
+    let message = body_seal::seal(&req.message, &to, target).map(Cow::Owned).map_err(|e| format!("{e}; nothing was sent to {target}"))?;
+    Ok(Outgoing { message, priority_signed })
 }
 
 #[cfg(test)]
@@ -68,12 +83,12 @@ mod tests {
     }
 
     fn held(offer: Option<SealOffer>) -> Holder {
-        let features = vec![body_seal::FEATURE.to_string()];
+        let features = vec![body_seal::FEATURE.to_string(), WAN_V2_FEATURE.to_string()];
         Holder::Other(HeldBy { desc: "computer starpower".into(), channel: "stable".into(), seal: offer, features })
     }
 
     async fn sent(req: &InjectionRequest, holder: &Holder, to: &Recipient) -> Result<String, String> {
-        wire_message(req, holder, |_, _| std::future::ready(Ok(to.clone()))).await.map(Cow::into_owned)
+        wire_message(req, holder, |_, _| std::future::ready(Ok(to.clone()))).await.map(|out| out.message.into_owned())
     }
 
     #[tokio::test]
@@ -102,6 +117,26 @@ mod tests {
         let (_, offer, to) = receiver();
         let older = Holder::Other(HeldBy { seal: Some(offer), features: vec!["files-cloud-v1".into()], ..Default::default() });
         assert_eq!(sent(&req("hello"), &older, &to).await.as_deref(), Ok("hello"));
+    }
+
+    #[tokio::test]
+    async fn the_signature_covers_the_priority_only_for_a_lease_that_advertises_it() {
+        let (_, offer, to) = receiver();
+        let request = req("hello");
+        let out = |holder: Holder| {
+            let to = to.clone();
+            let request = request.clone();
+            async move { wire_message(&request, &holder, move |_, _| std::future::ready(Ok(to))).await.unwrap().priority_signed }
+        };
+        assert!(out(held(Some(offer.clone()))).await);
+        // An install that seals bodies and does not sign priority, one with no key, and no lease answer.
+        let seals_only = Holder::Other(HeldBy { seal: Some(offer.clone()), features: vec![body_seal::FEATURE.into()], ..Default::default() });
+        let signs_only = Holder::Other(HeldBy { features: vec![WAN_V2_FEATURE.into()], ..Default::default() });
+        assert!(!out(seals_only).await);
+        assert!(out(signs_only).await, "independent of the sealing key");
+        for other in [Holder::Free, Holder::Yours, Holder::Unknown, Holder::Unsupported, Holder::Unreachable] {
+            assert!(!out(other).await);
+        }
     }
 
     #[tokio::test]

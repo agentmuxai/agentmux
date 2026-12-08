@@ -80,6 +80,7 @@ pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &Injec
         directory.as_deref(),
         &crate::backend::reactive::registry::local_channel_id(),
         agentmux_common::time::now_secs(),
+        wire.priority_signed,
     ) {
         Ok(carried) => (Some(carried), ""),
         Err(reason) => (None, reason),
@@ -90,7 +91,7 @@ pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &Injec
         &credential.token,
         source,
         &req.target_agent,
-        &wire,
+        &wire.message,
         priority,
         carried.as_ref(), req.cloud_files.as_deref(), req.jekt_tier.as_ref(), req.expires_at_ms,
     )
