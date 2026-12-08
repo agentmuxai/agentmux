@@ -79,6 +79,29 @@ function overlayFieldEqual(a: unknown, b: unknown): boolean {
     return false;
 }
 
+/**
+ * Calls `onChange` with the names of the saved overlay fields that changed, each time some do.
+ * Only the saved fields count (`heldOpenNodes` is not saved: a restored pane opens every row
+ * closed). A field counts as changed by its value: a streaming pane replaces a set or the
+ * filter with an equal copy (the live feed's roll-off, a view switch), and that is no change
+ * a write could capture.
+ */
+function watchOverlay(opts: UseSnapshotPersistenceOptions, onChange: (fields: string[]) => void): void {
+    let last: unknown[] | undefined;
+    createEffect(() => {
+        const ds = opts.getAtoms().documentStateAtom[0]();
+        const overlay = [ds?.collapsedNodes, ds?.pinnedNodes, ds?.filter, ds?.scrollPosition, opts.getDetailsOpen()];
+        const fields = last ? OVERLAY_FIELDS.filter((_, i) => !overlayFieldEqual(overlay[i], last![i])) : [];
+        last = overlay;
+        if (fields.length > 0) onChange(fields);
+    });
+}
+
+/** The log line for a pane whose overlay changed on every write of a flush, which still saved. */
+function keptChangingLine(who: string, fields: ReadonlySet<string>): string {
+    return `${who}: overlay kept changing through ${FLUSH_PASSES} writes (${[...fields].join(", ")}); the last write was stored`;
+}
+
 /** Every mounted pane's "write now if dirty" (c); resolves why its latest snapshot isn't stored, or null when it is. */
 const flushers = new Set<() => Promise<string | null>>();
 
@@ -218,27 +241,11 @@ export function useSnapshotPersistence(opts: UseSnapshotPersistenceOptions): voi
             lastNodes = next;
         }
     });
-    // The overlay changes without the nodes changing (collapsing or pinning a
-    // row, the filter, details), and was otherwise never saved by the interval.
-    // Only the saved fields count (`heldOpenNodes` is not saved: a restored pane
-    // opens every row closed). A field counts as changed by its value: a streaming
-    // pane replaces a set or the filter with an equal copy (the live feed's roll-off,
-    // a view switch), and that is no change a write could capture.
-    let lastOverlay: unknown[] | undefined;
-    // The fields that changed since the last write began, for the flush's log line.
+    // The overlay changes without the nodes changing (collapsing or pinning a row, the filter, details).
     let changedFields = new Set<string>();
-    createEffect(() => {
-        const ds = opts.getAtoms().documentStateAtom[0]();
-        const overlay = [ds?.collapsedNodes, ds?.pinnedNodes, ds?.filter, ds?.scrollPosition, opts.getDetailsOpen()];
-        if (lastOverlay) {
-            overlay.forEach((v, i) => {
-                if (!overlayFieldEqual(v, lastOverlay![i])) {
-                    changedFields.add(OVERLAY_FIELDS[i]);
-                    dirty = overlayDirty = true;
-                }
-            });
-        }
-        lastOverlay = overlay;
+    watchOverlay(opts, (fields) => {
+        fields.forEach((f) => changedFields.add(f));
+        dirty = overlayDirty = true;
     });
     if (typeof window !== "undefined") {
         const onPageHide = (): void => {
@@ -273,11 +280,7 @@ export function useSnapshotPersistence(opts: UseSnapshotPersistenceOptions): voi
             if (!lastWriteOk) return `${who}: write failed: ${lastWriteError}`;
             if (!overlayDirty) return null;
         }
-        opts.log(
-            "history",
-            `${who}: overlay kept changing through ${FLUSH_PASSES} writes (${[...changedFields].join(", ")}); the last write was stored`,
-            "warn"
-        );
+        opts.log("history", keptChangingLine(who, changedFields), "warn");
         return null;
     };
     flushers.add(flush);
