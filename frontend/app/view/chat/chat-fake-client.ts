@@ -4,7 +4,8 @@
 // An in-memory ChatClient for tests (and for looking at the pane before the store is wired): conversations and messages
 // held in arrays, ids in order, a push on every post as the real store does.
 
-import { ChatRefusal, type ChatClient, type ChatPostRequest, type ChatReadQuery } from "./chat-client";
+import { ChatRefusal, type ChatClient, type ChatPostRequest, type ChatReadQuery, type ChatSearchQuery } from "./chat-client";
+import { matchesQuery } from "./chat-search-model";
 import { CHAT_MAX_BODY, type ChatChanged, type ChatConversation, type ChatMessage, type ChatPrincipal } from "./chat-model";
 
 export interface FakeChat extends ChatClient {
@@ -16,6 +17,8 @@ export interface FakeChat extends ChatClient {
     arrive(message: Omit<ChatMessage, "id" | "state" | "deleted" | "reactions" | "created"> & Partial<ChatMessage>): ChatMessage;
     /** Set to make the next post fail with this reason. */
     refuseNext: string | null;
+    /** Set to make searches fail with this message. */
+    searchFails: string | null;
     /** How many handlers listen. */
     listeners(): number;
 }
@@ -36,6 +39,7 @@ export function createFakeChat(conversations: ChatConversation[] = []): FakeChat
         messages: new Map(),
         readUpTo: new Map(),
         refuseNext: null,
+        searchFails: null,
         async whoami() {
             return ME;
         },
@@ -57,6 +61,13 @@ export function createFakeChat(conversations: ChatConversation[] = []): FakeChat
             }
             if (r.body.length > CHAT_MAX_BODY) throw new ChatRefusal("too long");
             return fake.arrive({ conversation: r.conversation, author: ME, body: r.body, reply_to: r.reply_to, client_id: r.client_id, state: "delivered" });
+        },
+        async search(q: ChatSearchQuery) {
+            if (fake.searchFails) throw new Error(fake.searchFails);
+            const hits = (fake.messages.get(q.conversation) ?? [])
+                .filter((m) => !m.deleted && matchesQuery(m.body, q.query) && (!q.before || m.id < q.before))
+                .reverse();
+            return { messages: hits.slice(0, q.limit).map((m) => ({ ...m })), has_more: hits.length > q.limit };
         },
         async markRead(conversation, upTo) {
             fake.readUpTo.set(conversation, upTo);

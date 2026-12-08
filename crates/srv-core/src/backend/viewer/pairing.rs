@@ -34,7 +34,7 @@ const BASE32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 /// `n` bytes from the operating system's CSPRNG (ring's, through rustls).
 pub fn random_bytes<const N: usize>() -> [u8; N] {
     let mut buf = [0u8; N];
-    rustls::crypto::ring::default_provider()
+    agentmux_common::tls_provider::ring_provider()
         .secure_random
         .fill(&mut buf)
         .expect("the system random source failed");

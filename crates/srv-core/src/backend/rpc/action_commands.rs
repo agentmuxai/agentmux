@@ -425,6 +425,7 @@ pub const READ_ONLY: &[&str] = &[
     "chat.message",
     "chat.presence",
     "chat.read",
+    "chat.search",
     "checkcliauth",
     "connectivity.status",
     "connlist",

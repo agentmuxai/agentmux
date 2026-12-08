@@ -23,7 +23,7 @@ export const MARKER_TIMEOUT_MS = 120000;
 const stampOf = (iso) => iso.replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
 
 /** The run-file fields every kind of run shares. */
-async function base({ driver, adapter, product, host, harness, profile, kind, seq, startedAt }) {
+async function base({ driver, adapter, ctx, product, host, harness, profile, kind, seq, startedAt }) {
     const started = new Date(startedAt).toISOString();
     return {
         schemaVersion: SCHEMA_VERSION,
@@ -31,7 +31,7 @@ async function base({ driver, adapter, product, host, harness, profile, kind, se
         startedAt: started,
         harness,
         host: await driver.hostInfo(host),
-        product: { id: product.id, client: product.client, kind: product.kind, version: await adapter.version(), versionAtEnd: null, installedAt: product.installedAt ?? null },
+        product: { id: product.id, client: product.client, kind: product.kind, version: await adapter.version(ctx), versionAtEnd: null, installedAt: product.installedAt ?? null },
         profile,
         kind,
         metric: driver.metric,
@@ -87,11 +87,12 @@ const insideCap = (driver, t0, capMs) => capMs == null || driver.now() - t0 <= c
  * `{ skipped }` when the host was not quiet. The product is ended however the run goes.
  */
 export async function runLaunch(opts) {
-    const { driver, adapter, host, kind, ctx, timeoutMs = MARKER_TIMEOUT_MS, capMs = null } = opts;
+    const { driver, adapter, host, kind, timeoutMs = MARKER_TIMEOUT_MS, capMs = null } = opts;
+    const ctx = { driver, ...opts.ctx };
     const quiet = await driver.quiesce();
     if (!quiet.ok) return { skipped: quiet.reason };
     if (kind === "cold") await driver.prepareCold(host);
-    const run = await base({ ...opts, startedAt: Date.now() });
+    const run = await base({ ...opts, ctx, startedAt: Date.now() });
     await driver.arm();
     let s;
     try {
@@ -114,7 +115,7 @@ export async function runLaunch(opts) {
         return { t1Ms: offset(window.t1, s.t0), t2Ms: offset(window.t2, s.t0), t3Ms: offset(window.t3, s.t0), t4Ms: offset(ready, s.t0) };
     }).finally(() => driver.disarm());
     run.markers = markers;
-    run.product.versionAtEnd = await adapter.version();
+    run.product.versionAtEnd = await adapter.version(ctx);
     if (ended > 0) run.notes.push(`${ended} process(es) were still running after the product quit and were ended`);
     return { run: judgeRun(run, { quiesced: true, withinCap: insideCap(driver, s.t0, capMs), processGaps: 0 }) };
 }
@@ -124,16 +125,18 @@ export async function runLaunch(opts) {
  * settled and sampled in turn. `states` picks which to take.
  */
 export async function runMemory(opts) {
-    const { driver, adapter, ctx, states = ["S0", "S1", "S5", "SW"], workload = "W1", intervalMs = 1000, capMs = null } = opts;
+    const { driver, adapter, states = ["S0", "S1", "S5", "SW"], workload = "W1", intervalMs = 1000, capMs = null } = opts;
+    const ctx = { driver, ...opts.ctx };
     const quiet = await driver.quiesce();
     if (!quiet.ok) return { skipped: quiet.reason };
-    const run = await base({ ...opts, startedAt: Date.now(), kind: "memory" });
+    const run = await base({ ...opts, ctx, startedAt: Date.now(), kind: "memory" });
     const s = await start({ driver, adapter, ctx });
     const common = { rule: s.rule, launchedAt: s.t0, baseline: s.baseline, intervalMs };
     let gaps = 0;
     let agentReady = true;
     const { ended } = await within({ driver, adapter, ctx }, s, async () => {
-        agentReady = Number.isFinite(await adapter.ready(ctx, s.launched, { pids: s.pids, timeoutMs: MARKER_TIMEOUT_MS }));
+        // S0 is the product launched with no agent started, so only the later states need the agent to be ready.
+        if (states.some((name) => name !== "S0")) agentReady = Number.isFinite(await adapter.ready(ctx, s.launched, { pids: s.pids, timeoutMs: MARKER_TIMEOUT_MS }));
         if (!agentReady) return;
         for (const name of states) {
             let until = null;
@@ -147,7 +150,7 @@ export async function runMemory(opts) {
             gaps += r.partials;
         }
     });
-    run.product.versionAtEnd = await adapter.version();
+    run.product.versionAtEnd = await adapter.version(ctx);
     if (ended > 0) run.notes.push(`${ended} process(es) were still running after the product quit and were ended`);
     return { run: judgeRun(run, { quiesced: true, withinCap: insideCap(driver, s.t0, capMs), processGaps: gaps, agentReady }) };
 }
@@ -157,10 +160,11 @@ export async function runMemory(opts) {
  * block is the median of a short sample taken then.
  */
 export async function runGrowth(opts) {
-    const { driver, adapter, ctx, minutes = 60, blockMinutes = 5, workload = "W1", intervalMs = 1000, capMs = (minutes + blockMinutes) * 60000 + MARKER_TIMEOUT_MS } = opts;
+    const { driver, adapter, minutes = 60, blockMinutes = 5, workload = "W1", intervalMs = 1000, capMs = (minutes + blockMinutes) * 60000 + MARKER_TIMEOUT_MS } = opts;
+    const ctx = { driver, ...opts.ctx };
     const quiet = await driver.quiesce();
     if (!quiet.ok) return { skipped: quiet.reason };
-    const run = await base({ ...opts, startedAt: Date.now(), kind: "growth" });
+    const run = await base({ ...opts, ctx, startedAt: Date.now(), kind: "growth" });
     const s = await start({ driver, adapter, ctx });
     const common = { rule: s.rule, launchedAt: s.t0, baseline: s.baseline, intervalMs };
     const blocks = [];
@@ -183,7 +187,7 @@ export async function runGrowth(opts) {
         }
     });
     run.growth = { blockMinutes, blocks };
-    run.product.versionAtEnd = await adapter.version();
+    run.product.versionAtEnd = await adapter.version(ctx);
     if (ended > 0) run.notes.push(`${ended} process(es) were still running after the product quit and were ended`);
     return { run: judgeRun(run, { quiesced: true, withinCap: insideCap(driver, s.t0, capMs), processGaps: gaps, agentReady }) };
 }

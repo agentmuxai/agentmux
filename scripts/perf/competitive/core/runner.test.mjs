@@ -142,6 +142,20 @@ describe("runMemory", () => {
         expect(run.invalidReasons).toContain("the agent was never ready before the run was measured");
         expect(adapter.calls.filter((c) => c.startsWith("session"))).toEqual([]);
     });
+    it("does not need the agent to be ready for S0, which has no agent", async () => {
+        const driver = fakeDriver();
+        const adapter = fakeAdapter(driver, { ready: async () => null });
+        const { run } = await runMemory({ ...common(driver, adapter), states: ["S0"] });
+        expect(run.valid).toBe(true);
+        expect(adapter.calls).not.toContain("ready");
+    });
+    it("gives the adapter the driver with the run's context", async () => {
+        const driver = fakeDriver();
+        let seen = null;
+        const adapter = fakeAdapter(driver, { settings: async (ctx) => ((seen = ctx), {}) });
+        await runMemory({ ...common(driver, adapter), ctx: { portable: "C:/Build" }, states: ["S0"] });
+        expect(seen).toMatchObject({ portable: "C:/Build", driver });
+    });
     it("is skipped when the host is not quiet", async () => {
         const driver = fakeDriver();
         driver.state.quietOk = false;

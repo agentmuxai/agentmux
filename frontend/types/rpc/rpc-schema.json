@@ -3069,6 +3069,25 @@
     }
   },
   {
+    "command": "chat.search",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatSearchData",
+    "requestName": "CommandChatSearchData",
+    "requestTs": {
+      "imports": [
+        "CommandChatSearchData"
+      ],
+      "name": "CommandChatSearchData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatSearchResult",
+    "responseName": "ChatSearchResult",
+    "responseTs": {
+      "imports": [
+        "ChatSearchResult"
+      ],
+      "name": "ChatSearchResult"
+    }
+  },
+  {
     "command": "chat.setpresence",
     "request": "agentmux_srv_core::backend::chat::presence::CommandChatSetPresenceData",
     "requestName": "CommandChatSetPresenceData",

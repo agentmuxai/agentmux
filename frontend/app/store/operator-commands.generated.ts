@@ -168,6 +168,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "chat.react",
     "chat.read",
     "chat.removemember",
+    "chat.search",
     "chat.setpresence",
     "chat.typing",
     "checkcliauth",

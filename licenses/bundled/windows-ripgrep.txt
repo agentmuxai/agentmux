@@ -1,4 +1,4 @@
-ripgrep 15.2.0 (Windows packages: tools/bin/rg.exe)
+ripgrep 16.0.0 (Windows packages: tools/bin/rg.exe)
 https://github.com/BurntSushi/ripgrep — dual-licensed MIT or Unlicense; used
 under the MIT licence below.
 

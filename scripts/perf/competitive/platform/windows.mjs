@@ -209,6 +209,17 @@ export function createWindowsDriver({ exec = execProgram, now = () => Date.now()
             return armed ? eventTime("echo", timeoutMs) : null;
         },
 
+        /** Asks the windows of the given processes to close, and waits up to `waitMs` for the processes to leave; true when they did. */
+        async quit(pids, waitMs = 15000) {
+            await run(`Get-Process -Id ${pids.map(Number).join(",")} -ErrorAction SilentlyContinue | ForEach-Object { [void]$_.CloseMainWindow() }`);
+            const end = now() + waitMs;
+            while (now() < end) {
+                if (!(await snapshot()).some((p) => pids.includes(p.pid))) return true;
+                await sleep(250);
+            }
+            return false;
+        },
+
         /** Ends the given processes, the deepest in the tree first, and waits until none of them is left. */
         async terminate(pids) {
             const all = await snapshot();
