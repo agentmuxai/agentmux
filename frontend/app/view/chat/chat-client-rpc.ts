@@ -133,6 +133,15 @@ export function createRpcChatClient(): ChatClient {
                 throw refusalOf(e) ?? e;
             }
         },
+        async search(query) {
+            const result = await RpcApi.ChatSearchCommand(TabRpcClient, {
+                conversation: query.conversation,
+                query: query.query,
+                before: query.before ?? null,
+                limit: query.limit,
+            });
+            return { messages: result.messages.map((m) => messageFromWire(m, known)), has_more: result.has_more };
+        },
         async markRead(conversation, upTo) {
             await RpcApi.ChatMarkReadCommand(TabRpcClient, { conversation, up_to: upTo });
         },

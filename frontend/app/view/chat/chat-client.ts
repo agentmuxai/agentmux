@@ -24,6 +24,22 @@ export interface ChatPostRequest {
     client_id: string;
 }
 
+export interface ChatSearchQuery {
+    conversation: string;
+    /** What the person typed: every word must be in the message, the last may be the start of one. */
+    query: string;
+    /** The page after the one that ended with this message id. */
+    before?: string;
+    limit: number;
+}
+
+export interface ChatSearchPage {
+    /** Newest first. */
+    messages: ChatMessage[];
+    /** There are older matches than the last of these. */
+    has_more: boolean;
+}
+
 export interface ChatClient {
     /** The signed-in person on this instance: whose messages are "yours". */
     whoami(): Promise<ChatPrincipal>;
@@ -31,6 +47,8 @@ export interface ChatClient {
     /** Oldest first within the page. */
     read(query: ChatReadQuery): Promise<ChatMessage[]>;
     post(request: ChatPostRequest): Promise<ChatMessage>;
+    /** The messages of one conversation that hold the words, from the time you joined it. */
+    search(query: ChatSearchQuery): Promise<ChatSearchPage>;
     /** Marks the conversation read up to and including this message. */
     markRead(conversation: string, upTo: string): Promise<void>;
     /** Calls back for every chat:changed; returns the way to stop. */
