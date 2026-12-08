@@ -430,6 +430,48 @@ function BlockFull({ nodeModel, viewModel, covered, bodyOpen }: FullBlockProps &
     );
 }
 
+type Activatable = { onActivate?: () => void; onDeactivate?: () => void };
+
+/** After the shown frame has painted. focus() in the show's own task, or in that
+ *  frame's animation callbacks (they run before paint), forces a document style recalc. */
+function focusAfterShownFrame(blockId: string, stillThere: () => boolean): void {
+    // The frame callback is still before paint. The timer is the task after it.
+    requestAnimationFrame(() => setTimeout(() => {
+        if (stillThere()) giveBlockFocus(blockId);
+    }, 0));
+}
+
+/** Fires a pane tab's activate and deactivate from the one visibility signal, and focuses a focused pane. */
+function watchPaneActivation(visibility: () => string, viewModel: () => Activatable | null | undefined, blockId: string, focused: () => boolean): () => void {
+    let activeVm: Activatable | null = null;
+    let sawWindowHidden = false;
+    const deactivate = () => {
+        const vm = activeVm;
+        activeVm = null;
+        vm?.onDeactivate?.();
+    };
+    createEffect(() => {
+        const vm = viewModel();
+        const vis = visibility();
+        const active = vm != null && vis === "active";
+        const fromWindow = active && sawWindowHidden;
+        sawWindowHidden = vis === "windowHidden";
+        if (activeVm === (active ? vm : null)) return;
+        untrack(() => {
+            deactivate();
+            if (!active || vm == null) return;
+            activeVm = vm;
+            vm.onActivate?.();
+            // Caret guard, the data-pane-focus and dummy fallbacks, and the retry
+            // for a view still mounting. Not a bare giveFocus().
+            if (!focused()) return;
+            if (fromWindow) focusAfterShownFrame(blockId, () => visibility() === "active" && focused());
+            else giveBlockFocus(blockId);
+        });
+    });
+    return () => untrack(deactivate);
+}
+
 function Block(props: BlockProps): JSX.Element {
     counterInc("render-Block");
     counterInc("render-Block-" + props.nodeModel?.blockId?.substring(0, 8));
@@ -572,29 +614,12 @@ function Block(props: BlockProps): JSX.Element {
     // pane only had if its FIRST tab was a terminal (spec §2.3, §2.4 #2).
     // A preview never activates anything.
     if (!props.preview) {
-        const visibility = usePaneTabVisibility(props.nodeModel.blockId);
-        let activeVm: ViewModel | null = null;
-        const deactivate = () => {
-            const vm = activeVm;
-            activeVm = null;
-            vm?.onDeactivate?.();
-        };
-        createEffect(() => {
-            const vm = viewModel();
-            const active = vm != null && visibility() === "active";
-            if (activeVm === (active ? vm : null)) return;
-            untrack(() => {
-                deactivate();
-                if (!active) return;
-                activeVm = vm;
-                vm.onActivate?.();
-                // Through the shared routine (caret guard, the data-pane-focus and
-                // dummy fallbacks, the retry for a view still mounting), not a
-                // bare giveFocus(). SPEC_FOCUS_FOLLOWS_SELECTION_2026_10_08.md R1.
-                if (props.nodeModel.isFocused?.()) giveBlockFocus(props.nodeModel.blockId);
-            });
-        });
-        onCleanup(() => untrack(deactivate));
+        onCleanup(watchPaneActivation(
+            usePaneTabVisibility(props.nodeModel.blockId),
+            viewModel,
+            props.nodeModel.blockId,
+            () => !!props.nodeModel.isFocused?.(),
+        ));
     }
 
     const ready = createMemo(() => !loading() && !isBlank(props.nodeModel.blockId) && blockData() != null && viewModel() != null);

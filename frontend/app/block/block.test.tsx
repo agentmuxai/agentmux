@@ -423,6 +423,56 @@ describe("Block — the host fires a tab's activation hooks", () => {
         expect(lifecycle).toEqual(["activate l2", "deactivate l2", "activate l2", "focus l2"]);
     });
 
+    it("focuses a window tab's pane after the shown frame, not in the show's own turn", async () => {
+        setBlockView("l4", "lifecycle");
+        const [paneFocused, setPaneFocused] = createSignal(true);
+        const frames: Array<() => void> = [];
+        const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb: FrameRequestCallback) => {
+            frames.push(() => cb(0));
+            return 1;
+        });
+        try {
+            const Block = await loadBlock();
+            render(() => <Block nodeModel={makeNodeModel({ blockId: "l4", isFocused: paneFocused })} preview={false} />);
+            lifecycle.length = 0;
+            visibilityOf("l4")[1]("windowHidden");
+            visibilityOf("l4")[1]("active");
+            expect(lifecycle).toEqual(["deactivate l4", "activate l4"]);
+            for (const run of frames) run();
+            // The frame callback is still before paint, so focus waits for the timer after it.
+            expect(lifecycle).toEqual(["deactivate l4", "activate l4"]);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(lifecycle).toEqual(["deactivate l4", "activate l4", "focus l4"]);
+            setPaneFocused(false);
+        } finally {
+            raf.mockRestore();
+        }
+    });
+
+    it("does not focus a window tab that was hidden again before that timer", async () => {
+        setBlockView("l5", "lifecycle");
+        const [paneFocused, setPaneFocused] = createSignal(true);
+        const frames: Array<() => void> = [];
+        const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb: FrameRequestCallback) => {
+            frames.push(() => cb(0));
+            return 1;
+        });
+        try {
+            const Block = await loadBlock();
+            render(() => <Block nodeModel={makeNodeModel({ blockId: "l5", isFocused: paneFocused })} preview={false} />);
+            lifecycle.length = 0;
+            visibilityOf("l5")[1]("windowHidden");
+            visibilityOf("l5")[1]("active");
+            visibilityOf("l5")[1]("windowHidden");
+            for (const run of frames) run();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(lifecycle).toEqual(["deactivate l5", "activate l5", "deactivate l5"]);
+            setPaneFocused(false);
+        } finally {
+            raf.mockRestore();
+        }
+    });
+
     it("deactivates an active tab when it unmounts, and never fires for a preview", async () => {
         setBlockView("l3", "lifecycle");
         const Block = await loadBlock();
