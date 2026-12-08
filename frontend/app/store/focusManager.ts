@@ -191,7 +191,33 @@ class FocusManager {
  * had, and ate the first click on any input in an unselected pane
  * (SPEC_PANE_CLICK_THROUGH_INPUT_FOCUS_2026_09_23.md).
  */
+/** Bumped by every focus action, so a focus deferred past a frame can tell that a later one already ran. */
+let focusActionEpoch = 0;
+
+/**
+ * Focus `blockId` once the shown frame has painted. The frame callback itself
+ * still runs before paint, so the focus is the timer after it. The same guards
+ * as `focusShownTab`: a blur, a caret outside the panes, a modal, or a menu
+ * drops it, and so does `cancel` or any focus action in the gap.
+ * `stillThere` is the caller's own check (the pane still active and focused).
+ */
+export function focusBlockAfterShown(blockId: string, stillThere: () => boolean): () => void {
+    const epoch = focusActionEpoch;
+    let cancelled = false;
+    requestAnimationFrame(() => setTimeout(() => {
+        if (cancelled || focusActionEpoch !== epoch || !stillThere()) return;
+        if (!windowHasFocus() || caretInEditableOutsidePanes()) return;
+        if (modalInTheWay(blockId) || overlayCoversPane(blockId)) return;
+        if (!stillThere()) return;
+        giveBlockFocus(blockId);
+    }, 0));
+    return () => {
+        cancelled = true;
+    };
+}
+
 export function giveBlockFocus(blockId: string, model?: LayoutModelLike): void {
+    focusActionEpoch++;
     cancelFocusRetry();
     if (userCaretInBlock(blockId)) return;
     if (pressOnDraggable) {

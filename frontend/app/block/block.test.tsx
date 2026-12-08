@@ -25,6 +25,7 @@ import type { NodeModel } from "@/layout/index";
 import { registerPaneTab, type PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { useModalLayer } from "@/element/modal-layer";
 import { deferToAfterPaint } from "@/layout/lib/controls/controlPath";
+import { WindowTabDisplayedProvider } from "@/app/workspace/window-tab-visibility";
 
 const blockMetaSignals = new Map<string, ReturnType<typeof createSignal<{ meta?: { view?: string } }>>>();
 function setBlockView(blockId: string, view: string | undefined) {
@@ -56,9 +57,13 @@ vi.mock("@/store/mos", () => ({
 vi.mock("@/app/store/block-layout-actions", () => ({}));
 vi.mock("@/app/store/tab-actions", () => ({}));
 const registry = new Map<string, unknown>();
+// Undefined keeps inactive window tabs laid out (the default). A test sets false
+// for the content-visibility mode, whose show has no after-frame focus of its own.
+let tabsKeptLaidOut: boolean | undefined;
 vi.mock("@/store/global", () => ({
     atoms: {},
     counterInc: () => {},
+    getSettingsKeyAtom: () => () => tabsKeptLaidOut,
 }));
 vi.mock("@/app/store/block-component-models", () => ({ blockComponentModelMap: registry }));
 vi.mock("@/app/store/block-component-registry", () => ({
@@ -257,6 +262,7 @@ afterEach(() => {
     lifecycle.length = 0;
     visibilitySignals.clear();
     setBackfillSettled(true);
+    tabsKeptLaidOut = undefined;
 });
 
 /**
@@ -421,6 +427,138 @@ describe("Block — the host fires a tab's activation hooks", () => {
         setPaneFocused(true);
         visibilityOf("l2")[1]("active");
         expect(lifecycle).toEqual(["activate l2", "deactivate l2", "activate l2", "focus l2"]);
+    });
+
+    it("does not focus when a kept-laid-out window tab is shown: that focus belongs after the frame", async () => {
+        setBlockView("l4", "lifecycle");
+        const [paneFocused, setPaneFocused] = createSignal(true);
+        const [displayed, setDisplayed] = createSignal(true);
+        const frames: Array<() => void> = [];
+        const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb: FrameRequestCallback) => {
+            frames.push(() => cb(0));
+            return 1;
+        });
+        try {
+            const Block = await loadBlock();
+            render(() => (
+                <WindowTabDisplayedProvider value={displayed}>
+                    <Block nodeModel={makeNodeModel({ blockId: "l4", isFocused: paneFocused })} preview={false} />
+                </WindowTabDisplayedProvider>
+            ));
+            lifecycle.length = 0;
+            setDisplayed(false);
+            setDisplayed(true);
+            expect(lifecycle).toEqual(["deactivate l4", "activate l4"]);
+            for (const run of frames) run();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(lifecycle).toEqual(["deactivate l4", "activate l4"]);
+            setPaneFocused(false);
+        } finally {
+            raf.mockRestore();
+        }
+    });
+
+    it("focuses after the frame when a window tab is shown and nothing else will focus it", async () => {
+        tabsKeptLaidOut = false;
+        setBlockView("l5", "lifecycle");
+        const [paneFocused, setPaneFocused] = createSignal(true);
+        const [displayed, setDisplayed] = createSignal(true);
+        const frames: Array<() => void> = [];
+        const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb: FrameRequestCallback) => {
+            frames.push(() => cb(0));
+            return 1;
+        });
+        const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+        try {
+            const Block = await loadBlock();
+            render(() => (
+                <WindowTabDisplayedProvider value={displayed}>
+                    <Block nodeModel={makeNodeModel({ blockId: "l5", isFocused: paneFocused })} preview={false} />
+                </WindowTabDisplayedProvider>
+            ));
+            lifecycle.length = 0;
+            frames.length = 0;
+            setDisplayed(false);
+            setDisplayed(true);
+            expect(lifecycle).toEqual(["deactivate l5", "activate l5"]);
+            for (const run of frames) run();
+            expect(lifecycle).toEqual(["deactivate l5", "activate l5"]);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(lifecycle).toEqual(["deactivate l5", "activate l5", "focus l5"]);
+            setPaneFocused(false);
+        } finally {
+            hasFocus.mockRestore();
+            raf.mockRestore();
+        }
+    });
+
+    it("does not focus a window tab that was hidden again, or whose window blurred, before that timer", async () => {
+        tabsKeptLaidOut = false;
+        setBlockView("l6", "lifecycle");
+        const [paneFocused, setPaneFocused] = createSignal(true);
+        const [displayed, setDisplayed] = createSignal(true);
+        const frames: Array<() => void> = [];
+        const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb: FrameRequestCallback) => {
+            frames.push(() => cb(0));
+            return 1;
+        });
+        const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+        try {
+            const Block = await loadBlock();
+            const shown = render(() => (
+                <WindowTabDisplayedProvider value={displayed}>
+                    <Block nodeModel={makeNodeModel({ blockId: "l6", isFocused: paneFocused })} preview={false} />
+                </WindowTabDisplayedProvider>
+            ));
+            lifecycle.length = 0;
+            setDisplayed(false);
+            setDisplayed(true);
+            setDisplayed(false);
+            for (const run of frames) run();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(lifecycle).toEqual(["deactivate l6", "activate l6", "deactivate l6"]);
+
+            frames.length = 0;
+            lifecycle.length = 0;
+            setDisplayed(true);
+            hasFocus.mockReturnValue(false);
+            for (const run of frames) run();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(lifecycle).toEqual(["activate l6"]);
+            shown.unmount();
+            setPaneFocused(false);
+        } finally {
+            hasFocus.mockRestore();
+            raf.mockRestore();
+        }
+    });
+
+    it("does not focus a window tab that unmounts before that timer", async () => {
+        tabsKeptLaidOut = false;
+        setBlockView("l7", "lifecycle");
+        const [displayed, setDisplayed] = createSignal(true);
+        const frames: Array<() => void> = [];
+        const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb: FrameRequestCallback) => {
+            frames.push(() => cb(0));
+            return 1;
+        });
+        try {
+            const Block = await loadBlock();
+            const shown = render(() => (
+                <WindowTabDisplayedProvider value={displayed}>
+                    <Block nodeModel={makeNodeModel({ blockId: "l7", isFocused: () => true })} preview={false} />
+                </WindowTabDisplayedProvider>
+            ));
+            lifecycle.length = 0;
+            setDisplayed(false);
+            setDisplayed(true);
+            shown.unmount();
+            for (const run of frames) run();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(lifecycle).toEqual(["deactivate l7", "activate l7", "deactivate l7"]);
+        } finally {
+            raf.mockRestore();
+        }
     });
 
     it("deactivates an active tab when it unmounts, and never fires for a preview", async () => {
