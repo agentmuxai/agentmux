@@ -369,7 +369,7 @@ function playEventSound(def: SoundDef, ev: SoundEvent): number | null {
 function mapAgentPaneEvent(blockId: string, event: AgentPaneEvent): void {
     switch (event.type) {
         case "tool-started":
-            playToolToneIfAllowed(blockId, event.name, event.label);
+            playToolToneIfAllowed(blockId, event.name, event.label, event.full);
             return;
         case "turn-ended":
             if (event.outcome === "completed") {
@@ -517,7 +517,7 @@ function stopWaiting(blockId: string): void {
  *
  * Spec: docs/specs/SPEC_AGENT_TOOL_CALL_TONES_2026_06_05.md §6.
  */
-function playToolToneIfAllowed(blockId: string, tool: string, label?: string): void {
+function playToolToneIfAllowed(blockId: string, tool: string, label?: string, full?: string): void {
     if (replayMode) return;
     // v1 master kill-switch silences tool tones too (shared chain).
     if (!soundsOn()) return;
@@ -539,8 +539,9 @@ function playToolToneIfAllowed(blockId: string, tool: string, label?: string): v
     if (ctx && toolTones.isAttached()) {
         try {
             startAt = toolTones.play(ctx, tool);
-            // The tone is keyed by the tool; the note says what the call was about, in the short words the pane uses.
-            noteSound({ blockId, event: "tool", tool: label ?? tool, at: Date.now() });
+            // The tone is keyed by the tool; the note says what the call was about, in the short words the pane uses,
+            // and keeps its words whole for the readout's tooltip.
+            noteSound({ blockId, event: "tool", tool: label ?? tool, full, at: Date.now() });
         } catch (e) {
             console.warn(`[sound] tool-tone play threw for ${tool}`, e);
         }

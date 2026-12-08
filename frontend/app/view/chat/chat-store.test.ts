@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { setChatClient } from "./chat-client";
+import { setChatClient, type ChatPostRequest } from "./chat-client";
 import { conversation, createFakeChat, ME, type FakeChat } from "./chat-fake-client";
 import type { ChatPrincipal } from "./chat-model";
 import {
@@ -131,6 +131,18 @@ describe("the chat store", () => {
         expect(messagesOf("gen")).toEqual([]);
     });
 
+    it("sends files named by hash, even with no text, and still refuses nothing at all", async () => {
+        await loadMessages("gen");
+        const real = fake.post;
+        const seen: ChatPostRequest[] = [];
+        fake.post = (r) => (seen.push(r), real({ ...r, body: r.body || "(files)" }));
+        const refs = [{ hash: "a".repeat(64), name: "shot.png" }];
+        expect(await sendMessage("gen", "  ", undefined, refs)).toEqual({ ok: true });
+        expect(seen[0]).toMatchObject({ body: "", attachments: refs });
+        expect(await sendMessage("gen", "  ", undefined, [])).toEqual({ ok: false, refused: "empty" });
+        expect(seen).toHaveLength(1);
+    });
+
     it("keeps a message that could not be sent as failed, and sends it again as the same message", async () => {
         await loadMessages("gen");
         const real = fake.post;
@@ -144,6 +156,20 @@ describe("the chat store", () => {
         expect(messagesOf("gen")).toHaveLength(1);
         expect(messagesOf("gen")[0].state).toBe("delivered");
         expect(chatFailures()[failed.client_id!]).toBeUndefined();
+    });
+
+    it("sends the files of a failed message again with it", async () => {
+        await loadMessages("gen");
+        const real = fake.post;
+        const refs = [{ hash: "b".repeat(64), name: "notes.pdf" }];
+        fake.post = () => Promise.reject(new Error("offline"));
+        await sendMessage("gen", "", undefined, refs);
+        const [failed] = messagesOf("gen");
+        const seen: ChatPostRequest[] = [];
+        fake.post = (r) => (seen.push(r), real({ ...r, body: r.body || "(files)" }));
+        await resendMessage(failed);
+        expect(seen[0]).toMatchObject({ attachments: refs });
+        expect(messagesOf("gen")[0].state).toBe("delivered");
     });
 
     it("does not send an empty or an over-long message", async () => {

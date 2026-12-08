@@ -187,6 +187,23 @@ async fn any_agent_holds_and_unholds_a_waiting_task_and_the_history_says_who() {
 }
 
 #[tokio::test]
+async fn a_claim_recovers_a_task_whose_lease_ran_out_and_the_history_says_so() {
+    let (app, state) = app_and_state();
+    let (_, v) = post(&app, "/agentmux/work", json!({"title": "t", "payload": "p"})).await;
+    let num = v["num"].as_i64().unwrap();
+    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a1", "lease_ms": 1})).await;
+    assert_eq!(c["num"].as_i64(), Some(num));
+    let first = c["attempt"].as_i64().unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+
+    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a2"})).await;
+    assert_eq!(c["num"].as_i64(), Some(num), "the next claimer gets the expired task: {c}");
+    assert!(c["attempt"].as_i64().unwrap() > first, "a new attempt: {c}");
+    let rows = history(&state, num);
+    assert!(rows.iter().any(|(k, _, why)| k == "expired" && why == "lease expired"), "{rows:?}");
+}
+
+#[tokio::test]
 async fn only_its_holder_can_put_a_claimed_task_on_hold_and_the_pause_costs_no_attempt() {
     let app = app();
     post(&app, "/agentmux/work", json!({"title": "t", "payload": "p"})).await;

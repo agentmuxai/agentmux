@@ -3,6 +3,10 @@
 
 pub(crate) mod cli_handlers;
 mod keychain_probe;
+mod tmux_host;
+#[cfg(test)]
+mod tmux_host_tests;
+pub(crate) mod tmux_mirrors;
 mod file_icons;
 pub(crate) mod hook_handlers;
 mod files;

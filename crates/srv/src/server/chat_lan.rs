@@ -114,8 +114,12 @@ fn conversation_op(conversation: &ChatConversation, ids: &Ids) -> WireOp {
     }
 }
 
-/// A message as a peer is told of it; None when its author is not a person (an agent's words stay on this machine for now).
+/// A message as a peer is told of it; None when its author is not a person (an agent's words stay on this machine for now), or it
+/// is only files (they are not sent over the LAN yet).
 fn message_of(message: &ChatMessage, ids: &Ids) -> Option<WireMessage> {
+    if message.body.trim().is_empty() {
+        return None;
+    }
     Some(WireMessage {
         id: message.id.clone(),
         conversation: message.conversation.clone(),
@@ -416,6 +420,7 @@ fn store_message(state: &AppState, handle: &crate::server::chat_handlers::ChatHa
         id: Some(message.id.clone()),
         created: Some(message.created),
         sending: false,
+        ..Default::default()
     };
     let (stored, inserted) = state.mstore.chat_post(&message.conversation, author, &new, now_ms())?;
     if inserted {

@@ -231,6 +231,7 @@ pub fn register_app_api_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     supervisor::register(engine, state);
     attachments::register(engine, state);
     connections::register(engine, state);
+    crate::server::tmux_mirrors::register(engine, state);
     viewer::register(engine, state);
     input_history::register(engine, state);
     app_update::register(engine, state);

@@ -5,7 +5,7 @@
 // interface; an RPC client maps it onto srv's chat.* RPCs and the chat:changed event, and the tests give it an
 // in-memory one (chat-fake-client.ts). Until a client is set the pane says Chat is not available, never shows made-up data.
 
-import type { ChatChanged, ChatConversation, ChatMessage, ChatPrincipal } from "./chat-model";
+import type { ChatAttachmentRef, ChatChanged, ChatConversation, ChatMessage, ChatPrincipal } from "./chat-model";
 
 export interface ChatReadQuery {
     conversation: string;
@@ -20,6 +20,8 @@ export interface ChatPostRequest {
     conversation: string;
     body: string;
     reply_to?: string;
+    /** Files already in the attachment store, named by hash. */
+    attachments?: ChatAttachmentRef[];
     /** The pane's id for the message, echoed back so the stored message replaces the pending one. */
     client_id: string;
 }

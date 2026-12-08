@@ -37,13 +37,14 @@ export function SwarmSeatBadge(props: { meta: Record<string, unknown> | undefine
 /**
  * The role badge for a seat in hand: an other instance's agent shows the seat it reports.
  * The slot around it is what the row lays out, so a badge with no room is not shown at all (swarm-seats.scss).
+ * `xs`, the size the row's LAN and OS chips use, so the role chip is the same solid chip (Kanban #49548).
  */
 export function SwarmSeatPill(props: { seat: SeatSummary | null | undefined }): JSX.Element {
     return (
         <Show when={props.seat}>
             {(s) => (
                 <span class="swarm-seat-slot">
-                    <SeatTag class="swarm-seat-badge" seat={s()} title={seatTooltipLine(s())} />
+                    <SeatTag class="swarm-seat-badge" size="xs" seat={s()} title={seatTooltipLine(s())} />
                 </span>
             )}
         </Show>

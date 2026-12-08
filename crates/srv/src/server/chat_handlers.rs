@@ -16,7 +16,7 @@ use std::sync::Arc;
 use crate::backend::chat::bridge::Sender;
 use crate::backend::agent_runtime_state::AgentRuntimeState;
 use crate::backend::chat::{
-    local_person, presence_of_agent, ChatChangedEvent, ChatConversation, ChatConversationKind, ChatError, ChatListResult, ChatMessage,
+    local_person, presence_of_agent, resolve_attachments, ChatAttachment, ChatAttachmentRef, MAX_ATTACHMENTS, ChatChangedEvent, ChatConversation, ChatConversationKind, ChatError, ChatListResult, ChatMessage,
     ChatPresenceEvent, ChatPresenceResult, ChatPresenceState, ChatPrincipal, ChatPrincipalKind, ChatReadResult, ChatSearchResult, ChatUnread,
     CommandChatAddMemberData, CommandChatCreateData, CommandChatDeleteData, CommandChatEditData, CommandChatListData, CommandChatMarkReadData,
     CommandChatMessageData, CommandChatPresenceData, CommandChatSetPresenceData, CommandChatTypingData, PresenceTracker,
@@ -103,18 +103,26 @@ impl ChatHandle {
 
     /// Store `cmd` as `me`'s message and wake the agents it addresses. `sender` is what the route proved (the window's
     /// proof, or an agent's token): the bridge decides from it and not from the message.
-    pub(crate) fn post(&self, me: &ChatPrincipal, sender: Sender, cmd: CommandChatPostData) -> Result<ChatMessage, ChatError> {
-        self.post_new(me, sender, cmd).map(|(message, _)| message)
+    pub(crate) fn post(&self, me: &ChatPrincipal, sender: Sender, cmd: CommandChatPostData, attachments: CheckedAttachments) -> Result<ChatMessage, ChatError> {
+        self.post_new(me, sender, cmd, attachments).map(|(message, _)| message)
     }
 
     /// `post`, and whether the message is new: the same `client_id` again answers the stored one (false).
-    pub(crate) fn post_new(&self, me: &ChatPrincipal, sender: Sender, cmd: CommandChatPostData) -> Result<(ChatMessage, bool), ChatError> {
+    /// `attachments` are the post's files as `chat::attachments::resolve` checked them against the attachment store.
+    pub(crate) fn post_new(
+        &self,
+        me: &ChatPrincipal,
+        sender: Sender,
+        cmd: CommandChatPostData,
+        attachments: CheckedAttachments,
+    ) -> Result<(ChatMessage, bool), ChatError> {
         let new = NewMessage {
             body: cmd.body,
             reply_to: cmd.reply_to,
             client_id: cmd.client_id,
             mentions: cmd.mentions,
-            attachments: cmd.attachments,
+            attachments: attachments.0,
+            details: attachments.1,
             via: None,
             id: None,
             created: None,
@@ -238,6 +246,28 @@ fn person(ctx: &crate::backend::rpc_types::RpcContext) -> Result<ChatPrincipal, 
     Ok(local_person())
 }
 
+/// A post's files as the store keeps them: what the message names, and what the store knows of each.
+pub(crate) type CheckedAttachments = (Vec<ChatAttachmentRef>, Vec<ChatAttachment>);
+
+/// The files of a post, as the attachment store knows them (`chat::attachments::resolve`). Each one is kept from the
+/// store's sweep of files that were never sent (7 days) once a message holds it, as a file sent to an agent is.
+async fn checked_attachments(state: &AppState, refs: &[ChatAttachmentRef]) -> Result<CheckedAttachments, ChatError> {
+    if refs.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    if refs.len() > MAX_ATTACHMENTS * 2 {
+        return Err(ChatError::Invalid(format!("a message has at most {MAX_ATTACHMENTS} attachments")));
+    }
+    let svc = crate::backend::attachments::init(state.broker.clone(), state.config_watcher.clone());
+    let ids: Vec<String> = refs.iter().map(|r| r.hash.clone()).collect();
+    let found = svc.info(&ids).await;
+    let checked = resolve_attachments(refs, &found)?;
+    for a in &checked.0 {
+        svc.store().mark_sent(&a.hash);
+    }
+    Ok(checked)
+}
+
 /// An agent's chat id: its route name, lower case (the id the store keeps a member under).
 fn agent_chat_id(name: &str) -> String {
     crate::backend::reactive::sanitize::route_name(name).unwrap_or_default().to_ascii_lowercase()
@@ -291,7 +321,8 @@ fn register_drone_aware(engine: &Arc<WshRpcEngine>, handle: &ChatHandle, state: 
             // The person's own `@drone run <name>` (spec 3.6): refused before anything is stored when it can't run, started once
             // after the post is stored (a retry of the same post starts nothing).
             let drone = super::chat_drones::before_post(&st, &cmd.conversation, &cmd.body)?;
-            let (message, inserted) = h.post_new(&me, Sender::LocalPerson, cmd).map_err(shown)?;
+            let attachments = checked_attachments(&st, &cmd.attachments).await.map_err(shown)?;
+            let (message, inserted) = h.post_new(&me, Sender::LocalPerson, cmd, attachments).map_err(shown)?;
             if let (Some(drone), true) = (drone, inserted) {
                 super::chat_drones::start_run(&st, &drone, &message.conversation, &message.id).await;
             }

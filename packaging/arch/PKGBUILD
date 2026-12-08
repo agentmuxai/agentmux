@@ -16,7 +16,8 @@ pkgdesc='AgentMux — Agent Operating Environment'
 arch=('x86_64')
 url='https://agentmux.ai'
 license=('Apache-2.0')
-depends=(@DEPENDS@)
+# hicolor-icon-theme: the icons install into its theme directories (namcap asks for it); the rest is generated from the lists in scripts/.
+depends=(@DEPENDS@ 'hicolor-icon-theme')
 optdepends=('polkit: asks for your password when the app applies an update'
             'xdg-desktop-portal: file pickers and screen sharing under Wayland')
 # The runtime is built and stripped upstream: makepkg must not strip the patched CEF library, and there is no

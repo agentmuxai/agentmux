@@ -143,6 +143,9 @@ pub struct NewMessage {
     pub client_id: Option<String>,
     pub mentions: Vec<String>,
     pub attachments: Vec<ChatAttachmentRef>,
+    /// What the attachment store says about each of `attachments` (`chat::attachments::resolve`): its type, size and
+    /// whether it is an image. A file with no entry here is stored as the name alone.
+    pub details: Vec<ChatAttachment>,
     /// What brought it in when it was not typed in the pane (`chat` for a jekt, a drone id).
     pub via: Option<String>,
     /// The id the author's own machine gave it, when it comes from another machine (a retry stores nothing twice). Made here otherwise.
@@ -331,7 +334,11 @@ impl Store {
     /// Store a message from `author`, who must be a member (anyone may post in a system conversation). The same
     /// `client_id` from the same author in the same conversation answers the message already stored (`false`).
     pub fn chat_post(&self, conversation: &str, author: &ChatPrincipal, new: &NewMessage, now_ms: i64) -> Result<(ChatMessage, bool), ChatError> {
-        let body = clean_body(&new.body)?;
+        // A message may be only files: the text is then empty (anything else wrong with it is still refused).
+        let body = match clean_body(&new.body) {
+            Err(ChatError::Invalid(_)) if new.body.trim().is_empty() && !new.attachments.is_empty() => String::new(),
+            other => other?,
+        };
         if new.attachments.len() > MAX_ATTACHMENTS {
             return Err(ChatError::Invalid(format!("a message has at most {MAX_ATTACHMENTS} attachments")));
         }
@@ -346,13 +353,18 @@ impl Store {
         if new.id.as_deref().is_some_and(|i| !valid_hash(i)) {
             return Err(ChatError::Invalid("a message id is letters, digits, dashes and underscores".to_string()));
         }
-        let mut attachments: Vec<(String, String)> = Vec::new();
+        let mut attachments: Vec<(String, String, String, i64, ChatAttachmentKind)> = Vec::new();
         for a in &new.attachments {
             if !valid_hash(&a.hash) {
                 return Err(ChatError::Invalid("an attachment is named by the hash of a file in the attachment store".to_string()));
             }
             let name = clean_line(&a.name.replace(['/', '\\'], " "), MAX_FILE_NAME_CHARS, "a file name")?;
-            attachments.push((a.hash.clone(), if name.is_empty() { a.hash.clone() } else { name }));
+            let name = if name.is_empty() { a.hash.clone() } else { name };
+            let (mime, size, kind) = match new.details.iter().find(|d| d.hash == a.hash) {
+                Some(d) => (d.mime.clone(), d.size, d.kind),
+                None => (String::new(), 0, kind_of_name(&name)),
+            };
+            attachments.push((a.hash.clone(), name, mime, size, kind));
         }
         let mut conn = self.conn().lock().unwrap();
         require_visible(&conn, conversation, author)?;
@@ -410,10 +422,10 @@ impl Store {
                 state.as_str()
             ],
         )?;
-        for (hash, name) in &attachments {
+        for (hash, name, mime, size, kind) in &attachments {
             tx.execute(
-                "INSERT OR IGNORE INTO chat_attachment (message, hash, name, mime, size, kind) VALUES (?1, ?2, ?3, '', 0, ?4)",
-                params![id, hash, name, attachment_kind_str(kind_of_name(name))],
+                "INSERT OR IGNORE INTO chat_attachment (message, hash, name, mime, size, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![id, hash, name, mime, size, attachment_kind_str(*kind)],
             )?;
         }
         tx.execute("UPDATE chat_conversation SET last_message_at = MAX(last_message_at, ?2) WHERE id = ?1", params![conversation, created])?;

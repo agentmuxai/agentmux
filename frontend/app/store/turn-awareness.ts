@@ -43,7 +43,8 @@ export function unseenTurnsFor(blockId: string): UnseenTurns | null {
  */
 export function noteTurnLedger(blockId: string, ledger: TurnLedger, watching: boolean): boolean {
     const trigger = ledger.trigger;
-    if (ledger.end !== "completed" || !trigger?.external || watching) return false;
+    // A cancelled turn (the harness aborted it and srv resumes it) is still a turn the user missed: it counted when it ended as completed.
+    if ((ledger.end !== "completed" && ledger.end !== "cancelled") || !trigger?.external || watching) return false;
     const key = `${blockId}:${ledger.turnId}`;
     if (counted.has(key)) return false;
     counted.add(key);
