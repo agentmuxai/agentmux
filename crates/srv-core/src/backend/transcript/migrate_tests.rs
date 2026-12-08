@@ -933,3 +933,49 @@ fn the_sidecar_scan_finds_a_record_past_the_first_chunk() {
     assert_eq!(sidecar_at(&fs, ZONE, 0).unwrap(), 0, "the first record is at byte 0");
     assert_eq!(sidecar_at(&fs, ZONE, 6000).unwrap(), size, "no record: the sidecar's end");
 }
+
+#[test]
+fn the_scan_of_a_long_gap_stops_when_asked_pauses_between_chunks_and_finds_a_mark_across_two() {
+    const CHUNK: usize = 8 << 20;
+    let whole_line = |n: usize| format!("{{\"type\":\"x\",\"pad\":\"{}\"}}", "a".repeat(n));
+    // Three chunks of whole lines with no fragment in them.
+    let lines: Vec<String> = (0..17).map(|_| whole_line(1 << 20)).collect();
+    let fs = store(&lines);
+    let size = fs.line_state(ZONE, "output").unwrap().unwrap().size;
+    assert!(size > 2 * CHUNK as i64);
+
+    assert_eq!(no_fragment_between(&fs, ZONE, 0, size, &quick(), &never()), Compact::Yes);
+    assert_eq!(no_fragment_between(&fs, ZONE, 0, size, &quick(), &AtomicBool::new(true)), Compact::Stopped, "a stop is seen before the next chunk");
+    let limit = Options { already_scan_bytes: size - 1, ..quick() };
+    assert_eq!(no_fragment_between(&fs, ZONE, 0, size, &limit, &never()), Compact::No, "a gap past the limit is not read at all");
+
+    // The pause is taken between chunks, not after the last one.
+    let slow = Options { pause: Duration::from_millis(40), ..quick() };
+    let at = Instant::now();
+    assert_eq!(no_fragment_between(&fs, ZONE, 0, size, &slow, &never()), Compact::Yes);
+    let chunks = (size as usize).div_ceil(CHUNK);
+    assert!(at.elapsed() >= Duration::from_millis(40 * (chunks as u64 - 1)), "paused between {chunks} chunks: {:?}", at.elapsed());
+
+    // A mark that starts five bytes before the end of the first chunk and ends in the second is found.
+    let mark = "\"stream_event\"";
+    let head = "{\"k\":";
+    let pad = " ".repeat(CHUNK - 5 - head.len());
+    let straddling = vec![format!("{head}{pad}{mark}}}"), whole_line(1 << 20)];
+    let fs = store(&straddling);
+    let size = fs.line_state(ZONE, "output").unwrap().unwrap().size;
+    let first = fs.read_bytes_db(ZONE, "output", (CHUNK - 5) as i64, mark.len() as i64).unwrap();
+    assert_eq!(first, mark.as_bytes(), "the mark begins five bytes before the chunk ends");
+    assert_eq!(no_fragment_between(&fs, ZONE, 0, size, &quick(), &never()), Compact::No);
+}
+
+#[test]
+fn a_pass_asked_to_stop_while_it_reads_a_long_gap_ends_as_stopped_and_writes_nothing() {
+    let fs = store(&old_transcript(2));
+    assert!(matches!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::Swapped { .. }));
+    fs.append_lines(ZONE, "output", join(&[init(), user("later"), assistant("z", "fine"), result()]).as_bytes()).unwrap();
+    let before = text(&fs, "output");
+    let report = migrate_zone(&fs, ZONE, &quick(), &AtomicBool::new(true));
+    assert_eq!(report.outcome, Outcome::Stopped);
+    assert_eq!(text(&fs, "output"), before);
+    assert!(!exists(&fs, "output.next"));
+}

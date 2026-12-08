@@ -17,7 +17,7 @@ use crate::backend::storage::filestore::FileStore;
 
 const UNICODE: &str = "héllo wörld — 日本語 العربية עברית 🧑‍💻 🇯🇵 e\u{301} 𝔘𝔫𝔦 \u{200f}end\u{2028}x";
 
-/// About 1.3 MiB of output lines, as a build or a listing prints them.
+/// About 3 MiB of output lines, as a build or a listing prints them.
 fn big_output() -> String {
     (0..24_000).map(|i| format!("line {i:05}: {UNICODE} | {}\n", "x".repeat(24))).collect()
 }
@@ -146,7 +146,7 @@ fn a_tools_input_and_output_come_back_whole_for_every_harness() {
         let turns: Vec<String> = (0..2).flat_map(session).collect();
         // A fixture that holds nothing proves nothing: the large output and the odd characters are in it.
         let all = turns.join("\n");
-        assert!(all.len() > 2 * 1024 * 1024, "{id}: the session is large ({} bytes)", all.len());
+        assert!(all.len() > 6 * 1024 * 1024, "{id}: the session is large ({} bytes)", all.len());
         assert!(all.contains("\\u0000") && all.contains("\\u001b") && all.contains("🧑‍💻") && all.contains("\\ud83d"), "{id}");
         write(&block, &fs, &turns);
         let want: String = turns.iter().filter(|x| !is_fragment(x)).map(|x| format!("{x}\n")).collect();
