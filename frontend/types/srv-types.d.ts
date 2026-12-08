@@ -1166,6 +1166,7 @@ declare global {
         "term:durable"?: boolean;
         "term:tmuxfallback"?: boolean;
         "tmux:path"?: string;
+        "tmux:control"?: boolean;
         "term:copyonselect"?: boolean;
         "term:transparency"?: number;
         "term:scrollsensitivity"?: number;

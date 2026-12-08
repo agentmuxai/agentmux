@@ -435,6 +435,25 @@
     }
   },
   {
+    "command": "agent.modelChoice",
+    "request": "agentmux_srv_core::backend::rpc_types::agent::CommandAgentModelChoiceData",
+    "requestName": "CommandAgentModelChoiceData",
+    "requestTs": {
+      "imports": [
+        "CommandAgentModelChoiceData"
+      ],
+      "name": "CommandAgentModelChoiceData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::agent::CommandAgentModelChoiceResult",
+    "responseName": "CommandAgentModelChoiceResult",
+    "responseTs": {
+      "imports": [
+        "CommandAgentModelChoiceResult"
+      ],
+      "name": "CommandAgentModelChoiceResult"
+    }
+  },
+  {
     "command": "agent.move-here",
     "request": "agentmux_srv_core::backend::rpc_types::agent::CommandAgentMoveHereData",
     "requestName": "CommandAgentMoveHereData",

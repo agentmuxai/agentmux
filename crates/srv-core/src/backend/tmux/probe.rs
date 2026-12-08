@@ -95,6 +95,37 @@ impl Probe {
             .await
     }
 
+    /// One tmux command on `socket`, or on tmux's own default socket when `socket` is `None`: the
+    /// server a person's plain `tmux` reaches.
+    pub async fn run_on(&self, socket: Option<&Socket>, args: &[&str]) -> Result<Output, RunError> {
+        if !run::arguments_are_passed(args) {
+            return Err(RunError::InvalidArgument);
+        }
+        let launch = Transport::of(&self.connection).tmux(&self.path, socket, args)?;
+        run::execute(launch, run::DEFAULT_TIMEOUT).await
+    }
+
+    /// Whether this connection is reached over ssh, where an exit of 255 means the link failed.
+    pub fn is_ssh(&self) -> bool {
+        Transport::of(&self.connection).is_ssh()
+    }
+
+    /// Starts a control-mode client (`tmux -C`) attached to `session`, with its input and output
+    /// piped. The session name is matched exactly. The caller reads the control stream from it.
+    pub(crate) fn spawn_control(
+        &self,
+        socket: Option<&Socket>,
+        session: &str,
+    ) -> Result<run::Piped, RunError> {
+        let target = format!("={session}");
+        let args = ["-C", "attach-session", "-t", target.as_str()];
+        if !run::arguments_are_passed(&args) {
+            return Err(RunError::InvalidArgument);
+        }
+        let launch = Transport::of(&self.connection).tmux(&self.path, socket, &args)?;
+        run::spawn_piped(&launch)
+    }
+
     /// [`Probe::run`] with a caller's timeout (tests use a short one).
     pub(crate) async fn run_with_timeout(
         &self,

@@ -119,9 +119,27 @@ pub struct SchedulerFire {
     pub runs_for: String,
 }
 
+/// The sender of a message from a Chat conversation: the person's own key. It is no agent id (an id has no `:`, and a name
+/// with one is made into a route name without it), so no agent can be registered or named under it.
+pub const CHAT_SENDER: &str = "person:local";
+
+/// What proves a jekt is a Chat message delivered by this AgentMux's own chat bridge: the conversation it came from.
+/// Set by srv where it delivers in process, never read from a request.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChatVia {
+    /// The conversation's id.
+    pub conversation: String,
+}
+
 /// Request to inject a message into an agent's terminal.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct InjectionRequest {
+    /// Set only by this AgentMux's chat bridge, for a message it delivers from a conversation (see [`ChatVia`]). `skip`
+    /// keeps it out of both directions: no request body can set it, and it never travels (a forwarded copy is unproven at
+    /// the receiving end). A message that carries it is at most `TIER=info` and never has `ESCALATE`
+    /// (`deliver_steps::decide_tier`): a message in Chat is never an approval of anything.
+    #[serde(skip)]
+    pub chat: Option<ChatVia>,
     /// Set only by the scheduler's in-process fire (see [`SchedulerFire`]), and only for a job whose definition has an
     /// identified writer. `skip` keeps it out of both directions: no request body can set it, and it never travels
     /// (a forwarded copy is unproven at the receiving end).
@@ -565,6 +583,20 @@ impl InjectionRequest {
             self.sig_verified = Some(true);
         } else {
             self.scheduler_fire = None;
+        }
+    }
+
+    /// Count a message of this AgentMux's own chat bridge as proven, as [`Self::prove_scheduler_fire`] does for a fire: only
+    /// a request that carries [`ChatVia`] on the host tier, whose sender check has not failed, qualifies; anything else drops
+    /// the fact, so a marker never names a conversation it did not prove. Safe to call more than once.
+    pub fn prove_chat(&mut self) {
+        let proven = self.chat.as_ref().is_some_and(|via| !via.conversation.trim().is_empty())
+            && self.delivery_tier.as_deref().map_or(true, |tier| tier == "host")
+            && self.sig_verified != Some(false);
+        if proven {
+            self.sig_verified = Some(true);
+        } else {
+            self.chat = None;
         }
     }
 
@@ -1162,6 +1194,9 @@ mod uid_addressing_tests {
 #[cfg(test)]
 #[path = "scheduler_fire_tests.rs"]
 mod scheduler_fire_tests;
+#[cfg(test)]
+#[path = "chat_marker_tests.rs"]
+mod chat_marker_tests;
 
 #[cfg(test)]
 #[path = "trust_label_tests.rs"]

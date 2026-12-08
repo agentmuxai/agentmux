@@ -207,6 +207,17 @@ fn resolve_prompt_and_check_idle(outstanding: &mut HashSet<u64>, resolved_id: u6
     outstanding.is_empty()
 }
 
+/// A first prompt held because the model the pane asked for is a local one and the harness would run a hosted model
+/// instead. Someone who picked a local model chose not to send their code to a hosted provider, so srv sends nothing
+/// until they answer (#49491).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingModelChoice {
+    /// The model asked for, a local one, as the pane asked for it.
+    pub(crate) asked: String,
+    /// The hosted model the harness would run instead, as the harness's own menu names it.
+    pub(crate) hosted: String,
+}
+
 /// Inner state protected by mutex.
 struct AcpInner {
     proc_status: String,
@@ -218,6 +229,9 @@ struct AcpInner {
     kill_tx: Option<tokio::sync::oneshot::Sender<bool>>,
     /// First user prompt, deferred until session/create completes.
     pending_prompt: Option<String>,
+    /// A first prompt held for the person to accept the hosted model the harness runs instead of the local one asked
+    /// for: `flush_pending_prompt` sends nothing while it is set (#49491).
+    pending_model_choice: Option<PendingModelChoice>,
     /// The commands the agent announced after `session/new` (`available_commands_update`), by name; `None` until it has.
     /// An agent offers compaction when `compact` is among them.
     announced_commands: Option<Vec<AnnouncedCommand>>,
@@ -276,6 +290,16 @@ impl AcpInner {
     /// `message` waits in the queue (`pending_prompt`) behind what is already there.
     fn queue(&mut self, message: String) {
         self.pending_prompt = Some(self.joined_with_queue(message));
+    }
+
+    /// Queue `message` and answer true while a local→hosted model choice is held: nothing is sent until the person
+    /// picks (#49491).
+    fn hold_for_model_choice(&mut self, message: &str) -> bool {
+        if self.pending_model_choice.is_none() {
+            return false;
+        }
+        self.queue(message.to_string());
+        true
     }
 
     /// The queue, if any, followed by `message`, taken as one text.
@@ -362,6 +386,7 @@ impl AcpController {
                 stdin_tx: None,
                 kill_tx: None,
                 pending_prompt: None,
+                pending_model_choice: None,
                 announced_commands: None,
                 init_request_id: None,
                 session_request_id: None,
@@ -506,9 +531,15 @@ impl AcpController {
         self.outstanding_prompt_ids.lock().unwrap().clear();
         self.srv_cancelled_prompts.lock().unwrap().clear();
         self.health_monitor.set_active_turn(false);
-        let mut inner = self.inner.lock().unwrap();
-        inner.generation += 1;
-        inner.generation
+        let generation = {
+            let mut inner = self.inner.lock().unwrap();
+            inner.pending_model_choice = None;
+            inner.generation += 1;
+            inner.generation
+        };
+        // A choice left on the pane by the previous process is not one this one is waiting on.
+        self.write_model_choice(None);
+        generation
     }
 
     /// Start the agent again if its process has exited, from the pane's
@@ -570,10 +601,11 @@ impl AcpController {
                 let mut inner = self.inner.lock().unwrap();
                 match inner.session_id.clone() {
                     Some(sid) => {
-                        // A turn is in flight: an ACP agent takes one prompt at a time (dsh refuses a second with
-                        // "a prompt is already in flight", and the message is lost), so the message waits for the
-                        // turn's end (`flush_queued_prompt`). Checked with the outstanding set locked, so the turn
-                        // cannot end between this check and the queueing and strand the message.
+                        if inner.hold_for_model_choice(&message) {
+                            return Ok(SendOutcome::Deferred);
+                        }
+                        // A turn in flight: an ACP agent takes one prompt at a time, so the message waits for the
+                        // turn's end (`flush_queued_prompt`); the outstanding set is locked so it cannot end in between.
                         {
                             let outstanding = self.outstanding_prompt_ids.lock().unwrap();
                             if !outstanding.is_empty() {
@@ -887,8 +919,10 @@ impl Controller for AcpController {
         let kill_tx = {
             let mut inner = self.inner.lock().unwrap();
             inner.stdin_tx = None;
+            inner.pending_model_choice = None;
             inner.kill_tx.take()
         };
+        self.write_model_choice(None);
         if let Some(tx) = kill_tx {
             let _ = tx.send(true);
         }

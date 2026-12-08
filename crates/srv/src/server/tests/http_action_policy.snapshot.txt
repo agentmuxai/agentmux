@@ -128,6 +128,7 @@ POST /api/v1/attachments/upload	Plumbing
 POST /api/v1/aws/credentials	Never
 POST /api/v1/aws/grants/decide	Always
 POST /api/v1/bulletin	Always
+POST /api/v1/chat/:action	Always
 POST /api/v1/coord/posts	Always
 POST /api/v1/drone/:action	Always
 POST /api/v1/file/rename	Always

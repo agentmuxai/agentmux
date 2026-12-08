@@ -33,6 +33,7 @@ pub const ALWAYS: &[&str] = &[
     "agent.kill-process",
     "agent.kill-tree",
     "agent.model.switch",
+    "agent.modelChoice",
     "agent.move-here",
     "agent.move-to-computer",
     "agent.notice.decide",

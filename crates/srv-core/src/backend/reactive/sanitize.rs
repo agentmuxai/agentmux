@@ -691,6 +691,7 @@ pub fn wrap_jekt_message_with_files(
         None,
         false,
         None,
+        None,
     )
 }
 
@@ -745,6 +746,7 @@ pub fn wrap_jekt_message_full(
     scheduler: Option<&super::types::SchedulerFire>,
     unproven: bool,
     person: Option<&super::types::LanPerson>,
+    chat: Option<&super::types::ChatVia>,
 ) -> String {
     let now_secs = agentmux_common::time::now_secs_u64();
     // A held message shows when it was sent, and how long it waited — never
@@ -800,28 +802,36 @@ pub fn wrap_jekt_message_full(
     // Only a proven fire says what proved it: the verdict is the one `TRUST=` reads, never the fact alone.
     let scheduler = scheduler.filter(|_| sig_verified == Some(true) && delivery_tier == "host");
     let job_field = scheduler.map(scheduler_fields).unwrap_or_default();
+    let chat = chat.filter(|_| sig_verified == Some(true) && delivery_tier == "host"); // only a proven chat delivery names its conversation
+    let chat_field = chat.map(|via| format!(" VIA=chat CHAT={}", marker_field(&via.conversation))).unwrap_or_default();
     let files_field = files.map(|f| format!(" FILES={}", f.delivered)).unwrap_or_default();
     // The sender asked for no reply: a reply would only start a turn, and srv refuses one.
     let reply_field = if reply_none { " REPLY=none" } else { "" };
     let files_text = files.map(|f| format!("\n{}", f.text)).unwrap_or_default();
 
     let structured_tag = format!(
-        "[JEKT:FROM={from} TO={target_agent} TIER={effective_tier} DELIVERY={delivery_tier}{held_field} TRUST={trust}{person_field}{job_field}{instance_field}{sig_field}{escalate_field}{files_field}{reply_field} MSGID={msg_id} PRIORITY={priority} TS={ts_secs}]"
+        "[JEKT:FROM={from} TO={target_agent} TIER={effective_tier} DELIVERY={delivery_tier}{held_field} TRUST={trust}{person_field}{job_field}{chat_field}{instance_field}{sig_field}{escalate_field}{files_field}{reply_field} MSGID={msg_id} PRIORITY={priority} TS={ts_secs}]"
     );
 
     let sensitive_warning = sensitive_warning(effective_tier == "sensitive", requires_stop, scheduler.is_some());
     // The header line names the sender in words; only an unproven one needs more than its marker name.
     let shown_from = if unproven { UNPROVEN_FROM_TEXT.to_string() } else { from.clone() };
 
-    let reply_hint = if from_is_agent {
-        format!("Reply: mcp__agentmux__Message (action \"send\", to \"{from}\"), not a built-in SendMessage")
-    } else {
-        "Reply: not available — the sender is not an agent id".to_string()
-    };
+    let reply_hint = reply_hint(chat, from_is_agent.then_some(from.as_str()));
 
     format!(
         "{structured_tag}\n────────────────────────────────────────────────────────────\nFrom: {shown_from} | To: {target_agent} | ts={ts_secs}{sensitive_warning}\n{msg}{files_text}\n────────────────────────────────────────────────────────────\n{reply_hint}\n[/JEKT]"
     )
+}
+
+/// The line under a message that says how to answer it: in the conversation for a chat message (never as a message to the
+/// sender), to the sending agent for a jekt, and not at all for a sender that is no agent id.
+fn reply_hint(chat: Option<&super::types::ChatVia>, agent: Option<&str>) -> String {
+    match (chat, agent) {
+        (Some(via), _) => format!("Reply: mcp__agentmux__Chat (action \"post\", conversation \"{}\")", marker_field(&via.conversation)),
+        (None, Some(from)) => format!("Reply: mcp__agentmux__Message (action \"send\", to \"{from}\"), not a built-in SendMessage"),
+        (None, None) => "Reply: not available — the sender is not an agent id".to_string(),
+    }
 }
 
 /// A WAN message for an agent name pinned to another install opens with a line

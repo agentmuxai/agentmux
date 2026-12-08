@@ -112,15 +112,10 @@ pub async fn run(connection: &str, socket: &Socket, args: &[&str]) -> Result<Out
     probe.run(socket, args).await
 }
 
-/// Start `launch` and read its output, killing it at `timeout`.
-pub(crate) async fn execute(launch: Launch, timeout: Duration) -> Result<Output, RunError> {
+/// The process for `launch`, with the usual sanitizing and no window. Its streams are the caller's.
+fn command_for(launch: &Launch) -> tokio::process::Command {
     let mut command = tokio::process::Command::new(&launch.program);
-    command
-        .args(&launch.args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+    command.args(&launch.args).kill_on_drop(true);
     #[cfg(windows)]
     {
         use agentmux_common::win32::NoWindow;
@@ -131,6 +126,43 @@ pub(crate) async fn execute(launch: Launch, timeout: Duration) -> Result<Output,
     for (key, value) in &launch.env {
         command.env(key, value);
     }
+    command
+}
+
+/// A process that stays running, with its input and output piped: the control-mode client.
+pub(crate) struct Piped {
+    pub stdin: tokio::process::ChildStdin,
+    pub stdout: tokio::process::ChildStdout,
+    /// Held so that dropping it, with the pipes, ends the process.
+    pub child: tokio::process::Child,
+}
+
+/// Starts `launch` with its input and output piped and its error output dropped.
+pub(crate) fn spawn_piped(launch: &Launch) -> Result<Piped, RunError> {
+    let mut command = command_for(launch);
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = command.spawn().map_err(|error| RunError::Spawn {
+        program: launch.program.display().to_string(),
+        detail: error.to_string(),
+    })?;
+    match (child.stdin.take(), child.stdout.take()) {
+        (Some(stdin), Some(stdout)) => Ok(Piped { stdin, stdout, child }),
+        _ => Err(RunError::Io {
+            detail: "its input and output were not piped".to_string(),
+        }),
+    }
+}
+
+/// Start `launch` and read its output, killing it at `timeout`.
+pub(crate) async fn execute(launch: Launch, timeout: Duration) -> Result<Output, RunError> {
+    let mut command = command_for(&launch);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|error| RunError::Spawn {
         program: launch.program.display().to_string(),
         detail: error.to_string(),

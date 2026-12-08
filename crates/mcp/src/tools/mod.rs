@@ -29,6 +29,7 @@ mod browser_sessions;
 mod browser_canvas;
 mod browser_scroll;
 mod browser_zoom;
+mod chat_tool;
 mod cron;
 mod desktop;
 mod drone_tool;
@@ -319,6 +320,7 @@ pub(crate) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         desktop,
         sensitive_tool,
         drone_tool,
+        chat_tool,
         google_tool,
         zoom_tool,
         notify_tool
@@ -338,6 +340,7 @@ mod tests {
         ("agents_tool", include_str!("agents_tool.rs")),
         ("app_tool", include_str!("app_tool.rs")),
         ("browser_tool", include_str!("browser_tool.rs")),
+        ("chat_tool", include_str!("chat_tool.rs")),
         ("desktop", include_str!("desktop.rs")),
         ("drone_tool", include_str!("drone_tool.rs")),
         ("google_tool", include_str!("google_tool.rs")),

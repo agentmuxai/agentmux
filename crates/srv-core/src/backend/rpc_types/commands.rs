@@ -499,6 +499,9 @@ pub const COMMAND_AGENT_SEND: &str = "agent.send";
 pub const COMMAND_AGENT_STOP_API: &str = "agent.stop";
 /// Start an agent that has no pane (always-available agents; not available yet).
 pub const COMMAND_AGENT_START: &str = "agent.start";
+/// The person's answer to a first prompt held because the model asked for is local and the harness would run a hosted
+/// one instead (#49491).
+pub const COMMAND_AGENT_MODEL_CHOICE: &str = "agent.modelChoice";
 /// Every created agent with its runtime state (`server::agent_runtime`).
 pub const COMMAND_AGENTRUNTIME_LIST: &str = "agentruntime.list";
 pub const COMMAND_AGENT_STATUS: &str = "agent.status";

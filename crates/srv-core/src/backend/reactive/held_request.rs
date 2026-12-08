@@ -33,7 +33,9 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
         req.wan_instance = serde_json::from_value(wan["instance"].clone()).ok();
         req.wan_verified = (wan["verified"] == true && req.wan_instance.is_some()).then_some(true);
     }
-    req.sig_verified = row.sig_verified;
+    // A message from a Chat conversation is never replayed as proven, whatever the row says: it comes back as an ordinary
+    // jekt from a sender that only names itself (the chat fact is not stored, and nothing else proves the sender).
+    req.sig_verified = if row.source_agent == crate::backend::reactive::types::CHAT_SENDER { None } else { row.sig_verified };
     // Not restored: reagent verification is WAN-only and no held row carries a
     // real reagent verdict (a verified WAN peer is held on its `wan_verified`
     // verdict, restored above), and a replayed `Some(true)` without its key id
@@ -127,6 +129,7 @@ pub fn held_marker(row: &HeldJekt, files: Option<&FilesDelivery>) -> HeldMarker 
         req.scheduler_fire.as_ref(),
         req.unproven,
         None, // a message from another person is never held
+        req.chat.as_ref(),
     );
     HeldMarker { marker, requires_stop, effective_tier }
 }

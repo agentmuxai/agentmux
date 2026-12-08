@@ -5,12 +5,15 @@
 //! the conversation store (`backend/storage/chat.rs`), and the one event (`chat:changed`) that tells every window
 //! something changed, so the pane never polls.
 //!
-//! Window only. A person's call is made as the local person; an agent reaches Chat through its own tool (a later PR),
-//! which goes through the same store rules. An agent's connection is refused here, whoever it claims to be.
+//! Window only. A person's call is made as the local person; an agent reaches Chat through its own tool
+//! (`chat_agent.rs`, `POST /api/v1/chat/:action`), which goes through the same store rules. An agent's connection is
+//! refused here, whoever it claims to be, so `chat.post` is the one place a message is made as the person: the only
+//! source of the person's chat mark (`chat_bridge.rs`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::backend::chat::bridge::Sender;
 use crate::backend::agent_runtime_state::AgentRuntimeState;
 use crate::backend::chat::{
     local_person, presence_of_agent, ChatChangedEvent, ChatConversation, ChatConversationKind, ChatError, ChatListResult, ChatMessage,
@@ -46,17 +49,19 @@ fn shared_presence() -> Arc<PresenceTracker> {
 pub(crate) struct ChatHandle {
     store: Arc<Store>,
     broker: Arc<Broker>,
+    state: AppState,
     presence: Arc<PresenceTracker>,
 }
 
 impl ChatHandle {
     pub(crate) fn new(state: &AppState) -> Self {
-        Self { store: state.mstore.clone(), broker: state.broker.clone(), presence: shared_presence() }
+        Self { store: state.mstore.clone(), broker: state.broker.clone(), state: state.clone(), presence: shared_presence() }
     }
 
-    /// Tell the windows about a change in `conversation`, with `me`'s counts as they are now.
-    pub(crate) fn changed(&self, me: &ChatPrincipal, conversation: &str, message_id: Option<&str>, conversation_changed: bool) {
-        let counts = self.store.chat_unread(conversation, me).unwrap_or(ChatUnread { conversation: conversation.to_string(), unread: 0, mentions: 0 });
+    /// Tell the windows about a change in `conversation`, with the local person's counts as they are now (whoever made the
+    /// change: the windows show the person's). The event names the message; the pane reads it with `chat.message`.
+    pub(crate) fn changed(&self, _by: &ChatPrincipal, conversation: &str, message_id: Option<&str>, conversation_changed: bool) {
+        let counts = self.store.chat_unread(conversation, &local_person()).unwrap_or(ChatUnread { conversation: conversation.to_string(), unread: 0, mentions: 0 });
         let event = ChatChangedEvent {
             conversation: conversation.to_string(),
             message_id: message_id.map(str::to_string),
@@ -94,12 +99,14 @@ impl ChatHandle {
         self.store.chat_message(&cmd.message_id, me)
     }
 
-    pub(crate) fn post(&self, me: &ChatPrincipal, cmd: CommandChatPostData) -> Result<ChatMessage, ChatError> {
-        self.post_new(me, cmd).map(|(message, _)| message)
+    /// Store `cmd` as `me`'s message and wake the agents it addresses. `sender` is what the route proved (the window's
+    /// proof, or an agent's token): the bridge decides from it and not from the message.
+    pub(crate) fn post(&self, me: &ChatPrincipal, sender: Sender, cmd: CommandChatPostData) -> Result<ChatMessage, ChatError> {
+        self.post_new(me, sender, cmd).map(|(message, _)| message)
     }
 
     /// `post`, and whether the message is new: the same `client_id` again answers the stored one (false).
-    pub(crate) fn post_new(&self, me: &ChatPrincipal, cmd: CommandChatPostData) -> Result<(ChatMessage, bool), ChatError> {
+    pub(crate) fn post_new(&self, me: &ChatPrincipal, sender: Sender, cmd: CommandChatPostData) -> Result<(ChatMessage, bool), ChatError> {
         let new = NewMessage {
             body: cmd.body,
             reply_to: cmd.reply_to,
@@ -113,7 +120,7 @@ impl ChatHandle {
             if self.presence.stopped_typing(&message.conversation, me) {
                 self.publish_presence(&message.conversation); // a message ends the typing hint
             }
-            crate::backend::chat::bridge::on_posted(&message, me);
+            super::chat_bridge::posted(&self.state, sender, &message);
             self.changed(me, &cmd.conversation, Some(&message.id), false);
         }
         Ok((message, inserted))
@@ -285,7 +292,7 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
             // The person's own `@drone run <name>` (spec 3.6): refused before anything is stored when it can't run, started once
             // after the post is stored (a retry of the same post starts nothing).
             let drone = super::chat_drones::before_post(&st, &cmd.conversation, &cmd.body)?;
-            let (message, inserted) = h.post_new(&me, cmd).map_err(shown)?;
+            let (message, inserted) = h.post_new(&me, Sender::LocalPerson, cmd).map_err(shown)?;
             if let (Some(drone), true) = (drone, inserted) {
                 super::chat_drones::start_run(&st, &drone, &message.conversation, &message.id).await;
             }
