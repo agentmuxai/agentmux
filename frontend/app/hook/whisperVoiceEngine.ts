@@ -121,7 +121,7 @@ interface WhisperState {
     segmentStart: number;
 
     // Chunks are uploaded the moment they are cut, and their text is applied in spoken order whichever answer
-    // arrives first (reagent P1 #1623: posting concurrently and applying as answers came scrambled the composer).
+    // arrives first: applying answers as they came scrambled the composer (#1623).
     ordered: ReturnType<typeof createOrdered>;
     /** Chunks sent whose text is not in yet: the "…" placeholder shows while there are any. */
     pending: number;
