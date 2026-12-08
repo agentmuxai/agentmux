@@ -160,7 +160,11 @@ pub fn service_reachable(data_dir: &std::path::Path, dir_hash: &str) -> bool {
         return false;
     };
     let addr: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
-    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(400)).is_ok()
+    let reachable = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(400)).is_ok();
+    if reachable {
+        crate::host_restart::host_reachable();
+    }
+    reachable
 }
 
 /// Forward a tray action to the host, retrying while the failure is
