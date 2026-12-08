@@ -29,9 +29,11 @@ listing() {
         if [ -L "$p" ]; then echo "link ${p#.} -> $(readlink "$p")"; else echo "$(stat -c '%a' "$p") $(sha256sum < "$p" | cut -d' ' -f1) ${p#.}"; fi
     done)
 }
-# Paths that differ between the two on purpose, one per line. None today: the desktop entries are made from the same templates with the
-# same channel and version, and the wrapper is the same text. Add a path here only with the reason beside it.
-ALLOWED_TO_DIFFER=()
+# Paths that differ between the two on purpose, one per line, each with its reason beside it.
+ALLOWED_TO_DIFFER=(
+    # fpm writes a changelog for dpkg into the .deb (the first run, on v0.60.62, found it the only difference); an Arch package carries none.
+    /usr/share/doc/agentmux/changelog.gz
+)
 
 drop_allowed() {
     local p

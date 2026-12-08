@@ -91,7 +91,9 @@ pacman -Qip "$PKG" | grep -qE "^Version +: ${VERSION}-1$" || { echo "build-arch-
 echo "::group::namcap"
 namcap "$PKG" | tee "$WORK/namcap.txt" || true
 echo "::endgroup::"
-if grep -E '^agentmux E:' "$WORK/namcap.txt"; then
+# The one error namcap gives that is meant: the runtime lives under /opt/agentmux, as in the .deb and the .rpm (one layout on every
+# distribution, which the install helper and the updater rely on), and namcap wants ELF files under /usr.
+if grep -E '^agentmux E:' "$WORK/namcap.txt" | grep -vF "ELF files outside of a valid path ('opt/')"; then
     echo "build-arch-package: namcap reports errors (above)" >&2
     exit 1
 fi
