@@ -1,0 +1,30 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+@use "../../../element/ui/line";
+
+// A local→hosted model fallback holds the first prompt until the person answers (#49491): name both models and offer
+// the two answers. Warning-toned: what the person picked is not what would run, and nothing has been sent yet.
+.agent-view {
+    .agent-model-choice-panel {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-1);
+        margin: var(--space-1) 0 var(--space-0-5);
+        padding: var(--space-1) var(--space-2);
+        @include line.notice(warning, $text: var(--main-text-color), $line: var(--warning-line-strong));
+        border-radius: 0;
+        font-size: var(--text-sm);
+        flex-shrink: 0;
+    }
+
+    .agent-model-choice-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-1);
+    }
+
+    .agent-model-choice-error {
+        color: var(--error-text-color);
+    }
+}

@@ -116,6 +116,8 @@ import type { CommandAgentDefCreateFromTemplateData } from "@/types/rpc/CommandA
 import type { CommandAgentDefHideData } from "@/types/rpc/CommandAgentDefHideData";
 import type { CommandAgentInputData } from "@/types/rpc/CommandAgentInputData";
 import type { CommandAgentLastRuntimeData } from "@/types/rpc/CommandAgentLastRuntimeData";
+import type { CommandAgentModelChoiceData } from "@/types/rpc/CommandAgentModelChoiceData";
+import type { CommandAgentModelChoiceResult } from "@/types/rpc/CommandAgentModelChoiceResult";
 import type { CommandAgentMoveHereData } from "@/types/rpc/CommandAgentMoveHereData";
 import type { CommandAgentMoveStatusData } from "@/types/rpc/CommandAgentMoveStatusData";
 import type { CommandAgentMoveToComputerData } from "@/types/rpc/CommandAgentMoveToComputerData";
@@ -3645,6 +3647,14 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<AgentModelSwitchResult> {
     return client.rpcCall("agent.model.switch", data, { timeout: 120000, ...opts });
+  },
+  // command "agent.modelChoice"
+  AgentModelChoiceCommand(
+    client: RpcClient,
+    data: CommandAgentModelChoiceData,
+    opts?: RpcOpts
+  ): Promise<CommandAgentModelChoiceResult> {
+    return client.rpcCall("agent.modelChoice", data, opts);
   },
   // command "agent.spend"
   AgentSpendCommand(client: RpcClient, data: AgentSpendReq, opts?: RpcOpts): Promise<AgentSpendResult> {

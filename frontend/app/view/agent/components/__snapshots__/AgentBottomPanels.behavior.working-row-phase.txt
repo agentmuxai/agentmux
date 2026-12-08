@@ -11,6 +11,7 @@ readSwarmSummary({"model":"sonnet"})
     <span data-cb=onUseTerminal>
       "onUseTerminal"
   <div class=agent-request-stack>
+    <div data-stand=ModelChoicePanel data-props={"blockId":"\"blk-1\"","meta":"<fn>"}>
     <div data-stand=AgentDecisionPanel data-props={"onDecide":"<fn>","onDefer":"<fn>","pending":"[]"}>
       <span data-cb=onDecide>
         "onDecide"
@@ -61,6 +62,7 @@ readSwarmSummary({"model":"sonnet"})
     <span data-cb=onUseTerminal>
       "onUseTerminal"
   <div class=agent-request-stack>
+    <div data-stand=ModelChoicePanel data-props={"blockId":"\"blk-1\"","meta":"<fn>"}>
     <div data-stand=AgentDecisionPanel data-props={"onDecide":"<fn>","onDefer":"<fn>","pending":"[]"}>
       <span data-cb=onDecide>
         "onDecide"
@@ -111,6 +113,7 @@ readSwarmSummary({"model":"sonnet"})
     <span data-cb=onUseTerminal>
       "onUseTerminal"
   <div class=agent-request-stack>
+    <div data-stand=ModelChoicePanel data-props={"blockId":"\"blk-1\"","meta":"<fn>"}>
     <div data-stand=AgentDecisionPanel data-props={"onDecide":"<fn>","onDefer":"<fn>","pending":"[]"}>
       <span data-cb=onDecide>
         "onDecide"
@@ -161,6 +164,7 @@ readSwarmSummary({"model":"sonnet"})
     <span data-cb=onUseTerminal>
       "onUseTerminal"
   <div class=agent-request-stack>
+    <div data-stand=ModelChoicePanel data-props={"blockId":"\"blk-1\"","meta":"<fn>"}>
     <div data-stand=AgentDecisionPanel data-props={"onDecide":"<fn>","onDefer":"<fn>","pending":"[]"}>
       <span data-cb=onDecide>
         "onDecide"
