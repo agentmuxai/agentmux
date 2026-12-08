@@ -109,6 +109,17 @@ export function createOrdered(): { submit: (work: Promise<string | null>, apply:
     };
 }
 
+/**
+ * "Send it" at the end of what was said is a command, not words, when it stands as a sentence of its own: the whole
+ * chunk, or after a full stop, question mark or exclamation mark. "Tell it to send it" keeps its words.
+ */
+export function splitSendIt(text: string): { text: string; send: boolean } {
+    const t = text.trim();
+    const m = /(^|[.!?]['")\]]*\s+)send\s+it\s*[.!?]*$/i.exec(t);
+    if (!m) return { text, send: false };
+    return { text: t.slice(0, m.index + m[1].trimEnd().length), send: true };
+}
+
 /** Joins what chunks said into the composer's text: one space between, none doubled. */
 export function joinText(before: string, next: string): string {
     const a = before.trimEnd();

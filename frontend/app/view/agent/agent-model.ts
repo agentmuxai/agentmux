@@ -140,6 +140,11 @@ export class AgentViewModel {
         return {
             appendFinal: (text: string) => target.current?.appendFinal(text),
             setInterim: (text: string) => target.current?.setInterim(text),
+            // Only while the composer is on screen and can send.
+            get submit() {
+                const send = target.current?.submit;
+                return send ? () => send() : undefined;
+            },
             // The composer says it, beside the mic (VoiceSetupNotice.tsx), while it is on screen.
             get showsSetupNotice() {
                 return target.current != null;

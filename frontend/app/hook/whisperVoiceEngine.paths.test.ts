@@ -1247,3 +1247,75 @@ describe("the level the mic button shows", () => {
         expect(session.level!()).toBe(0);
     });
 });
+
+describe("saying send it", () => {
+    /** A pane that can send, as the composer can. */
+    const sendable = (session: ReturnType<typeof open>["session"]) => {
+        const submit = vi.fn();
+        const handle = { ...makeHandle(), submit };
+        session.registerPane("blk", handle);
+        return { handle, submit };
+    };
+    const say = async (text: string) => {
+        fetchMock.mockImplementationOnce(async () => okJson({ text }));
+        wavUtterance();
+        await flush();
+    };
+
+    it("adds the words before it, then sends", async () => {
+        const { session } = open(true);
+        const { handle, submit } = sendable(session);
+        session.toggleListening();
+        await flush();
+        await say("Fix the login bug. Send it.");
+        expect(handle.appendFinal).toHaveBeenCalledWith("Fix the login bug.");
+        expect(submit).toHaveBeenCalledTimes(1);
+        expect(handle.appendFinal.mock.invocationCallOrder[0]).toBeLessThan(submit.mock.invocationCallOrder[0]);
+    });
+
+    it("sends what an earlier chunk said when the last one is only send it, without sending the placeholder", async () => {
+        const { session } = open(true);
+        const { handle, submit } = sendable(session);
+        session.toggleListening();
+        await flush();
+        await say("Fix the login bug.");
+        expect(submit).not.toHaveBeenCalled();
+        await say("Send it.");
+        expect(handle.appendFinal).toHaveBeenCalledTimes(1);
+        expect(submit).toHaveBeenCalledTimes(1);
+        // The "…" the chunk showed is taken out of the box before it is sent.
+        const cleared = handle.setInterim.mock.calls.map((c, i) => (c[0] === "" ? handle.setInterim.mock.invocationCallOrder[i] : -1));
+        const shown = handle.setInterim.mock.calls.map((c, i) => (c[0] === "…" ? handle.setInterim.mock.invocationCallOrder[i] : -1));
+        const placeholderAt = Math.max(...shown);
+        expect(cleared.some((order) => order > placeholderAt && order < submit.mock.invocationCallOrder[0])).toBe(true);
+    });
+
+    it("keeps the words in a pane that cannot send, such as a terminal", async () => {
+        const { handle } = await listen(true);
+        await say("Fix the login bug. Send it.");
+        expect(handle.appendFinal).toHaveBeenCalledWith("Fix the login bug. Send it.");
+    });
+
+    it("does not send for send it in the middle of a sentence", async () => {
+        const { session } = open(true);
+        const { handle, submit } = sendable(session);
+        session.toggleListening();
+        await flush();
+        await say("Tell it to send it");
+        expect(handle.appendFinal).toHaveBeenCalledWith("Tell it to send it");
+        expect(submit).not.toHaveBeenCalled();
+    });
+
+    it("still adds the text when the pane's send throws", async () => {
+        const { session } = open(true);
+        const { handle, submit } = sendable(session);
+        submit.mockImplementation(() => {
+            throw new Error("closed");
+        });
+        session.toggleListening();
+        await flush();
+        await say("Fix it. Send it.");
+        expect(handle.appendFinal).toHaveBeenCalledWith("Fix it.");
+        expect(handle.setInterim).toHaveBeenLastCalledWith("");
+    });
+});
