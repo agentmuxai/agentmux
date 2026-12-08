@@ -4,9 +4,13 @@ getAutostartStatus
   <div class="ui-field ui-field--compact">
     <div class="ui-field-compact-anchor">
       <div class="ui-field-compact-row">
-        <label id="ui-field-label-cl-N" class="ui-field-label">
-          "Start at login"
-        <span class="setting-saved" role="status" aria-live="polite">
+        <div class="ui-field-heading">
+          <label id="ui-field-label-cl-N" class="ui-field-label">
+            "Start at"
+            <span class="ui-field-label-tail">
+              "login"
+              <button type="button" class="ui-field-info" aria-hidden="true">
+          <span class="setting-saved" role="status" aria-live="polite">
         <div class="ui-field-control">
           <div class="setting-control-pair">
             <span data-stand="Button" data-cb="onClick">
@@ -14,8 +18,6 @@ getAutostartStatus
             <div data-stand="ToggleControl" data-checked="true">
               <span data-cb="onChange">
                 "toggle"
-        <button type="button" class="ui-field-info" aria-hidden="true">
-          "i"
     <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
       "Start at login is on, but macOS is waiting for you to allow AgentMux in System Settings > General > Login Items & Extensions."
 == Open Login Items
@@ -26,15 +28,17 @@ openLoginItems
   <div class="ui-field ui-field--compact">
     <div class="ui-field-compact-anchor">
       <div class="ui-field-compact-row">
-        <label id="ui-field-label-cl-N" class="ui-field-label">
-          "Start at login"
-        <span class="setting-saved" role="status" aria-live="polite">
+        <div class="ui-field-heading">
+          <label id="ui-field-label-cl-N" class="ui-field-label">
+            "Start at"
+            <span class="ui-field-label-tail">
+              "login"
+              <button type="button" class="ui-field-info" aria-hidden="true">
+          <span class="setting-saved" role="status" aria-live="polite">
         <div class="ui-field-control">
           <div class="setting-control-pair">
             <div data-stand="ToggleControl" data-checked="true">
               <span data-cb="onChange">
                 "toggle"
-        <button type="button" class="ui-field-info" aria-hidden="true">
-          "i"
     <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
       "Start AgentMux in the tray when you log in, without opening a window. The tray icon's menu has the same switch."

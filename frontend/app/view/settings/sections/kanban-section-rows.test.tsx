@@ -46,8 +46,8 @@ describe("Kanban behaviour rows", () => {
     it("says what each does, under a Behaviour heading", () => {
         render(() => <KanbanBehaviourRows />);
         expect(screen.getByText("Behaviour")).toBeTruthy();
-        expect(screen.getByText("Close a task when its PR merges")).toBeTruthy();
-        expect(screen.getByText("Review limit")).toBeTruthy();
+        expect(screen.getByText((_, el) => el?.classList.contains("ui-field-label") && el.textContent === "Close a task when its PR merges")).toBeTruthy();
+        expect(screen.getByText((content, el) => content === "Review limit" || (el?.classList.contains("ui-field-label") && el.textContent === "Review limit"))).toBeTruthy();
         expect(screen.getByText(/the stage that shows Review turns amber/)).toBeTruthy();
     });
 

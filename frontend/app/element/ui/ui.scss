@@ -474,15 +474,37 @@
     gap: var(--space-1-5) var(--space-3);
     min-width: 0;
 
-    > .ui-field-label {
+    > .ui-field-heading {
+        display: flex;
+        align-items: center;
+        gap: var(--space-1-5);
+        // The heading's room, as the label's used to be: a wide control still wraps under it in a narrow form (a drone
+        // node's, a vault form's). A Settings row, which asks for `info="heading"`, sets 0 so a row never wraps.
         flex: 1 1 140px;
         min-width: 0;
+
+        > .ui-field-label {
+            flex: 0 1 auto;
+            min-width: 0;
+        }
+    }
+
+    // The heading's mark joins the label's last word (a Field that asks for `info="heading"`), so the two wrap down
+    // together and the mark is never alone on a line of its own.
+    .ui-field-label-tail {
+        white-space: nowrap;
     }
 
     > .ui-field-control {
         flex: 0 1 auto;
         align-items: flex-end;
     }
+}
+
+// A ghosted heading is only the control's hidden name, so it takes no box at all: no flex slot, no column gap, and no
+// drone node's 58px column in front of a text input. The row is the control and its mark, as it was before the wrapper.
+.ui-field--ghosted .ui-field-compact-row > .ui-field-heading {
+    display: contents;
 }
 
 // The heading is the control's ghost text: the control takes the row.
@@ -529,6 +551,11 @@
     border: 1px solid currentColor;
     border-radius: 50%;
     cursor: help;
+
+    // Drawn rather than text, so the mark adds no text to a label it sits in (a heading's last word).
+    &::before {
+        content: "i";
+    }
 }
 
 .ui-field-tip {
