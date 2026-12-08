@@ -3,7 +3,8 @@
 
 //! `agent.modelChoice`: the person's answer to a first prompt held because the model the pane asked for is local and the
 //! harness would run a hosted model instead (#49491). "Use hosted" sends the held prompt on the hosted model for this
-//! run; "Stop" leaves it unsent. Both clear the pane's choice.
+//! run; "Stop" leaves it unsent and stops the agent, so no later message reaches the hosted model either. Both clear the
+//! pane's choice.
 //!
 //! Only the window may call it: sending the person's prompt to a hosted model is their decision, not an agent's.
 

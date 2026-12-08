@@ -994,19 +994,23 @@ impl AcpController {
         publish_model_choice(self.mstore.as_ref(), self.event_bus.as_ref(), &self.block_id, choice);
     }
 
-    /// The person's answer to a held local→hosted model choice: `accept` sends the held first prompt on the hosted model
-    /// the harness runs, `stop` leaves it unsent. Both clear the choice. Answers whether a prompt was sent.
+    /// The person's answer to a held local→hosted model choice: `accept` sends the held prompt on the hosted model the
+    /// harness runs; `stop` sends nothing and stops the agent, so a later message cannot reach the hosted model either.
+    /// The queued messages stay for the next start (the hold is re-armed there if the pane still asks for the local
+    /// model). Answers whether a prompt was sent.
     pub fn resolve_model_choice(&self, accept: bool) -> Result<bool, String> {
         let session_id = {
             let mut inner = self.inner.lock().unwrap();
             inner.pending_model_choice.take().ok_or_else(|| "no model choice is waiting on this agent".to_string())?;
             inner.session_id.clone()
         };
-        self.write_model_choice(None);
         if !accept {
-            self.inner.lock().unwrap().pending_prompt = None;
+            // The held prompt is not sent, and the agent is stopped: leaving the hosted session open would let the
+            // next message go to the hosted provider, which is what this choice exists to prevent (#49491).
+            self.stop(true, STATUS_DONE)?;
             return Ok(false);
         }
+        self.write_model_choice(None);
         let Some(sid) = session_id else { return Ok(false) };
         let mut inner = self.inner.lock().unwrap();
         flush_held_prompt(

@@ -277,15 +277,21 @@ async fn a_local_to_hosted_fallback_holds_the_first_prompt_until_the_person_acce
     assert_eq!(model_choice_meta(&store, &block_id), serde_json::Value::Null, "the panel is cleared");
 }
 
-/// "Stop" leaves the prompt unsent and drops it; the pane's panel is cleared.
+/// "Stop" sends nothing and stops the hosted session, so a later message cannot reach the hosted model either. What
+/// was queued stays for the next start, where the hold is armed again if the pane still asks for the local model.
 #[tokio::test]
-async fn a_local_to_hosted_fallback_leaves_the_prompt_unsent_when_the_person_stops() {
+async fn a_local_to_hosted_fallback_stops_the_agent_without_sending_the_prompt() {
     let (c, r, mut rx, store, block_id) = local_choice_setup();
     r.handle_line(grok_rows()[0].clone());
     assert!(!c.resolve_model_choice(false).unwrap());
-    assert!(rx.try_recv().is_err(), "stop sends nothing");
-    assert!(c.inner.lock().unwrap().pending_prompt.is_none(), "the prompt is dropped");
+    let mut sent = Vec::new();
+    while let Ok(line) = rx.try_recv() {
+        sent.push(line);
+    }
+    assert!(sent.iter().all(|line| !line.contains("session/prompt")), "stop sends no prompt: {sent:?}");
+    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("hello"), "the queued prompt is kept for the next start");
     assert!(c.inner.lock().unwrap().pending_model_choice.is_none());
+    assert!(!c.is_running(), "the hosted session is stopped");
     assert_eq!(model_choice_meta(&store, &block_id), serde_json::Value::Null);
 }
 

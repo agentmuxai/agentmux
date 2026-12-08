@@ -75,7 +75,7 @@ export const ModelChoicePanel = (props: ModelChoicePanelProps): JSX.Element => {
                         >
                             {answering() === "accept_hosted" ? "Sending…" : `Use ${choice().hosted} this time`}
                         </Button>
-                        <Button density="compact" disabled={answering() !== null} onClick={() => void answer("stop")} title="Leave the prompt unsent">
+                        <Button density="compact" disabled={answering() !== null} onClick={() => void answer("stop")} title="Leave the prompt unsent and stop the agent">
                             Stop
                         </Button>
                     </div>
