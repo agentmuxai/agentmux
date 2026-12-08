@@ -254,7 +254,7 @@
 213 frontend/app-init.ts::initAppInner
 163 frontend/app-init.ts::initHostNewWindow
 207 frontend/app-init.ts::initMux
-347 frontend/app/block/block.tsx::Block
+346 frontend/app/block/block.tsx::Block
 136 frontend/app/block/block.tsx::BlockFull
 262 frontend/app/block/blockframe.tsx::BlockFrame_Header
 114 frontend/app/block/blockutil.tsx::ConnectionButton

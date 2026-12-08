@@ -25,7 +25,7 @@ import { getApi } from "@/util/app-api";
 import { PaneLoadingCover } from "@/app/element/PaneLoadingCover";
 import { registerPaneMounted } from "@/app/store/pane-content-holds";
 import { createPaneReadiness, PANE_REVEAL_BOUND_MS, type PaneReadinessPhase } from "@/app/store/pane-readiness";
-import { useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
+import { keepInactiveTabsLaidOut, useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
 import { ErrorBoundary } from "@/element/errorboundary";
 import { CenteredDiv } from "@/element/quickelems";
 import { NodeModel, useDebouncedNodeInnerRect } from "@/layout/index";
@@ -33,7 +33,7 @@ import { afterControlPaint } from "@/layout/lib/controls/controlPath";
 import { counterInc } from "@/store/global";
 import { getBlockComponentModel, registerBlockComponentModel, unregisterBlockComponentModel } from "@/store/block-component-registry";
 import { getMuxObjectAtom, makeORef, useMuxObjectValue } from "@/store/mos";
-import { giveBlockFocus } from "@/app/store/focusManager";
+import { focusBlockAfterShown, giveBlockFocus } from "@/app/store/focusManager";
 import { focusedBlockId } from "@/util/focusutil";
 import { isBlank, useAtomValueSafe } from "@/util/util";
 import clsx from "clsx";
@@ -432,20 +432,16 @@ function BlockFull({ nodeModel, viewModel, covered, bodyOpen }: FullBlockProps &
 
 type Activatable = { onActivate?: () => void; onDeactivate?: () => void };
 
-/** After the shown frame has painted. focus() in the show's own task, or in that
- *  frame's animation callbacks (they run before paint), forces a document style recalc. */
-function focusAfterShownFrame(blockId: string, stillThere: () => boolean): void {
-    // The frame callback is still before paint. The timer is the task after it.
-    requestAnimationFrame(() => setTimeout(() => {
-        if (stillThere()) giveBlockFocus(blockId);
-    }, 0));
-}
-
 /** Fires a pane tab's activate and deactivate from the one visibility signal, and focuses a focused pane. */
-function watchPaneActivation(visibility: () => string, viewModel: () => Activatable | null | undefined, blockId: string, focused: () => boolean): () => void {
+function watchPaneActivation(viewModel: () => Activatable | null | undefined, blockId: string, focused: () => boolean): () => void {
+    const visibility = usePaneTabVisibility(blockId);
+    const displayed = useWindowTabDisplayed();
     let activeVm: Activatable | null = null;
-    let sawWindowHidden = false;
+    let wasDisplayed: boolean | null = null;
+    let cancelFocus: (() => void) | null = null;
     const deactivate = () => {
+        cancelFocus?.();
+        cancelFocus = null;
         const vm = activeVm;
         activeVm = null;
         vm?.onDeactivate?.();
@@ -453,20 +449,32 @@ function watchPaneActivation(visibility: () => string, viewModel: () => Activata
     createEffect(() => {
         const vm = viewModel();
         const vis = visibility();
-        const active = vm != null && vis === "active";
-        const fromWindow = active && sawWindowHidden;
-        sawWindowHidden = vis === "windowHidden";
+        const nowDisplayed = displayed();
+        // Only the flip that shows this window tab. A pane tab inside a tab
+        // already on screen, and the first mount, stay synchronous.
+        const becameShown = wasDisplayed === false && nowDisplayed;
+        wasDisplayed = nowDisplayed;
+        const active = vm != null && vis === "active" && nowDisplayed;
         if (activeVm === (active ? vm : null)) return;
         untrack(() => {
             deactivate();
             if (!active || vm == null) return;
             activeVm = vm;
             vm.onActivate?.();
-            // Caret guard, the data-pane-focus and dummy fallbacks, and the retry
-            // for a view still mounting. Not a bare giveFocus().
             if (!focused()) return;
-            if (fromWindow) focusAfterShownFrame(blockId, () => visibility() === "active" && focused());
-            else giveBlockFocus(blockId);
+            if (!becameShown) {
+                giveBlockFocus(blockId);
+                return;
+            }
+            // The visibility style is already applied (it is a render binding).
+            // focus() here would flush that style before the first paint.
+            // A kept-laid-out switch focuses the selected pane after the frame
+            // (workspace.tsx); this effect must not add a second one.
+            if (keepInactiveTabsLaidOut()) return;
+            cancelFocus = focusBlockAfterShown(
+                blockId,
+                () => visibility() === "active" && displayed() && focused(),
+            );
         });
     });
     return () => untrack(deactivate);
@@ -615,7 +623,6 @@ function Block(props: BlockProps): JSX.Element {
     // A preview never activates anything.
     if (!props.preview) {
         onCleanup(watchPaneActivation(
-            usePaneTabVisibility(props.nodeModel.blockId),
             viewModel,
             props.nodeModel.blockId,
             () => !!props.nodeModel.isFocused?.(),
