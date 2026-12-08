@@ -93,3 +93,15 @@ fn the_root_of_the_file_system_is_not_shared_by_a_share_of_a_folder() {
     assert_eq!(fx.read("/etc/passwd"), REFUSED);
     assert_eq!(fx.read("/proc/self/environ"), REFUSED);
 }
+
+#[test]
+fn a_file_with_a_backslash_in_its_name_next_to_a_shared_folder_is_not_in_it() {
+    // On Linux and macOS a backslash is an ordinary character: the file below is one name in the root, not a file in `docs`.
+    let fx = fx();
+    fx.write("docs\secret", b"secret");
+    fx.write("docs/odd\name.md", b"odd");
+    fx.share("docs/");
+    assert_eq!(fx.read(&fx.at("docs\secret")), REFUSED);
+    assert_eq!(file_text(fx.read(&fx.at("docs/odd\name.md"))), "odd", "a backslash inside the folder is just a name");
+    assert!(names(fx.read(&fx.at("docs"))).contains(&"odd\name.md".to_string()));
+}
