@@ -67,6 +67,14 @@ describe("the AgentMux adapter", () => {
         await adapter.stop({});
         expect(asked).toEqual([100]);
     });
+    it("asks every window of the tree to close when the runner gives the tree", async () => {
+        const { adapter, driver } = setup();
+        let asked = null;
+        driver.quit = async (pids) => (asked = pids);
+        await adapter.launch({ driver, portable: "C:/Build", env: {} });
+        await adapter.stop({ tree: [100, 101, 102] });
+        expect(asked).toEqual([100, 101, 102]);
+    });
     it("is never installed by the harness", async () => {
         await expect(setup().adapter.install()).rejects.toThrow(/production build/);
     });

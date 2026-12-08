@@ -71,12 +71,20 @@ describe("the Windows driver", () => {
         expect(q.ok).toBe(false);
         expect(q.reason).toMatch(/AgentMux\.exe, claude\.exe/);
     });
-    it("is not quiet while the processor is busy, and is quiet when it stays low", async () => {
-        const busy = setup(({ script }) => (/PercentProcessorTime/.test(script) ? "35" : procs([[1, 0, "explorer.exe", 1]])));
-        expect((await busy.driver.quiesce({ seconds: 10 })).reason).toMatch(/35% busy/);
-        const calm = setup(({ script }) => (/PercentProcessorTime/.test(script) ? "2" : procs([[1, 0, "explorer.exe", 1]])));
-        expect(await calm.driver.quiesce({ seconds: 10 })).toEqual({ ok: true, reason: null });
-        expect(calm.state.t).toBeGreaterThanOrEqual(1000 + 10000);
+    it("is not quiet while the processor is busy on average, and is quiet when it stays low, with the load read in one process", async () => {
+        const load = (samples) => ({ script }) => (/PerformanceCounter/.test(script) ? JSON.stringify(samples) : procs([[1, 0, "explorer.exe", 1]]));
+        const busy = setup(load([30, 40, 35]));
+        expect((await busy.driver.quiesce({ seconds: 3 })).reason).toMatch(/averaged 35\.0% busy over 3 s \(peak 40%\)/);
+        const calm = setup(load([2, 15, 3, 2]));
+        expect(await calm.driver.quiesce({ seconds: 4 })).toEqual({ ok: true, reason: null });
+        const loads = calm.state.calls.filter((c) => /PerformanceCounter/.test(c.script ?? ""));
+        expect(loads).toHaveLength(1);
+        expect(loads[0].script).toContain("1..4");
+        expect(loads[0].options.timeoutMs).toBeGreaterThan(4000);
+    });
+    it("is not quiet when the load could not be read", async () => {
+        const { driver } = setup(({ script }) => (/PerformanceCounter/.test(script) ? "[]" : procs([[1, 0, "explorer.exe", 1]])));
+        expect((await driver.quiesce({ seconds: 3 })).ok).toBe(false);
     });
 
     it("describes the host from what the system says and what the hosts file declares", async () => {

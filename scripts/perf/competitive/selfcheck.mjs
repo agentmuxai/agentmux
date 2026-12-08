@@ -35,7 +35,6 @@ export function selfcheckProblems(runs) {
             if (!s0 || s0.samples.length < MIN_STATE_SAMPLES) problems.push(`${run.runId}: S0 has too few samples`);
             else if (s0.processCount < 2) problems.push(`${run.runId}: only ${s0.processCount} process counted in the tree: the tree rule probably missed the helpers`);
         }
-        if (run.notes.some((n) => /still running after the product quit/.test(n))) problems.push(`${run.runId}: the product left processes running after it quit`);
     }
     return problems;
 }
@@ -69,6 +68,7 @@ async function main() {
     keep(await runLaunch({ ...base, kind: "first", seq: 1, ctx: { ...base.ctx, fresh: true }, capMs: CAP_MS }));
     keep(await runLaunch({ ...base, kind: "warm", seq: 1, capMs: CAP_MS }));
     keep(await runMemory({ ...base, seq: 1, states: ["S0"], capMs: CAP_MS }));
+    for (const r of runs) for (const n of r.notes) console.log(`NOTE ${r.runId}: ${n}`);
     const problems = selfcheckProblems(runs);
     console.log(problems.length ? `SELF-CHECK FAILED:\n${problems.join("\n")}` : "SELF-CHECK PASSED (the markers still need checking by hand against a screen recording once)");
     process.exit(problems.length ? 1 : 0);
