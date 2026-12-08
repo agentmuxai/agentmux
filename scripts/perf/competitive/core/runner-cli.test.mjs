@@ -86,6 +86,12 @@ describe("runCliLaunch", () => {
         expect(typed).toEqual([]);
         expect(driver.state.terminated).toContain(100);
     });
+    it("sends the submit key a moment after the text, when the adapter asks for it", async () => {
+        const { driver, adapter, typed } = cliSetup({ over: { adapter: { terminal: () => ({ promptReady: /ClaudeCodev1[\s\S]*ready\(shift/, prompt: "say hi", submit: "\r", submitAfterMs: 400 }) } } });
+        const { run: r } = await run(driver, adapter);
+        expect(typed).toEqual([{ write: "say hi" }, { write: "\r" }]);
+        expect(r.valid).toBe(true);
+    });
     it("has no end of the reply when only its first words came", async () => {
         const { driver, adapter } = cliSetup({ reply: [[500, "Frame window"]] });
         const { run: r } = await run(driver, adapter, { timeoutMs: 1000 });

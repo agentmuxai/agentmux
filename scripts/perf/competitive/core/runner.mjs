@@ -174,6 +174,10 @@ export async function runCliLaunch(opts) {
         if (t2 != null) {
             const from = term.mark();
             term.write(spec.prompt);
+            if (spec.submit) {
+                await driver.sleep(spec.submitAfterMs ?? 300); // a key that follows the text at once is read as part of a paste by some products
+                term.write(spec.submit);
+            }
             t3 = await term.waitFor(mock.first, { timeoutMs, from });
             await keep("first-token");
             t4 = t3 == null ? null : await term.waitFor(mock.last, { timeoutMs, from });
