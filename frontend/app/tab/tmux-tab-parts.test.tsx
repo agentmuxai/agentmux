@@ -23,14 +23,14 @@ describe("what marks a tab mirrored from tmux", () => {
         const mirrored = render(() => <TmuxChip meta={{ "tmux:session": "work", "tmux:link": "up" }} />);
         const chip = mirrored.container.querySelector(".tab-tmux");
         expect(chip?.textContent).toBe("tmux");
-        expect(chip?.getAttribute("title")).toBe("Mirrored from the tmux session work");
+        expect(chip?.getAttribute("data-hover-tip")).toBe("Mirrored from the tmux session work");
         expect(chip?.classList.contains("tab-tmux-down")).toBe(false);
     });
 
     it("marks the chip and says so over the panes while the link is down", () => {
         const meta = { "tmux:session": "work", "tmux:link": "down" };
         const chip = render(() => <TmuxChip meta={meta} />);
-        expect(chip.container.querySelector(".tab-tmux-down")?.getAttribute("title")).toContain("the link to tmux is down");
+        expect(chip.container.querySelector(".tab-tmux-down")?.getAttribute("data-hover-tip")).toContain("the link to tmux is down");
         cleanup();
         const banner = render(() => <TmuxLinkBanner meta={meta} />);
         expect(banner.container.querySelector(".tmux-link-banner")?.textContent).toContain("The link to the tmux session work is down");

@@ -8,6 +8,7 @@
  */
 
 import { t } from "@/app/i18n/i18n";
+import { tip } from "@/app/element/tip";
 import { Show, type JSX } from "solid-js";
 
 type TabMeta = Record<string, unknown> | undefined;
@@ -30,7 +31,7 @@ export function TmuxChip(props: { meta: TabMeta }): JSX.Element {
                 <span
                     class="tab-tmux"
                     classList={{ "tab-tmux-down": tmuxLinkDown(props.meta) }}
-                    title={t(tmuxLinkDown(props.meta) ? "tmux.chip.down" : "tmux.chip.title", { session: session() })}
+                    {...tip(t(tmuxLinkDown(props.meta) ? "tmux.chip.down" : "tmux.chip.title", { session: session() }))}
                 >
                     {t("tmux.chip")}
                 </span>
