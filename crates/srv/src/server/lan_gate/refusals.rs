@@ -44,7 +44,6 @@ pub(crate) fn note(install_id: &str, reason: &str) {
 }
 
 /// Every machine refused, most recent first.
-#[allow(dead_code)] // read by the Swarm panel of the pairing screens
 pub(crate) fn list() -> Vec<Refused> {
     let mut all: Vec<Refused> = refused().values().cloned().collect();
     all.sort_by_key(|r| std::cmp::Reverse(r.last_at));

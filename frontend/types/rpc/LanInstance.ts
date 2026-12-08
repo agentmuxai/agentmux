@@ -18,6 +18,10 @@ channel: string,
  */
 os: string, 
 /**
+ * The install's WAN instance id as the peer advertises it, a well-formed one only; empty for a peer that predates it. An identifier, never proof (`peer_words::install_id_token`).
+ */
+install_id?: string, 
+/**
  * How the peer is installed (`InstallKind::label`, e.g. `windows-store`); empty when it predates advertising it.
  */
 install: string, 
