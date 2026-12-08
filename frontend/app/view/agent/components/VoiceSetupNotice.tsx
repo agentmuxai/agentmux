@@ -20,9 +20,30 @@ import { openDestination } from "@/app/deeplinks/open";
 const ENGINE = "agentmux://settings/recording#recording.engine";
 const SWITCH = "agentmux://settings/recording#recording.enable_voice_input";
 
+/** A failure that settings cannot fix: the notice says it and offers no settings link. */
+export function voiceFailureIsTransient(gap: Pick<VoiceSetupGap, "missing">): boolean {
+    return gap.missing === "groq-rate-limited" || gap.missing === "groq-unavailable" || gap.missing === "groq-network";
+}
+
+/** The notice's title: what happened, when it is not simply that voice input needs setting up. */
+export function voiceSetupTitle(gap: Pick<VoiceSetupGap, "missing">): string {
+    if (gap.missing === "off") return t("voice.setupNotice.offTitle");
+    if (gap.missing === "groq-key-refused") return "Voice input: Groq refused the key";
+    if (voiceFailureIsTransient(gap)) return "Voice input could not transcribe";
+    return t("voice.notSetUp.title");
+}
+
 /** What is missing, in the person's words. srv's own sentence names settings keys, which only help in a file. */
 export function voiceSetupText(gap: Pick<VoiceSetupGap, "missing">): string {
     switch (gap.missing) {
+        case "groq-key-refused":
+            return "Groq refused the key, so nothing was transcribed. Choose a valid key.";
+        case "groq-rate-limited":
+            return "Groq is limiting requests right now, so nothing was transcribed. Try again in a minute.";
+        case "groq-unavailable":
+            return "Groq is not answering right now, so nothing was transcribed. Try again shortly.";
+        case "groq-network":
+            return "Groq could not be reached, so nothing was transcribed. Check the network connection.";
         case "whisper-cli":
             return "Local Whisper is chosen but its program isn't set: give the path to whisper-cli, or add a Groq key.";
         case "whisper-model":
@@ -52,19 +73,23 @@ export function VoiceSetupNotice(props: { blockId: string }): JSX.Element {
                     tone="warning"
                     icon="microphone-slash"
                     class="agent-voice-setup-notice"
-                    title={g().missing === "off" ? t("voice.setupNotice.offTitle") : t("voice.notSetUp.title")}
+                    title={voiceSetupTitle(g())}
                     actions={
-                        <Button
-                            tone="accent"
-                            onClick={() => void openDestination(g().missing === "off" ? SWITCH : ENGINE, { source: { kind: "person", via: "notice" } })}
-                        >
-                            Open Recording settings
-                        </Button>
+                        <Show when={!voiceFailureIsTransient(g())}>
+                            <Button
+                                tone="accent"
+                                onClick={() => void openDestination(g().missing === "off" ? SWITCH : ENGINE, { source: { kind: "person", via: "notice" } })}
+                            >
+                                Open Recording settings
+                            </Button>
+                        </Show>
                     }
                     onDismiss={dismiss}
                 >
                     {g().missing === "off" ? (
                         <PlaceText k="voice.setupNotice.off" via="notice" />
+                    ) : voiceFailureIsTransient(g()) ? (
+                        voiceSetupText(g())
                     ) : (
                         <>
                             {voiceSetupText(g())} <PlaceText k="voice.notSetUp.where" via="notice" />

@@ -184,7 +184,7 @@ fn prune_stale_shell_integration(current_base: std::path::PathBuf) {
 /// A Groq key left in settings.json as plain text goes into the Vault, and the setting becomes a `vault:<id>`
 /// reference (#47636). Decided from the value alone each start, so it runs once in practice and never leaves a
 /// marker. In the background: the Vault's seal key may need the OS keychain.
-fn move_voice_key_into_vault(identity_store: &Arc<Store>) {
+pub(crate) fn move_voice_key_into_vault(identity_store: &Arc<Store>) {
     let store = identity_store.clone();
     std::thread::spawn(move || {
         let path = backend::config_watcher_fs::resolve_settings_dir().join("settings.json");
