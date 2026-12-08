@@ -71,6 +71,9 @@ jobs:
   build:
     name: Linux x86_64 — AppImage
     runs-on: ubuntu-22.04
+    outputs:
+      ref: ${{ steps.in.outputs.ref }}
+      release_tag: ${{ steps.in.outputs.release_tag }}
     env:
       OUT: ${{ github.workspace }}/artifacts
       CEF_RUNTIME_DIR: ${{ github.workspace }}/cef-runtime
@@ -445,3 +448,14 @@ jobs:
             "${{ steps.pkgs.outputs.rpm_path }}" \
             "${{ steps.pkgs.outputs.tarball_path }}" \
             --repo agentmuxai/agentmux --clobber
+
+  # The Arch Linux package (Arch, Omarchy, Manjaro, EndeavourOS), built from this run's tarball in an archlinux container and compared with
+  # this run's .deb. Its own workflow does the work (docs/specs/SPEC_PACMAN_REPOSITORY_FOR_ARCH_AND_OMARCHY_2026_12_08.md §3). Until a release
+  # has shipped it, a failure there does not stop the other formats (continue-on-error in that workflow).
+  arch-package:
+    name: Linux x86_64 — Arch package
+    needs: build
+    uses: agentmuxai/agentmux/.github/workflows/build-arch-package.yml@main
+    with:
+      ref: ${{ needs.build.outputs.ref }}
+      release-tag: ${{ needs.build.outputs.release_tag }}
