@@ -59,6 +59,8 @@ struct Route {
 fn route_of(method: &Method, path: &str) -> Option<Route> {
     match (method.as_str(), path) {
         ("POST", "/agentmux/reactive/inject") => Some(Route { surface: None, buffered: true, fleet: false }),
+        // A sealed Chat message: the gate checks the surface here, and the handler opens it and decides who speaks.
+        ("POST", "/agentmux/chat/lan") => Some(Route { surface: Some(Surface::Chat), buffered: true, fleet: false }),
         ("POST", "/agentmux/remote/op") => Some(Route { surface: Some(Surface::RemoteOp), buffered: true, fleet: false }),
         // Streamed, never buffered: only the hash the sender signed is checked, and the jekt in it is gated like any other.
         ("POST", "/agentmux/reactive/inject-files") => Some(Route { surface: Some(Surface::Files), buffered: false, fleet: false }),
