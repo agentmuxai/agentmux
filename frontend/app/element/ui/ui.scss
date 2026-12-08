@@ -495,9 +495,10 @@
     }
 }
 
-// A ghosted heading is only the control's hidden name, so it takes no room; the control has the row.
+// A ghosted heading is only the control's hidden name, so it takes no box at all: no flex slot, no column gap, and no
+// drone node's 58px column in front of a text input. The row is the control and its mark, as it was before the wrapper.
 .ui-field--ghosted .ui-field-compact-row > .ui-field-heading {
-    flex: 0 0 auto;
+    display: contents;
 }
 
 // The heading is the control's ghost text: the control takes the row.
