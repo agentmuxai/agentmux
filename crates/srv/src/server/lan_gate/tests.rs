@@ -11,7 +11,7 @@ use axum::http::{Request, StatusCode};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use tower::ServiceExt;
 
-use super::classify::{answers_len_for_test, cached_for_test, classify, classify_from, compat_open, forget_directory_for_test, lookup_allowed_for_test, seed_directory_for_test, Dir, GRACE_SECS};
+use super::classify::{note_excused, answers_len_for_test, cached_for_test, classify, classify_from, compat_open, forget_directory_for_test, lookup_allowed_for_test, seed_directory_for_test, Dir, GRACE_SECS};
 use super::{admit, jekt, Admit};
 use crate::backend::lan::envelope;
 use crate::backend::lan::gate::{PeerState, Surface};
@@ -141,7 +141,7 @@ async fn a_pin_from_before_pairing_is_legacy_for_seven_days_then_unpaired() {
 }
 
 #[tokio::test]
-async fn a_pin_the_directory_says_is_not_the_accounts_is_unpaired_at_once_and_a_lan_pin_counts_too() {
+async fn a_pin_from_before_the_gate_keeps_its_grace_when_the_directory_says_it_is_not_the_accounts_and_a_new_pin_does_not() {
     let (state, _d, wan, _me) = machine();
     let (_, wan_pinned) = peer(8);
     let (_, lan_pinned) = peer(9);
@@ -149,9 +149,27 @@ async fn a_pin_the_directory_says_is_not_the_accounts_is_unpaired_at_once_and_a_
     state.mstore.lan_peer_pubkey_pin_get_or_set("maop", "key").unwrap();
     assert!(state.mstore.lan_pin_bind("maop", "key", &PinInstall { instance_id: lan_pinned.clone(), host_hint: "masty".into() }, now()).unwrap());
     assert_eq!(classify(&state, &lan_pinned).await.state, PeerState::Legacy, "a LAN name pin's install is pinned too");
+    // Signed in, and the directory does not list it: an install trusted before the gate is still usable for the 7 days (section 10), and a
+    // LAN name pin's the same.
     seed_directory_for_test(&wan_pinned, Dir::NotLive);
-    assert_eq!(classify(&state, &wan_pinned).await.state, PeerState::Unpaired, "signed in and not listed: decided at once");
-    forget_directory_for_test(&wan_pinned);
+    seed_directory_for_test(&lan_pinned, Dir::NotLive);
+    assert_eq!(classify(&state, &wan_pinned).await.state, PeerState::Legacy, "trusted before the gate: not on the account is no end to its grace");
+    assert_eq!(classify(&state, &lan_pinned).await.state, PeerState::Legacy);
+    // A pin made after the gate began has no grace: the directory decides at once, and the sentence says what to do.
+    let (_, after) = peer(95);
+    wan.agent_instance_pin_get_or_set("korp", "stable", &after, "gamerlove", now()).unwrap();
+    seed_directory_for_test(&after, Dir::NotLive);
+    let c = classify(&state, &after).await;
+    assert_eq!(c.state, PeerState::Unpaired, "signed in and not listed, pinned after the gate: decided at once");
+    assert!(c.why.contains("not on this account") && c.why.contains("pair it"), "{}", c.why);
+    // And when the grace ends, the same install is unpaired with that sentence.
+    wan.conn_for_test().execute("UPDATE wan_meta SET value = ?1 WHERE key = 'lan_gate_started_at'", rusqlite::params![now() - GRACE_SECS - 60]).unwrap();
+    let c = classify(&state, &wan_pinned).await;
+    assert_eq!(c.state, PeerState::Unpaired, "the grace has ended");
+    assert!(c.why.contains("not on this account"), "{}", c.why);
+    for id in [&wan_pinned, &lan_pinned, &after] {
+        forget_directory_for_test(id);
+    }
 }
 
 #[tokio::test]
@@ -471,6 +489,15 @@ async fn call_from(app: &axum::Router, state: &AppState, method: &str, path: &st
     (status, serde_json::from_slice(&bytes).unwrap_or_default())
 }
 
+/// A refusal of the gate: a 403, and for a remote operation a 200 that carries a refused result (a sender older than the gate reads only a 2xx).
+fn is_refusal(path: &str, status: StatusCode, answer: &serde_json::Value) -> bool {
+    if path == "/agentmux/remote/op" {
+        status == StatusCode::OK && answer["status"] == "refused" && answer["refused_reason"] == "not_paired"
+    } else {
+        status == StatusCode::FORBIDDEN
+    }
+}
+
 #[tokio::test]
 async fn the_lan_routes_answer_an_unpaired_install_nothing_and_my_own_fleet_as_before() {
     let (state, _d, wan, me) = machine();
@@ -480,7 +507,7 @@ async fn the_lan_routes_answer_an_unpaired_install_nothing_and_my_own_fleet_as_b
     wan.lan_pairing_put(&pairing(&own, Relation::Own, "loc:a")).unwrap();
     for (method, path, body) in [("GET", "/agentmux/reactive/agent", ""), ("GET", "/agentmux/reactive/agent-names", ""), ("GET", "/agentmux/agent/holding?agent=x", ""), ("POST", "/agentmux/remote/op", "{}")] {
         let (status, answer) = call(&app, &state, method, path, body, envelope::sign(&seed, method, path, body.as_bytes(), &me, now())).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        assert!(is_refusal(path, status, &answer), "{path}: {status} {answer}");
         assert_eq!(answer["reason"], "not_paired", "{path}");
         let (status, _) = call(&app, &state, method, path, body, envelope::sign(&own_seed, method, path, body.as_bytes(), &me, now())).await;
         assert_ne!(status, StatusCode::FORBIDDEN, "{path}: my own fleet is answered as before");
@@ -496,7 +523,7 @@ async fn another_persons_install_is_listed_and_given_no_operation_and_no_names_y
     wan.lan_pairing_put(&pairing(&id, Relation::Other, "loc:b")).unwrap();
     for (method, path, body, why) in [("POST", "/agentmux/remote/op", "{}", "only send messages"), ("GET", "/agentmux/reactive/agent-names", "", "nothing is shared")] {
         let (status, answer) = call(&app, &state, method, path, body, envelope::sign(&seed, method, path, body.as_bytes(), &me, now())).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        assert!(is_refusal(path, status, &answer), "{path}: {status} {answer}");
         assert!(answer["error"].as_str().unwrap().contains(why), "{path}: {answer}");
     }
 }
@@ -549,7 +576,7 @@ async fn no_envelope_is_never_covered_by_the_grace_except_for_a_host_that_announ
     for (method, path, body) in [("GET", "/agentmux/reactive/agent-names", ""), ("GET", "/agentmux/reactive/agent", ""), ("POST", "/agentmux/remote/op", "{}"), ("POST", "/agentmux/reactive/inject-files", "{}")] {
         for from in [Some("192.0.2.10"), Some("192.0.2.99"), None] {
             let (status, answer) = call_from(&app, &state, method, path, body, vec![], from).await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path} from {from:?} while the grace is open: {answer}");
+            assert!(is_refusal(path, status, &answer), "{method} {path} from {from:?} while the grace is open: {status} {answer}");
         }
         let (status, _) = call_from(&app, &state, method, path, body, vec![], Some("192.0.2.20")).await;
         assert_ne!(status, StatusCode::FORBIDDEN, "{path}: a host that announces no install id is a host from before envelopes");
@@ -574,6 +601,98 @@ async fn no_envelope_is_never_covered_by_the_grace_except_for_a_host_that_announ
     let (status, _) = call_from(&app, &state, "GET", "/agentmux/reactive/agent-names", "", vec![], Some("192.0.2.20")).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "the grace has ended");
 }
+
+/// A machine that took the gate with one install already trusted (pinned before it) and a request with no envelope from `from`, to a route
+/// that was open before the gate.
+async fn old_own_host_asks(app: &axum::Router, state: &AppState, from: &str, method: &str, path: &str) -> (StatusCode, serde_json::Value) {
+    let body = if method == "POST" { "{}" } else { "" };
+    call_from(app, state, method, path, body, vec![], Some(from)).await
+}
+
+// The fleet feed is not here: a caller that is not my own fleet is answered its minimal view (a 200), not refused.
+const BEFORE_THE_GATE: [(&str, &str); 3] = [("POST", "/agentmux/remote/op"), ("POST", "/agentmux/reactive/inject-files"), ("GET", "/agentmux/reactive/agent-names")];
+
+#[tokio::test]
+async fn an_own_host_trusted_before_the_gate_keeps_working_inside_the_grace_without_an_envelope() {
+    let (state, _d, wan, _me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let (_, old) = peer(90);
+    // The install was pinned before the gate; the snapshot of what was trusted then is taken once.
+    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "starpower", now()).unwrap();
+    assert!(compat_open(&state));
+    // It announces its install id (a build between install ids and envelopes does) and sends no envelope.
+    state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.40", &old)]);
+    for (method, path) in BEFORE_THE_GATE {
+        let (status, answer) = old_own_host_asks(&app, &state, "192.0.2.40", method, path).await;
+        assert!(!is_refusal(path, status, &answer), "{method} {path}: a host trusted before the gate keeps working in the grace: {status} {answer}");
+    }
+}
+
+#[tokio::test]
+async fn an_own_host_trusted_before_the_gate_is_refused_without_an_envelope_once_the_grace_has_ended() {
+    let (state, _d, wan, _me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let (_, old) = peer(91);
+    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "starpower", now()).unwrap();
+    assert!(compat_open(&state));
+    state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.41", &old)]);
+    let (status, answer) = old_own_host_asks(&app, &state, "192.0.2.41", "POST", "/agentmux/remote/op").await;
+    assert!(!is_refusal("/agentmux/remote/op", status, &answer), "inside the grace: {status} {answer}");
+    wan.conn_for_test().execute("UPDATE wan_meta SET value = ?1 WHERE key = 'lan_gate_started_at'", rusqlite::params![now() - GRACE_SECS - 60]).unwrap();
+    for (method, path) in BEFORE_THE_GATE {
+        let (status, answer) = old_own_host_asks(&app, &state, "192.0.2.41", method, path).await;
+        assert!(is_refusal(path, status, &answer), "{method} {path} after the grace: {status} {answer}");
+    }
+}
+
+#[tokio::test]
+async fn an_install_nobody_trusted_before_the_gate_is_refused_without_an_envelope_inside_the_grace() {
+    let (state, _d, wan, _me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let (_, old) = peer(92);
+    let (_, new) = peer(93);
+    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "starpower", now()).unwrap();
+    assert!(compat_open(&state));
+    // Another install id at another address, one this machine never trusted; and an address that announces one of each.
+    state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.42", &new), announced("192.0.2.43", &old), announced("192.0.2.43", &new)]);
+    for from in ["192.0.2.42", "192.0.2.43"] {
+        for (method, path) in BEFORE_THE_GATE {
+            let (status, answer) = old_own_host_asks(&app, &state, from, method, path).await;
+            assert!(is_refusal(path, status, &answer), "{method} {path} from {from}: {status} {answer}");
+        }
+    }
+    // The routes that were not open before the gate are not covered: a jekt is gated by its own signature, so a request with no
+    // envelope is never marked as a host before envelopes for it.
+    state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.44", &old)]);
+    let mut from_known = lan_request(LanOrigin::NoEnvelope);
+    from_known.lan_verified = None;
+    assert!(jekt::late(&state, ReactiveAuthVia::LanKey, &mut from_known).await.is_err());
+}
+
+#[tokio::test]
+async fn a_request_with_no_envelope_is_told_why_and_what_to_do() {
+    let (state, _d, _wan, _me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let (status, answer) = old_own_host_asks(&app, &state, "192.0.2.45", "POST", "/agentmux/remote/op").await;
+    assert!(is_refusal("/agentmux/remote/op", status, &answer), "{status} {answer}");
+    let said = answer["result"]["message"].as_str().unwrap();
+    assert!(said.contains("no install envelope") && said.contains("update it to AgentMux") && said.contains(env!("CARGO_PKG_VERSION")), "{said}");
+    // A sender older than the gate parses a refused result (status, refused_reason, result.message) the way every remote operation answers.
+    assert_eq!(answer["refused_reason"], "not_paired");
+    let (status, answer) = old_own_host_asks(&app, &state, "192.0.2.45", "GET", "/agentmux/reactive/agent-names").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "the other routes keep their 403: {answer}");
+    assert!(answer["error"].as_str().unwrap().contains("no install envelope"), "{answer}");
+}
+
+#[test]
+fn an_excused_request_is_logged_once_per_install_per_day() {
+    let day = 20_000 * 86_400;
+    assert!(note_excused("install-log-a", "0.60.59", day + 10));
+    assert!(!note_excused("install-log-a", "0.60.59", day + 3600), "the same install the same day");
+    assert!(note_excused("install-log-b", "0.60.62", day + 3600), "another install");
+    assert!(note_excused("install-log-a", "0.60.59", day + 86_400 + 5), "the next day");
+}
+
 
 #[tokio::test]
 async fn my_agents_cannot_send_to_an_install_that_is_neither_on_the_account_nor_paired() {
