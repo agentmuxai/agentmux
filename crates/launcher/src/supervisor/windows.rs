@@ -768,6 +768,7 @@ pub(crate) async fn run_windows(
                     Err(e) => log(&format!("upgrade: refused srv's request: {e}")),
                 }
             }
+            _ = crate::host_quit::forced() => break 0,
             Some(staged) = upgrade_yes.recv() => {
                 log(&format!("upgrade: going ahead (the restart is confirmed); quitting to restart into {staged}"));
                 relaunch = Some((staged, std::time::Instant::now()));
@@ -935,7 +936,7 @@ pub(crate) async fn run_windows(
                         break 1;
                     }
                 };
-                if code == 0 {
+                if code == 0 && crate::host_quit::finished(&state).await {
                     log("CEF host exited cleanly (code 0) — shutting down");
                     break 0;
                 }

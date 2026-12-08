@@ -512,6 +512,7 @@ pub(crate) async fn run_unix(
                     Err(e) => log(&format!("upgrade: refused srv's request: {e}")),
                 }
             }
+            _ = crate::host_quit::forced() => break 0,
             Some(staged) = upgrade_yes.recv() => {
                 log(&format!("upgrade: going ahead (the restart is confirmed); quitting to restart into {staged}"));
                 relaunch = Some((staged, std::time::Instant::now()));
@@ -647,7 +648,7 @@ pub(crate) async fn run_unix(
                     log(&format!("CEF host killed by signal {} (crash) — entering crash-budget relaunch", sig));
                 }
                 let code = status.code().unwrap_or(1);
-                if code == 0 || super::is_sandbox_unavailable_exit(code) {
+                if (code == 0 && crate::host_quit::finished(&state).await) || super::is_sandbox_unavailable_exit(code) {
                     log(&super::final_host_exit_line(code));
                     break code;
                 }
