@@ -130,7 +130,7 @@ function WidgetStatusItem(props: { pkg: WidgetPackageInfo; item: WidgetStatusIte
                 }}
             >
                 <i class={`fa fa-solid fa-${icon()} status-icon`} aria-hidden="true" />
-                <span>{text()}</span>
+                <span class="status-bar-item-text">{text()}</span>
             </div>
         </Show>
     );
