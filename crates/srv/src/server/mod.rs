@@ -176,6 +176,7 @@ mod coord_channel_handlers;
 mod bulletin_handlers;
 pub(crate) mod chat_drones;
 pub(crate) mod chat_handlers;
+pub(crate) mod chat_lan;
 mod chat_agent;
 mod chat_bridge;
 mod quota_mode_handler;

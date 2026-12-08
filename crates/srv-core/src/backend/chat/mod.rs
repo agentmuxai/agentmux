@@ -13,6 +13,7 @@ pub mod bridge;
 pub mod presence;
 pub mod rules;
 pub mod types;
+pub mod wire;
 
 pub use attachments::resolve as resolve_attachments;
 pub use presence::{
