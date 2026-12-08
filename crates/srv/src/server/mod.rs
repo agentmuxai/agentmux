@@ -7,6 +7,8 @@ mod tmux_host;
 #[cfg(test)]
 mod tmux_host_tests;
 pub(crate) mod tmux_mirrors;
+#[cfg(test)]
+mod tmux_mirrors_tests;
 mod file_icons;
 pub(crate) mod hook_handlers;
 mod files;

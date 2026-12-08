@@ -14,10 +14,10 @@ use super::AppState;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
     TmuxSessionInfo, TmuxSessionReq, TmuxSessionResult, TmuxSessionsReq, TmuxSessionsResult, COMMAND_TMUX_ATTACH,
-    COMMAND_TMUX_DETACH, COMMAND_TMUX_SESSIONS,
+    COMMAND_TMUX_DETACH, COMMAND_TMUX_SESSIONS, COMMAND_TMUX_WINDOW, TmuxWindowReq, TmuxWindowResult,
 };
 use crate::backend::tmux_control::{
-    connector, global_manager, spawn_mirror, EndReason, MirrorCommand, MirrorHandle, SessionConfig, SessionKey,
+    connector, global_manager, spawn_mirror, EndReason, MirrorCommand, MirrorHandle, SessionConfig, SessionKey, WindowId,
 };
 
 #[derive(Default)]
@@ -74,6 +74,7 @@ pub(crate) fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         async move { attach(&app, req).await }
     });
     engine.register_typed(COMMAND_TMUX_DETACH, |req: TmuxSessionReq, _ctx| async move { Ok(detach(req)) });
+    engine.register_typed(COMMAND_TMUX_WINDOW, |req: TmuxWindowReq, _ctx| async move { window(req) });
 }
 
 /// `tmux.sessions`: what the connection's tmux holds, and which of it is mirrored.
@@ -188,6 +189,17 @@ pub(crate) fn refuse_new_pane(state: &AppState, tab_id: &str, meta: &serde_json:
         return Err("this tab shows a tmux session: open the pane in another tab".to_string());
     }
     Ok(())
+}
+
+/// `tmux.window`: hide a mirrored window's tab (the window keeps running) or kill the window in tmux.
+pub(crate) fn window(req: TmuxWindowReq) -> Result<TmuxWindowResult, String> {
+    let id: WindowId = req.window.parse().map_err(|_| format!("{:?} is not a tmux window id", req.window))?;
+    let choice = match req.action.as_str() {
+        "hide" => MirrorCommand::HideWindow(id),
+        "kill" => MirrorCommand::KillWindow(id),
+        other => return Err(format!("tmux.window: {other:?} is not hide or kill")),
+    };
+    Ok(TmuxWindowResult { sent: command(&req.connection, &req.session, choice) })
 }
 
 /// What the person did to a window's tab (hide it, bring it back, end the window, size it).

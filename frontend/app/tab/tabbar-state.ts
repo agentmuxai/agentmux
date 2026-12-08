@@ -22,6 +22,7 @@ import { driveTabSelection, resolveDisplayActiveTabId } from "./active-tab-displ
 import { asksBeforeClosingTab, DONT_ASK_AGAIN } from "./tab-close-confirm";
 import { registerTabCloseRequestHandler } from "./tab-close-request";
 import { tabWrapperRefs } from "./tabbar-dnd";
+import { tmuxWindowOf } from "./tmux-close-panel";
 
 interface WorkspaceProps {
     workspace: Workspace;
@@ -232,6 +233,9 @@ function createHandleClose(props: WorkspaceProps, lists: TabLists, selection: Ta
 
 export interface TabClose {
     requestClose: (tabId: string) => void;
+    /** The mirrored tmux tab the Hide / Kill panel is asking about, if it is open. */
+    pendingTmuxCloseTabId: Accessor<string | null>;
+    cancelTmuxClose: () => void;
     /** The tab the confirm modal is asking about, if it is open. */
     pendingCloseTabId: Accessor<string | null>;
     /** The modal's Close: shut it and close the tab in the same click. */
@@ -243,6 +247,7 @@ export function useTabClose(props: WorkspaceProps, lists: TabLists, selection: T
     const activeTabId = atoms.activeTabId;
     const handleClose = createHandleClose(props, lists, selection);
     const [pendingCloseTabId, setPendingCloseTabId] = createSignal<string | null>(null);
+    const [pendingTmuxCloseTabId, setPendingTmuxCloseTabId] = createSignal<string | null>(null);
 
     const requestClose = (tabId: string) => {
         // Guard on the VISIBLE count here (unlike handleClose's raw-list
@@ -254,6 +259,12 @@ export function useTabClose(props: WorkspaceProps, lists: TabLists, selection: T
         if (lists.tabIds().length <= 1) return;
         if (pendingCloseTabId() === tabId) return; // modal already open for this tab
         if (lists.pendingHiddenTabIds().has(tabId)) return; // already confirmed, RPC pending
+        // A tab mirrored from tmux is a window that lives in tmux: closing it asks Hide or Kill, whatever the
+        // setting says about asking (the panel under the tab, tmux-close-panel.tsx).
+        if (tmuxWindowOf(tabId)) {
+            setPendingTmuxCloseTabId(tabId);
+            return;
+        }
         // Asking first is opt-in (tab-close-confirm.ts).
         if (!asksBeforeClosingTab(settingsAtom() as Record<string, unknown>)) {
             handleClose(tabId);
@@ -303,7 +314,9 @@ export function useTabClose(props: WorkspaceProps, lists: TabLists, selection: T
     // open, so Cancel is just closing the modal.
     const cancelClose = () => setPendingCloseTabId(null);
 
-    return { requestClose, pendingCloseTabId, confirmClose, cancelClose };
+    const cancelTmuxClose = () => setPendingTmuxCloseTabId(null);
+
+    return { requestClose, pendingCloseTabId, confirmClose, cancelClose, pendingTmuxCloseTabId, cancelTmuxClose };
 }
 
 /**
