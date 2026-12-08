@@ -638,7 +638,7 @@ async fn run_cli_login(cmd: CommandRunCliLoginData) -> Result<RunCliLoginResult,
 
 async fn toolchain_env() -> Result<ToolchainEnvResult, String> {
     Ok(ToolchainEnvResult {
-        path: std::env::var("PATH").unwrap_or_default(),
+        path: agentmux_common::effective_path(),
         path_source: std::env::var("AGENTMUX_PATH_SOURCE")
             .unwrap_or_else(|_| "inherited".to_string()),
         os: std::env::consts::OS.to_string(),
@@ -1103,16 +1103,29 @@ async fn resolve_cli_on_path(cli_command: &str) -> Option<String> {
 
 /// Every spawnable match for `cli_command` on PATH that exists, in PATH order.
 async fn resolve_cli_candidates_on_path(cli_command: &str) -> Vec<String> {
+    let found = which_candidates(cli_command).await;
+    if !found.is_empty() {
+        return found;
+    }
+    // Not there: the person may have installed it after AgentMux started. Read the login shell's PATH again and ask once more
+    // (a read that was too recent to repeat has still left its answer in the effective PATH).
+    let _ = tokio::task::spawn_blocking(super::install_handlers::read_path_again).await;
+    which_candidates(cli_command).await
+}
+
+/// `which`/`where` on the PATH as it is now (the one kept from the last read of the login shell, else this process's).
+async fn which_candidates(cli_command: &str) -> Vec<String> {
+    let path = agentmux_common::effective_path();
     let which_result = if cfg!(windows) {
         let mut probe = tokio::process::Command::new("where");
-        probe.arg(cli_command);
+        probe.arg(cli_command).env("PATH", &path);
         #[cfg(windows)]
         {
             probe.no_window();
         }
         probe.output().await
     } else {
-        tokio::process::Command::new("which").arg(cli_command).output().await
+        tokio::process::Command::new("which").arg(cli_command).env("PATH", &path).output().await
     };
     match which_result {
         Ok(out) if out.status.success() => spawnable_candidates(&String::from_utf8_lossy(&out.stdout), cfg!(windows))

@@ -115,7 +115,11 @@ fn launch_env_edits() -> Vec<(String, Option<String>)> {
     for root in ["APPDIR", "AGENTMUX_EXTRACTED_RUN"] {
         own_bin.extend(std::env::var_os(root).filter(|r| !r.is_empty()).map(|r| std::path::PathBuf::from(r).join("usr/bin")));
     }
-    launch_env_edits_for(&|k| std::env::var(k).ok(), &own_bin)
+    let mut edits = launch_env_edits_for(&|k| std::env::var(k).ok(), &own_bin);
+    // What a read of the login shell's PATH found after start (a tool the person installed since): what every program srv
+    // starts gets, so an agent CLI installs and runs without a restart. A pane that set its own PATH keeps it.
+    edits.extend(agentmux_common::refreshed_path().map(|path| ("PATH".to_string(), Some(path))));
+    edits
 }
 
 /// The nesting sentinel. Presence tells a launcher started from a pane to

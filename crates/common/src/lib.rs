@@ -95,6 +95,7 @@ pub mod time;
 pub mod tls_provider;
 pub mod tokens;
 pub mod toolchain_path;
+pub mod fresh_path;
 pub mod update_manifest;
 pub mod user_path;
 pub mod win32;
@@ -118,6 +119,7 @@ pub use layout_types::{
     StackMovePosition,
 };
 pub use runtime_mode::{is_dev_build_exe, is_dev_self, RuntimeMode};
+pub use fresh_path::{effective_path, refresh_path, refreshed_path, Refreshed};
 #[cfg(unix)]
 pub use toolchain_path::refresh_login_path_cache;
 pub use toolchain_path::{

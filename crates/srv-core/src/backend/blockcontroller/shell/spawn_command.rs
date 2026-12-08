@@ -392,7 +392,7 @@ fn apply_credential_prompt_values(cmd: &mut CommandBuilder, askpass_granted: boo
 
 /// Puts the bundled and the user's tool directories on the command's PATH.
 fn wire_tool_dirs(c: &mut CommandBuilder) {
-    let current_path = std::env::var("PATH").unwrap_or_default();
+    let current_path = agentmux_common::effective_path();
     let mut bundled: Option<std::path::PathBuf> = None;
 
     // Bundled store — prepended (app-owned, version-locked).
