@@ -60,6 +60,10 @@ pub(crate) struct MoveRequest {
     /// Continue a move that stopped after the agent was handed over, as a new attempt.
     #[serde(default)]
     resume: bool,
+    /// Where the agent runs on arrival: `native` or `container`. Absent: as it runs now. A change of runtime is never implied;
+    /// the person at the destination is shown it.
+    #[serde(default)]
+    runtime: Option<String>,
 }
 
 /// What a move that stopped keeps, so `resume` continues it: the archive that was written and the move's name.
@@ -74,6 +78,9 @@ struct Journal {
     #[serde(default)]
     dest_install: String,
     contents: Vec<String>,
+    /// Where it runs on arrival (`native` or `container`), fixed by the first attempt: a resume offers the same.
+    #[serde(default)]
+    runtime: String,
 }
 
 /// The agents being moved from here now. One move of an agent at a time, from its hand-over to its answer: a second `move` or
@@ -355,7 +362,7 @@ enum Begun {
 }
 
 /// The agent is handed over (stopped, marked, written to a file) for a first move, or the kept move is taken up again for a resume.
-async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crate::backend::storage::AgentDefinition, host: &str, tell: &Tell<'_>) -> Result<Begun, Refusal> {
+async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crate::backend::storage::AgentDefinition, host: &str, tell: &Tell<'_>, runtime: &str) -> Result<Begun, Refusal> {
     let operator = tell.operator;
     // The agent is handed over: stopped, marked, and written to a file. A resume reuses the file that was written.
     if req.resume {
@@ -363,6 +370,11 @@ async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crat
         let mut j = read_journal(&target.id).ok_or_else(|| refuse(StatusCode::CONFLICT, "there is no move of this agent to resume (Agents move_status says where it stands)"))?;
         if !mark.as_ref().is_some_and(|m| m.state == Handover::HANDED_OVER && m.manifest_hash == j.manifest_hash) || !j.host.eq_ignore_ascii_case(host) || !j.file.is_file() {
             return Err(refuse(StatusCode::CONFLICT, "the move that was kept is not this agent's hand-over to that computer any more; bring it back, or move it again"));
+        }
+        // The runtime the first attempt offered: a resume offers the same, and one that asks for another is refused rather than
+        // changed under a move the person at the destination may have decided on already.
+        if !j.runtime.is_empty() && req.runtime.is_some() && j.runtime != runtime {
+            return Err(refuse(StatusCode::CONFLICT, format!("the move that was kept offers the agent as {}, not {runtime}: resume it as it was offered, or bring it back and move it again", j.runtime)));
         }
         // The same computer, not whichever one answers to its name now: the first may hold the agent already.
         if j.dest_install != tell.dest_install {
@@ -412,6 +424,7 @@ async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crat
             manifest_hash: exported["manifest_hash"].as_str().unwrap_or_default().to_string(),
             dest_install: tell.dest_install.to_string(),
             contents: contents_of(&exported),
+            runtime: runtime.to_string(),
         };
         Ok(Begun::Go(journal, false))
     }
@@ -425,19 +438,22 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
     let host = req.host.trim().to_string();
     // A dry run stops and sends nothing; a move holds the agent from its hand-over to its answer.
     let _claim = if req.dry_run { None } else { Some(MoveClaim::take(&target.id)?) };
+    // Where it runs on arrival: as it runs now unless asked, and a bad word is refused before anything is stopped.
+    let container = super::agent_spawn::import::runtime::wants_container(&target.agent_type, req.runtime.as_deref()).map_err(|e| refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: {e}")))?;
+    let runtime = super::agent_spawn::import::runtime::name(container);
     let peer = send::resolve_peer(&state.lan_discovery.get_instances(), &host).map_err(|e| refuse(StatusCode::BAD_REQUEST, e))?;
     let me = my_install(state)?;
     let operator = actor.slug().to_string();
     let dest = preflight(state, &operator, &host, &peer, &me.instance_id).await?;
     if req.dry_run {
         return Ok(json!({
-            "dry_run": true, "agent": target.name, "to": host,
+            "dry_run": true, "agent": target.name, "to": host, "runs": runtime,
             "destination": dest.facts,
             "note": "Nothing was stopped or sent. The agent's history is carried as it is: a secret someone pasted into a conversation is in it. The person at the destination decides before anything is taken.",
         }));
     }
 
-    let (journal, resumed) = match begin(state, actor, req, &target, &host, &Tell { operator: &operator, me: &me, dest_install: &dest.install_id }).await? {
+    let (journal, resumed) = match begin(state, actor, req, &target, &host, &Tell { operator: &operator, me: &me, dest_install: &dest.install_id }, runtime).await? {
         Begun::Finished(done) => return Ok(done),
         Begun::Go(journal, resumed) => (journal, resumed),
     };
@@ -456,7 +472,8 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
         total_chunks: chunk_count(size),
         agent_uid: target.id.clone(),
         agent_name: target.name.clone(),
-        runtime: "native".to_string(),
+        // What the first attempt offered (an older journal has none: the agent's own).
+        runtime: if journal.runtime.is_empty() { runtime.to_string() } else { journal.runtime.clone() },
         // Who asked, as the destination's person reads it: a person here, or the agent that asked.
         requester: if actor.is_person() { "a person at the source computer".to_string() } else { actor.slug().to_string() },
         asker_kind: if actor.is_person() { "person" } else { "agent" }.to_string(),

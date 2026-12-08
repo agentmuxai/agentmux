@@ -255,7 +255,7 @@ async fn an_offer_asks_the_person_in_the_words_of_the_signed_summary_and_the_cou
 
     let request = filed_request(&caller, "Asked-mover");
     assert_eq!(request.facts["from"], "source");
-    assert_eq!(request.facts["runs"], "native");
+    assert!(request.facts["runs"].starts_with("natively on this computer") && request.facts["runs"].contains("runs commands on this computer"), "{}", request.facts["runs"]);
     assert_eq!(request.facts["carries"], "memory: 1 file");
     assert_eq!(request.facts["size"], "257 KB");
     assert_eq!(request.facts["asked_by"], "rop-ask (agent)", "who asked, as the source signed it");
@@ -357,10 +357,15 @@ async fn a_higher_attempt_is_a_request_of_its_own_and_does_not_inherit_the_count
 /// A signed archive of an agent `name` as the source would write it, and what its offer must say: the manifest's hash and
 /// the file's bytes. `signer_seed` is the install key that signs it.
 fn archive_of(uid: &str, name: &str, signer_seed: [u8; 32]) -> (String, Vec<u8>) {
+    archive_as(uid, name, signer_seed, "host")
+}
+
+/// The archive of an agent that runs as `agent_type` (`host` or `container`) where it was written.
+fn archive_as(uid: &str, name: &str, signer_seed: [u8; 32], agent_type: &str) -> (String, Vec<u8>) {
     use crate::backend::agent_archive::definition::PortableDefinition;
     use crate::backend::agent_archive::manifest::{AgentInfo, Source};
     use crate::backend::agent_archive::writer::ArchiveWriter;
-    let def = crate::backend::storage::agents::test_agent_def(uid, name, "claude", "host", 1, "");
+    let def = crate::backend::storage::agents::test_agent_def(uid, name, "claude", agent_type, 1, "");
     let mut w = ArchiveWriter::new(std::io::Cursor::new(Vec::new()), crate::backend::agent_archive::Limits::default());
     w.add_bytes("agent.json", &PortableDefinition::from_definition(&def, None).to_json().unwrap()).unwrap();
     w.add_bytes("memory/notes.md", b"remember the plan").unwrap();
@@ -564,4 +569,35 @@ async fn a_refused_offer_leaves_its_row_under_the_move_id_once_it_verified_and_n
     let before = rows_for(&state, "refused", "(an agent on its way)");
     assert!(offer(&state, &caller, json!({ "offer": "not an offer" })).await.is_err());
     assert!(rows_for(&state, "refused", "(an agent on its way)") > before, "a refusal before it verified still leaves a row");
+}
+
+#[tokio::test]
+async fn an_offer_names_where_the_agent_runs_and_a_container_is_refused_where_none_can_be_made() {
+    let (state, _keep) = with_identity();
+    let caller = source_caller(&state, "rop-rt");
+    let sent = make_offer(&state, &caller, "uid-rt", "Runner");
+    let summary: OfferSummary = serde_json::from_str(&sent.signed.summary).unwrap();
+    let as_runtime = |runtime: &str| json!({ "offer": SignedOffer::sign(&SOURCE_SEED, &OfferSummary { runtime: runtime.into(), ..summary.clone() }).unwrap() });
+    // A word that is neither is not an offer this computer can read.
+    assert_eq!(offer(&state, &caller, as_runtime("vm")).await.unwrap_err().code, "bad_offer");
+    // A container needs a container runtime here (tests have none): refused with the reason, before anyone is asked.
+    let refused = offer(&state, &caller, as_runtime("container")).await.unwrap_err();
+    assert_eq!(refused.code, "no_runtime");
+    assert!(refused.message.contains("Runner cannot run here") && refused.message.contains("cannot make one"), "{}", refused.message);
+    assert!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.is_err(), "nothing was filed");
+    // The same agent offered to run natively is taken.
+    assert!(offer(&state, &caller, as_runtime("native")).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_container_agent_moved_to_run_natively_arrives_as_a_native_agent_without_an_image() {
+    let (mut state, _keep) = with_identity();
+    state.global_transcript_store = Some(Arc::new(crate::backend::storage::filestore::FileStore::open_in_memory().unwrap()));
+    let caller = source_caller(&state, "rop-ctn");
+    let sent = staged_move(&state, &caller, ("uid-boxed", "Boxed-mover"), archive_as("uid-boxed", "Boxed-mover", SOURCE_SEED, "container")).await;
+    let answer = commit(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 1 })).await.unwrap();
+    assert_eq!(answer["status"], "registered", "{answer}");
+    let def = state.mstore.agent_def_get("uid-boxed").unwrap().expect("the agent is here");
+    assert_eq!((def.agent_type.as_str(), def.container_image.as_str()), ("host", ""), "the offer said native, so it runs here natively");
+    assert!(answer["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("ran container and runs native")), "{answer}");
 }

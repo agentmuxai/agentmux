@@ -39,11 +39,16 @@ async fn export(state: &AppState, who: &AgentDefinition, body: serde_json::Value
 }
 
 async fn import(state: &AppState, who: &AgentDefinition, file: &str, mode: Option<&str>, name: Option<&str>, dry_run: bool) -> (StatusCode, serde_json::Value) {
+    import_as(state, who, file, mode, name, None, dry_run).await
+}
+
+async fn import_as(state: &AppState, who: &AgentDefinition, file: &str, mode: Option<&str>, name: Option<&str>, runtime: Option<&str>, dry_run: bool) -> (StatusCode, serde_json::Value) {
     let req = ImportAgentRequest {
         auth: sign_auth(state, &who.slug),
         file: file.into(),
         mode: mode.map(str::to_string),
         name: name.map(str::to_string),
+        runtime: runtime.map(str::to_string),
         dry_run,
         user_instruction: "import it".into(),
     };
@@ -191,7 +196,7 @@ async fn a_name_that_is_taken_and_a_file_that_was_changed_are_refused_and_nothin
 }
 
 #[tokio::test]
-async fn a_file_outside_the_working_folder_and_a_container_agent_are_refused() {
+async fn a_file_outside_the_working_folder_is_refused() {
     let w = world().await;
     let outside = tempfile::tempdir().unwrap();
     std::fs::copy(w.dir.path().join(&w.file), outside.path().join("out.abf")).unwrap();
@@ -199,11 +204,60 @@ async fn a_file_outside_the_working_folder_and_a_container_agent_are_refused() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     let (status, _) = import(&w.state, &w.importer, "../travel.abf", Some("copy"), Some("X"), true).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
 
+#[tokio::test]
+async fn a_container_agent_names_its_files_as_its_container_does() {
+    // A container agent's working folder is bound at /workspace: the same file is under it on the host.
+    let w = world().await;
     let boxed = leader_in_dir(&w.state, "Boxed", w.dir.path(), "container").await;
-    let (status, body) = import(&w.state, &boxed, &w.file, Some("copy"), Some("X"), true).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert!(body["error"].as_str().unwrap().contains("no folder on this computer"), "{body}");
+    let (status, body) = import(&w.state, &boxed, "/workspace/travel.abf", Some("copy"), Some("X"), true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = export(&w.state, &boxed, json!({ "to": "/workspace/out/boxed.abf" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["path"], json!("/workspace/out/boxed.abf"), "{body}");
+    assert!(w.dir.path().join("out").join("boxed.abf").is_file());
+    // Another path of the container is not a path under its working folder.
+    let (status, _) = export(&w.state, &boxed, json!({ "to": "/etc/boxed.abf" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = import(&w.state, &boxed, "/workspace/../travel.abf", Some("copy"), Some("X"), true).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_container_agent_arrives_as_one_where_a_container_can_be_made_and_is_refused_where_not() {
+    let w = world().await;
+    let boxed = leader_in_dir(&w.state, "Boxed", w.dir.path(), "container").await;
+    let (status, body) = export(&w.state, &boxed, json!({ "to": "boxed.abf" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Kept as it ran: a container. This computer has no container runtime, so the dry run says so and nothing is made.
+    let before = definitions(&w.state);
+    let (status, body) = import(&w.state, &w.importer, "boxed.abf", Some("copy"), None, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!((body["runs"].as_str(), body["ok"].as_bool()), (Some("container"), Some(false)), "{body}");
+    assert!(body["blockers"].as_array().unwrap().iter().any(|b| b.as_str().unwrap().contains("cannot make one")), "{body}");
+    let (status, body) = import(&w.state, &w.importer, "boxed.abf", Some("copy"), None, false).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(definitions(&w.state), before);
+
+    // A change of runtime is only by asking, and it is said.
+    let (status, body) = import_as(&w.state, &w.importer, "boxed.abf", Some("copy"), None, Some("native"), true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!((body["runs"].as_str(), body["ok"].as_bool()), (Some("native"), Some(true)), "{body}");
+    assert!(body["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("ran container and runs native")), "{body}");
+    let (status, body) = import_as(&w.state, &w.importer, "boxed.abf", Some("copy"), Some("Walker"), Some("native"), false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let made = w.state.mstore.agent_def_get(body["agent_id"].as_str().unwrap()).unwrap().unwrap();
+    assert_eq!((made.agent_type.as_str(), made.container_image.as_str()), ("host", ""), "a native agent keeps no image");
+
+    // A native archive is not made a container by itself, and a runtime that is not one is refused.
+    let (_, body) = import(&w.state, &w.importer, &w.file, Some("copy"), Some("Still native"), true).await;
+    assert_eq!(body["runs"], json!("native"), "{body}");
+    let (status, body) = import_as(&w.state, &w.importer, &w.file, Some("copy"), Some("Y"), Some("vm"), true).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (_, body) = import_as(&w.state, &w.importer, &w.file, Some("copy"), Some("Z"), Some("container"), true).await;
+    assert_eq!(body["ok"], json!(false), "no container runtime here: {body}");
 }
 
 #[tokio::test]
