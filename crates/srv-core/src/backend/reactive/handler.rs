@@ -908,8 +908,7 @@ impl Handler {
             req.reply.as_deref() == Some("none"),
             req.scheduler_fire.as_ref(),
             req.unproven,
-            req.lan_person.as_ref(),
-            req.chat.as_ref(),
+            req.lan_person.as_ref(), req.chat.as_ref(),
         );
 
         // Legacy source-prefix format preserved for PTY controllers that don't
