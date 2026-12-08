@@ -118,6 +118,7 @@ pub mod providers_custom;
 pub mod harness_manifest;
 pub mod cli_download;
 pub mod cli_install;
+pub mod claude_native_bin;
 pub mod cli_prune;
 pub mod cli_uninstall;
 pub mod cli_notice;

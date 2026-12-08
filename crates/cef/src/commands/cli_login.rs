@@ -1216,7 +1216,7 @@ pub fn open_login_terminal(args: &serde_json::Value) -> Result<serde_json::Value
             export_prelude, cmd_str,
         );
         let mut spawned = false;
-        for (bin, prefix_args) in linux_terminal_candidates(std::env::var("TERMINAL").ok().as_deref()) {
+        for (bin, prefix_args) in super::cli_login_terminal::linux_terminal_candidates(std::env::var("TERMINAL").ok().as_deref()) {
             let mut command = std::process::Command::new(bin);
             // Still set .envs() too — harmless for emulators that DON'T
             // proxy via a persistent server (xterm, konsole typically
@@ -1237,71 +1237,6 @@ pub fn open_login_terminal(args: &serde_json::Value) -> Result<serde_json::Value
     }
 
     Ok(serde_json::json!({ "opened": true }))
-}
-
-/// The terminal programs to try for a login window on Linux, in order, each with the arguments that make it run
-/// `sh -c <command>` (the caller adds the command). No emulator is guaranteed present, so the list runs from what
-/// a desktop says is its own to the old defaults: `xdg-terminal-exec` (Omarchy, and any desktop following that
-/// standard) and the `TERMINAL` variable first, then the common emulators, then the Debian and GNOME ones. foot and
-/// kitty take the program to run without a flag; the rest take `-e`.
-#[cfg(any(target_os = "linux", test))]
-fn linux_terminal_candidates(terminal_env: Option<&str>) -> Vec<(String, Vec<&'static str>)> {
-    const E: &[&str] = &["-e", "sh", "-c"];
-    const BARE: &[&str] = &["sh", "-c"];
-    let mut list: Vec<(String, Vec<&'static str>)> = vec![("xdg-terminal-exec".into(), BARE.to_vec())];
-    // `TERMINAL` names one program (a path or a bare name), not a command line with arguments.
-    if let Some(t) = terminal_env.map(str::trim).filter(|t| !t.is_empty() && !t.contains(char::is_whitespace)) {
-        list.push((t.to_string(), E.to_vec()));
-    }
-    list.extend([
-        ("foot".to_string(), BARE.to_vec()),
-        ("alacritty".to_string(), E.to_vec()),
-        ("ghostty".to_string(), E.to_vec()),
-        ("kitty".to_string(), BARE.to_vec()),
-        ("x-terminal-emulator".to_string(), E.to_vec()),
-        ("gnome-terminal".to_string(), vec!["--", "sh", "-c"]),
-        ("konsole".to_string(), E.to_vec()),
-        ("xterm".to_string(), E.to_vec()),
-    ]);
-    list
-}
-
-#[cfg(test)]
-mod linux_terminal_tests {
-    use super::linux_terminal_candidates;
-
-    fn names(env: Option<&str>) -> Vec<String> {
-        linux_terminal_candidates(env).into_iter().map(|(b, _)| b).collect()
-    }
-
-    #[test]
-    fn omarchys_launcher_and_foot_are_tried_before_the_old_defaults() {
-        let n = names(None);
-        let at = |b: &str| n.iter().position(|x| x == b).unwrap();
-        assert_eq!(n[0], "xdg-terminal-exec");
-        assert!(at("foot") < at("x-terminal-emulator"));
-        assert!(at("alacritty") < at("gnome-terminal"));
-        assert_eq!(n.last().unwrap(), "xterm");
-    }
-
-    #[test]
-    fn the_terminal_variable_comes_right_after_the_launcher_when_it_names_one_program() {
-        assert_eq!(names(Some("/usr/bin/wezterm"))[1], "/usr/bin/wezterm");
-        assert_eq!(names(Some("  kitty  "))[1], "kitty");
-        for none in [None, Some(""), Some("   "), Some("foot --server")] {
-            assert_eq!(names(none)[1], "foot", "{none:?}");
-        }
-    }
-
-    #[test]
-    fn each_terminal_gets_the_arguments_that_run_a_shell_command() {
-        let find = |b: &str| linux_terminal_candidates(None).into_iter().find(|(x, _)| x == b).unwrap().1;
-        assert_eq!(find("xdg-terminal-exec"), ["sh", "-c"]);
-        assert_eq!(find("foot"), ["sh", "-c"]);
-        assert_eq!(find("kitty"), ["sh", "-c"]);
-        assert_eq!(find("alacritty"), ["-e", "sh", "-c"]);
-        assert_eq!(find("gnome-terminal"), ["--", "sh", "-c"]);
-    }
 }
 
 /// Best-effort kill of a child process by PID — `SIGTERM` on Unix (an
