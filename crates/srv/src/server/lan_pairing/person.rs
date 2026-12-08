@@ -200,10 +200,10 @@ async fn answer(state: &AppState, me: &Me, a: &Action) -> Response {
     registry().set_nickname(&a.sid, &nickname);
     let data = match (view.role, lower) {
         (Role::Asking, Some(lower)) => match super::ops::signed_record(me, &peer, lower) {
-            Some(record) => AnswerData { relation, seal: Some(record) },
+            Some(record) => AnswerData { relation, seal: Some(record), proof: String::new() },
             None => return no(StatusCode::INTERNAL_SERVER_ERROR, "this machine's sealing key could not be made"),
         },
-        (Role::Asked, None) => AnswerData { relation, seal: None },
+        (Role::Asked, None) => AnswerData { relation, seal: None, proof: registry().proof_of(&a.sid) },
         _ => return no(StatusCode::CONFLICT, "that is not the next step of this pairing"),
     };
     debug_assert!(matches!(view.phase, Phase::Relation));

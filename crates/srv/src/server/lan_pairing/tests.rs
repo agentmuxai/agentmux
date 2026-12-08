@@ -232,13 +232,17 @@ async fn a_nickname_that_is_reserved_or_an_agent_of_this_machine_is_refused_with
 /// A machine paired as `relation` the way the protocol ends: records exchanged and checked, then kept by `ops::finish`.
 async fn make_pairing(state: &AppState, relation: Relation, remote_n: u8, person: &str) -> (String, [u8; 32]) {
     let me = super::me(state).await.unwrap();
+    make_pairing_as(state, &me, relation, remote_n, person)
+}
+
+fn make_pairing_as(state: &AppState, me: &super::Me, relation: Relation, remote_n: u8, person: &str) -> (String, [u8; 32]) {
     let (seed, key, id) = remote(remote_n);
     let (seal_pub, seal_sig) = lan_seal::offer(&seed).unwrap();
     let peer = peer_of(&id, key, person, "Pat", "pats-laptop", &seal_pub, &seal_sig).unwrap();
     let theirs_mine = Mine { install_id: &id, key: &key, seed: &seed, person_id: person, name: "Pat" };
     let me_as_peer = peer_of(&me.id, me.key, &me.person_id, &me.name, "h", &lan_seal::offer(&me.seed).unwrap().0, &lan_seal::offer(&me.seed).unwrap().1).unwrap();
     let theirs = record::sign(&theirs_mine, &me_as_peer, relation, now()).unwrap();
-    ops::finish(state, &me, &sid(remote_n), &peer, relation, &theirs).unwrap();
+    ops::finish(state, me, &sid(remote_n), &peer, relation, &theirs).unwrap();
     (id, seed)
 }
 
@@ -265,6 +269,19 @@ async fn my_own_machine_is_not_a_person_and_two_own_machines_keep_the_smaller_id
     let adopted = wan.lan_person_get().unwrap().unwrap().0;
     assert_eq!(adopted, crate::backend::lan::pairing::person::adopted(&mine, "loc:00000000000000000000000000000001"));
     assert_eq!(wan.lan_pairing_get(&id).unwrap().unwrap().person_id, adopted, "the pairing carries the id both keep");
+}
+
+#[tokio::test]
+async fn a_signed_in_machine_paired_as_my_own_with_one_that_is_not_keeps_the_id_both_sides_adopt() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let mut me = super::me(&state).await.unwrap();
+    let local = wan.lan_person_get().unwrap();
+    me.person_id = "acct:0000000000000001".into();
+    let (id, _) = make_pairing_as(&state, &me, Relation::Own, 72, "loc:00000000000000000000000000000009");
+    // The other machine adopts the smaller id, which is the account's: this side records the same one, and keeps what it made for itself.
+    assert_eq!(wan.lan_pairing_get(&id).unwrap().unwrap().person_id, "acct:0000000000000001");
+    assert_eq!(wan.lan_person_get().unwrap(), local);
 }
 
 #[tokio::test]

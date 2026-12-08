@@ -141,6 +141,8 @@ pub struct Session {
     pub failed: Option<String>,
     /// The name my person gave the other machine, until the pairing is made (never sent).
     pub nickname: String,
+    my_id: String,
+    proof: String,
     my_nonce: Nonce,
     their_commit: Option<String>,
     code: Option<String>,
@@ -329,6 +331,8 @@ impl Registry {
             their_relation: None,
             failed: None,
             nickname: String::new(),
+            my_id: String::new(),
+            proof: String::new(),
             my_nonce: nonce,
             their_commit: None,
             code: None,
@@ -349,14 +353,16 @@ impl Registry {
         let code = code::code(me, Party { id: &peer.install_id, key: &peer.key }, &s.my_nonce, &theirs);
         s.peer = Some(peer);
         s.code = Some(code);
+        s.my_id = me.id.to_string();
         s.code_until = now + CODE_SECS;
         s.deadline = now + SESSION_SECS;
         s.phase = Phase::Code;
         Ok(s.my_nonce)
     }
 
-    /// The asked side's person typed or confirmed the code and answered: its relation arrived while this side shows the code.
-    pub fn on_their_answer(&mut self, sid: &str, from: &str, relation: Relation, now: i64) -> Result<(), Refusal> {
+    /// The asked side's person typed or confirmed the code and answered: its relation arrived while this side shows the code, with the proof that
+    /// it took part in the exchange that made it (`code::proof`). An answer without it ends the session.
+    pub fn on_their_answer(&mut self, sid: &str, from: &str, relation: Relation, proof: &str, now: i64) -> Result<(), Refusal> {
         let s = self.sessions.get_mut(sid).ok_or(Refusal::Unknown)?;
         if s.role != Role::Asking || s.peer_install != from {
             return Err(Refusal::Unknown);
@@ -364,9 +370,17 @@ impl Registry {
         if s.phase != Phase::Code || now >= s.code_until {
             return Err(if s.phase == Phase::Code { self.fail(sid, "the code ran out before it was entered", true, now) } else { Refusal::OutOfOrder });
         }
+        if !code::proof_ok(s.code.as_deref().unwrap_or_default(), &s.sid, &s.my_id, &s.peer_install, proof) {
+            return Err(self.fail(sid, "the other machine's answer did not come from the exchange that made the code", true, now));
+        }
         s.their_relation = Some(relation);
         s.phase = Phase::Relation;
         Ok(())
+    }
+
+    /// What the asked side sends with its answer, once its person got the code right.
+    pub fn proof_of(&self, sid: &str) -> String {
+        self.sessions.get(sid).map(|s| s.proof.clone()).unwrap_or_default()
     }
 
     // ---- the asked side ----
@@ -407,6 +421,8 @@ impl Registry {
             their_relation: None,
             failed: None,
             nickname: String::new(),
+            my_id: String::new(),
+            proof: String::new(),
             my_nonce: [0; 16],
             their_commit: Some(commit),
             code: None,
@@ -450,6 +466,7 @@ impl Registry {
             return Err(self.fail(sid, "the other machine did not reveal the value it committed to", true, now));
         };
         s.code = Some(code::code(Party { id: &peer.install_id, key: &peer.key }, me, &na, &s.my_nonce));
+        s.my_id = me.id.to_string();
         s.code_until = now + CODE_SECS;
         s.deadline = now + SESSION_SECS;
         s.phase = Phase::Code;
@@ -479,6 +496,7 @@ impl Registry {
             return Err(self.fail(sid, "the code ran out before it was entered", true, now));
         }
         if code::matches(s.code.as_deref().unwrap_or_default(), typed) {
+            s.proof = code::proof(s.code.as_deref().unwrap_or_default(), &s.sid, &s.my_id, &s.peer_install);
             s.code = None;
             s.phase = Phase::Relation;
             return Ok(());
@@ -502,6 +520,7 @@ impl Registry {
         if !same {
             return Err(self.fail(sid, "the two screens did not show the same code", true, now));
         }
+        s.proof = code::proof(s.code.as_deref().unwrap_or_default(), &s.sid, &s.my_id, &s.peer_install);
         s.code = None;
         s.phase = Phase::Relation;
         Ok(())
@@ -722,7 +741,12 @@ mod tests {
         let shown = r.get("s1").unwrap().code.unwrap();
         assert_eq!(shown, code::code(me(), Party { id: "amx-them", key: &KEY_THEM }, &NA, &NB));
         // The other side typed the code and answered "another person's".
-        r.on_their_answer("s1", "amx-them", Relation::Other, 2).unwrap();
+        let proof = code::proof(&shown, "s1", "amx-me", "amx-them");
+        assert!(matches!(r.on_their_answer("s1", "amx-them", Relation::Other, "", 2), Err(Refusal::Ended(_))), "an answer with no proof of the code ends the session");
+        let mut r = Registry::new();
+        r.ask(0, "s1".into(), "amx-them", ip(5), NA).unwrap();
+        r.on_accept("s1", peer("amx-them"), NB, me(), 1).unwrap();
+        r.on_their_answer("s1", "amx-them", Relation::Other, &proof, 2).unwrap();
         assert_eq!(r.my_answer("s1", Relation::Own, 3).unwrap(), Some(Relation::Other), "the lower answer is recorded");
         r.done("s1", 4);
         assert_eq!(r.get("s1").unwrap().phase, Phase::Done);

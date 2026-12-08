@@ -35,10 +35,12 @@ pub(crate) fn finish(state: &AppState, me: &Me, sid: &str, peer: &Peer, relation
     let wan = wan(state).ok_or("this machine has no identity store to keep a pairing in")?;
     let now = now();
     let mut person_id = peer.person_id.clone();
-    if relation == Relation::Own && me.person_id.starts_with("loc:") {
-        // Two machines of one person have one id: the smaller of the two.
+    if relation == Relation::Own {
+        // Two machines of one person have one id: the smaller of the two, on both sides. A machine that is signed in keeps the id its account makes.
         let adopted = crate::backend::lan::pairing::person::adopted(&me.person_id, &peer.person_id);
-        let _ = wan.lan_person_set(&adopted, &me.name);
+        if me.person_id.starts_with("loc:") {
+            let _ = wan.lan_person_set(&adopted, &me.name);
+        }
         person_id = adopted;
     }
     let nickname = registry().nickname_of(sid);

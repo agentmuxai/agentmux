@@ -86,14 +86,14 @@ fn exchange(a: &mut Machine, b: &mut Machine, sid: &str) -> (String, String) {
 fn finish(a: &mut Machine, b: &mut Machine, sid: &str, a_says: Relation, b_says: Relation) -> (Pairing, Pairing) {
     b.reg.confirm_compare(sid, true, NOW).unwrap();
     assert_eq!(b.reg.my_answer(sid, b_says, NOW).unwrap(), None);
-    let answer = wire::sign(&b.seed, wire::ANSWER, &b.head(sid, &a.id), &AnswerData { relation: b_says, seal: None });
+    let answer = wire::sign(&b.seed, wire::ANSWER, &b.head(sid, &a.id), &AnswerData { relation: b_says, seal: None, proof: b.reg.proof_of(sid) });
     let opened: Opened<AnswerData> = wire::open(&answer, wire::ANSWER, &a.id, NOW).unwrap();
-    a.reg.on_their_answer(sid, &opened.head.from, opened.data.relation, NOW).unwrap();
+    a.reg.on_their_answer(sid, &opened.head.from, opened.data.relation, &opened.data.proof, NOW).unwrap();
     // A answers: the lower of the two is the relation, and A's record goes with the answer.
     let lower = a.reg.my_answer(sid, a_says, NOW).unwrap().expect("both answers are known on A");
     let peer_b = a.reg.peer(sid).unwrap();
     let record_a = record::sign(&a.mine(), &peer_b, lower, NOW).unwrap();
-    let final_answer = wire::sign(&a.seed, wire::ANSWER, &a.head(sid, &b.id), &AnswerData { relation: a_says, seal: Some(record_a.clone()) });
+    let final_answer = wire::sign(&a.seed, wire::ANSWER, &a.head(sid, &b.id), &AnswerData { relation: a_says, seal: Some(record_a.clone()), proof: String::new() });
     // B receives it: both answers known, A's record checked, B's own sent back.
     let opened: Opened<AnswerData> = wire::open(&final_answer, wire::ANSWER, &b.id, NOW).unwrap();
     let relation_b = b.reg.on_final_answer(sid, &opened.head.from, opened.data.relation).unwrap();
@@ -132,6 +132,21 @@ fn two_machines_pair_and_each_keeps_the_other_with_a_key_that_seals() {
     // After one of them unpairs, nothing is sealed or opened between them.
     b.wan.lan_pairing_end(&a.id, NOW + 1, "me").unwrap();
     assert_eq!(lan_seal::open_with(&b.wan, &a.id, &sealed).unwrap_err(), lan_seal::SealError::NotPaired);
+}
+
+#[test]
+fn an_answer_that_does_not_come_from_the_exchange_that_made_the_code_pairs_nothing() {
+    let (mut a, mut b) = (machine("loc:aaaa", "Alex"), machine("loc:bbbb", "Bo"));
+    exchange(&mut a, &mut b, "s1");
+    // A machine that answers without having taken part in the exchange has no proof of the code; one with another session's proof has the wrong one.
+    assert!(matches!(a.reg.on_their_answer("s1", &b.id, Relation::Other, "", NOW), Err(Refusal::Ended(_))));
+    let (mut a2, mut b2) = (machine("loc:aaaa", "Alex"), machine("loc:bbbb", "Bo"));
+    exchange(&mut a2, &mut b2, "s2");
+    b2.reg.confirm_compare("s2", true, NOW).unwrap();
+    let other_session = b2.reg.proof_of("s2");
+    assert!(!other_session.is_empty());
+    assert!(matches!(a.reg.on_their_answer("s1", &b.id, Relation::Other, &other_session, NOW), Err(Refusal::OutOfOrder | Refusal::Ended(_))));
+    assert!(a.wan.lan_pairings_list().unwrap().is_empty());
 }
 
 #[test]

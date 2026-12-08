@@ -52,6 +52,28 @@ pub fn code(a: Party<'_>, b: Party<'_>, na: &Nonce, nb: &Nonce) -> String {
     format!("{:06}", n % 1_000_000)
 }
 
+/// What the asked machine sends with its answer: a MAC, keyed by the code, over the session and the two installs. The asking machine, which
+/// has the same code, checks it before it takes the answer, so an answer cannot be made by a machine that did not take part in the exchange
+/// that made the code (a relayed or injected one). It is not proof that a person typed the code: that is the asked person's own check.
+pub fn proof(code: &str, sid: &str, one: &str, other: &str) -> String {
+    use hmac::{Hmac, Mac};
+    let (first, second) = if one.as_bytes() <= other.as_bytes() { (one, other) } else { (other, one) };
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(code.as_bytes()).expect("a MAC takes a key of any length");
+    mac.update(format!("agentmux-pair-proof-v1\n{sid}\n{first}\n{second}").as_bytes());
+    hex::encode(mac.finalize().into_bytes())
+}
+
+/// Whether `given` is the proof for this session, installs and code, compared without stopping at the first different byte.
+pub fn proof_ok(code: &str, sid: &str, one: &str, other: &str, given: &str) -> bool {
+    let want = proof(code, sid, one, other);
+    let (want, given) = (want.as_bytes(), given.as_bytes());
+    let mut diff = (want.len() != given.len()) as u8;
+    for (i, w) in want.iter().enumerate() {
+        diff |= given.get(i).copied().unwrap_or(0) ^ w;
+    }
+    diff == 0 && !given.is_empty()
+}
+
 /// Whether `typed` (what the person typed, spaces and dashes allowed) is `code`, without stopping at the first different digit.
 pub fn matches(code: &str, typed: &str) -> bool {
     let typed: Vec<u8> = typed.bytes().filter(u8::is_ascii_digit).collect();
@@ -112,6 +134,18 @@ mod tests {
         assert!(opens(&commit.to_ascii_uppercase(), &NA));
         assert!(!opens(&commit, &NB));
         assert!(!opens("", &NA));
+    }
+
+    #[test]
+    fn a_proof_holds_only_for_its_code_session_and_installs() {
+        let p = proof("123456", "s1", "amx-a", "amx-b");
+        assert!(proof_ok("123456", "s1", "amx-a", "amx-b", &p));
+        assert!(proof_ok("123456", "s1", "amx-b", "amx-a", &p), "either side makes and checks the same one");
+        assert!(!proof_ok("123457", "s1", "amx-a", "amx-b", &p));
+        assert!(!proof_ok("123456", "s2", "amx-a", "amx-b", &p));
+        assert!(!proof_ok("123456", "s1", "amx-a", "amx-c", &p));
+        assert!(!proof_ok("123456", "s1", "amx-a", "amx-b", ""));
+        assert!(!proof_ok("123456", "s1", "amx-a", "amx-b", &p[..p.len() - 1]));
     }
 
     #[test]

@@ -132,7 +132,7 @@ pub(crate) async fn handle_answer(State(state): State<AppState>, Json(msg): Json
     let person_id = view.person_id.clone();
     match (view.role, opened.data.seal) {
         (crate::backend::lan::pairing::session::Role::Asking, None) => {
-            if let Err(why) = registry().on_their_answer(&sid, &from, opened.data.relation, now()) {
+            if let Err(why) = registry().on_their_answer(&sid, &from, opened.data.relation, &opened.data.proof, now()) {
                 publish(&state, &from, &person_id, "failed", &why.reason());
                 return refused(&why);
             }

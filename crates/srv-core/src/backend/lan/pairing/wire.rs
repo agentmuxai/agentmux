@@ -82,6 +82,9 @@ pub struct RevealData {
 pub struct AnswerData {
     pub relation: Relation,
     pub seal: Option<Signed>,
+    /// The asked side's proof that it took part in the exchange that made the code (`code::proof`); empty on the asking side's answer.
+    #[serde(default)]
+    pub proof: String,
 }
 
 /// The sealing record, once both answered, from the second signer.
