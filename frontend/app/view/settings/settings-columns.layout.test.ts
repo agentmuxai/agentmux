@@ -29,6 +29,10 @@ const TOGGLE = `<button class="ui-switch" role="switch" aria-checked="false"><sp
 const SELECT = `<select class="ui-input setting-select"><option>Default</option></select>`;
 const TEXT = `<input class="ui-input setting-text" type="text" value="">`;
 const NUMBER = `<input class="ui-input setting-number" type="number" value="2000">`;
+// Two fields can share the wide class: a text one (a region, a limit typed as "auto") takes the line when narrow, a
+// number one (a daily cap, a timeout) is still small and keeps the label's line.
+const WIDE_NUMBER = `<input class="ui-input setting-number setting-number--wide" type="number" value="30">`;
+const WIDE_TEXT = `<input class="ui-input setting-number setting-number--wide" type="text" value="us-east-1">`;
 const SWATCHES =
     `<div class="setting-widget-color"><span>Chip</span><div class="palette-swatches">${"<i></i>".repeat(15)}</div>` +
     `<button class="ui-button">Reset</button></div>`;
@@ -255,7 +259,9 @@ describe.skipIf(!BROWSER)("settings columns", () => {
             compactField("Word wrap", TOGGLE) +
             compactField("Scrollback lines", NUMBER) +
             compactField("Font family", SELECT) +
-            compactField("Allow other computers to watch agents here, and share terminals with paired devices", TOGGLE);
+            compactField("Allow other computers to watch agents here, and share terminals with paired devices", TOGGLE) +
+            compactField("Auto-answer timeout", WIDE_NUMBER) +
+            compactField("Bedrock region", WIDE_TEXT);
         const single = "settings-section-body settings-section-body--single";
         const r = await measure([
             pane("w260", 260, 1, body, single),
@@ -286,6 +292,10 @@ describe.skipIf(!BROWSER)("settings columns", () => {
                 row.labelTop! + 8
             );
         }
+        // A wide class on a number field is still a small field: it keeps the label's line. On a text field (a region,
+        // an "auto" limit) it takes the line, like every text field under 480 px.
+        expect(r.w360.rowLayout[4].controlBasis, "w360: a wide number field keeps the label's line").not.toBe("100%");
+        expect(r.w360.rowLayout[5].controlBasis, "w360: a wide text field takes the line").toBe("100%");
     }, 60_000);
 
     it("keeps the rows above a row that grows where they were", async () => {

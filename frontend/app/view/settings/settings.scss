@@ -442,7 +442,7 @@
         align-items: flex-end;
     }
 
-    .setting-row:has(.setting-select, .setting-text, .setting-slider, .setting-widget-color, .setting-kv-editor, .setting-number--wide, textarea)
+    .setting-row:has(.setting-select, .setting-text, .setting-slider, .setting-widget-color, .setting-kv-editor, input.setting-number--wide[type="text"], textarea)
         .ui-field-control {
         flex: 1 1 100%;
         align-items: stretch;
@@ -544,7 +544,7 @@
         }
 
         :where(.setting-row:not(.setting-row--indent)):has(.setting-select, .setting-text, .setting-slider,
-                .setting-widget-color, .setting-kv-editor, .setting-number--wide, textarea) .ui-field-control.ui-field-control {
+                .setting-widget-color, .setting-kv-editor, input.setting-number--wide[type="text"], textarea) .ui-field-control.ui-field-control {
             flex: 1 1 100%;
             align-items: stretch;
         }
@@ -575,7 +575,7 @@
         }
 
         :where(.setting-row--indent):has(.setting-select, .setting-text, .setting-slider,
-                .setting-widget-color, .setting-kv-editor, .setting-number--wide, textarea) .ui-field-control.ui-field-control {
+                .setting-widget-color, .setting-kv-editor, input.setting-number--wide[type="text"], textarea) .ui-field-control.ui-field-control {
             flex: 1 1 100%;
             align-items: stretch;
         }
