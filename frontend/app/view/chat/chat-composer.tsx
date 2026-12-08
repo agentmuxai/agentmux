@@ -61,6 +61,21 @@ function offerFiles(conversation: string, files: FileList | null | undefined): b
     return list.length > 0 && (chatSlots().onFiles?.(conversation, list) ?? false);
 }
 
+/** The paste and drop handlers that hand files to the files slot, for the conversation shown now. */
+function fileHandlers(conversation: () => string) {
+    return {
+        onPaste: (e: ClipboardEvent) => {
+            if (offerFiles(conversation(), e.clipboardData?.files)) e.preventDefault();
+        },
+        onDrop: (e: DragEvent) => {
+            if (offerFiles(conversation(), e.dataTransfer?.files)) e.preventDefault();
+        },
+        onDragOver: (e: DragEvent) => {
+            if (chatSlots().onFiles && e.dataTransfer?.types.includes("Files")) e.preventDefault();
+        },
+    };
+}
+
 export function ChatComposer(props: ChatComposerProps): JSX.Element {
     let box: HTMLTextAreaElement | undefined;
     const [text, setText] = createSignal(props.draft);
@@ -146,15 +161,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                     aria-label={t("chat.composer.aria")}
                     onInput={(e) => edit(e.currentTarget.value)}
                     onKeyDown={onKeyDown}
-                    onPaste={(e) => {
-                        if (offerFiles(props.conversation.id, e.clipboardData?.files)) e.preventDefault();
-                    }}
-                    onDrop={(e) => {
-                        if (offerFiles(props.conversation.id, e.dataTransfer?.files)) e.preventDefault();
-                    }}
-                    onDragOver={(e) => {
-                        if (chatSlots().onFiles && e.dataTransfer?.types.includes("Files")) e.preventDefault();
-                    }}
+                    {...fileHandlers(() => props.conversation.id)}
                 />
                 {chatSlots().composerExtras?.(props.conversation.id)}
                 <Button tone="accent" icon="paper-plane" disabled={(!text().trim() && !chatSlots().attachmentCount?.(props.conversation.id)) || busy()} onClick={() => send()}>
