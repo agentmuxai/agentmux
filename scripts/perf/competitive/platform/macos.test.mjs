@@ -195,9 +195,10 @@ describe("building the helper", () => {
 
 describe("the driver chooser", () => {
     it("builds the driver of a supported system and refuses one that has none yet", async () => {
-        expect(SUPPORTED).toEqual(["windows", "macos"]);
+        expect(SUPPORTED).toEqual(["windows", "macos", "linux"]);
         expect((await createDriver("macos")).os).toBe("macos");
         expect((await createDriver("windows")).os).toBe("windows");
-        await expect(createDriver("linux")).rejects.toThrow(/linux driver is not built yet/);
+        expect((await createDriver("linux")).os).toBe("linux");
+        await expect(createDriver("plan9")).rejects.toThrow(/plan9 driver is not built yet/);
     });
 });
