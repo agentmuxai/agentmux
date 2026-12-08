@@ -53,12 +53,12 @@ function TypeTheCode(props: { s: PairSession; actor: PairingActor }): JSX.Elemen
                     onInput={(e) => setTyped(e.currentTarget.value)}
                     onKeyDown={(e) => e.key === "Enter" && void submit()}
                 />
-                <Button tone="accent" disabled={!isCodeComplete(typed()) || props.actor.busy()} onClick={() => void submit()}>
+                <Button tone="accent" disabled={!isCodeComplete(typed()) || props.actor.busy()} onClick={() => submit()}>
                     {t("lanPairing.confirmCode")}
                 </Button>
             </div>
             <div class="lan-pair-note">{t("lanPairing.triesLeft", { count: props.s.tries_left })}</div>
-            <Button variant="link" onClick={() => void props.actor.run({ action: "show_here", sid: props.s.sid })}>
+            <Button variant="link" onClick={() => props.actor.run({ action: "show_here", sid: props.s.sid })}>
                 {t("lanPairing.showItHere")}
             </Button>
         </div>
@@ -72,10 +72,10 @@ function CompareTheCode(props: { s: PairSession; actor: PairingActor }): JSX.Ele
             <Show when={props.s.code}>{(code) => <BigCode code={code()} />}</Show>
             <div class="lan-pair-ask">{t("lanPairing.doesItMatch", { name: sessionLabel(props.s) })}</div>
             <div class="lan-pair-actions">
-                <Button tone="accent" disabled={props.actor.busy()} onClick={() => void props.actor.run({ action: "compare", sid: props.s.sid, same: true })}>
+                <Button tone="accent" disabled={props.actor.busy()} onClick={() => props.actor.run({ action: "compare", sid: props.s.sid, same: true })}>
                     {t("lanPairing.itMatches")}
                 </Button>
-                <Button tone="danger" disabled={props.actor.busy()} onClick={() => void props.actor.run({ action: "compare", sid: props.s.sid, same: false })}>
+                <Button tone="danger" disabled={props.actor.busy()} onClick={() => props.actor.run({ action: "compare", sid: props.s.sid, same: false })}>
                     {t("lanPairing.itDoesNot")}
                 </Button>
             </div>
@@ -85,7 +85,7 @@ function CompareTheCode(props: { s: PairSession; actor: PairingActor }): JSX.Ele
 
 /** "My own machine" or "another person's", with what the other person said when they already did. */
 function WhoseMachine(props: { s: PairSession; actor: PairingActor }): JSX.Element {
-    const answer = (relation: Relation) => void props.actor.run({ action: "answer", sid: props.s.sid, relation });
+    const answer = (relation: Relation) => props.actor.run({ action: "answer", sid: props.s.sid, relation });
     return (
         <div class="lan-pair-step">
             <div class="lan-pair-ask">{t("lanPairing.whoseMachine", { name: sessionLabel(props.s) })}</div>
@@ -109,7 +109,7 @@ function WhoseMachine(props: { s: PairSession; actor: PairingActor }): JSX.Eleme
 
 /** A pairing the person is in the middle of. */
 export function SessionPanel(props: { s: PairSession; actor: PairingActor }): JSX.Element {
-    const cancel = () => void props.actor.run({ action: "cancel", sid: props.s.sid });
+    const cancel = () => props.actor.run({ action: "cancel", sid: props.s.sid });
     const body = (): JSX.Element => {
         const s = props.s;
         switch (s.phase) {
@@ -171,10 +171,10 @@ export function RequestPanel(props: { s: PairSession; actor: PairingActor }): JS
                 </Notice>
             </Show>
             <div class="lan-pair-actions">
-                <Button tone="accent" disabled={props.actor.busy()} onClick={() => void props.actor.run({ action: "accept", sid: props.s.sid })}>
+                <Button tone="accent" disabled={props.actor.busy()} onClick={() => props.actor.run({ action: "accept", sid: props.s.sid })}>
                     {t("lanPairing.pair")}
                 </Button>
-                <Button disabled={props.actor.busy()} onClick={() => void props.actor.run({ action: "ignore", sid: props.s.sid })}>
+                <Button disabled={props.actor.busy()} onClick={() => props.actor.run({ action: "ignore", sid: props.s.sid })}>
                     {t("lanPairing.ignore")}
                 </Button>
             </div>

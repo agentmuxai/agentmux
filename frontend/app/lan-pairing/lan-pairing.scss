@@ -62,7 +62,7 @@
 // The code is read out loud, so it is large and in a face with distinct digits.
 .lan-pair-code {
     font-family: var(--font-mono);
-    font-size: 2rem;
+    font-size: var(--text-3xl);
     font-weight: 700;
     letter-spacing: 0.15em;
     color: var(--main-text-color);

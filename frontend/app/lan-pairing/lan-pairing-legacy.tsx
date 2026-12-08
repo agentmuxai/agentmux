@@ -15,7 +15,7 @@ import type { LegacyPeer } from "./lan-pairing-state";
 
 function LegacyRow(props: { peer: LegacyPeer; actor: PairingActor; /** Whether the machine is on the network now, so it can be asked to pair. */ onNetwork: boolean }): JSX.Element {
     const host = () => props.peer.host || props.peer.install_id;
-    const say = (action: "legacy_mine" | "legacy_other" | "legacy_unpair") => void props.actor.run({ action, install_id: props.peer.install_id });
+    const say = (action: "legacy_mine" | "legacy_other" | "legacy_unpair") => props.actor.run({ action, install_id: props.peer.install_id });
     return (
         <div class="lan-pair-row" data-testid="lan-pair-legacy-row">
             <div class="lan-pair-line">
@@ -30,11 +30,13 @@ function LegacyRow(props: { peer: LegacyPeer; actor: PairingActor; /** Whether t
                     <>
                         <div class="lan-pair-note">{t("lanPairing.trustedBefore", { host: host() })}</div>
                         <div class="lan-pair-actions">
+                            <Show when={!props.onNetwork}>
+                                <span class="lan-pair-note">{t("lanPairing.notOnNetwork")}</span>
+                            </Show>
                             <Button
                                 tone="accent"
                                 disabled={!props.onNetwork || props.actor.busy()}
-                                title={props.onNetwork ? undefined : t("lanPairing.notOnNetwork")}
-                                onClick={() => void props.actor.run({ action: "ask", install_id: props.peer.install_id })}
+                                onClick={() => props.actor.run({ action: "ask", install_id: props.peer.install_id })}
                             >
                                 {t("lanPairing.pair")}
                             </Button>

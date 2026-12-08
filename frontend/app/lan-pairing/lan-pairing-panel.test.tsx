@@ -54,7 +54,7 @@ function legacy(over: Partial<LegacyPeer> = {}): LegacyPeer {
     return { install_id: "amx-old", host: "starpower", agents: ["clare"], state: "legacy", why: "", ends_at: Math.floor(Date.now() / 1000) + 5 * 86400, ...over };
 }
 
-function machine(over: Partial<PairingList> = {}, peers: Partial<LanInstance>[] = []) {
+function machine(over: Partial<PairingList> = {}, peers: Partial<LanInstance>[] = [], agents: string[] = ["Clare", "Masty"]) {
     const list: PairingList = { me: ME, sessions: [], pairings: [], refusals: [], legacy: [], ...over };
     const calls: PairingAction[] = [];
     const act = vi.fn(async (args: PairingAction) => {
@@ -62,7 +62,7 @@ function machine(over: Partial<PairingList> = {}, peers: Partial<LanInstance>[] 
         return args.action === "list" ? list : {};
     });
     const state = createPairingState(act, false);
-    render(() => <LanPairingPanel state={state} peers={() => peers as LanInstance[]} agentNames={() => ["Clare", "Masty"]} />);
+    render(() => <LanPairingPanel state={state} peers={() => peers as LanInstance[]} agentNames={() => agents} />);
     return { calls, act };
 }
 
@@ -204,6 +204,23 @@ describe("a paired machine", () => {
         fireEvent.click(boxes[1]);
         fireEvent.click(screen.getByRole("button", { name: "Save" }));
         await waitFor(() => expect(did(calls, "share")).toMatchObject({ install_id: "amx-pat", agents: ["Masty"] }));
+    });
+
+    it("keeps an agent that is already shared but has no row (stopped) shared when only another is changed", async () => {
+        const { calls } = machine({ pairings: [pairing({ shared: ["clare", "gone"] })] });
+        fireEvent.click(await screen.findByRole("button", { name: "Share" }));
+        const boxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+        expect(boxes).toHaveLength(3);
+        fireEvent.click(boxes[1]); // Masty
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(did(calls, "share")?.agents).toEqual(["Clare", "Masty", "gone"]));
+    });
+
+    it("offers no Save when this machine has no agents to share and none is shared", async () => {
+        machine({ pairings: [pairing()] }, [], []);
+        fireEvent.click(await screen.findByRole("button", { name: "Share" }));
+        expect(screen.getByText("This machine has no agents to share.")).toBeTruthy();
+        expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
     });
 
     it("keeps a nickname for itself", async () => {

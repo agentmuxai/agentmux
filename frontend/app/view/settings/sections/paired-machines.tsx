@@ -28,6 +28,7 @@ function MyName(props: { name: string; save: (name: string) => Promise<unknown> 
     const shown = () => text() ?? props.name;
     return (
         <div class="lan-pair-entry" data-testid="lan-pair-my-name">
+            <span class="lan-pair-note">{t("lanPairing.myNameLabel")}</span>
             <TextInput
                 value={shown()}
                 maxLength={40}
