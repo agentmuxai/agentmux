@@ -131,3 +131,39 @@ describe.skipIf(!HAS_PWSH)("the Microsoft Store step's arguments, run in PowerSh
         expect(args.at(-1)).toBe("PRODUCT");
     });
 });
+
+/** The text of one job of release-core.yml, from its `  name:` line to the next job. */
+function jobText(text, name) {
+    const at = text.search(new RegExp(`^  ${name}:\\s*$`, "m"));
+    if (at < 0) return "";
+    const rest = text.slice(at + 1);
+    const next = rest.search(/^ {2}[a-z0-9-]+:\s*$/m);
+    return next < 0 ? rest : rest.slice(0, next);
+}
+
+describe("a Store-listing-only run (MSSTORE_LISTING_ONLY names the run's own tag)", () => {
+    const core = read("release-core.yml");
+
+    it("skips the gate, and with it everything that builds, signs or publishes", () => {
+        expect(jobText(core, "gate")).toMatch(/^ {4}if: \$\{\{ vars\.MSSTORE_LISTING_ONLY != github\.ref_name \}\}/m);
+        // `suite` needs the gate, and `sign-release` and `publish` need `suite` to have succeeded: a skipped gate publishes nothing.
+        expect(jobText(core, "suite")).toMatch(/^ {4}needs: gate\s*$/m);
+        for (const job of ["sign-release", "publish"]) {
+            expect(jobText(core, job), job).toContain("needs.suite.result == 'success'");
+        }
+    });
+
+    it("lets the Store job run alone only for a tag the variable names, and still only when the Store switch is on", () => {
+        const store = jobText(core, "ms-store");
+        expect(store).toContain("vars.MSSTORE_SUBMIT_ENABLED == 'true'");
+        expect(store).toContain("vars.MSSTORE_LISTING_ONLY == github.ref_name && github.ref_type == 'tag'");
+        expect(store).toContain("environment: release-store");
+    });
+
+    it("takes the images from main and the package from the tag's release", () => {
+        const store = jobText(core, "ms-store");
+        expect(store).toContain("ref: ${{ vars.MSSTORE_LISTING_ONLY == github.ref_name && 'main' || github.sha }}");
+        expect(store).toContain("TAG: ${{ needs.gate.outputs.version && format('v{0}', needs.gate.outputs.version) || github.ref_name }}");
+        expect(store).toContain('gh release download "$TAG"');
+    });
+});
