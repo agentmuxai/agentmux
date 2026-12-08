@@ -321,6 +321,17 @@ fn send_message_outcome_names_the_state_and_the_id() {
     }
 }
 
+/// A message sent by the relay at once and also held here for a LAN peer that is not answering says both.
+#[test]
+fn a_message_that_went_by_the_relay_and_is_also_held_says_so() {
+    use serde_json::json;
+    let t = send_message_outcome("Posa", &json!({ "success": true, "request_id": "inj-1", "held_copy_host": "Area54" })).unwrap();
+    assert!(t.starts_with("QUEUED for Posa via the cloud relay"), "{t}");
+    assert!(t.contains("A copy is also held on this AgentMux for up to 24 hours and sent when Area54 answers again"), "{t}");
+    let plain = send_message_outcome("Posa", &json!({ "success": true, "request_id": "inj-1" })).unwrap();
+    assert!(!plain.contains("also held"), "{plain}");
+}
+
 /// The order srv's answer fields are read in, which decides the reply when several are set,
 /// and the replies that carry no id.
 #[test]

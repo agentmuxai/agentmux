@@ -409,6 +409,13 @@ fn sent_text(to: &str, result: &Value, id: &str) -> Result<String> {
         }
         None => String::new(),
     };
+    // A copy also kept on this AgentMux for a LAN peer that is not answering: said, so the sender knows both paths are open.
+    let kept = match result.get("held_copy_host").and_then(|v| v.as_str()) {
+        Some(host) => format!(
+            " A copy is also held on this AgentMux for up to 24 hours and sent when {host} answers again; if the relay copy arrived too, the late one says it was sent earlier."
+        ),
+        None => String::new(),
+    };
     // The ids srv found closest to a name that answers to no agent here: a typo, or the workspace folder's form.
     let close: Vec<&str> = result.get("did_you_mean").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|i| i.as_str()).collect()).unwrap_or_default();
     let meant = match close.as_slice() {
@@ -423,7 +430,7 @@ fn sent_text(to: &str, result: &Value, id: &str) -> Result<String> {
          that instance stays offline). If {to} has not written to you by then, you get a note \
          that it was never confirmed. You get this same result for an agent name that \
          does not exist anywhere, so check the spelling against Agents list if you \
-         expected local delivery.{meant}{nowhere_near}{not_yours}{id}"
+         expected local delivery.{kept}{meant}{nowhere_near}{not_yours}{id}"
     ))
 }
 

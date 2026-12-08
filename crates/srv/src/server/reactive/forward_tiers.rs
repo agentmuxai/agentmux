@@ -410,7 +410,7 @@ impl<'a> Tiers<'a> {
         // A peer that answers its polls but not this message: kept here and sent again by the replay
         // (`peer_hold`), not left to the relay's 30 minutes (task #2512).
         if self.silent_peer && !self.candidate_seen {
-            if let Some(held) = peer_hold::hold_for_silent_peer(state, auth_via, req, resp).await {
+            if let Some(held) = peer_hold::hold_for_silent_peer(state, auth_via, req, resp, caller_uid).await {
                 return Some(held);
             }
         }
@@ -433,7 +433,7 @@ impl<'a> Tiers<'a> {
         // An agent of a LAN peer that is down: kept here for 24 h, not left to the relay's 30 minutes
         // (`peer_hold`).
         if !self.candidate_seen {
-            if let Some(held) = peer_hold::hold_for_down_peer(state, auth_via, req, resp).await {
+            if let Some(held) = peer_hold::hold_for_down_peer(state, auth_via, req, resp, caller_uid).await {
                 return Some(held);
             }
         }
