@@ -1,0 +1,77 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The one-run self-check of a host: AgentMux, launched three times from a production build (first, warm, then a memory pass with
+// no agent), to prove the driver, the adapter and the runner work together on this machine before any real campaign. The
+// agent-ready marker is not built yet, so the checks cover the first window, first content, first echoed input and the memory of
+// the tree with no agent. It takes the screen and keyboard of the host and stops at its cap, so it runs only under a lab card.
+//
+//   node scripts/perf/competitive/selfcheck.mjs --portable <build folder> --host <id> --hosts <hosts.json> --out <results folder>
+//
+// Spec: docs/specs/SPEC_COMPETITIVE_BENCHMARK_MEMORY_AND_LOAD_TIME_2026_12_07.md section 6.4 ("a one-run self-check on each host").
+
+import { execFileSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import agentmux from "./adapters/agentmux.mjs";
+import { CONFIG_DIR, configHash, gate, loadHosts, loadProducts } from "./core/config.mjs";
+import { runLaunch, runMemory } from "./core/runner.mjs";
+import { writeRun } from "./core/results.mjs";
+import { MIN_STATE_SAMPLES } from "./core/validity.mjs";
+
+/** The time cap of each of the three runs, in milliseconds; the lab card caps the whole self-check at 2 hours. */
+export const CAP_MS = 20 * 60 * 1000;
+
+/** What is wrong with the self-check's runs, as sentences; empty when it passed. The agent-ready marker is not part of it yet. */
+export function selfcheckProblems(runs) {
+    const problems = [];
+    for (const run of runs) {
+        const reasons = run.invalidReasons.filter((r) => r !== "marker t4Ms was not reached");
+        for (const r of reasons) problems.push(`${run.runId}: ${r}`);
+        if (run.kind === "memory") {
+            const s0 = run.states.S0;
+            if (!s0 || s0.samples.length < MIN_STATE_SAMPLES) problems.push(`${run.runId}: S0 has too few samples`);
+            else if (s0.processCount < 2) problems.push(`${run.runId}: only ${s0.processCount} process counted in the tree: the tree rule probably missed the helpers`);
+        }
+        if (run.notes.some((n) => /still running after the product quit/.test(n))) problems.push(`${run.runId}: the product left processes running after it quit`);
+    }
+    return problems;
+}
+
+function args(argv) {
+    const out = {};
+    for (let i = 0; i < argv.length; i += 2) out[argv[i].replace(/^--/, "")] = argv[i + 1];
+    for (const need of ["portable", "host", "hosts", "out"]) if (!out[need]) throw new Error(`--${need} is required`);
+    return out;
+}
+
+async function main() {
+    const a = args(process.argv.slice(2));
+    const host = loadHosts(a.hosts).find((h) => h.id === a.host);
+    if (!host) throw new Error(`host ${a.host} is not in ${a.hosts}`);
+    if (host.os !== "windows") throw new Error(`the ${host.os} driver is not built yet; only windows can be checked`);
+    if (process.platform !== "win32") throw new Error("this host's operating system is not the one the hosts file says");
+    const product = gate(loadProducts().find((p) => p.id === "agentmux"), "run");
+    const { createWindowsDriver } = await import("./platform/windows.mjs");
+    const driver = createWindowsDriver();
+    const harness = { commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), configHash: configHash(join(CONFIG_DIR, "products.json"), join(CONFIG_DIR, "profiles.json")) };
+    const home = mkdtempSync(join(tmpdir(), "selfcheck-home-"));
+    const base = { driver, adapter: agentmux, product, host, harness, profile: "selfcheck", ctx: { portable: a.portable, home } };
+    const runs = [];
+    const keep = (r) => {
+        if (r.skipped) throw new Error(`the host is not quiet: ${r.skipped}`);
+        runs.push(r.run);
+        console.log(`${r.run.runId}: ${r.run.valid ? "valid" : "invalid"} ${JSON.stringify(r.run.markers)} ${r.run.invalidReasons.join("; ")}`);
+        return writeRun(a.out, r.run);
+    };
+    keep(await runLaunch({ ...base, kind: "first", seq: 1, ctx: { ...base.ctx, fresh: true }, capMs: CAP_MS }));
+    keep(await runLaunch({ ...base, kind: "warm", seq: 1, capMs: CAP_MS }));
+    keep(await runMemory({ ...base, seq: 1, states: ["S0"], capMs: CAP_MS }));
+    const problems = selfcheckProblems(runs);
+    console.log(problems.length ? `SELF-CHECK FAILED:\n${problems.join("\n")}` : "SELF-CHECK PASSED (the markers still need checking by hand against a screen recording once)");
+    process.exit(problems.length ? 1 : 0);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch((e) => (console.error(e.message), process.exit(2)));

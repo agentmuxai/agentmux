@@ -6,7 +6,7 @@
 // and the subscription lives as long as one does. Nothing polls (spec §4.6).
 
 import { batch, createSignal } from "solid-js";
-import { ChatRefusal, getChatClient, onChatClientChange, type ChatClient } from "./chat-client";
+import { ChatRefusal, getChatClient, onChatClientChange, type ChatClient, type ChatSearchPage } from "./chat-client";
 import { CHAT_MAX_BODY, type ChatChanged, type ChatConversation, type ChatMessage, type ChatPrincipal } from "./chat-model";
 
 /** How many messages one read returns, newest page first. */
@@ -190,6 +190,44 @@ export async function loadOlder(conversation: string): Promise<void> {
     });
 }
 
+/** How many matches one page of a search holds. */
+export const SEARCH_PAGE = 20;
+
+/** The messages of a conversation that hold the words, newest first; the page after `before` when it is given. */
+export async function searchConversation(conversation: string, query: string, before?: string): Promise<ChatSearchPage> {
+    const c = client();
+    if (!c) throw new Error("Chat is not available");
+    return c.search({ conversation, query, before, limit: SEARCH_PAGE });
+}
+
+/** The message a search just showed, for the timeline to scroll to and mark for a moment. */
+export interface ChatJump {
+    conversation: string;
+    id: string;
+    /** Counts up, so asking for the same message again is a new jump. */
+    n: number;
+}
+
+const JUMP_MARK_MS = 2500;
+/** The most pages read to reach a message far back. */
+const MAX_JUMP_PAGES = 100;
+const [jump, setJump] = createSignal<ChatJump | null>(null);
+export const chatJump = jump;
+let jumpCounter = 0;
+let jumpTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Shows a message a search found: reads older pages until it is there, then asks the timeline to scroll to it. False if it is not to be had. */
+export async function jumpToMessage(conversation: string, id: string): Promise<boolean> {
+    const present = () => (messages()[conversation] ?? []).some((m) => m.id === id);
+    await loadMessages(conversation);
+    for (let pages = 0; !present() && hasOlder(conversation) && pages < MAX_JUMP_PAGES; pages++) await loadOlder(conversation);
+    if (!present()) return false;
+    setJump({ conversation, id, n: ++jumpCounter });
+    clearTimeout(jumpTimer);
+    jumpTimer = setTimeout(() => setJump(null), JUMP_MARK_MS);
+    return true;
+}
+
 let pendingCounter = 0;
 
 export type SendResult = { ok: true } | { ok: false; refused: string };
@@ -303,7 +341,9 @@ export function resetChatStore(): void {
     stopWatch?.();
     stopWatch = null;
     generation += 1;
+    clearTimeout(jumpTimer);
     batch(() => {
+        setJump(null);
         setConversations([]);
         setStatus("unavailable");
         setSelf(null);

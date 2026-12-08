@@ -17,8 +17,18 @@ machine, and only against products whose terms have been read: `core/config.mjs`
 | `schema/` | `run.schema.json`, `summary.schema.json` | built |
 | `config/` | `products.json` with each product's terms record, `profiles.json`, `hosts.example.json` (the real hosts file is kept private with the results) | built |
 | `platform/` | `driver.mjs` is the interface every operating system's driver implements; the Windows, macOS and Linux drivers | the interface and the Windows driver (`windows.mjs`, with its `windows/probe.ps1` helper); the macOS and Linux drivers later |
-| `adapters/` | one file per product; see its README for adding one | contract built, adapters later |
+| `adapters/` | one file per product; see its README for adding one | the contract and the AgentMux adapter (`agentmux.mjs`: launch, settings, process tree; its agent-ready marker and sessions wait for the mock model); other adapters later |
 | `mock-model/` | the local model server the products are pointed at | later |
+
+## Self-check
+
+`selfcheck.mjs` is the one-run check of a host: AgentMux launched from a production build for a first launch, a warm launch and a
+memory pass with no agent, to prove the driver, adapter and runner work together there. It takes the screen and keyboard of the
+host, so it runs only under a lab card, on a testbed host, with the host's custodian told.
+
+```
+node scripts/perf/competitive/selfcheck.mjs --portable <build folder> --host <id> --hosts <hosts.json> --out <results folder>
+```
 
 ## Results
 

@@ -104,6 +104,20 @@ describe("the Windows driver", () => {
         await driver.terminate([100, 101, 102]);
         expect(state.calls.find((c) => /Stop-Process/.test(c.script ?? "")).script).toContain("Stop-Process -Id 102,101,100");
     });
+    it("asks the windows to close and reports whether the processes left", async () => {
+        let closed = false;
+        const { driver, state } = setup(({ script }) => {
+            if (/CloseMainWindow/.test(script)) {
+                closed = true;
+                return "";
+            }
+            return closed ? procs([[1, 0, "explorer.exe", 1]]) : procs([[1, 0, "explorer.exe", 1], [100, 1, "app.exe", 5]]);
+        });
+        expect(await driver.quit([100])).toBe(true);
+        expect(state.calls.some((c) => /CloseMainWindow/.test(c.script ?? ""))).toBe(true);
+        const stuck = setup(({ script }) => (/CloseMainWindow/.test(script) ? "" : procs([[100, 1, "app.exe", 5]])));
+        expect(await stuck.driver.quit([100], 1000)).toBe(false);
+    });
     it("throws when a process will not end", async () => {
         const { driver } = setup(({ script }) => (/Stop-Process/.test(script) ? "" : procs([[100, 1, "app.exe", 5]])));
         await expect(driver.terminate([100])).rejects.toThrow(/could not end: 100/);

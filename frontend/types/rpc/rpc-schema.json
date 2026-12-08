@@ -3088,6 +3088,25 @@
     }
   },
   {
+    "command": "chat.search",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatSearchData",
+    "requestName": "CommandChatSearchData",
+    "requestTs": {
+      "imports": [
+        "CommandChatSearchData"
+      ],
+      "name": "CommandChatSearchData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatSearchResult",
+    "responseName": "ChatSearchResult",
+    "responseTs": {
+      "imports": [
+        "ChatSearchResult"
+      ],
+      "name": "ChatSearchResult"
+    }
+  },
+  {
     "command": "chat.setpresence",
     "request": "agentmux_srv_core::backend::chat::presence::CommandChatSetPresenceData",
     "requestName": "CommandChatSetPresenceData",
@@ -7312,6 +7331,25 @@
         "PaneTabEditResult"
       ],
       "name": "PaneTabEditResult"
+    }
+  },
+  {
+    "command": "people.audit_preview",
+    "request": "agentmux_srv::server::people_audit::CommandPeopleAuditPreviewData",
+    "requestName": "CommandPeopleAuditPreviewData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleAuditPreviewData"
+      ],
+      "name": "CommandPeopleAuditPreviewData"
+    },
+    "response": "agentmux_srv_core::backend::people_audit::SharedAuditPage",
+    "responseName": "SharedAuditPage",
+    "responseTs": {
+      "imports": [
+        "SharedAuditPage"
+      ],
+      "name": "SharedAuditPage"
     }
   },
   {
