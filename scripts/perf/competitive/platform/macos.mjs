@@ -127,6 +127,7 @@ export function createMacosDriver({ exec = execProgram, now = () => Date.now(), 
                 child.once("error", reject);
             });
             child.unref();
+            watcher.seed([child.pid]); // the helper knows the launched process at once, not after the tree's first full process list
             return { pid: child.pid, startedAt };
         },
 
