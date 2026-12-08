@@ -57,6 +57,7 @@ export function useAtlasSharePublish(shared: Accessor<SharedAtlas>): void {
     let lastSentAt = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const send = () => {
+        if (timer !== undefined) clearTimeout(timer);
         timer = undefined;
         if (!latest) return;
         lastSentAt = Date.now();

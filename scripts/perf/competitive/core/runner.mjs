@@ -58,9 +58,13 @@ async function start({ driver, adapter, ctx }) {
 
 /** Quits the product, and ends anything of its tree that is still running; returns the number of processes it had to end. */
 async function finish({ driver, adapter, ctx }, run) {
-    await adapter.stop({ ...ctx, tree: await run.pids() });
-    const left = await run.pids();
-    if (left.length > 0) await driver.terminate(left);
+    let left = [];
+    try {
+        await adapter.stop({ ...ctx, tree: await run.pids() });
+    } finally {
+        left = await run.pids();
+        if (left.length > 0) await driver.terminate(left);
+    }
     return left.length;
 }
 
