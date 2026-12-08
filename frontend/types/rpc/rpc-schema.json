@@ -9189,6 +9189,82 @@
     }
   },
   {
+    "command": "tmux.attach",
+    "request": "agentmux_srv_core::backend::rpc_types::tmux::TmuxSessionReq",
+    "requestName": "TmuxSessionReq",
+    "requestTs": {
+      "imports": [
+        "TmuxSessionReq"
+      ],
+      "name": "TmuxSessionReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::tmux::TmuxSessionResult",
+    "responseName": "TmuxSessionResult",
+    "responseTs": {
+      "imports": [
+        "TmuxSessionResult"
+      ],
+      "name": "TmuxSessionResult"
+    }
+  },
+  {
+    "command": "tmux.detach",
+    "request": "agentmux_srv_core::backend::rpc_types::tmux::TmuxSessionReq",
+    "requestName": "TmuxSessionReq",
+    "requestTs": {
+      "imports": [
+        "TmuxSessionReq"
+      ],
+      "name": "TmuxSessionReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::tmux::TmuxSessionResult",
+    "responseName": "TmuxSessionResult",
+    "responseTs": {
+      "imports": [
+        "TmuxSessionResult"
+      ],
+      "name": "TmuxSessionResult"
+    }
+  },
+  {
+    "command": "tmux.sessions",
+    "request": "agentmux_srv_core::backend::rpc_types::tmux::TmuxSessionsReq",
+    "requestName": "TmuxSessionsReq",
+    "requestTs": {
+      "imports": [
+        "TmuxSessionsReq"
+      ],
+      "name": "TmuxSessionsReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::tmux::TmuxSessionsResult",
+    "responseName": "TmuxSessionsResult",
+    "responseTs": {
+      "imports": [
+        "TmuxSessionsResult"
+      ],
+      "name": "TmuxSessionsResult"
+    }
+  },
+  {
+    "command": "tmux.window",
+    "request": "agentmux_srv_core::backend::rpc_types::tmux::TmuxWindowReq",
+    "requestName": "TmuxWindowReq",
+    "requestTs": {
+      "imports": [
+        "TmuxWindowReq"
+      ],
+      "name": "TmuxWindowReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::tmux::TmuxWindowResult",
+    "responseName": "TmuxWindowResult",
+    "responseTs": {
+      "imports": [
+        "TmuxWindowResult"
+      ],
+      "name": "TmuxWindowResult"
+    }
+  },
+  {
     "command": "toolchain.env",
     "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::toolchain::ToolchainEnvReq>",
     "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::toolchain::ToolchainEnvReq>",

@@ -6,6 +6,7 @@
 pub mod append;
 pub mod attribution;
 pub mod compact;
+pub mod coalesce;
 pub mod consol;
 pub mod copies;
 pub mod counting;
@@ -32,3 +33,7 @@ mod withhold_sources_tests;
 mod history_guarantee_tests;
 #[cfg(test)]
 mod stream_cost_tests;
+#[cfg(test)]
+mod harness_roundtrip_tests;
+#[cfg(test)]
+mod harness_tool_roundtrip_tests;

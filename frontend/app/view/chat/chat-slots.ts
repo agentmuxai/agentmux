@@ -7,7 +7,7 @@
 // is empty, so presence, notifications and attachments are separate changes.
 
 import { createSignal, type JSX } from "solid-js";
-import type { ChatMessage, ChatPrincipal } from "./chat-model";
+import type { ChatAttachmentRef, ChatMessage, ChatPrincipal } from "./chat-model";
 
 export interface ChatSlots {
     /** Under the author's name in a message run and in member lists: a presence dot for the principal. */
@@ -22,6 +22,13 @@ export interface ChatSlots {
     onTyping?: (conversation: string) => void;
     /** Files pasted into or dropped on the composer. Returns true when it took them. */
     onFiles?: (conversation: string, files: File[]) => boolean;
+    /** Above the composer's box: the files waiting to be sent. */
+    attachmentTray?: (conversation: string) => JSX.Element;
+    /** How many files wait for the next send (reactive): a message may be only files. */
+    attachmentCount?: (conversation: string) => number;
+    /** At send: the files that go with the message and leave the draft. While one is still uploading it takes nothing and
+     *  says so; `restore` puts them back when the message is refused. */
+    takeAttachments?: (conversation: string) => { refs: ChatAttachmentRef[]; uploading: boolean; restore: () => void };
 }
 
 const [slots, setSlots] = createSignal<ChatSlots>({});

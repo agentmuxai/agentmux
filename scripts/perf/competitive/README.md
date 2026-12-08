@@ -13,10 +13,10 @@ machine, and only against products whose terms have been read: `core/config.mjs`
 
 | Folder | What it holds | State |
 |---|---|---|
-| `core/` | statistics and the claim rule (`stats.mjs`), the result-file checker (`schema.mjs`), when a run counts (`validity.mjs`), the result store and monthly summary (`results.mjs`), the configuration loader and the terms gate (`config.mjs`), the adapter contract (`adapter.mjs`), which processes belong to a product (`tree.mjs`), memory sampling (`memory.mjs`), one run of a product: launch markers, memory states and growth (`runner.mjs`) | built, tested against fakes |
+| `core/` | statistics and the claim rule (`stats.mjs`), the result-file checker (`schema.mjs`), when a run counts (`validity.mjs`), the result store and monthly summary (`results.mjs`), the configuration loader and the terms gate (`config.mjs`), the adapter contract (`adapter.mjs`), which processes belong to a product (`tree.mjs`), memory sampling (`memory.mjs`), one run of a product: launch markers, memory states and growth (`runner.mjs`), the monthly report's tables, claims, trend and flags (`report.mjs`) | built, tested against fakes |
 | `schema/` | `run.schema.json`, `summary.schema.json` | built |
 | `config/` | `products.json` with each product's terms record, `profiles.json`, `hosts.example.json` (the real hosts file is kept private with the results) | built |
-| `platform/` | `driver.mjs` is the interface every operating system's driver implements; `watcher.mjs` is what the drivers share (the screen watcher's waiting, the tree's process list for it, ending a tree deepest first); `index.mjs` picks the driver by the hosts file's `os`; one driver per system | the interface, the Windows driver (`windows.mjs`, with its `windows/probe.ps1` helper) and the macOS driver (`macos.mjs`, with its `macos/probe.swift` helper, compiled on the host on first use); the Linux driver later |
+| `platform/` | `driver.mjs` is the interface every operating system's driver implements; `watcher.mjs` is what the drivers share (the screen watcher's waiting, the tree's process list for it, ending a tree deepest first); `index.mjs` picks the driver by the hosts file's `os`; one driver per system | the interface, the Windows driver (`windows.mjs`, with its `windows/probe.ps1` helper) the macOS driver (`macos.mjs`, with its `macos/probe.swift` helper, compiled on the host on first use) and the Linux driver (`linux.mjs`, with its `linux/probe.py` helper) |
 | `adapters/` | one file per product; see its README for adding one | the contract and the AgentMux adapter (`agentmux.mjs`: launch, settings, process tree; its agent-ready marker and sessions wait for the mock model); other adapters later |
 | `mock-model/` | the local model server the products are pointed at: the Anthropic messages API, the OpenAI chat and responses APIs and a local-model chat endpoint, one recorded reply at a fixed pace (workload W1) | built, tested over real loopback requests; W2 (tool calls) is added per product with its adapter |
 
@@ -49,12 +49,42 @@ node scripts/perf/competitive/selfcheck.mjs --portable <build folder> --host <id
 
 The macOS driver compiles `platform/macos/probe.swift` once on the host (`xcrun swiftc`, so the Xcode command line tools must be installed), then uses it for the process list (start times to the microsecond), the physical-footprint memory number and the window watcher. It reads another app's window only with the **Screen Recording** permission and types only with the **Accessibility** permission, both granted to the app that starts the run (the terminal); the watcher says which one is missing before it starts. A memory-only run does not type. The quiet-host check fails while any AgentMux or agent CLI process runs, so on a Mac the custodian stops those first (or uses a clean virtual machine). The helper has been checked only by its tests' canned answers and by reading; the first self-check on a real Mac is its real test.
 
+### Linux hosts
+
+The Linux driver reads processes and the proportional set size (PSS, from `smaps_rollup`) straight from /proc, and watches the product's window on an X11 display with `platform/linux/probe.py`, which needs only Python 3 and the system's libX11 and libXtst. A window belongs to the product when its `_NET_WM_PID` is in the tree. The host needs a real X session (a Wayland-only session is a separate run, and the helper says so); typing needs the XTEST extension and a window manager that lets the helper give the window the keyboard focus. The quiet-host check fails while any AgentMux or agent CLI process runs. The helper was checked end to end on a virtual X display with a terminal window (window, content, typed echo, pictures); a real desktop session is the self-check's job.
+
+## Command-line products
+
+A command-line product has no window, so it is started inside a pseudo-terminal (`platform/pty/ptyrun.py`, macOS and Linux; a Windows terminal is not built yet) and its launch markers are read from the terminal, against the mock model, which answers at once so the numbers are the product's own:
+
+| Marker | In a terminal |
+|---|---|
+| T1 | the first byte the command writes |
+| T2 | the prompt ready: the screen shows the product's input prompt (the adapter says what that looks like) |
+| T3 | the first streamed token: the first words of the mock's reply to a test prompt typed at T2 appear |
+| T4 | the reply complete: its last words appear |
+
+Text is compared with all white space removed (a terminal draws a space as a cursor move). A picture of a terminal cannot be taken, so the text on it at each marker is saved under `evidence/<run id>/`. The first-run questions of a product (theme, trust, key) cannot be answered without a person, so the adapter answers them in its settings and a first run says so. `adapters/claude-code.mjs` is the first such adapter: it rebuilds the environment from a short allow-list, points the product at the mock with a made-up key, and turns its telemetry and update checks off. `adapters/codex-cli.mjs` is the second: it writes the mock as a model provider into the product's own configuration file (the responses protocol, a made-up key), switches off the features that start background work of their own (a daemon that outlives the terminal, a plugin catalogue fetched with git, browser and computer control), and names a model the product does not know, which it says so in a footer note, because a model it knows would first ask a question that cannot be answered without a person. Its input line is drawn about a second and a half before its session has started, so T2 waits for the model's name to appear below it. It sends the return key 300 ms after the text (a return that follows the text at once is read as part of a paste); that pause is inside every T3, as a person's typing is. It makes two requests to the mock for each prompt (the second names the conversation).
+`adapters/hermes-cli.mjs` is the third: it writes the mock as the product's custom provider (the chat protocol) into its home folder and starts its classic command-line mode. It stops the product's lazy installs of optional packages (the first start of a pip install runs `pip` for a speech package, which takes minutes) and writes a fresh "up to date" answer into its update-check cache, so the start asks neither the package index nor git. Its input box is drawn last and only then reads what is typed (text typed earlier is shown and never sent), so T2 waits for the box. It does not end on a hang-up alone: the harness ends the process that is left, and the run says so in its notes. It was checked against a pip install; the installer the product supports (a source checkout with its own runtime) is the one to measure in a campaign, and its start-up differs.
+
+```
+node scripts/perf/competitive/selfcheck.mjs --product claude-code|codex-cli|hermes-cli --exe <path of the program> --host <id> --hosts <hosts.json> --out <results folder>
+```
+
 ## Results
 
 One JSON file per run, validated against `schema/run.schema.json`, stored as
 `results/<yyyy-mm>/<host-id>/<product>/<run-id>.json`; `core/results.mjs` writes the month's `summary.json` from them and
 nobody edits it. Results are kept in a private location, not in this repository; what is published from them is a decision
 made after the data is in.
+
+## Report
+
+`report.mjs` turns a month of stored results into `report.md` and `report.json`: one table set per platform and kind (load, memory, growth), the sentences the claim rule allows between AgentMux and each other product of the same kind, the trend against the month before, and the flags (a clear rise of AgentMux's own numbers, AgentMux behind a rival, invalid or too few runs, a product or host that went missing, results for a product whose terms bar it). A difference is shown as how many times the larger is the smaller, and only when the claim rule allows it. It reads results and writes one report; it never runs a product.
+
+```
+node scripts/perf/competitive/report.mjs --results <results folder> --month 2026-12 [--out <folder>]
+```
 
 ## Tests
 

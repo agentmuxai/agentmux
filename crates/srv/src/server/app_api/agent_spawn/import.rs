@@ -19,15 +19,18 @@ use std::path::PathBuf;
 use agentmux_common::api_types::ImportAgentRequest;
 
 use super::*;
-use crate::backend::agent_archive::definition::{ParsedDefinition, PortableDefinition};
+use crate::backend::agent_archive::definition::{arriving_cli_source, ParsedDefinition, PortableDefinition};
 use crate::backend::agent_archive::manifest::Manifest;
 use crate::backend::agent_archive::place::{self, NoteFacts};
 use crate::backend::agent_archive::{ArchiveReader, Limits, SignatureState};
+use crate::backend::storage::agent_cli_source::AgentCliSource;
 
 pub(crate) mod moved;
 mod origin;
+pub(crate) mod runtime;
 
 use origin::Origin;
+use runtime::Where;
 
 /// The audit entry's action.
 const AUDIT_ACTION: &str = "agent.import";
@@ -73,6 +76,10 @@ struct Plan {
     route_line: String,
     /// Whose archive it is by the pins here: only a pinned computer is worded as verified.
     origin: Origin,
+    /// Whether it runs in a container here (step F): the archive's own runtime unless one was asked for.
+    container: bool,
+    /// Which copy of its harness's CLI the agent runs here: the computer's own only where this computer can honour it.
+    cli_source: AgentCliSource,
 }
 
 /// What the archive says of where it is from, in words: "verified" only when a pin here holds the key that signed it. What the
@@ -88,20 +95,21 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
         Some("copy") => Mode::Copy,
         Some(other) => return Err(refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: mode {other:?}: move (the same agent arrives, keeping its id) or copy (a new agent with a new id)"))),
     };
-    if leader.def.runtime() != crate::backend::runtime_adapter::RuntimeKind::Host {
-        return Err(refuse(
-            StatusCode::FORBIDDEN,
-            "a container agent has no folder on this computer to read the file from; importing from a container agent arrives with the container step of the move build. Ask an agent that runs natively, or the person in My Agents.",
-        ));
-    }
     let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&leader.def.working_directory, &leader.def.name));
-    let file = super::super::agent_export::resolve_input(&base, &req.file).map_err(|(status, message)| refuse(status, message))?;
+    let asked_file = super::super::agent_export::host_path_for(&leader.def, &base, &req.file);
+    let file = super::super::agent_export::resolve_input(&base, &asked_file).map_err(|(status, message)| refuse(status, message))?;
 
-    let st = state.clone();
     let path = file.clone();
+    let loaded = tokio::task::spawn_blocking(move || load(&path))
+        .await
+        .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents import: {e}")))??;
+    // Where it runs here: its own runtime unless one was asked for, and Docker asked once, outside the planning.
+    let container = runtime::wants_container(&loaded.parsed.definition.agent_type, req.runtime.as_deref()).map_err(|e| refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: {e}")))?;
+    let at = Where::decide(state, container).await;
+    let st = state.clone();
+    let (name, loaded) = (req.name.clone(), loaded);
     let (loaded, plan) = tokio::task::spawn_blocking(move || -> Result<(Loaded, Plan), SpawnError> {
-        let loaded = load(&path)?;
-        let plan = make_plan(&st, &loaded, mode, req.name.as_deref())?;
+        let plan = make_plan(&st, &loaded, mode, name.as_deref(), &at)?;
         Ok((loaded, plan))
     })
     .await
@@ -167,7 +175,12 @@ fn load(path: &std::path::Path) -> Result<Loaded, SpawnError> {
     Ok(Loaded { manifest: reader.manifest().clone(), signature: reader.signature().clone(), parsed })
 }
 
-fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&str>) -> Result<Plan, SpawnError> {
+fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&str>, at: &Where) -> Result<Plan, SpawnError> {
+    make_plan_on(state, loaded, mode, asked_name, at, crate::backend::omarchy::Roots::here().is_omarchy())
+}
+
+/// [`make_plan`] for a computer that is, or is not, Omarchy.
+fn make_plan_on(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&str>, at: &Where, omarchy_here: bool) -> Result<Plan, SpawnError> {
     let definition = loaded.parsed.definition.clone();
     let mut blockers = Vec::new();
     let mut warnings = Vec::new();
@@ -192,8 +205,16 @@ fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&
     if mode == Mode::Move && state.mstore.agent_def_get(&uid).ok().flatten().is_some() {
         blockers.push(format!("{uid} is already an agent here, so this one cannot arrive under its id; import it as a copy (mode copy) to make a new agent of it"));
     }
-    if crate::backend::runtime_adapter::RuntimeKind::of_agent_type(&definition.agent_type) != crate::backend::runtime_adapter::RuntimeKind::Host {
-        blockers.push("this is a container agent; importing one arrives with the container step of the move build".to_string());
+    blockers.extend(at.blockers(&definition.harness));
+    let was_container = crate::backend::runtime_adapter::RuntimeKind::of_agent_type(&definition.agent_type).is_container();
+    if was_container != at.container {
+        warnings.push(format!(
+            "it ran {} and runs {} here, as was asked: the files of its working folder are not carried, and a container starts with this computer's image and default limits",
+            runtime::name(was_container),
+            at.name()
+        ));
+    } else if at.container {
+        warnings.push("it runs in a container here, with this computer's agent image and default limits and a volume of its own: what its container held beyond its working folder is not carried".to_string());
     }
     let origin = origin::of(state, &loaded.signature);
     match &origin {
@@ -223,6 +244,16 @@ fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&
             definition.harness
         ));
     }
+    let (mut cli_source, cli_note) = arriving_cli_source(definition.cli_source.as_deref(), &definition.harness, omarchy_here);
+    warnings.extend(cli_note);
+    // The computer's own copy is on this computer's PATH, not in a container (the same rule as creating an agent from the picker).
+    if at.container && cli_source == AgentCliSource::System {
+        cli_source = AgentCliSource::Managed;
+        warnings.push(format!(
+            "on the computer it came from it ran the {} already installed there; it runs in a container here, which cannot use a copy on this computer, so it runs AgentMux's own copy",
+            definition.harness
+        ));
+    }
     if !definition.parent_id.is_empty() {
         warnings.push("it was a fork or a worker of another agent; that link is not carried".to_string());
     }
@@ -246,7 +277,7 @@ fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&
             sessions.push((part.path.clone(), part.size));
         }
     }
-    Ok(Plan { mode, uid, name, definition, blockers, warnings, memory, sessions, route_line, origin })
+    Ok(Plan { mode, uid, name, definition, blockers, warnings, memory, sessions, route_line, origin, container: at.container, cli_source })
 }
 
 /// What `apply` made beyond the plan.
@@ -258,6 +289,8 @@ struct Extra {
     seat: bool,
     slug: String,
     warnings: Vec<String>,
+    /// The copy the agent runs, as stored: what the answer says, whatever the plan wanted.
+    cli_source: AgentCliSource,
 }
 
 type Applied = (Loaded, Plan, Extra);
@@ -283,7 +316,7 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
         return Err(fail("the file changed while it was being imported; nothing was made".to_string()));
     }
     recheck_after_consent(state, &plan)?;
-    let mut extra = Extra { memory_placed: Vec::new(), memory_skipped: Vec::new(), sessions_placed: 0, route: None, seat: false, slug: String::new(), warnings: Vec::new() };
+    let mut extra = Extra { memory_placed: Vec::new(), memory_skipped: Vec::new(), sessions_placed: 0, route: None, seat: false, slug: String::new(), warnings: Vec::new(), cli_source: AgentCliSource::Managed };
 
     let mut zones: Vec<String> = Vec::new();
     let undo = |zones: &[String], memory: &[String]| {
@@ -357,6 +390,15 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
         return Err(fail(format!("the agent could not be made: {e}")));
     }
     extra.slug = def.slug.clone();
+    // Always written, so an agent arriving on AgentMux's own copy clears what an earlier agent of this id left (a move keeps
+    // the id, and a row is not removed with its agent). Not kept is said, and the answer says what is stored.
+    match state.mstore.agent_cli_source_set(&plan.uid, plan.cli_source) {
+        Ok(()) => extra.cli_source = plan.cli_source,
+        Err(e) if plan.cli_source == AgentCliSource::System => {
+            extra.warnings.push(format!("it could not be set to run the copy already on this computer, so it runs AgentMux's own copy: {e}"));
+        }
+        Err(e) => extra.warnings.push(format!("which copy it runs could not be checked, so check it in its settings: {e}")),
+    }
     if let Some(r) = &plan.definition.route {
         match crate::backend::model_gateway::launch::set_choice(&state.mstore, &plan.uid, &plan.definition.harness, &r.route, &r.model) {
             Ok(c) => extra.route = Some((c.route, c.model)),
@@ -407,7 +449,10 @@ fn definition_of(plan: &Plan) -> AgentDefinition {
         "auto_start": d.auto_start,
         "restart_on_crash": d.restart_on_crash,
         "idle_timeout_minutes": d.idle_timeout_minutes,
-        "agent_type": d.agent_type,
+        // Where it runs here: its own runtime unless one was asked for (`runtime`), with this computer's image.
+        "agent_type": runtime::agent_type(plan.container),
+        "environment": runtime::environment(plan.container),
+        "container_image": runtime::image(plan.container),
         "branch_label": d.branch_label,
         "conversation_visibility": d.conversation_visibility,
         "is_seeded": 0,
@@ -429,10 +474,12 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
         warnings.extend(e.warnings.clone());
         warnings.extend(e.memory_skipped.iter().map(|s| format!("memory file skipped: {s}")));
     }
+    let cli_source = extra.as_ref().map_or(plan.cli_source, |e| e.cli_source);
     let mut out = json!({
         "dry_run": dry_run,
         "ok": plan.blockers.is_empty(),
         "mode": if plan.mode == Mode::Move { "move" } else { "copy" },
+        "runs": runtime::name(plan.container),
         "agent_id": plan.uid,
         "name": plan.name,
         "source": {
@@ -447,6 +494,7 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
         "dropped_settings": loaded.parsed.dropped,
         "blockers": plan.blockers,
         "warnings": warnings,
+        "cli_source": if cli_source == AgentCliSource::System { "system" } else { "managed" },
         "history_note": "The history is carried as it is: a secret that was pasted into a conversation and is not a value AgentMux holds is in it.",
     });
     if let Some(e) = extra {
@@ -466,3 +514,7 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
     }
     out
 }
+
+#[cfg(test)]
+#[path = "import/cli_source_tests.rs"]
+mod cli_source_tests;

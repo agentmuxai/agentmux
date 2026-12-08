@@ -1,0 +1,211 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+//! What two AgentMux installs on a LAN say to each other about a shared conversation (spec 3.4.4), and how a person is
+//! named on the wire and at home. Pure: nothing here reads a store or a socket, so every rule is tested by itself.
+//!
+//! A person has one id on the LAN (`acct:…` or `loc:…`, from the pairing). In Chat a principal id has no colon, so a
+//! remote person is `person:acct_…` here, and the local person is `person:local`. The pair of functions in [`Ids`] is the
+//! only place the two are converted, and a peer's author is never read from what it sent: [`Ids::author`] is the person the
+//! pairing says it is.
+
+use serde::{Deserialize, Serialize};
+
+use super::rules::{valid_principal_id, MAX_ID_CHARS};
+use super::types::{ChatConversationKind, ChatPrincipal, ChatPrincipalKind, ChatRole};
+
+/// The wire format's version. A peer that sends another is refused, not guessed at.
+pub const WIRE_VERSION: u32 = 1;
+/// The most members a snapshot lists, and the most mentions on a wire message.
+pub const MAX_WIRE_MEMBERS: usize = 200;
+/// The longest sealed body taken from a peer, in bytes (a post is at most 8 kB; a snapshot of 200 people fits).
+pub const MAX_WIRE_BYTES: usize = 256 * 1024;
+
+/// One member of a shared conversation, named by LAN person id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireMember {
+    pub person: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub owner: bool,
+}
+
+/// A conversation as its home tells it to the other members' installs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireConversation {
+    pub id: String,
+    pub kind: ChatConversationKind,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub topic: String,
+    pub created: i64,
+    pub members: Vec<WireMember>,
+}
+
+/// A message in flight. Its id is the author's own (a ULID), so a retry stores nothing twice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireMessage {
+    pub id: String,
+    pub conversation: String,
+    /// The author's LAN person id. Read only when a home tells a mirror whose message it is: a post to a home takes its author
+    /// from the pairing, whatever this says.
+    pub author: String,
+    #[serde(default)]
+    pub author_name: String,
+    pub body: String,
+    #[serde(default)]
+    pub reply_to: Option<String>,
+    pub created: i64,
+    /// LAN person ids of the people it mentions.
+    #[serde(default)]
+    pub mentions: Vec<String>,
+}
+
+/// What one install sends another: sealed, in the body of `POST /agentmux/chat/lan`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum WireOp {
+    /// From a home: this conversation, with these members, now (it makes the mirror, or updates it; a member who is not listed is out).
+    Conv { v: u32, conversation: WireConversation },
+    /// From a home: this message is in the conversation.
+    Msg { v: u32, message: WireMessage },
+    /// From a member's install to the home: post this as me.
+    Post { v: u32, message: WireMessage },
+}
+
+impl WireOp {
+    pub fn version(&self) -> u32 {
+        match self {
+            Self::Conv { v, .. } | Self::Msg { v, .. } | Self::Post { v, .. } => *v,
+        }
+    }
+}
+
+/// What a home answers a post: the message is stored (or was already), or why not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireAnswer {
+    pub ok: bool,
+    #[serde(default)]
+    pub why: String,
+    /// Not taken for now and worth asking again (the home has no person yet, or its store failed): the message waits, it does not fail.
+    #[serde(default)]
+    pub retry: bool,
+}
+
+impl WireAnswer {
+    pub fn yes() -> Self {
+        Self { ok: true, why: String::new(), retry: false }
+    }
+    pub fn no(why: impl Into<String>) -> Self {
+        Self { ok: false, why: why.into(), retry: false }
+    }
+    pub fn later(why: impl Into<String>) -> Self {
+        Self { ok: false, why: why.into(), retry: true }
+    }
+}
+
+/// Who is who between this install and one peer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ids {
+    /// This install's person on the LAN.
+    pub me: String,
+    /// The peer's person, from the pairing record.
+    pub peer: String,
+    /// Whether the pairing says the peer's machine is mine (the same person).
+    pub peer_is_me: bool,
+}
+
+impl Ids {
+    /// A wire person as a principal here: me (by my id, or by the peer's own id when the peer is my machine) is the local person.
+    pub fn to_local(&self, person: &str, name: &str) -> Option<ChatPrincipal> {
+        if person == self.me || (self.peer_is_me && person == self.peer) {
+            return Some(super::rules::local_person());
+        }
+        let id = person.replacen(':', "_", 1);
+        if !valid_principal_id(&id) || !(id.starts_with("acct_") || id.starts_with("loc_")) {
+            return None;
+        }
+        Some(ChatPrincipal { kind: ChatPrincipalKind::Person, id, name: name.chars().take(80).collect() })
+    }
+
+    /// A local person principal as a wire person to this peer: the local person is me, or, to my own machine, the person that machine
+    /// knows as itself. Agents and drones are not people and are not named on the wire.
+    pub fn to_wire(&self, who: &ChatPrincipal) -> Option<String> {
+        if who.kind != ChatPrincipalKind::Person {
+            return None;
+        }
+        if who.id == "local" {
+            return Some(if self.peer_is_me { self.peer.clone() } else { self.me.clone() });
+        }
+        let person = who.id.replacen('_', ":", 1);
+        (person.starts_with("acct:") || person.starts_with("loc:")).then_some(person).filter(|p| p.chars().count() <= MAX_ID_CHARS)
+    }
+
+    /// The person who sent a request from the peer's install: the peer's person (the local one, when the peer is my own machine).
+    pub fn author(&self, name: &str) -> Option<ChatPrincipal> {
+        self.to_local(&self.peer, name)
+    }
+}
+
+/// A principal's role on the wire.
+pub fn role_of(owner: bool) -> ChatRole {
+    if owner {
+        ChatRole::Owner
+    } else {
+        ChatRole::Member
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(peer_is_me: bool) -> Ids {
+        Ids { me: "acct:aaaa".into(), peer: if peer_is_me { "acct:aaaa".into() } else { "loc:bbbb".into() }, peer_is_me }
+    }
+
+    #[test]
+    fn a_person_is_named_one_way_on_the_wire_and_another_at_home() {
+        let other = ids(false);
+        let bob = other.to_local("loc:bbbb", "Bob").unwrap();
+        assert_eq!(bob.key(), "person:loc_bbbb");
+        assert_eq!(other.to_wire(&bob).as_deref(), Some("loc:bbbb"));
+        assert_eq!(other.to_local("acct:aaaa", "Me").unwrap().key(), "person:local", "my own id is the local person");
+        assert_eq!(other.to_wire(&super::super::rules::local_person()).as_deref(), Some("acct:aaaa"));
+    }
+
+    #[test]
+    fn my_own_machine_knows_me_by_its_own_person_id() {
+        let own = Ids { me: "acct:aaaa".into(), peer: "loc:mine".into(), peer_is_me: true };
+        assert_eq!(own.to_local("loc:mine", "").unwrap().key(), "person:local");
+        assert_eq!(own.to_wire(&super::super::rules::local_person()).as_deref(), Some("loc:mine"));
+        assert_eq!(own.author("x").unwrap().key(), "person:local", "a post from my own machine is mine");
+    }
+
+    #[test]
+    fn a_peer_is_never_the_author_it_names() {
+        let other = ids(false);
+        // The payload may say any author; the one used is the pairing's.
+        assert_eq!(other.author("Bob").unwrap().key(), "person:loc_bbbb");
+        // Only people with a LAN person id are named, and an id is not made of anything but what it should be.
+        assert!(other.to_local("agent:jory", "").is_none());
+        assert!(other.to_local("loc:a,b", "").is_none());
+        assert!(other.to_local("", "").is_none());
+        assert!(other.to_wire(&ChatPrincipal { kind: ChatPrincipalKind::Agent, id: "jory".into(), name: String::new() }).is_none());
+        assert!(other.to_wire(&ChatPrincipal { kind: ChatPrincipalKind::Person, id: "someone".into(), name: String::new() }).is_none());
+    }
+
+    #[test]
+    fn the_wire_format_round_trips() {
+        let op = WireOp::Post {
+            v: WIRE_VERSION,
+            message: WireMessage { id: "01H".into(), conversation: "c".into(), author: "loc:bbbb".into(), author_name: "Bob".into(), body: "hi".into(), reply_to: None, created: 5, mentions: vec![] },
+        };
+        let text = serde_json::to_string(&op).unwrap();
+        assert!(text.contains("\"op\":\"post\""));
+        assert_eq!(serde_json::from_str::<WireOp>(&text).unwrap(), op);
+        assert!(serde_json::from_str::<WireOp>("{\"op\":\"rm\"}").is_err());
+    }
+}

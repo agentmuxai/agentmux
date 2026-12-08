@@ -11,6 +11,7 @@
 /agentmux/agents/resolve	open
 /agentmux/agents/self/keys	open
 /agentmux/audit/own	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/chat/lan	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/cron	open
 /agentmux/cron/runs/x/report	open
 /agentmux/cron/x	open

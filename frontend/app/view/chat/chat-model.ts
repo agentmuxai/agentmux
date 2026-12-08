@@ -44,6 +44,23 @@ export interface ChatMessage {
     via?: string;
     /** The sender's own id for a message the pane sent, so the stored one replaces the pending one. */
     client_id?: string;
+    /** The files it carries: a picture is drawn inline, anything else is a chip (the attachment slots draw them). */
+    attachments?: ChatAttachment[];
+}
+
+/** A file on a message, as the store describes it (the store, not the sender, says its type and size). */
+export interface ChatAttachment {
+    hash: string;
+    name: string;
+    mime: string;
+    size: number;
+    kind: "image" | "file";
+}
+
+/** A file a post names: the hash of a file already in the attachment store, and the name to show. */
+export interface ChatAttachmentRef {
+    hash: string;
+    name: string;
 }
 
 export interface ChatConversation {

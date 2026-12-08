@@ -275,6 +275,18 @@ pub(crate) fn backend_google(
     host_data_op(web_endpoint, auth_key, ipc_token, "/api/v1/host/google", body)
 }
 
+/// Relay one of the pairing panels' actions (ask, accept, type the code, share, unpair, ...) to srv, as the host: srv takes them only
+/// with this host's IPC token, so an agent can't pair a machine (`docs/specs/SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md` 4.4).
+/// Blocking: run it off the UI thread.
+pub(crate) fn backend_lan_pairing(
+    web_endpoint: &str,
+    auth_key: &str,
+    ipc_token: &str,
+    body: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    host_data_op(web_endpoint, auth_key, ipc_token, "/api/v1/host/lan_pairing", body)
+}
+
 /// POST `body` to a host route that answers `{ data }` or `{ error }`.
 fn host_data_op(
     web_endpoint: &str,

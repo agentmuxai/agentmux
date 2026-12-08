@@ -71,6 +71,31 @@ function mount(init: { attention?: Attention; popups?: { id: string; url: string
     return { ...r, calls, setAttention, setPopups, setPopupFrom, banner };
 }
 
+function mountRefusing(reason: string) {
+    const [attention] = createSignal<Attention | undefined>(att({ kind: "handoff", agent: "Korp", reason: "sign in" }));
+    const atoms: Record<string, () => unknown> = {
+        urlAtom: () => "https://example.com/",
+        loadingAtom: () => false,
+        sleepAtom: () => undefined,
+        keepAwakeAtom: () => false,
+        driverAgentAtom: () => undefined,
+        bypassAtom: () => undefined,
+        errorAtom: () => undefined,
+        actionsAtom: () => ({ count: 0, entries: [] }),
+        canGoBackAtom: () => true,
+        attentionAtom: attention,
+        popupWindowsAtom: () => [],
+        popupFromAtom: () => undefined,
+        meta: () => ({}),
+    };
+    const model = new Proxy(
+        { blockId: "blk-1234567", closed: false, resolveAttention: () => Promise.reject(reason) } as Record<string, unknown>,
+        { get: (t, k: string) => (k in t ? t[k] : k in atoms ? atoms[k] : () => undefined) },
+    );
+    const r = render(() => <BrowserViewComponent model={model as never} />);
+    return { ...r, banner: () => r.container.querySelector(".browser-attention") };
+}
+
 /** One element per line, so a snapshot diff points at the element that changed. */
 const markup = (el: Element | null): string => (el ? el.outerHTML : "(absent)").replace(/></g, ">\n<") + "\n";
 const snap = (name: string) => `./__snapshots__/browser-view.banners.${name}.html`;
@@ -150,20 +175,28 @@ describe("the attention banner", () => {
         }
     });
 
-    it("sends the answer each button stands for", () => {
-        const v = mount({ attention: att({ kind: "bypass", agent: "Korp", origins: ["https://a.example"], minutes: 60 }) });
-        const buttons = [...v.container.querySelectorAll(".browser-attention-actions button")];
-        expect(buttons.map((b) => b.textContent?.trim())).toEqual(["Allow auto-approve", "Always for Korp on this site", "No"]);
-        for (const b of buttons) fireEvent.click(b);
-        expect(v.calls).toEqual(["resolve approve", "resolve approve_always", "resolve cancel"]);
+    it("sends the answer each button stands for", async () => {
+        const bypass = () => att({ kind: "bypass", agent: "Korp", origins: ["https://a.example"], minutes: 60 });
+        const labels = [...mount({ attention: bypass() }).container.querySelectorAll(".browser-attention-actions button")].map((b) => b.textContent?.trim());
+        expect(labels).toEqual(["Allow auto-approve", "Always for Korp on this site", "No"]);
+        for (const [i, sent] of ["resolve approve", "resolve approve_always", "resolve cancel"].entries()) {
+            cleanup();
+            const v = mount({ attention: bypass() });
+            fireEvent.click(v.container.querySelectorAll(".browser-attention-actions button")[i]);
+            await vi.waitFor(() => expect(v.calls).toEqual([sent]));
+        }
     });
 
-    it("asks for each terminal line, and sends Run it or Don't run", () => {
-        const v = mount({ attention: att({ kind: "line", agent: "Korp", origin: "https://shell.example", line: "$ ls", rows: ["$ ls"] }) });
-        const buttons = [...v.container.querySelectorAll(".browser-attention-actions button")];
-        expect(buttons.map((b) => b.textContent?.trim())).toEqual(["Run it", "Don't run"]);
-        for (const b of buttons) fireEvent.click(b);
-        expect(v.calls).toEqual(["resolve approve", "resolve cancel"]);
+    it("asks for each terminal line, and sends Run it or Don't run", async () => {
+        const line = () => att({ kind: "line", agent: "Korp", origin: "https://shell.example", line: "$ ls", rows: ["$ ls"] });
+        const labels = [...mount({ attention: line() }).container.querySelectorAll(".browser-attention-actions button")].map((b) => b.textContent?.trim());
+        expect(labels).toEqual(["Run it", "Don't run"]);
+        for (const [i, sent] of ["resolve approve", "resolve cancel"].entries()) {
+            cleanup();
+            const v = mount({ attention: line() });
+            fireEvent.click(v.container.querySelectorAll(".browser-attention-actions button")[i]);
+            await vi.waitFor(() => expect(v.calls).toEqual([sent]));
+        }
     });
 
     it("keeps Run it off until a long line has been shown in full", () => {
@@ -178,7 +211,7 @@ describe("the attention banner", () => {
         expect(v.container.querySelector(".browser-attention-line")?.textContent).toBe(line);
     });
 
-    it("lets the person allow the terminal while seeing each line", () => {
+    it("lets the person allow the terminal while seeing each line", async () => {
         const v = mount({ attention: att({ kind: "bypass", agent: "Korp", origins: ["https://a.example"], minutes: 60, powers: ["terminal"], local: false }) });
         const buttons = [...v.container.querySelectorAll(".browser-attention-actions button")];
         expect(buttons.map((b) => b.textContent?.trim())).toEqual([
@@ -188,7 +221,61 @@ describe("the attention banner", () => {
             "No",
         ]);
         fireEvent.click(buttons[1]);
-        expect(v.calls).toEqual(["resolve approve_ask"]);
+        await vi.waitFor(() => expect(v.calls).toEqual(["resolve approve_ask"]));
+    });
+
+    // The person's press is answered in its own frame; the work follows it (#49553).
+    it("hides the banner at the click, takes no second answer, and sends the answer only after the next frame", async () => {
+        const v = mount({ attention: att({ kind: "handoff", agent: "Korp", reason: "sign in" }) });
+        const done = [...v.container.querySelectorAll(".browser-attention-actions button")].find((b) => b.textContent?.trim() === "Done") as HTMLButtonElement;
+        fireEvent.click(done);
+        // Same task as the click: the banner is already answering, nothing has been sent, and the buttons are off.
+        expect(v.banner()?.classList.contains("browser-attention--answering")).toBe(true);
+        expect(v.calls).toEqual([]);
+        expect([...v.container.querySelectorAll(".browser-attention-actions button")].every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+        fireEvent.click(done);
+        await vi.waitFor(() => expect(v.calls).toEqual(["resolve done"]));
+        expect(v.banner()?.classList.contains("browser-attention--gone")).toBe(true);
+    });
+
+    it("is no trouble when the request is cleared (the host's update) before the fade and the answer are done", async () => {
+        const failures: unknown[] = [];
+        const onRejection = (e: unknown) => failures.push(e);
+        process.on("unhandledRejection", onRejection);
+        try {
+            const v = mount({ attention: att({ kind: "handoff", agent: "Korp", reason: "sign in" }) });
+            fireEvent.click([...v.container.querySelectorAll(".browser-attention-actions button")].find((b) => b.textContent?.trim() === "Done")!);
+            v.setAttention(undefined);
+            expect(v.banner()).toBeNull();
+            await vi.waitFor(() => expect(v.calls).toEqual(["resolve done"]));
+            await new Promise((r) => setTimeout(r, 30));
+            expect(failures).toEqual([]);
+        } finally {
+            process.off("unhandledRejection", onRejection);
+        }
+    });
+
+    it("shows a second request in the same banner at full strength, not under the first one's finished fade", async () => {
+        const v = mount({ attention: att({ id: "a1", kind: "handoff", agent: "Korp", reason: "first" }) });
+        const cancelled: string[] = [];
+        // What a browser keeps after a fade that filled forwards: a finished animation that only a cancel clears.
+        (v.banner() as HTMLElement).getAnimations = (() => [{ cancel: () => cancelled.push("fade") }]) as never;
+        fireEvent.click([...v.container.querySelectorAll(".browser-attention-actions button")].find((b) => b.textContent?.trim() === "Done")!);
+        await vi.waitFor(() => expect(v.calls).toEqual(["resolve done"]));
+        expect(cancelled).toEqual([]);
+        v.setAttention(att({ id: "a2", kind: "handoff", agent: "Korp", reason: "second" }));
+        expect(cancelled).toEqual(["fade"]);
+        expect(v.banner()?.classList.contains("browser-attention--answering")).toBe(false);
+        expect(v.banner()?.classList.contains("browser-attention--gone")).toBe(false);
+    });
+
+    it("brings the banner back with the reason when the answer is refused", async () => {
+        const v = mountRefusing("srv refused the answer: no such request");
+        fireEvent.click([...v.container.querySelectorAll(".browser-attention-actions button")].find((b) => b.textContent?.trim() === "Done")!);
+        await vi.waitFor(() => expect(v.banner()?.querySelector(".browser-attention-error")?.textContent).toContain("srv refused the answer: no such request"));
+        expect(v.banner()?.classList.contains("browser-attention--answering")).toBe(false);
+        expect(v.banner()?.classList.contains("browser-attention--gone")).toBe(false);
+        expect([...v.container.querySelectorAll(".browser-attention-actions button")].every((b) => !(b as HTMLButtonElement).disabled)).toBe(true);
     });
 
     it("a notice offers Back, which the model can refuse", () => {

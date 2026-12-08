@@ -166,24 +166,25 @@ function sendBlockedHint(c: ComposerCtx): string | null {
     return null;
 }
 
-export function handleSend(c: ComposerCtx): void {
+/** Sends what is in the box. True when a message went; false when there was nothing to send or the send was held back. */
+export function handleSend(c: ComposerCtx): boolean {
     const ta = c.textarea();
-    if (!ta) return;
+    if (!ta) return false;
     const message = ta.value;
     const processingHint = sendBlockedHint(c);
     if (processingHint) {
         c.showSendHint(processingHint);
-        return;
+        return false;
     }
     const attachments = c.attachmentDraft?.refs() ?? [];
-    if (!message.trim() && attachments.length === 0) return;
+    if (!message.trim() && attachments.length === 0) return false;
     // The pane can show before its conversation has loaded. A send then is refused by the init guard
     // after this handler has cleared the draft, so the message would be lost: keep it and say why (#4374).
     if (c.draftBlockId && paneSnapshot(c.draftBlockId)?.initPhase.kind === "InitPending") {
         c.showSendHint("Waiting for the conversation to load");
-        return;
+        return false;
     }
-    if (!c.props.onSendMessage) return;
+    if (!c.props.onSendMessage) return false;
     // agent-submit span (SPEC_INPUT_RESPONSIVENESS §7.1) includes the synchronous onSendMessage cost.
     markStart("agent-submit");
     // Plain messages keep the one-argument call.
@@ -208,6 +209,7 @@ export function handleSend(c: ComposerCtx): void {
     // Scroll the new user message into view (the document signal is flushed synchronously before this point).
     c.props.onTyping?.();
     markEnd("agent-submit", "sent");
+    return true;
 }
 
 /**

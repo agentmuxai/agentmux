@@ -227,6 +227,7 @@ const RELAYED_PROMPTS: Record<string, string[]> = {
     "app/view/settings/sections/remembered-signins.tsx": ["app/view/settings/sections/remembered-signins.tsx"],
     "app/store/app-update.ts": ["app/statusbar/RestartToUpdatePopover.tsx", "app/statusbar/MaintenanceSection.tsx"],
     "app/statusbar/maintenance-store.ts": ["app/statusbar/MaintenanceSection.tsx"],
+    "app/lan-pairing/lan-pairing-state.ts": ["app/lan-pairing/lan-pairing-panel.tsx", "app/view/settings/sections/paired-machines.tsx"],
 };
 
 const RELAYED_CONTROLS: Record<string, string> = {

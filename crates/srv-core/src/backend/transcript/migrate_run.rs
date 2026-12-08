@@ -4,12 +4,17 @@
 //! When the compact-form reduce pass runs, and what it tells the log
 //! (`SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md` sections 9 and 15, PR 6).
 //!
-//! The pass is off until the settings say so. `history:compactmigrate` turns it on;
+//! The pass is on unless `history:compactmigrate` is set to false. Every zone it rewrites and every copy it
+//! deletes passed the spec's checks first, and a zone that fails one is left as it was.
 //! `history:compactmigratedryrun` makes it read, plan and check every zone and write nothing, and
-//! report counts, which is how the first run on a real store is judged before it changes one.
+//! report counts, which is how a real store is judged before it changes one.
+//!
+//! The retention that Claude's own sweep gets (`providers::transcript_retention_days`) is lowered only after
+//! a pass has settled every zone: [`record_pass`] says so, [`history_proved`] reads it. It is held in the
+//! process, so a start begins unproven and the first pass (a minute after start) settles it again.
 
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::copies;
 use super::migrate::{migrate_all, Options, Outcome, Report};
@@ -28,13 +33,37 @@ pub struct Policy {
 }
 
 impl Policy {
-    /// What the settings ask for. A missing or mistyped key is off. A dry run runs on its own, without
-    /// the first setting: it writes nothing.
+    /// What the settings ask for. A missing key is on; a mistyped one is off (the pass removes files, so a
+    /// doubtful value does not run it). A dry run runs on its own, even with the pass turned off: it
+    /// writes nothing.
     pub fn from_extra(extra: &HashMap<String, serde_json::Value>) -> Self {
-        let on = |k: &str| extra.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
-        let dry_run = on(KEY_DRY_RUN);
-        Self { enabled: on(KEY_MIGRATE) || dry_run, dry_run }
+        let dry_run = extra.get(KEY_DRY_RUN).and_then(|v| v.as_bool()).unwrap_or(false);
+        let migrate = extra.get(KEY_MIGRATE).map_or(true, |v| v.as_bool().unwrap_or(false));
+        Self { enabled: migrate || dry_run, dry_run }
     }
+}
+
+/// Whether a pass has settled every zone (see [`record_pass`]) since this process started.
+static PROVED: AtomicBool = AtomicBool::new(false);
+
+/// True once a real (not dry-run) pass left no zone unsettled and its copies pass failed nothing.
+pub fn history_proved() -> bool {
+    PROVED.load(Ordering::Relaxed)
+}
+
+/// Records what a pass found. A pass that failed, stopped, found a zone busy or stale, or left a fragment
+/// it could not prove, takes the mark away; a dry run never sets it. An empty store (a new install)
+/// settles at its first pass.
+pub fn record_pass(summary: &Summary, copies: Option<&copies::Summary>) {
+    // `None` is "no shared store to compare with" (the copy is then the only record), never a pass that could not run:
+    // a pass that could not list the blocks or was stopped reports that in its summary (see `copies::pass`).
+    PROVED.store(proves(summary, copies, super::damage::damaged_count()), Ordering::Relaxed);
+}
+
+/// Whether a pass proves the history. A zone marked damaged is one the store could not be read or written for:
+/// nothing about it is proven, whatever the pass found.
+fn proves(summary: &Summary, copies: Option<&copies::Summary>, damaged_zones: usize) -> bool {
+    summary.settled() && copies.map_or(true, copies::Summary::settled) && damaged_zones == 0
 }
 
 /// Counts of one pass over the store. No names, no content.
@@ -74,6 +103,14 @@ pub struct Summary {
     pub over_budget_zones: Vec<String>,
     /// The budget the count above is against (the pass's `Options::hold_budget_ms`).
     pub hold_budget_ms: u64,
+}
+
+impl Summary {
+    /// Every zone of a real pass is compact, or was swapped, or has nothing in it: none failed, went stale,
+    /// was busy or was stopped, and no fragment is left that could not be proven.
+    pub fn settled(&self) -> bool {
+        !self.dry_run && self.failed == 0 && self.stale == 0 && self.busy == 0 && self.stopped == 0 && self.unproven_fragments == 0 && self.unsettled_zones.is_empty()
+    }
 }
 
 /// The counts of a pass, from its reports.
@@ -177,10 +214,62 @@ mod tests {
     }
 
     #[test]
-    fn the_pass_is_off_unless_a_setting_turns_it_on() {
-        assert_eq!(Policy::from_extra(&extra(&[])), Policy { enabled: false, dry_run: false });
-        assert!(!Policy::from_extra(&extra(&[(KEY_MIGRATE, json!("yes"))])).enabled, "a mistyped value is off");
+    fn the_pass_is_on_unless_a_setting_turns_it_off() {
+        assert_eq!(Policy::from_extra(&extra(&[])), Policy { enabled: true, dry_run: false });
         assert_eq!(Policy::from_extra(&extra(&[(KEY_MIGRATE, json!(true))])), Policy { enabled: true, dry_run: false });
+        assert_eq!(Policy::from_extra(&extra(&[(KEY_MIGRATE, json!(false))])), Policy { enabled: false, dry_run: false });
+        assert!(!Policy::from_extra(&extra(&[(KEY_MIGRATE, json!("yes"))])).enabled, "a mistyped value is off");
+    }
+
+    #[test]
+    fn a_dry_run_still_runs_when_the_pass_is_off() {
+        let p = Policy::from_extra(&extra(&[(KEY_MIGRATE, json!(false)), (KEY_DRY_RUN, json!(true))]));
+        assert_eq!(p, Policy { enabled: true, dry_run: true });
+    }
+
+    #[test]
+    fn a_pass_proves_the_history_only_when_every_zone_settled() {
+        let clean = Summary { zones: 3, already_compact: 2, swapped: 1, ..Summary::default() };
+        assert!(clean.settled());
+        assert!(Summary::default().settled(), "an empty store (a new install) is settled");
+        assert!(!Summary { dry_run: true, ..clean.clone() }.settled(), "a dry run proves nothing");
+        for broken in [
+            Summary { failed: 1, ..clean.clone() },
+            Summary { stale: 1, ..clean.clone() },
+            Summary { busy: 1, ..clean.clone() },
+            Summary { stopped: 1, ..clean.clone() },
+            Summary { unproven_fragments: 4, ..clean.clone() },
+            Summary { unsettled_zones: vec!["agent:x:current".into()], ..clean.clone() },
+        ] {
+            assert!(!broken.settled(), "{broken:?}");
+        }
+    }
+
+    #[test]
+    fn the_mark_follows_the_latest_pass() {
+        let clean = Summary { zones: 1, already_compact: 1, ..Summary::default() };
+        record_pass(&Summary { failed: 1, ..clean.clone() }, None);
+        assert!(!history_proved());
+        record_pass(&clean, None);
+        assert!(history_proved());
+        let copies_failed = copies::Summary { failed: 1, ..copies::Summary::default() };
+        record_pass(&clean, Some(&copies_failed));
+        assert!(!history_proved(), "a copy that failed its check takes the mark away");
+        let copies_waiting = copies::Summary { blocks: 2, waiting: 1, ..copies::Summary::default() };
+        record_pass(&clean, Some(&copies_waiting));
+        assert!(!history_proved(), "a copy left for later (damaged, stopped, in use) takes the mark away");
+        record_pass(&clean, Some(&copies::Summary { blocks: 2, deleted: 2, ..copies::Summary::default() }));
+        assert!(history_proved(), "settled copies leave it set");
+    }
+
+    #[test]
+    fn a_damaged_zone_leaves_the_history_unproven() {
+        let clean = Summary { zones: 1, already_compact: 1, ..Summary::default() };
+        assert!(proves(&clean, None, 0));
+        assert!(!proves(&clean, None, 1), "a zone marked damaged proves nothing, whatever the pass found");
+        assert!(!proves(&clean, Some(&copies::Summary { waiting: 1, ..copies::Summary::default() }), 0));
+        record_pass(&Summary { dry_run: true, ..clean }, None);
+        assert!(!history_proved(), "a dry run never sets it");
     }
 
     #[test]

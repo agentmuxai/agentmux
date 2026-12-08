@@ -16,6 +16,7 @@ import { newerHostNotes } from "./swarm-remote";
 import { RegistrationFlagsProvider } from "./swarm-row-registration";
 import { EmptyState } from "@/app/element/ui";
 import "./swarm-view.scss";
+import { LanPairingPanel } from "@/app/lan-pairing/lan-pairing-panel";
 
 /** What a section shows with the shared list: an empty-state note or the "Clear completed" button. */
 function SectionListNotes(props: { model: SwarmViewModel; agents: SwarmAgents }): JSX.Element {
@@ -106,6 +107,7 @@ export function SwarmView(props: {
                         press on a row from being lost (#5208). */}
                     <div class="swarm-section-body">
                         <div class="swarm-agents-pane">
+                            <LanPairingPanel agentNames={() => agents.tree().map((n) => n.agentName)} />
                             <SectionListNotes model={model} agents={agents} />
                             <SwarmAgentList model={model} ctx={ctx} agents={agents} filterFocusRef={props.filterFocusRef} />
                         </div>

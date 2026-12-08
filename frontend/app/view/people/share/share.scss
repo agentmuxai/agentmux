@@ -39,9 +39,11 @@
     }
 }
 
+// 16 to 22rem, or the pane's width when the pane is narrower (--popover-room-width, set while the panel is in a pane).
 .share-popover {
-    min-width: 16rem;
-    max-width: 22rem;
+    min-width: min(16rem, var(--popover-room-width, 16rem));
+    max-width: min(22rem, var(--popover-room-width, 22rem));
+    box-sizing: border-box;
     padding: var(--space-3);
     background: var(--main-bg-color);
     border: 1px solid var(--border-color);

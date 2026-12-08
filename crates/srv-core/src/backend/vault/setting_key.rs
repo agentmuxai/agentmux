@@ -68,6 +68,12 @@ pub fn present(store: &Store, setting: &str, id: &str) -> bool {
     matches!(store.vault_get(id), Ok(Some(row)) if row.kind == "api-key") && store.vault_grant_check(id, &grant_for(setting)).unwrap_or(false)
 }
 
+/// When the entry was last changed (unix ms), for what needs to know whether the key in it is still the one it saw
+/// before. Opens nothing.
+pub fn stamp(store: &Store, id: &str) -> Option<i64> {
+    store.vault_get(id).ok().flatten().map(|row| row.updated_at)
+}
+
 /// Lets `setting` read entry `id`, recorded under `who`: the person's choice in Settings, or AgentMux's own
 /// move of a key that sat in the file. Only an `api-key` entry, and only for a setting that is on the list.
 /// One entry per setting: the setting's grant comes off every other entry, each removal recorded under `who`.

@@ -4,11 +4,12 @@
 /** The request a browser pane puts over its page when an agent or the page waits on the person: its words for each kind, and its buttons. */
 
 import { placeText } from "@/app/deeplinks/place-markup";
-import { createSignal, For, Match, Show, Switch, type Accessor, type JSX } from "solid-js";
+import { createEffect, createSignal, For, Match, on, onCleanup, Show, Switch, type Accessor, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import { tip } from "@/app/element/tip";
+import { useMotion } from "@/app/motion/solid";
 import { agentDisplayName, followAgentNames } from "@/app/store/agent-names";
 import { attentionLook, dialogMessage } from "./attention-kinds";
 import { asksEachLine, hasEnterSpacePower, hasTerminalPower, hasUploadsPower, LATE_PROMPT_LIMIT, LINE_PREVIEW_CHARS, minutesLabel, siteLabel } from "./bypass";
@@ -28,14 +29,110 @@ function sitesOf(a: BrowserAttention): string {
 /** A long terminal line is read in full ("Show all") before Run it works. */
 type LineView = { open: Accessor<boolean>; setOpen: (open: boolean) => void };
 
+type Decision = Parameters<BrowserViewModel["resolveAttention"]>[0];
+
+/** Runs `run` after the frame that carries the click's visible answer has been produced: the next frame, then a macrotask. */
+function afterPaint(run: () => void): void {
+    requestAnimationFrame(() => setTimeout(run, 0));
+}
+
+/**
+ * The person's answer to the request. The banner answers the press in the frame of the click (it fades out through the
+ * compositor, and the bar's progress mark turns on); only after that frame is the answer sent to the host and srv. If it
+ * is refused, the banner comes back with the reason, never a silent loss. One `[perf]` line per answer says how long the
+ * click took to show and how long the work took.
+ */
+function useAnswer(model: BrowserViewModel, a: Accessor<BrowserAttention>, root: () => HTMLElement | undefined) {
+    const motion = useMotion();
+    const [answering, setAnswering] = createSignal<Decision | null>(null);
+    const [hidden, setHidden] = createSignal(false);
+    const [failure, setFailure] = createSignal<string | null>(null);
+    let fade: { cancel: () => void } | undefined;
+    // `a` is the accessor <Show> hands the banner and it throws once the request is gone, so what a late callback needs to
+    // know (is this banner still up, and is it still this request) is kept in plain variables.
+    let disposed = false;
+    let currentId = a().id;
+    const reset = () => {
+        fade?.cancel();
+        fade = undefined;
+        // A fade that has finished keeps its end state (fill: forwards) and its handle can no longer cancel it: clear it,
+        // or the next request in this banner would sit at opacity 0.
+        for (const animation of root()?.getAnimations?.() ?? []) animation.cancel();
+        setAnswering(null);
+        setHidden(false);
+        model.setAnswering(false);
+    };
+    const answer = (decision: Decision) => {
+        if (answering()) return;
+        const clickedAt = performance.now();
+        const asked = currentId;
+        setFailure(null);
+        setAnswering(decision);
+        model.setAnswering(true);
+        const el = root();
+        if (el) {
+            const handle = motion.exit(el, "fade");
+            fade = handle;
+            // Out of the layout once it has faded; with motion off that is at once.
+            void handle.finished.then(() => {
+                if (!disposed && answering() && currentId === asked) setHidden(true);
+            });
+        }
+        afterPaint(() => {
+            const shown = performance.now() - clickedAt;
+            const worked = performance.now();
+            const line = (end: string) =>
+                console.warn(`[perf] browser-answer ${decision} click-to-hidden ${shown.toFixed(1)}ms, work ${(performance.now() - worked).toFixed(1)}ms${end}`);
+            model
+                .resolveAttention(decision)
+                .then(() => {
+                    model.setAnswering(false);
+                    line("");
+                })
+                .catch((err: unknown) => {
+                    line(", refused");
+                    if (disposed || currentId !== asked) return;
+                    reset();
+                    setFailure((typeof err === "string" ? err : err instanceof Error ? err.message : "") || "try again");
+                    const back = root();
+                    if (back) motion.enter(back, "slideY");
+                });
+        });
+    };
+    // Another request in the same banner is a new question: it starts out asked.
+    createEffect(
+        on(
+            () => a().id,
+            (id) => {
+                currentId = id;
+                reset();
+                setFailure(null);
+            },
+            { defer: true }
+        )
+    );
+    onCleanup(() => {
+        disposed = true;
+        model.setAnswering(false);
+    });
+    return { answer, answering, hidden, failure };
+}
+
 export function BrowserAttentionBanner(props: { model: BrowserViewModel; attention: Accessor<BrowserAttention> }): JSX.Element {
     const a = props.attention;
     const [open, setOpen] = createSignal(false);
+    let root: HTMLDivElement | undefined;
+    const { answer, answering, hidden, failure } = useAnswer(props.model, a, () => root);
     followAgentNames();
     return (
         <div
+            ref={root}
             class="browser-attention"
-            classList={{ "browser-attention--agent": attentionLook(a()).agent }}
+            classList={{
+                "browser-attention--agent": attentionLook(a()).agent,
+                "browser-attention--answering": !!answering(),
+                "browser-attention--gone": hidden(),
+            }}
             data-kind={a().kind}
             data-operator-only
             role="alertdialog"
@@ -43,7 +140,12 @@ export function BrowserAttentionBanner(props: { model: BrowserViewModel; attenti
         >
             <AttentionHead attention={a} />
             <AttentionDetails attention={a} open={open} setOpen={setOpen} />
-            <AttentionActions model={props.model} attention={a} open={open} setOpen={setOpen} />
+            <Show when={failure() !== null}>
+                <div class="browser-attention-error" role="alert">
+                    {t("browser.attention.answerRefused", { reason: failure() ?? "" })}
+                </div>
+            </Show>
+            <AttentionActions model={props.model} attention={a} open={open} setOpen={setOpen} answer={answer} answering={() => !!answering()} />
         </div>
     );
 }
@@ -240,7 +342,9 @@ function LineDetails(props: Part & LineView): JSX.Element {
 }
 
 /** The buttons: the answer for the kind, Always (a bypass kept in Settings), and the way out. */
-function AttentionActions(props: Part & LineView & { model: BrowserViewModel }): JSX.Element {
+function AttentionActions(
+    props: Part & LineView & { model: BrowserViewModel; answer: (decision: Decision) => void; answering: Accessor<boolean> }
+): JSX.Element {
     const model = props.model;
     const a = props.attention;
     return (
@@ -248,8 +352,8 @@ function AttentionActions(props: Part & LineView & { model: BrowserViewModel }):
             <Show when={attentionLook(a()).back}>
                 <Button
                     density={attentionLook(a()).density}
-                    disabled={!model.canGoBackAtom()}
-                    onClick={() => model.resolveAttention("back").catch(() => {})}
+                    disabled={!model.canGoBackAtom() || props.answering()}
+                    onClick={() => props.answer("back")}
                 >
                     {t("browser.attention.back")}
                 </Button>
@@ -259,9 +363,9 @@ function AttentionActions(props: Part & LineView & { model: BrowserViewModel }):
                     <Button
                         tone={attentionLook(a()).tone}
                         density={attentionLook(a()).density}
-                        disabled={a().kind === "line" && !!a().long && !props.open()}
+                        disabled={props.answering() || (a().kind === "line" && !!a().long && !props.open())}
                         title={a().kind === "line" && a().long && !props.open() ? t("browser.attention.showAllFirst") : undefined}
-                        onClick={() => model.resolveAttention(attentionLook(a()).answer).catch(() => {})}
+                        onClick={() => props.answer(attentionLook(a()).answer)}
                     >
                         {yes()}
                     </Button>
@@ -271,7 +375,8 @@ function AttentionActions(props: Part & LineView & { model: BrowserViewModel }):
                 <Button
                     density={attentionLook(a()).density}
                     title={t("browser.attention.allowAskTitle")}
-                    onClick={() => model.resolveAttention("approve_ask").catch(() => {})}
+                    disabled={props.answering()}
+                    onClick={() => props.answer("approve_ask")}
                 >
                     {t("browser.attention.allowAsk")}
                 </Button>
@@ -280,17 +385,15 @@ function AttentionActions(props: Part & LineView & { model: BrowserViewModel }):
                 <Button
                     density={attentionLook(a()).density}
                     title={placeText("browser.attention.alwaysTitle")}
-                    onClick={() => model.resolveAttention("approve_always").catch(() => {})}
+                    disabled={props.answering()}
+                    onClick={() => props.answer("approve_always")}
                 >
                     {t("browser.attention.always", {
                         agent: a().agent ? agentDisplayName(a().agent ?? "") : t("browser.attention.thisAgent"),
                     })}
                 </Button>
             </Show>
-            <Button
-                density={attentionLook(a()).density}
-                onClick={() => model.resolveAttention("cancel").catch(() => {})}
-            >
+            <Button density={attentionLook(a()).density} disabled={props.answering()} onClick={() => props.answer("cancel")}>
                 {attentionLook(a()).no}
             </Button>
         </div>

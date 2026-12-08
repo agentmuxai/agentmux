@@ -2291,6 +2291,22 @@
         {
             "command": "people.shared",
             "method": "PeopleSharedCommand"
+        },
+        {
+            "command": "tmux.attach",
+            "method": "TmuxAttachCommand"
+        },
+        {
+            "command": "tmux.detach",
+            "method": "TmuxDetachCommand"
+        },
+        {
+            "command": "tmux.sessions",
+            "method": "TmuxSessionsCommand"
+        },
+        {
+            "command": "tmux.window",
+            "method": "TmuxWindowCommand"
         }
     ]
 }

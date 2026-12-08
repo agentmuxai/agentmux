@@ -16,7 +16,7 @@ use std::sync::Arc;
 use crate::backend::chat::bridge::Sender;
 use crate::backend::agent_runtime_state::AgentRuntimeState;
 use crate::backend::chat::{
-    local_person, presence_of_agent, ChatChangedEvent, ChatConversation, ChatConversationKind, ChatError, ChatListResult, ChatMessage,
+    local_person, presence_of_agent, resolve_attachments, ChatAttachment, ChatAttachmentRef, MAX_ATTACHMENTS, ChatChangedEvent, ChatConversation, ChatConversationKind, ChatError, ChatListResult, ChatMessage,
     ChatPresenceEvent, ChatPresenceResult, ChatPresenceState, ChatPrincipal, ChatPrincipalKind, ChatReadResult, ChatSearchResult, ChatUnread,
     CommandChatAddMemberData, CommandChatCreateData, CommandChatDeleteData, CommandChatEditData, CommandChatListData, CommandChatMarkReadData,
     CommandChatMessageData, CommandChatPresenceData, CommandChatSetPresenceData, CommandChatTypingData, PresenceTracker,
@@ -77,9 +77,11 @@ impl ChatHandle {
     }
 
     pub(crate) fn create(&self, me: &ChatPrincipal, cmd: CommandChatCreateData) -> Result<ChatConversation, ChatError> {
+        super::chat_lan::members_reachable(&self.state, &cmd.members)?;
         let new = NewConversation { kind: cmd.kind, name: cmd.name, topic: cmd.topic, members: cmd.members };
         let conversation = self.store.chat_conversation_create(&new, me, now_ms())?;
         self.changed(me, &conversation.id, None, true);
+        super::chat_lan::conversation_changed(&self.state, &conversation.id, Vec::new());
         Ok(conversation)
     }
 
@@ -101,22 +103,43 @@ impl ChatHandle {
 
     /// Store `cmd` as `me`'s message and wake the agents it addresses. `sender` is what the route proved (the window's
     /// proof, or an agent's token): the bridge decides from it and not from the message.
-    pub(crate) fn post(&self, me: &ChatPrincipal, sender: Sender, cmd: CommandChatPostData) -> Result<ChatMessage, ChatError> {
-        self.post_new(me, sender, cmd).map(|(message, _)| message)
+    pub(crate) fn post(&self, me: &ChatPrincipal, sender: Sender, cmd: CommandChatPostData, attachments: CheckedAttachments) -> Result<ChatMessage, ChatError> {
+        self.post_new(me, sender, cmd, attachments).map(|(message, _)| message)
     }
 
     /// `post`, and whether the message is new: the same `client_id` again answers the stored one (false).
-    pub(crate) fn post_new(&self, me: &ChatPrincipal, sender: Sender, cmd: CommandChatPostData) -> Result<(ChatMessage, bool), ChatError> {
+    /// `attachments` are the post's files as `chat::attachments::resolve` checked them against the attachment store.
+    pub(crate) fn post_new(
+        &self,
+        me: &ChatPrincipal,
+        sender: Sender,
+        cmd: CommandChatPostData,
+        attachments: CheckedAttachments,
+    ) -> Result<(ChatMessage, bool), ChatError> {
         let new = NewMessage {
             body: cmd.body,
             reply_to: cmd.reply_to,
             client_id: cmd.client_id,
             mentions: cmd.mentions,
-            attachments: cmd.attachments,
+            attachments: attachments.0,
+            details: attachments.1,
             via: None,
+            id: None,
+            created: None,
+            // A conversation another machine started waits for that machine to take the message; only a person's words go there for now.
+            sending: self.store.chat_home(&cmd.conversation)?.is_some(),
         };
+        if !new.attachments.is_empty() && self.store.chat_is_shared(&cmd.conversation).unwrap_or(false) {
+            return Err(ChatError::Forbidden("files are not sent to other machines yet: send the text, or share the file another way".to_string()));
+        }
+        if new.sending && me.kind != ChatPrincipalKind::Person {
+            return Err(ChatError::Forbidden("an agent cannot yet post in a conversation another machine started".to_string()));
+        }
         let (message, inserted) = self.store.chat_post(&cmd.conversation, me, &new, now_ms())?;
         if inserted {
+            if self.store.chat_is_shared(&message.conversation).unwrap_or(false) {
+                super::chat_lan::message_stored(&self.state, &message);
+            }
             if self.presence.stopped_typing(&message.conversation, me) {
                 self.publish_presence(&message.conversation); // a message ends the typing hint
             }
@@ -157,15 +180,21 @@ impl ChatHandle {
     }
 
     pub(crate) fn add_member(&self, me: &ChatPrincipal, cmd: CommandChatAddMemberData) -> Result<ChatConversation, ChatError> {
+        super::chat_lan::members_reachable(&self.state, std::slice::from_ref(&cmd.member))?;
         let conversation = self.store.chat_add_member(&cmd.conversation, me, &cmd.member, now_ms())?;
         self.changed(me, &cmd.conversation, None, true);
+        super::chat_lan::conversation_changed(&self.state, &cmd.conversation, Vec::new());
         Ok(conversation)
     }
 
     /// The conversation as the caller now sees it; none when the caller left (or it ended).
     pub(crate) fn remove_member(&self, me: &ChatPrincipal, cmd: CommandChatRemoveMemberData) -> Result<Option<ChatConversation>, ChatError> {
+        // The machines of the people in it now, before one is taken out: they are all told who is left (the one taken out learns it is out).
+        let holders = super::chat_lan::holders_of(&self.state, &cmd.conversation);
         let conversation = self.store.chat_remove_member(&cmd.conversation, me, &cmd.principal)?;
         self.changed(me, &cmd.conversation, None, true);
+        // Also when the local person left: the others are told who is in it now.
+        super::chat_lan::conversation_changed(&self.state, &cmd.conversation, holders);
         Ok(conversation)
     }
 
@@ -217,6 +246,28 @@ impl ChatHandle {
 fn person(ctx: &crate::backend::rpc_types::RpcContext) -> Result<ChatPrincipal, String> {
     super::agent_handlers::window_only(ctx)?;
     Ok(local_person())
+}
+
+/// A post's files as the store keeps them: what the message names, and what the store knows of each.
+pub(crate) type CheckedAttachments = (Vec<ChatAttachmentRef>, Vec<ChatAttachment>);
+
+/// The files of a post, as the attachment store knows them (`chat::attachments::resolve`). Each one is kept from the
+/// store's sweep of files that were never sent (7 days) once a message holds it, as a file sent to an agent is.
+async fn checked_attachments(state: &AppState, refs: &[ChatAttachmentRef]) -> Result<CheckedAttachments, ChatError> {
+    if refs.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    if refs.len() > MAX_ATTACHMENTS * 2 {
+        return Err(ChatError::Invalid(format!("a message has at most {MAX_ATTACHMENTS} attachments")));
+    }
+    let svc = crate::backend::attachments::init(state.broker.clone(), state.config_watcher.clone());
+    let ids: Vec<String> = refs.iter().map(|r| r.hash.clone()).collect();
+    let found = svc.info(&ids).await;
+    let checked = resolve_attachments(refs, &found)?;
+    for a in &checked.0 {
+        svc.store().mark_sent(&a.hash);
+    }
+    Ok(checked)
 }
 
 /// An agent's chat id: its route name, lower case (the id the store keeps a member under).
@@ -272,7 +323,8 @@ fn register_drone_aware(engine: &Arc<WshRpcEngine>, handle: &ChatHandle, state: 
             // The person's own `@drone run <name>` (spec 3.6): refused before anything is stored when it can't run, started once
             // after the post is stored (a retry of the same post starts nothing).
             let drone = super::chat_drones::before_post(&st, &cmd.conversation, &cmd.body)?;
-            let (message, inserted) = h.post_new(&me, Sender::LocalPerson, cmd).map_err(shown)?;
+            let attachments = checked_attachments(&st, &cmd.attachments).await.map_err(shown)?;
+            let (message, inserted) = h.post_new(&me, Sender::LocalPerson, cmd, attachments).map_err(shown)?;
             if let (Some(drone), true) = (drone, inserted) {
                 super::chat_drones::start_run(&st, &drone, &message.conversation, &message.id).await;
             }

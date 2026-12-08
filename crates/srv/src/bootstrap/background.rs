@@ -184,7 +184,7 @@ fn prune_stale_shell_integration(current_base: std::path::PathBuf) {
 /// A Groq key left in settings.json as plain text goes into the Vault, and the setting becomes a `vault:<id>`
 /// reference (#47636). Decided from the value alone each start, so it runs once in practice and never leaves a
 /// marker. In the background: the Vault's seal key may need the OS keychain.
-fn move_voice_key_into_vault(identity_store: &Arc<Store>) {
+pub(crate) fn move_voice_key_into_vault(identity_store: &Arc<Store>) {
     let store = identity_store.clone();
     std::thread::spawn(move || {
         let path = backend::config_watcher_fs::resolve_settings_dir().join("settings.json");
@@ -573,7 +573,7 @@ fn warm_agent_clis(mstore: &Arc<Store>) {
 
 /// Ends the provider sessions an agent has left or let go idle: proves the history holds what their files hold, then
 /// removes the files by session id. It reads the switch and the idle limit each time and does nothing while the
-/// switch is off (`history:sessionfilesweep`, off until the history migration turns it on).
+/// switch is off (`history:sessionfilesweep`, on unless set to false).
 fn start_provider_session_sweep(mstore: &Arc<Store>, config: &Arc<wconfig::ConfigState>) {
     let (mstore, config) = (Arc::clone(mstore), Arc::clone(config));
     let flag = Arc::clone(&config);
@@ -632,14 +632,14 @@ fn start_provider_session_report(config: &Arc<wconfig::ConfigState>) {
     }));
 }
 
-/// The reduce pass of the compact-form upgrade (spec section 9): a minute after start, then hourly, and at once
+/// The reduce pass of the compact-form upgrade (spec section 9): a minute after start, then every ten minutes, and at once
 /// (within a minute) when `history:compactmigrate` or its dry run is turned on. Each zone is rewritten beside its old file and
 /// swapped in one transaction; a zone that fails a check is left as it was.
 fn start_history_compact_migration(config: &Arc<wconfig::ConfigState>, mstore: &Arc<Store>, filestore: &Arc<FileStore>) {
     let config = Arc::clone(config);
     let (mstore, filestore) = (Arc::clone(mstore), Arc::clone(filestore));
     let flag = Arc::clone(&config);
-    tokio::spawn(run_flagged_sweeps(move || backend::transcript::migrate_run::Policy::from_extra(&flag.get_settings().extra).enabled, move || {
+    tokio::spawn(run_flagged_sweeps_every(HISTORY_PASS_EVERY, move || backend::transcript::migrate_run::Policy::from_extra(&flag.get_settings().extra).enabled, move || {
         let config = Arc::clone(&config);
         let (mstore, filestore) = (Arc::clone(&mstore), Arc::clone(&filestore));
         async move {
@@ -672,6 +672,8 @@ fn start_history_compact_migration(config: &Arc<wconfig::ConfigState>, mstore: &
             watcher.abort();
             match ran {
                 Ok((Some(summary), copies)) => {
+                    // A pass that settled every zone is what lets Claude's own retention be lowered (providers.rs).
+                    backend::transcript::migrate_run::record_pass(&summary, copies.as_ref());
                     tracing::info!(?summary, "history compact migration pass complete");
                     if let Some(copies) = copies {
                         tracing::info!(?copies, "history per-channel copies pass complete");
@@ -747,6 +749,9 @@ fn skip_cloud_subscriber(reason: agentmux_common::IsolatedMuxbusReconnectReason,
 /// archived anything.
 const ARCHIVE_FIRST_SWEEP: std::time::Duration = std::time::Duration::from_secs(60);
 const ARCHIVE_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
+/// The history reduce pass runs more often than the hourly sweeps: it rewrites only what was appended since its last
+/// boundary, so a pass every ten minutes has a tenth of the lines to join and the rewrite stays far below its cap.
+const HISTORY_PASS_EVERY: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// How often a flagged pass looks at its flag.
 const FLAG_LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
@@ -755,7 +760,16 @@ const FLAG_LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 /// as the flag is turned on: it is looked at every minute (the settings are in memory), and a flag that has gone from off to
 /// on since the last look runs the pass then, and the hourly wait starts again from it. A pass whose flag is off is not run;
 /// one whose flag stays on is not run twice inside the hour. A pass that is running is not interrupted by a look. Never returns.
-async fn run_flagged_sweeps<F, Fut>(flag_on: impl Fn() -> bool, mut sweep: F)
+async fn run_flagged_sweeps<F, Fut>(flag_on: impl Fn() -> bool, sweep: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    run_flagged_sweeps_every(ARCHIVE_SWEEP_EVERY, flag_on, sweep).await
+}
+
+/// [`run_flagged_sweeps`] with its own period between passes.
+async fn run_flagged_sweeps_every<F, Fut>(every: std::time::Duration, flag_on: impl Fn() -> bool, mut sweep: F)
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = ()>,
@@ -771,10 +785,10 @@ where
         was_on = on;
         if on && (turned_on || tokio::time::Instant::now() >= next_sweep) {
             sweep().await;
-            next_sweep = tokio::time::Instant::now() + ARCHIVE_SWEEP_EVERY;
+            next_sweep = tokio::time::Instant::now() + every;
         } else if tokio::time::Instant::now() >= next_sweep {
             // Due while the flag is off: nothing to run, and the next try is an hour on (or the moment the flag is turned on).
-            next_sweep = tokio::time::Instant::now() + ARCHIVE_SWEEP_EVERY;
+            next_sweep = tokio::time::Instant::now() + every;
         }
     }
 }
@@ -880,6 +894,25 @@ mod flagged_sweep_tests {
         assert_eq!(sweeps.load(Ordering::SeqCst), 1, "looking every minute does not run it again");
         pass(66).await;
         assert_eq!(sweeps.load(Ordering::SeqCst), 2, "the hourly pass");
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_history_pass_runs_every_ten_minutes_while_its_flag_is_on() {
+        let sweeps = Arc::new(AtomicU32::new(0));
+        let counter = Arc::clone(&sweeps);
+        let task = tokio::spawn(run_flagged_sweeps_every(HISTORY_PASS_EVERY, || true, move || {
+            let counter = Arc::clone(&counter);
+            async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+        }));
+        pass(61).await;
+        assert_eq!(sweeps.load(Ordering::SeqCst), 1, "the first pass comes after a minute");
+        pass(9 * 60).await;
+        assert_eq!(sweeps.load(Ordering::SeqCst), 1, "not before ten minutes have passed");
+        pass(61).await;
+        assert_eq!(sweeps.load(Ordering::SeqCst), 2, "then every ten minutes");
         task.abort();
     }
 

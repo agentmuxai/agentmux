@@ -6,6 +6,7 @@
 // file, judged and ready for `writeRun`; it does not write it.
 // Spec: docs/specs/SPEC_COMPETITIVE_BENCHMARK_MEMORY_AND_LOAD_TIME_2026_12_07.md sections 4, 6.
 
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sampleFor } from "./memory.mjs";
 import { SCHEMA_VERSION } from "./schema.mjs";
@@ -133,6 +134,57 @@ export async function runLaunch(opts) {
         ]);
         return { t1Ms: offset(window.t1, s.t0), t2Ms: offset(window.t2, s.t0), t3Ms: offset(window.t3, s.t0), t4Ms: offset(ready, s.t0) };
     }).finally(() => driver.disarm());
+    run.markers = markers;
+    run.product.versionAtEnd = await adapter.version(ctx);
+    if (ended > 0) run.notes.push(`${ended} process(es) were still running after the product quit and were ended`);
+    return { run: judgeRun(run, { quiesced: true, withinCap: insideCap(driver, s.t0, capMs), processGaps: 0 }) };
+}
+
+/**
+ * A launch run of a command-line product, seen through its terminal (macOS and Linux). `kind` is first, cold or warm, as for a
+ * window: T1 is the first byte the command writes, T2 the prompt ready (the adapter's `terminal(ctx).promptReady`), T3 the first
+ * streamed token of the mock model's reply to the adapter's test prompt, T4 the end of that reply. `opts.mock` is the mock model the
+ * product talks to: `{ url, first, last }`, the address and the first and last words of its reply. A picture of the screen cannot
+ * be taken of a command, so the text on the terminal at each marker is saved beside the run's evidence instead.
+ */
+export async function runCliLaunch(opts) {
+    const { driver, adapter, host, kind, mock, timeoutMs = MARKER_TIMEOUT_MS, capMs = null } = opts;
+    if (typeof driver.spawnPty !== "function") throw new Error(`the ${driver.os} driver cannot run a command-line product in a terminal`);
+    if (!mock) throw new Error("a command-line launch needs the mock model: pass `mock`");
+    const ctx = { driver, ...opts.ctx, mock };
+    const quiet = await driver.quiesce();
+    if (!quiet.ok) return { skipped: quiet.reason };
+    if (kind === "cold") await driver.prepareCold(host);
+    const run = await base({ ...opts, ctx, startedAt: Date.now() });
+    const s = await start({ driver, adapter, ctx });
+    const term = s.launched.terminal;
+    const spec = adapter.terminal(ctx, mock);
+    const evidence = evidenceFor(ctx, run);
+    const keep = async (name) => {
+        if (!evidence) return;
+        mkdirSync(evidence, { recursive: true });
+        writeFileSync(join(evidence, `${name}-${driver.now()}.txt`), `${term.tail(60)}\n`);
+    };
+    const { value: markers, ended } = await within({ driver, adapter, ctx }, s, async () => {
+        const t1 = await term.firstOutput(timeoutMs);
+        const t2 = t1 == null ? null : await term.waitFor(spec.promptReady, { timeoutMs });
+        await keep("prompt");
+        let t3 = null;
+        let t4 = null;
+        if (t2 != null) {
+            const from = term.mark();
+            term.write(spec.prompt);
+            if (spec.submit) {
+                await driver.sleep(spec.submitAfterMs ?? 300); // a key that follows the text at once is read as part of a paste by some products
+                term.write(spec.submit);
+            }
+            t3 = await term.waitFor(mock.first, { timeoutMs, from });
+            await keep("first-token");
+            t4 = t3 == null ? null : await term.waitFor(mock.last, { timeoutMs, from });
+            await keep("reply-end");
+        }
+        return { t1Ms: offset(t1, s.t0), t2Ms: offset(t2, s.t0), t3Ms: offset(t3, s.t0), t4Ms: offset(t4, s.t0) };
+    }).finally(() => term.close());
     run.markers = markers;
     run.product.versionAtEnd = await adapter.version(ctx);
     if (ended > 0) run.notes.push(`${ended} process(es) were still running after the product quit and were ended`);

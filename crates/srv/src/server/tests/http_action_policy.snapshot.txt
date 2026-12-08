@@ -9,6 +9,7 @@ POST /agentmux/agent/stop	Always
 POST /agentmux/agent/stop-pending	Always
 POST /agentmux/agents/resolve	Never
 POST /agentmux/audit/own	Never
+POST /agentmux/chat/lan	Handler
 POST /agentmux/cron	Always
 POST /agentmux/cron/:id/run	Always
 POST /agentmux/cron/runs/:run_id/report	Always

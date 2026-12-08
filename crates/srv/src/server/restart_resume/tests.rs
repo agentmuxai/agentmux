@@ -527,3 +527,95 @@ async fn a_go_ahead_card_left_unanswered_survives_the_next_restart() {
     // An answered card is not carried.
     assert!(!to_record(&state, &HashSet::new(), Vec::new()).contains(&host_id));
 }
+
+// ---- The switch from the desktop to Headless (task #49563): no block of the desktop's is here, so a definition is all there is ----
+
+/// An agent definition in the shared roster with no block anywhere in this channel: what Headless has for an agent the desktop ran.
+fn definition_only(state: &AppState, id: &str, auto_start: i64, provider: &str) {
+    let mut def: crate::backend::storage::AgentDefinition = serde_json::from_value(serde_json::json!({
+        "id": id, "slug": id, "name": id, "icon": "robot", "provider": provider, "description": "", "created_at": 1, "auto_start": auto_start,
+    }))
+    .unwrap();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+}
+
+/// The block the agent has now, parked or not.
+fn block_of(state: &AppState, uid: &str) -> Option<String> {
+    super::super::app_api::agent_block::find_agent_block_by_uid(&state.mstore, uid).ok().flatten().map(|f| f.block.oid)
+}
+
+// A first start of an agent with no block runs the whole open path (the harness's CLI, its auth folder, its config files): that is
+// `start_agent`'s own, covered with it. What is decided here is which agents are asked to start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_auto_start_agent_with_no_block_here_is_wanted() {
+    let state = test_state();
+    let (_ws, _tabs) = seed_workspace(&state, 1).await;
+    definition_only(&state, "ag-auto", 1, "claude");
+    definition_only(&state, "ag-plain", 0, "claude");
+    assert!(block_of(&state, "ag-auto").is_none());
+
+    assert_eq!(extra_wanted(&state, &[]), vec!["ag-auto".to_string()], "the agent with auto start, and not the one without");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_the_desktop_left_running_is_wanted_with_no_auto_start_and_no_block() {
+    let state = test_state();
+    let (_ws, _tabs) = seed_workspace(&state, 1).await;
+    definition_only(&state, "ag-handed", 0, "claude");
+    definition_only(&state, "ag-left-alone", 0, "claude");
+
+    assert_eq!(extra_wanted(&state, &["ag-handed".to_string(), "ag-deleted-since".to_string()]), vec!["ag-handed".to_string()]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_agent_on_no_list_and_without_auto_start_stays_stopped() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = resumable(&state, &tabs[0], "ag-stopped-here").await;
+    recorded_stopped(&state, &block);
+
+    assert_eq!(start_extra(&state, &[]).await, 0);
+    assert!(blockcontroller::get_controller(&block).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_auto_start_agent_comes_back_over_a_stop_recorded_in_an_earlier_run_but_not_one_decided_in_this_run() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    set_always_available(&state, true);
+    let block = resumable(&state, &tabs[0], "ag-auto-stopped").await;
+    recorded_stopped(&state, &block);
+    let mut def = state.mstore.agent_def_get("ag-auto-stopped").unwrap().unwrap();
+    def.auto_start = 1;
+    state.mstore.agent_def_update(&mut def).unwrap();
+
+    assert_eq!(start_extra(&state, &[]).await, 1, "the person asked for it to start with AgentMux");
+    assert!(blockcontroller::get_controller(&block).is_some());
+    blockcontroller::delete_controller(&block);
+
+    // Stopped in this run (the person's own stop): not started again by this list.
+    set_desired(&state.mstore, &block, DESIRED_STOPPED);
+    assert!(!extra_still_wanted(&state, "ag-auto-stopped"), "a stop decided while the list was worked is the person's");
+    assert_eq!(start_extra(&state, &[]).await, 0);
+    assert!(blockcontroller::get_controller(&block).is_none());
+
+    // With the setting that keeps agents without a pane off, nothing is started at all.
+    set_always_available(&state, false);
+    let off_block = resumable(&state, &tabs[0], "ag-auto-off").await;
+    let mut def = state.mstore.agent_def_get("ag-auto-off").unwrap().unwrap();
+    def.auto_start = 1;
+    state.mstore.agent_def_update(&mut def).unwrap();
+    assert_eq!(start_extra(&state, &[]).await, 0, "the setting is off");
+    assert!(blockcontroller::get_controller(&off_block).is_none());
+    set_always_available(&state, true);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_on_both_lists_is_wanted_once_and_a_terminal_harness_not_at_all() {
+    let state = test_state();
+    let (_ws, _tabs) = seed_workspace(&state, 1).await;
+    definition_only(&state, "ag-both", 1, "claude");
+    definition_only(&state, "ag-term-auto", 1, "aider");
+
+    assert_eq!(extra_wanted(&state, &["ag-both".to_string(), "ag-term-auto".to_string()]), vec!["ag-both".to_string()], "a terminal view starts a terminal harness, not a start with no pane");
+}

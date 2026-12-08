@@ -17,8 +17,8 @@
 //! only by exact session id: `<project folder>/<id>.jsonl` and `<id>/`. For each ended session
 //! [`provider_end::end_session`](super::transcript::provider_end::end_session) proves, imports and removes.
 //!
-//! A sweep removes files, so it runs only when `history:sessionfilesweep` is on. It is off by default and is
-//! switched on with the migration of existing stores (spec 9), after the earlier steps have soaked.
+//! A sweep removes files, so it runs unless `history:sessionfilesweep` is set to false. Each session's files go
+//! only after the proof says the history holds what they hold; one that fails the proof is left where it is.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -31,7 +31,7 @@ use crate::registry::LeaseStore;
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::transcript::provider_end::{end_session, measure, newest_modified_ms, prove_session, FsZone, Hold, SessionFiles, Zone};
 
-/// The sweep's switch: off until the migration turns it on.
+/// The sweep's switch: on unless set to false.
 pub const KEY_SWEEP: &str = "history:sessionfilesweep";
 /// How long the newest session may go unwritten before it ends. A person's setting; the word stays internal.
 pub const KEY_IDLE_DAYS: &str = "agent:rawsessionidledays";
@@ -48,11 +48,11 @@ pub struct Policy {
 }
 
 impl Policy {
-    /// What the settings ask for. A missing or mistyped key keeps its default; the idle limit is at least one day and
-    /// at most [`MAX_IDLE_DAYS`].
+    /// What the settings ask for. A missing sweep key is on and a mistyped one is off (the sweep removes files, so a
+    /// doubtful value does not run it); the idle limit is at least one day and at most [`MAX_IDLE_DAYS`].
     pub fn from_extra(extra: &HashMap<String, serde_json::Value>) -> Self {
         let idle = extra.get(KEY_IDLE_DAYS).and_then(|v| v.as_f64()).filter(|n| n.is_finite()).map_or(DEFAULT_IDLE_DAYS, |n| (n.floor().max(1.0) as u32).min(MAX_IDLE_DAYS));
-        Self { enabled: extra.get(KEY_SWEEP).and_then(|v| v.as_bool()).unwrap_or(false), idle_days: idle }
+        Self { enabled: extra.get(KEY_SWEEP).map_or(true, |v| v.as_bool().unwrap_or(false)), idle_days: idle }
     }
 }
 

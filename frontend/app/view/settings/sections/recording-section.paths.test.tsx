@@ -231,6 +231,8 @@ describe("RecordingSection layout", () => {
             "recording.model",
             "recording.model_file_path",
             "recording.input_device",
+            "recording.send_enabled",
+            "recording.send_phrase",
         ];
         await renderSection({ "voice:engine": "whisper-local", "voice:whisperModelPath": "/m.bin" });
         for (const id of local) expect(document.getElementById(`setting-${id}`), id).not.toBeNull();
@@ -594,6 +596,35 @@ describe("RecordingSection microphone picker", () => {
         await renderSection();
         change(sel(), "a");
         expect(lastConfig()).toEqual({ "voice:inputDeviceId": "a" });
+    });
+
+    describe("send by voice", () => {
+        const phrase = () => row("Send phrase").querySelector("input") as HTMLInputElement;
+
+        it("is on with the default phrase when nothing is stored, and the switch writes voice:sendEnabled", async () => {
+            await renderSection();
+            expect(phrase().value).toBe("send it");
+            const sw = row("Send by voice").querySelector('[role="switch"]') as HTMLElement;
+            expect(sw.getAttribute("aria-checked")).toBe("true");
+            fireEvent.click(sw);
+            expect(lastConfig()).toEqual({ "voice:sendEnabled": false });
+        });
+
+        it("hides the phrase while it is off", async () => {
+            await renderSection({ "voice:sendEnabled": false });
+            expect(hasRow("Send by voice")).toBe(true);
+            expect(hasRow("Send phrase")).toBe(false);
+        });
+
+        it("writes the phrase when the box is left, and clears the setting when it is emptied", async () => {
+            await renderSection();
+            fireEvent.input(phrase(), { target: { value: "  over and out " } });
+            fireEvent.blur(phrase());
+            expect(lastConfig()).toEqual({ "voice:sendPhrase": "over and out" });
+            fireEvent.input(phrase(), { target: { value: "" } });
+            fireEvent.blur(phrase());
+            expect(lastConfig()).toEqual({ "voice:sendPhrase": null });
+        });
     });
 
     it("keeps only the default when enumeration fails", async () => {

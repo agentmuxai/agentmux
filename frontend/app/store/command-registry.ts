@@ -35,6 +35,7 @@ import { toggleStatusBar } from "@/app/statusbar/status-bar-visibility";
 import { devModeOn, toggleDevMode } from "@/app/store/dev-mode";
 import { paneHistoryBack, paneHistoryForward } from "@/app/store/pane-history";
 import { sectionMetaOf } from "@/app/store/pane-sections";
+import { tmuxSessionEntries } from "@/app/store/tmux-sessions";
 import { browserPauseAll, setAgentBrowsingPaused } from "@/app/store/browser-pause-all";
 
 // ---------------------------------------------------------------------------
@@ -699,6 +700,7 @@ function registerAppCommands(): void {
 function registerBarAndKeyCommands(): void {
     for (const entry of [...openWidgetCommands(), ...keyCommandEntries(), clearRecentEntry]) commandRegistry.register(entry);
     commandRegistry.addProvider(widgetEntries);
+    commandRegistry.addProvider(tmuxSessionEntries);
 }
 
 export function registerDefaultCommands(): void {

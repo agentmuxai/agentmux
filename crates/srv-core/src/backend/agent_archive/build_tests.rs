@@ -166,3 +166,24 @@ fn the_description_is_cleaned_like_memory_and_the_stored_seat_is_carried() {
         assert_eq!((seat.role.as_str(), seat.area.as_deref()), ("worker", Some("builds")));
     }
 }
+
+fn written_definition(w: &World) -> (PortableDefinition, String) {
+    let inputs = Inputs { mstore: &w.mstore, id_store: &w.id_store, transcripts: None };
+    let (_, out) = build(Cursor::new(Vec::new()), &w.def, &inputs, &opts(false, true), Limits::default(), Some(&signer)).unwrap();
+    let (mut r, _) = read_all(out.into_inner());
+    let bytes = r.read_part_bytes("agent.json", 1 << 20).unwrap();
+    (PortableDefinition::parse(&bytes).unwrap().definition, String::from_utf8(bytes).unwrap())
+}
+
+#[test]
+fn an_agent_on_the_computers_own_copy_says_so_in_its_file_and_one_on_agentmuxs_copy_writes_the_file_it_always_did() {
+    use crate::backend::storage::agent_cli_source::AgentCliSource;
+    let w = world();
+    let (plain, text) = written_definition(&w);
+    assert_eq!(plain.cli_source, None);
+    assert!(!text.contains("cli_source"), "an agent on AgentMux's own copy adds no key: {text}");
+
+    w.mstore.agent_cli_source_set(&w.def.id, AgentCliSource::System).unwrap();
+    let (system, _) = written_definition(&w);
+    assert_eq!(system.cli_source.as_deref(), Some("system"));
+}

@@ -330,6 +330,12 @@ fn claimed_body(state: &AppState, item: &WorkItem, num: Option<i64>) -> Value {
                    Presence status (line), and again when your plan changes, when you are blocked or waiting, \
                    and when you are done.",
     });
+    // The repository the task names, for the claim's check that the agent's clone of it is not behind GitHub.
+    if let Ok(Some(task)) = state.work_store.work_board_get(&item.id) {
+        if !task.card.repo.is_empty() {
+            body["repo"] = json!(task.card.repo);
+        }
+    }
     if item.target_agent.is_empty() && item.target_agent_uid.is_empty() && item.target_group.is_empty() {
         body["unaimed"] = json!(
             "This task was not aimed at you. If it is outside your area, hand it back with Tasks release (id, attempt, \
@@ -453,28 +459,7 @@ pub(super) async fn handle_work_claim(
     }
     let now = now_ms();
 
-    // Reap BEFORE claiming, so an expired lease is recovered by the very next
-    // agent that asks for work. This is why there is no background reaper
-    // task: the only moment a stale claim actually matters is when someone
-    // wants the item, and reaping here makes that self-healing. The predicate
-    // is indexed (idx_ids_work_queue_claim_expires) and no-ops when nothing
-    // has expired.
-    // A holder srv knows is alive keeps its lease whether or not it calls
-    // heartbeat (Kanban §6.8); what still expires is recorded as such.
-    super::work_tasks::extend_live_leases(&state, now);
-    let expiring = super::work_tasks::expiring(&state, now);
-    if let Err(e) = state.work_store.work_queue_reap(now) {
-        // Not fatal — a claim against a not-yet-reaped queue is still correct,
-        // just possibly emptier than it could be. Log and continue rather than
-        // failing the caller's request.
-        tracing::warn!(target: "workqueue", error = %e, "reap before claim failed");
-    }
-    for gone in expiring {
-        let to = state.work_store.work_queue_get(&gone.id).ok().flatten().map(|i| i.state).unwrap_or_default();
-        if to != crate::backend::storage::work_queue::work_state::CLAIMED {
-            super::work_tasks::record(&state, &gone.id, &gone.claimed_by, "system", "expired", "claimed", &to, "lease expired");
-        }
-    }
+    reap_before_claim(&state, now);
 
     // Identity M4c-1 (§6.5.9): an attributed claim's UID is the request's
     // `Caller` — its token. Only an Unattributed claim falls back to M3's
@@ -495,7 +480,7 @@ pub(super) async fn handle_work_claim(
     };
 
     let filter = ClaimFilter {
-        kind: req.kind.filter(|k| !k.is_empty()),
+        kind: req.kind.clone().filter(|k| !k.is_empty()),
         agent_id: req.agent_id.clone(),
         agent_uid,
         groups: req.groups.clone(),
@@ -511,48 +496,87 @@ pub(super) async fn handle_work_claim(
     };
 
     if let Some(named) = req.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        // With a board named, a bare number is that board's.
-        let named = match &on_board {
-            Some(b) if named.trim_start_matches('#').chars().all(|c| c.is_ascii_digit()) => format!("{}#{}", b.slug, named.trim_start_matches('#')),
-            _ => named.to_string(),
-        };
-        let id = super::work_tasks::resolve_id(&state, &named);
-        if let Some(why) = unclaimable_board(&state, &id, &named, &filter) {
-            return (StatusCode::OK, Json(json!({ "claimed": false, "why": why })));
-        }
-        return match state.work_store.work_claim_one(&id, &filter, now, lease) {
-            Ok(Some((item, from))) => {
-                let num = state.work_store.work_card_ensure(&item.id, now).ok();
-                if from == crate::backend::storage::work_queue::work_state::HELD {
-                    super::work_tasks::record(&state, &item.id, &item.claimed_by, "agent", "unheld", "held", "open", "claimed by name");
-                }
-                super::work_tasks::record(&state, &item.id, &item.claimed_by, "agent", "claimed", "open", "claimed", "");
-                publish_changed(&state);
-                claimed_reply(&state, &item, num, &req.block_id, (&req.agent_id, holder_uid(caller.as_deref())))
-            }
-            Ok(None) => {
-                let why = super::work_tasks::why_not_claimed(&state, &id, &filter, now);
-                (StatusCode::OK, Json(json!({ "claimed": false, "why": why })))
-            }
-            Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("claim failed: {e}")),
-        };
+        return claim_named(&state, named, on_board.as_ref(), &filter, &req, caller.as_deref(), (now, lease)).await;
     }
+    claim_next(&state, &filter, on_board.as_ref(), &req, caller.as_deref(), (now, lease))
+}
 
+/// Recover the leases that ran out, so the next agent that asks for work gets them; a claim is the
+/// only moment a stale one matters, which is why no background reaper exists.
+fn reap_before_claim(state: &AppState, now: i64) {
+    // A holder srv knows is alive keeps its lease whether or not it calls heartbeat (Kanban §6.8);
+    // what still expires is recorded as such.
+    super::work_tasks::extend_live_leases(state, now);
+    let expiring = super::work_tasks::expiring(state, now);
+    if let Err(e) = state.work_store.work_queue_reap(now) {
+        // Not fatal: a claim against a not-yet-reaped queue is still correct, only emptier.
+        tracing::warn!(target: "workqueue", error = %e, "reap before claim failed");
+    }
+    for gone in expiring {
+        let to = state.work_store.work_queue_get(&gone.id).ok().flatten().map(|i| i.state).unwrap_or_default();
+        if to != crate::backend::storage::work_queue::work_state::CLAIMED {
+            super::work_tasks::record(state, &gone.id, &gone.claimed_by, "system", "expired", "claimed", &to, "lease expired");
+        }
+    }
+}
+
+/// Claim the one task a request names, even a held one (which lifts the hold).
+async fn claim_named(
+    state: &AppState,
+    named: &str,
+    on_board: Option<&crate::backend::storage::work_boards::Board>,
+    filter: &ClaimFilter,
+    req: &ClaimRequest,
+    caller: Option<&super::caller::Caller>,
+    (now, lease): (i64, i64),
+) -> (StatusCode, Json<Value>) {
+    // With a board named, a bare number is that board's.
+    let named = match on_board {
+        Some(b) if named.trim_start_matches('#').chars().all(|c| c.is_ascii_digit()) => format!("{}#{}", b.slug, named.trim_start_matches('#')),
+        _ => named.to_string(),
+    };
+    let id = super::work_tasks::resolve_id(state, &named);
+    if let Some(why) = unclaimable_board(state, &id, &named, filter) {
+        return (StatusCode::OK, Json(json!({ "claimed": false, "why": why })));
+    }
+    match state.work_store.work_claim_one(&id, filter, now, lease) {
+        Ok(Some((item, from))) => {
+            let num = state.work_store.work_card_ensure(&item.id, now).ok();
+            if from == crate::backend::storage::work_queue::work_state::HELD {
+                super::work_tasks::record(state, &item.id, &item.claimed_by, "agent", "unheld", "held", "open", "claimed by name");
+            }
+            super::work_tasks::record(state, &item.id, &item.claimed_by, "agent", "claimed", "open", "claimed", "");
+            publish_changed(state);
+            claimed_reply(state, &item, num, &req.block_id, (&req.agent_id, holder_uid(caller)))
+        }
+        Ok(None) => {
+            let why = super::work_tasks::why_not_claimed(state, &id, filter, now);
+            (StatusCode::OK, Json(json!({ "claimed": false, "why": why })))
+        }
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("claim failed: {e}")),
+    }
+}
+
+/// Claim the next eligible task: the claimer's own backlog first, then anyone's.
+fn claim_next(
+    state: &AppState,
+    filter: &ClaimFilter,
+    on_board: Option<&crate::backend::storage::work_boards::Board>,
+    req: &ClaimRequest,
+    caller: Option<&super::caller::Caller>,
+    (now, lease): (i64, i64),
+) -> (StatusCode, Json<Value>) {
     let floor = crate::backend::quota_mode::claim_floor(&state.config_watcher.get_full_config().settings.extra);
-    match state.work_store.work_queue_claim_in(&filter, on_board.as_ref().map(|b| b.id.as_str()), now, lease, floor) {
+    match state.work_store.work_queue_claim_in(filter, on_board.map(|b| b.id.as_str()), now, lease, floor) {
         Ok(Some(item)) => {
             let num = state.work_store.work_card_ensure(&item.id, now).ok();
-            super::work_tasks::record(&state, &item.id, &item.claimed_by, "agent", "claimed", "open", "claimed", "");
-            publish_changed(&state);
-            // `attempt` is echoed at the top level as well as inside `item`
-            // because every subsequent call (heartbeat/complete/release) MUST
-            // pass it back as a fence — see work_queue.rs's ABA note. Making
-            // it prominent here is the difference between a caller that
-            // fences correctly and one that discovers the requirement from a
-            // 404-shaped "not the holder" response.
-            claimed_reply(&state, &item, num, &req.block_id, (&req.agent_id, holder_uid(caller.as_deref())))
+            super::work_tasks::record(state, &item.id, &item.claimed_by, "agent", "claimed", "open", "claimed", "");
+            publish_changed(state);
+            // `attempt` is echoed at the top level as well as inside `item`: every later call
+            // (heartbeat, complete, release) passes it back as a fence, see the ABA note above.
+            claimed_reply(state, &item, num, &req.block_id, (&req.agent_id, holder_uid(caller)))
         }
-        Ok(None) => nothing_to_claim(&state, &filter, now, floor),
+        Ok(None) => nothing_to_claim(state, filter, now, floor),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("claim failed: {e}")),
     }
 }

@@ -90,7 +90,7 @@ vi.mock("@/app/platform/pane-overlay", () => ({
 }));
 
 import { push as pushModal, remove as removeModal } from "@/app/element/modal-stack";
-import { FOCUS_RETRY_FRAMES, focusManager, installFocusFollowsSelection, WINDOW_FOCUS_SETTLE_MS } from "./focusManager";
+import { FOCUS_RETRY_FRAMES, focusBlockAfterShown, focusManager, installFocusFollowsSelection, WINDOW_FOCUS_SETTLE_MS } from "./focusManager";
 import { holdPaneFocus } from "@/util/link-focus";
 
 describe("focusManager", () => {
@@ -345,6 +345,52 @@ describe("focusManager", () => {
             caretOutsidePanes = false;
             vi.mocked(document.hasFocus).mockReturnValue(false);
             focusManager.focusShownTab("tab-2");
+            expect(giveFocus).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("focusBlockAfterShown", () => {
+        async function paintThenTimer(): Promise<void> {
+            runFrames(1);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+
+        it("focuses after the frame callback, not inside it", async () => {
+            const cancel = focusBlockAfterShown("block-1", () => true);
+            expect(giveFocus).not.toHaveBeenCalled();
+            runFrames(1);
+            expect(giveFocus).not.toHaveBeenCalled();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(giveFocus).toHaveBeenCalledTimes(1);
+            cancel();
+        });
+
+        it("drops the focus if cancelled, the pane leaves, the window blurs, a caret is outside, or another focus ran", async () => {
+            const cancel = focusBlockAfterShown("block-1", () => true);
+            cancel();
+            await paintThenTimer();
+            expect(giveFocus).not.toHaveBeenCalled();
+
+            focusBlockAfterShown("block-1", () => false);
+            await paintThenTimer();
+            expect(giveFocus).not.toHaveBeenCalled();
+
+            focusBlockAfterShown("block-1", () => true);
+            vi.mocked(document.hasFocus).mockReturnValue(false);
+            await paintThenTimer();
+            vi.mocked(document.hasFocus).mockReturnValue(true);
+            expect(giveFocus).not.toHaveBeenCalled();
+
+            caretOutsidePanes = true;
+            focusBlockAfterShown("block-1", () => true);
+            await paintThenTimer();
+            caretOutsidePanes = false;
+            expect(giveFocus).not.toHaveBeenCalled();
+
+            focusBlockAfterShown("block-1", () => true);
+            focusManager.refocusNode();
+            giveFocus.mockClear();
+            await paintThenTimer();
             expect(giveFocus).not.toHaveBeenCalled();
         });
     });

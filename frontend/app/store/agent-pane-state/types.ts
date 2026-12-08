@@ -911,8 +911,12 @@ export type AgentPaneEvent =
           type: "turn-start-suppressed";
           reason: string;
       }
-    /** `label`: the call's short words for a readout ("Running the tests"), never a whole command line. */
-    | { type: "tool-started"; name: string; label?: string }
+    /**
+     * `label`: the call's short words for a readout ("Running the tests"), never a whole command line.
+     * `full`: the same words whole (the description the harness wrote, or its title with the command in it), for the
+     * readout's tooltip, which shows what the readout had to cut.
+     */
+    | { type: "tool-started"; name: string; label?: string; full?: string }
     | { type: "tool-ended" }
     | { type: "tokens-updated"; input: number | null; output: number | null }
     /**

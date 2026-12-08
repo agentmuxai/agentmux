@@ -25,8 +25,9 @@ export function execProgram(file, args, { timeoutMs = 60000, env } = {}) {
 }
 
 /** Starts a helper program whose standard output is one JSON event per line. Returns `{ onLine, stop }`; when the helper ends an `exit` event carries what it said on standard error. */
-export function startLineHelper(file, args, { windowsHide = true } = {}) {
-    const child = nodeSpawn(file, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide });
+export function startLineHelper(file, args, { windowsHide = true, stdin = false, env } = {}) {
+    const child = nodeSpawn(file, args, { stdio: [stdin ? "pipe" : "ignore", "pipe", "pipe"], windowsHide, ...(env ? { env } : {}) });
+    if (stdin) child.stdin.on("error", () => {}); // the helper ended while a line was being written
     let text = "";
     const listeners = [];
     child.stdout.on("data", (chunk) => {
@@ -40,9 +41,23 @@ export function startLineHelper(file, args, { windowsHide = true } = {}) {
     });
     let errors = "";
     child.stderr.on("data", (chunk) => (errors += chunk));
-    child.on("error", (e) => listeners.forEach((fn) => fn(JSON.stringify({ event: "exit", t: null, error: String(e.message ?? e) }))));
-    child.on("exit", () => listeners.forEach((fn) => fn(JSON.stringify({ event: "exit", t: null, error: errors.trim().slice(0, 500) }))));
-    return { onLine: (fn) => listeners.push(fn), stop: () => child.kill() };
+    let ended = false;
+    const end = (error) => {
+        if (ended) return;
+        ended = true;
+        listeners.forEach((fn) => fn(JSON.stringify({ event: "exit", t: null, error })));
+    };
+    child.on("error", (e) => end(String(e.message ?? e)));
+    // `close`, not `exit`: Node can report a process's exit before its standard output has delivered the last lines (a helper prints
+    // its final event and ends at once), and an `exit` event ahead of that line would read as "the helper ended without it".
+    // `close` comes after the output has ended, so every line is read first; a last line with no newline is read too.
+    child.on("close", () => {
+        const rest = text.trim();
+        text = "";
+        if (rest) for (const fn of listeners) fn(rest);
+        end(errors.trim().slice(0, 500));
+    });
+    return { onLine: (fn) => listeners.push(fn), stop: () => child.kill(), write: (line) => child.stdin?.write(`${line}\n`) };
 }
 
 /**
@@ -62,7 +77,7 @@ export function createWatcher({ now, sleep, startHelper, writePids = (file, list
             if (armed.events.exit && !armed.events[name]) return null;
             if (now() >= end) return null;
             if (refresh && now() >= nextPids) {
-                writePids(armed.pidsFile, await refresh());
+                writePids(armed.pidsFile, [...new Set([...armed.seeded, ...(await refresh())])]);
                 nextPids = now() + PIDS_EVERY_MS;
             }
             await sleep(5);
@@ -87,7 +102,7 @@ export function createWatcher({ now, sleep, startHelper, writePids = (file, list
                     // a line that is not an event is the helper's noise
                 }
             });
-            armed = { dir, pidsFile, events, helper };
+            armed = { dir, pidsFile, events, helper, seeded: new Set() };
             const ready = await eventTime("ready", readyTimeoutMs);
             if (ready == null) {
                 const why = events.exit?.error ?? `no answer in ${readyTimeoutMs / 1000} s`;
@@ -99,6 +114,19 @@ export function createWatcher({ now, sleep, startHelper, writePids = (file, list
                 await watcher.disarm();
                 throw new Error(`the screen helper cannot watch this host: ${why}`);
             }
+        },
+        /**
+         * Gives the helper the pids already known (the process just launched), without waiting for the tree's first full process
+         * list: that list is a whole-system query, and the window time is stamped when the helper first sees a pid of the tree, so
+         * until a pid reached it a window that was already up would be stamped late. Does nothing when the helper is not armed. The seeded pids stay in every later
+         * list, so a list that has not yet caught up with the new process cannot take them away again.
+         * It cannot name a window's owner that is not the launched process (a launcher that starts the real app, or an app whose window
+         * a child process owns): those are seen after the first full list, which `firstWindow` keeps writing every PIDS_EVERY_MS.
+         */
+        seed(pids) {
+            if (!armed) return;
+            for (const pid of pids) armed.seeded.add(pid);
+            writePids(armed.pidsFile, [...armed.seeded]);
         },
         async disarm() {
             if (!armed) return;
@@ -122,6 +150,19 @@ export function createWatcher({ now, sleep, startHelper, writePids = (file, list
         },
     };
     return watcher;
+}
+
+/** Whether a process name is one of the `list` (another AgentMux, its server, an agent CLI): the name itself or one of its helpers ("AgentMux Helper"). */
+export function isNotQuiet(name, list) {
+    const n = String(name).toLowerCase().replace(/\.exe$/, "");
+    return list.some((entry) => n === entry || n.startsWith(`${entry} `));
+}
+
+/** The processor's mean busy share from a series of samples, as the one sentence the drivers give when it is too high; null when it is low enough. */
+export function busyReason(samples, maxLoadPct) {
+    const mean = samples.reduce((sum, v) => sum + v, 0) / Math.max(1, samples.length);
+    if (samples.length === 0 || mean > maxLoadPct) return `the processor averaged ${mean.toFixed(1)}% busy over ${samples.length} s (peak ${Math.max(0, ...samples)}%), above ${maxLoadPct}%`;
+    return null;
 }
 
 /** The pids ordered so that a process comes before its parent among them: the deepest in the tree first. */

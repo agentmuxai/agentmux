@@ -153,12 +153,14 @@ fn a_session_in_a_home_agentmux_does_not_own_is_not_looked_at() {
 #[test]
 fn the_policy_reads_its_settings_with_the_limits() {
     let m = |k: &str, v: serde_json::Value| HashMap::from([(k.to_string(), v)]);
-    assert_eq!(Policy::from_extra(&HashMap::new()), Policy { enabled: false, idle_days: 7 });
+    assert_eq!(Policy::from_extra(&HashMap::new()), Policy { enabled: true, idle_days: 7 });
     assert_eq!(Policy::from_extra(&m(KEY_IDLE_DAYS, json!(0))).idle_days, 1);
     assert_eq!(Policy::from_extra(&m(KEY_IDLE_DAYS, json!(99))).idle_days, 30);
     assert_eq!(Policy::from_extra(&m(KEY_IDLE_DAYS, json!(3.9))).idle_days, 3);
     assert_eq!(Policy::from_extra(&m(KEY_IDLE_DAYS, json!("soon"))).idle_days, 7);
     assert!(Policy::from_extra(&m(KEY_SWEEP, json!(true))).enabled);
+    assert!(!Policy::from_extra(&m(KEY_SWEEP, json!(false))).enabled, "an explicit false turns it off");
+    assert!(!Policy::from_extra(&m(KEY_SWEEP, json!("yes"))).enabled, "a mistyped value is off");
 }
 
 #[test]
@@ -200,6 +202,28 @@ fn a_sweep_removes_the_session_the_store_holds_and_keeps_the_current_one() {
     let r = sweep(&e.fs, &e.roots, &on(60), later(), &e.admit);
     assert_eq!((r.agents, r.ended, r.removed_files, r.imported_records, r.failed), (1, 1, 1, 0, 0));
     assert!(!e.file(SID1).exists() && e.file(SID2).exists());
+}
+
+/// Only a Claude session file is proven against the store (its records are what `transcript::provider` reads), so a
+/// session of any other harness is never swept: the file stays whatever the store holds, and a harness added later is
+/// left alone until its own proof exists. One run per registered harness.
+#[test]
+fn a_session_of_a_harness_other_than_claude_is_never_swept() {
+    let others: Vec<&str> = crate::backend::providers::all_providers().map(|p| p.id).filter(|id| *id != "claude").collect();
+    assert!(others.len() >= 8, "every harness but Claude is in the registry: {others:?}");
+    for id in others {
+        let e = Env::new();
+        let a = e.start_as(id, 1_000, SID1, &e.config);
+        e.end(&a, 2_000);
+        e.start_as(id, 3_000, SID2, &e.config);
+        e.put(SID1, "the harness's own record of an ended session");
+        e.put(SID2, "current");
+        e.store(&format!("agent:{DEF}:current"), SID1, "the harness's own record of an ended session");
+        assert!(e.ended(&on(7), later()).is_empty(), "{id}: its sessions are not looked at");
+        let r = sweep(&e.fs, &e.roots, &on(60), later(), &e.admit);
+        assert_eq!((r.ended, r.removed_files, r.imported_records, r.failed), (0, 0, 0, 0), "{id}");
+        assert!(e.file(SID1).exists() && e.file(SID2).exists(), "{id}: nothing was removed");
+    }
 }
 
 #[test]
@@ -775,7 +799,12 @@ fn the_report_runs_only_when_asked_for() {
     let mut sweep_only = HashMap::new();
     sweep_only.insert(KEY_SWEEP.to_string(), json!(true));
     assert!(!report_enabled(&sweep_only));
-    assert!(!Policy::from_extra(&extra).enabled);
+    // The report's own switch does not touch the sweep: the sweep follows its own default (on).
+    assert!(Policy::from_extra(&extra).enabled);
+    let mut sweep_off = HashMap::new();
+    sweep_off.insert(KEY_SWEEP.to_string(), json!(false));
+    sweep_off.insert(KEY_REPORT.to_string(), json!(true));
+    assert!(!Policy::from_extra(&sweep_off).enabled, "the report does not turn the sweep on");
 }
 
 #[test]

@@ -168,6 +168,17 @@ describe("the Windows driver", () => {
         h.emit({ event: "echo", t: null, error: "the window could not be brought to the front, so nothing was typed" });
         expect(await driver.firstEcho({ timeoutMs: 1000 })).toBeNull();
     });
+    it("gives the helper the launched process at once, before the tree's first full list", async () => {
+        const h = fakeHelper();
+        const spawned = { pid: 4242, once: (name, fn) => name === "spawn" && queueMicrotask(fn), unref: () => {} };
+        const { driver } = setup(() => "", { ...h.options, spawnProcess: () => spawned });
+        await driver.arm();
+        h.writes.length = 0;
+        const launched = await driver.spawn({ exe: "C:/x/app.exe" });
+        expect(launched.pid).toBe(4242);
+        expect(h.writes).toEqual([[4242]]);
+        await driver.disarm();
+    });
     it("gives up on the window at the timeout", async () => {
         const h = fakeHelper();
         const { driver } = setup(() => "", h.options);

@@ -3,6 +3,12 @@
 
 pub(crate) mod cli_handlers;
 mod keychain_probe;
+mod tmux_host;
+#[cfg(test)]
+mod tmux_host_tests;
+pub(crate) mod tmux_mirrors;
+#[cfg(test)]
+mod tmux_mirrors_tests;
 mod file_icons;
 pub(crate) mod hook_handlers;
 mod files;
@@ -172,6 +178,7 @@ mod coord_channel_handlers;
 mod bulletin_handlers;
 pub(crate) mod chat_drones;
 pub(crate) mod chat_handlers;
+pub(crate) mod chat_lan;
 mod chat_agent;
 mod chat_bridge;
 mod quota_mode_handler;

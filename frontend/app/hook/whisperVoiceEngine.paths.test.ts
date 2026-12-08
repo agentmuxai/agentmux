@@ -73,6 +73,8 @@ class FakeRecorder {
     static instances: FakeRecorder[] = [];
     static supported: string[] = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
     static stopThrows = false;
+    /** Like a real MediaRecorder: the last chunk is handed over a moment after stop(), not inside it. */
+    static asyncStop = false;
     static isTypeSupported(mime: string) {
         return FakeRecorder.supported.includes(mime);
     }
@@ -93,7 +95,8 @@ class FakeRecorder {
     stop() {
         if (FakeRecorder.stopThrows) throw new Error("stop failed");
         this.state = "inactive";
-        this.onstop?.();
+        if (FakeRecorder.asyncStop) setTimeout(() => this.onstop?.(), 5);
+        else this.onstop?.();
     }
     emit(text: string) {
         this.ondataavailable?.({ data: new Blob([text]) });
@@ -129,6 +132,7 @@ beforeEach(() => {
     FakeRecorder.instances = [];
     FakeRecorder.supported = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
     FakeRecorder.stopThrows = false;
+    FakeRecorder.asyncStop = false;
     getUserMedia.mockReset();
     getUserMedia.mockImplementation(async () => {
         tracks = [new FakeTrack(), new FakeTrack()];
@@ -152,6 +156,9 @@ afterEach(() => {
     vi.useRealTimers();
     Reflect.deleteProperty(navigator, "mediaDevices");
 });
+
+/** What the engine asks the browser's own audio processing for by name, so a television in the room stays under the voice gate. */
+const PROCESSING = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 
 const makeHandle = () => ({ appendFinal: vi.fn(), setInterim: vi.fn() }) satisfies PaneVoiceHandle;
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -267,20 +274,20 @@ describe("pickMime", () => {
 describe("starting capture", () => {
     it("asks for the default microphone, and says it is listening", async () => {
         const { session } = await listen();
-        expect(getUserMedia).toHaveBeenCalledWith({ audio: true });
+        expect(getUserMedia).toHaveBeenCalledWith({ audio: PROCESSING });
         expect(session.isListening()).toBe(true);
     });
 
     it("asks for the chosen device exactly, but treats 'default' and none as no choice", async () => {
         h.settings["voice:inputDeviceId"] = "mic-2";
         await listen();
-        expect(getUserMedia).toHaveBeenLastCalledWith({ audio: { deviceId: { exact: "mic-2" } } });
+        expect(getUserMedia).toHaveBeenLastCalledWith({ audio: { ...PROCESSING, deviceId: { exact: "mic-2" } } });
         h.settings["voice:inputDeviceId"] = "default";
         await listen();
-        expect(getUserMedia).toHaveBeenLastCalledWith({ audio: true });
+        expect(getUserMedia).toHaveBeenLastCalledWith({ audio: PROCESSING });
         h.settings["voice:inputDeviceId"] = "";
         await listen();
-        expect(getUserMedia).toHaveBeenLastCalledWith({ audio: true });
+        expect(getUserMedia).toHaveBeenLastCalledWith({ audio: PROCESSING });
     });
 
     it("clears the last error it showed", async () => {
@@ -301,7 +308,7 @@ describe("starting capture", () => {
         expect(ctx().options).toBeUndefined();
         expect(ctx().analyser!.fftSize).toBe(2048);
         expect(ctx().source.connect).toHaveBeenCalledWith(ctx().analyser);
-        expect(recorder().options).toEqual({ mimeType: "audio/webm" });
+        expect(recorder().options).toEqual({ mimeType: "audio/webm", audioBitsPerSecond: 24_000 });
         expect(recorder().state).toBe("recording");
         expect(recorder().starts).toBe(1);
     });
@@ -381,39 +388,65 @@ describe("cutting utterances (webm)", () => {
         expect(h.polls).toBe(5);
     });
 
-    it("cuts after 800 ms of silence following speech, and not a moment before", async () => {
+    it("cuts after 600 ms of silence following speech, and not a moment before", async () => {
         await listen();
         await poll(0.5, 400);
         await poll(0, 100); // silence noticed
-        await poll(0, 700);
+        await poll(0, 500);
+        expect(FakeRecorder.instances.length).toBe(1);
         expect(recorder().state).toBe("recording");
         await poll(0, 100);
         expect(FakeRecorder.instances.length).toBe(2);
     });
 
-    it("counts a level exactly at the threshold as speech", async () => {
-        await listen();
-        await poll(0.012, 400);
+    it("counts a level exactly at the voice gate as speech, and a level just under it as no speech", async () => {
+        const { handle } = await listen();
+        recorder().emit("voice");
+        await poll(0.0299, 400);
+        await poll(0, 100);
+        await poll(0, 800);
+        expect(FakeRecorder.instances.length, "under the gate: nothing began").toBe(1);
+        recorder().emit("voice");
+        await poll(0.03, 400);
         await poll(0, 100);
         await poll(0, 800);
         expect(FakeRecorder.instances.length).toBe(2);
+        await flush();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(handle.appendFinal).toHaveBeenCalledTimes(1);
     });
 
-    it("counts a level just under the threshold as silence", async () => {
+    it("counts a level between the floor and the gate as speech that has begun going on, and a level just under the floor as silence", async () => {
         await listen();
-        await poll(0.012, 400);
+        await poll(0.5, 400);
+        await poll(0.012, 900); // quiet speech holds the chunk open
+        expect(FakeRecorder.instances.length).toBe(1);
         await poll(0.0119, 100);
-        await poll(0.0119, 800);
+        await poll(0.0119, 600);
         expect(FakeRecorder.instances.length).toBe(2);
+    });
+
+    it("cuts a chunk older than 6 s at a pause of 250 ms, so only the last chunk waits after the person stops", async () => {
+        const { handle } = await listen();
+        recorder().emit("voice");
+        await poll(0.5, 6_500);
+        await poll(0, 100);
+        await poll(0, 200);
+        expect(FakeRecorder.instances.length).toBe(1);
+        await poll(0, 100);
+        expect(FakeRecorder.instances.length).toBe(2);
+        await flush();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(handle.appendFinal).toHaveBeenCalledWith("hello");
     });
 
     it("starts the silence over when speech comes back", async () => {
         await listen();
         await poll(0.5, 400);
-        await poll(0, 500);
+        await poll(0, 400);
         await poll(0.5, 100);
         await poll(0, 100);
-        await poll(0, 600);
+        await poll(0, 400);
         expect(FakeRecorder.instances.length).toBe(1);
         await poll(0, 200);
         expect(FakeRecorder.instances.length).toBe(2);
@@ -521,15 +554,38 @@ describe("cutting utterances (webm)", () => {
         expect(stop).not.toHaveBeenCalled();
     });
 
-    it("stops recording when stopped, without restarting or sending the cut utterance", async () => {
-        const { session } = await listen();
+    it("stops recording when stopped, without restarting, and sends what was said since the last cut", async () => {
+        const { session, handle } = await listen();
         recorder().emit("voice");
         await poll(0.5, 400);
         session.toggleListening();
         await flush();
         expect(FakeRecorder.instances.length).toBe(1);
         expect(recorder().state).toBe("inactive");
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(handle.appendFinal).toHaveBeenCalledWith("hello");
+    });
+
+    it("sends nothing at a stop click when only noise was heard since the last cut", async () => {
+        const { session } = await listen();
+        recorder().emit("tv");
+        await poll(0.02, 1_000);
+        session.toggleListening();
+        await flush();
         expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("logs one [perf] voice line for a dictation, once its last chunk is in the composer", async () => {
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        const { session } = await listen();
+        recorder().emit("voice");
+        await poll(0.5, 400);
+        session.toggleListening();
+        await flush();
+        const lines = info.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("[perf] voice"));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatch(/chunks=1 audio=\d+\.\ds bytes=\d+ stop-to-text=\d+ms \(encode=\d+ms post=\d+ms apply=\d+ms\)/);
+        info.mockRestore();
     });
 });
 
@@ -603,12 +659,12 @@ describe("cutting utterances (WAV)", () => {
 
     it("measures the level of each block as its root mean square", async () => {
         await listen(true);
-        block([0.011, -0.011, 0.011, -0.011]);
+        block([0.029, -0.029, 0.029, -0.029]);
         vi.advanceTimersByTime(12_000);
         block([0]);
         await flush();
         expect(fetchMock).not.toHaveBeenCalled();
-        block([0.0121, -0.0121, 0.0121, -0.0121]);
+        block([0.0301, -0.0301, 0.0301, -0.0301]);
         vi.advanceTimersByTime(400);
         block([0]);
         vi.advanceTimersByTime(800);
@@ -625,12 +681,12 @@ describe("cutting utterances (WAV)", () => {
         expect(read).toHaveBeenCalledTimes(1);
     });
 
-    it("cuts when the silence has lasted 800 ms, not 799", async () => {
+    it("cuts when the silence has lasted 600 ms, not 599", async () => {
         await listen(true);
         block([0.5]);
         vi.advanceTimersByTime(400);
         block([0]);
-        vi.advanceTimersByTime(799);
+        vi.advanceTimersByTime(599);
         block([0]);
         await flush();
         expect(fetchMock).not.toHaveBeenCalled();
@@ -802,6 +858,32 @@ describe("posting an utterance", () => {
         expect(handle.appendFinal).not.toHaveBeenCalled();
     });
 
+    it("says a refused key in the pane, stops the mic and does not leave an empty ellipsis (#49549)", async () => {
+        const said = "Voice input: Groq refused the key. Choose a valid key in Settings > Recording";
+        fetchMock.mockImplementationOnce(async () => failJson(502, { error: said, code: "key-refused" }));
+        const { session, handle } = await utter();
+        expect(session.notSetUp!()).toEqual({ blockId: "blk", missing: "groq-key-refused", detail: said });
+        expect(session.lastErrorDetail()).toBe(said);
+        expect(session.isListening()).toBe(false);
+        expect(tracks.every((t) => t.stop.mock.calls.length === 1)).toBe(true);
+        // The placeholder is cleared once, when the last chunk in flight is settled, never left behind.
+        expect(handle.setInterim.mock.calls.map((c) => c[0])).toEqual(["…", ""]);
+        expect(handle.appendFinal).not.toHaveBeenCalled();
+        // A pane with no notice of its own gets the toast, once.
+        expect(errors).toHaveBeenCalledTimes(1);
+        expect(errors).toHaveBeenCalledWith("not-configured");
+    });
+
+    it("gives each other Groq failure its own gap: busy, not answering, not reachable", async () => {
+        for (const [code, missing] of [["rate-limited", "groq-rate-limited"], ["unavailable", "groq-unavailable"], ["network", "groq-network"]]) {
+            errors.mockReset();
+            fetchMock.mockImplementationOnce(async () => failJson(502, { error: `Voice input: ${code}`, code }));
+            const { session } = await utter();
+            expect(session.notSetUp!()?.missing).toBe(missing);
+            expect(session.isListening()).toBe(false);
+        }
+    });
+
     it("has no detail when the error body isn't readable or has no message", async () => {
         const { session } = await listen(true);
         fetchMock.mockImplementationOnce(async () => ({
@@ -855,7 +937,7 @@ describe("posting an utterance", () => {
         expect(session.lastErrorDetail()).toBeNull();
     });
 
-    it("applies utterances in the order they were spoken, one request at a time", async () => {
+    it("sends each utterance at once and applies the text in the order they were spoken, whichever answer comes first", async () => {
         const gates: ((v: unknown) => void)[] = [];
         const words = ["first", "second"];
         fetchMock.mockImplementation(
@@ -869,17 +951,93 @@ describe("posting an utterance", () => {
         wavUtterance();
         wavUtterance();
         await flush();
-        expect(fetchMock).toHaveBeenCalledTimes(1);
-        gates[0](null);
-        await flush();
         expect(fetchMock).toHaveBeenCalledTimes(2);
         gates[1](null);
+        await flush();
+        expect(handle.appendFinal).not.toHaveBeenCalled();
+        gates[0](null);
         await flush();
         expect(handle.appendFinal.mock.calls.map((c) => c[0])).toEqual(["first", "second"]);
     });
 });
 
 describe("stopping", () => {
+    const speak = async (ms: number, rms = 0.5) => {
+        h.rms = rms;
+        await tick(ms);
+    };
+
+    it("sends the chunk a stop click cuts, and a stop a failure caused does not send the open one (the backend just refused it)", async () => {
+        // The first chunk is refused (501): the capture stops, and the speech still open in the next chunk is not sent.
+        fetchMock.mockImplementation(async () => failJson(501, { error: "no backend" }));
+        await listen(true);
+        wavUtterance();
+        block([0.5]);
+        vi.advanceTimersByTime(400);
+        await flush();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(errors).toHaveBeenCalledTimes(1);
+    });
+
+    it("webm: a stop a failure caused does not send the open chunk either", async () => {
+        fetchMock.mockImplementation(async () => failJson(501, { error: "no backend" }));
+        await listen();
+        recorder().emit("first");
+        await speak(400);
+        await speak(0, 0);
+        await speak(700, 0); // the first chunk is cut and sent, and refused
+        const next = recorder();
+        next.emit("second");
+        await speak(400);
+        await flush();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(errors).toHaveBeenCalledTimes(1);
+    });
+
+    it("times the wait from the stop click to the chunk that click sent, even when the recorder hands it over a moment later", async () => {
+        FakeRecorder.asyncStop = true;
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        const { session } = await listen();
+        recorder().emit("voice");
+        await speak(400);
+        session.toggleListening();
+        await tick(50);
+        const lines = info.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("[perf] voice"));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain("chunks=1");
+        info.mockRestore();
+    });
+
+    it("names the pane in a refusal of the chunk a stop click sent, though the click cleared the target", async () => {
+        fetchMock.mockImplementation(async () => failJson(502, { error: "Voice input: the key was refused", code: "key-refused" }));
+        const { session } = await listen();
+        recorder().emit("voice");
+        await speak(400);
+        session.toggleListening();
+        await flush();
+        expect(session.notSetUp!()).toEqual({ blockId: "blk", missing: "groq-key-refused", detail: "Voice input: the key was refused" });
+    });
+
+    it("keeps the chunks of one dictation from clearing the placeholder of the next", async () => {
+        const gates: ((v: unknown) => void)[] = [];
+        fetchMock.mockImplementation(() => new Promise((resolve) => gates.push(() => resolve(okJson({ text: "late" })))));
+        const { session, handle } = await listen(true);
+        wavUtterance();
+        session.toggleListening();
+        await flush();
+        session.toggleListening();
+        await flush();
+        wavUtterance();
+        await flush();
+        const cleared = handle.setInterim.mock.calls.length;
+        gates[0](null); // the first dictation's chunk is answered while the second one's is still out
+        await flush();
+        expect(handle.setInterim.mock.calls.slice(cleared).map((c) => c[0])).not.toContain("");
+        gates[1](null);
+        await flush();
+        expect(handle.setInterim).toHaveBeenLastCalledWith("");
+    });
+
     it("releases everything: the level timer, the recorder, the graph and the microphone", async () => {
         const { session, handle } = await listen();
         const rec = recorder();
@@ -890,7 +1048,6 @@ describe("stopping", () => {
         expect(session.isListening()).toBe(false);
         expect(session.currentTargetId()).toBeNull();
         expect(rec.state).toBe("inactive");
-        expect(rec.onstop).toBeNull();
         expect(audio.close).toHaveBeenCalledTimes(1);
         expect(tracks.map((t) => t.stop.mock.calls.length)).toEqual([1, 1]);
         expect(handle.setInterim).toHaveBeenLastCalledWith("");
@@ -1088,5 +1245,112 @@ describe("the level the mic button shows", () => {
         expect(session.level!()).toBe(1);
         block([0, 0]);
         expect(session.level!()).toBe(0);
+    });
+});
+
+describe("saying send it", () => {
+    /** A pane that can send, as the composer can. */
+    const sendable = (session: ReturnType<typeof open>["session"]) => {
+        const submit = vi.fn();
+        const handle = { ...makeHandle(), submit };
+        session.registerPane("blk", handle);
+        return { handle, submit };
+    };
+    const say = async (text: string) => {
+        fetchMock.mockImplementationOnce(async () => okJson({ text }));
+        wavUtterance();
+        await flush();
+    };
+
+    it("adds the words before it, then sends", async () => {
+        const { session } = open(true);
+        const { handle, submit } = sendable(session);
+        session.toggleListening();
+        await flush();
+        await say("Fix the login bug. Send it.");
+        expect(handle.appendFinal).toHaveBeenCalledWith("Fix the login bug.");
+        expect(submit).toHaveBeenCalledTimes(1);
+        expect(handle.appendFinal.mock.invocationCallOrder[0]).toBeLessThan(submit.mock.invocationCallOrder[0]);
+    });
+
+    it("sends what an earlier chunk said when the last one is only send it, without sending the placeholder", async () => {
+        const { session } = open(true);
+        const { handle, submit } = sendable(session);
+        session.toggleListening();
+        await flush();
+        await say("Fix the login bug.");
+        expect(submit).not.toHaveBeenCalled();
+        await say("Send it.");
+        expect(handle.appendFinal).toHaveBeenCalledTimes(1);
+        expect(submit).toHaveBeenCalledTimes(1);
+        // The "…" the chunk showed is taken out of the box before it is sent.
+        const cleared = handle.setInterim.mock.calls.map((c, i) => (c[0] === "" ? handle.setInterim.mock.invocationCallOrder[i] : -1));
+        const shown = handle.setInterim.mock.calls.map((c, i) => (c[0] === "…" ? handle.setInterim.mock.invocationCallOrder[i] : -1));
+        const placeholderAt = Math.max(...shown);
+        expect(cleared.some((order) => order > placeholderAt && order < submit.mock.invocationCallOrder[0])).toBe(true);
+    });
+
+    it("keeps the words in a pane that cannot send, such as a terminal", async () => {
+        const { handle } = await listen(true);
+        await say("Fix the login bug. Send it.");
+        expect(handle.appendFinal).toHaveBeenCalledWith("Fix the login bug. Send it.");
+    });
+
+    it("does not send for send it in the middle of a sentence", async () => {
+        const { session } = open(true);
+        const { handle, submit } = sendable(session);
+        session.toggleListening();
+        await flush();
+        await say("Tell it to send it");
+        expect(handle.appendFinal).toHaveBeenCalledWith("Tell it to send it");
+        expect(submit).not.toHaveBeenCalled();
+    });
+
+    it("sends on the phrase the person chose, and not on the old one", async () => {
+        h.settings["voice:sendPhrase"] = "over and out";
+        const { session } = open(true);
+        const { handle, submit } = sendable(session);
+        session.toggleListening();
+        await flush();
+        await say("Fix it. Send it.");
+        expect(handle.appendFinal).toHaveBeenLastCalledWith("Fix it. Send it.");
+        expect(submit).not.toHaveBeenCalled();
+        await say("Fix it. Over and out.");
+        expect(handle.appendFinal).toHaveBeenLastCalledWith("Fix it.");
+        expect(submit).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the words and sends nothing when the setting is off", async () => {
+        h.settings["voice:sendEnabled"] = false;
+        const { session } = open(true);
+        const { handle, submit } = sendable(session);
+        session.toggleListening();
+        await flush();
+        await say("Fix it. Send it.");
+        expect(handle.appendFinal).toHaveBeenCalledWith("Fix it. Send it.");
+        expect(submit).not.toHaveBeenCalled();
+    });
+
+    it("uses the default phrase when the setting is blank", async () => {
+        h.settings["voice:sendPhrase"] = "   ";
+        const { session } = open(true);
+        const { submit } = sendable(session);
+        session.toggleListening();
+        await flush();
+        await say("Send it.");
+        expect(submit).toHaveBeenCalledTimes(1);
+    });
+
+    it("still adds the text when the pane's send throws", async () => {
+        const { session } = open(true);
+        const { handle, submit } = sendable(session);
+        submit.mockImplementation(() => {
+            throw new Error("closed");
+        });
+        session.toggleListening();
+        await flush();
+        await say("Fix it. Send it.");
+        expect(handle.appendFinal).toHaveBeenCalledWith("Fix it.");
+        expect(handle.setInterim).toHaveBeenLastCalledWith("");
     });
 });

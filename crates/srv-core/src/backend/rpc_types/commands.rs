@@ -567,6 +567,11 @@ pub const COMMAND_CONN_DISCONNECT: &str = "conndisconnect";
 pub const COMMAND_CONN_SESSIONS: &str = "connsessions";
 /// `{ connname, sessionid, blockid? }`: end one; `true` if the host had it.
 pub const COMMAND_CONN_SESSION_END: &str = "connsessionend";
+/// tmux mirror (behind `tmux:control`): the sessions of a connection, attaching one as tabs, and detaching it.
+pub const COMMAND_TMUX_SESSIONS: &str = "tmux.sessions";
+pub const COMMAND_TMUX_ATTACH: &str = "tmux.attach";
+pub const COMMAND_TMUX_DETACH: &str = "tmux.detach";
+pub const COMMAND_TMUX_WINDOW: &str = "tmux.window";
 /// Connectors → Remotes (docs/specs/SPEC_REMOTES_PANE_2026_10_05.md §4.6).
 pub const COMMAND_REMOTES_LIST: &str = "remoteslist";
 pub const COMMAND_REMOTE_SET_CONFIG: &str = "remotesetconfig";
