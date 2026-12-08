@@ -357,7 +357,8 @@ impl AgentProcessRegistry {
 
     /// How much memory one agent's processes may use together, in bytes: the
     /// `agent:jobmemorylimitgb` setting, or a share of what the machine can
-    /// commit when it is not set. `None` is no limit (see `memory_limit`).
+    /// commit when it is not set (RAM plus page file on Windows, RAM plus swap
+    /// on Linux). `None` is no limit (see `memory_limit`).
     pub fn agent_job_memory_limit(&self) -> Option<u64> {
         let setting = self
             .config
@@ -651,7 +652,7 @@ fn report_memory_limit(block_id: &str, entry: &mut RegistryEntry) {
         block_id = %block_id,
         peak_gb = gb(peak),
         limit_gb = gb(limit),
-        "[process-tracker] agent job memory limit reached: allocations past it fail inside the agent's processes; the limit is the `{}` setting (0 turns it off)",
+        "[process-tracker] agent job memory limit reached: past it the agent's own processes are refused memory or ended; the limit is the `{}` setting (0 turns it off)",
         super::memory_limit::SETTING_AGENT_JOB_MEMORY_LIMIT_GB
     );
 }

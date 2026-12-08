@@ -21,9 +21,20 @@ const CGROUP_FS: &str = "/sys/fs/cgroup";
 /// cgroup v2, no systemd user manager): trackers then fall back.
 static ROOT: tokio::sync::OnceCell<Option<PathBuf>> = tokio::sync::OnceCell::const_new();
 
+/// Whether an agent's cgroup carries `memory.max` (the memory controller was
+/// enabled under the scope), decided once by [`init`].
+static MEMORY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
 /// The directory per-agent cgroups are created in, once [`init`] succeeded.
 pub fn root() -> Option<&'static Path> {
     ROOT.get().and_then(|r| r.as_deref())
+}
+
+/// Whether [`CgroupTracker::set_memory_limit`] can enforce a limit here: a
+/// delegated cgroup v2 with the memory controller. False (no enforcement, one
+/// line logged at startup) where it is unavailable.
+pub fn memory_limit_available() -> bool {
+    MEMORY.get().copied().unwrap_or(false)
 }
 
 /// Move srv into its own delegated systemd user scope
@@ -65,7 +76,66 @@ async fn setup() -> Result<PathBuf, String> {
     let probe = dir.join("probe");
     std::fs::create_dir(&probe).map_err(|e| format!("create a cgroup in {}: {e}", dir.display()))?;
     let _ = std::fs::remove_dir(&probe);
+    // A limit is best effort: without the memory controller, tracking still works.
+    let memory = match enable_memory(&dir) {
+        Ok(()) => {
+            tracing::info!(cgroup = %dir.display(), "[process-tracker] agent memory limits use cgroup memory.max");
+            true
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "[process-tracker] agent memory limits are not enforced on Linux");
+            false
+        }
+    };
+    MEMORY.set(memory).ok();
     Ok(dir)
+}
+
+/// Make a child of `dir` carry `memory.max`, a controller this cgroup must
+/// enable for its children first.
+///
+/// cgroup v2 forbids a cgroup from both holding processes and enabling a
+/// domain controller for its children (the no-internal-process rule), so srv
+/// and everything else in the scope move into a leaf cgroup of their own first.
+/// See `docs/analysis/agent-spawned-process-tracking-2026-10-07.md` §3.3.
+fn enable_memory(dir: &Path) -> Result<(), String> {
+    let controllers = std::fs::read_to_string(dir.join("cgroup.controllers")).map_err(|e| format!("read {}: {e}", dir.join("cgroup.controllers").display()))?;
+    if !controllers.split_whitespace().any(|c| c == "memory") {
+        return Err(format!("the memory controller is not available under {}", dir.display()));
+    }
+    move_into_leaf(dir, "srv")?;
+    std::fs::write(dir.join("cgroup.subtree_control"), "+memory").map_err(|e| format!("enable memory in {}: {e}", dir.join("cgroup.subtree_control").display()))?;
+    let probe = dir.join("memory-probe");
+    let _ = std::fs::remove_dir(&probe);
+    std::fs::create_dir(&probe).map_err(|e| format!("create {}: {e}", probe.display()))?;
+    let usable = probe.join("memory.max").exists();
+    let _ = std::fs::remove_dir(&probe);
+    if !usable {
+        return Err(format!("a cgroup under {} has no memory.max after enabling the controller", dir.display()));
+    }
+    Ok(())
+}
+
+/// Move every process in `dir` itself into `dir/<name>`, leaving it with none.
+/// A pid that exited between the read and the move is skipped.
+fn move_into_leaf(dir: &Path, name: &str) -> Result<(), String> {
+    let leaf = dir.join(name);
+    std::fs::create_dir_all(&leaf).map_err(|e| format!("create {}: {e}", leaf.display()))?;
+    for _ in 0..10 {
+        let pids = pids_in(dir);
+        if pids.is_empty() {
+            return Ok(());
+        }
+        for pid in pids {
+            if let Err(e) = std::fs::write(leaf.join("cgroup.procs"), pid.to_string()) {
+                let gone = e.raw_os_error().is_some_and(|n| n == libc::ESRCH || n == libc::ENOENT);
+                if !gone {
+                    return Err(format!("move pid {pid} from {}: {e}", dir.display()));
+                }
+            }
+        }
+    }
+    Err(format!("{} still holds processes", dir.display()))
 }
 
 /// This process's cgroup v2 path (`/user.slice/…`).
@@ -104,6 +174,8 @@ async fn start_transient_scope(unit: &str) -> Result<(), String> {
 /// One agent's cgroup.
 pub struct CgroupTracker {
     dir: PathBuf,
+    /// Whether this cgroup can carry `memory.max` (see [`memory_limit_available`]).
+    memory: bool,
 }
 
 impl CgroupTracker {
@@ -115,7 +187,7 @@ impl CgroupTracker {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(format!("create {}: {e}", dir.display())),
         }
-        Ok(Self { dir })
+        Ok(Self { dir, memory: memory_limit_available() })
     }
 
     fn pids(&self) -> Vec<u32> {
@@ -129,6 +201,35 @@ fn pids_in(dir: &Path) -> Vec<u32> {
         .lines()
         .filter_map(|l| l.trim().parse().ok())
         .collect()
+}
+
+/// What a `memory.max` file holds: the limit in bytes, or `max` for no limit.
+fn memory_max_value(limit: Option<u64>) -> String {
+    limit.map_or_else(|| "max".to_string(), |bytes| bytes.to_string())
+}
+
+/// The cgroup's `memory.max` in bytes, or `None` when it is `max` (no limit) or unreadable.
+fn memory_max_of(dir: &Path) -> Option<u64> {
+    std::fs::read_to_string(dir.join("memory.max")).ok()?.trim().parse().ok()
+}
+
+/// One field of `memory.events`.
+fn event_count(events: &str, field: &str) -> u64 {
+    events
+        .lines()
+        .find_map(|l| l.strip_prefix(field)?.strip_prefix(' '))
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// Whether the cgroup ever reached its `memory.max`: `max` counts the times its
+/// usage reached the limit, `oom_kill` the processes the kernel ended for it.
+fn limit_event_seen(events: &str) -> bool {
+    event_count(events, "max") > 0 || event_count(events, "oom_kill") > 0
+}
+
+fn read_bytes(dir: &Path, file: &str) -> Option<u64> {
+    std::fs::read_to_string(dir.join(file)).ok()?.trim().parse().ok()
 }
 
 /// `usage_usec` from a `cpu.stat`.
@@ -251,6 +352,34 @@ impl TrackerHandle for CgroupTracker {
         usage_usec(&stat).map(|us| us * 1000)
     }
 
+    fn set_memory_limit(&self, limit_bytes: Option<u64>) -> Result<(), String> {
+        if !self.memory {
+            // Said once, at startup (`enable_memory`), not per agent.
+            return Ok(());
+        }
+        let path = self.dir.join("memory.max");
+        std::fs::write(&path, memory_max_value(limit_bytes)).map_err(|e| format!("write {}: {e}", path.display()))?;
+        tracing::info!(
+            cgroup = %self.dir.display(),
+            limit_bytes = ?limit_bytes,
+            "[process-tracker] agent cgroup memory limit set"
+        );
+        Ok(())
+    }
+
+    /// `(peak, limit)` once the cgroup reached its `memory.max`: either the
+    /// kernel's own record of it (`memory.events`) or a peak within 95% of the
+    /// limit. The peak is `memory.peak` (kernel 5.19+), else the current use.
+    fn memory_limit_reached(&self) -> Option<(u64, u64)> {
+        if !self.memory {
+            return None;
+        }
+        let limit = memory_max_of(&self.dir)?;
+        let peak = read_bytes(&self.dir, "memory.peak").or_else(|| read_bytes(&self.dir, "memory.current"))?;
+        let events = std::fs::read_to_string(self.dir.join("memory.events")).unwrap_or_default();
+        (limit_event_seen(&events) || super::memory_limit::reached(peak, limit)).then_some((peak, limit))
+    }
+
     fn spawn_target(&self) -> Option<PathBuf> {
         Some(self.dir.join("cgroup.procs"))
     }
@@ -356,6 +485,72 @@ system_usec 234567
         assert_eq!(usage_usec(stat), Some(1_234_567));
         assert_eq!(usage_usec("user_usec 5
 "), None);
+    }
+
+    #[test]
+    fn a_limit_is_a_number_of_bytes_or_max_for_none() {
+        assert_eq!(memory_max_value(Some(1234)), "1234");
+        assert_eq!(memory_max_value(None), "max");
+    }
+
+    #[test]
+    fn the_kernels_events_say_when_the_limit_was_reached() {
+        assert!(limit_event_seen("low 0\nhigh 0\nmax 3\noom 0\noom_kill 1\n"));
+        assert!(limit_event_seen("max 1\n"), "usage reached the limit");
+        assert!(limit_event_seen("oom_kill 2\n"), "the kernel ended a process");
+        assert!(!limit_event_seen("max 0\nhigh 12\noom_kill 0\n"));
+        assert!(!limit_event_seen(""));
+        assert_eq!(event_count("max 7\n", "max"), 7);
+    }
+
+    /// Without the memory controller there is no `memory.max` to write: a spawn
+    /// is not an error and reports nothing, as the fallback promises.
+    #[test]
+    fn a_cgroup_without_the_memory_controller_ignores_a_limit() {
+        let tracker = CgroupTracker { dir: PathBuf::from("/nonexistent-agentmux-cgroup"), memory: false };
+        assert_eq!(tracker.set_memory_limit(Some(64 * 1024 * 1024)), Ok(()));
+        assert_eq!(tracker.memory_limit_reached(), None);
+    }
+
+    /// The other fallback: no cgroup v2 files at all, which the startup log
+    /// names instead of failing.
+    #[test]
+    fn enabling_the_memory_controller_without_cgroup_v2_says_why() {
+        let dir = std::env::temp_dir().join(format!("agentmux-cgroup-fallback-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let err = enable_memory(&dir).unwrap_err();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(err.contains("cgroup.controllers"), "{err}");
+    }
+
+    /// A process whose memory passes its agent's `memory.max` is ended by the
+    /// kernel: the enforcement Linux gets, instead of Windows' refused allocation.
+    #[tokio::test]
+    async fn a_process_past_the_agents_memory_limit_is_killed() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let Some(root) = test_root().await else {
+            eprintln!("skipped: no delegated cgroup here");
+            return;
+        };
+        if !memory_limit_available() {
+            eprintln!("skipped: no cgroup memory controller here");
+            return;
+        }
+        let tracker = CgroupTracker::new(root, "test-memory-limit").unwrap();
+        let limit = 64 * 1024 * 1024;
+        tracker.set_memory_limit(Some(limit)).unwrap();
+        // No swap: the allocation cannot hide there instead of being ended.
+        let _ = std::fs::write(tracker.dir.join("memory.swap.max"), "0");
+        // `exec`, so the test waits on the process that allocates 256 MB.
+        let script = "exec python3 -c 'x = bytearray(256 * 1024 * 1024); import time; time.sleep(30)'";
+        let mut child = sh(script, tracker.spawn_target());
+        let status = tokio::time::timeout(std::time::Duration::from_secs(30), child.wait())
+            .await
+            .expect("the process past the limit ends, rather than finishing its sleep")
+            .unwrap();
+        assert_eq!(status.signal(), Some(libc::SIGKILL), "ended by the kernel: {status:?}");
+        assert!(tracker.memory_limit_reached().is_some(), "the agent's hit is reported");
     }
 
     /// A delegated scope for this test binary, or `None` where there is no
