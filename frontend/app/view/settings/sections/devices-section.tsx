@@ -10,7 +10,9 @@
 // MuxBus sign-in (muxbus-sign-in.tsx) and Cloud presence (cloud-presence.tsx).
 // agentmux-mobile's SPEC_AGENT_STATUS_AND_LIVE_PANE_FEED_2026_10_07 §4.1.
 
-import type { JSX } from "solid-js";
+import { Show, type JSX } from "solid-js";
+
+import { pairingAvailable } from "@/app/lan-pairing/lan-pairing-state";
 
 import { LanFirewallNotice } from "@/app/statusbar/LanFirewallNotice";
 import { settingsAtom } from "@/app/store/global";
@@ -22,6 +24,7 @@ import { PairedDevices } from "./devices-section-parts";
 import { HIDDEN_AGENTS_SETTING, HiddenAgents } from "./hidden-agents";
 import { MUXBUS_SIGN_IN_SETTING, MuxBusSignIn } from "./muxbus-sign-in";
 import { PINNED_SENDERS_SETTING, PinnedSenders } from "./pinned-senders";
+import { PAIRED_MACHINES_SETTING, PairedMachines } from "./paired-machines";
 import { WatchedComputersList } from "./watched-computers";
 
 export { ago } from "./devices-section-state";
@@ -71,6 +74,7 @@ export const DEVICES_SETTINGS = {
     muxbus: MUXBUS_SIGN_IN_SETTING,
     cloudPresence: CLOUD_PRESENCE_SETTING,
     pinnedSenders: PINNED_SENDERS_SETTING,
+    pairedMachines: PAIRED_MACHINES_SETTING,
     publishPresence: settingEntry({
         id: "devices.publish_presence",
         labelKey: "settings.devices.publishPresence.label",
@@ -93,6 +97,60 @@ export const DEVICES_SETTINGS = {
         keywords: ["muxbus", "cloud", "dot", "status bar", "statusbar", "hide", "sign in", "statusbar:showmuxbuscloud"],
     }),
 } satisfies Record<string, SettingsIndexEntry>;
+
+/** Paired machines, with its header, only where there is a host to pair through. */
+function PairedMachinesBlock(): JSX.Element {
+    return (
+        <Show when={pairingAvailable()}>
+            <SectionHeader label={DEVICES_SETTINGS.pairedMachines.label} />
+            <PairedMachines />
+        </Show>
+    );
+}
+
+/** What this machine tells the cloud and the status bar, each on by default. */
+function CloudToggles(): JSX.Element {
+    return (
+        <>
+            <SettingRow
+                settingKey="cloud:publishpresence"
+                id={DEVICES_SETTINGS.publishPresence.id}
+                label={DEVICES_SETTINGS.publishPresence.label}
+                description={DEVICES_SETTINGS.publishPresence.description}
+                control={
+                    <ToggleControl
+                        checked={settingsAtom()?.["cloud:publishpresence"] !== false}
+                        onChange={(v) => set("cloud:publishpresence", v)}
+                    />
+                }
+            />
+            <SettingRow
+                settingKey="swarm:sharesummaries"
+                id={DEVICES_SETTINGS.shareSummaries.id}
+                label={DEVICES_SETTINGS.shareSummaries.label}
+                description={DEVICES_SETTINGS.shareSummaries.description}
+                control={
+                    <ToggleControl
+                        checked={settingsAtom()?.["swarm:sharesummaries"] !== false}
+                        onChange={(v) => set("swarm:sharesummaries", v)}
+                    />
+                }
+            />
+            <SettingRow
+                settingKey="statusbar:showmuxbuscloud"
+                id={DEVICES_SETTINGS.statusbarMuxbusCloud.id}
+                label={DEVICES_SETTINGS.statusbarMuxbusCloud.label}
+                description={DEVICES_SETTINGS.statusbarMuxbusCloud.description}
+                control={
+                    <ToggleControl
+                        checked={settingsAtom()?.["statusbar:showmuxbuscloud"] !== false}
+                        onChange={(v) => set("statusbar:showmuxbuscloud", v)}
+                    />
+                }
+            />
+        </>
+    );
+}
 
 export function DevicesSection(): JSX.Element {
     const s = createDevices();
@@ -153,44 +211,10 @@ export function DevicesSection(): JSX.Element {
             <MuxBusSignIn />
             <SectionHeader label={DEVICES_SETTINGS.cloudPresence.label} />
             <CloudPresence />
+            <PairedMachinesBlock />
             <SectionHeader label={DEVICES_SETTINGS.pinnedSenders.label} />
             <PinnedSenders />
-            <SettingRow
-                settingKey="cloud:publishpresence"
-                id={DEVICES_SETTINGS.publishPresence.id}
-                label={DEVICES_SETTINGS.publishPresence.label}
-                description={DEVICES_SETTINGS.publishPresence.description}
-                control={
-                    <ToggleControl
-                        checked={settingsAtom()?.["cloud:publishpresence"] !== false}
-                        onChange={(v) => set("cloud:publishpresence", v)}
-                    />
-                }
-            />
-            <SettingRow
-                settingKey="swarm:sharesummaries"
-                id={DEVICES_SETTINGS.shareSummaries.id}
-                label={DEVICES_SETTINGS.shareSummaries.label}
-                description={DEVICES_SETTINGS.shareSummaries.description}
-                control={
-                    <ToggleControl
-                        checked={settingsAtom()?.["swarm:sharesummaries"] !== false}
-                        onChange={(v) => set("swarm:sharesummaries", v)}
-                    />
-                }
-            />
-            <SettingRow
-                settingKey="statusbar:showmuxbuscloud"
-                id={DEVICES_SETTINGS.statusbarMuxbusCloud.id}
-                label={DEVICES_SETTINGS.statusbarMuxbusCloud.label}
-                description={DEVICES_SETTINGS.statusbarMuxbusCloud.description}
-                control={
-                    <ToggleControl
-                        checked={settingsAtom()?.["statusbar:showmuxbuscloud"] !== false}
-                        onChange={(v) => set("statusbar:showmuxbuscloud", v)}
-                    />
-                }
-            />
+            <CloudToggles />
         </div>
     );
 }
