@@ -24,7 +24,9 @@ machine, and only against products whose terms have been read: `core/config.mjs`
 
 `selfcheck.mjs` is the one-run check of a host: AgentMux launched from a production build for a first launch, a warm launch and a
 memory pass with no agent, to prove the driver, adapter and runner work together there. It takes the screen and keyboard of the
-host, so it runs only under a lab card, on a testbed host, with the host's custodian told.
+host, so it runs only under a lab card, on a testbed host, with the host's custodian told. It saves small pictures of the window at each
+step (the first window, while waiting for content, the content, the echo) under `<results folder>/evidence/<run id>/`, so the markers can be
+checked by eye, which the spec asks for once per adapter.
 
 ```
 node scripts/perf/competitive/selfcheck.mjs --portable <build folder> --host <id> --hosts <hosts.json> --out <results folder>

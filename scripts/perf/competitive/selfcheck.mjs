@@ -57,7 +57,7 @@ async function main() {
     const driver = createWindowsDriver();
     const harness = { commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), configHash: configHash(join(CONFIG_DIR, "products.json"), join(CONFIG_DIR, "profiles.json")) };
     const home = mkdtempSync(join(tmpdir(), "selfcheck-home-"));
-    const base = { driver, adapter: agentmux, product, host, harness, profile: "selfcheck", ctx: { portable: a.portable, home } };
+    const base = { driver, adapter: agentmux, product, host, harness, profile: "selfcheck", ctx: { portable: a.portable, home, evidenceRoot: join(a.out, "evidence") } };
     const runs = [];
     const keep = (r) => {
         if (r.skipped) throw new Error(`the host is not quiet: ${r.skipped}`);
@@ -69,6 +69,8 @@ async function main() {
     keep(await runLaunch({ ...base, kind: "warm", seq: 1, capMs: CAP_MS }));
     keep(await runMemory({ ...base, seq: 1, states: ["S0"], capMs: CAP_MS }));
     for (const r of runs) for (const n of r.notes) console.log(`NOTE ${r.runId}: ${n}`);
+    for (const r of runs) if (r.markers.t2Ms != null && r.markers.t1Ms != null && r.markers.t2Ms - r.markers.t1Ms > 30000) console.log(`NOTE ${r.runId}: first content came ${Math.round((r.markers.t2Ms - r.markers.t1Ms) / 1000)} s after the first window: look at the pictures in ${join(a.out, "evidence", r.runId)}`);
+    console.log(`Pictures of the window at each step: ${join(a.out, "evidence")}`);
     const problems = selfcheckProblems(runs);
     console.log(problems.length ? `SELF-CHECK FAILED:\n${problems.join("\n")}` : "SELF-CHECK PASSED (the markers still need checking by hand against a screen recording once)");
     process.exit(problems.length ? 1 : 0);
