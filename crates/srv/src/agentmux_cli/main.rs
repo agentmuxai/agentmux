@@ -502,6 +502,10 @@ fn cmd_run(paths: &DataPaths, args: &ServerArgs) -> i32 {
     if doctor::system_certs_found() == Some(false) {
         warn!("no system certificates found: its https requests will fail. Install the ca-certificates package, or run `agentmux doctor`.");
     }
+    // One AgentMux per computer: a desktop app that runs here is asked before anything is prepared or started.
+    if let Some(owner) = agentmux_srv_core::registry::shared_guard::desktop_beside_headless(&paths.shared_dir) {
+        return refused_beside_desktop(paths, &owner);
+    }
     if let Err(code) = prepare_data(paths, &srv) {
         return code;
     }
@@ -556,7 +560,6 @@ fn prepare_data(paths: &DataPaths, srv: &Path) -> Result<(), i32> {
     match status {
         Ok(s) if s.success() => Ok(()),
         Ok(s) if s.code() == Some(agentmux_common::srv_stderr::SHARED_FOLDER_HELD_EXIT) => Err(refused_beside_another(paths)),
-        Ok(s) if s.code() == Some(agentmux_common::srv_stderr::DESKTOP_RUNNING_EXIT) => Err(refused_beside_desktop(paths)),
         Ok(_) => Err(fail("preparing this version's data failed; nothing was started (see `agentmux logs`)")),
         Err(e) => Err(fail(&format!("cannot run {}: {e}", srv.display()))),
     }
@@ -1395,11 +1398,9 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_beside_the_desktop_app_is_recorded_from_the_log_in_one_sentence_and_exits_clean() {
+    fn a_refusal_beside_the_desktop_app_is_recorded_in_one_sentence_and_exits_clean() {
         with_channel(|paths| {
-            let line = agentmux_common::srv_stderr::desktop_running_line("AgentMux 0.60.65 (stable)");
-            std::fs::write(state::log_path(&paths.instance_dir), format!("noise\n{line}\n")).unwrap();
-            assert_eq!(refused_beside_desktop(paths), 0, "a clean exit: a service must not start it again by itself");
+            assert_eq!(refused_beside_desktop(paths, "AgentMux 0.60.65 (stable)"), 0, "a clean exit: a service must not start it again by itself");
             let blocked = state::read_blocked(&paths.instance_dir).unwrap();
             assert!(blocked.desktop);
             assert_eq!(blocked.owner, "AgentMux 0.60.65 (stable)");

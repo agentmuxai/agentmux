@@ -8,9 +8,10 @@
 //!
 //! - a **desktop** srv that finds a live Headless srv exits [`agentmux_common::srv_stderr::HEADLESS_RUNNING_EXIT`], with the
 //!   address that Headless answers on, and the launcher tells the person to use it in a browser or to stop it;
-//! - a **Headless** srv (or its `migrate --prepare`) that finds a live desktop srv exits
-//!   [`agentmux_common::srv_stderr::DESKTOP_RUNNING_EXIT`], and `agentmux run` turns that into a note and an exit of 0, so a service
-//!   does not start it again every few seconds.
+//! - a **Headless** is asked first by `agentmux run` (`desktop_beside_headless`), before anything is prepared or started: it leaves
+//!   a note for `start`, `status` and `doctor` and exits 0, so a service does not start it again every few seconds. A Headless srv
+//!   that finds a desktop only when it starts (the two started at once) prints [`agentmux_common::srv_stderr::DESKTOP_RUNNING_EXIT`]'s
+//!   line and exits 0 for the same reason.
 //!
 //! "Live" is the guard's own test (a registered srv whose process is still there with the start time it wrote), so a crashed
 //! server's leftover file never blocks anyone. A srv of the same kind is not touched by this: two Headless servers, or two desktops,

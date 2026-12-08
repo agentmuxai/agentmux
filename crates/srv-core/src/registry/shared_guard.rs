@@ -421,6 +421,22 @@ pub fn claim_at_boot(version: &str) {
     }
 }
 
+/// For `agentmux run`, which starts an AgentMux Headless: the label of the desktop srv that runs on this computer and uses the
+/// shared folder `shared_root`, when there is one. Nothing is registered or removed. One AgentMux per computer, so a Headless that
+/// finds one does not start (`one`).
+pub fn desktop_beside_headless(shared_root: &Path) -> Option<String> {
+    if std::env::var_os(one::ALLOW_ENV).is_some() {
+        return None;
+    }
+    let sys = crate::backend::transcript::framer::scan_processes();
+    let me = Writer { headless: true, ..Writer::this(&sys, env!("CARGO_PKG_VERSION")) };
+    let alive = |w: &Writer| {
+        sys.process(sysinfo::Pid::from_u32(w.pid))
+            .is_some_and(|p| crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && p.start_time().abs_diff(w.started_s) <= 1)
+    };
+    one::other_kind(&writers_dir(shared_root), &me, &alive).map(|owner| owner.label())
+}
+
 /// Give up this process's place among the writers of the shared folder; how many places went. Only for a process that is
 /// about to end at once (a shutdown that did not finish in time): while it can still write, it keeps its place, because the
 /// place is what keeps a srv of another version from writing the same stores. It does not log: a caller that cannot afford to
@@ -481,8 +497,10 @@ fn claim_this_process(version: &str, ask_update: bool) -> Option<(Writer, Claim)
         }
         _ => None,
     };
-    // One AgentMux per machine: before this srv takes a place, a srv of the other kind that is running refuses it.
-    if std::env::var_os(one::ALLOW_ENV).is_none() {
+    // One AgentMux per machine: before this srv takes a place, a srv of the other kind that is running refuses it. Only a srv that
+    // starts as itself: `migrate` is a subcommand that reads as a desktop whatever server it prepares for, so it asks nothing here
+    // (the Headless's `agentmux run` asks before it prepares, `desktop_beside_headless`, and the srv asks again when it starts).
+    if ask_update && std::env::var_os(one::ALLOW_ENV).is_none() {
         if let Some(owner) = one::other_kind(&writers_dir(&root), &me, &alive) {
             return Some((me, Claim::Refused(owner)));
         }
@@ -496,11 +514,10 @@ fn claim_this_process(version: &str, ask_update: bool) -> Option<(Writer, Claim)
 /// claims on its own and tells the person about the same conflict.
 pub(crate) fn claim_for_migrate(data_dir: &Path) -> Option<i32> {
     let version = env!("CARGO_PKG_VERSION");
-    let (me, claim) = claim_this_process(version, false)?;
+    let (_, claim) = claim_this_process(version, false)?;
     match claim {
-        Claim::Owner => None,
+        Claim::Owner | Claim::Refused(_) => None,
         Claim::Deferred(owner) => Some(migrate_exit_code(&owner, crate::migrations::data_needs_preparing(data_dir, version))),
-        Claim::Refused(owner) => Some(one::refuse(&me, &owner, crate::registry::resolve_global_shared_root().as_deref())),
     }
 }
 

@@ -9,14 +9,9 @@ use agentmux_common::DataPaths;
 
 use crate::{state, VERSION};
 
-/// The AgentMux desktop app runs on this computer, and there is one AgentMux per computer, so this server does not start. The
-/// desktop's name is read from the line `migrate --prepare` wrote to the log just before it exited.
-pub fn refused_beside_desktop(paths: &DataPaths) -> i32 {
-    let owner = std::fs::read_to_string(state::log_path(&paths.instance_dir))
-        .ok()
-        .and_then(|log| state::last_lines(&log, 40).iter().rev().find_map(|l| agentmux_common::srv_stderr::parse_desktop_running_line(l)))
-        .unwrap_or_else(|| "AgentMux".to_string());
-    note_refusal(paths, &state::Blocked { owner, reason: String::new(), version: VERSION.to_string(), since_unix: agentmux_common::time::now_secs_u64(), desktop: true })
+/// The AgentMux desktop app `owner` runs on this computer, and there is one AgentMux per computer, so this server does not start.
+pub fn refused_beside_desktop(paths: &DataPaths, owner: &str) -> i32 {
+    note_refusal(paths, &state::Blocked { owner: owner.to_string(), reason: String::new(), version: VERSION.to_string(), since_unix: agentmux_common::time::now_secs_u64(), desktop: true })
 }
 
 /// Remember a refusal in `blocked.json` and say it. The exit code is 0.
