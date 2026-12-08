@@ -250,13 +250,8 @@ fn shown(e: ChatError) -> String {
     e.to_string()
 }
 
-pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
-    let handle = ChatHandle::new(state);
-    let h = handle.clone();
-    engine.register_typed(COMMAND_CHAT_LIST, move |_cmd: CommandChatListData, ctx| {
-        let h = h.clone();
-        async move { h.list(&person(&ctx)?).map_err(shown) }
-    });
+/// The commands that name a drone (as a member, or in a post's `@drone run`): each checks the drone against the drones that exist.
+fn register_drone_aware(engine: &Arc<WshRpcEngine>, handle: &ChatHandle, state: &AppState) {
     let h = handle.clone();
     let st = state.clone();
     engine.register_typed(COMMAND_CHAT_CREATE, move |mut cmd: CommandChatCreateData, ctx| {
@@ -267,21 +262,6 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
             cmd.members = cmd.members.into_iter().map(|m| super::chat_drones::checked_member(&st, m)).collect::<Result<_, _>>()?;
             h.create(&me, cmd).map_err(shown)
         }
-    });
-    let h = handle.clone();
-    engine.register_typed(COMMAND_CHAT_READ, move |cmd: CommandChatReadData, ctx| {
-        let h = h.clone();
-        async move { h.read(&person(&ctx)?, cmd).map_err(shown) }
-    });
-    let h = handle.clone();
-    engine.register_typed(COMMAND_CHAT_MESSAGE, move |cmd: CommandChatMessageData, ctx| {
-        let h = h.clone();
-        async move { h.message(&person(&ctx)?, cmd).map_err(shown) }
-    });
-    let h = handle.clone();
-    engine.register_typed(COMMAND_CHAT_SEARCH, move |cmd: CommandChatSearchData, ctx| {
-        let h = h.clone();
-        async move { h.search(&person(&ctx)?, cmd).map_err(shown) }
     });
     let h = handle.clone();
     let st = state.clone();
@@ -298,6 +278,42 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
             }
             Ok(message)
         }
+    });
+    let h = handle.clone();
+    let st = state.clone();
+    engine.register_typed(COMMAND_CHAT_ADDMEMBER, move |mut cmd: CommandChatAddMemberData, ctx| {
+        let (h, st) = (h.clone(), st.clone());
+        async move {
+            let me = person(&ctx)?;
+            // A drone must exist, and is known by its own name.
+            cmd.member = super::chat_drones::checked_member(&st, cmd.member)?;
+            h.add_member(&me, cmd).map_err(shown)
+        }
+    });
+}
+
+pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
+    let handle = ChatHandle::new(state);
+    register_drone_aware(engine, &handle, state);
+    let h = handle.clone();
+    engine.register_typed(COMMAND_CHAT_LIST, move |_cmd: CommandChatListData, ctx| {
+        let h = h.clone();
+        async move { h.list(&person(&ctx)?).map_err(shown) }
+    });
+    let h = handle.clone();
+    engine.register_typed(COMMAND_CHAT_READ, move |cmd: CommandChatReadData, ctx| {
+        let h = h.clone();
+        async move { h.read(&person(&ctx)?, cmd).map_err(shown) }
+    });
+    let h = handle.clone();
+    engine.register_typed(COMMAND_CHAT_MESSAGE, move |cmd: CommandChatMessageData, ctx| {
+        let h = h.clone();
+        async move { h.message(&person(&ctx)?, cmd).map_err(shown) }
+    });
+    let h = handle.clone();
+    engine.register_typed(COMMAND_CHAT_SEARCH, move |cmd: CommandChatSearchData, ctx| {
+        let h = h.clone();
+        async move { h.search(&person(&ctx)?, cmd).map_err(shown) }
     });
     let h = handle.clone();
     engine.register_typed(COMMAND_CHAT_MARKREAD, move |cmd: CommandChatMarkReadData, ctx| {
@@ -323,17 +339,6 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
     engine.register_typed(COMMAND_CHAT_MUTE, move |cmd: CommandChatMuteData, ctx| {
         let h = h.clone();
         async move { h.mute(&person(&ctx)?, cmd).map_err(shown) }
-    });
-    let h = handle.clone();
-    let st = state.clone();
-    engine.register_typed(COMMAND_CHAT_ADDMEMBER, move |mut cmd: CommandChatAddMemberData, ctx| {
-        let (h, st) = (h.clone(), st.clone());
-        async move {
-            let me = person(&ctx)?;
-            // A drone must exist, and is known by its own name.
-            cmd.member = super::chat_drones::checked_member(&st, cmd.member)?;
-            h.add_member(&me, cmd).map_err(shown)
-        }
     });
     let h = handle.clone();
     engine.register_typed(COMMAND_CHAT_TYPING, move |cmd: CommandChatTypingData, ctx| {
