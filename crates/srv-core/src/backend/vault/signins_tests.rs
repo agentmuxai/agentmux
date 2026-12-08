@@ -344,3 +344,25 @@ fn a_remembered_yes_is_listed_masked_until_it_is_forgotten() {
     assert_eq!(left.len(), 1);
     assert!(left[0].proxy);
 }
+
+#[test]
+fn a_remembered_list_shows_the_sign_in_a_later_challenge_fills() {
+    let s = store();
+    let sp = space(PERSONAL, "Admin");
+    let older = save(&s, &sp, "alex", "correct horse").unwrap();
+    approve_use(&s, &sp).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    save(&s, &sp, "sam", "battery staple").unwrap();
+    assert!(remembered(&s).unwrap().is_empty(), "the newer sign-in was not approved, so the next challenge asks");
+    let other_box = Space { realm: "Other".into(), ..space(PERSONAL, "Admin") };
+    let kept = save(&s, &other_box, "alex", "other secret").unwrap();
+    approve_use(&s, &other_box).unwrap();
+    assert_eq!(remembered(&s).unwrap().len(), 1);
+    let spare = super::super::vaults::create(&s, "Spare", super::super::vaults::VaultAgents::None).unwrap();
+    super::super::vaults::move_entry(&s, &kept, &spare.id).unwrap();
+    assert!(remembered(&s).unwrap().is_empty(), "a yes in a Vault the profile does not use is not filled");
+    forget_use(&s, &sp).unwrap();
+    forget_use(&s, &other_box).unwrap();
+    assert!(!approved_use(&s.vault_get(&older).unwrap().unwrap()));
+    assert!(!approved_use(&s.vault_get(&kept).unwrap().unwrap()));
+}
