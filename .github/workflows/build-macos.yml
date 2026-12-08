@@ -280,7 +280,7 @@ jobs:
         with:
           node-version: 24
 
-      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
       # A release (a tag run) keeps no build cache and takes none: it builds from what it downloads.
@@ -375,7 +375,7 @@ jobs:
         with:
           node-version: 24
 
-      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
       # No build cache here: this job is short, and the cache of a job that runs the commit's own scripts (npm, cargo) is
@@ -459,7 +459,7 @@ jobs:
         with:
           node-version: 24
 
-      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
       # No build cache here: this job is short, and the cache of a job that runs the commit's own scripts (npm, cargo) is
@@ -593,7 +593,7 @@ jobs:
         with:
           node-version: 24
 
-      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
       # No build cache here: this job compiles nothing (the pieces were built by their own jobs).

@@ -238,7 +238,7 @@ jobs:
             scripts/go-task.pins
           sparse-checkout-cone-mode: false
 
-      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
       # A release (a tag run) keeps no build cache and takes none: it builds from what it downloads.
