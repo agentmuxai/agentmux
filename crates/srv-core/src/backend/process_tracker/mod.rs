@@ -195,9 +195,9 @@ pub trait TrackerHandle: Send + Sync {
         Ok(())
     }
 
-    /// `(peak, limit)` in bytes when the tree's peak use has reached its memory
-    /// limit, so something in it was probably refused memory. `None` otherwise,
-    /// and where there is no limit.
+    /// `(peak, limit)` in bytes when the tree reached its memory limit: an
+    /// allocation was refused on Windows, or the kernel ended a process on
+    /// Linux. `None` otherwise, and where there is no limit.
     fn memory_limit_reached(&self) -> Option<(u64, u64)> {
         None
     }
