@@ -96,6 +96,9 @@ vi.mock("@/app/store/rpc-api", () => ({
 // the 2026-09-24 behaviour that keeps an open draft alive) from a remount.
 let historyPanelMountCount = 0;
 let reportDirty: ((dirty: boolean) => void) | undefined;
+vi.mock("@/app/store/ui-pref", async () => (await import("@/app/store/ui-pref-test-utils")).fakeUiPref());
+import * as uiPrefs from "@/app/store/ui-pref";
+const fakePrefs = uiPrefs as unknown as ReturnType<typeof import("@/app/store/ui-pref-test-utils").fakeUiPref>;
 vi.mock("./NativeMemoryFileView", () => ({
     NativeMemoryFileView: (props: {
         agentId: string;
@@ -137,6 +140,7 @@ beforeEach(() => {
     listAgentDefinitionsMock.mockResolvedValue([agent("a1", "Manoz"), agent("a2", "AgentY")]);
     nativeMemoryListMock.mockResolvedValue({ files: [] });
     localStorage.clear();
+    fakePrefs.resetSettingPrefsForTests();
     mpsHub.handlers.clear();
     historyPanelMountCount = 0;
     reportDirty = undefined;

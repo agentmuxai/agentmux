@@ -51,6 +51,9 @@ const h = vi.hoisted(() => ({
     watchCapability: vi.fn(),
 }));
 
+vi.mock("@/app/store/ui-pref", async () => (await import("@/app/store/ui-pref-test-utils")).fakeUiPref());
+import * as uiPrefs from "@/app/store/ui-pref";
+const fakePrefs = uiPrefs as unknown as ReturnType<typeof import("@/app/store/ui-pref-test-utils").fakeUiPref>;
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: h.rpc }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/store/global", () => ({ getApi: () => ({ openExternal: h.openExternal }), settingsAtom: () => ({}) }));
@@ -124,6 +127,7 @@ beforeEach(() => {
     clock += 7 * HOUR;
     vi.setSystemTime(clock);
     localStorage.clear();
+    fakePrefs.resetSettingPrefsForTests();
     h.platform = "darwin";
     h.cli = {
         git: { version: "2.40.0", cli_path: "/usr/bin/git", source: "system_path" },
@@ -994,7 +998,7 @@ describe("the widgets", () => {
     });
 
     it("starts from the port saved in the browser, and checks the widget there", async () => {
-        localStorage.setItem("agentmux:widget-ports", JSON.stringify({ comfyui: 9001 }));
+        fakePrefs.setSettingPref("toolchain:widgetports", { comfyui: 9001 });
         h.health[9001] = { healthy: true };
         await mount();
         expect(h.rpc.WidgetHealthCommand.mock.calls.map(([, d]) => d.port)).toContain(9001);
@@ -1042,7 +1046,7 @@ describe("the widgets", () => {
         expect(dot(wcard("comfyui"))).toHaveAccessibleName("Checking");
         found({ cli_path: "/c" });
         await waitFor(() => expect(h.rpc.WidgetHealthCommand).toHaveBeenCalledTimes(1));
-        expect(JSON.parse(localStorage.getItem("agentmux:widget-ports")!)).toEqual({ comfyui: 9123 });
+        expect(fakePrefs.fakeSettings()["toolchain:widgetports"]).toEqual({ comfyui: 9123 });
         expect(dot(wcard("comfyui"))).toHaveAccessibleName("Checking");
         finish({ healthy: true });
         await waitFor(() => expect(wcard("comfyui").textContent).toContain("Running on port 9123"));
@@ -1053,7 +1057,7 @@ describe("the widgets", () => {
         open(wcard("comfyui"));
         h.rpc.WidgetHealthCommand.mockClear();
         await applyPort("8188");
-        expect(localStorage.getItem("agentmux:widget-ports")).toBeNull();
+        expect(fakePrefs.fakeSettings()["toolchain:widgetports"]).toBeUndefined();
         expect(h.rpc.WidgetHealthCommand).not.toHaveBeenCalled();
         await applyPort("9123");
         await waitFor(() => expect(h.rpc.WidgetHealthCommand).toHaveBeenCalledTimes(1));
@@ -1063,26 +1067,26 @@ describe("the widgets", () => {
     });
 
     it("takes a typed default port as going back to the default", async () => {
-        localStorage.setItem("agentmux:widget-ports", JSON.stringify({ comfyui: 9001, n8n: 5999 }));
+        fakePrefs.setSettingPref("toolchain:widgetports", { comfyui: 9001, n8n: 5999 });
         await mount();
         open(wcard("comfyui"));
         h.rpc.WidgetHealthCommand.mockClear();
         await applyPort("8188");
         await waitFor(() => expect(h.rpc.WidgetHealthCommand).toHaveBeenCalledTimes(1));
         expect(h.rpc.WidgetHealthCommand.mock.calls[0][1].port).toBe(8188);
-        expect(JSON.parse(localStorage.getItem("agentmux:widget-ports")!)).toEqual({ n8n: 5999 });
+        expect(fakePrefs.fakeSettings()["toolchain:widgetports"]).toEqual({ n8n: 5999 });
         expect(screen.queryByRole("button", { name: "Reset to the default port" })).toBeNull();
     });
 
     it("puts the default back from the reset button, forgetting the saved one", async () => {
-        localStorage.setItem("agentmux:widget-ports", JSON.stringify({ comfyui: 9001, n8n: 5999 }));
+        fakePrefs.setSettingPref("toolchain:widgetports", { comfyui: 9001, n8n: 5999 });
         await mount();
         open(wcard("comfyui"));
         h.rpc.WidgetHealthCommand.mockClear();
         fireEvent.click(await screen.findByRole("button", { name: "Reset to the default port" }));
         await waitFor(() => expect(h.rpc.WidgetHealthCommand).toHaveBeenCalledTimes(1));
         expect(h.rpc.WidgetHealthCommand.mock.calls[0][1].port).toBe(8188);
-        expect(JSON.parse(localStorage.getItem("agentmux:widget-ports")!)).toEqual({ n8n: 5999 });
+        expect(fakePrefs.fakeSettings()["toolchain:widgetports"]).toEqual({ n8n: 5999 });
     });
 });
 

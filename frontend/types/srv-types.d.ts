@@ -1268,6 +1268,16 @@ declare global {
         "window:theme"?: string;
         /** Per widget type (`meta.view`): a palette slot id overriding its built-in color, or `null` for none (a number is an older HSL hue, read as its slot). */
         "pane:colors"?: { [view: string]: string | number | null };
+        /** What a person chose and the app remembers (the "Remembered choices" section of the schema). */
+        "palette:recent"?: string[];
+        "agentpicker:sortby"?: string;
+        "agentcreate:lastruntime"?: string;
+        "nativememory:sortby"?: string;
+        "files:pinnedplaces"?: { path: string; connection?: string }[];
+        "files:recentplaces"?: { path: string; connection?: string }[];
+        "memoryeditor:split"?: { [surface: string]: number };
+        "swarm:retiredrows"?: [string, number][];
+        "toolchain:widgetports"?: { [widget: string]: number };
         "telemetry:*"?: boolean;
         "telemetry:enabled"?: boolean;
         "telemetry:interval"?: number;

@@ -297,6 +297,69 @@
           "x-section": "Panes and tabs",
           "default": {}
         },
+        "palette:recent": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The commands you ran from the command palette, newest first (the last 20), by command id. Kept by AgentMux; clear them with the palette command Clear Recently Used Commands.",
+          "x-section": "Remembered choices",
+          "default": []
+        },
+        "agentpicker:sortby": {
+          "type": "string",
+          "enum": ["recent", "name", "type"],
+          "description": "The order you last chose in the agent picker. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "x-nodefault": "unset until you choose one"
+        },
+        "agentcreate:lastruntime": {
+          "type": "string",
+          "enum": ["host", "container"],
+          "description": "The runtime you last chose yourself in the new-agent form, which the form preselects next time. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "x-nodefault": "unset until you choose one"
+        },
+        "nativememory:sortby": {
+          "type": "string",
+          "enum": ["tokens", "name", "count", "provider"],
+          "description": "The order you last chose in the Memory pane's agent list. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "x-nodefault": "unset until you choose one"
+        },
+        "files:pinnedplaces": {
+          "type": "array",
+          "items": { "type": "object", "properties": { "path": { "type": "string" }, "connection": { "type": "string" } }, "required": ["path"] },
+          "description": "The folders pinned in the Files sidebar, in the order they were pinned: a path, and the SSH connection it is on when it is not on this computer. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "default": []
+        },
+        "files:recentplaces": {
+          "type": "array",
+          "items": { "type": "object", "properties": { "path": { "type": "string" }, "connection": { "type": "string" } }, "required": ["path"] },
+          "description": "The folders most recently opened in Files, newest first, in the same form as files:pinnedplaces. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "default": []
+        },
+        "memoryeditor:split": {
+          "type": "object",
+          "additionalProperties": { "type": "number" },
+          "description": "Where you dragged the divider in each memory editor surface, as a fraction of its width, by surface name. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "default": {}
+        },
+        "swarm:retiredrows": {
+          "type": "array",
+          "items": { "type": "array", "minItems": 2, "maxItems": 2 },
+          "description": "The finished rows you dismissed in the Swarm view, each a row key and the time of its last event, so they stay dismissed. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "default": []
+        },
+        "toolchain:widgetports": {
+          "type": "object",
+          "additionalProperties": { "type": "number" },
+          "description": "The port you chose for each widget in the Toolchain view, by widget id. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "default": {}
+        },
         "blockheader:*": {
           "type": "boolean",
           "x-section": "Panes and tabs"
