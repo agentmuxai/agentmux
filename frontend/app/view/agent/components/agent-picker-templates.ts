@@ -41,18 +41,26 @@ function createOpenPanel() {
     return { openTemplate, openGroup, open, close };
 }
 
-/** What was typed in each harness's new-agent panel, kept while the picker is open. */
+/**
+ * What was typed in each harness's new-agent panel, kept while the picker is open. A harness listed in two places (the New
+ * Agent cards and the Omarchy group) has a draft for each: what one panel chose, such as a container, is not the other's.
+ */
 function createDrafts() {
     const drafts = new Map<string, CreateDraft>();
-    const draftFor = (template: AgentDefinition): CreateDraft => {
-        let draft = drafts.get(template.id);
+    const keyOf = (templateId: string, group: TemplateGroup | null) => `${group ?? ""}:${templateId}`;
+    const draftFor = (template: AgentDefinition, group: TemplateGroup | null = null): CreateDraft => {
+        const key = keyOf(template.id, group);
+        let draft = drafts.get(key);
         if (!draft) {
             draft = createCreateDraft(template);
-            drafts.set(template.id, draft);
+            drafts.set(key, draft);
         }
         return draft;
     };
-    return { draftFor, forget: (templateId: string) => drafts.delete(templateId) };
+    const forget = (templateId: string) => {
+        for (const group of [null, "omarchy"] as const) drafts.delete(keyOf(templateId, group));
+    };
+    return { draftFor, forget };
 }
 
 export function createTemplates(d: {

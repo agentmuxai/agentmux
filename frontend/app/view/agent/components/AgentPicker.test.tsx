@@ -1105,6 +1105,23 @@ describe("AgentPicker — On this computer (Omarchy)", () => {
         expect(theirs().getAttribute("data-expanded")).toBe("false");
     });
 
+    it("keeps a separate draft for the Omarchy card, so a runtime picked in AgentMux's own panel is not carried over", async () => {
+        detect([omarchyAgent("claude")]);
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        await waitFor(() => expect(screen.queryByTestId("agent-omarchy-header")).not.toBeNull());
+        fireEvent.click(ours());
+        await waitFor(() => expect(panelProps.current?.cliSource).toBeUndefined());
+        const ownDraft = panelProps.current.draft;
+        fireEvent.click(theirs());
+        await waitFor(() => expect(panelProps.current?.cliSource).toBe("system"));
+        expect(panelProps.current.draft).not.toBe(ownDraft);
+        // Back to AgentMux's own card: its draft is the one it had.
+        fireEvent.click(ours());
+        await waitFor(() => expect(panelProps.current?.cliSource).toBeUndefined());
+        expect(panelProps.current.draft).toBe(ownDraft);
+    });
+
     it("cannot start an Omarchy agent whose command AgentMux runs is not on PATH, and says why", async () => {
         detect([omarchyAgent("claude", { runsFromPath: false })]);
         const model = makeMockModel();

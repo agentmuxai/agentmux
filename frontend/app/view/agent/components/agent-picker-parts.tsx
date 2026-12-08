@@ -136,7 +136,7 @@ function createPanelFor(s: AgentPickerState, agent: AgentDefinition, cliSource?:
     return (
         <AgentCreatePanel
             template={agent}
-            draft={templates.draftFor(agent)}
+            draft={templates.draftFor(agent, cliSource === "system" ? "omarchy" : null)}
             // The Omarchy group's agent runs the copy already on this computer, found on PATH: there is nothing to install.
             installed={cliSource === "system" ? true : install.installState()[agent.id]}
             cliSource={cliSource}
