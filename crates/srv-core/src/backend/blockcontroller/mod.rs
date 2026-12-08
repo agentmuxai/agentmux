@@ -20,6 +20,7 @@ mod app_server_input;
 pub mod app_server_controller;
 pub mod app_server_protocol;
 pub mod core;
+pub(crate) mod launch_note;
 pub mod durable_mode;
 pub mod durable_ssh;
 pub mod durable_tmux;
@@ -636,6 +637,7 @@ pub fn delete_controller(block_id: &str) {
     }
     release_block_processes(block_id);
     term_size::forget(block_id);
+    launch_note::forget(block_id);
     // Messages a replaced subprocess controller left for a replacement that will not come.
     subprocess::forget_left_for_replacement(block_id);
 }

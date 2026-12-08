@@ -143,7 +143,7 @@
 115 crates/srv-core/src/backend/blockcontroller/core.rs::persist_last_failure
 218 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::attach_once
 177 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::run
-156 crates/srv-core/src/backend/blockcontroller/msp.rs::MspController::spawn_process
+157 crates/srv-core/src/backend/blockcontroller/msp.rs::MspController::spawn_process
 188 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::drain_queue_with_claim
 107 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::respawn_once_for_leftover_queue
 110 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::send_message_with_images_from
@@ -153,7 +153,7 @@
 162 crates/srv-core/src/backend/blockcontroller/shell/indexing.rs::build_output_idx_from
 145 crates/srv-core/src/backend/blockcontroller/shell/lifecycle.rs::ShellController::start
 147 crates/srv-core/src/backend/blockcontroller/shell/lifecycle.rs::run_pty_output_flusher
-203 crates/srv-core/src/backend/blockcontroller/subprocess/host_spawn.rs::SubprocessController::spawn_turn
+204 crates/srv-core/src/backend/blockcontroller/subprocess/host_spawn.rs::SubprocessController::spawn_turn
 210 crates/srv-core/src/backend/bundle_export.rs::export_bundle
 130 crates/srv-core/src/backend/bundle_import.rs::unzip_bundle_import_with_budget
 115 crates/srv-core/src/backend/cron/mod.rs::CronScheduler::schedule_job_inner

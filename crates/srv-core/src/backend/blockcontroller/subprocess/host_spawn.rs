@@ -167,6 +167,7 @@ impl SubprocessController {
             crate::backend::identity_spawn::SpawnPath::Subprocess,
             &config.env_vars,
         );
+        super::super::launch_note::note(&self.block_id, &self.mstore, &config.env_vars, &config.working_dir);
         // Which model API address this turn's CLI is given, for the connectivity status.
         core::attach_model_api(&self.block_id, &config.env_vars, &self.mstore, &self.event_bus);
         cmd.stdin(std::process::Stdio::piped());

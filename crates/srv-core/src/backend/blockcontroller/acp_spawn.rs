@@ -75,6 +75,7 @@ impl AcpController {
             crate::backend::identity_spawn::SpawnPath::Acp,
             env_vars,
         );
+        crate::backend::blockcontroller::launch_note::note(&self.block_id, &self.mstore, env_vars, working_dir);
         // On Windows: suppress console-window allocation. Without CREATE_NO_WINDOW,
         // node.exe spawned from a windowless sidecar may try to create/attach to a
         // console, causing stdout to go to that console rather than the pipe.
