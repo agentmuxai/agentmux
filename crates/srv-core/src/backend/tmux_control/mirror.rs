@@ -194,6 +194,9 @@ pub struct Mirror {
     handle: SessionHandle,
     windows: HashMap<WindowId, Win>,
     panes: HashMap<PaneId, Pane>,
+    /// Panes whose block exists but whose first paint has not happened: a sync that stops after
+    /// making a block (the app refused the next one, or the layout) leaves them here for the next.
+    unpainted: HashSet<PaneId>,
     hidden: HashSet<WindowId>,
 }
 
@@ -212,6 +215,7 @@ pub fn spawn(
         handle,
         windows: HashMap::new(),
         panes: HashMap::new(),
+        unpainted: HashSet::new(),
         hidden: HashSet::new(),
     };
     let task = tokio::spawn(mirror.run(events, command_rx));
@@ -363,7 +367,7 @@ impl Mirror {
     }
 
     /// Makes the tabs and blocks match tmux. `repaint`: clear and repaint every pane (after a
-    /// reconnect); otherwise only the panes made now are painted.
+    /// reconnect); otherwise only the panes not painted yet are.
     async fn reconcile(&mut self, repaint: bool) {
         let result = self.reconcile_inner(repaint).await;
         self.log("attach", result);
@@ -414,7 +418,6 @@ impl Mirror {
     async fn sync_window(&mut self, ws: &WindowState, repaint: bool) -> Result<(), MirrorError> {
         let id = ws.info.id;
         let tab_id = self.ensure_tab(id, &ws.info.name).await?;
-        let mut fresh = HashSet::new();
         for pane in &ws.panes {
             match self.panes.get(&pane.id).map(|p| p.window) {
                 Some(window) if window == id => {
@@ -439,7 +442,7 @@ impl Mirror {
                     rows: pane.height,
                 },
             );
-            fresh.insert(pane.id);
+            self.unpainted.insert(pane.id);
         }
         let now: Vec<PaneId> = ws.panes.iter().map(|p| p.id).collect();
         let before = self.windows[&id].panes.clone();
@@ -452,7 +455,8 @@ impl Mirror {
             }
         }
         let text = ws.info.layout.to_string();
-        let changed = self.windows[&id].layout != text || removed || !fresh.is_empty();
+        let unlaid = ws.panes.iter().any(|p| self.unpainted.contains(&p.id));
+        let changed = self.windows[&id].layout != text || removed || unlaid;
         if let Some(win) = self.windows.get_mut(&id) {
             win.panes = now;
         }
@@ -460,8 +464,10 @@ impl Mirror {
             self.apply_layout(id, &ws.info.layout).await?;
         }
         for pane in &ws.panes {
-            if repaint || fresh.contains(&pane.id) {
-                self.paint(pane, repaint).await;
+            if (repaint || self.unpainted.contains(&pane.id))
+                && self.paint(pane, repaint).await
+            {
+                self.unpainted.remove(&pane.id);
             }
         }
         Ok(())
@@ -472,6 +478,7 @@ impl Mirror {
         let Some(known) = self.panes.remove(&pane) else {
             return;
         };
+        self.unpainted.remove(&pane);
         let Some(win) = self.windows.get_mut(&window) else {
             return;
         };
@@ -556,8 +563,9 @@ impl Mirror {
         let same = self.windows.get(&window).is_some_and(|w| {
             w.panes.len() == shown.len() && shown.iter().all(|p| w.panes.contains(p))
         });
-        if !same {
-            // Panes came or went: the list says what they are.
+        let unpainted = shown.iter().any(|p| self.unpainted.contains(p));
+        if !same || unpainted {
+            // Panes came or went, or one still waits for its first paint: the list says what they are.
             return Ok(self.reconcile(false).await);
         }
         for (pane, cols, rows) in pane_sizes(&layout) {
@@ -574,6 +582,8 @@ impl Mirror {
             return;
         };
         self.panes.retain(|_, p| p.window != window);
+        let panes = &self.panes;
+        self.unpainted.retain(|id| panes.contains_key(id));
         let done = self.host.delete_tab(win.tab_id).await;
         self.log("delete tab", done.map_err(Into::into));
     }
@@ -607,10 +617,11 @@ impl Mirror {
         self.handle.taken(pane, len);
     }
 
-    /// Writes the pane's screen into its block. `clear`: wipe the visible screen first.
-    async fn paint(&self, pane: &PaneInfo, clear: bool) {
+    /// Writes the pane's screen into its block. `clear`: wipe the visible screen first. Whether it
+    /// was written.
+    async fn paint(&self, pane: &PaneInfo, clear: bool) -> bool {
         let Some(known) = self.panes.get(&pane.id) else {
-            return;
+            return false;
         };
         let options = CaptureOptions {
             escapes: true,
@@ -622,7 +633,7 @@ impl Mirror {
             Ok(body) => body,
             Err(e) => {
                 tracing::warn!(pane = %pane.id, error = %e, "tmux mirror: capture failed");
-                return;
+                return false;
             }
         };
         let mut bytes = Vec::new();
@@ -631,7 +642,9 @@ impl Mirror {
         }
         bytes.extend(restore_bytes(pane, &body));
         let done = self.host.append_output(known.block_id.clone(), bytes).await;
+        let written = done.is_ok();
         self.log("paint", done.map_err(Into::into));
+        written
     }
 }
 
