@@ -92,7 +92,14 @@ export async function runLaunch(opts) {
     if (!quiet.ok) return { skipped: quiet.reason };
     if (kind === "cold") await driver.prepareCold(host);
     const run = await base({ ...opts, startedAt: Date.now() });
-    const s = await start({ driver, adapter, ctx });
+    await driver.arm();
+    let s;
+    try {
+        s = await start({ driver, adapter, ctx });
+    } catch (err) {
+        await driver.disarm();
+        throw err;
+    }
     const watch = { pids: s.pids, since: s.t0, timeoutMs };
     const { value: markers, ended } = await within({ driver, adapter, ctx }, s, async () => {
         const [window, ready] = await Promise.all([
@@ -105,7 +112,7 @@ export async function runLaunch(opts) {
             adapter.ready(ctx, s.launched, { pids: s.pids, timeoutMs }),
         ]);
         return { t1Ms: offset(window.t1, s.t0), t2Ms: offset(window.t2, s.t0), t3Ms: offset(window.t3, s.t0), t4Ms: offset(ready, s.t0) };
-    });
+    }).finally(() => driver.disarm());
     run.markers = markers;
     run.product.versionAtEnd = await adapter.version();
     if (ended > 0) run.notes.push(`${ended} process(es) were still running after the product quit and were ended`);

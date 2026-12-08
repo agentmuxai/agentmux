@@ -19,6 +19,27 @@ function setup(answer, over = {}) {
     return { driver, state };
 }
 
+/** A stand-in for the screen helper: the test says what it reports and when. */
+function fakeHelper({ ready = true } = {}) {
+    const h = { writes: [], stopped: false, listener: null, hooks: [] };
+    h.emit = (e) => h.listener?.(JSON.stringify(e));
+    h.onWrite = (fn) => h.hooks.push(fn);
+    h.options = {
+        startHelper: () => ({
+            onLine: (fn) => {
+                h.listener = fn;
+                if (ready) queueMicrotask(() => h.emit({ event: "ready", t: 1 }));
+            },
+            stop: () => (h.stopped = true),
+        }),
+        writePids: (file, list) => {
+            h.writes.push(list);
+            h.hooks.forEach((fn) => fn(h.writes.length));
+        },
+    };
+    return h;
+}
+
 const procs = (list) => JSON.stringify(list.map(([pid, ppid, name, startedAt]) => ({ pid, ppid, name, exe: `C:/x/${name}`, startedAt })));
 
 describe("the Windows driver", () => {
@@ -88,23 +109,39 @@ describe("the Windows driver", () => {
         await expect(driver.terminate([100])).rejects.toThrow(/could not end: 100/);
     });
 
-    it("finds the first window by asking the helper with a fresh process list each time, and remembers it", async () => {
-        const answers = [{ t: null, hwnd: 0 }, { t: 2500, hwnd: 777 }];
-        const { driver, state } = setup(({ args }) => (args.includes("-File") ? JSON.stringify(answers.shift() ?? { t: 3000, hwnd: 777 }) : ""));
+    it("arms the screen helper before the window is asked for, keeps the tree's pids current for it, and returns its time", async () => {
+        const h = fakeHelper();
+        const { driver } = setup(() => "", h.options);
         const lists = [[100], [100, 101]];
+        h.onWrite((n) => n === 3 && h.emit({ event: "window", t: 2500, hwnd: 777 }));
         const t = await driver.firstWindow({ pids: async () => lists.shift() ?? [100, 101], timeoutMs: 10000 });
         expect(t).toBe(2500);
-        const probes = state.calls.filter((c) => c.args.includes("-File"));
-        expect(probes.map((c) => c.args[c.args.indexOf("-Pids") + 1])).toEqual(["100", "100,101"]);
-        expect(probes[0].args).toContain("window");
-        await driver.firstContent({ timeoutMs: 5000 });
-        expect(state.calls.at(-1).args).toEqual(expect.arrayContaining(["content", "-Hwnd", "777"]));
+        expect(h.writes.slice(1, 3)).toEqual([[100], [100, 101]]);
+        await driver.disarm();
+        expect(h.stopped).toBe(true);
+    });
+    it("waits for the helper's content and echo events, and gives null for one that never came", async () => {
+        const h = fakeHelper();
+        const { driver } = setup(() => "", h.options);
+        await driver.arm();
+        h.emit({ event: "content", t: 3000 });
+        expect(await driver.firstContent({ timeoutMs: 1000 })).toBe(3000);
+        h.emit({ event: "echo", t: null, error: "the window could not be brought to the front, so nothing was typed" });
+        expect(await driver.firstEcho({ timeoutMs: 1000 })).toBeNull();
     });
     it("gives up on the window at the timeout", async () => {
-        const { driver } = setup(({ args }) => (args.includes("-File") ? JSON.stringify({ t: null, hwnd: 0 }) : ""));
+        const h = fakeHelper();
+        const { driver } = setup(() => "", h.options);
         expect(await driver.firstWindow({ pids: async () => [100], timeoutMs: 3000 })).toBeNull();
     });
-    it("has no content or echo time before it has seen a window", async () => {
+    it("says why the helper did not start", async () => {
+        const h = fakeHelper({ ready: false });
+        const { driver } = setup(() => "", h.options);
+        const failing = driver.arm();
+        h.emit({ event: "exit", t: null, error: "Add-Type failed" });
+        await expect(failing).rejects.toThrow(/did not start: Add-Type failed/);
+    });
+    it("has no content or echo time when the helper was never armed", async () => {
         const { driver } = setup(() => "");
         expect(await driver.firstContent({ timeoutMs: 1000 })).toBeNull();
         expect(await driver.firstEcho({ timeoutMs: 1000 })).toBeNull();

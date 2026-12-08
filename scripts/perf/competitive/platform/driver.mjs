@@ -16,6 +16,8 @@ export const DRIVER_METHODS = {
     spawn: "start a program with a private data folder and environment; returns { pid, startedAt } where startedAt is read from now() just before the call",
     processSnapshot: "every process now: [{ pid, ppid, name, exe, startedAt }]",
     memory: "the memory metric of the given pids: { bytes, byPid, partial } where partial is true when a process could not be read",
+    arm: "start whatever watches the screen, before the product is launched, so the watcher's own start-up is never inside a marker; resolve when it is ready",
+    disarm: "stop that watcher and remove what it left; harmless when it was never armed",
     firstWindow: "resolve with the time the first visible window with a client area appears among the given pids, or null at the timeout",
     firstContent: "resolve with the time that window first shows something other than its first frame (screen capture), or null at the timeout",
     firstEcho: "type a marker character at a steady rate into the window and resolve with the time one is first drawn in the input region, or null",

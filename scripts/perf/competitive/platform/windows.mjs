@@ -8,17 +8,40 @@
 // Spec: docs/specs/SPEC_COMPETITIVE_BENCHMARK_MEMORY_AND_LOAD_TIME_2026_12_07.md sections 4, 6.4.
 
 import { execFile, spawn as nodeSpawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const POWERSHELL = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"];
 const here = dirname(fileURLToPath(import.meta.url));
 const PROBE = join(here, "windows", "probe.ps1");
 
 /** Processes that must not be running when a run starts: another AgentMux, its server, and the agent CLIs it hosts. */
 export const NOT_QUIET = ["agentmux", "agentmuxsrv", "agentmux-launcher", "claude", "codex", "gemini", "opencode", "copilot", "hermes"];
 
-/** How long one helper call watches before the driver refreshes the process list and asks again. */
-const SLICE_MS = 2000;
+/** How often the driver writes the tree's process list for the helper to read, in milliseconds. */
+const PIDS_EVERY_MS = 100;
+
+/** The real helper: `powershell -File probe.ps1`, one JSON event per line of its output. Returns `{ onLine, stop }`. */
+function startProbe({ pidsFile }) {
+    const child = nodeSpawn("powershell.exe", [...POWERSHELL, "-File", PROBE, "-PidsFile", pidsFile], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    let text = "";
+    const listeners = [];
+    child.stdout.on("data", (chunk) => {
+        text += chunk;
+        let i;
+        while ((i = text.indexOf("\n")) >= 0) {
+            const line = text.slice(0, i).trim();
+            text = text.slice(i + 1);
+            if (line) for (const fn of listeners) fn(line);
+        }
+    });
+    let errors = "";
+    child.stderr.on("data", (chunk) => (errors += chunk));
+    child.on("exit", () => listeners.forEach((fn) => fn(JSON.stringify({ event: "exit", t: null, error: errors.trim().slice(0, 500) }))));
+    return { onLine: (fn) => listeners.push(fn), stop: () => child.kill() };
+}
 
 /** Runs a program and resolves with its output; rejects with its error text. The real system's answer, replaced in tests. */
 export function execProgram(file, args, { timeoutMs = 60000 } = {}) {
@@ -29,8 +52,6 @@ export function execProgram(file, args, { timeoutMs = 60000 } = {}) {
         });
     });
 }
-
-const POWERSHELL = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"];
 
 const encoded = (script) => ["-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")];
 const asArray = (json) => {
@@ -61,13 +82,25 @@ $video = Get-CimInstance Win32_VideoController | Where-Object { $_.CurrentHorizo
  * (injected in tests); `hostId` names the host in the run files; `displayScale` is what the host's display is set to
  * (read from the hosts file, the system's own report of it varies with how the process was started).
  */
-export function createWindowsDriver({ exec = execProgram, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), spawnProcess = nodeSpawn, notQuiet = NOT_QUIET, echoRegionTop = 0.7 } = {}) {
-    let window = null;
+export function createWindowsDriver({ exec = execProgram, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), spawnProcess = nodeSpawn, notQuiet = NOT_QUIET, startHelper = startProbe, writePids = (file, list) => writeFileSync(file, list.join("\n")) } = {}) {
+    let armed = null;
     const run = (script, options) => exec("powershell.exe", [...POWERSHELL, ...encoded(script)], options);
     const snapshot = async () => asArray(await run(SNAPSHOT)).map((p) => ({ pid: p.pid, ppid: p.ppid, name: p.name ?? "", exe: p.exe ?? "", startedAt: p.startedAt }));
-    const probe = async (args, timeoutMs) => {
-        const out = await exec("powershell.exe", [...POWERSHELL, "-File", PROBE, ...args], { timeoutMs: timeoutMs + 30000 });
-        return JSON.parse(String(out).trim().split("\n").pop());
+
+    /** Waits for the helper's event `name` for up to `timeoutMs`; resolves with its time, or null (not reached, or the helper ended). */
+    const eventTime = async (name, timeoutMs, refresh = null) => {
+        const end = now() + timeoutMs;
+        let nextPids = 0;
+        for (;;) {
+            if (armed.events[name]) return armed.events[name].t;
+            if (armed.events.exit && !armed.events[name]) return null;
+            if (now() >= end) return null;
+            if (refresh && now() >= nextPids) {
+                writePids(armed.pidsFile, await refresh());
+                nextPids = now() + PIDS_EVERY_MS;
+            }
+            await sleep(5);
+        }
     };
 
     return {
@@ -126,32 +159,54 @@ export function createWindowsDriver({ exec = execProgram, now = () => Date.now()
             return { bytes: rows.reduce((sum, r) => sum + r.bytes, 0), byPid, partial: pids.some((p) => !(p in byPid)) };
         },
 
-        /** The first visible top-level window of the tree with a client area, asked again with a fresh process list every slice. */
-        async firstWindow({ pids, timeoutMs }) {
-            const end = now() + timeoutMs;
-            while (now() < end) {
-                const list = await pids();
-                if (list.length > 0) {
-                    const r = await probe(["-Mode", "window", "-Pids", list.join(","), "-TimeoutMs", String(Math.min(SLICE_MS, end - now()))], SLICE_MS);
-                    if (r.t != null) {
-                        window = r.hwnd;
-                        return r.t;
-                    }
-                } else await sleep(50);
+        /**
+         * Starts the screen helper and waits until it has compiled. Called before the product is launched, so the helper's own
+         * start-up is never inside a marker. `disarm` ends it.
+         */
+        async arm() {
+            if (armed) return;
+            const dir = mkdtempSync(join(tmpdir(), "competitive-"));
+            const pidsFile = join(dir, "pids.txt");
+            writePids(pidsFile, []);
+            const events = {};
+            const helper = startHelper({ pidsFile });
+            helper.onLine((line) => {
+                try {
+                    const e = JSON.parse(line);
+                    events[e.event] = e;
+                } catch {
+                    // a line that is not an event is the helper's noise
+                }
+            });
+            armed = { dir, pidsFile, events, helper };
+            const ready = await eventTime("ready", 60000);
+            if (ready == null) {
+                await this.disarm();
+                throw new Error(`the screen helper did not start: ${events.exit?.error ?? "no answer in 60 s"}`);
             }
-            return null;
+        },
+        async disarm() {
+            if (!armed) return;
+            const { helper, dir } = armed;
+            armed = null;
+            helper.stop();
+            rmSync(dir, { recursive: true, force: true });
+        },
+
+        /** The first visible top-level window of the tree with a client area; the helper reads the tree's process list as the driver keeps it. */
+        async firstWindow({ pids, timeoutMs }) {
+            if (!armed) await this.arm();
+            return eventTime("window", timeoutMs, pids);
         },
 
         /** The first frame whose picture differs from the window's first frame by more than a small share of its cells. */
         async firstContent({ timeoutMs }) {
-            if (!window) return null;
-            return (await probe(["-Mode", "content", "-Hwnd", String(window), "-TimeoutMs", String(timeoutMs)], timeoutMs)).t;
+            return armed ? eventTime("content", timeoutMs) : null;
         },
 
         /** Types the marker character every 50 ms and waits for any cell of the lower part of the window, outside the ones that change by themselves, to change. */
         async firstEcho({ timeoutMs }) {
-            if (!window) return null;
-            return (await probe(["-Mode", "echo", "-Hwnd", String(window), "-TimeoutMs", String(timeoutMs), "-EchoRegionTop", String(echoRegionTop)], timeoutMs)).t;
+            return armed ? eventTime("echo", timeoutMs) : null;
         },
 
         /** Ends the given processes, the deepest in the tree first, and waits until none of them is left. */
