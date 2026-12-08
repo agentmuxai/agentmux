@@ -41,6 +41,7 @@ import { askDiscard } from "@/app/view/memory-editor/editor-keys";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { onMuxEvent } from "@/app/store/mps";
+import { getSettingPref, setSettingPref } from "@/app/store/ui-pref";
 import { useAgentDefinitions } from "@/app/view/agent/components/AgentPicker";
 import type { AgentDefinition, NativeMemoryFileMeta } from "@/app/store/rpc-api";
 import {
@@ -93,22 +94,13 @@ const MEMORY_SORT_STORAGE_KEY = "nativeMemory:sortBy";
  *  localStorage can throw in some embedding contexts (private browsing,
  *  storage quota), and a sort preference is never worth a hard failure. */
 function loadStoredMemorySort(): MemoryAgentSortOption {
-    try {
-        const raw = localStorage.getItem(MEMORY_SORT_STORAGE_KEY);
-        if (raw === "tokens" || raw === "name" || raw === "count" || raw === "provider") return raw;
-    } catch {
-        // ignore — fall through to the default
-    }
-    return DEFAULT_MEMORY_SORT;
+    const raw = getSettingPref("nativememory:sortby", () => localStorage.getItem(MEMORY_SORT_STORAGE_KEY) ?? undefined);
+    return raw === "tokens" || raw === "name" || raw === "count" || raw === "provider" ? raw : DEFAULT_MEMORY_SORT;
 }
 
+/** Kept in the `nativememory:sortby` setting; the browser key above is where an older version kept it. */
 function storeMemorySort(sort: MemoryAgentSortOption): void {
-    try {
-        localStorage.setItem(MEMORY_SORT_STORAGE_KEY, sort);
-    } catch {
-        // best-effort only — a failed write just means the preference
-        // doesn't survive to the next Memory open, not a functional break
-    }
+    setSettingPref("nativememory:sortby", sort);
 }
 
 /** Fewer files than this, and a median and p90 say nothing a glance at the

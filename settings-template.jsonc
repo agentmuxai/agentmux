@@ -1219,6 +1219,31 @@
     // the callback URL to register with Meta. AgentMux does not start the tunnel.
     // "messaging:whatsapp:tunnel_domain": "",
 
+    // -- Remembered choices --
+
+    // The commands you ran from the command palette, newest first (the last 20), by command id.
+    // Kept by AgentMux; clear them with the palette command Clear Recently Used Commands.
+    // "palette:recent": [],
+
+    // The folders pinned in the Files sidebar, in the order they were pinned: a path, and the
+    // SSH connection it is on when it is not on this computer. Kept by AgentMux.
+    // "files:pinnedplaces": [],
+
+    // The folders most recently opened in Files, newest first, in the same form as
+    // files:pinnedplaces. Kept by AgentMux.
+    // "files:recentplaces": [],
+
+    // Where you dragged the divider in each memory editor surface, as a fraction of its width,
+    // by surface name. Kept by AgentMux.
+    // "memoryeditor:split": {},
+
+    // The finished rows you dismissed in the Swarm view, each a row key and the time of its
+    // last event, so they stay dismissed. Kept by AgentMux.
+    // "swarm:retiredrows": [],
+
+    // The port you chose for each widget in the Toolchain view, by widget id. Kept by AgentMux.
+    // "toolchain:widgetports": {},
+
     // -- Without a default --
     // These settings have no value to show: unset means the app decides.
 
@@ -1274,4 +1299,9 @@
     // logged, not forwarded.
     // messaging:whatsapp:fallback_template: Template name for sends outside the 24 hour
     // customer service window. Unset: such a send fails at once.
+    // agentpicker:sortby: The order you last chose in the agent picker. Kept by AgentMux.
+    // agentcreate:lastruntime: The runtime you last chose yourself in the new-agent form, which
+    // the form preselects next time. Kept by AgentMux.
+    // nativememory:sortby: The order you last chose in the Memory pane's agent list. Kept by
+    // AgentMux.
 }
