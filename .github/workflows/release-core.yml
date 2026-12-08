@@ -1263,7 +1263,10 @@ jobs:
         run: |
           $msix = Get-ChildItem msix-download -Filter '*.msix' | Select-Object -First 1
           $commit = $env:MSSTORE_COMMIT -eq 'true'
-          $extra = if ($commit) { @() } else { @('--noCommit') }
+          # Built by statements, never `$x = if (...) { @('a') }`: an if used as a value hands out its output, and PowerShell unrolls a one-element
+          # array into the bare string, which `@extra` then splats one character at a time (v0.60.63's Store job).
+          [string[]]$extra = @()
+          if (-not $commit) { $extra = @('--noCommit') }
           msstore publish $msix.FullName --appId $env:STORE_PRODUCT_ID @extra
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $what = if ($commit) { 'sent to the Store for certification' } else { 'left as a draft in Partner Center: check it there and send it' }
