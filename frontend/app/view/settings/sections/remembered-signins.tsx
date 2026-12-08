@@ -84,9 +84,9 @@ export function RememberedSignins(props: { profile: string; name: string }): JSX
                     {(row) => (
                         <div class="browser-remembered-row">
                             <span>{siteLine(row)}</span>
-                            <span>{t("settings.browser.remembered.account", { user: row.masked_username })}</span>
+                            <span class="browser-remembered-meta">{t("settings.browser.remembered.account", { user: row.masked_username })}</span>
                             <Show when={row.proxy}>
-                                <span>{t("settings.browser.remembered.proxy")}</span>
+                                <span class="browser-remembered-meta">{t("settings.browser.remembered.proxy")}</span>
                             </Show>
                             <Button tone="quiet" onClick={() => forget(row)}>
                                 {t("settings.browser.remembered.forget")}

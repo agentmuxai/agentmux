@@ -89,6 +89,17 @@
     align-items: center;
     flex-wrap: wrap;
     gap: var(--space-2);
+
+    // The site line is the sentence. The account and proxy are a label after it,
+    // so "says: Quarterly Reports" does not run into "Account".
+    .browser-remembered-meta {
+        color: var(--secondary-text-color);
+
+        &::before {
+            content: "·";
+            margin-right: var(--space-2);
+        }
+    }
 }
 
 // The delete question for a profile with saved sign-ins: move them or delete them too.
