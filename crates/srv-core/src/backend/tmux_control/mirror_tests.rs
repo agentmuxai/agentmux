@@ -488,6 +488,72 @@ async fn a_split_makes_a_block_that_is_painted_and_leaves_the_others_alone() {
 }
 
 #[tokio::test]
+async fn a_pane_moved_to_another_window_gets_a_block_in_the_new_tab_and_keeps_working() {
+    let rig = attached().await;
+    let host = rig.host.clone();
+    let old_block = host.block_of("%2").unwrap();
+    {
+        // join-pane: %2 leaves window @1 for window @0, which is listed first.
+        let mut s = rig.script.lock().unwrap();
+        s.windows[0] = win(0, 1, "80x24,0,0{40x24,0,0,0,39x24,41,0,2}", "one");
+        s.windows[1] = win(1, 0, "80x24,0,0,1", "two");
+        s.panes = vec![
+            pane(0, 0, (40, 24), (0, 0)),
+            pane(2, 0, (39, 24), (5, 2)),
+            pane(1, 1, (80, 24), (0, 0)),
+        ];
+        s.captures.insert("%2".into(), "moved".into());
+    }
+    let new = layout("80x24,0,0{40x24,0,0,0,39x24,41,0,2}");
+    rig.say(&format!(
+        "%layout-change @0 {new} {new} *
+"
+    ));
+    until("the pane has a block in the first tab", || {
+        host.block_of("%2")
+            .is_some_and(|b| b != old_block && host.written(&b).starts_with("moved"))
+    })
+    .await;
+    let (one, two) = (
+        host.tab_named("one").unwrap(),
+        host.tab_named("two").unwrap(),
+    );
+    let block = host.block_of("%2").unwrap();
+    let app = host.app();
+    assert_eq!(
+        app.blocks[&block].0, one,
+        "in the tab of the window it is in now"
+    );
+    assert!(
+        !app.blocks.contains_key(&old_block),
+        "the old block is gone"
+    );
+    let leaf = |t: &LayoutNode, b: &str| {
+        t.children
+            .iter()
+            .any(|c| c.data.as_ref().is_some_and(|d| d.block_id == b))
+    };
+    assert!(
+        leaf(&app.layouts[&one], &block),
+        "the layout shows the new block"
+    );
+    assert!(
+        app.layouts[&two].children.is_empty(),
+        "window two is one pane now"
+    );
+    drop(app);
+    // Its output reaches the new block.
+    rig.say(
+        "%output %2 live
+",
+    );
+    until("output follows the pane", || {
+        host.written(&block).ends_with("live")
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_pane_that_closes_loses_its_block_and_the_layout_follows() {
     let rig = attached().await;
     {

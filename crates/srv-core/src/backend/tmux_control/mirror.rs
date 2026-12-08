@@ -416,9 +416,15 @@ impl Mirror {
         let tab_id = self.ensure_tab(id, &ws.info.name).await?;
         let mut fresh = HashSet::new();
         for pane in &ws.panes {
-            if self.panes.contains_key(&pane.id) {
-                self.resize_pane(pane.id, pane.width, pane.height).await;
-                continue;
+            match self.panes.get(&pane.id).map(|p| p.window) {
+                Some(window) if window == id => {
+                    self.resize_pane(pane.id, pane.width, pane.height).await;
+                    continue;
+                }
+                // Moved here from another window (join-pane, move-pane): a block belongs to one
+                // tab, so it is made again in this one.
+                Some(old) => self.drop_pane(pane.id, old).await,
+                None => {}
             }
             let block = self
                 .host
@@ -440,9 +446,9 @@ impl Mirror {
         let mut removed = false;
         for gone in before.iter().filter(|p| !now.contains(p)) {
             removed = true;
-            if let Some(pane) = self.panes.remove(gone) {
-                let done = self.host.delete_block(tab_id.clone(), pane.block_id).await;
-                self.log("delete block", done.map_err(Into::into));
+            // Not one that was made again in another window meanwhile.
+            if self.panes.get(gone).is_some_and(|p| p.window == id) {
+                self.drop_pane(*gone, id).await;
             }
         }
         let text = ws.info.layout.to_string();
@@ -459,6 +465,22 @@ impl Mirror {
             }
         }
         Ok(())
+    }
+
+    /// Removes the block of `pane`, which belonged to `window`'s tab, and forgets the pane there.
+    async fn drop_pane(&mut self, pane: PaneId, window: WindowId) {
+        let Some(known) = self.panes.remove(&pane) else {
+            return;
+        };
+        let Some(win) = self.windows.get_mut(&window) else {
+            return;
+        };
+        win.panes.retain(|p| *p != pane);
+        // Its layout still shows the pane: set it again at the next sync.
+        win.layout.clear();
+        let tab = win.tab_id.clone();
+        let done = self.host.delete_block(tab, known.block_id).await;
+        self.log("delete block", done.map_err(Into::into));
     }
 
     /// The tab of `window`, made if it has none, named if its name changed.
