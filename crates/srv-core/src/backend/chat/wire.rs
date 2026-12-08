@@ -89,14 +89,20 @@ pub struct WireAnswer {
     pub ok: bool,
     #[serde(default)]
     pub why: String,
+    /// Not taken for now and worth asking again (the home has no person yet, or its store failed): the message waits, it does not fail.
+    #[serde(default)]
+    pub retry: bool,
 }
 
 impl WireAnswer {
     pub fn yes() -> Self {
-        Self { ok: true, why: String::new() }
+        Self { ok: true, why: String::new(), retry: false }
     }
     pub fn no(why: impl Into<String>) -> Self {
-        Self { ok: false, why: why.into() }
+        Self { ok: false, why: why.into(), retry: false }
+    }
+    pub fn later(why: impl Into<String>) -> Self {
+        Self { ok: false, why: why.into(), retry: true }
     }
 }
 

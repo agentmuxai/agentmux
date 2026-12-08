@@ -369,28 +369,9 @@ impl Store {
         let mut conn = self.conn().lock().unwrap();
         require_visible(&conn, conversation, author)?;
         let tx = conn.transaction()?;
-        if let Some(given) = new.id.as_deref() {
-            let have: Option<String> = tx.query_row("SELECT conversation FROM chat_message WHERE id = ?1", params![given], |r| r.get(0)).optional()?;
-            if let Some(there) = have {
-                tx.commit()?;
-                if there != conversation {
-                    return Err(ChatError::Invalid("that message id is in another conversation".to_string()));
-                }
-                return Ok((message_by_id(&conn, given)?, false));
-            }
-        }
-        if let Some(client_id) = client_id {
-            let have: Option<String> = tx
-                .query_row(
-                    "SELECT id FROM chat_message WHERE conversation = ?1 AND author_kind = ?2 AND author_id = ?3 AND client_id = ?4",
-                    params![conversation, author.kind.as_str(), author.id, client_id],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if let Some(id) = have {
-                tx.commit()?;
-                return Ok((message_by_id(&conn, &id)?, false));
-            }
+        if let Some(already) = already_stored(&tx, conversation, author, new.id.as_deref(), client_id)? {
+            tx.commit()?;
+            return Ok((already, false));
         }
         if let Some(reply) = new.reply_to.as_deref() {
             let same: bool = tx
@@ -720,6 +701,35 @@ fn kind_of_name(name: &str) -> ChatAttachmentKind {
     } else {
         ChatAttachmentKind::File
     }
+}
+
+/// The message a post would store again: the one with the id the author's machine gave it, or the one the same author sent in this conversation
+/// under the same client id. A given id that belongs to another conversation is refused.
+fn already_stored(
+    tx: &rusqlite::Transaction<'_>,
+    conversation: &str,
+    author: &ChatPrincipal,
+    given: Option<&str>,
+    client_id: Option<&str>,
+) -> Result<Option<ChatMessage>, ChatError> {
+    if let Some(given) = given {
+        let there: Option<String> = tx.query_row("SELECT conversation FROM chat_message WHERE id = ?1", params![given], |r| r.get(0)).optional()?;
+        if let Some(there) = there {
+            if there != conversation {
+                return Err(ChatError::Invalid("that message id is in another conversation".to_string()));
+            }
+            return Ok(Some(message_by_id(tx, given)?));
+        }
+    }
+    let Some(client_id) = client_id else { return Ok(None) };
+    let id: Option<String> = tx
+        .query_row(
+            "SELECT id FROM chat_message WHERE conversation = ?1 AND author_kind = ?2 AND author_id = ?3 AND client_id = ?4",
+            params![conversation, author.kind.as_str(), author.id, client_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    id.map(|id| message_by_id(tx, &id)).transpose()
 }
 
 pub(super) fn insert_member(conn: &Connection, conversation: &str, who: &ChatPrincipal, role: &str, now_ms: i64) -> Result<(), rusqlite::Error> {

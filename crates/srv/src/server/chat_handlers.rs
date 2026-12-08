@@ -129,6 +129,9 @@ impl ChatHandle {
             // A conversation another machine started waits for that machine to take the message; only a person's words go there for now.
             sending: self.store.chat_home(&cmd.conversation)?.is_some(),
         };
+        if !new.attachments.is_empty() && self.store.chat_is_shared(&cmd.conversation).unwrap_or(false) {
+            return Err(ChatError::Forbidden("files are not sent to other machines yet: send the text, or share the file another way".to_string()));
+        }
         if new.sending && me.kind != ChatPrincipalKind::Person {
             return Err(ChatError::Forbidden("an agent cannot yet post in a conversation another machine started".to_string()));
         }
@@ -190,9 +193,8 @@ impl ChatHandle {
         let holders = super::chat_lan::holders_of(&self.state, &cmd.conversation);
         let conversation = self.store.chat_remove_member(&cmd.conversation, me, &cmd.principal)?;
         self.changed(me, &cmd.conversation, None, true);
-        if conversation.is_some() {
-            super::chat_lan::conversation_changed(&self.state, &cmd.conversation, holders);
-        }
+        // Also when the local person left: the others are told who is in it now.
+        super::chat_lan::conversation_changed(&self.state, &cmd.conversation, holders);
         Ok(conversation)
     }
 

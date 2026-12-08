@@ -28,7 +28,7 @@ use crate::backend::chat::{local_person, ChatConversation, ChatConversationKind,
 use crate::backend::lan::gate::Surface;
 use crate::backend::reactive::types::LanOrigin;
 use crate::backend::storage::chat::NewMessage;
-use crate::backend::storage::chat_lan::Mirror;
+use crate::backend::storage::chat_lan::{Mirror, OutboxRow};
 use crate::backend::storage::wan_identity::pairings::{Pairing, Relation};
 use crate::backend::storage::wan_identity::WanIdentityStore;
 use crate::server::lan_gate::layer::OriginExt;
@@ -139,7 +139,8 @@ pub(crate) fn conversation_changed(state: &AppState, conversation: &str, also: V
     let conversation = conversation.to_string();
     spawn(async move {
         let Some(me) = my_person(&state).await else { return };
-        let Ok(conv) = state.mstore.chat_conversation_for(&conversation, &local_person()) else { return };
+        // As a member of it sees it: the local person may just have left.
+        let Ok(conv) = state.mstore.chat_conversation_any(&conversation) else { return };
         if conv.kind == ChatConversationKind::System || state.mstore.chat_home(&conversation).ok().flatten().is_some() {
             return;
         }
@@ -167,17 +168,22 @@ pub(crate) fn message_stored(state: &AppState, message: &ChatMessage) {
     let state = state.clone();
     let message = message.clone();
     spawn(async move {
-        let Some(me) = my_person(&state).await else { return };
-        match state.mstore.chat_home(&message.conversation) {
-            Ok(Some(home)) => {
-                let Some(peer) = pairing_of(&state, &home) else { return };
-                if let Some(wire) = message_of(&message, &ids_of(&me, &peer)) {
-                    queue(&state, &home, &WireOp::Post { v: WIRE_VERSION, message: wire }, Some(&message.id));
-                    deliver(&state, &home).await;
+        let me = my_person(&state).await;
+        match (state.mstore.chat_home(&message.conversation), me) {
+            (Ok(Some(home)), me) => {
+                // A message that cannot be sent to its home at all (no person here, the home no longer paired, nothing to say) is failed now,
+                // not left `sending`: nothing would ever settle it.
+                let wire = me.zip(pairing_of(&state, &home)).and_then(|(me, peer)| message_of(&message, &ids_of(&me, &peer)));
+                match wire {
+                    Some(wire) => {
+                        queue(&state, &home, &WireOp::Post { v: WIRE_VERSION, message: wire }, Some(&message.id));
+                        deliver(&state, &home).await;
+                    }
+                    None => set_state(&state, &message.id, ChatMessageState::Failed),
                 }
             }
-            Ok(None) => fan_out(&state, &me, &message, None).await,
-            Err(_) => {}
+            (Ok(None), Some(me)) => fan_out(&state, &me, &message, None).await,
+            _ => {}
         }
     });
 }
@@ -246,7 +252,7 @@ async fn deliver_pass(state: &AppState, install_id: &str) {
         return;
     };
     let rows = state.mstore.chat_outbox_for(install_id, PASS).unwrap_or_default();
-    for row in rows {
+    for row in rows.clone() {
         let Ok(op) = serde_json::from_str::<WireOp>(&row.payload) else {
             let _ = state.mstore.chat_outbox_done(row.id);
             continue;
@@ -258,6 +264,11 @@ async fn deliver_pass(state: &AppState, install_id: &str) {
                     set_state(state, m, ChatMessageState::Delivered);
                 }
             }
+            // Not taken for now: it waits like a peer that does not answer.
+            Ok(answer) if answer.retry => {
+                held_behind(state, &rows_after(&rows, row.id));
+                return;
+            }
             Ok(answer) => {
                 tracing::info!("chat: a peer did not take a message: {}", answer.why);
                 let _ = state.mstore.chat_outbox_done(row.id);
@@ -267,12 +278,25 @@ async fn deliver_pass(state: &AppState, install_id: &str) {
             }
             Err(why) => {
                 tracing::debug!("chat: a peer is not reachable: {why}");
-                let _ = state.mstore.chat_outbox_tried(row.id);
-                if let (Some(m), 0) = (&row.message, row.tries) {
-                    set_state(state, m, ChatMessageState::Held);
-                }
+                held_behind(state, &rows_after(&rows, row.id));
                 return;
             }
+        }
+    }
+}
+
+/// The rows of a pass from `id` on: the one that did not get through and what waits behind it.
+fn rows_after(rows: &[OutboxRow], id: i64) -> Vec<OutboxRow> {
+    rows.iter().filter(|r| r.id >= id).cloned().collect()
+}
+
+/// A peer that does not take what waits for it: each is counted as tried, and a message that had not been tried before is `held` now,
+/// whichever place in the queue it has.
+fn held_behind(state: &AppState, rows: &[OutboxRow]) {
+    for row in rows {
+        let _ = state.mstore.chat_outbox_tried(row.id);
+        if let (Some(m), 0) = (&row.message, row.tries) {
+            set_state(state, m, ChatMessageState::Held);
         }
     }
 }
@@ -348,10 +372,12 @@ pub(crate) async fn handle_chat_lan(State(state): State<AppState>, via: Option<E
     if op.version() != WIRE_VERSION {
         return sealed_answer(&install, &WireAnswer::no("another version of chat"));
     }
-    let Some(me) = my_person(&state).await else { return sealed_answer(&install, &WireAnswer::no("this machine has no person yet")) };
+    let Some(me) = my_person(&state).await else { return sealed_answer(&install, &WireAnswer::later("this machine has no person yet")) };
     let ids = ids_of(&me, &peer);
     let answer = match apply(&state, &peer, &ids, op) {
         Ok(()) => WireAnswer::yes(),
+        // The store failing is this machine's trouble and may pass; the rest is a refusal that asking again will not change.
+        Err(e @ ChatError::Store(_)) => WireAnswer::later(e.to_string()),
         Err(e) => WireAnswer::no(e.to_string()),
     };
     sealed_answer(&install, &answer)

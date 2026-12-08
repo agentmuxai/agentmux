@@ -11,7 +11,7 @@ use rusqlite::{params, OptionalExtension};
 use super::chat::{conversation_of, has_remote_people, home_of, insert_member, message_by_id, role_in};
 use super::store::Store;
 use crate::backend::chat::rules::{clean_line, MAX_MEMBERS, MAX_NAME_CHARS, MAX_TOPIC_CHARS};
-use crate::backend::chat::{ChatConversation, ChatConversationKind, ChatError, ChatMessage, ChatMessageState, ChatPrincipal, ChatRole};
+use crate::backend::chat::{ChatConversation, ChatConversationKind, ChatError, ChatMessage, ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatRole};
 
 /// The most things waiting in the outbox for one peer; the oldest go first when it is full.
 pub const MAX_OUTBOX_PER_INSTALL: i64 = 500;
@@ -46,6 +46,17 @@ impl Store {
     pub fn chat_home(&self, conversation: &str) -> Result<Option<String>, ChatError> {
         let conn = self.conn().lock().unwrap();
         home_of(&conn, conversation)
+    }
+
+    /// A conversation as its earliest member sees it: for a caller that tells the others who is in it when the local person has just left.
+    pub fn chat_conversation_any(&self, conversation: &str) -> Result<ChatConversation, ChatError> {
+        let conn = self.conn().lock().unwrap();
+        let viewer: Option<(String, String)> = conn
+            .query_row("SELECT kind, id FROM chat_member WHERE conversation = ?1 ORDER BY joined ASC, kind ASC, id ASC LIMIT 1", params![conversation], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let (kind, id) = viewer.ok_or_else(|| ChatError::NotFound("that conversation".to_string()))?;
+        let kind = ChatPrincipalKind::parse(&kind).unwrap_or(ChatPrincipalKind::Person);
+        conversation_of(&conn, conversation, &ChatPrincipal { kind, id, name: String::new() })
     }
 
     /// Whether another machine has a part in a conversation: it is a copy of one, or a person of another machine is in it.

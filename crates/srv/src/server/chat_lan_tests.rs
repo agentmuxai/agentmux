@@ -129,3 +129,64 @@ async fn a_person_of_another_machine_is_a_member_only_when_paired_by_a_code() {
     assert!(matches!(members_reachable(&state, &[principal("loc_bob")]), Err(ChatError::Forbidden(why)) if why.contains("paired")));
     assert!(members_reachable(&state, &[principal("someone"), local_person()]).is_ok());
 }
+
+fn post_cmd(conversation: &str, body: &str) -> crate::backend::chat::CommandChatPostData {
+    crate::backend::chat::CommandChatPostData { conversation: conversation.into(), body: body.into(), reply_to: None, client_id: None, mentions: vec![], attachments: vec![] }
+}
+
+#[tokio::test]
+async fn a_message_that_cannot_reach_its_home_at_all_fails_at_once_and_is_not_left_sending() {
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-home");
+    let handle = crate::server::chat_handlers::ChatHandle::new(&state);
+    let message = handle.post(&local_person(), crate::backend::chat::bridge::Sender::LocalPerson, post_cmd("COPY1", "anyone there?"), (Vec::new(), Vec::new())).unwrap();
+    assert_eq!(message.state, ChatMessageState::Sending);
+    // This machine has no pairing with the home (and no identity here at all): nothing would ever settle it, so it fails.
+    let mut state_now = ChatMessageState::Sending;
+    for _ in 0..40 {
+        state_now = state.mstore.chat_message(&message.id, &local_person()).unwrap().state;
+        if state_now != ChatMessageState::Sending {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(state_now, ChatMessageState::Failed);
+}
+
+#[tokio::test]
+async fn files_are_refused_in_a_conversation_another_machine_has_a_part_in() {
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-home");
+    let handle = crate::server::chat_handlers::ChatHandle::new(&state);
+    let cmd = post_cmd("COPY1", "here is the file");
+    let files = vec![crate::backend::chat::ChatAttachmentRef { hash: "abc123".into(), name: "a.txt".into() }];
+    assert!(matches!(handle.post(&local_person(), crate::backend::chat::bridge::Sender::LocalPerson, cmd, (files, Vec::new())), Err(ChatError::Forbidden(why)) if why.contains("files")));
+}
+
+#[tokio::test]
+async fn every_message_waiting_for_a_peer_that_does_not_answer_is_held_not_only_the_first() {
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-home");
+    let mut waiting = Vec::new();
+    for (i, id) in ["01-ME-A", "01-ME-B"].iter().enumerate() {
+        let new = NewMessage { body: format!("m{i}"), id: Some((*id).into()), sending: true, ..Default::default() };
+        state.mstore.chat_post("COPY1", &local_person(), &new, 20 + i as i64).unwrap();
+        state.mstore.chat_outbox_add("install-home", "{}", Some(id), 30).unwrap();
+        waiting.push(*id);
+    }
+    held_behind(&state, &state.mstore.chat_outbox_for("install-home", 10).unwrap());
+    for id in waiting {
+        assert_eq!(state.mstore.chat_message(id, &local_person()).unwrap().state, ChatMessageState::Held, "{id}");
+    }
+    assert!(state.mstore.chat_outbox_for("install-home", 10).unwrap().iter().all(|r| r.tries == 1));
+}
+
+#[tokio::test]
+async fn the_others_can_be_told_who_is_in_a_conversation_after_the_local_person_left_it() {
+    let state = crate::server::tests::test_state();
+    let id = started_here(&state);
+    state.mstore.chat_remove_member(&id, &local_person(), "person:local").unwrap();
+    assert!(state.mstore.chat_conversation_for(&id, &local_person()).is_err());
+    let seen = state.mstore.chat_conversation_any(&id).unwrap();
+    assert!(seen.members.iter().all(|m| m.principal.key() != "person:local") && seen.members.len() == 2);
+}
