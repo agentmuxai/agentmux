@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { foldActivities, toolActivity, toolWhat } from "@/app/store/agent-pane-state/tool-labels";
+import { foldActivities, toolActivity, toolWhat, toolWhatFull } from "@/app/store/agent-pane-state/tool-labels";
 
 describe("toolActivity", () => {
     it("uses the description the model wrote for a command, in progressive form", () => {
@@ -73,6 +73,28 @@ describe("toolWhat (the status bar's one-line readout)", () => {
         expect(toolWhat("Read", { file_path: "/repo/health.rs" })).toBe("Reading health.rs");
         expect(toolWhat("Bash", { command: "npm run build -- --watch" })).toBe("Building with npm");
         expect(toolWhat("Bash", {})).toBe("Running a command");
+    });
+});
+
+describe("toolWhatFull (the readout's tooltip)", () => {
+    it("keeps the whole description the harness wrote, where the readout clips it", () => {
+        const description = "Run the full srv test suite with the new settings and the long filter name";
+        expect(toolWhat("Bash", { description }).length).toBe(40);
+        expect(toolWhatFull("Bash", { description })).toBe(
+            "Running the full srv test suite with the new settings and the long filter name"
+        );
+    });
+
+    it("keeps a harness title whole, command line and all, so the readout's cut is recoverable", () => {
+        const title = 'Execute `Set-Location "C:\\repo"; git diff --stat b19692bb9c origin/main`';
+        expect(toolWhat(title, {})).toBe("Execute");
+        expect(toolWhatFull(title, {})).toBe(title);
+    });
+
+    it("is the readout's own words when there is nothing beyond them", () => {
+        expect(toolWhatFull("Read", { file_path: "/repo/health.rs" })).toBe("Reading health.rs");
+        expect(toolWhatFull("Bash", {})).toBe("Running a command");
+        expect(toolWhatFull("", {})).toBe("a tool");
     });
 });
 

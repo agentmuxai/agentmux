@@ -138,6 +138,21 @@ export function toolWhat(name: string, params: Record<string, unknown> | undefin
     return clip(title, TOOL_WHAT_MAX);
 }
 
+/**
+ * The same call's words whole, for the readout's tooltip: the description the harness wrote, in full, or its title
+ * (the command line, for a harness that sends one). The readout shows `toolWhat`; this is what that had to cut.
+ */
+export function toolWhatFull(name: string, params: Record<string, unknown> | undefined): string {
+    const p = params ?? {};
+    const description = str(p.description);
+    if (description) return asProgressive(description).replace(/\s+/g, " ").trim();
+    const title = name.replace(/\s+/g, " ").trim();
+    if (!title) return "a tool";
+    const activity = toolActivity(name, p);
+    // A tool this build knows is already its whole short words ("Reading a.ts"); a title may carry more than the readout.
+    return activity.family !== "other" ? activity.label : title;
+}
+
 const FAMILY_PLURAL: Partial<Record<ToolFamily, (n: number) => string>> = {
     read: (n) => `Reading ${n} files`,
     search: (n) => `Running ${n} searches`,

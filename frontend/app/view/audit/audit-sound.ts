@@ -101,7 +101,7 @@ export function soundText(sound: PlayedSound, who: string | undefined, now: numb
 
 /** The same line with the sound's own words whole, for the item's hover tooltip: the item itself may have cut them. */
 export function soundTextFull(sound: PlayedSound, who: string | undefined, now: number): string {
-    const what = sound.tool ?? SOUNDS[sound.event as keyof typeof SOUNDS]?.label ?? sound.event;
+    const what = sound.full ?? sound.tool ?? SOUNDS[sound.event as keyof typeof SOUNDS]?.label ?? sound.event;
     return [who, what.replace(/\s+/g, " ").trim(), `${formatAge(ageMs(sound.at, now))} ago`].filter(Boolean).join(" · ");
 }
 
