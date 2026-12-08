@@ -184,6 +184,16 @@ const SCHEMA: &str = "
         shared_at INTEGER NOT NULL,
         PRIMARY KEY (person_id, kind, item)
     );
+    -- The agents a paired person shares with this machine, and the key each signs with, as that install told it over the pairing channel
+    -- (signed by its install key). These are the pins of another person's agents: kept apart from the pins of my own fleet, bound to one
+    -- pairing and deleted with it. An agent's name here is only ever an agent of that install.
+    CREATE TABLE IF NOT EXISTS lan_person_agents (
+        install_id TEXT    NOT NULL,
+        agent      TEXT    NOT NULL COLLATE NOCASE,
+        public_key TEXT    NOT NULL,
+        since      INTEGER NOT NULL,
+        PRIMARY KEY (install_id, agent)
+    );
     CREATE TABLE IF NOT EXISTS lan_pairing_revoked (
         install_id TEXT    PRIMARY KEY,
         revoked_at INTEGER NOT NULL,

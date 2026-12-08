@@ -1,0 +1,163 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Pairing with another machine on the LAN (`docs/specs/SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md` section 4) and the records it makes.
+//!
+//! - [`peer`] is what the other machine calls: the hello, its answer, the nonce, the answers of the two people and the sealing
+//!   records, the notice that ends a pairing, and the list of agents shared. Every message is signed with the sender's install key and names
+//!   the session and the receiver, so none depends on the LAN key or can be replayed to another machine.
+//! - [`person`] is what the person does, in the app: ask, accept, type the code, answer, cancel, unpair, name, share. Only the person: the
+//!   host's own token on the desktop, the confirmed browser session of a Headless instance. An agent that holds the instance key is refused,
+//!   and MuxAPI has no action for any of it.
+//! - [`ops`] makes and ends the records: the pairing, the person in People, the notice, the agents shared, and the event.
+//!
+//! The session state machine and its limits are `backend::lan::pairing::session`; this module carries the messages and keeps what they make.
+
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde_json::json;
+
+use crate::backend::lan::discovery::{peer_base_url, LanInstance};
+use crate::backend::lan::pairing::event::LanPairingEvent;
+use crate::backend::lan::pairing::session::{Refusal, Registry};
+use crate::backend::lan::pairing::wire::{Head, Signed};
+use crate::backend::mps_events::LanPairing;
+use crate::backend::storage::wan_identity::WanIdentityStore;
+use crate::server::AppState;
+
+pub(crate) use crate::backend::lan::pairing::record::{clean, peer_of};
+
+pub(crate) mod ops;
+pub(crate) mod peer;
+pub(crate) mod person;
+
+#[cfg(test)]
+mod tests;
+
+/// The route the other machines post to; one segment per message.
+pub(crate) const PEER_ROUTE: &str = "/agentmux/lan/pair";
+
+static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+
+/// The sessions of this machine. Held only for the short, synchronous steps of the state machine, never across an await.
+pub(crate) fn registry() -> MutexGuard<'static, Registry> {
+    REGISTRY.get_or_init(|| Mutex::new(Registry::new())).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn now() -> i64 {
+    agentmux_common::time::now_secs()
+}
+
+pub(crate) fn wan(state: &AppState) -> Option<Arc<WanIdentityStore>> {
+    state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global)
+}
+
+/// This install, as it speaks in a pairing.
+#[derive(Clone)]
+pub(crate) struct Me {
+    pub id: String,
+    pub seed: [u8; 32],
+    pub key: [u8; 32],
+    pub host: String,
+    pub person_id: String,
+    pub name: String,
+}
+
+impl Me {
+    pub(crate) fn head(&self, sid: &str, to: &str) -> Head {
+        Head { sid: sid.to_string(), from: self.id.clone(), to: to.to_string(), ts: now() }
+    }
+}
+
+/// The name the operating system gives the person at this machine.
+fn os_user() -> String {
+    ["USERNAME", "USER"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty())).unwrap_or_else(|| "someone".to_string())
+}
+
+/// This machine's person (section 3.1): the signed-in account's, else the one made the first time it paired.
+async fn local_person(state: &AppState, wan: &WanIdentityStore) -> (String, String) {
+    let stored = wan.lan_person_get().ok().flatten();
+    let name = stored.as_ref().map(|s| s.1.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(os_user);
+    let store = state.mstore.clone();
+    let sub = tokio::task::spawn_blocking(move || store.muxbus_load().ok().flatten().map(|c| c.user_sub).filter(|s| !s.is_empty())).await.ok().flatten();
+    if let Some(sub) = sub {
+        return (crate::backend::lan::pairing::person::account_person_id(&sub), name);
+    }
+    if let Some((id, _)) = stored {
+        return (id, name);
+    }
+    let id = crate::backend::lan::pairing::person::new_local_person_id();
+    let _ = wan.lan_person_set(&id, &name);
+    (id, name)
+}
+
+/// This install and its person. The install key is made when it is first needed, signed in or not.
+pub(crate) async fn me(state: &AppState) -> Result<Me, String> {
+    let wan = wan(state).ok_or("this machine has no identity store to pair with")?;
+    let instance = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(|e| format!("this machine's install key could not be made: {e}"))?;
+    let (person_id, name) = local_person(state, &wan).await;
+    Ok(Me { id: instance.instance_id, seed: instance.private_key, key: instance.public_key, host: state.hostname.clone(), person_id, name })
+}
+
+/// The LAN peer that announces `install_id`, if one is on the network now.
+pub(crate) fn peer_on_network(state: &AppState, install_id: &str) -> Option<LanInstance> {
+    state.lan_discovery.get_all_instances().into_iter().find(|p| !install_id.is_empty() && p.install_id == install_id && !p.address.is_empty())
+}
+
+pub(crate) fn ip_of(peer: &LanInstance) -> Option<IpAddr> {
+    peer.address.parse().ok()
+}
+
+/// Send one signed message to a peer's pairing route. The answer is the peer's own sentence when it refused.
+pub(crate) async fn post(state: &AppState, peer: &LanInstance, route: &str, msg: &Signed) -> Result<(), String> {
+    let url = format!("{}{PEER_ROUTE}/{route}", peer_base_url(&peer.address, peer.port));
+    let response = state.http_client.post(url).header(agentmux_common::AUTH_KEY_HEADER, &peer.auth_key).timeout(std::time::Duration::from_secs(8)).json(msg).send().await;
+    let response = response.map_err(|e| format!("couldn't reach that machine: {e}"))?;
+    if response.status().is_success() {
+        return Ok(());
+    }
+    let status = response.status();
+    let said = response.json::<serde_json::Value>().await.ok().and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string));
+    Err(said.unwrap_or_else(|| format!("that machine answered {status}")))
+}
+
+/// Tell the windows, and Chat, that a pairing or a session changed (`lan:pairing`).
+pub(crate) fn publish(state: &AppState, install_id: &str, person_id: &str, what: &str, reason: &str) {
+    state.broker.publish_event::<LanPairing>(&LanPairingEvent::new(install_id, person_id, what, reason), vec![], 1);
+}
+
+pub(crate) fn ok(extra: serde_json::Value) -> Response {
+    let mut body = json!({ "ok": true });
+    if let (Some(into), Some(from)) = (body.as_object_mut(), extra.as_object()) {
+        into.extend(from.clone());
+    }
+    Json(body).into_response()
+}
+
+pub(crate) fn no(status: StatusCode, reason: &str) -> Response {
+    (status, Json(json!({ "ok": false, "error": reason }))).into_response()
+}
+
+/// The answer to a call the session registry refused.
+pub(crate) fn refused(why: &Refusal) -> Response {
+    let status = match why {
+        Refusal::Blocked | Refusal::RateLimited | Refusal::Full => StatusCode::TOO_MANY_REQUESTS,
+        Refusal::Unknown => StatusCode::NOT_FOUND,
+        _ => StatusCode::CONFLICT,
+    };
+    no(status, &why.reason())
+}
+
+/// A nonce from its hex.
+pub(crate) fn nonce_of(hex_text: &str) -> Option<[u8; 16]> {
+    hex::decode(hex_text).ok()?.try_into().ok()
+}
+
+/// A fresh session id.
+pub(crate) fn new_sid() -> String {
+    hex::encode(crate::backend::viewer::pairing::random_bytes::<16>())
+}

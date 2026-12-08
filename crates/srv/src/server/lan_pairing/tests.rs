@@ -1,0 +1,412 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Pairing on this machine (`docs/specs/SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md` sections 4, 6, 8 and 12): who may do it, what a hello
+//! does, the limits, what a pairing makes and what ends it, and the keys of another person's agents. The protocol itself, two machines message
+//! by message, is tested in `backend::lan::pairing::handshake_tests`.
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use tower::ServiceExt;
+
+use super::person::Action;
+use super::{ops, registry};
+use crate::backend::lan::gate::Surface;
+use crate::backend::lan::pairing::code;
+use crate::backend::lan::pairing::record::{self, peer_of, Mine};
+use crate::backend::lan::pairing::session::{Phase, Role};
+use crate::backend::lan::pairing::wire::{self, HelloData, NoticeData, ShareData, SharedAgent, Signed};
+use crate::backend::lan_seal;
+use crate::backend::storage::people::PersonRow;
+use crate::backend::storage::wan_identity::pairings::{Made, Pairing, Relation};
+use crate::backend::storage::wan_identity::WanIdentityStore;
+use crate::server::tests::test_state;
+use crate::server::AppState;
+
+/// The registry is one per process: the tests that use it take turns, and each starts it empty.
+static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn now() -> i64 {
+    agentmux_common::time::now_secs()
+}
+
+fn machine() -> (AppState, tempfile::TempDir, Arc<WanIdentityStore>, String) {
+    let state = test_state();
+    let dir = tempfile::tempdir().unwrap();
+    let wan = Arc::new(WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
+    let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).unwrap().instance_id;
+    state.mstore.set_wan_identity(wan.clone());
+    (state, dir, wan, me)
+}
+
+/// Another machine: its seed, key and id.
+fn remote(n: u8) -> ([u8; 32], [u8; 32], String) {
+    let seed = [n; 32];
+    let key = ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key().to_bytes();
+    (seed, key, agentmux_common::jekt_sign::wan_instance_id(&key))
+}
+
+fn hello(seed: &[u8; 32], from: &str, to: &str, sid: &str, person: &str) -> Signed {
+    let (seal_pub, seal_sig) = lan_seal::offer(seed).unwrap();
+    let head = wire::Head { sid: sid.into(), from: from.into(), to: to.into(), ts: now() };
+    wire::sign(seed, wire::HELLO, &head, &HelloData { person_id: person.into(), name: "Pat".into(), host: "pats-laptop".into(), commit: code::commitment(&code::fresh_nonce()), seal_pub, seal_sig })
+}
+
+fn sid(n: u8) -> String {
+    format!("{n:032x}")
+}
+
+async fn post(app: &axum::Router, state: &AppState, path: &str, from: &str, body: &Signed) -> (StatusCode, serde_json::Value) {
+    let request = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("X-AuthKey", state.lan_key.clone())
+        .header("Content-Type", "application/json")
+        .extension(axum::extract::ConnectInfo(std::net::SocketAddr::new(from.parse().unwrap(), 40000)))
+        .body(Body::from(serde_json::to_string(body).unwrap()))
+        .unwrap();
+    let resp = app.clone().oneshot(request).await.unwrap();
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
+}
+
+fn paired(wan: &WanIdentityStore, install: &str, key: &[u8; 32], person: &str, relation: Relation) {
+    wan.lan_pairing_put(&Pairing {
+        install_id: install.into(),
+        public_key: BASE64.encode(key),
+        host_hint: "pats-laptop".into(),
+        person_id: person.into(),
+        person_name: "Pat".into(),
+        nickname: "pat".into(),
+        relation,
+        made: Made::Code,
+        paired_at: now() - 100,
+        last_seen_at: now(),
+        seal: String::new(),
+    })
+    .unwrap();
+}
+
+fn act(name: &str) -> Action {
+    Action { action: name.into(), ..Default::default() }
+}
+
+// ── Who may pair ───────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn an_agent_with_the_instance_key_cannot_pair_this_machine() {
+    let state = test_state();
+    let app = crate::server::build_router(state.clone());
+    // The instance key, which every agent holds, and no host: neither route lets it start, answer or complete a pairing.
+    for path in ["/api/v1/host/lan_pairing", "/api/v1/person/lan_pairing"] {
+        for body in [r#"{"action":"ask","install_id":"x"}"#, r#"{"action":"accept","sid":"x"}"#, r#"{"action":"code","sid":"x","code":"123456"}"#, r#"{"action":"unpair","install_id":"x"}"#] {
+            let request = Request::builder().method("POST").uri(path).header("X-AuthKey", state.auth_key.clone()).header("Content-Type", "application/json").body(Body::from(body)).unwrap();
+            let resp = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{path} {body}");
+        }
+    }
+}
+
+// ── A hello ────────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_hello_only_waits_to_be_shown_and_nothing_else_happens_until_pair_is_pressed() {
+    let _turn = TURN.lock().await;
+    *registry() = Default::default();
+    let (state, _d, wan, me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let (seed, _key, id) = remote(21);
+    let (status, answer) = post(&app, &state, "/agentmux/lan/pair/hello", "192.0.2.21", &hello(&seed, &id, &me, &sid(1), "loc:pat")).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let view = registry().get(&sid(1)).unwrap();
+    assert_eq!((view.role, view.phase, view.code), (Role::Asked, Phase::Hello, None));
+    assert!(wan.lan_pairings_list().unwrap().is_empty(), "nothing is paired by a hello");
+    // A nonce cannot be revealed to a session nobody accepted.
+    let head = wire::Head { sid: sid(1), from: id.clone(), to: me.clone(), ts: now() };
+    let reveal = wire::sign(&seed, wire::REVEAL, &head, &wire::RevealData { nonce: hex::encode([7u8; 16]) });
+    let (status, _) = post(&app, &state, "/agentmux/lan/pair/reveal", "192.0.2.21", &reveal).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    // Ignoring it removes it, and counts against no one.
+    assert!(registry().ignore(&sid(1)));
+}
+
+#[tokio::test]
+async fn a_hello_that_is_not_for_this_machine_or_not_signed_by_its_sender_is_refused() {
+    let _turn = TURN.lock().await;
+    *registry() = Default::default();
+    let (state, _d, _wan, me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let (seed, _key, id) = remote(22);
+    let for_another = hello(&seed, &id, "someone-else", &sid(2), "loc:pat");
+    assert_eq!(post(&app, &state, "/agentmux/lan/pair/hello", "192.0.2.22", &for_another).await.0, StatusCode::FORBIDDEN);
+    let mut changed = hello(&seed, &id, &me, &sid(3), "loc:pat");
+    changed.body = changed.body.replace("Pat", "Mallory");
+    assert_eq!(post(&app, &state, "/agentmux/lan/pair/hello", "192.0.2.22", &changed).await.0, StatusCode::FORBIDDEN);
+    let (other_seed, _, _) = remote(23);
+    let impostor = hello(&other_seed, &id, &me, &sid(4), "loc:pat");
+    assert_eq!(post(&app, &state, "/agentmux/lan/pair/hello", "192.0.2.22", &impostor).await.0, StatusCode::FORBIDDEN, "it says it is from an install its key is not");
+    assert!(registry().list(now()).is_empty());
+}
+
+#[tokio::test]
+async fn at_most_eight_hellos_pend_and_an_address_is_answered_five_a_minute() {
+    let _turn = TURN.lock().await;
+    *registry() = Default::default();
+    let (state, _d, _wan, me) = machine();
+    let app = crate::server::build_router(state.clone());
+    for n in 0..8u8 {
+        let (seed, _, id) = remote(30 + n);
+        let ip = format!("192.0.2.{}", 100 + n);
+        assert_eq!(post(&app, &state, "/agentmux/lan/pair/hello", &ip, &hello(&seed, &id, &me, &sid(10 + n), "loc:pat")).await.0, StatusCode::OK, "hello {n}");
+    }
+    let (seed, _, id) = remote(40);
+    assert_eq!(post(&app, &state, "/agentmux/lan/pair/hello", "192.0.2.140", &hello(&seed, &id, &me, &sid(40), "loc:pat")).await.0, StatusCode::TOO_MANY_REQUESTS, "the ninth waits");
+    *registry() = Default::default();
+    for n in 0..6u8 {
+        let (seed, _, id) = remote(50 + n);
+        let (status, _) = post(&app, &state, "/agentmux/lan/pair/hello", "192.0.2.150", &hello(&seed, &id, &me, &sid(50 + n), "loc:pat")).await;
+        assert_eq!(status, if n < 5 { StatusCode::OK } else { StatusCode::TOO_MANY_REQUESTS }, "hello {n} from one address");
+        registry().ignore(&sid(50 + n));
+    }
+}
+
+#[tokio::test]
+async fn a_machine_that_is_already_paired_is_told_to_unpair_first() {
+    let _turn = TURN.lock().await;
+    *registry() = Default::default();
+    let (state, _d, wan, me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let (seed, key, id) = remote(24);
+    paired(&wan, &id, &key, "loc:pat", Relation::Other);
+    let (status, answer) = post(&app, &state, "/agentmux/lan/pair/hello", "192.0.2.24", &hello(&seed, &id, &me, &sid(5), "loc:pat")).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(answer["error"].as_str().unwrap().contains("unpair"));
+}
+
+// ── The person's own steps ─────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn the_person_sees_their_own_id_and_what_is_open_and_names_a_machine_that_is_not_on_the_network_plainly() {
+    let _turn = TURN.lock().await;
+    *registry() = Default::default();
+    let (state, _d, wan, _me) = machine();
+    let listed = body_of(super::person::act(&state, act("list")).await).await;
+    assert!(listed["me"]["person_id"].as_str().unwrap().starts_with("loc:"), "{listed}");
+    assert_eq!(wan.lan_person_get().unwrap().unwrap().0, listed["me"]["person_id"], "made once and kept");
+    let again = body_of(super::person::act(&state, act("list")).await).await;
+    assert_eq!(again["me"]["person_id"], listed["me"]["person_id"]);
+    let asked = super::person::act(&state, Action { action: "ask".into(), install_id: "amx-nobody".into(), ..Default::default() }).await;
+    assert_eq!(asked.status(), StatusCode::NOT_FOUND);
+    assert_eq!(super::person::act(&state, act("nonsense")).await.status(), StatusCode::BAD_REQUEST);
+}
+
+async fn body_of(resp: axum::response::Response) -> serde_json::Value {
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_nickname_that_is_reserved_or_an_agent_of_this_machine_is_refused_with_the_reason() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let (_seed, key, id) = remote(25);
+    paired(&wan, &id, &key, "loc:pat", Relation::Other);
+    for bad in ["swarm", "Broadcast", "muxreview", "github-consumer", "user"] {
+        let resp = super::person::act(&state, Action { action: "nickname".into(), install_id: id.clone(), nickname: bad.into(), ..Default::default() }).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{bad}");
+        assert!(body_of(resp).await["error"].as_str().unwrap().contains("reserved"), "{bad}");
+    }
+    let ok = super::person::act(&state, Action { action: "nickname".into(), install_id: id.clone(), nickname: "pat-2".into(), ..Default::default() }).await;
+    assert_eq!(ok.status(), StatusCode::OK);
+    assert_eq!(wan.lan_pairing_get(&id).unwrap().unwrap().nickname, "pat-2");
+    // A name is a claim of the machine and the person's own name for it never goes anywhere: the stored claim is untouched.
+    assert_eq!(wan.lan_pairing_get(&id).unwrap().unwrap().person_name, "Pat");
+}
+
+// ── What a pairing makes, and what ends it ─────────────────────────────────────────────────────
+
+/// A machine paired as `relation` the way the protocol ends: records exchanged and checked, then kept by `ops::finish`.
+async fn make_pairing(state: &AppState, relation: Relation, remote_n: u8, person: &str) -> (String, [u8; 32]) {
+    let me = super::me(state).await.unwrap();
+    make_pairing_as(state, &me, relation, remote_n, person)
+}
+
+fn make_pairing_as(state: &AppState, me: &super::Me, relation: Relation, remote_n: u8, person: &str) -> (String, [u8; 32]) {
+    let (seed, key, id) = remote(remote_n);
+    let (seal_pub, seal_sig) = lan_seal::offer(&seed).unwrap();
+    let peer = peer_of(&id, key, person, "Pat", "pats-laptop", &seal_pub, &seal_sig).unwrap();
+    let theirs_mine = Mine { install_id: &id, key: &key, seed: &seed, person_id: person, name: "Pat" };
+    let me_as_peer = peer_of(&me.id, me.key, &me.person_id, &me.name, "h", &lan_seal::offer(&me.seed).unwrap().0, &lan_seal::offer(&me.seed).unwrap().1).unwrap();
+    let theirs = record::sign(&theirs_mine, &me_as_peer, relation, now()).unwrap();
+    ops::finish(state, me, &sid(remote_n), &peer, relation, &theirs).unwrap();
+    (id, seed)
+}
+
+#[tokio::test]
+async fn another_persons_pairing_adds_them_to_people_with_nothing_shared() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let (id, _) = make_pairing(&state, Relation::Other, 60, "loc:pat").await;
+    let p = wan.lan_pairing_get(&id).unwrap().unwrap();
+    assert_eq!((p.relation, p.person_id.as_str(), p.made), (Relation::Other, "loc:pat", Made::Code));
+    assert!(lan_seal::peer_key(&p).is_some(), "the record kept is the one the sealing key is read from");
+    let people = state.mstore.people_person_list().unwrap();
+    assert!(people.iter().any(|r: &PersonRow| r.person_id == "loc:pat" && r.sources == ["lan"]), "{people:?}");
+    assert!(wan.lan_shares_get("loc:pat", "agent").unwrap().is_empty(), "nothing is shared by default");
+}
+
+#[tokio::test]
+async fn my_own_machine_is_not_a_person_and_two_own_machines_keep_the_smaller_id() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let mine = super::me(&state).await.unwrap().person_id;
+    let (id, _) = make_pairing(&state, Relation::Own, 61, "loc:00000000000000000000000000000001").await;
+    assert!(state.mstore.people_person_list().unwrap().is_empty(), "my own machine is not one of my people");
+    let adopted = wan.lan_person_get().unwrap().unwrap().0;
+    assert_eq!(adopted, crate::backend::lan::pairing::person::adopted(&mine, "loc:00000000000000000000000000000001"));
+    assert_eq!(wan.lan_pairing_get(&id).unwrap().unwrap().person_id, adopted, "the pairing carries the id both keep");
+}
+
+#[tokio::test]
+async fn a_signed_in_machine_paired_as_my_own_with_one_that_is_not_keeps_the_id_both_sides_adopt() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let mut me = super::me(&state).await.unwrap();
+    let local = wan.lan_person_get().unwrap();
+    me.person_id = "acct:0000000000000001".into();
+    let (id, _) = make_pairing_as(&state, &me, Relation::Own, 72, "loc:00000000000000000000000000000009");
+    // The other machine adopts the smaller id, which is the account's: this side records the same one, and keeps what it made for itself.
+    assert_eq!(wan.lan_pairing_get(&id).unwrap().unwrap().person_id, "acct:0000000000000001");
+    assert_eq!(wan.lan_person_get().unwrap(), local);
+}
+
+#[tokio::test]
+async fn a_record_that_does_not_hold_makes_no_pairing() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let me = super::me(&state).await.unwrap();
+    let (seed, key, id) = remote(62);
+    let (seal_pub, seal_sig) = lan_seal::offer(&seed).unwrap();
+    let peer = peer_of(&id, key, "loc:pat", "Pat", "h", &seal_pub, &seal_sig).unwrap();
+    let theirs = Signed { kind: wire::SEAL.into(), key: BASE64.encode(key), body: "{}".into(), sig: BASE64.encode([0u8; 64]) };
+    assert!(ops::finish(&state, &me, &sid(62), &peer, Relation::Other, &theirs).is_err());
+    assert!(wan.lan_pairings_list().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn unpairing_removes_the_record_the_keys_it_shared_and_what_i_shared_and_keeps_a_revoked_entry() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let (id, _) = make_pairing(&state, Relation::Other, 63, "loc:pat").await;
+    wan.lan_person_agents_set(&id, &[("pats-agent".into(), BASE64.encode([5u8; 32]))], now()).unwrap();
+    wan.lan_shares_set("loc:pat", "agent", &["korp".to_string()], now()).unwrap();
+    let ended = ops::end(&state, &id, "me").unwrap();
+    assert_eq!(ended.install_id, id);
+    assert!(wan.lan_pairing_get(&id).unwrap().is_none());
+    assert!(wan.lan_person_agents_list(&id).unwrap().is_empty(), "the pins made for that person's agents go with the pairing");
+    assert!(wan.lan_shares_get("loc:pat", "agent").unwrap().is_empty());
+    assert!(state.mstore.people_person_list().unwrap().is_empty(), "the person leaves People");
+    assert_eq!(wan.lan_pairing_revoked_get(&id).unwrap().unwrap().1, "me");
+    // Ending it again does nothing, and pairing again needs a new code (a new pairing, not the old record).
+    assert!(ops::end(&state, &id, "me").is_none());
+}
+
+#[tokio::test]
+async fn a_signed_notice_from_the_paired_machine_ends_the_pairing_and_a_stale_or_foreign_one_does_not() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, me) = machine();
+    let (id, seed) = make_pairing(&state, Relation::Other, 64, "loc:pat").await;
+    let head = |ts: i64| wire::Head { sid: String::new(), from: id.clone(), to: me.clone(), ts };
+    let me_state = super::me(&state).await.unwrap();
+    // A notice kept from before the pairing was made, sent again.
+    let old = wire::sign(&seed, wire::UNPAIR, &head(now() - 200), &NoticeData::default());
+    assert_eq!(ops::on_notice(&state, &me_state, &old).status(), StatusCode::FORBIDDEN);
+    // A notice signed by another machine that says it is the peer.
+    let (other_seed, _, _) = remote(65);
+    let forged = wire::sign(&other_seed, wire::UNPAIR, &head(now()), &NoticeData::default());
+    assert_eq!(ops::on_notice(&state, &me_state, &forged).status(), StatusCode::FORBIDDEN);
+    assert!(wan.lan_pairing_get(&id).unwrap().is_some());
+    let genuine = wire::sign(&seed, wire::UNPAIR, &head(now()), &NoticeData::default());
+    assert_eq!(ops::on_notice(&state, &me_state, &genuine).status(), StatusCode::OK);
+    assert!(wan.lan_pairing_get(&id).unwrap().is_none());
+    assert_eq!(wan.lan_pairing_revoked_get(&id).unwrap().unwrap().1, "peer");
+}
+
+// ── The keys of another person's agents ────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn the_agents_a_person_shares_are_kept_as_that_persons_pins_and_only_from_the_paired_machine() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, me) = machine();
+    let (id, seed) = make_pairing(&state, Relation::Other, 66, "loc:pat").await;
+    let me_state = super::me(&state).await.unwrap();
+    let key = BASE64.encode([9u8; 32]);
+    let list = |seed: &[u8; 32], from: &str| {
+        wire::sign(seed, wire::SHARE, &wire::Head { sid: String::new(), from: from.into(), to: me.clone(), ts: now() }, &ShareData { agents: vec![SharedAgent { name: "Pats-Agent".into(), key: key.clone() }, SharedAgent { name: "bad".into(), key: "not a key".into() }] })
+    };
+    assert_eq!(ops::on_share(&state, &me_state, &list(&seed, &id)).status(), StatusCode::OK);
+    assert_eq!(wan.lan_person_agent_key(&id, "pats-agent").unwrap().as_deref(), Some(key.as_str()), "case-insensitive, and only a key that is one");
+    assert!(wan.lan_person_agent_key(&id, "bad").unwrap().is_none());
+    // From a machine that is not paired, or signed by another key than the pairing's: nothing is kept.
+    let (stranger, _, stranger_id) = remote(67);
+    assert_eq!(ops::on_share(&state, &me_state, &list(&stranger, &stranger_id)).status(), StatusCode::FORBIDDEN);
+    assert_eq!(ops::on_share(&state, &me_state, &list(&stranger, &id)).status(), StatusCode::FORBIDDEN);
+    // My own machine shares nothing with me this way: it is mine.
+    let (own_id, own_seed) = make_pairing(&state, Relation::Own, 68, "loc:00000000000000000000000000000002").await;
+    assert_eq!(ops::on_share(&state, &me_state, &list(&own_seed, &own_id)).status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn another_persons_agent_is_checked_only_against_the_key_its_machine_shared() {
+    use crate::server::reactive::lan_signer::{resolve_for, SignerKey};
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let (id, _) = make_pairing(&state, Relation::Other, 69, "loc:pat").await;
+    wan.lan_person_agents_set(&id, &[("pats-agent".into(), BASE64.encode([4u8; 32]))], now()).unwrap();
+    let origin = crate::backend::reactive::types::LanOrigin::Install(id.clone());
+    assert!(matches!(resolve_for(&state, "pats-agent", &origin).await, SignerKey::Pinned(k) if k == vec![4u8; 32]));
+    // An agent it did not share, even one named like an agent of mine, is not asked of anyone else.
+    assert!(matches!(resolve_for(&state, "korp", &origin).await, SignerKey::Unknown));
+    assert_eq!(crate::server::lan_gate::origin::person_signer(&state, Some(&id), "pats-agent").as_deref(), Some(id.as_str()));
+    assert_eq!(crate::server::lan_gate::origin::person_signer(&state, Some(&id), "korp"), None);
+    assert_eq!(crate::server::lan_gate::origin::person_signer(&state, None, "pats-agent"), None);
+}
+
+// ── Sending to another person's machine ────────────────────────────────────────────────────────
+
+fn announced(address: &str, install_id: &str) -> crate::backend::lan::discovery::LanInstance {
+    serde_json::from_value(serde_json::json!({
+        "instance_id": "v0", "hostname": "somewhere", "version": "0.60.7", "address": address, "port": 29700, "auth_key": "k",
+        "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": install_id
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn my_agents_look_only_to_my_own_fleet_and_send_to_another_person_only_what_they_share() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let (person_id, _) = make_pairing(&state, Relation::Other, 70, "loc:pat").await;
+    let (own_id, _) = make_pairing(&state, Relation::Own, 71, "loc:00000000000000000000000000000003").await;
+    state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.70", &person_id), announced("192.0.2.71", &own_id)]);
+    let person_url = "http://192.0.2.70:29700";
+    let own_url = "http://192.0.2.71:29700";
+    // A lookup of my own agents' keys and hosts is never asked of another person's machine (its answer could not be taken for mine).
+    assert!(crate::server::lan_gate::may_send(&state, person_url, Surface::Lookup).await.is_err());
+    assert!(crate::server::lan_gate::may_send(&state, own_url, Surface::Lookup).await.is_ok());
+    // A jekt to it is refused unless the agent is one it shares with me.
+    let req = |target: &str| crate::backend::reactive::types::InjectionRequest { target_agent: target.into(), message: "hi".into(), ..Default::default() };
+    let refusal = crate::server::lan_gate::forward_refusal(&state, &req("korp"), "lan-peer", person_url, false).await;
+    assert!(refusal.unwrap()["error"].as_str().unwrap().contains("not shared"));
+    wan.lan_person_agents_set(&person_id, &[("pats-agent".into(), BASE64.encode([4u8; 32]))], now()).unwrap();
+    assert!(crate::server::lan_gate::forward_refusal(&state, &req("Pats-Agent"), "lan-peer", person_url, false).await.is_none());
+    assert!(crate::server::lan_gate::forward_refusal(&state, &req("korp"), "lan-peer", person_url, false).await.is_some());
+    // Files are never sent to it, whatever it shares.
+    assert!(crate::server::lan_gate::forward_refusal(&state, &req("pats-agent"), "lan-peer", person_url, true).await.is_some());
+    // My own machine is sent to as before.
+    assert!(crate::server::lan_gate::forward_refusal(&state, &req("korp"), "lan-peer", own_url, false).await.is_none());
+}

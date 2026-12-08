@@ -2215,6 +2215,7 @@
     "atlas.zoom.out": "Zoom out",
     "atlas.zoom.in": "Zoom in",
     "atlas.zoom.fit": "Fit all",
+    "atlas.share.title": "Atlas",
     "atlas.cloudNote": "The account's other machines could not be read just now.",
     "atlas.empty": "No agents to show yet.",
     "jobs.manager.lastRuns.one": "Last {{count}} run",

@@ -239,6 +239,16 @@ declared_routes! {
     // follows changes without polling (SPEC_LAN_FLEET_FEED_2026_10_03.md).
     GET "/agentmux/fleet" => handle_fleet;
     GET "/agentmux/fleet/events" => handle_fleet_events;
+    // Pairing with another machine (SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md section 4): each body is one message signed by the
+    // sender's install key, so the LAN key is not what these rest on. The person's own side is `/api/v1/host/lan_pairing`.
+    POST "/agentmux/lan/pair/hello", Handler => super::lan_pairing::peer::handle_hello;
+    POST "/agentmux/lan/pair/accept", Handler => super::lan_pairing::peer::handle_accept;
+    POST "/agentmux/lan/pair/reveal", Handler => super::lan_pairing::peer::handle_reveal;
+    POST "/agentmux/lan/pair/answer", Handler => super::lan_pairing::peer::handle_answer;
+    POST "/agentmux/lan/pair/seal", Handler => super::lan_pairing::peer::handle_seal;
+    POST "/agentmux/lan/pair/abort", Handler => super::lan_pairing::peer::handle_abort;
+    POST "/agentmux/lan/pair/unpair", Handler => super::lan_pairing::peer::handle_unpair;
+    POST "/agentmux/lan/pair/share", Handler => super::lan_pairing::peer::handle_share;
 }
 
 /// The routes an LAN peer actually calls when forwarding a jekt or
@@ -823,6 +833,10 @@ declared_routes! {
     // The same, from the person's own confirmed browser on a Headless instance, which has no host.
     POST "/api/v1/person/app_update", Plumbing => app_api::app_update::handle_person_app_update;
     POST "/api/v1/person/upgrade_request", Plumbing => app_api::app_update::handle_person_upgrade_request;
+    // Pairing this machine with another one: the person's own steps (SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md section 4.4), relayed by the host, or from the
+    // confirmed browser of a Headless instance. The instance key is not enough for either.
+    POST "/api/v1/host/lan_pairing", Plumbing => super::lan_pairing::person::handle_host_lan_pairing;
+    POST "/api/v1/person/lan_pairing", Plumbing => super::lan_pairing::person::handle_person_lan_pairing;
     // The user's answer to an agent's request to drive a native app, and
     // their Stop (SPEC_DESKTOP_DRIVING_2026_10_20.md §5.4, §5.6).
     POST "/api/v1/host/desktop_request", Plumbing => app_api::desktop::handle_host_request;

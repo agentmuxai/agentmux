@@ -239,7 +239,7 @@ pub(super) async fn verify_lan_signature(state: &AppState, req: &mut InjectionRe
     let Some(claimed) = req.source_agent.clone().filter(|s| !s.is_empty()) else {
         return;
     };
-    let observed_key = match lan_signer::resolve(state, &claimed).await {
+    let observed_key = match lan_signer::resolve_for(state, &claimed, &req.lan_origin).await {
         lan_signer::SignerKey::Pinned(key) => key,
         lan_signer::SignerKey::Unknown | lan_signer::SignerKey::Unproven => return,
         lan_signer::SignerKey::Refused => {

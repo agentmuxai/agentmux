@@ -6,7 +6,7 @@ import type { TurnLedger, TurnTrigger } from "./agent-pane-state/turn-ledger";
 import { awaySummary } from "@/app/view/agent/turn-trigger-text";
 import { installTurnAwareness, markTurnsSeen, noteTurnLedger, resetTurnAwareness, unseenTurnsFor } from "./turn-awareness";
 
-const ended = (turnId: number, trigger: TurnTrigger | null, end: "completed" | "exited" | null = "completed"): TurnLedger => ({
+const ended = (turnId: number, trigger: TurnTrigger | null, end: TurnLedger["end"] = "completed"): TurnLedger => ({
     turnId,
     seq: 1,
     origin: "automated",
@@ -34,6 +34,11 @@ describe("turn awareness", () => {
     it("counts an external turn that finished while you weren't looking, once", () => {
         expect(noteTurnLedger("b1", ended(1, jekt("AgentX")), false)).toBe(true);
         expect(noteTurnLedger("b1", ended(1, jekt("AgentX")), false)).toBe(false); // published twice
+        expect(unseenTurnsFor("b1")).toMatchObject({ count: 1, triggers: [jekt("AgentX")] });
+    });
+
+    it("counts an external turn the harness cancelled, as it did when that ended as completed", () => {
+        expect(noteTurnLedger("b1", ended(1, jekt("AgentX"), "cancelled"), false)).toBe(true);
         expect(unseenTurnsFor("b1")).toMatchObject({ count: 1, triggers: [jekt("AgentX")] });
     });
 

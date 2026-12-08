@@ -1062,7 +1062,8 @@ pub(super) const MODEL_FALLBACK_NOTE_KEY: &str = "harness-model-fallback";
 fn model_fallback_warning(choice: &serde_json::Value, options: &harness_options::Options) -> Option<String> {
     let asked = choice.get("model").and_then(|v| v.as_str()).map(str::trim).filter(|m| !m.is_empty())?;
     let select = options.model.as_ref()?;
-    if select.offers(asked) {
+    // The harness already runs the asked model, even if its list leaves that model out: nothing was replaced.
+    if select.offers(asked) || select.current == asked {
         return None;
     }
     let name_of = |value: &str| select.choices.iter().find(|c| c.value == value).map_or_else(|| value.to_string(), |c| c.name.clone());

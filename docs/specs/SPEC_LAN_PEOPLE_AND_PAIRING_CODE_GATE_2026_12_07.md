@@ -1,6 +1,6 @@
 # Spec: Several people on one LAN, and a pairing-code gate before another machine is trusted (task #2848; build #2849)
 
-**Status:** active — approved 2026-12-07; part 1 of 4 is in PR #9390, parts 2 to 4 not started. Written against agentmux `main` at `8357099d15`. Author: Lazo@Area54. Security review of sections 4 to 8: AgentY.
+**Status:** active — approved 2026-12-07; part 1 of 4 is merged (PR #9390), part 2 is its own PR, parts 3 and 4 are not started. Written against agentmux `main` at `8357099d15`. Author: Lazo@Area54. Security review of sections 4 to 8: AgentY.
 **Builds on:** `SPEC_LAN_KEY_CONTINUITY_2026_10_29.md` (the trusted-install rule and the pins), `SPEC_JEKT_LAN_TIER_SIGNING_2026_08_15.md` (the agent keys and the markers), `SPEC_LAN_JEKT_SIGNED_BY_SRV_2026_10_25.md`, `SPEC_WAN_JEKT_VERIFICATION_2026_09_24.md` (the install key and the account's directory), `SPEC_VAULT_SHARED_ACROSS_MACHINES_LAN_AND_CLOUD_2026_11_01.md` §8.2 (the code that both screens show).
 **Used by:** the Chat spec (#49450), which needs the person, the verdict and the gate of sections 3, 6 and 9.
 
@@ -88,6 +88,8 @@ Pairing is done by a person on each machine, in the app. Nothing in it can be st
 5. **Answer.** On a match B's person chooses "my own machine" or "another person's" (and may edit the nickname). A's person is shown the choice B made and makes theirs. The lower answer is recorded (3.3).
 6. **Seal.** Each side signs a record of the pairing (both install ids and keys, the persons, the relation, the time) and sends it; each stores the other's. The two screens say "Paired with <name>" and, for `paired-person`, "<name>'s agents can message the agents you share (none yet)".
 
+Each message is one signed message (`hello`, `accept`, `reveal`, `answer`, `seal`, `abort`; `unpair` and `share` after it) sent to `POST /agentmux/lan/pair/<message>` of the other machine. It names its sender (an install id that its key makes), its receiver and the session, carries the time, and is signed with the sender's install key, so a message cannot be sent to another machine, put in another session, kept for later, or sent by a machine that does not hold the key it names. A person's side of every step is `/api/v1/host/lan_pairing` (the host's own token) or `/api/v1/person/lan_pairing` (the confirmed browser of a Headless instance), and only those.
+
 ### 4.2 What the code guarantees
 
 - It is a function of both installs' keys and both nonces, so a machine between A and B, which must present its own key to each, produces a different code on each side; the person sees them differ and no pairing is made.
@@ -129,6 +131,8 @@ Every request on the LAN routes carries an envelope: the sender's install id, a 
 | Chat (#49450) | yes | yes, to a room the person joined | no |
 | My agents sending to it | as today | only to agents it shares with me | refused with the reason "not paired" |
 
+My own agents' lookups (who hosts an agent, which key it signs with, what a machine lists) are asked of my own fleet only: a `paired-person` install is never asked, so a name of one of my agents is never taken to another person's machine, and its answer never reaches my fleet's caches. A jekt of mine to a `paired-person` install goes only to an agent it shares with me, and never with files.
+
 The refusal of an unpaired jekt is answered with the reason ("not paired with this machine") so the sender's Swarm can show it, and is counted on the receiver: "<host> tried to reach you (3 times)" with **Pair** beside it. No agent is woken and no text of the refused message is kept.
 
 The two fleet routes (`fleet`, `fleet/events`) answer a caller that is not my own fleet with the names, where each runs and its state, which the mDNS record already shows, and nothing else.
@@ -153,7 +157,9 @@ A `paired-person` install's agents are another person's. They are addressed and 
 
 ### 6.2 What I share
 
-Nothing is visible to or addressable by a paired person until I choose. The pairing panel and the agent's own menu offer "Share with <person>"; a Chat invitation may offer the same, as one click, in the pane that asks. The list is stored per pairing (4.5). The receiving person sees only the agents the other side shares with them, and the same rule holds in both directions.
+Nothing is visible to or addressable by a paired person until I choose. What I share arrives at the other machine as one signed list of agent names and the key each signs with, over the pairing's own channel (`share`), and is kept there per pairing: these are the pins of that person's agents, kept apart from the pins of my own fleet and removed with the pairing. A jekt of that person's agent is checked only against the key it shared, so an agent of theirs that is named like one of mine is never taken for it.
+
+The pairing panel and the agent's own menu offer "Share with <person>"; a Chat invitation may offer the same, as one click, in the pane that asks. The list is stored per pairing (4.5). The receiving person sees only the agents the other side shares with them, and the same rule holds in both directions.
 
 ### 6.3 What they may do
 
@@ -185,7 +191,7 @@ Names, so Chat's LAN tier can be written against them:
 3. **Verdict per message.** The `origin` record of section 7, beside `TRUST`.
 4. **Gate.** `lan_gate::admit(install_id, Surface::Chat)` for any Chat route that does not go through the jekt path, with the answer `Allow` or `Refuse(reason)`; the reason is text the person can read. Chat sends nothing to, and takes nothing from, a peer that is refused, and tells the person why. Chat's jekt-borne messages are gated by 5.2 without any code of Chat's own.
 5. **Event.** `lan:pairing` of section 8, so Chat stops delivering and shows "unreachable" the moment a pairing ends or a peer goes away.
-6. **Sealing.** At pairing each install also sends a per-install X25519 key, signed by its install key, kept in the pairing record. `lan_seal::seal(install_id, bytes)` and `lan_seal::open(install_id, bytes)` give Chat authenticated encryption for a message to another person, so Chat does no cryptography itself: both fail for a peer that is not paired, for a pairing that has been ended, and for bytes that were changed.
+6. **Sealing.** At pairing each install also sends a per-install X25519 key, signed by its install key, kept in the pairing record (`backend::lan_seal`). `lan_seal::seal(install_id, bytes)` and `lan_seal::open(install_id, bytes)` give Chat authenticated encryption for a message to another person, so Chat does no cryptography itself: both fail for a peer that is not paired, for a pairing that has been ended, and for bytes that were changed.
 7. **Person-only.** Chat may offer "Share with <person>" and "Pair" as buttons that open the panels of 4 and 6.2; it never completes either itself.
 
 ## 10. Migration

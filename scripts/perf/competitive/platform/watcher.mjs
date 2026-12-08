@@ -1,0 +1,153 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// What every platform driver shares: running a program, the long-lived helper that watches the product's window (one JSON event
+// per line of its output), and ending a tree of processes deepest first. A driver gives this module its own helper and its own
+// way of listing and ending processes; the logic of waiting for events, keeping the tree's process list current for the helper and
+// ordering an end is the same on every system and is tested once.
+
+import { execFile, spawn as nodeSpawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+/** How often the driver writes the tree's process list for the helper to read, in milliseconds. */
+export const PIDS_EVERY_MS = 100;
+
+/** Runs a program and resolves with its output; rejects with its error text. The real system's answer, replaced in tests. */
+export function execProgram(file, args, { timeoutMs = 60000, env } = {}) {
+    return new Promise((resolve, reject) => {
+        execFile(file, args, { maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs, windowsHide: true, ...(env ? { env } : {}) }, (err, stdout, stderr) => {
+            if (err) reject(new Error(`${file}: ${stderr || err.message}`));
+            else resolve(String(stdout));
+        });
+    });
+}
+
+/** Starts a helper program whose standard output is one JSON event per line. Returns `{ onLine, stop }`; when the helper ends an `exit` event carries what it said on standard error. */
+export function startLineHelper(file, args, { windowsHide = true } = {}) {
+    const child = nodeSpawn(file, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide });
+    let text = "";
+    const listeners = [];
+    child.stdout.on("data", (chunk) => {
+        text += chunk;
+        let i;
+        while ((i = text.indexOf("\n")) >= 0) {
+            const line = text.slice(0, i).trim();
+            text = text.slice(i + 1);
+            if (line) for (const fn of listeners) fn(line);
+        }
+    });
+    let errors = "";
+    child.stderr.on("data", (chunk) => (errors += chunk));
+    child.on("error", (e) => listeners.forEach((fn) => fn(JSON.stringify({ event: "exit", t: null, error: String(e.message ?? e) }))));
+    child.on("exit", () => listeners.forEach((fn) => fn(JSON.stringify({ event: "exit", t: null, error: errors.trim().slice(0, 500) }))));
+    return { onLine: (fn) => listeners.push(fn), stop: () => child.kill() };
+}
+
+/**
+ * The screen watcher of a driver: arm it before the product is launched, then ask for the first window, the first content and the
+ * first echo. `startHelper({ pidsFile, echo, evidenceDir })` starts the system's helper; `writePids(file, list)` keeps the tree's
+ * process list where the helper reads it. `beforeReady` (optional) runs before the helper starts, e.g. to build it.
+ */
+export function createWatcher({ now, sleep, startHelper, writePids = (file, list) => writeFileSync(file, list.join("\n")), beforeReady = null, readyTimeoutMs = 60000 }) {
+    let armed = null;
+
+    /** Waits for the helper's event `name` for up to `timeoutMs`; resolves with its time, or null (not reached, or the helper ended). */
+    const eventTime = async (name, timeoutMs, refresh = null) => {
+        const end = now() + timeoutMs;
+        let nextPids = 0;
+        for (;;) {
+            if (armed.events[name]) return armed.events[name].t;
+            if (armed.events.exit && !armed.events[name]) return null;
+            if (now() >= end) return null;
+            if (refresh && now() >= nextPids) {
+                writePids(armed.pidsFile, await refresh());
+                nextPids = now() + PIDS_EVERY_MS;
+            }
+            await sleep(5);
+        }
+    };
+
+    const watcher = {
+        /** Starts the helper and waits until it is ready, so its own start-up is never inside a marker. `echo: false` never types; `evidenceDir` is where it saves a picture at each step. */
+        async arm({ echo = true, evidenceDir = null } = {}) {
+            if (armed) return;
+            if (beforeReady) await beforeReady();
+            const dir = mkdtempSync(join(tmpdir(), "competitive-"));
+            const pidsFile = join(dir, "pids.txt");
+            writePids(pidsFile, []);
+            const events = {};
+            const helper = startHelper({ pidsFile, echo, evidenceDir });
+            helper.onLine((line) => {
+                try {
+                    const e = JSON.parse(line);
+                    events[e.event] = e;
+                } catch {
+                    // a line that is not an event is the helper's noise
+                }
+            });
+            armed = { dir, pidsFile, events, helper };
+            const ready = await eventTime("ready", readyTimeoutMs);
+            if (ready == null) {
+                const why = events.exit?.error ?? `no answer in ${readyTimeoutMs / 1000} s`;
+                await watcher.disarm();
+                throw new Error(`the screen helper did not start: ${why}`);
+            }
+            if (events.ready.error) {
+                const why = events.ready.error;
+                await watcher.disarm();
+                throw new Error(`the screen helper cannot watch this host: ${why}`);
+            }
+        },
+        async disarm() {
+            if (!armed) return;
+            const { helper, dir } = armed;
+            armed = null;
+            helper.stop();
+            rmSync(dir, { recursive: true, force: true });
+        },
+        /** The first visible top-level window of the tree with a client area; the helper reads the tree's process list as the driver keeps it. */
+        async firstWindow({ pids, timeoutMs }) {
+            if (!armed) await watcher.arm();
+            return eventTime("window", timeoutMs, pids);
+        },
+        /** The first frame whose picture differs from the window's first frame by more than a small share of its cells. */
+        async firstContent({ timeoutMs }) {
+            return armed ? eventTime("content", timeoutMs) : null;
+        },
+        /** Types the marker character every 50 ms and waits for any cell of the lower part of the window, outside the ones that change by themselves, to change. */
+        async firstEcho({ timeoutMs }) {
+            return armed ? eventTime("echo", timeoutMs) : null;
+        },
+    };
+    return watcher;
+}
+
+/** The pids ordered so that a process comes before its parent among them: the deepest in the tree first. */
+export function deepestFirst(snapshot, pids) {
+    const byPid = new Map(snapshot.map((p) => [p.pid, p]));
+    const depth = (pid, n = 0) => (n > 50 || !byPid.has(pid) || !pids.includes(byPid.get(pid).ppid) ? n : depth(byPid.get(pid).ppid, n + 1));
+    return [...pids].sort((a, b) => depth(b) - depth(a));
+}
+
+/** Ends `pids` with `kill(ordered)` (the system's own way), then waits until none is left in `snapshot()`; throws when one stays. */
+export async function endAll({ pids, snapshot, kill, sleep, tries = 50, everyMs = 200 }) {
+    const ordered = deepestFirst(await snapshot(), pids);
+    if (ordered.length > 0) await kill(ordered);
+    for (let i = 0; i < tries; i++) {
+        if ((await snapshot()).filter((p) => pids.includes(p.pid)).length === 0) return;
+        await sleep(everyMs);
+    }
+    throw new Error(`could not end: ${pids.join(", ")}`);
+}
+
+/** Waits up to `waitMs` for none of `pids` to be in `snapshot()`; true when they left. */
+export async function waitGone({ pids, snapshot, now, sleep, waitMs, everyMs = 250 }) {
+    const end = now() + waitMs;
+    while (now() < end) {
+        if (!(await snapshot()).some((p) => pids.includes(p.pid))) return true;
+        await sleep(everyMs);
+    }
+    return false;
+}

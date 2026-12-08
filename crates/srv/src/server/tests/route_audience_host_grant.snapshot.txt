@@ -30,6 +30,16 @@
 /agentmux/jobs/x	open
 /agentmux/jobs/x/run	open
 /agentmux/jobs/x/runs	open
+/agentmux/lan/pair/	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/abort	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/accept	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/answer	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/hello	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/more	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/reveal	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/seal	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/share	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/unpair	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/not-a-route-yet	open
 /agentmux/notify	open
 /agentmux/old-versions	open
@@ -241,6 +251,7 @@
 /api/v1/host/google	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/job_templates	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/jobs	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/lan_pairing	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/more	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/notice	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/operator_attest	refused: this route is for the AgentMux app itself, not for agents.
@@ -273,6 +284,7 @@
 /api/v1/pane/title	open
 /api/v1/person/	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/person/app_update	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/person/lan_pairing	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/person/more	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/person/upgrade_request	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/pr-flow	open
