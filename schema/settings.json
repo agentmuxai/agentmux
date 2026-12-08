@@ -569,6 +569,12 @@
           "description": "Draw the agent transcripts of window tabs you have not opened yet while the window is idle, one pane at a time, so the first visit shows the whole tab at once. Uses more memory; pauses under memory pressure.",
           "x-section": "Window"
         },
+        "window:lighttabshow": {
+          "type": "boolean",
+          "default": false,
+          "description": "Switch to a window tab with less work up front: an agent pane waits until the tab is drawn before it measures its transcript, and the live end of a transcript skips drawing the rows that are off screen.",
+          "x-section": "Window"
+        },
         "window:drawtabonhover": {
           "type": "boolean",
           "default": true,

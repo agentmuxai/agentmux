@@ -19,6 +19,7 @@ import {
     WindowTabIdProvider,
     keepInactiveTabsLaidOut,
     resolveDisplayedTabId,
+    trackLightTabShow,
     tabContainerVisibility,
 } from "./window-tab-visibility";
 import {
@@ -206,6 +207,7 @@ function WorkspaceElem(): JSX.Element {
     // and only while inactive tabs are kept laid out. Changing the setting
     // forgets them all: a tab shown under the other mode wasn't kept laid out.
     createEffect(on(keepInactiveTabsLaidOut, () => clearShownTabs(), { defer: true }));
+    trackLightTabShow();
     createEffect(() => {
         const id = displayTabId();
         if (id && keepInactiveTabsLaidOut() && !gateHides(id)) markTabShown(id);
