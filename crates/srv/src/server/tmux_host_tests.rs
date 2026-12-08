@@ -1,0 +1,126 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The host of a tmux mirror: its tabs and blocks are the app's, made through the reducer.
+
+use agentmux_common::ipc::{Command, Event};
+use agentmux_common::layout_types::{LayoutNode, LayoutNodeData};
+
+use super::tmux_host::TmuxHost;
+use super::AppState;
+use crate::backend::obj::{Block, Tab};
+use crate::backend::tmux_control::{Meta, MirrorHost};
+use crate::server::tests::test_state;
+
+async fn workspace_with_a_tab(state: &AppState) -> String {
+    let events = crate::server::service::dispatch_to_reducer(state, Command::CreateWorkspace { name: "w".into() }).await;
+    for event in &events {
+        crate::persist_subscriber::apply_event_to_mstore(event, &state.mstore).unwrap();
+    }
+    let workspace_id = events
+        .iter()
+        .find_map(|e| match e {
+            Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
+            _ => None,
+        })
+        .expect("a workspace");
+    // A workspace keeps its last tab, so the mirrored one is never the last.
+    let events = crate::server::service::dispatch_to_reducer(
+        state,
+        Command::CreateTab { workspace_id: workspace_id.clone(), name: "own".into() },
+    )
+    .await;
+    for event in &events {
+        crate::persist_subscriber::apply_event_to_mstore(event, &state.mstore).unwrap();
+    }
+    workspace_id
+}
+
+fn meta(pairs: &[(&str, &str)]) -> Meta {
+    pairs.iter().map(|(k, v)| (k.to_string(), serde_json::json!(v))).collect()
+}
+
+fn leaf(id: &str, block_id: &str) -> LayoutNode {
+    LayoutNode {
+        id: id.into(),
+        size: 1.0,
+        data: Some(LayoutNodeData { block_id: block_id.into(), ..Default::default() }),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn a_mirrored_window_is_a_tab_with_its_meta_and_a_terminal_block_in_it() {
+    let state = test_state();
+    let host = TmuxHost::new(state.clone(), workspace_with_a_tab(&state).await);
+
+    let tab_id = host.create_tab("build".into(), meta(&[("tmux:session", "work")])).await.unwrap();
+    let tab = state.mstore.must_get::<Tab>(&tab_id).unwrap();
+    assert_eq!(tab.name, "build");
+    assert_eq!(tab.meta.get("tmux:session").and_then(|v| v.as_str()), Some("work"));
+
+    let block_id = host
+        .create_block(tab_id.clone(), meta(&[("view", "term"), ("controller", "tmux"), ("tmux:pane", "%3")]))
+        .await
+        .unwrap();
+    let block = state.mstore.must_get::<Block>(&block_id).unwrap();
+    assert_eq!(block.meta.get("controller").and_then(|v| v.as_str()), Some("tmux"));
+    assert!(state.mstore.must_get::<Tab>(&tab_id).unwrap().blockids.contains(&block_id));
+
+    host.update_block_meta(block_id.clone(), meta(&[("tmux:window", "@2")])).await.unwrap();
+    let block = state.mstore.must_get::<Block>(&block_id).unwrap();
+    assert_eq!(block.meta.get("tmux:window").and_then(|v| v.as_str()), Some("@2"));
+    assert_eq!(block.meta.get("tmux:pane").and_then(|v| v.as_str()), Some("%3"), "a patch merges");
+
+    host.rename_tab(tab_id.clone(), "deploy".into()).await.unwrap();
+    assert_eq!(state.mstore.must_get::<Tab>(&tab_id).unwrap().name, "deploy");
+}
+
+#[tokio::test]
+async fn output_lands_in_the_blocks_terminal_file_and_a_layout_can_be_set() {
+    let state = test_state();
+    let host = TmuxHost::new(state.clone(), workspace_with_a_tab(&state).await);
+    let tab_id = host.create_tab("t".into(), Meta::new()).await.unwrap();
+    let block_id = host.create_block(tab_id.clone(), meta(&[("view", "term")])).await.unwrap();
+
+    host.set_layout(tab_id, leaf(&host.new_node_id(), &block_id)).await.unwrap();
+    host.append_output(block_id.clone(), b"hello\r\n".to_vec()).await.unwrap();
+
+    let file = state.filestore.read_file(&block_id, "term").unwrap().expect("the term file");
+    assert_eq!(file, b"hello\r\n");
+}
+
+#[tokio::test]
+async fn closing_a_pane_and_a_tab_removes_them() {
+    let state = test_state();
+    let host = TmuxHost::new(state.clone(), workspace_with_a_tab(&state).await);
+    let tab_id = host.create_tab("t".into(), Meta::new()).await.unwrap();
+    let keep = host.create_block(tab_id.clone(), meta(&[("view", "term")])).await.unwrap();
+    let gone = host.create_block(tab_id.clone(), meta(&[("view", "term")])).await.unwrap();
+    host.set_layout(
+        tab_id.clone(),
+        LayoutNode {
+            id: host.new_node_id(),
+            size: 1.0,
+            children: vec![leaf("a", &keep), leaf("b", &gone)],
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    host.delete_block(tab_id.clone(), gone.clone()).await.unwrap();
+    let blocks = state.mstore.must_get::<Tab>(&tab_id).unwrap().blockids;
+    assert!(blocks.contains(&keep) && !blocks.contains(&gone), "{blocks:?}");
+
+    host.delete_tab(tab_id.clone()).await.unwrap();
+    assert!(state.mstore.get::<Tab>(&tab_id).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_tab_in_a_workspace_that_is_gone_is_refused_with_the_reason() {
+    let state = test_state();
+    let host = TmuxHost::new(state, "no-such-workspace".into());
+    let error = host.create_tab("t".into(), Meta::new()).await.unwrap_err();
+    assert!(error.0.starts_with("tmux: create tab"), "{error}");
+}
