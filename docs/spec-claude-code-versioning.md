@@ -1,7 +1,7 @@
 # Spec: Claude Code Version Management
 
 **Status:** Active  
-**Current pinned version:** `2.1.321`
+**Current pinned version:** `2.1.337`
 **Previous default:** `latest` (floating)
 
 ## Problem
@@ -21,8 +21,8 @@ matters for containers is the same one host installs use. See
 
 | File | Location | Purpose |
 |------|----------|---------|
-| [`crates/srv-core/src/backend/providers/claude.rs`](../crates/srv-core/src/backend/providers/claude.rs) | `pinned_version: "2.1.321"` (CLAUDE static) | Version the backend installs for host agents, and into a container agent's container on first start |
-| [`frontend/app/view/agent/providers/catalog.ts`](../frontend/app/view/agent/providers/catalog.ts) (re-exported via `./index`) | `pinnedVersion: "2.1.321"` (PROVIDERS.claude) | Version surfaced in the UI |
+| [`crates/srv-core/src/backend/providers/claude.rs`](../crates/srv-core/src/backend/providers/claude.rs) | `pinned_version: "2.1.337"` (CLAUDE static) | Version the backend installs for host agents, and into a container agent's container on first start |
+| [`frontend/app/view/agent/providers/catalog.ts`](../frontend/app/view/agent/providers/catalog.ts) (re-exported via `./index`) | `pinnedVersion: "2.1.337"` (PROVIDERS.claude) | Version surfaced in the UI |
 | [`frontend/app/view/agent/providers/catalog.ts`](../frontend/app/view/agent/providers/catalog.ts) (same object) | `models: [{ value: "opus", label: "Opus 5.5", ... }]` | The curated UI label for the `opus` family alias: **not itself version-locked to the CLI pin**, but should be re-checked on every pin bump per the field's own doc comment ("kept in sync on a pin bump"): whichever concrete snapshot Anthropic's API currently resolves `--model opus` to. |
 
 [`frontend/app/view/agent/providers/pin-consistency.test.ts`](../frontend/app/view/agent/providers/pin-consistency.test.ts) enforces agreement

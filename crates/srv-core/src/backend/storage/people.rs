@@ -167,7 +167,7 @@ fn valid_ref(kind: &str, r: &str) -> bool {
         return false;
     }
     // A shared path is written the way the Editor route resolves it (absolute, no dot segments); the route that
-    // takes the grant makes it canonical (`server::people_editor::grant_ref`), this keeps any other caller honest.
+    // takes the grant makes it canonical (`server::people_editor_path::grant_ref`), this keeps any other caller honest.
     kind != "editor_path" || absolute_path_ref(r)
 }
 
