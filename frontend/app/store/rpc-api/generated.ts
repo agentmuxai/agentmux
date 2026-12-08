@@ -305,6 +305,7 @@ import type { CommandPeopleMergeData } from "@/types/rpc/CommandPeopleMergeData"
 import type { CommandPeoplePersonData } from "@/types/rpc/CommandPeoplePersonData";
 import type { CommandPeopleRenameData } from "@/types/rpc/CommandPeopleRenameData";
 import type { CommandPeopleShareData } from "@/types/rpc/CommandPeopleShareData";
+import type { CommandPeopleSharedData } from "@/types/rpc/CommandPeopleSharedData";
 import type { CommandPinsAskAnswerData } from "@/types/rpc/CommandPinsAskAnswerData";
 import type { CommandPinsChangeData } from "@/types/rpc/CommandPinsChangeData";
 import type { CommandPinsListData } from "@/types/rpc/CommandPinsListData";
@@ -603,6 +604,7 @@ import type { PeopleDoneResult } from "@/types/rpc/PeopleDoneResult";
 import type { PeopleGetResult } from "@/types/rpc/PeopleGetResult";
 import type { PeopleGrantResult } from "@/types/rpc/PeopleGrantResult";
 import type { PeopleListResult } from "@/types/rpc/PeopleListResult";
+import type { PeopleSharedResult } from "@/types/rpc/PeopleSharedResult";
 import type { PinnedSendersResult } from "@/types/rpc/PinnedSendersResult";
 import type { PinsAskAnswerResult } from "@/types/rpc/PinsAskAnswerResult";
 import type { PinsAsksResult } from "@/types/rpc/PinsAsksResult";
@@ -3897,5 +3899,9 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<SharedAuditPage> {
     return client.rpcCall("people.audit_preview", data, opts);
+  },
+  // command "people.shared"
+  PeopleSharedCommand(client: RpcClient, data: CommandPeopleSharedData, opts?: RpcOpts): Promise<PeopleSharedResult> {
+    return client.rpcCall("people.shared", data, opts);
   },
 };

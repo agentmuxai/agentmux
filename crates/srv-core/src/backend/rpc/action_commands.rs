@@ -529,6 +529,7 @@ pub const READ_ONLY: &[&str] = &[
     "people.audit_preview",
     "people.get",
     "people.list",
+    "people.shared",
     "pins.asks",
     "pins.list",
     "presence.status",

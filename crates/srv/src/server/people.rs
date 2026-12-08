@@ -25,6 +25,7 @@ use agentmux_common::time::now_ms;
 
 pub const COMMAND_PEOPLE_LIST: &str = "people.list";
 pub const COMMAND_PEOPLE_GET: &str = "people.get";
+pub const COMMAND_PEOPLE_SHARED: &str = "people.shared";
 pub const COMMAND_PEOPLE_GRANT: &str = "people.grant";
 pub const COMMAND_PEOPLE_REVOKE: &str = "people.revoke";
 pub const COMMAND_PEOPLE_RESTORE: &str = "people.restore";
@@ -89,6 +90,22 @@ pub struct PeopleGetResult {
     pub shares: Vec<ShareView>,
     /// The agents of yours they may message (the `agent_message` shares), by agent uid.
     pub agents: Vec<String>,
+}
+
+/// Data for `people.shared`: one thing, by kind and ref.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandPeopleSharedData {
+    #[ts(type = r#""kanban_board" | "audit_agents" | "editor_path" | "atlas" | "agent_message""#)]
+    pub kind: String,
+    pub r#ref: String,
+}
+
+/// `people.shared`: who the thing is shared with now (person ids), oldest grant first.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct PeopleSharedResult {
+    pub people: Vec<String>,
 }
 
 /// Data for `people.grant`.
@@ -182,6 +199,14 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             let agents = shares.iter().filter(|s| s.kind == "agent_message").map(|s| s.r#ref.clone()).collect();
             let n = shares.len() as i64;
             Ok(PeopleGetResult { person: person_view(person, n), shares: shares.into_iter().map(share_view).collect(), agents })
+        }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_PEOPLE_SHARED, move |cmd: CommandPeopleSharedData, ctx| {
+        let state = s.clone();
+        async move {
+            ctx.operator_only(WINDOW_ONLY)?;
+            Ok(PeopleSharedResult { people: state.work_store.people_with(&cmd.kind, &cmd.r#ref).map_err(|e| e.to_string())? })
         }
     });
     let s = state.clone();
