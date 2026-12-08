@@ -14,6 +14,59 @@ fn signed(source: &str, target: &str, msgid: &str) -> InjectionRequest {
     }
 }
 
+fn made_at(ts: Option<i64>) -> InjectionRequest {
+    InjectionRequest { ts_secs: ts, ..signed("agentx", "agenty", "m-1") }
+}
+
+/// A process that started at 5,000 s: what a captured copy from before it looks like to its empty memory.
+fn started_at_5000() -> Seen {
+    Seen { started_at: Some(5_000), ..Default::default() }
+}
+
+#[test]
+fn a_message_signed_before_the_start_is_refused_for_one_window_after_it() {
+    let mut seen = started_at_5000();
+    for (ts, now) in [(4_999, 5_000), (4_000, 5_001), (4_990, 5_000 + WINDOW_SECS - 1)] {
+        let mut copy = made_at(Some(ts));
+        assert!(seen.reserve(&mut copy, now).is_none(), "ts {ts} at {now}");
+        assert_eq!(copy.sig_verified, Some(false), "ts {ts} at {now}");
+    }
+    // Every kind of verified verdict fails, not only the host's.
+    let mut lan = InjectionRequest { sig_verified: None, lan_verified: Some(true), ..made_at(Some(4_000)) };
+    seen.reserve(&mut lan, 5_100);
+    assert_eq!(lan.lan_verified, Some(false));
+}
+
+#[test]
+fn a_message_signed_at_or_after_the_start_and_one_with_no_time_are_counted_as_before() {
+    let mut seen = started_at_5000();
+    for (ts, id) in [(Some(5_000), "m-1"), (Some(5_030), "m-2"), (None, "m-3")] {
+        let mut copy = InjectionRequest { ts_secs: ts, request_id: Some(id.into()), ..made_at(None) };
+        assert!(seen.reserve(&mut copy, 5_040).unwrap().first, "{ts:?}");
+        assert_eq!(copy.sig_verified, Some(true), "{ts:?}");
+    }
+}
+
+#[test]
+fn after_one_window_a_message_from_before_the_start_is_left_to_its_own_freshness_check() {
+    let mut seen = started_at_5000();
+    let mut old = made_at(Some(4_000));
+    assert!(seen.reserve(&mut old, 5_000 + WINDOW_SECS).is_some());
+    assert_eq!(old.sig_verified, Some(true), "the signature checks (its age) refuse it long before this");
+}
+
+#[test]
+fn an_unsigned_message_is_not_touched_during_the_warm_up_and_an_unknown_start_refuses_nothing() {
+    let mut seen = started_at_5000();
+    let mut unsigned = InjectionRequest { sig_verified: None, ..made_at(Some(4_000)) };
+    assert!(seen.reserve(&mut unsigned, 5_001).is_none());
+    assert_eq!(unsigned.sig_verified, None);
+    let mut unknown = Seen::default();
+    let mut copy = made_at(Some(1));
+    assert!(unknown.reserve(&mut copy, 5_001).unwrap().first);
+    assert_eq!(copy.sig_verified, Some(true));
+}
+
 #[test]
 fn a_signed_message_counts_once_and_fails_the_second_time() {
     let mut seen = Seen::default();

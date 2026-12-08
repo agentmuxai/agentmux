@@ -11,6 +11,9 @@
 //! taken (it is forwarded, or delivery fails), the reservation is dropped, so
 //! a forward that comes back here is still delivered once. Entries live
 //! longer than any signature's freshness window.
+//!
+//! A message signed before this process started is not counted as verified for one window after it starts:
+//! messages from before a restart are refused.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -42,6 +45,9 @@ pub(super) struct Claim {
 #[derive(Default)]
 pub(super) struct Seen {
     entries: HashMap<Key, Entry>,
+    /// When this process started, in unix seconds: a signed message made before it is refused for [`WINDOW_SECS`] after.
+    /// `None` where it isn't known.
+    started_at: Option<i64>,
 }
 
 impl Seen {
@@ -63,6 +69,12 @@ impl Seen {
             .any(|sig| sig.as_deref().is_some_and(|s| !s.is_empty()))
     }
 
+    /// Made before this process started, within [`WINDOW_SECS`] of its start: refused, as no copy delivered before the
+    /// start is remembered.
+    fn made_before_start(&self, req: &InjectionRequest, now: i64) -> bool {
+        self.started_at.is_some_and(|start| now < start + WINDOW_SECS && req.ts_secs.is_some_and(|ts| ts < start))
+    }
+
     fn fail_verdicts(req: &mut InjectionRequest) {
         for verdict in [&mut req.sig_verified, &mut req.lan_verified, &mut req.channel_verified] {
             if *verdict == Some(true) {
@@ -80,6 +92,11 @@ impl Seen {
     /// has nothing to replay and is left as it is.
     pub(super) fn reserve(&mut self, req: &mut InjectionRequest, now: i64) -> Option<Claim> {
         if !Self::signed(req) {
+            return None;
+        }
+        if self.made_before_start(req, now) {
+            Self::fail_verdicts(req);
+            tracing::warn!(target = %req.target_agent, ts = ?req.ts_secs, "signed jekt made before this AgentMux started; counted as failed");
             return None;
         }
         let Some(key) = Self::key(req) else {
@@ -125,7 +142,11 @@ impl Seen {
 
 fn seen() -> &'static Mutex<Seen> {
     static SEEN: OnceLock<Mutex<Seen>> = OnceLock::new();
-    SEEN.get_or_init(Default::default)
+    // Started now less the uptime: the process start, whenever the first signed message comes.
+    SEEN.get_or_init(|| {
+        let started_at = agentmux_common::time::now_secs() - i64::try_from(crate::backend::sysinfo::uptime_secs()).unwrap_or(i64::MAX);
+        Mutex::new(Seen { started_at: Some(started_at), ..Default::default() })
+    })
 }
 
 /// A claim in this process's memory, released on drop unless
