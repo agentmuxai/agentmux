@@ -343,6 +343,8 @@ async fn a_claim_of_a_task_with_a_repository_says_whether_the_clone_is_found_and
         "200 OK",
         json!({ "claimed": true, "attempt": 1, "num": 12, "repo": "own/repo", "item": { "id": "i1", "title": "TT", "payload": "PP" } }),
     );
+    // `Fixture` holds `self_keys::ENV_LOCK` until it is dropped at the end of this test, the lock every other test that sets
+    // `AGENTMUX_AGENT_WORKDIR` (widgets' relative-path test) holds too, so none of them can see this value or its removal.
     let fx = Fixture::new(&srv);
     let empty = tempfile::tempdir().unwrap();
     std::env::set_var("AGENTMUX_AGENT_WORKDIR", empty.path());
