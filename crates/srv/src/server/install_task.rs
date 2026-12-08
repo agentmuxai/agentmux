@@ -287,6 +287,9 @@ fn npm_install_args(provider_id: &str, job: &InstallJob, pin: &str, provider_dir
 
 fn spawn_npm(args: &[String]) -> std::io::Result<tokio::process::Child> {
     use std::process::Stdio;
+    // A Node installed after AgentMux started: this reads the login shell's PATH again when npm isn't on this one, and the
+    // folder it finds is the PATH the command below starts with (`sanitize_external_command`).
+    let _ = super::install_handlers::find_on_fresh_path(if cfg!(windows) { "npm.cmd" } else { "npm" });
     let mut cmd = tokio::process::Command::new(if cfg!(windows) { "npm.cmd" } else { "npm" });
     // `npm install` runs arbitrary postinstall scripts — the textbook case for
     // not handing a process this instance's identity or API endpoint.
