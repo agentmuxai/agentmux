@@ -40,3 +40,13 @@ Other Store image types (Xbox, HoloLens, mobile) and trailers are set in Partner
 - With no `.png` file here, a release leaves the Store listing as it is.
 
 Check files before a release without sending anything: `node scripts/store-listing.mjs --dry-run`.
+
+## Sending new images without a new release
+
+When the art is on `main` and the next release is not near, run the Store job alone, for a release that already exists (use its tag, `vX.Y.Z`):
+
+1. Set the repository variable `MSSTORE_LISTING_ONLY` to that tag.
+2. Run `gh workflow run release.yml --ref vX.Y.Z`. The run is for the tag, so the `release-store` environment's tag rule holds. The release's gate and everything that builds, signs or publishes is skipped, and the Store job runs alone: it takes that tag's package from its GitHub Release and **the images and the script from `main`**, leaves a draft, sets the images on it and sends it only if `MSSTORE_COMMIT` is `true`.
+3. Clear the variable afterwards. It names one tag, so a later release is never affected by it; a release run for the tag it names would skip its gate and publish nothing.
+
+The Store switch (`MSSTORE_SUBMIT_ENABLED`) must be `true`, as for a release.
