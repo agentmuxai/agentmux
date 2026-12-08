@@ -114,6 +114,11 @@ pub(crate) async fn bypassed_click(
         agent_id = %agent, block_id = %block_id, what = %what, origin = %origin, page = %page,
         "[browser-bypass] committing click made without asking"
     );
+    // A stop that landed while this click was being checked ends it too: the grant must still be the one it read.
+    if !bypass::active_for(&pane, agent).is_some_and(|now| now.id == g.id) {
+        tracing::info!(agent_id = %agent, block_id = %block_id, "[browser-bypass] the grant ended first, so the click asks");
+        return None;
+    }
     // The page may confirm it while the click is still running.
     crate::server::browser_dialog::note_click(block_id, what, crate::server::browser_dialog::How::Auto);
     let made = proxy_value(state, route, approved, std::time::Duration::from_secs(20)).await.map(|mut data| {
@@ -121,6 +126,7 @@ pub(crate) async fn bypassed_click(
             o.insert("bypassed".to_string(), json!(true));
             o.insert("bypass_minutes_left".to_string(), json!(g.minutes_left()));
             o.insert("bypass_always".to_string(), json!(g.standing.is_some()));
+            o.insert("bypass_sites".to_string(), json!(g.origins));
         }
         data
     });
@@ -303,8 +309,9 @@ pub(crate) async fn handle_ui_browser_end_bypass(
         Err((code, e)) => return err_response(code, e),
     };
     let pane = bypass_pane(&block_id);
-    let ended = bypass::active_for(&pane, &req.auth.agent_id).is_some() && bypass::end(&state, &pane, "the agent turned it off", true, How::Allowed);
-    (StatusCode::OK, Json(json!({ "ok": true, "data": { "ended": ended } }))).into_response()
+    // The person's standing row for this agent would answer the next click: a stop holds it off too.
+    let (ended, held_off) = crate::server::browser_standing::stop_by_agent(&state, &pane, &req.auth.agent_id);
+    (StatusCode::OK, Json(json!({ "ok": true, "data": { "ended": ended, "held_off": held_off } }))).into_response()
 }
 
 /// `POST /api/v1/host/browser_bypass` — the person's Bypass button and End
@@ -377,6 +384,47 @@ pub(crate) async fn handle_host_browser_bypass(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// A committing click on `page`, as the act route asks it.
+    fn ask_on(page: &str) -> serde_json::Value {
+        json!({ "what": "Click \"Delete\"", "page": page, "why": "its name says it commits" })
+    }
+
+    fn log_for(pane: &str, agent: &str) -> Note {
+        note(pane, agent, Kind::Click)
+    }
+
+    /// After the agent's stop answers, a committing click asks the person: on the site the grant was for,
+    /// on another site in the same pane, and when the click is made at once after the stop.
+    #[tokio::test]
+    async fn a_committing_click_after_the_agents_stop_asks_the_person() {
+        let state = crate::server::tests::test_state();
+        let (agent, pane) = ("stop-ask-agent", "stop-ask-pane");
+        let row = crate::server::browser_standing::tests_row(agent, "stop-ask.example.com");
+        let (here, elsewhere) = ("https://stop-ask.example.com/app", "https://other-site.example.org/pick");
+        // A grant from the person's standing row answers the click without asking.
+        let first = bypassed_click(&state, pane, agent, &ask_on(here), json!({}), "act", log_for(pane, agent)).await;
+        assert!(first.is_some(), "before the stop the grant answers");
+        // The stop answers; the very next click, on either site, asks.
+        let (ended, held_off) = crate::server::browser_standing::stop_by_agent(&state, pane, agent);
+        assert!(ended && held_off);
+        assert!(bypassed_click(&state, pane, agent, &ask_on(here), json!({}), "act", log_for(pane, agent)).await.is_none());
+        assert!(bypassed_click(&state, pane, agent, &ask_on(elsewhere), json!({}), "act", log_for(pane, agent)).await.is_none());
+        assert!(bypass::active_for(pane, agent).is_none());
+        let _ = crate::server::browser_standing::revoke(&state, &row);
+    }
+
+    /// A grant for one site does not answer a click on another site.
+    #[tokio::test]
+    async fn a_grant_for_one_site_does_not_answer_a_click_on_another() {
+        let state = crate::server::tests::test_state();
+        let (agent, pane) = ("site-bound-agent", "site-bound-pane");
+        bypass::grant(&state, pane, agent, vec!["https://site-bound.example.com".to_string()], vec![Power::Clicks], 15, How::ByUser);
+        let other = ask_on("https://accounts.other.example.org/choose");
+        assert!(bypassed_click(&state, pane, agent, &other, json!({}), "act", log_for(pane, agent)).await.is_none());
+        bypass::end(&state, pane, "test", false, How::ByUser);
+    }
     #[test]
     fn a_pane_holds_its_own_grant() {
         // A popup pane (or any pane) is its own: only a popup window, which
