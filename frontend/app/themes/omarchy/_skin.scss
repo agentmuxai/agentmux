@@ -14,12 +14,6 @@
     // ligature builds' blank-glyph ligatures eat repeated punctuation. Hack follows it for the icons and as the fallback.
     --font-sans: "JetBrains Mono NL", "Hack", Consolas, Menlo, monospace;
     --font-mono: "JetBrains Mono NL", "Hack", Consolas, Menlo, monospace;
-    // The agent's prose and thinking, and every markdown preview, read the same face; the bundled italic files make thinking a
-    // real italic, not a slanted regular.
-    --markdown-font-family: var(--font-mono);
-    // One step down from the system sans' 14 px, so a line of monospace prose wraps about where the sans did (a monospace
-    // character is about 15% wider); the code size (12 px) stays.
-    --markdown-font-size: 13px;
     // Omarchy's 12 px, one step looser for reading (the spec's choice; 12 px is the other).
     --font-sans-size: 13px;
 
