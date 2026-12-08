@@ -5,10 +5,13 @@
 //!
 //! CEF's auth callback names the server, not the request. A main-frame
 //! navigation to that server, noted when the request starts, means the
-//! page asked. Other requests to that server do not erase the note for a
-//! short while, so a page load and the images it starts share one
-//! question. After that, a request that is not a navigation is a
-//! subresource.
+//! page asked. A redirect of that navigation is noted for the new host
+//! too: the challenge names the server that answered, which may not be
+//! the host the navigation started at, and the main frame still shows
+//! the previous page until the load commits. Other requests to a server
+//! do not erase its navigation note for a short while, so a page load
+//! and the images it starts share one question. After that, a request
+//! that is not a navigation is a subresource.
 
 use parking_lot::Mutex;
 use std::sync::OnceLock;
@@ -163,6 +166,15 @@ mod tests {
         let p = page(7, "qa.example", Some("https://dashboard.example/"));
         assert!(!is_subresource(true, "qa.example", &p));
         assert!(!is_subresource(false, "", &p));
+    }
+
+    #[test]
+    fn a_redirect_onto_another_host_is_still_the_page_while_the_old_page_shows() {
+        let _guard = begin();
+        note_request(7, "https://apex.example/", true);
+        note_request(7, "https://www.example/", true);
+        let p = page(7, "www.example", Some("https://dashboard.example/"));
+        assert!(!is_subresource(false, "www.example", &p));
     }
 
     #[test]

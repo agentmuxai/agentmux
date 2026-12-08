@@ -69,6 +69,27 @@ wrap_resource_request_handler! {
             }
             ReturnValue::CONTINUE
         }
+
+        fn on_resource_redirect(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _response: Option<&mut Response>,
+            new_url: Option<&mut CefString>,
+        ) {
+            // The handler is created for the first URL only. A main-frame redirect
+            // (an apex host to www) is still the page, so the host that will answer
+            // is noted before it can challenge.
+            let (Some(browser), Some(request), Some(new_url)) = (browser, request, new_url) else {
+                return;
+            };
+            if request.resource_type().get_raw() != ResourceType::MAIN_FRAME.get_raw() {
+                return;
+            }
+            let url = new_url.to_string();
+            crate::credential_broker::challenge_kind::note_request(browser.identifier(), &url, true);
+        }
     }
 }
 

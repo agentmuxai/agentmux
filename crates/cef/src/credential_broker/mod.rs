@@ -253,12 +253,11 @@ pub(crate) async fn answer_approved(state: &Arc<AppState>, resolved: &approval::
     }
 }
 
-/// Whether the Vault's Lookup answer says the person already chose "always" for this agent and profile, so no per-use
-/// approval window is shown. Anything other than the exact word `granted` (a missing field, `ask`, a typo) asks the
-/// person as before.
+/// Whether the Vault's Lookup answer says this sign-in may be filled with no prompt. Anything other than the exact
+/// word `granted` (a missing field, `ask`, a typo) asks the person as before.
 ///
-/// Never for a first use ([`is_first_use`]): that answer is the person's "Allow once" or nothing, whatever an earlier
-/// A remembered yes: `granted`, and not a first use (that one is allow-once).
+/// Never for a first use ([`is_first_use`]): that answer is allow-once. A remembered yes is `granted`, and not a
+/// first use.
 fn is_granted(lookup: &serde_json::Value) -> bool {
     lookup.get("approval").and_then(|v| v.as_str()) == Some("granted") && !is_first_use(lookup)
 }
@@ -326,7 +325,13 @@ async fn run_challenge(
     }
 
     // A re-challenge right after a fill means the stored credential was wrong.
+    // A subresource in that window is cancelled and leaves the mark: the page's
+    // own challenge is the one that records the refusal.
     let recent_key = recent_fill::key(&identity_id, &origin, &realm, is_proxy);
+    if subresource && recent_fill::still_recent(&recent_key) {
+        ask::quiet_cancel(&request_id, &origin);
+        return;
+    }
     if recent_fill::take_if_recent(&recent_key) {
         refused_again(&state, &request_id, &block_id, &identity_id, &origin, &host, port, &realm, is_proxy).await;
         return;
@@ -568,6 +573,14 @@ mod recent_fill {
         marks().lock().insert(key, Instant::now());
     }
 
+    /// Whether `key` was marked within the last [`WINDOW`], without consuming it.
+    pub fn still_recent(key: &str) -> bool {
+        let mut g = marks().lock();
+        let now = Instant::now();
+        g.retain(|_, t| now.duration_since(*t) < WINDOW);
+        g.contains_key(key)
+    }
+
     /// If `key` was marked within the last [`WINDOW`], consume the mark
     /// (so a THIRD challenge doesn't also read as "recent") and return
     /// true. Also opportunistically drops any other stale entries so this
@@ -640,8 +653,11 @@ mod tests {
         let key = recent_fill::key("id", "https://a", "realm", false);
         assert!(!recent_fill::take_if_recent(&key), "unmarked key must not read as recent");
         recent_fill::mark(key.clone());
+        assert!(recent_fill::still_recent(&key));
+        assert!(recent_fill::still_recent(&key), "a look does not consume the mark");
         assert!(recent_fill::take_if_recent(&key), "marked key must read as recent");
         assert!(!recent_fill::take_if_recent(&key), "take_if_recent must consume the mark");
+        assert!(!recent_fill::still_recent(&key));
     }
 
     #[test]
