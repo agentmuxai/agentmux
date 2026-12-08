@@ -55,8 +55,15 @@ pub fn history_proved() -> bool {
 /// it could not prove, takes the mark away; a dry run never sets it. An empty store (a new install)
 /// settles at its first pass.
 pub fn record_pass(summary: &Summary, copies: Option<&copies::Summary>) {
-    let copies_clean = copies.map_or(true, |c| !c.dry_run && c.failed == 0);
-    PROVED.store(summary.settled() && copies_clean, Ordering::Relaxed);
+    // `None` is "no shared store to compare with" (the copy is then the only record), never a pass that could not run:
+    // a pass that could not list the blocks or was stopped reports that in its summary (see `copies::pass`).
+    PROVED.store(proves(summary, copies, super::damage::damaged_count()), Ordering::Relaxed);
+}
+
+/// Whether a pass proves the history. A zone marked damaged is one the store could not be read or written for:
+/// nothing about it is proven, whatever the pass found.
+fn proves(summary: &Summary, copies: Option<&copies::Summary>, damaged_zones: usize) -> bool {
+    summary.settled() && copies.map_or(true, copies::Summary::settled) && damaged_zones == 0
 }
 
 /// Counts of one pass over the store. No names, no content.
@@ -248,6 +255,19 @@ mod tests {
         let copies_failed = copies::Summary { failed: 1, ..copies::Summary::default() };
         record_pass(&clean, Some(&copies_failed));
         assert!(!history_proved(), "a copy that failed its check takes the mark away");
+        let copies_waiting = copies::Summary { blocks: 2, waiting: 1, ..copies::Summary::default() };
+        record_pass(&clean, Some(&copies_waiting));
+        assert!(!history_proved(), "a copy left for later (damaged, stopped, in use) takes the mark away");
+        record_pass(&clean, Some(&copies::Summary { blocks: 2, deleted: 2, ..copies::Summary::default() }));
+        assert!(history_proved(), "settled copies leave it set");
+    }
+
+    #[test]
+    fn a_damaged_zone_leaves_the_history_unproven() {
+        let clean = Summary { zones: 1, already_compact: 1, ..Summary::default() };
+        assert!(proves(&clean, None, 0));
+        assert!(!proves(&clean, None, 1), "a zone marked damaged proves nothing, whatever the pass found");
+        assert!(!proves(&clean, Some(&copies::Summary { waiting: 1, ..copies::Summary::default() }), 0));
         record_pass(&Summary { dry_run: true, ..clean }, None);
         assert!(!history_proved(), "a dry run never sets it");
     }
