@@ -290,7 +290,7 @@ describe("processPendingBackendActions — Phase 4b Split routes", () => {
 
     it("SplitHorizontal with nodesize — the mirror sizes the split like srv does, not from the absolute size", async () => {
         // srv's `split` gives the new pane the target's weight (or a fraction of it) and never reads an
-        // absolute size, so a mirror that kept one would disagree with srv's tree (PR #9412 P2).
+        // absolute size, so a mirror that kept one would disagree with srv's tree.
         const model = createLayoutModel();
         const existing = insertBlock(model, "existing");
         existing.size = 7;
