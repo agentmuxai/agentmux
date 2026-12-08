@@ -599,7 +599,7 @@ async fn the_recorded_harness_answers_say_what_each_announces() {
         ("dsh", include_str!("acp_fixtures/dsh-0.2.2-rc.5-signed-out.jsonl"), None),
         ("pi", include_str!("acp_fixtures/pi-acp-0.0.35-signed-out.jsonl"), None),
         ("grok", include_str!("acp_fixtures/grok-1.0.92-signed-out.jsonl"), None),
-        ("copilot", include_str!("acp_fixtures/copilot-1.0.115-signed-out.jsonl"), None),
+        ("copilot", include_str!("acp_fixtures/copilot-1.0.122-signed-out.jsonl"), None),
         ("opencode", include_str!("acp_fixtures/opencode-1.19.6-signed-out.jsonl"), Some(vec!["customize-opencode", "init", "review"])),
     ];
     for (name, lines, announced) in fixtures {
@@ -659,7 +659,7 @@ async fn after_a_fresh_start_every_recorded_harness_is_asked_for_a_new_session()
         ("dsh", include_str!("acp_fixtures/dsh-0.2.2-rc.5-signed-out.jsonl")),
         ("pi", include_str!("acp_fixtures/pi-acp-0.0.35-signed-out.jsonl")),
         ("grok", include_str!("acp_fixtures/grok-1.0.92-signed-out.jsonl")),
-        ("copilot", include_str!("acp_fixtures/copilot-1.0.115-signed-out.jsonl")),
+        ("copilot", include_str!("acp_fixtures/copilot-1.0.122-signed-out.jsonl")),
         ("opencode", include_str!("acp_fixtures/opencode-1.19.6-signed-out.jsonl")),
     ];
     for (name, lines) in fixtures {
