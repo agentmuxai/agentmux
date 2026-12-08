@@ -11,7 +11,7 @@ use super::*;
 use crate::backend::vault::{signins, signups};
 use crate::backend::vault::history::Asker;
 use crate::backend::vault::vaults::VaultAgents;
-use crate::backend::vault::{create, create_in, reveal, update, EntryChange, NewEntry};
+use crate::backend::vault::{create, create_in, reveal_confirmed as reveal, update, EntryChange, NewEntry};
 
 const VALUE: &str = "inspect-sentinel-5521-zz";
 const NOTE: &str = "inspect-note-sentinel-77";

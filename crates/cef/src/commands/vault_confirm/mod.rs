@@ -1,0 +1,228 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Confirming the person before the Vault shows or copies a value
+// (docs/specs/SPEC_VAULT_LINUX_CONFIRM_ITS_YOU_AND_PROTECTED_STORAGE_2026_12_05.md).
+//
+// `vault_confirm_begin` starts Reveal and Copy: the system's prompt on Windows and macOS, else it says what
+// the Vault's own panel asks, and `vault_confirm_answer` takes the answer. A right answer makes one pass,
+// registered with srv, which gives a value only against it (backend/vault/pass.rs). Only the Vault pane
+// reaches these commands.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+
+use agentmux_common::time::now_ms_u64;
+
+use crate::state::AppState;
+
+pub mod passphrase;
+
+use passphrase::Answer;
+
+/// One answer at a time: each costs 64 MiB of memory and about a tenth of a second, and nobody needs two at once.
+static ANSWERING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Where the passphrase file and its counts are: the folder the account's installs share.
+fn dir() -> Result<PathBuf, String> {
+    agentmux_common::DataPaths::from_env().map(|p| p.shared_dir).ok_or_else(|| "this AgentMux has no folder to keep the passphrase in".to_string())
+}
+
+/// What a pass is for: an entry, a part and a use.
+fn pass_for(args: &Value) -> Result<(String, String, String), String> {
+    let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let (id, part, action) = (text("id"), text("part"), text("action"));
+    if id.is_empty() || part.is_empty() || !matches!(action.as_str(), "revealed" | "copied") {
+        return Err("a Vault entry, a part and what to do with it are needed".into());
+    }
+    Ok((id, part, action))
+}
+
+/// Tells srv the person has confirmed it is them for this one use.
+pub(super) async fn grant(state: &Arc<AppState>, id: &str, part: &str, action: &str) -> Result<(), String> {
+    let body = json!({ "op": "pass", "id": id, "part": part, "action": action });
+    let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
+    let auth_key = state.auth_key.lock().clone();
+    let ipc_token = state.ipc_token.clone();
+    tokio::task::spawn_blocking(move || crate::client::backend_vault(&web_endpoint, &auth_key, &ipc_token, &body))
+        .await
+        .map_err(|e| format!("vault: {e}"))??;
+    Ok(())
+}
+
+/// The four `vault_confirm_*` commands, by name.
+pub async fn route(state: &Arc<AppState>, cmd: &str, args: &Value) -> Result<Value, String> {
+    match cmd {
+        "vault_confirm_begin" => begin(state, args).await,
+        "vault_confirm_answer" => answer(state, args).await,
+        "vault_confirm_status" => status(state, args).await,
+        "vault_confirm_passphrase" => passphrase_settings(state, args).await,
+        other => Err(format!("unknown command {other}")),
+    }
+}
+
+/// `vault_confirm_begin`: ask the system to confirm the person (Windows, macOS), or say what the panel asks (Linux).
+pub async fn begin(state: &Arc<AppState>, args: &Value) -> Result<Value, String> {
+    let (id, part, action) = pass_for(args)?;
+    if super::vault::CAN_CONFIRM {
+        let what = args.get("label").and_then(Value::as_str).unwrap_or(&id).chars().take(80).collect::<String>();
+        let message = if action == "copied" { format!("Copy {what} from the AgentMux Vault") } else { format!("Show {what} in the AgentMux Vault") };
+        super::vault::confirmed(message).await?;
+        grant(state, &id, &part, &action).await?;
+        tracing::info!("[vault] the system confirmed the person for an entry (value not logged)");
+        return Ok(json!({ "way": "os", "confirmed": true }));
+    }
+    let dir = dir()?;
+    Ok(json!({
+        "way": "passphrase",
+        "confirmed": false,
+        "set": passphrase::is_set(&dir),
+        "wait_secs": passphrase::paused_for(&dir, now_ms_u64()),
+    }))
+}
+
+fn said(answer: Answer) -> Value {
+    match answer {
+        Answer::Right => json!({ "confirmed": true }),
+        Answer::Wrong { free, wait_secs } => json!({ "confirmed": false, "wrong": true, "free": free, "wait_secs": wait_secs }),
+        Answer::Paused { wait_secs } => json!({ "confirmed": false, "wait_secs": wait_secs }),
+        Answer::NotSet => json!({ "confirmed": false, "set": false }),
+    }
+}
+
+fn text_of(args: &Value, key: &str) -> zeroize::Zeroizing<String> {
+    zeroize::Zeroizing::new(args.get(key).and_then(Value::as_str).unwrap_or("").to_string())
+}
+
+/// Where the system confirms the person (Windows, macOS), the Vault has no passphrase and takes no answer: a typed one never makes a pass.
+fn only_where_the_passphrase_is_the_way(system_confirms: bool) -> Result<(), String> {
+    if system_confirms {
+        return Err("the system confirms it is you here; there is no Vault passphrase".to_string());
+    }
+    Ok(())
+}
+
+/// `vault_confirm_answer`: the answer typed in the panel. With no passphrase set yet, it is the one to set (typed twice).
+pub async fn answer(state: &Arc<AppState>, args: &Value) -> Result<Value, String> {
+    only_where_the_passphrase_is_the_way(super::vault::CAN_CONFIRM)?;
+    let (id, part, action) = pass_for(args)?;
+    let dir = dir()?;
+    let typed = text_of(args, "passphrase");
+    let repeat = text_of(args, "repeat");
+    let _one = ANSWERING.lock().await;
+    let out = tokio::task::spawn_blocking(move || -> Result<Answer, String> {
+        if !passphrase::is_set(&dir) {
+            if *typed != *repeat {
+                return Err("The two passphrases are not the same.".to_string());
+            }
+            passphrase::set(&dir, &typed)?;
+            return Ok(Answer::Right);
+        }
+        passphrase::check(&dir, &typed, now_ms_u64())
+    })
+    .await
+    .map_err(|e| format!("vault: {e}"))??;
+    if out == Answer::Right {
+        grant(state, &id, &part, &action).await?;
+        tracing::info!("[vault] the passphrase confirmed the person for an entry (value not logged)");
+    }
+    Ok(said(out))
+}
+
+/// How AgentMux is shown on a Linux desktop, for Settings and for a bug report.
+fn display_of(wayland: Option<&str>, session: Option<&str>) -> &'static str {
+    match (wayland.is_some_and(|w| !w.is_empty()), session) {
+        (true, Some("x11")) => "x11",
+        (true, _) => "wayland",
+        (false, _) => "x11",
+    }
+}
+
+/// `vault_confirm_status`: what confirms the person here, for Settings and the pane's note.
+pub async fn status(_state: &Arc<AppState>, _args: &Value) -> Result<Value, String> {
+    if super::vault::CAN_CONFIRM {
+        return Ok(json!({ "way": "os" }));
+    }
+    let dir = dir()?;
+    let now = now_ms_u64();
+    Ok(json!({
+        "way": "passphrase",
+        "set": passphrase::is_set(&dir),
+        "wait_secs": passphrase::paused_for(&dir, now),
+        "forgot_left_secs": passphrase::forgot_left_secs(&dir, now),
+        "display": display_of(std::env::var("WAYLAND_DISPLAY").ok().as_deref(), std::env::var("XDG_SESSION_TYPE").ok().as_deref()),
+    }))
+}
+
+/// `vault_confirm_passphrase`: Settings' Change passphrase and Forgot it.
+/// `op` is `change` (old, new), `forgot` (start the wait), `forgot_cancel`, or `reset` (new, once the wait is over).
+pub async fn passphrase_settings(_state: &Arc<AppState>, args: &Value) -> Result<Value, String> {
+    only_where_the_passphrase_is_the_way(super::vault::CAN_CONFIRM)?;
+    let dir = dir()?;
+    let op = args.get("op").and_then(Value::as_str).unwrap_or("").to_string();
+    let old = text_of(args, "old");
+    let new = text_of(args, "new");
+    let repeat = text_of(args, "repeat");
+    let _one = ANSWERING.lock().await;
+    tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let now = now_ms_u64();
+        match op.as_str() {
+            "change" | "reset" => {
+                if *new != *repeat {
+                    return Err("The two passphrases are not the same.".to_string());
+                }
+                if op == "reset" {
+                    passphrase::reset_after_wait(&dir, &new, now)?;
+                    Ok(said(Answer::Right))
+                } else {
+                    passphrase::change(&dir, &old, &new, now).map(said)
+                }
+            }
+            "forgot" => Ok(json!({ "forgot_left_secs": passphrase::forgot_start(&dir, now)? })),
+            "forgot_cancel" => {
+                passphrase::forgot_cancel(&dir)?;
+                Ok(json!({}))
+            }
+            _ => Err("unknown passphrase step".to_string()),
+        }
+    })
+    .await
+    .map_err(|e| format!("vault: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pass_names_an_entry_a_part_and_a_use() {
+        assert!(pass_for(&json!({ "id": "a", "part": "value", "action": "revealed" })).is_ok());
+        assert!(pass_for(&json!({ "id": "a", "part": "value", "action": "exported" })).is_err());
+        assert!(pass_for(&json!({ "id": "a", "action": "copied" })).is_err());
+        assert!(pass_for(&json!({ "part": "value", "action": "copied" })).is_err());
+    }
+
+    #[test]
+    fn a_typed_answer_is_refused_where_the_system_confirms() {
+        assert!(only_where_the_passphrase_is_the_way(true).is_err());
+        assert!(only_where_the_passphrase_is_the_way(false).is_ok());
+    }
+
+    #[test]
+    fn the_answer_never_carries_what_was_typed() {
+        let out = said(Answer::Wrong { free: 2, wait_secs: 0 });
+        assert_eq!(out, json!({ "confirmed": false, "wrong": true, "free": 2, "wait_secs": 0 }));
+        assert_eq!(said(Answer::Right), json!({ "confirmed": true }));
+        assert_eq!(said(Answer::Paused { wait_secs: 9 })["wait_secs"], 9);
+    }
+
+    #[test]
+    fn the_display_is_named_from_the_session() {
+        assert_eq!(display_of(Some("wayland-0"), Some("wayland")), "wayland");
+        assert_eq!(display_of(Some("wayland-0"), Some("x11")), "x11");
+        assert_eq!(display_of(None, Some("x11")), "x11");
+        assert_eq!(display_of(Some(""), None), "x11");
+    }
+}

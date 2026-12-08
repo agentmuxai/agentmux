@@ -101,6 +101,8 @@ fn waits_for_a_person(cmd: &str) -> bool {
             | "show_open_layout_dialog"
             | "vault_reveal"
             | "vault_copy"
+            | "vault_confirm_begin"
+            | "vault_confirm_answer"
             | "vault_export"
             | "vault_import"
             | "run_cli_login"

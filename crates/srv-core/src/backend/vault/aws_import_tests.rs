@@ -13,7 +13,7 @@ use super::*;
 use crate::backend::storage::vault::VaultActivityRow;
 use crate::backend::vault::history::Asker;
 use crate::backend::vault::vaults::VaultAgents;
-use crate::backend::vault::{create_in, reveal};
+use crate::backend::vault::{create_in, reveal_confirmed as reveal};
 use crate::identity::aws_broker::mint::tests::Fake;
 use crate::identity::aws_broker::mint::{RunOutput, RunError};
 

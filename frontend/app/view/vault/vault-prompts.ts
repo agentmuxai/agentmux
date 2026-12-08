@@ -32,7 +32,7 @@ export function vaultPromptNotes(platform: VaultPlatform): string[] {
     } else if (platform === "darwin") {
         notes.push("Reveal and Copy ask Touch ID, or your Mac's password, each time, to confirm it's you. A copied value clears from the clipboard after 30 seconds.");
     } else {
-        notes.push("Reveal and Copy aren't available on this system yet: there is no standard way to confirm it's you without administrator rights.");
+        notes.push("Reveal and Copy ask for your Vault passphrase each time, to confirm it's you; you choose it the first time. It only confirms you: it doesn't lock the Vault. A copied value clears from the clipboard after 30 seconds.");
     }
     notes.push("When an agent wants to fill a form field or run a command with an entry, AgentMux asks you in that agent's pane, showing the site or the command (a request with no pane on screen is listed at the top of this pane). You can allow it once, always for that site or agent, or deny it.");
     notes.push("The Vault never asks for administrator rights. Agents never see these prompts, and can't answer them.");

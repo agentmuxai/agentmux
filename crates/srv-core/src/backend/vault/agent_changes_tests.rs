@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use super::capture::{plan, Outcome};
 use super::inspect::{update_details_for, UpdateRequest};
+use super::reveal_confirmed as reveal;
 use super::*;
 use agentmux_common::api_types::{CaptureFrom, CaptureInto, CaptureRule};
 use crate::backend::storage::vault::{VaultActivityRow, VaultRow};
