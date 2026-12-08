@@ -188,6 +188,8 @@ export interface LayoutTreeSplitHorizontalAction extends LayoutTreeAction {
     // node out of the target rather than diluting the shared flex pool of
     // any other siblings. See ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md.
     sizeFraction?: number;
+    // Keep `newNode.size` as given when there is no `sizeFraction` (a size srv sent), instead of weighing it like the target.
+    keepSize?: boolean;
 }
 
 export interface LayoutTreeSplitVerticalAction extends LayoutTreeAction {
@@ -197,6 +199,7 @@ export interface LayoutTreeSplitVerticalAction extends LayoutTreeAction {
     position: "before" | "after";
     focused?: boolean;
     sizeFraction?: number;
+    keepSize?: boolean;
 }
 
 export interface ResizeNodeOperation {
