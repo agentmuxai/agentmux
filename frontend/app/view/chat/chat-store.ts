@@ -267,6 +267,8 @@ export async function sendMessage(conversation: string, text: string, replyTo?: 
             setMessages((all) => (all[conversation] ? { ...all, [conversation]: all[conversation].filter((m) => m.client_id !== client_id) } : all));
             return { ok: false, refused: e.message };
         }
+        // The files were taken from the draft: kept with the failed message so resending sends them too.
+        if (attachments.length > 0) unsentFiles.set(client_id, attachments);
         batch(() => {
             setMessages((all) =>
                 all[conversation]
@@ -279,6 +281,9 @@ export async function sendMessage(conversation: string, text: string, replyTo?: 
     }
 }
 
+/** The files of messages that failed to send (not refused), by client id, for the resend. */
+const unsentFiles = new Map<string, ChatAttachmentRef[]>();
+
 /** Sends a failed message again, as the same message in the timeline. */
 export async function resendMessage(message: ChatMessage): Promise<void> {
     const c = client();
@@ -289,7 +294,9 @@ export async function resendMessage(message: ChatMessage): Promise<void> {
         [conversation]: (all[conversation] ?? []).map((m) => (m.client_id === client_id ? { ...m, state: "sending" as const } : m)),
     }));
     try {
-        const stored = await c.post({ conversation, body, reply_to: message.reply_to, client_id });
+        const files = unsentFiles.get(client_id);
+        const stored = await c.post({ conversation, body, reply_to: message.reply_to, client_id, ...(files ? { attachments: files } : {}) });
+        unsentFiles.delete(client_id);
         setMessages((all) => ({ ...all, [conversation]: settle(all[conversation] ?? [], stored, client_id) }));
         setFailures((f) => {
             const { [client_id]: _gone, ...rest } = f;

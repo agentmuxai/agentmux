@@ -10,6 +10,7 @@
  * (an SVG is never drawn inline). Everything else is a chip the reader can save; no file is opened by itself.
  */
 
+import { CloseButton, IconButton } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { authHeaders } from "@/app/store/auth-headers";
 import { useAttachmentUrl } from "@/app/view/agent/attachments/attachment-url";
@@ -21,7 +22,7 @@ import type { ChatAttachmentDrafts, DraftFile } from "./chat-attachments";
 import "./chat-attachments.scss";
 
 /** The picture types drawn inline. The store decided the file is an image; this keeps the types a browser draws without script. */
-const RASTER = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"]);
+const RASTER = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
 /** How an attachment is shown: a picture inline, or a chip. Only a raster image is inline. */
 export function attachmentPresentation(a: Pick<ChatAttachment, "kind" | "mime">): "inline" | "chip" {
@@ -64,19 +65,17 @@ function InlineImage(props: { attachment: ChatAttachment }): JSX.Element {
 
 function FileChip(props: { attachment: ChatAttachment }): JSX.Element {
     return (
-        <span class="chat-attachment-chip">
+        <span class="chat-attachment-file">
             <i class="fa fa-file" aria-hidden="true" />
             <span class="chat-attachment-name">{props.attachment.name}</span>
             <span class="chat-attachment-size">{formatBytes(props.attachment.size)}</span>
-            <button
-                type="button"
+            <IconButton
                 class="chat-attachment-save"
-                aria-label={t("chat.attach.save", { name: props.attachment.name })}
-                title={t("chat.attach.save", { name: props.attachment.name })}
-                onClick={() => void saveAttachment(props.attachment)}
-            >
-                <i class="fa fa-download" aria-hidden="true" />
-            </button>
+                density="compact"
+                icon="download"
+                label={t("chat.attach.save", { name: props.attachment.name })}
+                onClick={() => saveAttachment(props.attachment)}
+            />
         </span>
     );
 }
@@ -111,20 +110,17 @@ export function ChatDraftTray(props: { conversation: string; drafts: ChatAttachm
             <div class="chat-attachments chat-attachments--draft">
                 <For each={props.drafts.files(props.conversation)}>
                     {(f) => (
-                        <span class="chat-attachment-chip" data-status={f.status}>
+                        <span class="chat-attachment-file" data-status={f.status}>
                             <i class="fa fa-paperclip" aria-hidden="true" />
                             <span class="chat-attachment-name">{f.name}</span>
                             <span class="chat-attachment-size">{formatBytes(f.size)}</span>
                             <Show when={draftStatusText(f)}>{(text) => <span class="chat-attachment-status">{text()}</span>}</Show>
-                            <button
-                                type="button"
-                                class="chat-attachment-save"
-                                aria-label={t("chat.attach.remove", { name: f.name })}
-                                title={t("chat.attach.remove", { name: f.name })}
+                            <CloseButton
+                                class="chat-attachment-remove"
+                                size="sm"
+                                label={t("chat.attach.remove", { name: f.name })}
                                 onClick={() => props.drafts.remove(props.conversation, f.key)}
-                            >
-                                <i class="fa fa-xmark" aria-hidden="true" />
-                            </button>
+                            />
                         </span>
                     )}
                 </For>
@@ -148,15 +144,7 @@ export function ChatAttachButton(props: { onPick: (files: File[]) => void }): JS
                     e.currentTarget.value = "";
                 }}
             />
-            <button
-                type="button"
-                class="chat-attach-button"
-                aria-label={t("chat.attach.button")}
-                title={t("chat.attach.button")}
-                onClick={() => input?.click()}
-            >
-                <i class="fa fa-paperclip" aria-hidden="true" />
-            </button>
+            <IconButton class="chat-attach-button" icon="paperclip" label={t("chat.attach.button")} onClick={() => input?.click()} />
         </>
     );
 }

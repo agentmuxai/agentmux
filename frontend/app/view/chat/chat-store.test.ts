@@ -158,6 +158,20 @@ describe("the chat store", () => {
         expect(chatFailures()[failed.client_id!]).toBeUndefined();
     });
 
+    it("sends the files of a failed message again with it", async () => {
+        await loadMessages("gen");
+        const real = fake.post;
+        const refs = [{ hash: "b".repeat(64), name: "notes.pdf" }];
+        fake.post = () => Promise.reject(new Error("offline"));
+        await sendMessage("gen", "", undefined, refs);
+        const [failed] = messagesOf("gen");
+        const seen: ChatPostRequest[] = [];
+        fake.post = (r) => (seen.push(r), real({ ...r, body: r.body || "(files)" }));
+        await resendMessage(failed);
+        expect(seen[0]).toMatchObject({ attachments: refs });
+        expect(messagesOf("gen")[0].state).toBe("delivered");
+    });
+
     it("does not send an empty or an over-long message", async () => {
         expect(await sendMessage("gen", "   ")).toEqual({ ok: false, refused: "empty" });
         expect(await sendMessage("gen", "x".repeat(8 * 1024 + 1))).toEqual({ ok: false, refused: "too-long" });

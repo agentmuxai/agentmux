@@ -48,6 +48,7 @@ export function messageFromWire(wire: WireMessage, known: Map<string, ChatPrinci
         state: wire.state,
         reactions: wire.reactions.map((r) => ({ emoji: r.emoji, by: reactionPeople(r.by, known) })),
         via: wire.via ?? undefined,
+        attachments: wire.attachments?.length ? wire.attachments : undefined,
     };
 }
 
@@ -127,7 +128,7 @@ export function createRpcChatClient(): ChatClient {
                     reply_to: request.reply_to ?? null,
                     client_id: request.client_id,
                     mentions: [],
-                    attachments: [],
+                    attachments: request.attachments ?? [],
                 });
                 return { ...messageFromWire(stored, known), client_id: request.client_id };
             } catch (e) {

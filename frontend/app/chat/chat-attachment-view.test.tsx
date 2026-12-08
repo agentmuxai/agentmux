@@ -96,8 +96,8 @@ describe("ChatDraftTray", () => {
         drafts.add("c", [{ name: "a.txt", size: 5 } as File]);
         const { container } = render(() => <ChatDraftTray conversation="c" drafts={drafts} />);
         expect(container.querySelector(".chat-attachment-name")?.textContent).toBe("a.txt");
-        expect(container.querySelector(".chat-attachment-chip")?.getAttribute("data-status")).toBe("uploading");
-        (container.querySelector("button.chat-attachment-save") as HTMLButtonElement).click();
-        expect(container.querySelector(".chat-attachment-chip")).toBeNull();
+        expect(container.querySelector(".chat-attachment-file")?.getAttribute("data-status")).toBe("uploading");
+        (container.querySelector("button.chat-attachment-remove") as HTMLButtonElement).click();
+        expect(container.querySelector(".chat-attachment-file")).toBeNull();
     });
 });
