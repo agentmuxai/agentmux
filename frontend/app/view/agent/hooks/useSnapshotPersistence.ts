@@ -58,13 +58,35 @@ const SNAPSHOT_INTERVAL_MS = 30_000;
 /** Writes a recycle's flush makes while the user keeps changing the overlay. */
 const FLUSH_PASSES = 5;
 
+/** The overlay fields the change check reads, in the order of the array it builds. */
+const OVERLAY_FIELDS = ["collapsedNodes", "pinnedNodes", "filter", "scrollPosition", "detailsOpen"];
+
+function setEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+    if (a.size !== b.size) return false;
+    for (const v of a) if (!b.has(v)) return false;
+    return true;
+}
+
+/** Whether an overlay field holds the same value as before: sets by members, the filter by its flags. */
+function overlayFieldEqual(a: unknown, b: unknown): boolean {
+    if (a === b) return true;
+    if (a instanceof Set && b instanceof Set) return setEqual(a, b);
+    if (a && b && typeof a === "object" && typeof b === "object" && !(a instanceof Set) && !(b instanceof Set)) {
+        const ka = Object.keys(a);
+        if (ka.length !== Object.keys(b).length) return false;
+        return ka.every((k) => (a as Record<string, unknown>)[k] === (b as Record<string, unknown>)[k]);
+    }
+    return false;
+}
+
 /** Every mounted pane's "write now if dirty" (c); resolves why its latest snapshot isn't stored, or null when it is. */
 const flushers = new Set<() => Promise<string | null>>();
 
 /**
  * Write every pane's pending snapshot now. Resolves one line per pane whose
- * latest snapshot is not stored (which pane, and a write that failed or an
- * overlay that kept changing): a recycle must not reload then. Empty when all are.
+ * latest snapshot is not stored (which pane, and why its write failed):
+ * a recycle must not reload then. Empty when all are. A pane whose overlay keeps changing
+ * is stored once its last write landed.
  */
 export async function unsavedPaneSnapshots(): Promise<string[]> {
     const problems = await Promise.all([...flushers].map((flush) => flush()));
@@ -199,12 +221,23 @@ export function useSnapshotPersistence(opts: UseSnapshotPersistenceOptions): voi
     // The overlay changes without the nodes changing (collapsing or pinning a
     // row, the filter, details), and was otherwise never saved by the interval.
     // Only the saved fields count (`heldOpenNodes` is not saved: a restored pane
-    // opens every row closed). Each update replaces the changed field, so identity is enough.
+    // opens every row closed). A field counts as changed by its value: a streaming
+    // pane replaces a set or the filter with an equal copy (the live feed's roll-off,
+    // a view switch), and that is no change a write could capture.
     let lastOverlay: unknown[] | undefined;
+    // The fields that changed since the last write began, for the flush's log line.
+    let changedFields = new Set<string>();
     createEffect(() => {
         const ds = opts.getAtoms().documentStateAtom[0]();
         const overlay = [ds?.collapsedNodes, ds?.pinnedNodes, ds?.filter, ds?.scrollPosition, opts.getDetailsOpen()];
-        if (lastOverlay && overlay.some((v, i) => v !== lastOverlay![i])) dirty = overlayDirty = true;
+        if (lastOverlay) {
+            overlay.forEach((v, i) => {
+                if (!overlayFieldEqual(v, lastOverlay![i])) {
+                    changedFields.add(OVERLAY_FIELDS[i]);
+                    dirty = overlayDirty = true;
+                }
+            });
+        }
         lastOverlay = overlay;
     });
     if (typeof window !== "undefined") {
@@ -223,20 +256,29 @@ export function useSnapshotPersistence(opts: UseSnapshotPersistenceOptions): voi
     }, SNAPSHOT_INTERVAL_MS);
     onCleanup(() => clearInterval(snapshotInterval));
     // For a recycle: write until a write captured the latest overlay. A change
-    // made while a write is in flight would otherwise miss it. Bounded, and
-    // false when the overlay keeps changing, so the recycle waits.
+    // made while a write is in flight would otherwise miss it. Bounded: a pane
+    // whose overlay changes on every write (a streaming pane) is saved once its
+    // last write landed. What a reload then loses is the few seconds of change after
+    // that write; declining the recycle instead let a renderer grow to 10 GB.
+    // Only a failed write is "not saved".
     const flush = async (): Promise<string | null> => {
         const who = `block ${opts.blockId.slice(0, 8)} agent ${opts.definitionId.slice(0, 8)}`;
         for (let pass = 0; pass < FLUSH_PASSES; pass++) {
             if (dirty || overlayDirty) {
                 dirty = overlayDirty = false;
+                changedFields = new Set();
                 writeSnapshotNow();
             }
             await inFlightSnapshot;
             if (!lastWriteOk) return `${who}: write failed: ${lastWriteError}`;
             if (!overlayDirty) return null;
         }
-        return `${who}: overlay kept changing through ${FLUSH_PASSES} writes`;
+        opts.log(
+            "history",
+            `${who}: overlay kept changing through ${FLUSH_PASSES} writes (${[...changedFields].join(", ")}); the last write was stored`,
+            "warn"
+        );
+        return null;
     };
     flushers.add(flush);
     onCleanup(() => flushers.delete(flush));
