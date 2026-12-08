@@ -5,8 +5,9 @@
 # Usage:  check-arch-package-matches-deb.sh <agentmux-<v>-1-x86_64.pkg.tar.zst> <AgentMux_<v>_amd64.deb>
 # Needs:  dpkg-deb, zstd, tar (an Ubuntu runner has them; `sudo apt-get install zstd` where not).
 #
-# Compared: the set of files and links (directories and the package metadata files do not count), the content of the /usr/bin/agentmux
-# wrapper, and the mode of every file. Not compared: owners, times, and the package's own metadata.
+# Compared: the set of files and links (directories and the package metadata files do not count), the mode and the SHA-256 of every file
+# (the package is built from the same tarball, so a bad container or mirror cannot change a binary unseen), and the target of every link.
+# Not compared: owners, times, and the package's own metadata. A file that differs on purpose goes on ALLOWED_TO_DIFFER below, by path.
 # Exit: 0 they match; 1 they differ (the difference is printed); 2 bad arguments or a missing tool.
 set -euo pipefail
 
@@ -22,33 +23,29 @@ tar --zstd -xf "$PKG" -C "$T/arch"
 dpkg-deb -x "$DEB" "$T/deb"
 rm -f "$T"/arch/.PKGINFO "$T"/arch/.MTREE "$T"/arch/.BUILDINFO "$T"/arch/.INSTALL "$T"/arch/.CHANGELOG
 
-# "<mode> <path>" for every file, "link <path> -> <target>" for every link.
+# "<mode> <sha256> <path>" for every file, "link <path> -> <target>" for every link.
 listing() {
     (cd "$1" && find . \( -type f -o -type l \) -print0 | sort -z | while IFS= read -r -d '' p; do
-        if [ -L "$p" ]; then echo "link ${p#.} -> $(readlink "$p")"; else echo "$(stat -c '%a' "$p") ${p#.}"; fi
+        if [ -L "$p" ]; then echo "link ${p#.} -> $(readlink "$p")"; else echo "$(stat -c '%a' "$p") $(sha256sum "$p" | cut -d' ' -f1) ${p#.}"; fi
     done)
 }
-listing "$T/arch" > "$T/arch.txt"
-listing "$T/deb" > "$T/deb.txt"
+# Paths that differ between the two on purpose, one per line. None today: the desktop entries are made from the same templates with the
+# same channel and version, and the wrapper is the same text. Add a path here only with the reason beside it.
+ALLOWED_TO_DIFFER=()
 
-rc=0
+drop_allowed() {
+    local p
+    if [ "${#ALLOWED_TO_DIFFER[@]}" = 0 ]; then cat; return; fi
+    local args=()
+    for p in "${ALLOWED_TO_DIFFER[@]}"; do args+=(-e " $p\$" -e " ${p} -> "); done
+    grep -v "${args[@]}" || true
+}
+listing "$T/arch" | drop_allowed > "$T/arch.txt"
+listing "$T/deb" | drop_allowed > "$T/deb.txt"
+
 if ! diff -u "$T/deb.txt" "$T/arch.txt" > "$T/diff.txt"; then
-    echo "check-arch-package-matches-deb: the Arch package and the .deb differ ('-' the .deb only, '+' the Arch package only):" >&2
+    echo "check-arch-package-matches-deb: the Arch package and the .deb differ ('-' the .deb only, '+' the Arch package only; mode, SHA-256, path):" >&2
     cat "$T/diff.txt" >&2
-    rc=1
+    exit 1
 fi
-if ! cmp -s "$T/deb/usr/bin/agentmux" "$T/arch/usr/bin/agentmux"; then
-    echo "check-arch-package-matches-deb: the /usr/bin/agentmux wrapper differs:" >&2
-    diff -u "$T/deb/usr/bin/agentmux" "$T/arch/usr/bin/agentmux" >&2 || true
-    rc=1
-fi
-# The desktop entries are made from the same templates; only the window class may differ (the .deb takes the channel from its own build).
-for f in usr/share/applications/agentmux.desktop usr/share/applications/agentmux-links.desktop; do
-    if ! diff -q <(sed 's/^StartupWMClass=.*//' "$T/deb/$f") <(sed 's/^StartupWMClass=.*//' "$T/arch/$f") >/dev/null; then
-        echo "check-arch-package-matches-deb: $f differs:" >&2
-        diff -u "$T/deb/$f" "$T/arch/$f" >&2 || true
-        rc=1
-    fi
-done
-[ "$rc" = 0 ] && echo "check-arch-package-matches-deb: the same $(wc -l < "$T/deb.txt" | tr -d ' ') files at the same paths and modes"
-exit "$rc"
+echo "check-arch-package-matches-deb: the same $(wc -l < "$T/deb.txt" | tr -d ' ') files and links, byte for byte, at the same paths and modes"

@@ -3,7 +3,7 @@ name: build-arch-package
 # Builds the Arch Linux package (agentmux-<v>-1-x86_64.pkg.tar.zst, for Arch, Omarchy, Manjaro and EndeavourOS) from a release's portable
 # tarball, in an archlinux container, with makepkg and packaging/arch/PKGBUILD (scripts/build-arch-package.sh does the work and proves the
 # package: namcap, an install, ldd on every binary, `agentmux --version`). The package is compared with the same release's .deb (same files,
-# same paths, same modes) and uploaded as the artifact `linux-arch`, which release-core.yml publishes with the other Linux files and the
+# same paths, same modes, same bytes) and uploaded as the artifact `linux-arch`, which release-core.yml publishes with the other Linux files and the
 # signed manifest lists. It is not signed here: the repository job signs it (docs/specs/SPEC_PACMAN_REPOSITORY_FOR_ARCH_AND_OMARCHY_2026_12_08.md).
 #
 # Two ways in:
@@ -48,6 +48,10 @@ jobs:
       contents: write   # `gh release upload`, when a release tag is given
     env:
       WORK: ${{ github.workspace }}/arch-work
+      # The container the package is built in, pinned by digest: it installs from the mirrors with `pacman -Syu`, in a job that can upload to
+      # the release (the token never enters the container). This is archlinux:base-20261206.0.635019 (also `latest` on 2026-12-08). Bump it
+      # on purpose, with the tag and date, never by following `latest`.
+      ARCH_IMAGE: archlinux@sha256:7ce4d7b3fadf988721f261c0905557907eaa30f6edc3ada279b0515cdfe567bc
     steps:
       - name: Resolve inputs
         id: in
@@ -98,7 +102,7 @@ jobs:
           TARBALL="$(ls "$WORK"/in/AgentMux_*_amd64-portable.tar.xz)"
           DEB="$(ls "$WORK"/in/AgentMux_*_amd64.deb)"
           mkdir -p "$WORK/out"
-          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -v "$WORK:/work" archlinux:latest \
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -v "$WORK:/work" "$ARCH_IMAGE" \
             bash /repo/scripts/build-arch-package.sh "/work/in/$(basename "$TARBALL")" /work/out
           PKG="$(ls "$WORK"/out/agentmux-*-1-x86_64.pkg.tar.zst)"
           echo "pkg=$PKG" >> "$GITHUB_ENV"

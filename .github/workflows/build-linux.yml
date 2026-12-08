@@ -455,7 +455,7 @@ jobs:
   arch-package:
     name: Linux x86_64 — Arch package
     needs: build
-    uses: agentmuxai/agentmux/.github/workflows/build-arch-package.yml@main
+    uses: ./.github/workflows/build-arch-package.yml
     with:
       ref: ${{ needs.build.outputs.ref }}
       release-tag: ${{ needs.build.outputs.release_tag }}
