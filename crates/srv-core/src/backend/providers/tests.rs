@@ -484,19 +484,21 @@ mod transcript_retention_tests {
     }
 
     #[test]
-    fn the_retention_stays_forever_until_the_flag_is_on() {
-        assert_eq!(transcript_retention_days(&extra(&[])), 36_500);
-        assert_eq!(transcript_retention_days(&extra(&[("agent:rawsessionidledays", serde_json::json!(3))])), 36_500);
+    fn the_retention_stays_forever_until_the_history_is_proved() {
+        assert_eq!(transcript_retention_days(&extra(&[]), false), 36_500, "the sweep is on by default, but nothing is proved yet");
+        assert_eq!(transcript_retention_days(&extra(&[("agent:rawsessionidledays", serde_json::json!(3))]), false), 36_500);
+        let off = extra(&[("history:sessionfilesweep", serde_json::json!(false))]);
+        assert_eq!(transcript_retention_days(&off, true), 36_500, "a sweep turned off keeps the retention forever");
     }
 
     #[test]
-    fn with_the_flag_on_the_retention_is_the_idle_limit_plus_30() {
+    fn with_the_history_proved_the_retention_is_the_idle_limit_plus_30() {
         let on = |idle: Option<serde_json::Value>| {
             let mut e = extra(&[("history:sessionfilesweep", serde_json::json!(true))]);
             if let Some(v) = idle {
                 e.insert("agent:rawsessionidledays".to_string(), v);
             }
-            transcript_retention_days(&e)
+            transcript_retention_days(&e, true)
         };
         assert_eq!(on(None), 37, "the default idle limit is 7");
         assert_eq!(on(Some(serde_json::json!(3))), 33);

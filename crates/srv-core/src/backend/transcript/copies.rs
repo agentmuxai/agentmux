@@ -519,6 +519,15 @@ pub struct Summary {
     pub placed_recovered: usize,
 }
 
+impl Summary {
+    /// Whether every copy was settled: a real pass in which no copy failed and none was left for later (a copy written
+    /// lately, one with a reply in progress, one of a damaged zone, one that changed while read, or one the pass never
+    /// reached because it was stopped). Only then does the pass say the store holds what the copies held.
+    pub fn settled(&self) -> bool {
+        !self.dry_run && self.failed == 0 && self.waiting == 0
+    }
+}
+
 pub fn summarize(reports: &[Report], dry_run: bool) -> Summary {
     let mut s = Summary { dry_run, blocks: reports.len(), ..Summary::default() };
     for r in reports {
@@ -565,13 +574,16 @@ pub fn pass(own: &FileStore, mstore: &Store, opts: &Options, stop: &AtomicBool) 
         Ok(b) => b,
         Err(e) => {
             tracing::warn!(error = %e, "history copies: the blocks could not be listed");
-            return None;
+            // Not "there are no copies": no copy was checked, so the pass proves nothing.
+            return Some(vec![Report::new("", Outcome::Failed("the blocks could not be listed".to_string()))]);
         }
     };
     let run = Run { own, global, opts: *opts, stop };
     let mut reports = Vec::new();
     for (block, def) in blocks {
         if stop.load(Ordering::Relaxed) {
+            // The blocks from here on were never reached: the pass is not complete.
+            reports.push(Report::new("", Outcome::Stopped));
             break;
         }
         let report = run.reconcile(&block, &def);

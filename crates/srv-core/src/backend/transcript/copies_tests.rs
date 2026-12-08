@@ -288,6 +288,26 @@ fn a_pass_summary_counts_and_names_nothing() {
 }
 
 #[test]
+fn a_pass_settles_only_when_no_copy_failed_or_was_left_for_later() {
+    let r = |outcome| Report { block: "b".into(), outcome, bytes: 0, kept: 0, missing: 0, placed: Placed::No };
+    let ok = [r(Outcome::Deleted), r(Outcome::Nothing)];
+    assert!(summarize(&ok, false).settled());
+    assert!(summarize(&[], false).settled(), "no copy at all: nothing is unproven");
+    assert!(!summarize(&ok, true).settled(), "a dry run proves nothing");
+    for left in [
+        Outcome::Failed("x".into()),
+        Outcome::Recent,
+        Outcome::LiveFile,
+        Outcome::Damaged,
+        Outcome::Changed,
+        Outcome::Stopped,
+    ] {
+        let mut reports = ok.to_vec();
+        reports.push(r(left.clone()));
+        assert!(!summarize(&reports, false).settled(), "{left:?} leaves a copy unproven");
+    }
+}
+#[test]
 fn an_agent_with_an_archive_and_a_new_empty_session_does_not_take_the_copy_as_its_current_conversation() {
     let s = stores();
     put(&s.own, BLOCK, &lines(0..3));

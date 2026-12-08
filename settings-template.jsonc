@@ -623,9 +623,10 @@
 
     // Remove the files of an agent's ended Claude sessions (it moved to another session, or its
     // newest session went unused for agent:rawsessionidledays) once the history AgentMux keeps
-    // is proved to hold what they hold. Off until the history migration turns it on. See
+    // is proved to hold what they hold. On unless you turn it off; a session whose files the
+    // history does not provably hold is left alone. See
     // docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 5.4.
-    // "history:sessionfilesweep": false,
+    // "history:sessionfilesweep": true,
 
     // Write a table beside the history store that lists the Claude session files no segment log
     // names, with each one's size and age and why it can or cannot be removed, and log the
@@ -635,9 +636,10 @@
 
     // Rewrite each agent's saved conversation into its compact form in the background (the
     // streaming fragments are removed; every other line is kept byte for byte), one file at a
-    // time, never editing the old file in place. Off until the history changes have soaked. See
+    // time, never editing the old file in place. On unless you turn it off; a conversation that
+    // fails a check is left as it was. See
     // docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 9.
-    // "history:compactmigrate": false,
+    // "history:compactmigrate": true,
 
     // Run the compact-form rewrite as a check only: read every agent's saved conversation, plan
     // and verify the result, write nothing, and log counts. Runs without
