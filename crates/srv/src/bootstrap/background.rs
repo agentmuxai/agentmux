@@ -184,7 +184,7 @@ fn prune_stale_shell_integration(current_base: std::path::PathBuf) {
 /// A Groq key left in settings.json as plain text goes into the Vault, and the setting becomes a `vault:<id>`
 /// reference (#47636). Decided from the value alone each start, so it runs once in practice and never leaves a
 /// marker. In the background: the Vault's seal key may need the OS keychain.
-fn move_voice_key_into_vault(identity_store: &Arc<Store>) {
+pub(crate) fn move_voice_key_into_vault(identity_store: &Arc<Store>) {
     let store = identity_store.clone();
     std::thread::spawn(move || {
         let path = backend::config_watcher_fs::resolve_settings_dir().join("settings.json");
@@ -573,7 +573,7 @@ fn warm_agent_clis(mstore: &Arc<Store>) {
 
 /// Ends the provider sessions an agent has left or let go idle: proves the history holds what their files hold, then
 /// removes the files by session id. It reads the switch and the idle limit each time and does nothing while the
-/// switch is off (`history:sessionfilesweep`, off until the history migration turns it on).
+/// switch is off (`history:sessionfilesweep`, on unless set to false).
 fn start_provider_session_sweep(mstore: &Arc<Store>, config: &Arc<wconfig::ConfigState>) {
     let (mstore, config) = (Arc::clone(mstore), Arc::clone(config));
     let flag = Arc::clone(&config);
@@ -672,6 +672,8 @@ fn start_history_compact_migration(config: &Arc<wconfig::ConfigState>, mstore: &
             watcher.abort();
             match ran {
                 Ok((Some(summary), copies)) => {
+                    // A pass that settled every zone is what lets Claude's own retention be lowered (providers.rs).
+                    backend::transcript::migrate_run::record_pass(&summary, copies.as_ref());
                     tracing::info!(?summary, "history compact migration pass complete");
                     if let Some(copies) = copies {
                         tracing::info!(?copies, "history per-channel copies pass complete");

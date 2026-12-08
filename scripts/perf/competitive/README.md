@@ -13,7 +13,7 @@ machine, and only against products whose terms have been read: `core/config.mjs`
 
 | Folder | What it holds | State |
 |---|---|---|
-| `core/` | statistics and the claim rule (`stats.mjs`), the result-file checker (`schema.mjs`), when a run counts (`validity.mjs`), the result store and monthly summary (`results.mjs`), the configuration loader and the terms gate (`config.mjs`), the adapter contract (`adapter.mjs`), which processes belong to a product (`tree.mjs`), memory sampling (`memory.mjs`), one run of a product: launch markers, memory states and growth (`runner.mjs`) | built, tested against fakes |
+| `core/` | statistics and the claim rule (`stats.mjs`), the result-file checker (`schema.mjs`), when a run counts (`validity.mjs`), the result store and monthly summary (`results.mjs`), the configuration loader and the terms gate (`config.mjs`), the adapter contract (`adapter.mjs`), which processes belong to a product (`tree.mjs`), memory sampling (`memory.mjs`), one run of a product: launch markers, memory states and growth (`runner.mjs`), the monthly report's tables, claims, trend and flags (`report.mjs`) | built, tested against fakes |
 | `schema/` | `run.schema.json`, `summary.schema.json` | built |
 | `config/` | `products.json` with each product's terms record, `profiles.json`, `hosts.example.json` (the real hosts file is kept private with the results) | built |
 | `platform/` | `driver.mjs` is the interface every operating system's driver implements; `watcher.mjs` is what the drivers share (the screen watcher's waiting, the tree's process list for it, ending a tree deepest first); `index.mjs` picks the driver by the hosts file's `os`; one driver per system | the interface, the Windows driver (`windows.mjs`, with its `windows/probe.ps1` helper) and the macOS driver (`macos.mjs`, with its `macos/probe.swift` helper, compiled on the host on first use); the Linux driver later |
@@ -55,6 +55,14 @@ One JSON file per run, validated against `schema/run.schema.json`, stored as
 `results/<yyyy-mm>/<host-id>/<product>/<run-id>.json`; `core/results.mjs` writes the month's `summary.json` from them and
 nobody edits it. Results are kept in a private location, not in this repository; what is published from them is a decision
 made after the data is in.
+
+## Report
+
+`report.mjs` turns a month of stored results into `report.md` and `report.json`: one table set per platform and kind (load, memory, growth), the sentences the claim rule allows between AgentMux and each other product of the same kind, the trend against the month before, and the flags (a clear rise of AgentMux's own numbers, AgentMux behind a rival, invalid or too few runs, a product or host that went missing, results for a product whose terms bar it). A difference is shown as how many times the larger is the smaller, and only when the claim rule allows it. It reads results and writes one report; it never runs a product.
+
+```
+node scripts/perf/competitive/report.mjs --results <results folder> --month 2026-12 [--out <folder>]
+```
 
 ## Tests
 

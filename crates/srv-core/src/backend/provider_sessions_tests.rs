@@ -153,12 +153,14 @@ fn a_session_in_a_home_agentmux_does_not_own_is_not_looked_at() {
 #[test]
 fn the_policy_reads_its_settings_with_the_limits() {
     let m = |k: &str, v: serde_json::Value| HashMap::from([(k.to_string(), v)]);
-    assert_eq!(Policy::from_extra(&HashMap::new()), Policy { enabled: false, idle_days: 7 });
+    assert_eq!(Policy::from_extra(&HashMap::new()), Policy { enabled: true, idle_days: 7 });
     assert_eq!(Policy::from_extra(&m(KEY_IDLE_DAYS, json!(0))).idle_days, 1);
     assert_eq!(Policy::from_extra(&m(KEY_IDLE_DAYS, json!(99))).idle_days, 30);
     assert_eq!(Policy::from_extra(&m(KEY_IDLE_DAYS, json!(3.9))).idle_days, 3);
     assert_eq!(Policy::from_extra(&m(KEY_IDLE_DAYS, json!("soon"))).idle_days, 7);
     assert!(Policy::from_extra(&m(KEY_SWEEP, json!(true))).enabled);
+    assert!(!Policy::from_extra(&m(KEY_SWEEP, json!(false))).enabled, "an explicit false turns it off");
+    assert!(!Policy::from_extra(&m(KEY_SWEEP, json!("yes"))).enabled, "a mistyped value is off");
 }
 
 #[test]
@@ -775,7 +777,12 @@ fn the_report_runs_only_when_asked_for() {
     let mut sweep_only = HashMap::new();
     sweep_only.insert(KEY_SWEEP.to_string(), json!(true));
     assert!(!report_enabled(&sweep_only));
-    assert!(!Policy::from_extra(&extra).enabled);
+    // The report's own switch does not touch the sweep: the sweep follows its own default (on).
+    assert!(Policy::from_extra(&extra).enabled);
+    let mut sweep_off = HashMap::new();
+    sweep_off.insert(KEY_SWEEP.to_string(), json!(false));
+    sweep_off.insert(KEY_REPORT.to_string(), json!(true));
+    assert!(!Policy::from_extra(&sweep_off).enabled, "the report does not turn the sweep on");
 }
 
 #[test]

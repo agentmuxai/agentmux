@@ -454,6 +454,20 @@ $browser-nav-stack-below: 388px;
         gap: var(--space-2);
     }
 
+    // The person answered: the banner is fading out (opacity, on the compositor) and takes no more clicks; once it has
+    // faded it leaves the layout.
+    &--answering {
+        pointer-events: none;
+    }
+
+    &--gone {
+        display: none;
+    }
+
+    .browser-attention-error {
+        color: var(--error-text-color);
+    }
+
     // Why a navigation stopped: information, not a question, so it stays
     // quieter than one (REPORT_BROWSER_PANE_BLANK_AFTER_BLOCKED_SIGN_IN_REDIRECT_RCA_2026_10_16.md §6.2).
     &[data-kind="notice"] {

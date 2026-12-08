@@ -274,7 +274,7 @@ export function AddressInput(props: {
  */
 export function LoadMark(props: { model: BrowserViewModel }): JSX.Element {
     return (
-        <div class="browser-load-mark" classList={{ "is-loading": props.model.loadingAtom() }} aria-hidden="true">
+        <div class="browser-load-mark" classList={{ "is-loading": props.model.loadingAtom() || props.model.answeringAtom() }} aria-hidden="true">
             <BrainSpinner />
         </div>
     );

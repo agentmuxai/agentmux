@@ -95,6 +95,15 @@ describe("the RPC chat client", () => {
         expect(stored).toMatchObject({ id: "01B", client_id: "pane-1" });
     });
 
+    it("sends the files a post names, and shows the files a stored message carries", async () => {
+        const client = createRpcChatClient();
+        const file = { hash: "c".repeat(64), name: "a.png", mime: "image/png", size: 10, kind: "image" };
+        h.post.mockResolvedValue(wireMessage({ id: "01C", author: me, attachments: [file] }));
+        const stored = await client.post({ conversation: "c1", body: "", client_id: "pane-2", attachments: [{ hash: file.hash, name: file.name }] });
+        expect(h.post).toHaveBeenCalledWith({}, expect.objectContaining({ attachments: [{ hash: file.hash, name: file.name }] }));
+        expect(stored.attachments).toEqual([file]);
+    });
+
     it("says a turned-down post is a refusal, and a post that did not get through is not", async () => {
         const client = createRpcChatClient();
         h.post.mockRejectedValueOnce(new Error("this message looks like it holds a credential"));

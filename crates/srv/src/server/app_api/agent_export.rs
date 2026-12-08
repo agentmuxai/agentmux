@@ -76,8 +76,18 @@ async fn run(state: &AppState, caller: Option<&Caller>, req: ExportRequest) -> R
     let actor = actor_of(state, caller, "export")?;
     let named = req.agent.clone().unwrap_or_else(|| actor.uid().to_string());
     match run_as(state, &actor, req).await {
-        Ok(body) => {
+        Ok(mut body) => {
             audit(state, &actor, &named, true, None, &format!("wrote {}", body["path"].as_str().unwrap_or("")));
+            // A container agent reads the file where its container sees its working folder, not where the host keeps it.
+            if !actor.is_person() {
+                let def = state.mstore.agent_def_get(actor.uid()).ok().flatten();
+                if let Some(def) = def.filter(|d| d.runtime().is_container()) {
+                    let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&def.working_directory, &def.name));
+                    if let Some(inside) = body["path"].as_str().and_then(|host| container_path_for(&base, host)) {
+                        body["path"] = json!(inside);
+                    }
+                }
+            }
             Ok(body)
         }
         Err(r) => {
@@ -123,13 +133,6 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
     }
     // The file is written on this computer for the agent the person named, not for the agent that signs for them.
     let writer = if actor.is_person() { &target } else { &caller_def };
-    if writer.runtime() != crate::backend::runtime_adapter::RuntimeKind::Host {
-        return Err(refuse(
-            StatusCode::FORBIDDEN,
-            "a container agent has no folder on this computer to write the file to; exporting from a container agent arrives with the container step of the move build. Ask an agent that runs natively, or the person in My Agents.",
-        ));
-    }
-
     if req.hand_over && !actor.is_person() && target.id == actor.uid() {
         return Err(refuse(
             StatusCode::CONFLICT,
@@ -186,7 +189,8 @@ async fn write_archive(
     let internal = |e: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}"));
     let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&caller_def.working_directory, &caller_def.name));
     let stamp = agentmux_common::time::now_ms();
-    let file = resolve_output(&base, to, &format!("{}-{stamp}.{EXTENSION}", target.slug))?;
+    let to = to.map(|t| host_path_for(caller_def, &base, t));
+    let file = resolve_output(&base, to.as_deref(), &format!("{}-{stamp}.{EXTENSION}", target.slug))?;
 
     let (instance_id, host_hint, key) = match crate::backend::storage::wan_identity::global().and_then(|w| w.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok()) {
         Some(i) => (i.instance_id, i.host_hint, Some(i.private_key)),
@@ -392,6 +396,30 @@ pub(crate) fn resolve_output(base: &Path, to: Option<&str>, default_name: &str) 
         return Err(refuse(StatusCode::CONFLICT, format!("{} exists; Agents export never overwrites: choose another name", file.display())));
     }
     Ok(file)
+}
+
+/// Where a container agent's working folder appears in its container. The folder is bound there, so a path under it is the
+/// same file on both sides.
+const IN_CONTAINER: &str = crate::backend::container::CONTAINER_WORKSPACE_DIR;
+
+/// `path` as the caller wrote it, as the host sees it: a container agent names its files as its container does (`/workspace/...`),
+/// and the same file is under its working folder on the host. Any other path, and any path of a host agent, is unchanged.
+pub(crate) fn host_path_for(caller: &crate::backend::storage::AgentDefinition, base: &Path, path: &str) -> String {
+    if !caller.runtime().is_container() {
+        return path.to_string();
+    }
+    let path = path.trim();
+    match path.strip_prefix(IN_CONTAINER) {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => base.join(rest.trim_start_matches('/')).to_string_lossy().into_owned(),
+        _ => path.to_string(),
+    }
+}
+
+/// The reverse: the file at host path `host` under `base`, as the container names it. `None` when it is not under `base`.
+pub(crate) fn container_path_for(base: &Path, host: &str) -> Option<String> {
+    let rest = Path::new(host).strip_prefix(base).ok()?;
+    let rest: Vec<String> = rest.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    Some(format!("{IN_CONTAINER}/{}", rest.join("/")))
 }
 
 /// The archive to read: `file` under `base` (relative, or absolute inside it), an existing regular `.abf` file, reached by

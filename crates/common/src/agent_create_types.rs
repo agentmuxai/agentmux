@@ -83,6 +83,9 @@ pub struct ImportAgentRequest {
     /// The agent's name here; absent, its own (a copy gets " copy" after it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Where it runs here: `native` or `container`. Absent: as it ran where it was written. A change of runtime is never implied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
     /// Read and check the archive and say what would be made; make nothing and ask no one.
     #[serde(default)]
     pub dry_run: bool,

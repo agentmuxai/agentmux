@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
     hostInfo: (async () => ({})) as () => Promise<unknown>,
     written: [] as string[],
     loads: 0,
+    facts: null as unknown,
     clipboardFails: false,
     offer: null as null | { state: string; version: string; message: string; checkedMs: number },
 }));
@@ -31,6 +32,7 @@ vi.mock("@/store/global", () => ({
     isDev: () => false,
     settingsAtom: () => h.settings,
 }));
+vi.mock("./host-facts", () => ({ useHostFacts: () => () => h.facts }));
 vi.mock("@/util/clipboard", () => ({
     writeText: async (text: string) => {
         if (h.clipboardFails) throw new Error("no clipboard");
@@ -55,6 +57,7 @@ beforeEach(() => {
     h.settings = { "update:autodownload": false };
     h.hostInfo = async () => ({ hostname: "NARKO", dataDir: "C:\\data" });
     h.written = [];
+    h.facts = null;
     h.clipboardFails = false;
     h.loads = 0;
     setUpdateSignal({ state: "up-to-date", current: "0.60.56", checked_ms: Date.UTC(2026, 11, 4, 9, 0), install: "windows-setup", can_download: true });
@@ -86,6 +89,23 @@ describe("AboutMore", () => {
         expect(shown().join("|")).toContain("UpdatesThe Microsoft Store has no newer version");
         expect(shown().join("|")).not.toContain("0.60.60");
         h.offer = null;
+    });
+
+    it("shows when it was installed and who shares the data folder once srv has said", async () => {
+        h.facts = {
+            lan: { wanted: false, running: false, port: null, addresses: [], health: "off", missing: [] },
+            installed_ms: Date.UTC(2026, 11, 3, 6, 0),
+            shared_folder: {
+                own: { version: "0.60.57", channel: "stable", headless: false },
+                shared: true,
+                others: [{ version: "0.60.56", channel: "stable", headless: true }],
+                desktop_and_headless: true,
+            },
+        };
+        render(() => <AboutMore about={about} />);
+        await waitFor(() => expect(shown().join("|")).toContain("Data folder"));
+        expect(shown().join("|")).toContain("Installed onDec 3, 2026 06:00 UTC");
+        expect(shown().join("|")).toContain("Shared folderDesktop v0.60.57 (stable) (this one) + Headless server v0.60.56 (stable)");
     });
 
     it("asks the host for the update status when it has none yet", () => {

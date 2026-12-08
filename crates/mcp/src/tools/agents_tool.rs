@@ -758,7 +758,7 @@ async fn move_action(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
     };
     let mut body = serde_json::Map::new();
     body.insert("host".to_string(), json!(host));
-    for key in ["agent", "dry_run", "resume"] {
+    for key in ["agent", "dry_run", "resume", "runtime"] {
         if let Some(v) = args.get(key).filter(|v| !v.is_null()) {
             body.insert(key.to_string(), v.clone());
         }
@@ -818,6 +818,7 @@ async fn import_agent(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         file,
         mode: str_arg(arguments, "mode"),
         name: str_arg(arguments, "name"),
+        runtime: str_arg(arguments, "runtime"),
         dry_run: arguments.get("dry_run").and_then(Value::as_bool).unwrap_or(false),
         user_instruction: str_arg(arguments, "user_instruction").unwrap_or_default(),
     };

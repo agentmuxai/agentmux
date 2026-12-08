@@ -26,8 +26,10 @@ use crate::backend::agent_archive::{ArchiveReader, Limits, SignatureState};
 
 pub(crate) mod moved;
 mod origin;
+pub(crate) mod runtime;
 
 use origin::Origin;
+use runtime::Where;
 
 /// The audit entry's action.
 const AUDIT_ACTION: &str = "agent.import";
@@ -73,6 +75,8 @@ struct Plan {
     route_line: String,
     /// Whose archive it is by the pins here: only a pinned computer is worded as verified.
     origin: Origin,
+    /// Whether it runs in a container here (step F): the archive's own runtime unless one was asked for.
+    container: bool,
 }
 
 /// What the archive says of where it is from, in words: "verified" only when a pin here holds the key that signed it. What the
@@ -88,20 +92,21 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
         Some("copy") => Mode::Copy,
         Some(other) => return Err(refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: mode {other:?}: move (the same agent arrives, keeping its id) or copy (a new agent with a new id)"))),
     };
-    if leader.def.runtime() != crate::backend::runtime_adapter::RuntimeKind::Host {
-        return Err(refuse(
-            StatusCode::FORBIDDEN,
-            "a container agent has no folder on this computer to read the file from; importing from a container agent arrives with the container step of the move build. Ask an agent that runs natively, or the person in My Agents.",
-        ));
-    }
     let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&leader.def.working_directory, &leader.def.name));
-    let file = super::super::agent_export::resolve_input(&base, &req.file).map_err(|(status, message)| refuse(status, message))?;
+    let asked_file = super::super::agent_export::host_path_for(&leader.def, &base, &req.file);
+    let file = super::super::agent_export::resolve_input(&base, &asked_file).map_err(|(status, message)| refuse(status, message))?;
 
-    let st = state.clone();
     let path = file.clone();
+    let loaded = tokio::task::spawn_blocking(move || load(&path))
+        .await
+        .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents import: {e}")))??;
+    // Where it runs here: its own runtime unless one was asked for, and Docker asked once, outside the planning.
+    let container = runtime::wants_container(&loaded.parsed.definition.agent_type, req.runtime.as_deref()).map_err(|e| refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: {e}")))?;
+    let at = Where::decide(state, container).await;
+    let st = state.clone();
+    let (name, loaded) = (req.name.clone(), loaded);
     let (loaded, plan) = tokio::task::spawn_blocking(move || -> Result<(Loaded, Plan), SpawnError> {
-        let loaded = load(&path)?;
-        let plan = make_plan(&st, &loaded, mode, req.name.as_deref())?;
+        let plan = make_plan(&st, &loaded, mode, name.as_deref(), &at)?;
         Ok((loaded, plan))
     })
     .await
@@ -167,7 +172,7 @@ fn load(path: &std::path::Path) -> Result<Loaded, SpawnError> {
     Ok(Loaded { manifest: reader.manifest().clone(), signature: reader.signature().clone(), parsed })
 }
 
-fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&str>) -> Result<Plan, SpawnError> {
+fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&str>, at: &Where) -> Result<Plan, SpawnError> {
     let definition = loaded.parsed.definition.clone();
     let mut blockers = Vec::new();
     let mut warnings = Vec::new();
@@ -192,8 +197,16 @@ fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&
     if mode == Mode::Move && state.mstore.agent_def_get(&uid).ok().flatten().is_some() {
         blockers.push(format!("{uid} is already an agent here, so this one cannot arrive under its id; import it as a copy (mode copy) to make a new agent of it"));
     }
-    if crate::backend::runtime_adapter::RuntimeKind::of_agent_type(&definition.agent_type) != crate::backend::runtime_adapter::RuntimeKind::Host {
-        blockers.push("this is a container agent; importing one arrives with the container step of the move build".to_string());
+    blockers.extend(at.blockers(&definition.harness));
+    let was_container = crate::backend::runtime_adapter::RuntimeKind::of_agent_type(&definition.agent_type).is_container();
+    if was_container != at.container {
+        warnings.push(format!(
+            "it ran {} and runs {} here, as was asked: the files of its working folder are not carried, and a container starts with this computer's image and default limits",
+            runtime::name(was_container),
+            at.name()
+        ));
+    } else if at.container {
+        warnings.push("it runs in a container here, with this computer's agent image and default limits and a volume of its own: what its container held beyond its working folder is not carried".to_string());
     }
     let origin = origin::of(state, &loaded.signature);
     match &origin {
@@ -246,7 +259,7 @@ fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&
             sessions.push((part.path.clone(), part.size));
         }
     }
-    Ok(Plan { mode, uid, name, definition, blockers, warnings, memory, sessions, route_line, origin })
+    Ok(Plan { mode, uid, name, definition, blockers, warnings, memory, sessions, route_line, origin, container: at.container })
 }
 
 /// What `apply` made beyond the plan.
@@ -407,7 +420,10 @@ fn definition_of(plan: &Plan) -> AgentDefinition {
         "auto_start": d.auto_start,
         "restart_on_crash": d.restart_on_crash,
         "idle_timeout_minutes": d.idle_timeout_minutes,
-        "agent_type": d.agent_type,
+        // Where it runs here: its own runtime unless one was asked for (`runtime`), with this computer's image.
+        "agent_type": runtime::agent_type(plan.container),
+        "environment": runtime::environment(plan.container),
+        "container_image": runtime::image(plan.container),
         "branch_label": d.branch_label,
         "conversation_visibility": d.conversation_visibility,
         "is_seeded": 0,
@@ -433,6 +449,7 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
         "dry_run": dry_run,
         "ok": plan.blockers.is_empty(),
         "mode": if plan.mode == Mode::Move { "move" } else { "copy" },
+        "runs": runtime::name(plan.container),
         "agent_id": plan.uid,
         "name": plan.name,
         "source": {

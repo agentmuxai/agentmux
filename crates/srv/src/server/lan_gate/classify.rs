@@ -255,13 +255,16 @@ pub(crate) async fn classify_from(state: &AppState, install_id: &str, from: Opti
         return Classified::unpaired(if by == "peer" { "it unpaired this machine" } else { "unpaired here" });
     }
     if pinned {
-        // A directory that says "not the account's" decides at once; one that could not be asked, or no account, leaves the grace.
-        if dir == Dir::NotLive {
-            return Classified::unpaired("it was pinned before pairing existed and is not on this account: pair it, or forget it");
-        }
+        // An install this machine pinned before it took the gate keeps its grace whatever the directory says, even "not the account's": a
+        // machine the person trusted before pairing existed (an install of another account, a host not signed in) stays usable for the 7 days
+        // of section 10, and the Swarm tells the person to pair it before they end. A pin made after the gate began has no grace: the
+        // directory's "not the account's" decides at once. A revocation never reaches here (it is decided above).
         let from_before = wan.lan_legacy_has(install_id).unwrap_or(false);
         if from_before && grace_open(&wan, now) {
             return Classified::of(PeerState::Legacy);
+        }
+        if dir == Dir::NotLive {
+            return Classified::unpaired("it was pinned before pairing existed and is not on this account: pair it, or forget it");
         }
         return Classified::unpaired(if from_before { "it was pinned before pairing existed and its grace has ended: pair it" } else { "it was pinned after pairing existed and is not paired: pair it, or forget it" });
     }
@@ -300,6 +303,50 @@ pub(crate) fn old_host_in(peers: &[crate::backend::lan::discovery::LanInstance],
 /// that address announces, and only while [`compat_open`]. Anyone else with no envelope is unproven.
 pub(crate) fn old_host(state: &AppState, ip: Option<std::net::IpAddr>) -> bool {
     old_host_in(&state.lan_discovery.get_all_instances(), ip) && compat_open(state)
+}
+
+/// What an old own host is excused for: a request with no envelope from an address whose announcements all carry an install id that this
+/// machine had already seen and trusted before it took the gate (the set `lan_legacy_snapshot` recorded once, at that upgrade), during the
+/// same 7-day grace, and that is still part of the person's own fleet (the account lists it, or it is paired as own, or the grace of its pin
+/// runs). A new install id that sends no envelope is never excused (spec section 5.1); this is the section 10 promise that an own host
+/// which has not upgraded keeps working. The routes it is used for are the ones that were open before the gate: remote operations, files and
+/// names (`layer::gate` asks only for those). Returns the announced install and AgentMux version of the first announcement, for the log.
+pub(crate) async fn known_old_host(state: &AppState, ip: Option<IpAddr>) -> Option<(String, String)> {
+    let ip = ip?.to_canonical().to_string();
+    let announced: Vec<_> = state.lan_discovery.get_all_instances().into_iter().filter(|p| p.address == ip).collect();
+    let first = announced.first()?;
+    let wan = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global)?;
+    if !grace_open(&wan, agentmux_common::time::now_secs()) {
+        return None;
+    }
+    for p in &announced {
+        // One announcement with no install id, or with one this machine did not know before the upgrade, and the address is not excused.
+        if p.install_id.is_empty() || !wan.lan_legacy_has(&p.install_id).unwrap_or(false) {
+            return None;
+        }
+        if !classify(state, &p.install_id).await.state.is_own_fleet() {
+            return None;
+        }
+    }
+    Some((first.install_id.clone(), first.version.clone()))
+}
+
+static EXCUSED_LOGGED: LazyLock<Mutex<HashMap<String, i64>>> = LazyLock::new(Default::default);
+
+/// Say once per install per day that a request was excused for being from an AgentMux older than the gate, with its version, so the people
+/// who run the fleet can see which machines still need the upgrade. Whether it was said (it is not twice in a day).
+pub(crate) fn note_excused(install_id: &str, version: &str, now: i64) -> bool {
+    let day = now / 86_400;
+    let mut seen = EXCUSED_LOGGED.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.get(install_id) == Some(&day) {
+        return false;
+    }
+    if seen.len() >= MAX_ANSWERS {
+        seen.clear();
+    }
+    seen.insert(install_id.to_string(), day);
+    tracing::info!(instance = %install_id, version = %version, "lan gate: a request with no install envelope was let through for an install trusted before the gate, running AgentMux {version}; it keeps working until the grace ends, then it must upgrade");
+    true
 }
 
 /// A directory answer a test needs to stand in for the network.

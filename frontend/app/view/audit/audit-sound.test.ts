@@ -112,6 +112,13 @@ describe("the last sound, for the status bar and the Audit's bar", () => {
         expect(soundTextFull(long, "Ghari", 14_100)).toMatch(/^Ghari · Execute `Set-Location .* · 4s ago$/);
     });
 
+    it("shows the call's short words, and the whole description in the tooltip", () => {
+        const full = "Running the full srv test suite with the new settings and the long filter name";
+        const short = played({ tool: "Running the full srv test suite with th…", full });
+        expect(soundText(short, "Tester", 14_100)).toBe("Tester · Running the full srv test suite with th… · 4s ago");
+        expect(soundTextFull(short, "Tester", 14_100)).toBe(`Tester · ${full} · 4s ago`);
+    });
+
     it("names the kind of row a sound comes from, so the Audit can show that kind", () => {
         expect(kindOfSound("tool")).toBe("tool");
         expect(kindOfSound("agent.turn.complete")).toBe("turn");

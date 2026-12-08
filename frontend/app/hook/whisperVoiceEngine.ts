@@ -173,6 +173,9 @@ function fail(s: WhisperState, code: string) {
 
 /** Posts one chunk and answers its text (null: nothing came, the error is reported as before). */
 async function postSegment(s: WhisperState, blob: Blob, id: number): Promise<string | null> {
+    const handle = s.activeHandle;
+    if (!handle) return null;
+    const askedFor = s.currentTargetId();
     try {
         const base = getWebServerEndpoint();
         const url = `${base}/api/v1/voice/transcribe?mime=${encodeURIComponent(s.mime)}&lang=${encodeURIComponent(
@@ -190,7 +193,16 @@ async function postSegment(s: WhisperState, blob: Blob, id: number): Promise<str
             // MicButton.tsx's tooltip stay unchanged, this only adds a
             // detail string for surfaces that want it (the Settings ->
             // Recording test-mic panel).
-            s.lastErrorDetail._set(await readErrorDetail(resp));
+            const said = await readError(resp);
+            s.lastErrorDetail._set(said.error);
+            // A refusal srv can name (the key was refused, Groq is busy or unreachable) is said by the pane in its own
+            // words, as a notice that stays, and the mic stops: not a silent ellipsis that comes back empty.
+            const missing = said.code ? GAP_OF_CODE[said.code] : undefined;
+            if (missing) {
+                reportGap(s, askedFor, !!handle.showsSetupNotice, { missing, detail: said.error });
+                void stopCapture(s);
+                return null;
+            }
             if (resp.status === 501) {
                 fail(s, "service-not-allowed"); // backend not configured
             } else {
@@ -212,13 +224,31 @@ async function postSegment(s: WhisperState, blob: Blob, id: number): Promise<str
     }
 }
 
-/** Read `{ "error": "..." }` from a non-OK transcribe response, best-effort. */
-async function readErrorDetail(resp: Response): Promise<string | null> {
+/** Read `{ "error": "...", "code": "..." }` from a non-OK transcribe response, best-effort. */
+async function readError(resp: Response): Promise<{ error: string | null; code: string | null }> {
     try {
-        const data = (await resp.json()) as { error?: string };
-        return data.error ?? null;
+        const data = (await resp.json()) as { error?: string; code?: string };
+        return { error: data.error ?? null, code: data.code ?? null };
     } catch {
-        return null;
+        return { error: null, code: null };
+    }
+}
+
+/** The gap the pane's notice words for each failure code srv names on a transcription (`voice.rs`). */
+const GAP_OF_CODE: Record<string, string> = {
+    "key-refused": "groq-key-refused",
+    "rate-limited": "groq-rate-limited",
+    unavailable: "groq-unavailable",
+    network: "groq-network",
+};
+
+/** Say a gap where the person is looking: the pane's own notice, or the app's toast for a pane without one. */
+function reportGap(s: WhisperState, askedFor: string | null, paneHasNotice: boolean, gap: Pick<VoiceSetupGap, "missing" | "detail">) {
+    s.lastError._set("not-configured");
+    s.lastErrorDetail._set(gap.detail);
+    s.notSetUp._set({ blockId: askedFor, ...gap });
+    if (!paneHasNotice) {
+        window.dispatchEvent(new CustomEvent("voice-input-error", { detail: "not-configured" }));
     }
 }
 
@@ -416,13 +446,8 @@ async function start(s: WhisperState) {
     const gap = await readSetupGap();
     if (!gap) return startCapture(s);
     // Nothing is recorded. The pane that was asked says what is missing; one that cannot gets the toast.
-    s.lastError._set("not-configured");
-    s.lastErrorDetail._set(gap.detail);
-    s.notSetUp._set({ blockId: askedFor, ...gap });
+    reportGap(s, askedFor, !!s.activeHandle?.showsSetupNotice, gap);
     s.currentTargetId._set(null);
-    if (!s.activeHandle?.showsSetupNotice) {
-        window.dispatchEvent(new CustomEvent("voice-input-error", { detail: "not-configured" }));
-    }
 }
 
 function toggleListening(s: WhisperState) {

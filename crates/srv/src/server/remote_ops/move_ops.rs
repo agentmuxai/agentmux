@@ -30,6 +30,7 @@ use crate::backend::agent_move::seal::{ContentKey, MoveBinding, Opener};
 use crate::backend::agent_move::signed::{OfferSummary, PreflightAnswer, SignedOffer};
 use crate::backend::agent_move::staging::{Consent, Counterpart, MoveState, Offer, StageError, Staging, Status};
 use crate::server::app_api::agent_spawn::import::moved::{self, Expect, Why};
+use crate::server::app_api::agent_spawn::import::runtime;
 
 /// The largest `agent.move.chunk` body: one 256 KiB sealed chunk as base64, with the envelope around it.
 pub(super) const MAX_CHUNK_PARAMS: usize = 400 * 1024;
@@ -173,9 +174,23 @@ async fn receive(state: &AppState, caller: &RemoteCaller, params: Value, verifie
     // What a paid route the offer names comes to here, judged once: it is what the person is shown, and the commit keeps the route
     // only if it still comes to exactly this.
     // The agent's harness must be, or be installable, here: said to the person deciding, or the offer is refused before they are asked.
-    let harness = match super::move_harness::harness_call(&summary.harness).await {
-        super::move_harness::HarnessCall::Unavailable(why) => return Err(RemoteRefusal::new("no_harness", format!("{} cannot run here: {why}", summary.agent_name))),
-        other => other,
+    // Where it would run here: a name that is not one of the two is not an offer this computer can read, and a container is asked of the
+    // container runtime now, so the person is not asked about a move this computer cannot take.
+    if !matches!(summary.runtime.as_str(), runtime::NATIVE | runtime::CONTAINER) {
+        return Err(RemoteRefusal::new("bad_offer", format!("the offer says the agent runs {:?}: native or container", summary.runtime)));
+    }
+    let at = runtime::Where::decide(state, summary.runtime == runtime::CONTAINER).await;
+    if let Some(why) = at.blockers(&summary.harness).into_iter().next() {
+        return Err(RemoteRefusal::new("no_runtime", format!("{} cannot run here: {why}", summary.agent_name)));
+    }
+    // A container brings its own CLI in its image; the harness on this computer is only asked of a native agent.
+    let harness = if at.container {
+        super::move_harness::HarnessCall::Fine
+    } else {
+        match super::move_harness::harness_call(&summary.harness).await {
+            super::move_harness::HarnessCall::Unavailable(why) => return Err(RemoteRefusal::new("no_harness", format!("{} cannot run here: {why}", summary.agent_name))),
+            other => other,
+        }
     };
     let route = moved::route_call(state, summary.route.as_ref());
     let filed = Offer {
@@ -321,7 +336,7 @@ impl Drop for Scratch<'_> {
 }
 
 /// The commit, on a blocking thread: it reads and writes files.
-fn commit_blocking(state: &AppState, who: &Counterpart, req: &CommitReq, was: MoveState, summary: &OfferSummary, keys: ([u8; 32], [u8; 32], [u8; 32])) -> Result<Value, RemoteRefusal> {
+fn commit_blocking(state: &AppState, who: &Counterpart, req: &CommitReq, was: MoveState, summary: &OfferSummary, keys: ([u8; 32], [u8; 32], [u8; 32]), at: &runtime::Where) -> Result<Value, RemoteRefusal> {
     let (source_public, my_public, my_private) = keys;
     let staging = staging(state)?;
     let binding = MoveBinding::new(&summary.move_id, summary.attempt, &summary.manifest_hash, &summary.source_install, &summary.dest_install, summary.total_chunks)
@@ -344,7 +359,7 @@ fn commit_blocking(state: &AppState, who: &Counterpart, req: &CommitReq, was: Mo
     }
     let shown = staging.route_shown_of(&req.move_id, who).map_err(refuse)?;
     let expect = Expect { manifest_hash: &summary.manifest_hash, source_public, uid: &summary.agent_uid, name: &summary.agent_name, route: summary.route.as_ref(), route_shown: &shown };
-    let verified = match moved::verify(state, &scratch, &expect) {
+    let verified = match moved::verify(state, &scratch, &expect, at) {
         Ok(v) => v,
         Err(Why::NotWhatWasOffered(why)) => return Err(over(why)),
         Err(Why::Blocked(why)) => {
@@ -412,9 +427,11 @@ pub(super) async fn commit(state: &AppState, caller: &RemoteCaller, params: Valu
     let source_public = source_key(state, caller)?;
     let (st2, who2, req2) = (state.clone(), who.clone(), CommitReq { move_id: req.move_id.clone(), attempt: req.attempt });
     let keys = (source_public, me.public_key, me.private_key);
+    // The runtime the person decided on, asked again now: Docker may have stopped since.
+    let at = runtime::Where::decide(state, summary.runtime == runtime::CONTAINER).await;
     let done = tokio::task::spawn_blocking(move || {
         let _claim = claim;
-        commit_blocking(&st2, &who2, &req2, st.state, &summary, keys)
+        commit_blocking(&st2, &who2, &req2, st.state, &summary, keys, &at)
     })
     .await.map_err(|e| RemoteRefusal::failed(e.to_string()))??;
     state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
