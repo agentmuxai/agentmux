@@ -187,9 +187,10 @@ pub trait TrackerHandle: Send + Sync {
     }
 
     /// Cap the memory all of this tree's processes may use together, in bytes
-    /// (`None` lifts the cap). Past it a process's allocation fails inside that
-    /// process, so a runaway build fails inside its own tree. Windows only for
-    /// now (a Job Object memory limit); a no-op elsewhere.
+    /// (`None` lifts the cap). Past it the agent's own processes are refused
+    /// memory or ended, so a runaway build fails inside its own tree. Windows (a
+    /// Job Object memory limit) and Linux (cgroup v2 `memory.max`); a no-op
+    /// elsewhere, and macOS has no enforcement.
     fn set_memory_limit(&self, _limit_bytes: Option<u64>) -> Result<(), String> {
         Ok(())
     }

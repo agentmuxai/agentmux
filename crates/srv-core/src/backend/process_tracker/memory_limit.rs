@@ -6,13 +6,17 @@
 //! One agent's build can start dozens of processes at once; with nothing to
 //! stop it, the machine runs out of memory and AgentMux's own processes fail
 //! with it. Each agent's processes already share one tracker (a Job Object on
-//! Windows), so the limit is set there: past it, a process's allocation fails
-//! inside that process and the build fails inside its own job.
+//! Windows, one cgroup on Linux), so the limit is set there: on Windows a
+//! process's allocation past it fails inside that process, and on Linux the
+//! kernel reclaims and then ends the process. Either way the build fails
+//! inside its own tree, not the machine.
 //!
 //! The setting is `agent:jobmemorylimitgb`, a number of GB. `0` turns the
 //! limit off. When it is not set the limit is a share of what the machine can
-//! commit (RAM plus page file), so a normal build is not cut off but one agent
-//! cannot take the whole machine.
+//! commit (RAM plus page file on Windows, RAM plus swap on Linux), so a normal
+//! build is not cut off but one agent cannot take the whole machine.
+//!
+//! macOS has no enforcement.
 
 /// Settings key. A number of GB; `0` turns the limit off.
 pub const SETTING_AGENT_JOB_MEMORY_LIMIT_GB: &str = "agent:jobmemorylimitgb";
@@ -38,7 +42,8 @@ pub fn limit_bytes(setting: Option<f64>, commit_limit: Option<u64>) -> Option<u6
     }
 }
 
-/// What the machine can commit (RAM plus page file), in bytes. `None` where it cannot be read here.
+/// What the machine can commit, in bytes: RAM plus page file on Windows, RAM
+/// plus swap on Linux. `None` where it cannot be read here.
 #[cfg(windows)]
 pub fn commit_limit() -> Option<u64> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -47,7 +52,32 @@ pub fn commit_limit() -> Option<u64> {
     (unsafe { GlobalMemoryStatusEx(&mut mem) } != 0).then_some(mem.ullTotalPageFile)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub fn commit_limit() -> Option<u64> {
+    commit_from_meminfo(&std::fs::read_to_string("/proc/meminfo").ok()?)
+}
+
+/// RAM plus swap from `/proc/meminfo`, in bytes. `None` when it says no
+/// `MemTotal`; a machine without swap is RAM alone.
+pub fn commit_from_meminfo(text: &str) -> Option<u64> {
+    let mut kib = 0;
+    let mut seen_ram = false;
+    for line in text.lines() {
+        let Some((key, rest)) = line.split_once(':') else { continue };
+        let value = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok());
+        match key {
+            "MemTotal" => {
+                kib += value?;
+                seen_ram = true;
+            }
+            "SwapTotal" => kib += value.unwrap_or(0),
+            _ => {}
+        }
+    }
+    seen_ram.then(|| kib * 1024)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn commit_limit() -> Option<u64> {
     None
 }
@@ -92,6 +122,25 @@ mod tests {
     #[test]
     fn no_limit_when_the_machine_size_is_not_known_and_nothing_is_set() {
         assert_eq!(limit_bytes(None, None), None);
+    }
+
+    #[test]
+    fn what_the_machine_can_commit_is_ram_plus_swap() {
+        let meminfo = "MemTotal:       16384000 kB\nMemFree:         1024 kB\nSwapTotal:       4096000 kB\nSwapFree: 4096000 kB\n";
+        assert_eq!(commit_from_meminfo(meminfo), Some((16384000 + 4096000) * 1024));
+    }
+
+    #[test]
+    fn a_machine_without_swap_commits_its_ram() {
+        let meminfo = "MemTotal: 8000000 kB\nSwapTotal: 0 kB\n";
+        assert_eq!(commit_from_meminfo(meminfo), Some(8000000 * 1024));
+    }
+
+    #[test]
+    fn meminfo_without_ram_has_no_commit_to_share() {
+        assert_eq!(commit_from_meminfo("SwapTotal: 4096000 kB\n"), None);
+        assert_eq!(commit_from_meminfo("not meminfo at all"), None);
+        assert_eq!(commit_from_meminfo(""), None);
     }
 
     #[test]

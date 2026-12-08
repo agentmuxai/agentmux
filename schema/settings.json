@@ -1623,8 +1623,12 @@
           "type": "number",
           "minimum": -1,
           "default": -1,
-          "description": "The most memory, in GB, that one agent's processes may use together (Windows). Past it, a process's allocation fails inside that agent, so a runaway build cannot take the whole machine. -1 (automatic): 30% of what the machine can commit (RAM plus page file), at least 8 GB. 0 turns the limit off. Applies from an agent's next start.",
-          "x-section": "Agents"
+          "description": "The most memory, in GB, that one agent's processes may use together (Windows and Linux only; not macOS). Past it, the agent's own processes are refused memory or ended, so a runaway build cannot take the whole machine. -1 (automatic): 30% of what the machine can commit (RAM plus swap, or page file), at least 8 GB. 0 turns the limit off. Applies from an agent's next start.",
+          "x-section": "Agents",
+          "x-platform": [
+            "windows",
+            "linux"
+          ]
         },
         "fleet:quota_mode": {
           "type": "string",
