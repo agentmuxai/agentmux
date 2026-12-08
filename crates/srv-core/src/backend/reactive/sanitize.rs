@@ -691,6 +691,7 @@ pub fn wrap_jekt_message_with_files(
         None,
         false,
         None,
+        None,
     )
 }
 
