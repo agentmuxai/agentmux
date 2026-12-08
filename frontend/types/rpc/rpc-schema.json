@@ -2993,6 +2993,25 @@
     }
   },
   {
+    "command": "chat.people",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatPeopleData",
+    "requestName": "CommandChatPeopleData",
+    "requestTs": {
+      "imports": [
+        "CommandChatPeopleData"
+      ],
+      "name": "CommandChatPeopleData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatPeopleResult",
+    "responseName": "ChatPeopleResult",
+    "responseTs": {
+      "imports": [
+        "ChatPeopleResult"
+      ],
+      "name": "ChatPeopleResult"
+    }
+  },
+  {
     "command": "chat.post",
     "request": "agentmux_srv_core::backend::chat::types::CommandChatPostData",
     "requestName": "CommandChatPostData",

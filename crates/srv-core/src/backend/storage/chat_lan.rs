@@ -59,6 +59,31 @@ impl Store {
         conversation_of(&conn, conversation, &ChatPrincipal { kind, id, name: String::new() })
     }
 
+    /// The id of the newest message of a conversation that the home has (one that is `delivered`: not one of this machine's own still waiting for the
+    /// home, or that failed), for a copy that asks its home for what came after it.
+    pub fn chat_last_message_id(&self, conversation: &str) -> Result<Option<String>, ChatError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn
+            .query_row("SELECT id FROM chat_message WHERE conversation = ?1 AND state = 'delivered' ORDER BY seq DESC LIMIT 1", params![conversation], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// The copies this machine keeps: each conversation and the install that is its home.
+    pub fn chat_copies(&self) -> Result<Vec<(String, String)>, ChatError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare("SELECT id, home_instance FROM chat_conversation WHERE home_instance <> '' ORDER BY id ASC")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Let go of a copy whose home says it is not kept for this machine any more. Only the copy of that home: a conversation of this machine's own
+    /// is never dropped this way.
+    pub fn chat_copy_drop(&self, conversation: &str, home: &str) -> Result<bool, ChatError> {
+        let conn = self.conn().lock().unwrap();
+        let gone = conn.execute("DELETE FROM chat_conversation WHERE id = ?1 AND home_instance = ?2 AND home_instance <> ''", params![conversation, home])?;
+        Ok(gone > 0)
+    }
+
     /// Whether another machine has a part in a conversation: it is a copy of one, or a person of another machine is in it.
     pub fn chat_is_shared(&self, conversation: &str) -> Result<bool, ChatError> {
         let conn = self.conn().lock().unwrap();

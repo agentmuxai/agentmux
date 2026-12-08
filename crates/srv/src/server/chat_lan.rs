@@ -23,8 +23,8 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Extension;
 
-use crate::backend::chat::wire::{role_of, Ids, WireAnswer, WireConversation, WireMember, WireMessage, WireOp, MAX_WIRE_BYTES, MAX_WIRE_MEMBERS, WIRE_VERSION};
-use crate::backend::chat::{local_person, ChatConversation, ChatConversationKind, ChatError, ChatMessage, ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatRole};
+use crate::backend::chat::wire::{role_of, Ids, WireAnswer, WireConversation, WireMember, WireMessage, WireOp, MAX_WIRE_BYTES, MAX_WIRE_MEMBERS, SYNC_PAGE, WIRE_VERSION};
+use crate::backend::chat::{local_person, ChatPeopleResult, ChatPerson, ChatPresenceResult, ChatPresenceState, ChatConversation, ChatConversationKind, ChatError, ChatMessage, ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatRole};
 use crate::backend::lan::gate::Surface;
 use crate::backend::reactive::types::LanOrigin;
 use crate::backend::storage::chat::NewMessage;
@@ -41,6 +41,8 @@ pub(crate) const PATH: &str = "/agentmux/chat/lan";
 const SEND_TIMEOUT: Duration = Duration::from_secs(8);
 /// How often what waits in the outbox is tried again.
 const RETRY_EVERY: Duration = Duration::from_secs(20);
+/// How many retry rounds make five minutes.
+const SYNC_EVERY_TICKS: u32 = 15;
 /// What one delivery pass takes from a peer's outbox.
 const PASS: i64 = 50;
 
@@ -63,6 +65,36 @@ fn remote_person_id(who: &ChatPrincipal) -> Option<String> {
     }
     let person = who.id.replacen('_', ":", 1);
     (person.starts_with("acct:") || person.starts_with("loc:")).then_some(person)
+}
+
+// ---------------------------------------------------------------------- who can be added
+
+/// The people of other machines this machine is paired with, for the member picker: one entry a person, whichever of their machines is on the network.
+pub(crate) fn people(state: &AppState) -> ChatPeopleResult {
+    let on_network: HashSet<String> = state.lan_discovery.get_all_instances().into_iter().map(|i| i.install_id).filter(|i| !i.is_empty()).collect();
+    let mut people: Vec<ChatPerson> = Vec::new();
+    for p in wan(state).and_then(|w| w.lan_pairings_list().ok()).unwrap_or_default().into_iter().filter(|p| p.relation == Relation::Other) {
+        let Some(principal) = Ids { me: String::new(), peer: p.person_id.clone(), peer_is_me: false }.to_local(&p.person_id, &p.person_name) else { continue };
+        let (reachable, can_chat) = (on_network.contains(&p.install_id), crate::backend::lan_seal::peer_key(&p).is_some());
+        match people.iter_mut().find(|x| x.principal.key() == principal.key()) {
+            Some(known) => {
+                known.reachable |= reachable;
+                known.can_chat |= can_chat;
+            }
+            None => people.push(ChatPerson { principal, reachable, can_chat }),
+        }
+    }
+    people.sort_by(|a, b| a.principal.name.to_lowercase().cmp(&b.principal.name.to_lowercase()).then_with(|| a.principal.id.cmp(&b.principal.id)));
+    ChatPeopleResult { people }
+}
+
+/// A conversation's member list read as presence: a person of another machine is online when one of their machines is on the network, else offline
+/// (the pane shows that as unreachable). Everything else is left as it was.
+pub(crate) fn remote_presence(state: &AppState, result: &mut ChatPresenceResult) {
+    let reachable: HashSet<String> = people(state).people.into_iter().filter(|p| p.reachable).map(|p| p.principal.key()).collect();
+    for entry in result.members.iter_mut().filter(|e| remote_person_id(&e.principal).is_some()) {
+        entry.state = if reachable.contains(&entry.principal.key()) { ChatPresenceState::Online } else { ChatPresenceState::Offline };
+    }
 }
 
 // ---------------------------------------------------------------------- what a person does here
@@ -328,13 +360,19 @@ async fn send(state: &AppState, peer: &Pairing, op: &WireOp) -> Result<WireAnswe
 pub(crate) fn start(state: &AppState) {
     let state = state.clone();
     spawn(async move {
+        let mut tick: u32 = 0;
         loop {
             tokio::time::sleep(RETRY_EVERY).await;
+            tick = tick.wrapping_add(1);
             for m in state.mstore.chat_outbox_expire(now_ms()).unwrap_or_default() {
                 set_state(&state, &m, ChatMessageState::Failed);
             }
             for install in state.mstore.chat_outbox_installs().unwrap_or_default() {
                 deliver(&state, &install).await;
+            }
+            // Soon after start, then every five minutes: ask each home what the copies missed.
+            if tick % SYNC_EVERY_TICKS == 2 {
+                sync_copies(&state).await;
             }
         }
     });
@@ -374,18 +412,86 @@ pub(crate) async fn handle_chat_lan(State(state): State<AppState>, via: Option<E
     }
     let Some(me) = my_person(&state).await else { return sealed_answer(&install, &WireAnswer::later("this machine has no person yet")) };
     let ids = ids_of(&me, &peer);
-    let answer = match apply(&state, &peer, &ids, op) {
-        Ok(()) => WireAnswer::yes(),
-        // The store failing is this machine's trouble and may pass; the rest is a refusal that asking again will not change.
-        Err(e @ ChatError::Store(_)) => WireAnswer::later(e.to_string()),
-        Err(e) => WireAnswer::no(e.to_string()),
+    let answer = match &op {
+        WireOp::Sync { conversation, after, .. } => serve_sync(&state, &peer, &ids, conversation, after.as_deref()),
+        _ => match apply(&state, &peer, &ids, op) {
+            Ok(()) => WireAnswer::yes(),
+            // The store failing is this machine's trouble and may pass; the rest is a refusal that asking again will not change.
+            Err(e @ ChatError::Store(_)) => WireAnswer::later(e.to_string()),
+            Err(e) => WireAnswer::no(e.to_string()),
+        },
     };
     sealed_answer(&install, &answer)
+}
+
+/// What a copy missed, for a member's machine that asks: the conversation as it is now and the messages after the one it has, as that member may
+/// see them (from when they joined). A conversation this machine does not keep, or one the asker is not in, is answered "gone".
+fn serve_sync(state: &AppState, peer: &Pairing, ids: &Ids, conversation: &str, after: Option<&str>) -> WireAnswer {
+    if matches!(state.mstore.chat_home(conversation), Ok(Some(_))) {
+        return WireAnswer::no("this machine does not keep that conversation");
+    }
+    let Some(author) = ids.author(&peer.person_name) else { return WireAnswer::no("that machine has no person") };
+    // Only a conversation that is not there, or one the asker is not in, is "gone": a store that fails is trouble that passes, and a copy
+    // told it is gone is dropped with its history.
+    let conv = match state.mstore.chat_conversation_for(conversation, &author) {
+        Ok(c) if c.kind != ChatConversationKind::System => c,
+        Ok(_) | Err(ChatError::NotFound(_) | ChatError::NotMember) => return WireAnswer::gone(),
+        Err(e @ ChatError::Store(_)) => return WireAnswer::later(e.to_string()),
+        Err(e) => return WireAnswer::no(e.to_string()),
+    };
+    // A cursor the home does not know (a message of the copy's that never got there) is no reason to bring nothing: the whole of what the member may see.
+    let page = match state.mstore.chat_read(conversation, &author, None, after, Some(SYNC_PAGE)) {
+        Err(ChatError::NotFound(_)) if after.is_some() => state.mstore.chat_read(conversation, &author, None, None, Some(SYNC_PAGE)),
+        other => other,
+    };
+    let page = match page {
+        Ok(page) => page,
+        Err(e @ ChatError::Store(_)) => return WireAnswer::later(e.to_string()),
+        Err(e) => return WireAnswer::no(e.to_string()),
+    };
+    let messages = page.messages.iter().filter(|m| !m.deleted).filter_map(|m| message_of(m, ids)).collect();
+    let WireOp::Conv { conversation: snapshot, .. } = conversation_op(&conv, ids) else { return WireAnswer::no("not understood") };
+    WireAnswer { conversation: Some(snapshot), messages, ..WireAnswer::yes() }
+}
+
+/// Ask each home for what this machine's copies missed (a gap after the outbox gave up, a member list change that was not told): the
+/// conversation as it is now, and the messages after the newest the copy has. A home this machine is no longer paired with is left alone.
+pub(crate) async fn sync_copies(state: &AppState) {
+    let Some(me) = my_person(state).await else { return };
+    for (conversation, home) in state.mstore.chat_copies().unwrap_or_default() {
+        let Some(peer) = pairing_of(state, &home) else { continue };
+        let after = state.mstore.chat_last_message_id(&conversation).ok().flatten();
+        let op = WireOp::Sync { v: WIRE_VERSION, conversation: conversation.clone(), after };
+        if let Ok(answer) = send(state, &peer, &op).await {
+            apply_sync_answer(state, &peer, &ids_of(&me, &peer), &conversation, answer);
+        }
+    }
+}
+
+/// What a home answered a sync: the copy goes when the home says it is not kept for this machine; otherwise the conversation and the messages are taken
+/// as if the home had told them (each by the same rules: only from the home, never a message of the local person that it never wrote).
+pub(crate) fn apply_sync_answer(state: &AppState, peer: &Pairing, ids: &Ids, conversation: &str, answer: WireAnswer) {
+    if answer.gone {
+        if state.mstore.chat_copy_drop(conversation, &peer.install_id).unwrap_or(false) {
+            crate::server::chat_handlers::ChatHandle::new(state).changed(&local_person(), conversation, None, true);
+        }
+        return;
+    }
+    if !answer.ok {
+        return;
+    }
+    if let Some(snapshot) = answer.conversation {
+        let _ = apply(state, peer, ids, WireOp::Conv { v: WIRE_VERSION, conversation: snapshot });
+    }
+    for message in answer.messages.into_iter().take(SYNC_PAGE as usize) {
+        let _ = apply(state, peer, ids, WireOp::Msg { v: WIRE_VERSION, message });
+    }
 }
 
 fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), ChatError> {
     let handle = crate::server::chat_handlers::ChatHandle::new(state);
     match op {
+        WireOp::Sync { .. } => Err(ChatError::Invalid("a sync is asked of a home, it is not told to a copy".to_string())),
         WireOp::Conv { conversation, .. } => {
             let members: Vec<(ChatPrincipal, ChatRole)> =
                 conversation.members.iter().take(MAX_WIRE_MEMBERS).filter_map(|m| Some((ids.to_local(&m.person, &m.name)?, role_of(m.owner)))).collect();
