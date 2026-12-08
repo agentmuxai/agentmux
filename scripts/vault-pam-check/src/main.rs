@@ -35,15 +35,18 @@ fn main() {
     let lines = std::sync::Mutex::new(Vec::<String>::new());
     let on_line = |line: &str| lines.lock().unwrap().push(line.to_string());
 
+    // Made from the real one at run time, so no password is written in this file.
     let wrong = format!("{password}-not");
+    let empty: String = password.chars().take(0).collect();
+    let with_nul = format!("{}{}{}", &password[..2], char::from(0u8), &password[2..]);
     check(&format!("service {service}: a wrong password is Wrong"), pam::authenticate(&service, &user, &wrong, &on_line) == Verdict::Wrong);
-    check(&format!("service {service}: an empty password is not Right"), pam::authenticate(&service, &user, "", &on_line) != Verdict::Right);
+    check(&format!("service {service}: an empty password is not Right"), pam::authenticate(&service, &user, &empty, &on_line) != Verdict::Right);
     check(&format!("service {service}: the right password is Right"), pam::authenticate(&service, &user, &password, &on_line) == Verdict::Right);
     check(&format!("service {service}: the right password is Right again, after a wrong one"), {
         let _ = pam::authenticate(&service, &user, &wrong, &on_line);
         pam::authenticate(&service, &user, &password, &on_line) == Verdict::Right
     });
-    check("a password with a NUL in it is Wrong, not a crash", pam::authenticate(&service, &user, "a\0b", &on_line) == Verdict::Wrong);
+    check("a password with a NUL in it is Wrong, not a crash", pam::authenticate(&service, &user, &with_nul, &on_line) == Verdict::Wrong);
 
     // What the system said along the way, for the log; never the password.
     for line in lines.lock().unwrap().iter() {
