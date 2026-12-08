@@ -733,6 +733,15 @@
     }
   },
   {
+    "event": "lan:pairing",
+    "payloadTs": {
+      "imports": [
+        "LanPairingEvent"
+      ],
+      "name": "LanPairingEvent"
+    }
+  },
+  {
     "event": "laninstances",
     "payloadTs": {
       "imports": [

@@ -276,6 +276,8 @@ export const WpsEvent = {
     AgentGrants: "agent:grants",
     /** Who is one of your people, or what is shared with them, changed (crates/srv/src/server/people.rs). */
     PeopleChanged: "people:changed",
+    /** A pairing with another machine was made or ended, or a pairing session moved on (crates/srv/src/server/lan_pairing/mod.rs). */
+    LanPairing: "lan:pairing",
     AmbientSpent: "ambient:spent",
     BlockReveal: "block:reveal",
     /** An agent opened a pane without taking the person's tab; the window they are in offers to show it (crates/srv/src/server/http_open.rs). */

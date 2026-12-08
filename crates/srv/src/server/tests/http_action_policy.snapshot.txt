@@ -17,6 +17,14 @@ POST /agentmux/jobs	Always
 POST /agentmux/jobs/:id/run	Always
 POST /agentmux/jobs/runs/:run_id/report	Always
 POST /agentmux/jobs/stop-run	Always
+POST /agentmux/lan/pair/abort	Handler
+POST /agentmux/lan/pair/accept	Handler
+POST /agentmux/lan/pair/answer	Handler
+POST /agentmux/lan/pair/hello	Handler
+POST /agentmux/lan/pair/reveal	Handler
+POST /agentmux/lan/pair/seal	Handler
+POST /agentmux/lan/pair/share	Handler
+POST /agentmux/lan/pair/unpair	Handler
 POST /agentmux/notify	Always
 POST /agentmux/old-versions	Always
 POST /agentmux/reactive/ensure-signing-key	Always
@@ -162,6 +170,7 @@ POST /api/v1/host/external_revoke	Plumbing
 POST /api/v1/host/google	Plumbing
 POST /api/v1/host/job_templates	Plumbing
 POST /api/v1/host/jobs	Plumbing
+POST /api/v1/host/lan_pairing	Plumbing
 POST /api/v1/host/notice	Plumbing
 POST /api/v1/host/operator_attest	Plumbing
 POST /api/v1/host/shutdown	Plumbing
@@ -174,6 +183,7 @@ POST /api/v1/pane/open_link	Handler
 POST /api/v1/pane/place	Always
 POST /api/v1/pane/title	Always
 POST /api/v1/person/app_update	Plumbing
+POST /api/v1/person/lan_pairing	Plumbing
 POST /api/v1/person/upgrade_request	Plumbing
 POST /api/v1/ptyshell/create	Always
 POST /api/v1/ptyshell/input	Always

@@ -1,0 +1,172 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a pairing makes and what ends it (`SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE` sections 4.1 step 6, 4.5, 6.2 and 8): the record, the person in
+//! People, the signed notice, and the agents one person shares with another.
+
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+
+use super::{no, now, ok, peer_on_network, post, publish, registry, wan, Me};
+use crate::backend::lan::pairing::record::{self, Mine};
+use crate::backend::lan::pairing::session::Peer;
+use crate::backend::lan::pairing::wire::{self, NoticeData, Opened, ShareData, SharedAgent, Signed};
+use crate::backend::storage::people::PersonRow;
+use crate::backend::storage::wan_identity::pairings::{Pairing, Relation};
+use crate::server::AppState;
+use axum::http::StatusCode;
+use axum::response::Response;
+
+/// How many agents one person may share with another (a longer list from a peer is cut).
+pub(crate) const MAX_SHARED: usize = 200;
+
+fn mine(me: &Me) -> Mine<'_> {
+    Mine { install_id: &me.id, key: &me.key, seed: &me.seed, person_id: &me.person_id, name: &me.name }
+}
+
+/// The record this install signs once both people answered.
+pub(crate) fn signed_record(me: &Me, peer: &Peer, relation: Relation) -> Option<Signed> {
+    record::sign(&mine(me), peer, relation, now())
+}
+
+/// The pairing is made on this side: both people answered and the other machine's record held. Writes the record, adds the person to People
+/// when they are another person's, ends the session and says so.
+pub(crate) fn finish(state: &AppState, me: &Me, sid: &str, peer: &Peer, relation: Relation, theirs: &Signed) -> Result<(), String> {
+    record::check(&mine(me), peer, relation, theirs).map_err(str::to_string)?;
+    let wan = wan(state).ok_or("this machine has no identity store to keep a pairing in")?;
+    let now = now();
+    let mut person_id = peer.person_id.clone();
+    if relation == Relation::Own && me.person_id.starts_with("loc:") {
+        // Two machines of one person have one id: the smaller of the two.
+        let adopted = crate::backend::lan::pairing::person::adopted(&me.person_id, &peer.person_id);
+        let _ = wan.lan_person_set(&adopted, &me.name);
+        person_id = adopted;
+    }
+    let nickname = registry().nickname_of(sid);
+    let pairing = record::pairing_of(peer, &person_id, relation, theirs, &nickname, now)?;
+    wan.lan_pairing_put(&pairing).map_err(|e| format!("the pairing could not be kept: {e}"))?;
+    if relation == Relation::Other {
+        let row = PersonRow { person_id: person_id.clone(), name: peer.name.clone(), nickname: String::new(), sources: vec!["lan".to_string()], added_ms: 0 };
+        if let Err(e) = state.mstore.people_person_upsert(&row, now * 1000) {
+            tracing::warn!(error = %e, "lan pairing: the person could not be added to People");
+        }
+    }
+    registry().done(sid, now);
+    publish(state, &peer.install_id, &person_id, "paired", if relation == Relation::Own { "paired as my own machine" } else { "paired as another person's machine" });
+    Ok(())
+}
+
+/// End a pairing here: the record goes (and the agents that install shared with this machine), a revoked entry stays, what this machine shared with
+/// that person is withdrawn, and the person leaves People when no other pairing of theirs remains. `by` is `me` or `peer`. Returns the pairing that ended.
+pub(crate) fn end(state: &AppState, install_id: &str, by: &str) -> Option<Pairing> {
+    let wan = wan(state)?;
+    let pairing = wan.lan_pairing_get(install_id).ok().flatten()?;
+    let now = now();
+    wan.lan_pairing_end(install_id, now, by).ok()?;
+    let others = wan.lan_pairings_list().unwrap_or_default();
+    if !others.iter().any(|p| p.person_id == pairing.person_id) {
+        let _ = wan.lan_shares_set(&pairing.person_id, crate::server::lan_gate::people::SHARE_AGENT, &[], now);
+        if pairing.relation == Relation::Other {
+            let _ = state.mstore.people_remove(&pairing.person_id);
+        }
+    }
+    publish(state, install_id, &pairing.person_id, if by == "me" { "unpaired" } else { "revoked" }, if by == "me" { "you unpaired it" } else { "the other machine unpaired it" });
+    Some(pairing)
+}
+
+/// Unpair: tell the peer with a signed notice if it is reachable, then end the pairing here. A peer that is not reachable learns on its next
+/// request.
+pub(crate) async fn unpair(state: &AppState, me: &Me, install_id: &str) -> Response {
+    let Some(pairing) = wan(state).and_then(|w| w.lan_pairing_get(install_id).ok().flatten()) else {
+        return no(StatusCode::NOT_FOUND, "that machine is not paired with this one");
+    };
+    let notice = wire::sign(&me.seed, wire::UNPAIR, &me.head("", install_id), &NoticeData::default());
+    end(state, install_id, "me");
+    if let Some(peer) = peer_on_network(state, install_id) {
+        // Best effort: the pairing is already over here.
+        if let Err(why) = post(state, &peer, "unpair", &notice).await {
+            tracing::info!(reason = %why, "lan pairing: the unpair notice did not reach the peer");
+        }
+    }
+    ok(serde_json::json!({ "install_id": pairing.install_id }))
+}
+
+/// A signed notice from a paired install that it ended the pairing.
+pub(crate) fn on_notice(state: &AppState, me: &Me, notice: &Signed) -> Response {
+    let opened: Opened<NoticeData> = match wire::open(notice, wire::UNPAIR, &me.id, now()) {
+        Ok(o) => o,
+        Err(e) => return no(StatusCode::FORBIDDEN, e.reason()),
+    };
+    let Some(pairing) = wan(state).and_then(|w| w.lan_pairing_get(&opened.head.from).ok().flatten()) else {
+        return no(StatusCode::NOT_FOUND, "that machine is not paired with this one");
+    };
+    // Only the install the pairing was made with, and not a notice from before the pairing (a copy kept and sent again).
+    if BASE64.encode(opened.key) != pairing.public_key || opened.head.ts < pairing.paired_at {
+        return no(StatusCode::FORBIDDEN, "that notice is not from the machine this pairing was made with");
+    }
+    end(state, &opened.head.from, "peer");
+    ok(serde_json::json!({}))
+}
+
+/// The agents of mine with a key to give, by name, among `names`.
+fn shareable(state: &AppState, names: &[String]) -> Vec<SharedAgent> {
+    let mut out = Vec::new();
+    for name in names.iter().take(MAX_SHARED) {
+        let mut slugs = vec![name.trim().to_string()];
+        if let Ok(defs) = state.mstore.agent_defs_for_target(name) {
+            slugs.extend(defs.into_iter().map(|d| d.slug));
+        }
+        let Some(key) = slugs.iter().find_map(|s| state.mstore.agent_lan_public_key_load(s).ok().flatten()) else { continue };
+        out.push(SharedAgent { name: name.trim().to_string(), key });
+    }
+    out
+}
+
+/// Share exactly `names` of my agents with the person behind the pairing `install_id`, and tell that install, which keeps their keys (the pins of
+/// another person's agents). Returns the names that were shared.
+pub(crate) async fn share(state: &AppState, me: &Me, install_id: &str, names: &[String]) -> Result<Vec<String>, String> {
+    let wan = wan(state).ok_or("this machine has no identity store")?;
+    let pairing = wan.lan_pairing_get(install_id).ok().flatten().ok_or("that machine is not paired with this one")?;
+    if pairing.relation != Relation::Other {
+        return Err("my own machines are not shared with: they are mine".to_string());
+    }
+    let agents = shareable(state, names);
+    let shared: Vec<String> = agents.iter().map(|a| a.name.clone()).collect();
+    wan.lan_shares_set(&pairing.person_id, crate::server::lan_gate::people::SHARE_AGENT, &shared, now()).map_err(|e| e.to_string())?;
+    announce_with(state, me, install_id, agents).await;
+    publish(state, install_id, &pairing.person_id, "shared", "the agents shared changed");
+    Ok(shared)
+}
+
+async fn announce_with(state: &AppState, me: &Me, install_id: &str, agents: Vec<SharedAgent>) {
+    let Some(peer) = peer_on_network(state, install_id) else { return };
+    let msg = wire::sign(&me.seed, wire::SHARE, &me.head("", install_id), &ShareData { agents });
+    if let Err(why) = post(state, &peer, "share", &msg).await {
+        tracing::info!(reason = %why, "lan pairing: the shared agents did not reach the peer");
+    }
+}
+
+/// The list of agents a paired install shares with this machine: kept as the pins of that person's agents.
+pub(crate) fn on_share(state: &AppState, me: &Me, msg: &Signed) -> Response {
+    let opened: Opened<ShareData> = match wire::open(msg, wire::SHARE, &me.id, now()) {
+        Ok(o) => o,
+        Err(e) => return no(StatusCode::FORBIDDEN, e.reason()),
+    };
+    let Some(wan) = wan(state) else { return no(StatusCode::SERVICE_UNAVAILABLE, "no identity store") };
+    let Some(pairing) = wan.lan_pairing_get(&opened.head.from).ok().flatten() else { return no(StatusCode::FORBIDDEN, "that machine is not paired with this one") };
+    if BASE64.encode(opened.key) != pairing.public_key || pairing.relation != Relation::Other {
+        return no(StatusCode::FORBIDDEN, "that list is not from the machine this pairing was made with");
+    }
+    let agents: Vec<(String, String)> = opened
+        .data
+        .agents
+        .into_iter()
+        .take(MAX_SHARED)
+        .filter(|a| !a.name.trim().is_empty() && a.name.len() <= 96 && BASE64.decode(&a.key).is_ok_and(|k| k.len() == 32))
+        .map(|a| (a.name, a.key))
+        .collect();
+    if let Err(e) = wan.lan_person_agents_set(&opened.head.from, &agents, now()) {
+        return no(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string());
+    }
+    publish(state, &opened.head.from, &pairing.person_id, "shared", "the agents shared with you changed");
+    ok(serde_json::json!({ "agents": agents.len() }))
+}

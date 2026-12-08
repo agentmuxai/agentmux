@@ -230,6 +230,7 @@ impl WanIdentityStore {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM lan_pairings WHERE install_id = ?1", params![install_id])?;
+        tx.execute("DELETE FROM lan_person_agents WHERE install_id = ?1", params![install_id])?;
         tx.execute(
             "INSERT INTO lan_pairing_revoked (install_id, revoked_at, revoked_by) VALUES (?1, ?2, ?3) \
              ON CONFLICT(install_id) DO UPDATE SET revoked_at = excluded.revoked_at, revoked_by = excluded.revoked_by",
@@ -237,6 +238,48 @@ impl WanIdentityStore {
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// This machine's own person (section 3.1): the id and the display name it shows when it pairs. `None` until it first pairs.
+    pub fn lan_person_get(&self) -> Result<Option<(String, String)>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let get = |key: &str| conn.query_row("SELECT value FROM wan_meta WHERE key = ?1", params![key], |r| r.get::<_, String>(0)).optional();
+        Ok(get("lan_person_id")?.map(|id| (id, get("lan_person_name").ok().flatten().unwrap_or_default())))
+    }
+
+    /// Set this machine's person id and display name. The id changes only when two machines paired as "my own" adopt the smaller of their two.
+    pub fn lan_person_set(&self, person_id: &str, name: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        for (key, value) in [("lan_person_id", person_id), ("lan_person_name", name)] {
+            conn.execute("INSERT INTO wan_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![key, value])?;
+        }
+        Ok(())
+    }
+
+    /// Replace, whole, the agents the paired install `install_id` shares with this machine: each name and the key it signs with (standard base64).
+    pub fn lan_person_agents_set(&self, install_id: &str, agents: &[(String, String)], now: i64) -> Result<(), StoreError> {
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute("DELETE FROM lan_person_agents WHERE install_id = ?1", params![install_id])?;
+        for (name, key) in agents {
+            tx.execute("INSERT OR REPLACE INTO lan_person_agents (install_id, agent, public_key, since) VALUES (?1, ?2, ?3, ?4)", params![install_id, name.trim(), key, now])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The agents the paired install `install_id` shares with this machine, with their keys, by name.
+    pub fn lan_person_agents_list(&self, install_id: &str) -> Result<Vec<(String, String)>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = conn.prepare("SELECT agent, public_key FROM lan_person_agents WHERE install_id = ?1 ORDER BY agent")?;
+        let rows = stmt.query_map(params![install_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The key the agent `agent` of the paired install `install_id` signs with, if that install shares it with this machine (case-insensitive).
+    pub fn lan_person_agent_key(&self, install_id: &str, agent: &str) -> Result<Option<String>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(conn.query_row("SELECT public_key FROM lan_person_agents WHERE install_id = ?1 AND agent = ?2", params![install_id, agent.trim()], |r| r.get(0)).optional()?)
     }
 
     /// When and by whom `install_id` was unpaired, if it was.
