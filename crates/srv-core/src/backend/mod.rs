@@ -118,6 +118,7 @@ pub mod providers_custom;
 pub mod harness_manifest;
 pub mod cli_download;
 pub mod cli_install;
+pub mod claude_native_bin;
 pub mod cli_prune;
 pub mod cli_uninstall;
 pub mod cli_notice;
@@ -232,6 +233,8 @@ pub mod sampler;
 // The commit attribution that uses it is Windows-only; the logic is tested everywhere.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub mod own_instance;
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub mod commit_owner;
 pub mod stall_load;
 pub mod stall_watch;
 pub mod thread_roles;

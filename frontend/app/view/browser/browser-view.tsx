@@ -20,6 +20,7 @@ import { useBlankLogo } from "./use-blank-logo";
 import { useBrowserAuth } from "./use-browser-auth";
 import { Button } from "@/app/element/ui";
 import { BrowserSigninOffer, BrowserSigninPending } from "./browser-signin-offer";
+import { BrowserCredentialApproval } from "./browser-credential-approval";
 import { BrowserAttentionBanner } from "./browser-attention";
 import { Search } from "@/app/element/search";
 import { useBrowserFind } from "./browser-find";
@@ -268,6 +269,7 @@ function BrowserViewInner(props: { model: BrowserViewModel }): JSX.Element {
                 {(a) => <BrowserAttentionBanner model={model} attention={a} />}
             </Show>
             <BrowserSigninPending blockId={model.blockId} meta={() => model.meta()} />
+            <BrowserCredentialApproval blockId={model.blockId} />
             <BrowserSigninOffer blockId={model.blockId} meta={() => model.meta()} covered={() => model.attentionAtom() != null} />
             <BrowserPopupNotes model={model} />
             <Show

@@ -24,8 +24,9 @@ export const NOT_QUIET = ["agentmux", "agentmuxsrv", "agentmux-launcher", "claud
 const PIDS_EVERY_MS = 100;
 
 /** The real helper: `powershell -File probe.ps1`, one JSON event per line of its output. Returns `{ onLine, stop }`. */
-function startProbe({ pidsFile }) {
-    const child = nodeSpawn("powershell.exe", [...POWERSHELL, "-File", PROBE, "-PidsFile", pidsFile], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+function startProbe({ pidsFile, echo = true, evidenceDir = null }) {
+    const extra = [...(echo ? [] : ["-StopAfter", "content"]), ...(evidenceDir ? ["-EvidenceDir", evidenceDir] : [])];
+    const child = nodeSpawn("powershell.exe", [...POWERSHELL, "-File", PROBE, "-PidsFile", pidsFile, ...extra], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let text = "";
     const listeners = [];
     child.stdout.on("data", (chunk) => {
@@ -66,10 +67,25 @@ const SNAPSHOT = `Get-CimInstance Win32_Process | ForEach-Object {
   [pscustomobject]@{ pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = $_.Name; exe = $_.ExecutablePath; startedAt = $made }
 } | ConvertTo-Json -Compress`;
 
+/** Every process with the private working set of each, from one process start: a sample is one read instead of two. */
+const SNAPSHOT_WITH_MEMORY = `$perf = @{}
+Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | ForEach-Object { $perf[[int]$_.IDProcess] = [double]$_.WorkingSetPrivate }
+Get-CimInstance Win32_Process | ForEach-Object {
+  $made = 0; if ($_.CreationDate) { $made = [DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds() }
+  [pscustomobject]@{ pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = $_.Name; exe = $_.ExecutablePath; startedAt = $made; privateBytes = $perf[[int]$_.ProcessId] }
+} | ConvertTo-Json -Compress`;
+
 const memoryQuery = (pids) =>
     `Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "${pids.map((p) => `IDProcess=${Number(p)}`).join(" OR ")}" | ForEach-Object { [pscustomobject]@{ pid = [int]$_.IDProcess; bytes = [double]$_.WorkingSetPrivate } } | ConvertTo-Json -Compress`;
 
-const LOAD = `(Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'").PercentProcessorTime`;
+/**
+ * The processor load once a second for `seconds`, from one resident PowerShell process, as a JSON array. A new process per sample
+ * measures its own start-up (a PowerShell and WMI start costs far more than the 10% the check allows), so the counter is read
+ * inside one process, after a priming read and a pause that let that start-up settle.
+ */
+const loadSamples = (seconds) => `$c = New-Object System.Diagnostics.PerformanceCounter("Processor", "% Processor Time", "_Total")
+[void]$c.NextValue(); Start-Sleep -Seconds 2
+@(1..${Number(seconds)} | ForEach-Object { Start-Sleep -Seconds 1; [math]::Round($c.NextValue(), 1) }) | ConvertTo-Json -Compress`;
 
 const HOST = `$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 $os = Get-CimInstance Win32_OperatingSystem
@@ -85,7 +101,8 @@ $video = Get-CimInstance Win32_VideoController | Where-Object { $_.CurrentHorizo
 export function createWindowsDriver({ exec = execProgram, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), spawnProcess = nodeSpawn, notQuiet = NOT_QUIET, startHelper = startProbe, writePids = (file, list) => writeFileSync(file, list.join("\n")) } = {}) {
     let armed = null;
     const run = (script, options) => exec("powershell.exe", [...POWERSHELL, ...encoded(script)], options);
-    const snapshot = async () => asArray(await run(SNAPSHOT)).map((p) => ({ pid: p.pid, ppid: p.ppid, name: p.name ?? "", exe: p.exe ?? "", startedAt: p.startedAt }));
+    const snapshot = async ({ memory = false } = {}) =>
+        asArray(await run(memory ? SNAPSHOT_WITH_MEMORY : SNAPSHOT)).map((p) => ({ pid: p.pid, ppid: p.ppid, name: p.name ?? "", exe: p.exe ?? "", startedAt: p.startedAt, ...(memory ? { privateBytes: p.privateBytes ?? null } : {}) }));
 
     /** Waits for the helper's event `name` for up to `timeoutMs`; resolves with its time, or null (not reached, or the helper ended). */
     const eventTime = async (name, timeoutMs, refresh = null) => {
@@ -120,15 +137,13 @@ export function createWindowsDriver({ exec = execProgram, now = () => Date.now()
             };
         },
 
-        /** Not quiet when a process of `notQuiet` is running, or the processor stays busy over `seconds`. */
+        /** Not quiet when a process of `notQuiet` is running, or the processor's average load over `seconds` is above `maxLoadPct`. */
         async quiesce({ seconds = 60, maxLoadPct = 10 } = {}) {
             const running = (await snapshot()).filter((p) => notQuiet.includes(p.name.toLowerCase().replace(/\.exe$/, "")));
             if (running.length > 0) return { ok: false, reason: `another agent or AgentMux process is running: ${[...new Set(running.map((p) => p.name))].join(", ")}` };
-            for (let i = 0; i < seconds; i += 5) {
-                const load = Number(String(await run(LOAD)).trim());
-                if (load > maxLoadPct) return { ok: false, reason: `the processor was ${load}% busy, above ${maxLoadPct}%` };
-                await sleep(5000);
-            }
+            const samples = asArray(await run(loadSamples(seconds), { timeoutMs: (seconds + 120) * 1000 })).map(Number);
+            const mean = samples.reduce((sum, v) => sum + v, 0) / Math.max(1, samples.length);
+            if (samples.length === 0 || mean > maxLoadPct) return { ok: false, reason: `the processor averaged ${mean.toFixed(1)}% busy over ${samples.length} s (peak ${Math.max(0, ...samples)}%), above ${maxLoadPct}%` };
             return { ok: true, reason: null };
         },
 
@@ -161,15 +176,16 @@ export function createWindowsDriver({ exec = execProgram, now = () => Date.now()
 
         /**
          * Starts the screen helper and waits until it has compiled. Called before the product is launched, so the helper's own
-         * start-up is never inside a marker. `disarm` ends it.
+         * start-up is never inside a marker. `disarm` ends it. `echo: false` never types into the product (a memory run);
+         * `evidenceDir` is where the helper saves a small picture of the window at each step.
          */
-        async arm() {
+        async arm({ echo = true, evidenceDir = null } = {}) {
             if (armed) return;
             const dir = mkdtempSync(join(tmpdir(), "competitive-"));
             const pidsFile = join(dir, "pids.txt");
             writePids(pidsFile, []);
             const events = {};
-            const helper = startHelper({ pidsFile });
+            const helper = startHelper({ pidsFile, echo, evidenceDir });
             helper.onLine((line) => {
                 try {
                     const e = JSON.parse(line);
@@ -207,6 +223,17 @@ export function createWindowsDriver({ exec = execProgram, now = () => Date.now()
         /** Types the marker character every 50 ms and waits for any cell of the lower part of the window, outside the ones that change by themselves, to change. */
         async firstEcho({ timeoutMs }) {
             return armed ? eventTime("echo", timeoutMs) : null;
+        },
+
+        /** Asks the windows of the given processes to close, and waits up to `waitMs` for the processes to leave; true when they did. */
+        async quit(pids, waitMs = 15000) {
+            await run(`Get-Process -Id ${pids.map(Number).join(",")} -ErrorAction SilentlyContinue | ForEach-Object { [void]$_.CloseMainWindow() }`);
+            const end = now() + waitMs;
+            while (now() < end) {
+                if (!(await snapshot()).some((p) => pids.includes(p.pid))) return true;
+                await sleep(250);
+            }
+            return false;
         },
 
         /** Ends the given processes, the deepest in the tree first, and waits until none of them is left. */

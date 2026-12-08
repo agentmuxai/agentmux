@@ -223,6 +223,8 @@ const RELAYED_PROMPTS: Record<string, string[]> = {
     "app/block/upgrade-requests.tsx": ["app/block/upgrade-requests.tsx"],
     "app/block/widget-install-requests.tsx": ["app/block/widget-install-requests.tsx"],
     "app/view/browser/browser-model.ts": ["app/view/browser/browser-attention.tsx"],
+    "app/view/browser/browser-credential-approval.tsx": ["app/view/browser/browser-credential-approval.tsx"],
+    "app/view/settings/sections/remembered-signins.tsx": ["app/view/settings/sections/remembered-signins.tsx"],
     "app/store/app-update.ts": ["app/statusbar/RestartToUpdatePopover.tsx", "app/statusbar/MaintenanceSection.tsx"],
     "app/statusbar/maintenance-store.ts": ["app/statusbar/MaintenanceSection.tsx"],
 };

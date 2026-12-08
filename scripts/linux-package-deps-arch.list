@@ -1,0 +1,39 @@
+# What the Arch package (pacman, Omarchy, Manjaro, EndeavourOS) names for each library
+# scripts/linux-package-deps.list lists: one line per soname, the package that carries it.
+#
+#   <soname> | <Arch package>
+#
+# Arch packages name each other by package name (a soname dependency such as
+# `libasound.so=2-64` would also work, but its version part is written by the package that
+# provides it and cannot be checked from here). `bash scripts/linux-package-deps.sh
+# arch-covered` fails when a library of the main list has no line here, so this list cannot
+# fall behind it. The Arch build job installs exactly these packages in an archlinux
+# container and runs `ldd` on every binary of the package: a wrong name or a missing one
+# fails that job.
+libasound.so.2        | alsa-lib
+libatk-1.0.so.0       | at-spi2-core
+libatk-bridge-2.0.so.0| at-spi2-core
+libatspi.so.0         | at-spi2-core
+libcairo.so.2         | cairo
+libcups.so.2          | libcups
+libdbus-1.so.3        | dbus
+libexpat.so.1         | expat
+libgbm.so.1           | mesa
+libgio-2.0.so.0       | glib2
+libglib-2.0.so.0      | glib2
+libgobject-2.0.so.0   | glib2
+libnspr4.so           | nspr
+libnss3.so            | nss
+libnssutil3.so        | nss
+libpango-1.0.so.0     | pango
+libsmime3.so          | nss
+libudev.so.1          | systemd-libs
+libwayland-client.so.0| wayland
+libX11.so.6           | libx11
+libxcb.so.1           | libxcb
+libXcomposite.so.1    | libxcomposite
+libXdamage.so.1       | libxdamage
+libXext.so.6          | libxext
+libXfixes.so.3        | libxfixes
+libxkbcommon.so.0     | libxkbcommon
+libXrandr.so.2        | libxrandr

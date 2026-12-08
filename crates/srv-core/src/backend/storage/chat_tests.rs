@@ -401,3 +401,137 @@ fn a_mention_is_matched_exactly_and_not_as_a_pattern() {
     assert_eq!(s.chat_unread(&c, &me).unwrap().mentions, 0);
     assert_eq!(s.chat_unread(&c, &other).unwrap().mentions, 1);
 }
+
+fn drone(id: &str) -> ChatPrincipal {
+    ChatPrincipal { kind: ChatPrincipalKind::Drone, id: id.to_string(), name: format!("Drone {id}") }
+}
+
+#[test]
+fn only_a_person_adds_a_drone_and_a_drone_posts_as_a_member() {
+    let s = store();
+    let (me, jory, nightly) = (person("me"), agent("jory"), drone("d1"));
+    let c = channel(&s, "ops", &me, vec![jory.clone()]);
+    assert!(matches!(s.chat_add_member(&c, &jory, &nightly, 5), Err(ChatError::Forbidden(_))), "an agent adds nobody");
+    assert!(matches!(s.chat_add_member(&c, &nightly, &person("p2"), 5), Err(ChatError::NotMember)));
+    let joined = s.chat_add_member(&c, &me, &nightly, 6).unwrap();
+    assert!(joined.members.iter().any(|m| m.principal.key() == "drone:d1"));
+    // A drone is not a person: it adds nobody, and posts only once it is a member.
+    assert!(matches!(s.chat_add_member(&c, &nightly, &person("p2"), 7), Err(ChatError::Forbidden(_))));
+    let post = NewMessage { body: "Run r1 finished.".into(), via: Some("drone:r1".into()), ..Default::default() };
+    let (stored, _) = s.chat_post(&c, &nightly, &post, 8).unwrap();
+    assert_eq!((stored.author.kind, stored.via.as_deref()), (ChatPrincipalKind::Drone, Some("drone:r1")));
+    let stranger = NewMessage { body: "hi".into(), ..Default::default() };
+    assert_eq!(s.chat_post(&c, &drone("other"), &stranger, 9).unwrap_err(), ChatError::NotMember);
+    assert_eq!(s.chat_member_conversations(&nightly).unwrap(), vec![c.clone()]);
+    assert!(s.chat_member_conversations(&drone("other")).unwrap().is_empty());
+}
+
+#[test]
+fn an_agent_or_a_drone_starts_a_conversation_only_with_people() {
+    let s = store();
+    let jory = agent("jory");
+    let with = |members: Vec<ChatPrincipal>| NewConversation { kind: ChatConversationKind::Group, name: None, topic: None, members };
+    assert!(s.chat_conversation_create(&with(vec![person("a"), person("b")]), &jory, 5).is_ok());
+    for bad in [agent("fenn"), drone("d1")] {
+        assert!(matches!(s.chat_conversation_create(&with(vec![person("a"), bad]), &jory, 6), Err(ChatError::Forbidden(_))));
+    }
+}
+
+fn found(s: &Store, c: &str, who: &ChatPrincipal, query: &str) -> Vec<String> {
+    s.chat_search(c, who, query, None, None).unwrap().messages.into_iter().map(|m| m.body).collect()
+}
+
+#[test]
+fn a_search_finds_the_words_newest_first_and_the_last_word_as_a_prefix() {
+    let s = store();
+    let me = person("me");
+    let c = channel(&s, "dev", &me, vec![]);
+    let other = channel(&s, "ops", &me, vec![]);
+    say(&s, &c, &me, "The build failed on Windows", 10);
+    say(&s, &c, &me, "lunch?", 11);
+    say(&s, &c, &me, "build is green again", 12);
+    say(&s, &other, &me, "build in another conversation", 13);
+    assert_eq!(found(&s, &c, &me, "build"), vec!["build is green again", "The build failed on Windows"]);
+    assert_eq!(found(&s, &c, &me, "BUILD fail"), vec!["The build failed on Windows"], "every word, any case, the last as a prefix");
+    assert_eq!(found(&s, &c, &me, "gree"), vec!["build is green again"], "the last word is a prefix");
+    assert!(found(&s, &c, &me, "reen").is_empty(), "a word is matched from its start, not from the middle");
+    assert!(found(&s, &c, &me, "nothing here").is_empty());
+    assert!(found(&s, &c, &me, "   ").is_empty());
+}
+
+#[test]
+fn what_a_caller_types_is_text_never_search_syntax() {
+    let s = store();
+    let me = person("me");
+    let c = channel(&s, "dev", &me, vec![]);
+    say(&s, &c, &me, "plan A or plan B", 10);
+    say(&s, &c, &me, "body: notes", 11);
+    for query in ["a OR zzz", "body:notes", "\"unterminated", "NEAR(a b)", "*", "-a", "a)", "(", "\"\""] {
+        assert!(s.chat_search(&c, &me, query, None, None).is_ok(), "{query:?} must not be an error");
+    }
+    assert!(found(&s, &c, &me, "a OR zzz").is_empty(), "OR is a word to look for, not an operator");
+    assert_eq!(found(&s, &c, &me, "body: notes"), vec!["body: notes"]);
+    assert!(matches!(s.chat_search(&c, &me, &"x".repeat(500), None, None), Err(ChatError::Invalid(_))));
+}
+
+#[test]
+fn a_search_pages_with_before_and_says_when_there_is_more() {
+    let s = store();
+    let me = person("me");
+    let c = channel(&s, "dev", &me, vec![]);
+    let ids: Vec<String> = (0..5).map(|i| say(&s, &c, &me, &format!("note {i}"), 10 + i)).collect();
+    let first = s.chat_search(&c, &me, "note", None, Some(2)).unwrap();
+    assert_eq!((first.messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), first.has_more), (vec!["note 4", "note 3"], true));
+    let second = s.chat_search(&c, &me, "note", Some(&ids[3]), Some(2)).unwrap();
+    assert_eq!((second.messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), second.has_more), (vec!["note 2", "note 1"], true));
+    let last = s.chat_search(&c, &me, "note", Some(&ids[1]), Some(2)).unwrap();
+    assert_eq!((last.messages.len(), last.has_more), (1, false));
+    assert!(s.chat_search(&c, &me, "note", Some("missing"), None).is_err());
+}
+
+#[test]
+fn an_edit_moves_the_index_and_a_delete_takes_the_message_out_of_it() {
+    let s = store();
+    let me = person("me");
+    let c = channel(&s, "dev", &me, vec![]);
+    let id = say(&s, &c, &me, "the rotation schedule is due", 10);
+    assert_eq!(found(&s, &c, &me, "rotation").len(), 1);
+    s.chat_edit(&id, &me, "the roster change is due", 11).unwrap();
+    assert!(found(&s, &c, &me, "rotation").is_empty(), "the old words are gone");
+    assert_eq!(found(&s, &c, &me, "roster change"), vec!["the roster change is due"]);
+    s.chat_delete(&id, &me, 12).unwrap();
+    assert!(found(&s, &c, &me, "roster change").is_empty(), "a deleted message is not found");
+}
+
+#[test]
+fn a_member_searches_only_from_the_time_they_joined_and_only_conversations_they_are_in() {
+    let s = store();
+    let (me, late, outsider) = (person("me"), person("late"), person("out"));
+    let c = channel(&s, "dev", &me, vec![]);
+    say(&s, &c, &me, "early plan before", 1_100);
+    s.chat_add_member(&c, &me, &late, 2_000).unwrap();
+    say(&s, &c, &me, "plan after", 2_100);
+    assert_eq!(found(&s, &c, &late, "plan"), vec!["plan after"], "a late joiner never finds older history");
+    assert_eq!(found(&s, &c, &me, "plan").len(), 2);
+    assert_eq!(s.chat_search(&c, &outsider, "plan", None, None).unwrap_err(), ChatError::NotMember);
+    assert!(matches!(s.chat_search("nope", &me, "plan", None, None), Err(ChatError::NotFound(_))));
+}
+
+#[test]
+fn messages_stored_before_the_index_existed_are_indexed_when_the_tables_are_made() {
+    let s = store();
+    let me = person("me");
+    let c = channel(&s, "dev", &me, vec![]);
+    say(&s, &c, &me, "an older message", 10);
+    {
+        let conn = s.conn().lock().unwrap();
+        conn.execute_batch("DROP TRIGGER chat_search_insert; DROP TRIGGER chat_search_delete; DROP TRIGGER chat_search_update; DROP TABLE chat_search;").unwrap();
+    }
+    say(&s, &c, &me, "written while there was no index", 11);
+    {
+        let conn = s.conn().lock().unwrap();
+        super::chat::apply_schema(&conn).unwrap();
+    }
+    assert_eq!(found(&s, &c, &me, "message"), vec!["an older message"]);
+    assert_eq!(found(&s, &c, &me, "index"), vec!["written while there was no index"]);
+}

@@ -112,7 +112,7 @@ export function gate(product, purpose) {
 }
 
 /**
- * The products a run on `os` with `profile` measures, and those it skips with the reason (not on that platform, a control,
+ * The products a run on `os` measures, and those it skips with the reason (not on that platform, a control,
  * excluded, terms). A product that is skipped is never silently missing: the reasons go in the run report.
  */
 export function plan(products, os) {

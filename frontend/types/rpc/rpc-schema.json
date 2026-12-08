@@ -435,6 +435,25 @@
     }
   },
   {
+    "command": "agent.modelChoice",
+    "request": "agentmux_srv_core::backend::rpc_types::agent::CommandAgentModelChoiceData",
+    "requestName": "CommandAgentModelChoiceData",
+    "requestTs": {
+      "imports": [
+        "CommandAgentModelChoiceData"
+      ],
+      "name": "CommandAgentModelChoiceData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::agent::CommandAgentModelChoiceResult",
+    "responseName": "CommandAgentModelChoiceResult",
+    "responseTs": {
+      "imports": [
+        "CommandAgentModelChoiceResult"
+      ],
+      "name": "CommandAgentModelChoiceResult"
+    }
+  },
+  {
     "command": "agent.move-here",
     "request": "agentmux_srv_core::backend::rpc_types::agent::CommandAgentMoveHereData",
     "requestName": "CommandAgentMoveHereData",
@@ -3066,6 +3085,25 @@
         "ChatConversation"
       ],
       "name": "ChatConversation | null"
+    }
+  },
+  {
+    "command": "chat.search",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatSearchData",
+    "requestName": "CommandChatSearchData",
+    "requestTs": {
+      "imports": [
+        "CommandChatSearchData"
+      ],
+      "name": "CommandChatSearchData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatSearchResult",
+    "responseName": "ChatSearchResult",
+    "responseTs": {
+      "imports": [
+        "ChatSearchResult"
+      ],
+      "name": "ChatSearchResult"
     }
   },
   {
@@ -7296,6 +7334,25 @@
     }
   },
   {
+    "command": "people.atlas_publish",
+    "request": "agentmux_srv::server::people_atlas::CommandPeopleAtlasPublishData",
+    "requestName": "CommandPeopleAtlasPublishData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleAtlasPublishData"
+      ],
+      "name": "CommandPeopleAtlasPublishData"
+    },
+    "response": "agentmux_srv::server::people_atlas::PeopleAtlasPublishResult",
+    "responseName": "PeopleAtlasPublishResult",
+    "responseTs": {
+      "imports": [
+        "PeopleAtlasPublishResult"
+      ],
+      "name": "PeopleAtlasPublishResult"
+    }
+  },
+  {
     "command": "people.audit_preview",
     "request": "agentmux_srv::server::people_audit::CommandPeopleAuditPreviewData",
     "requestName": "CommandPeopleAuditPreviewData",
@@ -7464,6 +7521,25 @@
         "PeopleDoneResult"
       ],
       "name": "PeopleDoneResult"
+    }
+  },
+  {
+    "command": "people.shared",
+    "request": "agentmux_srv::server::people::CommandPeopleSharedData",
+    "requestName": "CommandPeopleSharedData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleSharedData"
+      ],
+      "name": "CommandPeopleSharedData"
+    },
+    "response": "agentmux_srv::server::people::PeopleSharedResult",
+    "responseName": "PeopleSharedResult",
+    "responseTs": {
+      "imports": [
+        "PeopleSharedResult"
+      ],
+      "name": "PeopleSharedResult"
     }
   },
   {

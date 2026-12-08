@@ -5,6 +5,8 @@
 # helper below) is never counted in a marker. It then watches for the product's first window, takes the window's first frame the
 # moment it is seen, reports the first frame that differs from it, and types a marker character until the input region changes.
 # Each answer is one JSON line on standard output: {"event": "ready" | "window" | "content" | "echo", "t": <epoch ms or null>, ...}.
+# With -EvidenceDir it also saves a small picture of the window at each step, so a person can check the markers by eye.
+# With -StopAfter content it stops once content is seen and never types (a memory run must not type into the product).
 # The processes that count are read from a file the driver keeps current, so the tree can grow while the helper watches.
 # Times are the system clock in epoch milliseconds, the same clock the driver reads process start times on.
 # Spec: docs/specs/SPEC_COMPETITIVE_BENCHMARK_MEMORY_AND_LOAD_TIME_2026_12_07.md section 4.1.
@@ -17,7 +19,9 @@ param(
     [int]$Rows = 54,
     [double]$ContentFraction = 0.02,
     [double]$EchoRegionTop = 0.7,
-    [int]$TypeEveryMs = 50
+    [int]$TypeEveryMs = 50,
+    [string]$EvidenceDir = "",
+    [ValidateSet("content", "echo")][string]$StopAfter = "echo"
 )
 $ErrorActionPreference = "Stop"
 Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms -TypeDefinition @"
@@ -62,6 +66,20 @@ public static class Probe {
         if (GetForegroundWindow() != h) { keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero); SetForegroundWindow(h); }
         return GetForegroundWindow() == h;
     }
+    // A picture of the window's client area, at most `maxWidth` wide, saved as a PNG; false when the window is gone.
+    public static bool SavePng(long hwnd, string path, int maxWidth) {
+        var h = new IntPtr(hwnd);
+        RECT r; if (!GetClientRect(h, out r)) return false;
+        var p = new POINT { X = 0, Y = 0 }; ClientToScreen(h, ref p);
+        int w = r.R - r.L, ht = r.B - r.T;
+        if (w <= 0 || ht <= 0) return false;
+        using (var bmp = new Bitmap(w, ht, PixelFormat.Format24bppRgb)) {
+            using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(p.X, p.Y, 0, 0, new Size(w, ht));
+            int tw = Math.Min(w, maxWidth), th = Math.Max(1, ht * tw / w);
+            using (var small = new Bitmap(bmp, new Size(tw, th))) small.Save(path, ImageFormat.Png);
+        }
+        return true;
+    }
     public static byte[] Grid(long hwnd, int cols, int rows) {
         var h = new IntPtr(hwnd);
         RECT r; if (!GetClientRect(h, out r)) return null;
@@ -105,6 +123,10 @@ function Say($name, $t, $extra) {
     if ($extra) { foreach ($k in $extra.Keys) { $o[$k] = $extra[$k] } }
     [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress)); [Console]::Out.Flush()
 }
+function Shot($name) {
+    if (-not $EvidenceDir -or $hwnd -eq 0) { return }
+    try { [void](New-Item -ItemType Directory -Force -Path $EvidenceDir); [void][Probe]::SavePng($hwnd, (Join-Path $EvidenceDir ("{0}-{1}.png" -f $name, (Now-Ms))), 640) } catch { }
+}
 Say "ready" (Now-Ms) $null
 
 # 1. The first window of the tree. The process list is read again on every pass: the tree grows while the product starts.
@@ -124,18 +146,31 @@ while ((Now-Ms) -lt $deadline -and $hwnd -eq 0) {
 }
 if ($hwnd -eq 0) { Say "window" $null $null; Say "content" $null $null; Say "echo" $null $null; exit 0 }
 Say "window" $stamp @{ hwnd = $hwnd }
+Shot "window"
 
-# 2. The first frame that shows something other than the first one (a window closed or minimised meanwhile gives no frame, not an error).
+# 2. The first frame that shows something other than the first one. A window that is gone (a splash that closed) and another
+# window of the tree in its place is the product showing something else: that is content, stamped when the new window is first seen.
+# A window closed or minimised with no other in its place gives no frame, not an error.
 $limit = [int]($Cols * $Rows * $ContentFraction)
 $until = (Now-Ms) + $ContentTimeoutMs
 $content = $null
+$nextShot = (Now-Ms) + 10000
 while ((Now-Ms) -lt $until -and $null -eq $content) {
+    if ((Now-Ms) -ge $nextShot) { Shot "waiting"; $nextShot += 10000 }
     $g = [Probe]::Grid($hwnd, $Cols, $Rows)
+    if ($null -eq $g) {
+        $ids = [uint32[]]@(Get-Content -LiteralPath $PidsFile -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [uint32]$_ })
+        $h = if ($ids.Count -gt 0) { [Probe]::FindWindow($ids) } else { 0 }
+        if ($h -ne 0 -and $h -ne $hwnd) { $content = Now-Ms; $hwnd = $h }
+        continue
+    }
     if ($null -eq $first) { $first = $g; continue }
     if ([Probe]::Changed($first, $g, $null, 0, $Cols, 12) -gt $limit) { $content = Now-Ms }
 }
 Say "content" $content $null
+Shot "content"
 if ($null -eq $content) { Say "echo" $null $null; exit 0 }
+if ($StopAfter -eq "content") { exit 0 }
 
 # 3. Typing: learn which cells change by themselves (a blinking caret), then type and wait for any other cell of the input region to change.
 if (-not [Probe]::Foreground($hwnd)) { Say "echo" $null @{ error = "the window could not be brought to the front, so nothing was typed" }; exit 0 }
@@ -156,4 +191,5 @@ while ((Now-Ms) -lt $until -and $null -eq $echo) {
     $g = [Probe]::Grid($hwnd, $Cols, $Rows)
     if ($sent -gt 0 -and [Probe]::Changed($base, $g, $mask, $fromRow, $Cols, 20) -gt 0) { $echo = Now-Ms }
 }
+Shot "echo"
 Say "echo" $echo $null

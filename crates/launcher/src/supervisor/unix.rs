@@ -512,6 +512,7 @@ pub(crate) async fn run_unix(
                     Err(e) => log(&format!("upgrade: refused srv's request: {e}")),
                 }
             }
+            _ = crate::host_quit::forced() => break 0,
             Some(staged) = upgrade_yes.recv() => {
                 log(&format!("upgrade: going ahead (the restart is confirmed); quitting to restart into {staged}"));
                 relaunch = Some((staged, std::time::Instant::now()));
@@ -612,6 +613,7 @@ pub(crate) async fn run_unix(
                 host_kill_at = None;
                 if std::mem::replace(&mut srv_recycle_kill, false) {
                     log("CEF host stopped for the srv restart — relaunching it against the new srv");
+                    crate::host_quit::forget_dead_host_windows(&state).await;
                     match spawn_host_unix(real_exe, args, &srv.result, &host_env, host_degraded) {
                         Some(c) => {
                             host_child = c;
@@ -647,10 +649,11 @@ pub(crate) async fn run_unix(
                     log(&format!("CEF host killed by signal {} (crash) — entering crash-budget relaunch", sig));
                 }
                 let code = status.code().unwrap_or(1);
-                if code == 0 || super::is_sandbox_unavailable_exit(code) {
+                if (code == 0 && crate::host_quit::finished(&state).await) || super::is_sandbox_unavailable_exit(code) {
                     log(&super::final_host_exit_line(code));
                     break code;
                 }
+                crate::host_quit::forget_dead_host_windows(&state).await;
                 // Classify system-OOM (wait it out) vs a genuine host fault
                 // (existing fast budget), mirroring run_windows. SPEC_MEMORY_
                 // PRESSURE_SUPERVISION_2026_06_16 §5.B. On Linux a kernel-OOM-kill
@@ -854,6 +857,7 @@ pub(crate) async fn run_unix(
                 // its profile, SIGKILL if it hasn't stopped in time); the host arm starts the next
                 // one against `srv.result`.
                 srv_recycle_kill = true;
+                crate::host_restart::begin();
                 crate::host_spawn::kill_process_group_gracefully(&host_child);
                 host_kill_at = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(1500));
             }

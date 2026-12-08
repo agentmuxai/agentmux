@@ -537,7 +537,7 @@ pub(crate) async fn deliver(
         return serde_json::to_value(&resp).unwrap_or_default();
     }
 
-    if is_not_found {
+    if is_not_found && req.chat.is_none() { // a Chat message stays on this computer: a forwarded copy would be unproven
         if let Some(body) = super::lan_watch::during("forwarding", forward_tiers::Tiers::new(state, auth_via, caller_uid, &req, &resp).run(&mut replay)).await {
             return body;
         }

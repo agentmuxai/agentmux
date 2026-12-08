@@ -42,7 +42,7 @@
         "installedAt": { "type": ["string", "null"] }
       }
     },
-    "profile": { "enum": ["monthly", "full"] },
+    "profile": { "enum": ["monthly", "full", "selfcheck"] },
     "kind": { "enum": ["first", "cold", "warm", "memory", "growth"] },
     "metric": { "enum": ["private_working_set", "physical_footprint", "pss"] },
     "markers": {

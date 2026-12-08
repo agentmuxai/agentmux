@@ -6,13 +6,15 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Who a principal is: a person, or an agent.
+/// Who a principal is: a person, an agent, or a drone (a saved automation that posts its runs' status into the channels it
+/// belongs to; its id is the drone's id).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 #[serde(rename_all = "lowercase")]
 pub enum ChatPrincipalKind {
     Person,
     Agent,
+    Drone,
 }
 
 impl ChatPrincipalKind {
@@ -20,12 +22,14 @@ impl ChatPrincipalKind {
         match self {
             Self::Person => "person",
             Self::Agent => "agent",
+            Self::Drone => "drone",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "person" => Some(Self::Person),
             "agent" => Some(Self::Agent),
+            "drone" => Some(Self::Drone),
             _ => None,
         }
     }
@@ -376,6 +380,29 @@ pub struct CommandChatRemoveMemberData {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct CommandChatMessageData {
     pub message_id: String,
+}
+
+/// `chat.search`: the messages of one conversation that hold every word of `query`, newest first, from the caller's join
+/// time on (as `chat.read`). `before` is the page after the one that ended with that message id.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandChatSearchData {
+    pub conversation: String,
+    pub query: String,
+    #[serde(default)]
+    pub before: Option<String>,
+    /// Default 20, at most 50.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct ChatSearchResult {
+    pub messages: Vec<ChatMessage>,
+    /// There are more matches older than the last of these.
+    pub has_more: bool,
 }
 
 /// The one event (`chat:changed`): something changed in a conversation. The pane never polls.

@@ -9,11 +9,12 @@ const h = vi.hoisted(() => ({
     post: vi.fn(),
     markRead: vi.fn(),
     message: vi.fn(),
+    search: vi.fn(),
     onEvent: vi.fn(),
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
-    RpcApi: { ChatListCommand: h.list, ChatReadCommand: h.read, ChatPostCommand: h.post, ChatMarkReadCommand: h.markRead, ChatMessageCommand: h.message },
+    RpcApi: { ChatListCommand: h.list, ChatReadCommand: h.read, ChatPostCommand: h.post, ChatMarkReadCommand: h.markRead, ChatMessageCommand: h.message, ChatSearchCommand: h.search },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: h.onEvent }));
@@ -63,6 +64,7 @@ beforeEach(() => {
     h.post.mockReset();
     h.markRead.mockReset().mockResolvedValue({});
     h.message.mockReset();
+    h.search.mockReset();
     h.onEvent.mockReset();
 });
 
@@ -101,6 +103,18 @@ describe("the RPC chat client", () => {
         const error = await client.post({ conversation: "c1", body: "x", client_id: "p" }).catch((e) => e);
         expect(error).toBeInstanceOf(Error);
         expect(error).not.toBeInstanceOf(ChatRefusal);
+    });
+
+    it("searches a conversation and hands the matches back as the pane's messages", async () => {
+        const client = createRpcChatClient();
+        await client.list();
+        h.search.mockResolvedValue({ messages: [wireMessage({ id: "01S" })], has_more: true });
+        const page = await client.search({ conversation: "c1", query: "build", before: "01Z", limit: 20 });
+        expect(h.search).toHaveBeenCalledWith({}, { conversation: "c1", query: "build", before: "01Z", limit: 20 });
+        expect(page.has_more).toBe(true);
+        expect(page.messages[0]).toMatchObject({ id: "01S", reply_to: undefined });
+        await client.search({ conversation: "c1", query: "x", limit: 5 });
+        expect(h.search).toHaveBeenLastCalledWith({}, { conversation: "c1", query: "x", before: null, limit: 5 });
     });
 
     it("marks read up to a message", async () => {
@@ -144,5 +158,14 @@ describe("the RPC chat client", () => {
 
     it("keys a principal as kind:id", () => {
         expect(principalKey(jory)).toBe("agent:jory");
+    });
+});
+
+
+describe("a reaction by a drone", () => {
+    it("is named as a drone, not as a person", async () => {
+        const { messageFromWire } = await import("./chat-client-rpc");
+        const message = messageFromWire(wireMessage({ reactions: [{ emoji: "👍", by: ["drone:d1", "agent:jory", "person:local"] }] }) as never);
+        expect(message.reactions[0].by.map((p) => p.kind)).toEqual(["drone", "agent", "person"]);
     });
 });

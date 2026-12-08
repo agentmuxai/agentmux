@@ -160,7 +160,11 @@ pub fn service_reachable(data_dir: &std::path::Path, dir_hash: &str) -> bool {
         return false;
     };
     let addr: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
-    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(400)).is_ok()
+    let reachable = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(400)).is_ok();
+    if reachable {
+        crate::host_restart::host_reachable();
+    }
+    reachable
 }
 
 /// Forward a tray action to the host, retrying while the failure is
@@ -279,11 +283,7 @@ pub fn menu_model(running: bool, start_at_login: Option<bool>) -> Vec<MenuItem> 
             // state the user can see is true. When the service is NOT
             // reachable the wording still has to change — "New Window" would
             // promise something that cannot happen — hence "Start AgentMux".
-            label: if running {
-                "New Window".to_string()
-            } else {
-                "Start AgentMux".to_string()
-            },
+            label: crate::host_restart::first_item_label(running, crate::host_restart::under_way()).to_string(),
             action: TrayAction::OpenWindow,
             check: None,
         },

@@ -663,7 +663,12 @@ async fn a_frame_over_64_kb_is_truncated_in_the_feed() {
     let state = test_state();
     let (_, token) = pair_device(&state, "Pixel");
     let (name, block, _) = register_defined(&state, "viewer-trunc");
-    let big = serde_json::json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "content": "x".repeat(5 * 1024 * 1024) }] } }).to_string();
+    // Just over the limit, not megabytes: every append reads the whole line against the withheld-values registry, which is
+    // process-wide and grows with each test that registers a value, so a 5 MB line took 35 to 42 s in the one-process run
+    // (3.6 s in a process of its own). The limit is what this test is about, not the size.
+    let limit = crate::backend::viewer::feed::MAX_FRAME_BYTES;
+    let big = serde_json::json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "content": "x".repeat(limit + 1024) }] } }).to_string();
+    assert!(big.len() > limit);
     append(&state, &block, &big);
     let (_, mut body) = open_feed(&state, &name, &token, None).await;
     let (_, _, snap) = next_event(&mut body).await.unwrap();

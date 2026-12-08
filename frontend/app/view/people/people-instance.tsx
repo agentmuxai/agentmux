@@ -16,6 +16,7 @@ import { paneZoom } from "@/app/store/pane-zoom-local";
 import { ChatComposer } from "../chat/chat-composer";
 import type { ChatConversation } from "../chat/chat-model";
 import { ChatRail } from "../chat/chat-rail";
+import { ChatSearch } from "../chat/chat-search";
 import { ChatTimeline } from "../chat/chat-timeline";
 import { chatConversations, chatStatus, conversationById, reloadChat, retainChat } from "../chat/chat-store";
 import { registeredPeopleSections, registeredPersonPage, type PeopleSection, type PeopleSectionHost } from "./people-sections";
@@ -132,6 +133,10 @@ function ConversationView(props: {
     onDraft: (conversation: string, text: string) => void;
     head: JSX.Element;
 }): JSX.Element {
+    const [searching, setSearching] = createSignal(false);
+    // The id as its own memo: the conversation object is replaced as counts change, and a search stays open through that.
+    const conversationId = createMemo(() => props.conversation.id);
+    createEffect(on(conversationId, () => setSearching(false), { defer: true }));
     return (
         <>
             <header class="chat-head">
@@ -145,7 +150,18 @@ function ConversationView(props: {
                 <Show when={props.conversation.kind !== "dm" && props.conversation.members.length > 0}>
                     <span class="chat-head-members">{t("chat.head.members", { count: props.conversation.members.length })}</span>
                 </Show>
+                <IconButton
+                    class="chat-head-search"
+                    density="compact"
+                    icon="magnifying-glass"
+                    label={t("chat.search.open")}
+                    pressed={searching()}
+                    onClick={() => setSearching((on) => !on)}
+                />
             </header>
+            <Show when={searching()}>
+                <ChatSearch conversation={conversationId()} onClose={() => setSearching(false)} />
+            </Show>
             <ChatTimeline conversation={props.conversation} active={props.active} />
             <Show when={props.conversation.kind !== "system"}>
                 <ChatComposer conversation={props.conversation} draft={props.draft} onDraft={props.onDraft} />

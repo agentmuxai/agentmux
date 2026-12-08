@@ -31,6 +31,22 @@ describe("sampleOnce", () => {
     });
 });
 
+describe("sampleOnce with a driver that reads the memory with the process list", () => {
+    it("takes the numbers from the list and makes no second call, and falls back to the second call when one is missing", async () => {
+        const driver = fakeDriver();
+        const { baseline, launchedAt } = await started(driver);
+        const list = driver.processSnapshot;
+        let second = 0;
+        driver.memory = async (pids) => (second++, { bytes: 7, partial: false });
+        driver.processSnapshot = async () => (await list()).map((p) => ({ ...p, privateBytes: p.pid === 100 ? 10 : 5 }));
+        expect(await sampleOnce(driver, rule, launchedAt, baseline)).toEqual({ bytes: 15, count: 2, partial: false });
+        expect(second).toBe(0);
+        driver.processSnapshot = async () => (await list()).map((p) => ({ ...p, privateBytes: p.pid === 100 ? 10 : null }));
+        expect(await sampleOnce(driver, rule, launchedAt, baseline)).toEqual({ bytes: 7, count: 2, partial: false });
+        expect(second).toBe(1);
+    });
+});
+
 describe("sampleFor", () => {
     it("samples once an interval for the time asked", async () => {
         const driver = fakeDriver();
@@ -54,5 +70,26 @@ describe("sampleFor", () => {
         driver.memory = async () => ({ bytes: 5, partial: ++n % 2 === 0 });
         const r = await sampleFor(driver, { rule, launchedAt, baseline, seconds: 3, intervalMs: 1000 });
         expect(r.partials).toBe(2);
+    });
+    it("keeps a steady cadence when a sample takes time, and goes on past the time until it has the samples asked for", async () => {
+        const driver = fakeDriver();
+        const { baseline, launchedAt } = await started(driver);
+        const snapshot = driver.processSnapshot;
+        driver.processSnapshot = async () => {
+            await driver.sleep(1500); // a slow process list: each sample costs more than the interval
+            return snapshot();
+        };
+        const few = await sampleFor(driver, { rule, launchedAt, baseline, seconds: 60, intervalMs: 1000 });
+        expect(few.samples.length).toBeLessThan(45);
+        const enough = await sampleFor(driver, { rule, launchedAt, baseline, seconds: 20, intervalMs: 1000, minSamples: 30 });
+        expect(enough.samples.length).toBeGreaterThanOrEqual(30);
+    });
+    it("gives up on the samples asked for at three times the time", async () => {
+        const driver = fakeDriver();
+        const { baseline, launchedAt } = await started(driver);
+        const t0 = driver.now();
+        const r = await sampleFor(driver, { rule, launchedAt, baseline, seconds: 5, intervalMs: 1000, minSamples: 1000 });
+        expect(driver.now() - t0).toBeLessThanOrEqual(16000);
+        expect(r.samples.length).toBeLessThan(1000);
     });
 });

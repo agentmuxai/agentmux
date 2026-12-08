@@ -171,6 +171,12 @@ async fn run_install(run: InstallRun, job: InstallJob, mut cancel_rx: tokio::syn
         }
     };
     let npm_args = npm_install_args(&run.provider_id, &job, &pin, &provider_dir, isolation);
+    // npm 12 skips a dependency's install scripts unless the folder's package.json allows them; Claude Code's
+    // postinstall is what puts its native program in place (claude_native_bin.rs).
+    let specs: Vec<&str> = npm_args.iter().skip(1).take_while(|a| a.as_str() != "--prefix").map(String::as_str).collect();
+    if let Err(e) = crate::backend::claude_native_bin::write_allow_scripts(&provider_dir, &specs.join(" ")) {
+        return run.fail(format!("cannot prepare the install folder {}: {e}", provider_dir.display()));
+    }
     run.emit_line(format!("$ npm {}", npm_args.join(" ")), InstallStream::Stdout);
 
     let mut child = match spawn_npm(&npm_args) {
@@ -238,7 +244,7 @@ async fn acquire_install_lock(
 /// have written early); clear a failed or interrupted one. `Ok(true)`: there is
 /// a finished install to reuse.
 fn reuse_or_clear(dir: &Path, cli_command: &str) -> Result<bool, String> {
-    if cli_install::is_complete(dir) && installed_bin_in(dir, cli_command).is_some() {
+    if cli_install::is_complete(dir) && installed_bin_in(dir, cli_command).is_some() && !crate::backend::claude_native_bin::has_native_stub(dir) {
         return Ok(true);
     }
     cli_install::clear_unless_valid(dir, cli_command)
@@ -311,6 +317,11 @@ fn conclude_npm_exit(
             // as an install failure rather than a phantom
             // launch with a non-existent cmd path.
             if installed_bin_in(provider_dir, cli_command).is_some() {
+                // The wrapper's postinstall may not have run (npm 12): do its swap, or fail the install
+                // rather than publish a shim that cannot start.
+                if let Err(message) = crate::backend::claude_native_bin::finish_native_install(provider_dir) {
+                    return run.emit_done(false, Some(message));
+                }
                 // Still under the install lock: publish the shared
                 // install to every reader only now that it's verified.
                 let marked = match shared_dir {

@@ -9,18 +9,22 @@ import { members } from "./tree.mjs";
 
 /** One sample: the metric summed over the tree's members now, the member count, and whether a member could not be read. */
 export async function sampleOnce(driver, rule, launchedAt, baseline) {
-    const tree = members(await driver.processSnapshot(), rule, launchedAt, baseline);
+    const tree = members(await driver.processSnapshot({ memory: true }), rule, launchedAt, baseline);
     if (tree.length === 0) return { bytes: null, count: 0, partial: false };
+    // A driver that reads the memory with the process list has already answered; otherwise the tree is read in a second call.
+    if (tree.every((p) => typeof p.privateBytes === "number")) return { bytes: tree.reduce((sum, p) => sum + p.privateBytes, 0), count: tree.length, partial: false };
     const m = await driver.memory(tree.map((p) => p.pid));
     return { bytes: m.bytes, count: tree.length, partial: Boolean(m.partial) };
 }
 
 /**
  * Samples every `intervalMs` for `seconds`, or until `until` (a promise) settles when it is given and `seconds` is the
- * shortest time to run. Returns `{ samples, processCount, partials }`: the byte values, the median member count, and how many
+ * shortest time to run. The samples keep a steady cadence (the time a sample takes is taken out of the wait), and when each one is
+ * slow (a process list and a memory read cost a second or more on some hosts) it goes on past `seconds`, up to three times as long,
+ * until it has `minSamples`: a state with too few samples is not a median. Returns `{ samples, processCount, partials }`: the byte values, the median member count, and how many
  * samples could not read every member. A sample with no members or no number is not a sample.
  */
-export async function sampleFor(driver, { rule, launchedAt, baseline, seconds, intervalMs = 1000, until = null }) {
+export async function sampleFor(driver, { rule, launchedAt, baseline, seconds, intervalMs = 1000, until = null, minSamples = 0 }) {
     const samples = [];
     const counts = [];
     let partials = 0;
@@ -30,7 +34,7 @@ export async function sampleFor(driver, { rule, launchedAt, baseline, seconds, i
         () => (done = true),
     );
     const start = driver.now();
-    while (true) {
+    for (let n = 1; ; n++) {
         const s = await sampleOnce(driver, rule, launchedAt, baseline);
         if (s.bytes != null) {
             samples.push(s.bytes);
@@ -38,8 +42,10 @@ export async function sampleFor(driver, { rule, launchedAt, baseline, seconds, i
             if (s.partial) partials++;
         }
         const elapsed = driver.now() - start;
-        if (elapsed >= seconds * 1000 && done) break;
-        await driver.sleep(intervalMs);
+        const enough = samples.length >= minSamples || elapsed >= seconds * 3000;
+        if (elapsed >= seconds * 1000 && done && enough) break;
+        const wait = start + n * intervalMs - driver.now();
+        if (wait > 0) await driver.sleep(wait);
     }
     return { samples, processCount: Math.round(median(counts) ?? 0), partials };
 }

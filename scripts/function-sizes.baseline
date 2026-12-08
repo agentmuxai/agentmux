@@ -7,7 +7,7 @@
 280 crates/bashwrap/src/bash_wrap.rs::pty_reader_loop
 136 crates/bashwrap/src/bash_wrap.rs::run_command
 160 crates/bashwrap/src/bash_wrap.rs::run_via_pipes
-265 crates/bashwrap/src/bash_wrap.rs::run_via_pty
+230 crates/bashwrap/src/bash_wrap.rs::run_via_pty
 146 crates/bashwrap/src/bash_wrap.rs::spawn_publisher_loop
 150 crates/bashwrap/src/bash_wrap.rs::stream_reader
 218 crates/bashwrap/src/hook.rs::scan_redirect
@@ -38,7 +38,7 @@
 190 crates/cef/src/client/wndproc.rs::install_top_level_focus_restore_hook
 150 crates/cef/src/client/wndproc.rs::install_top_level_focus_restore_hook::wndproc_hook
 185 crates/cef/src/client/wndproc.rs::window_edge_resize_wndproc
-148 crates/cef/src/commands/cli_login.rs::open_login_terminal
+142 crates/cef/src/commands/cli_login.rs::open_login_terminal
 253 crates/cef/src/commands/cli_login.rs::run_cli_login
 303 crates/cef/src/commands/cli_login.rs::run_cli_login_pty
 124 crates/cef/src/commands/cli_login.rs::spawn_login_pty_unix
@@ -59,17 +59,16 @@
 477 crates/cef/src/commands/window_pool.rs::promote_pool_window
 111 crates/cef/src/commands/window_pool.rs::promote_pool_window_for_new_window
 169 crates/cef/src/commands/window_pool.rs::spawn_pool_window
-147 crates/cef/src/credential_broker/mod.rs::run_challenge
 112 crates/cef/src/dev_authfile.rs::apply_owner_only_dacl
 150 crates/cef/src/floating_pane.rs::CreateFloatingWindowTask::Task::execute
 119 crates/cef/src/floating_pane.rs::CreatePanePoolWindowWin32Task::Task::execute
 128 crates/cef/src/floating_pane.rs::create_popup
 142 crates/cef/src/floating_pane.rs::floating_pane_wndproc
-1009 crates/cef/src/ipc.rs::route_command
+933 crates/cef/src/ipc.rs::route_command
 130 crates/cef/src/launcher_ipc/mod.rs::apply_event_to_shadow
 259 crates/cef/src/launcher_ipc/mod.rs::connect_to_launcher
 209 crates/cef/src/launcher_ipc/mod.rs::connect_to_launcher#2
-1128 crates/cef/src/lib.rs::run
+1120 crates/cef/src/lib.rs::run
 152 crates/cef/src/macos_compat.rs::install_macos_accessibility_governor
 135 crates/cef/src/macos_compat.rs::set_macos_app_display_name_impl
 138 crates/cef/src/memory_heartbeat.rs::start
@@ -116,8 +115,8 @@
 189 crates/launcher/src/splash_mac.rs::build_window_with
 109 crates/launcher/src/splash_mac.rs::flatten_rows
 227 crates/launcher/src/srv_spawner.rs::spawn_srv_once
-852 crates/launcher/src/supervisor/unix.rs::run_unix
-1273 crates/launcher/src/supervisor/windows.rs::run_windows
+856 crates/launcher/src/supervisor/unix.rs::run_unix
+1282 crates/launcher/src/supervisor/windows.rs::run_windows
 161 crates/launcher/src/tray/windows.rs::run
 102 crates/launcher/src/wrr/mod.rs::apply_hwnd_destroyed
 175 crates/launcher/src/wrr/mod.rs::apply_hwnd_opened
@@ -191,7 +190,7 @@
 119 crates/srv-core/src/backend/storage/migrations.rs::run_filestore_migrations
 131 crates/srv-core/src/backend/subagent_watcher/mod.rs::SubagentWatcher::build_watch
 139 crates/srv-core/src/backend/supervisor/watcher.rs::Supervisor::evaluate
-167 crates/srv-core/src/backend/sysinfo.rs::log_memory_attribution
+168 crates/srv-core/src/backend/sysinfo.rs::log_memory_attribution
 218 crates/srv-core/src/backend/sysinfo.rs::run_sysinfo_loop
 106 crates/srv-core/src/backend/tool_store.rs::get_tool_statuses
 142 crates/srv-core/src/backend/tool_store.rs::install_tool
@@ -348,7 +347,6 @@
 122 frontend/app/view/native-memory/MemoryAdoptionPanel.tsx::MemoryAdoptionPanel
 112 frontend/app/view/native-memory/NativeMemoryCreate.tsx::NativeMemoryCreate
 132 frontend/app/view/settings/sections/animations-section.tsx::AnimationsSection
-124 frontend/app/view/settings/sections/browser-section.tsx::BrowserSection
 115 frontend/app/view/settings/sections/widget-bar-settings.tsx::WidgetBarSettings
 104 frontend/app/view/settings/sections/widget-catalog.tsx::WidgetCatalog
 137 frontend/app/view/shortcuts/shortcuts.tsx::ShortcutsView

@@ -13,7 +13,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use super::store::Store;
 use crate::backend::chat::rules::{
-    clean_body, clean_line, new_message_id, valid_hash, valid_principal_id, MAX_ATTACHMENTS, MAX_CLIENT_ID_CHARS, MAX_EMOJI_CHARS, MAX_FILE_NAME_CHARS,
+    clean_body, clean_line, new_message_id, search_match, valid_hash, valid_principal_id, MAX_ATTACHMENTS, MAX_CLIENT_ID_CHARS, MAX_EMOJI_CHARS, MAX_FILE_NAME_CHARS,
     MAX_MEMBERS, MAX_MENTIONS, MAX_NAME_CHARS, MAX_TOPIC_CHARS,
 };
 use crate::backend::chat::{
@@ -85,16 +85,36 @@ pub(crate) const SCHEMA: &str = "
         size    INTEGER NOT NULL DEFAULT 0,
         kind    TEXT NOT NULL DEFAULT 'file',
         PRIMARY KEY (message, hash)
-    );";
+    );
+    CREATE VIRTUAL TABLE IF NOT EXISTS chat_search USING fts5(body, content='chat_message', content_rowid='seq', tokenize='unicode61 remove_diacritics 2');
+    CREATE TRIGGER IF NOT EXISTS chat_search_insert AFTER INSERT ON chat_message BEGIN
+        INSERT INTO chat_search(rowid, body) VALUES (new.seq, new.body);
+    END;
+    CREATE TRIGGER IF NOT EXISTS chat_search_delete AFTER DELETE ON chat_message BEGIN
+        INSERT INTO chat_search(chat_search, rowid, body) VALUES ('delete', old.seq, old.body);
+    END;
+    CREATE TRIGGER IF NOT EXISTS chat_search_update AFTER UPDATE OF body ON chat_message BEGIN
+        INSERT INTO chat_search(chat_search, rowid, body) VALUES ('delete', old.seq, old.body);
+        INSERT INTO chat_search(rowid, body) VALUES (new.seq, new.body);
+    END;";
 
-/// Create the tables (on an open connection).
+/// Create the tables (on an open connection), and index the messages stored before the search index existed.
 pub(crate) fn apply_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
-    conn.execute_batch(SCHEMA)
+    conn.execute_batch(SCHEMA)?;
+    let (messages, indexed): (i64, i64) =
+        conn.query_row("SELECT (SELECT COUNT(*) FROM chat_message), (SELECT COUNT(*) FROM chat_search_docsize)", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    if messages > 0 && indexed == 0 {
+        conn.execute("INSERT INTO chat_search(chat_search) VALUES ('rebuild')", [])?;
+    }
+    Ok(())
 }
 
 /// The most messages one `chat_read` returns.
 pub const MAX_PAGE: u32 = 200;
 pub const DEFAULT_PAGE: u32 = 50;
+/// The most matches one `chat_search` returns.
+pub const MAX_SEARCH_PAGE: u32 = 50;
+pub const DEFAULT_SEARCH_PAGE: u32 = 20;
 
 /// What a new conversation is.
 #[derive(Debug, Clone)]
@@ -124,6 +144,13 @@ pub struct MessagePage {
     pub messages: Vec<ChatMessage>,
     pub has_older: bool,
     pub has_newer: bool,
+}
+
+/// A page of matches, newest first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchPage {
+    pub messages: Vec<ChatMessage>,
+    pub has_more: bool,
 }
 
 fn principal_of(kind: &str, id: String, name: String) -> ChatPrincipal {
@@ -178,9 +205,9 @@ impl Store {
         if others.len() + 1 > MAX_MEMBERS {
             return Err(ChatError::Invalid(format!("a conversation has at most {MAX_MEMBERS} members")));
         }
-        // An agent adds nobody (spec 4.4): an agent may start a conversation only with itself and the person it answers.
-        if creator.kind == ChatPrincipalKind::Agent && others.iter().any(|o| o.kind == ChatPrincipalKind::Agent) {
-            return Err(ChatError::Forbidden("an agent cannot bring other agents into a conversation".to_string()));
+        // Only a person brings agents or drones in (spec 4.4): an agent may start a conversation only with the people it answers.
+        if creator.kind != ChatPrincipalKind::Person && others.iter().any(|o| o.kind != ChatPrincipalKind::Person) {
+            return Err(ChatError::Forbidden("only a person brings agents or drones into a conversation".to_string()));
         }
         let name = new.name.as_deref().map(|n| clean_line(n, MAX_NAME_CHARS, "a name")).transpose()?.unwrap_or_default();
         let topic = new.topic.as_deref().map(|t| clean_line(t, MAX_TOPIC_CHARS, "a topic")).transpose()?.unwrap_or_default();
@@ -250,6 +277,14 @@ impl Store {
             params![id, clean_line(name, MAX_NAME_CHARS, "a name")?, now_ms, retention_days, system_ref],
         )?;
         Ok(id)
+    }
+
+    /// The ids of the conversations `who` is a member of (not the system ones): where a drone posts its runs.
+    pub fn chat_member_conversations(&self, who: &ChatPrincipal) -> Result<Vec<String>, ChatError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare("SELECT conversation FROM chat_member WHERE kind = ?1 AND id = ?2 ORDER BY conversation ASC")?;
+        let ids = stmt.query_map(params![who.kind.as_str(), who.id], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
+        Ok(ids)
     }
 
     /// Every conversation `me` is in (and the system ones), newest activity first, with `me`'s counts.
@@ -400,6 +435,39 @@ impl Store {
         Ok(MessagePage { messages, has_older, has_newer })
     }
 
+    /// The messages of `conversation` that hold every word of `query`, newest first, from the message after the newest there was when `me`
+    /// joined (as `chat_read`: a late joiner never finds older history). `before` is the page after the one that ended with that
+    /// message. A deleted message is not found: its text is gone from the index with it.
+    pub fn chat_search(&self, conversation: &str, me: &ChatPrincipal, query: &str, before: Option<&str>, limit: Option<u32>) -> Result<SearchPage, ChatError> {
+        let limit = limit.unwrap_or(DEFAULT_SEARCH_PAGE).clamp(1, MAX_SEARCH_PAGE) as i64;
+        let expression = search_match(query)?;
+        let conn = self.conn().lock().unwrap();
+        require_visible(&conn, conversation, me)?;
+        let Some(expression) = expression else {
+            return Ok(SearchPage { messages: vec![], has_more: false });
+        };
+        let joined = join_seq_of(&conn, conversation, me)?;
+        let upto = match before {
+            Some(id) => conn
+                .query_row("SELECT seq FROM chat_message WHERE id = ?1 AND conversation = ?2", params![id, conversation], |r| r.get(0))
+                .optional()?
+                .ok_or_else(|| ChatError::NotFound("that message".to_string()))?,
+            None => i64::MAX,
+        };
+        // One more than a page, to know whether there is another. The expression is a bound parameter, never part of the SQL.
+        let mut stmt = conn.prepare(
+            "SELECT m.seq FROM chat_search JOIN chat_message m ON m.seq = chat_search.rowid
+              WHERE chat_search MATCH ?1 AND m.conversation = ?2 AND m.seq > ?3 AND m.seq < ?4 AND m.deleted = 0
+              ORDER BY m.seq DESC LIMIT ?5",
+        )?;
+        let rows = stmt.query_map(params![expression, conversation, joined, upto, limit + 1], |r| r.get::<_, i64>(0))?;
+        let mut seqs: Vec<i64> = rows.collect::<Result<_, _>>()?;
+        let has_more = seqs.len() as i64 > limit;
+        seqs.truncate(limit as usize);
+        let messages = seqs.iter().map(|s| message_by_seq(&conn, *s)).collect::<Result<Vec<_>, _>>()?;
+        Ok(SearchPage { messages, has_more })
+    }
+
     /// One message by id, for a member of its conversation.
     pub fn chat_message(&self, id: &str, me: &ChatPrincipal) -> Result<ChatMessage, ChatError> {
         let conn = self.conn().lock().unwrap();
@@ -520,8 +588,8 @@ impl Store {
             }
             ChatConversationKind::Group => {}
         }
-        if by.kind == ChatPrincipalKind::Agent {
-            return Err(ChatError::Forbidden("an agent cannot add members".to_string()));
+        if by.kind != ChatPrincipalKind::Person {
+            return Err(ChatError::Forbidden("only a person adds members".to_string()));
         }
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM chat_member WHERE conversation = ?1", params![conversation], |r| r.get(0))?;
         let already = role_in(&conn, conversation, member)?.is_some();

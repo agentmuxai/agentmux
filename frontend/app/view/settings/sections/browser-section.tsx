@@ -21,6 +21,7 @@ import {
     userProfiles,
 } from "@/app/view/browser/browser-profiles";
 import { ProfileBadge } from "@/app/view/browser/browser-profile-menu";
+import { RememberedSignins } from "./remembered-signins";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 import { settingsAtom } from "@/app/store/global";
 import { NumberControl, SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
@@ -238,6 +239,7 @@ function ProfileRow(props: { profile: BrowserProfile }): JSX.Element {
                 <span>{agentsUseLabel()}</span>
             </label>
             <DeleteProfile profile={props.profile} run={run} />
+            <RememberedSignins profile={`profile:${props.profile.id}`} name={props.profile.name} />
             <Show when={error()}>
                 <div class="settings-config-error" role="alert">
                     {error()}
@@ -298,15 +300,11 @@ function AskDownloadLocationRow(): JSX.Element {
     );
 }
 
-export function BrowserSection(): JSX.Element {
+/** The profile list: Personal, the person's profiles, and a way to add one. */
+function ProfileEditor(): JSX.Element {
     const [newName, setNewName] = createSignal("");
     const [error, setError] = createSignal<string | null>(null);
     followBrowserProfiles();
-    onMount(() => {
-        startBrowserPauseAll();
-    });
-    const s = () => settingsAtom() ?? ({} as any);
-
     const add = async () => {
         const name = newName().trim();
         if (!name) return;
@@ -318,6 +316,49 @@ export function BrowserSection(): JSX.Element {
             setError(e instanceof Error ? e.message : String(e));
         }
     };
+    return (
+        <div id={`setting-${BROWSER_SETTINGS.profiles.id}`} class="setting-row">
+            <div class="setting-devices-description">{BROWSER_SETTINGS.profiles.description}</div>
+            <div class="browser-profile-list">
+                <div class="browser-profile-row">
+                    <span class="browser-profile-badge browser-profile-badge-personal" aria-hidden="true">
+                        <i class="fa-solid fa-user" />
+                    </span>
+                    <span class="browser-profile-fixed">{t("settings.browser.profile.personal")}</span>
+                    <RememberedSignins profile="personal" name={t("settings.browser.profile.personal")} />
+                </div>
+                <ProfileRows />
+            </div>
+            <div class="browser-profile-add">
+                <TextInput
+                    detached
+                    aria-label={t("settings.browser.profile.newName")}
+                    placeholder={t("settings.browser.profile.newName")}
+                    value={newName()}
+                    maxLength={40}
+                    onInput={(e) => setNewName(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                        if (e.key === "Enter") void add();
+                    }}
+                />
+                <Button icon="plus" disabled={!newName().trim()} onClick={() => add()}>
+                    {t("settings.browser.profile.add")}
+                </Button>
+            </div>
+            <Show when={error()}>
+                <div class="settings-config-error" role="alert">
+                    {error()}
+                </div>
+            </Show>
+        </div>
+    );
+}
+
+export function BrowserSection(): JSX.Element {
+    onMount(() => {
+        startBrowserPauseAll();
+    });
+    const s = () => settingsAtom() ?? ({} as any);
 
     return (
         <div class="settings-section-body settings-section-body--single">
@@ -374,39 +415,7 @@ export function BrowserSection(): JSX.Element {
                 />
             </Show>
             <SectionHeader label={BROWSER_SETTINGS.profiles.label} />
-            <div id={`setting-${BROWSER_SETTINGS.profiles.id}`} class="setting-row">
-                <div class="setting-devices-description">{BROWSER_SETTINGS.profiles.description}</div>
-                <div class="browser-profile-list">
-                    <div class="browser-profile-row">
-                        <span class="browser-profile-badge browser-profile-badge-personal" aria-hidden="true">
-                            <i class="fa-solid fa-user" />
-                        </span>
-                        <span class="browser-profile-fixed">{t("settings.browser.profile.personal")}</span>
-                    </div>
-                    <ProfileRows />
-                </div>
-                <div class="browser-profile-add">
-                    <TextInput
-                        detached
-                        aria-label={t("settings.browser.profile.newName")}
-                        placeholder={t("settings.browser.profile.newName")}
-                        value={newName()}
-                        maxLength={40}
-                        onInput={(e) => setNewName(e.currentTarget.value)}
-                        onKeyDown={(e) => {
-                            if (e.key === "Enter") void add();
-                        }}
-                    />
-                    <Button icon="plus" disabled={!newName().trim()} onClick={() => add()}>
-                        {t("settings.browser.profile.add")}
-                    </Button>
-                </div>
-                <Show when={error()}>
-                    <div class="settings-config-error" role="alert">
-                        {error()}
-                    </div>
-                </Show>
-            </div>
+            <ProfileEditor />
             <SettingRow
                 id={BROWSER_SETTINGS.pauseAll.id}
                 label={BROWSER_SETTINGS.pauseAll.label}

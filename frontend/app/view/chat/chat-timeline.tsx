@@ -11,7 +11,7 @@ import { Markdown } from "@/app/element/markdown";
 import { t } from "@/app/i18n/i18n";
 import type { ChatConversation, ChatMessage } from "./chat-model";
 import { chatSlots } from "./chat-slots";
-import { chatFailures, chatSelf, firstUnreadId, hasOlder, isLocalOnly, loadMessages, loadOlder, markRead, messagesOf, resendMessage } from "./chat-store";
+import { chatFailures, chatJump, chatSelf, firstUnreadId, hasOlder, isLocalOnly, loadMessages, loadOlder, markRead, messagesOf, resendMessage } from "./chat-store";
 import { buildTimeline, dayOf, type TimelineItem } from "./chat-timeline-model";
 
 const NEAR_BOTTOM_PX = 48;
@@ -69,8 +69,8 @@ function MessageRun(props: { item: Extract<TimelineItem, { kind: "run" }> }): JS
             <header class="chat-run-head">
                 <span class="chat-run-author">{own() ? t("chat.timeline.you") : props.item.author.name}</span>
                 {chatSlots().presence?.(props.item.author)}
-                <Pill tone={props.item.author.kind === "agent" ? "accent" : "neutral"}>
-                    {props.item.author.kind === "agent" ? t("chat.badge.agent") : t("chat.badge.person")}
+                <Pill tone={props.item.author.kind === "person" ? "neutral" : "accent"}>
+                    {t(`chat.badge.${props.item.author.kind}`)}
                 </Pill>
                 <time class="chat-run-time" dateTime={new Date(props.item.messages[0].created).toISOString()}>
                     {formatTime(props.item.messages[0].created)}
@@ -78,7 +78,7 @@ function MessageRun(props: { item: Extract<TimelineItem, { kind: "run" }> }): JS
             </header>
             <For each={props.item.messages}>
                 {(message) => (
-                    <div class="chat-message" data-message-id={message.id} data-state={message.state}>
+                    <div class="chat-message" classList={{ "chat-message--found": chatJump()?.id === message.id }} data-message-id={message.id} data-state={message.state}>
                         <MessageBody message={message} />
                         <Show when={message.edited && !message.deleted}>
                             <span class="chat-message-edited">{t("chat.timeline.edited")}</span>
@@ -210,10 +210,24 @@ function markReadWhileReading(props: ChatTimelineProps, state: ReturnType<typeof
     onCleanup(() => document.removeEventListener("visibilitychange", onVisible));
 }
 
+/** A message a search found: scroll it into the middle of the timeline (it is marked for a moment by its own class). */
+function scrollToFoundMessage(state: ReturnType<typeof createTimelineState>, scroller: () => HTMLDivElement | undefined): void {
+    createEffect(
+        on(chatJump, (jump) => {
+            if (!jump || jump.conversation !== state.conversationId() || !state.ready()) return;
+            queueMicrotask(() => {
+                const found = [...(scroller()?.querySelectorAll<HTMLElement>("[data-message-id]") ?? [])].find((el) => el.dataset.messageId === jump.id);
+                found?.scrollIntoView({ block: "center" });
+            });
+        }),
+    );
+}
+
 export function ChatTimeline(props: ChatTimelineProps): JSX.Element {
     let scroller: HTMLDivElement | undefined;
     const state = createTimelineState(props, () => scroller);
     markReadWhileReading(props, state);
+    scrollToFoundMessage(state, () => scroller);
     const [loadingOlder, setLoadingOlder] = createSignal(false);
     const items = createMemo(() => buildTimeline(state.list(), state.unreadFrom()));
 

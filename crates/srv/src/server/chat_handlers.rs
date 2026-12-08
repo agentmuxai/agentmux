@@ -5,19 +5,22 @@
 //! the conversation store (`backend/storage/chat.rs`), and the one event (`chat:changed`) that tells every window
 //! something changed, so the pane never polls.
 //!
-//! Window only. A person's call is made as the local person; an agent reaches Chat through its own tool (a later PR),
-//! which goes through the same store rules. An agent's connection is refused here, whoever it claims to be.
+//! Window only. A person's call is made as the local person; an agent reaches Chat through its own tool
+//! (`chat_agent.rs`, `POST /api/v1/chat/:action`), which goes through the same store rules. An agent's connection is
+//! refused here, whoever it claims to be, so `chat.post` is the one place a message is made as the person: the only
+//! source of the person's chat mark (`chat_bridge.rs`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::backend::chat::bridge::Sender;
 use crate::backend::agent_runtime_state::AgentRuntimeState;
 use crate::backend::chat::{
     local_person, presence_of_agent, ChatChangedEvent, ChatConversation, ChatConversationKind, ChatError, ChatListResult, ChatMessage,
-    ChatPresenceEvent, ChatPresenceResult, ChatPresenceState, ChatPrincipal, ChatPrincipalKind, ChatReadResult, ChatUnread,
+    ChatPresenceEvent, ChatPresenceResult, ChatPresenceState, ChatPrincipal, ChatPrincipalKind, ChatReadResult, ChatSearchResult, ChatUnread,
     CommandChatAddMemberData, CommandChatCreateData, CommandChatDeleteData, CommandChatEditData, CommandChatListData, CommandChatMarkReadData,
     CommandChatMessageData, CommandChatPresenceData, CommandChatSetPresenceData, CommandChatTypingData, PresenceTracker,
-    CommandChatMuteData, CommandChatPostData, CommandChatReactData, CommandChatReadData, CommandChatRemoveMemberData,
+    CommandChatMuteData, CommandChatPostData, CommandChatReactData, CommandChatReadData, CommandChatRemoveMemberData, CommandChatSearchData,
 };
 use crate::backend::mps::Broker;
 use crate::backend::mps_events::{ChatChanged, ChatPresence};
@@ -25,7 +28,7 @@ use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
     COMMAND_CHAT_ADDMEMBER, COMMAND_CHAT_CREATE, COMMAND_CHAT_DELETE, COMMAND_CHAT_EDIT, COMMAND_CHAT_LIST, COMMAND_CHAT_MARKREAD,
     COMMAND_CHAT_MESSAGE, COMMAND_CHAT_MUTE, COMMAND_CHAT_POST, COMMAND_CHAT_PRESENCE, COMMAND_CHAT_READ, COMMAND_CHAT_REACT,
-    COMMAND_CHAT_REMOVEMEMBER, COMMAND_CHAT_SETPRESENCE, COMMAND_CHAT_TYPING,
+    COMMAND_CHAT_REMOVEMEMBER, COMMAND_CHAT_SEARCH, COMMAND_CHAT_SETPRESENCE, COMMAND_CHAT_TYPING,
 };
 use crate::backend::storage::chat::{NewConversation, NewMessage};
 use crate::backend::storage::store::Store;
@@ -46,17 +49,19 @@ fn shared_presence() -> Arc<PresenceTracker> {
 pub(crate) struct ChatHandle {
     store: Arc<Store>,
     broker: Arc<Broker>,
+    state: AppState,
     presence: Arc<PresenceTracker>,
 }
 
 impl ChatHandle {
     pub(crate) fn new(state: &AppState) -> Self {
-        Self { store: state.mstore.clone(), broker: state.broker.clone(), presence: shared_presence() }
+        Self { store: state.mstore.clone(), broker: state.broker.clone(), state: state.clone(), presence: shared_presence() }
     }
 
-    /// Tell the windows about a change in `conversation`, with `me`'s counts as they are now.
-    pub(crate) fn changed(&self, me: &ChatPrincipal, conversation: &str, message_id: Option<&str>, conversation_changed: bool) {
-        let counts = self.store.chat_unread(conversation, me).unwrap_or(ChatUnread { conversation: conversation.to_string(), unread: 0, mentions: 0 });
+    /// Tell the windows about a change in `conversation`, with the local person's counts as they are now (whoever made the
+    /// change: the windows show the person's). The event names the message; the pane reads it with `chat.message`.
+    pub(crate) fn changed(&self, _by: &ChatPrincipal, conversation: &str, message_id: Option<&str>, conversation_changed: bool) {
+        let counts = self.store.chat_unread(conversation, &local_person()).unwrap_or(ChatUnread { conversation: conversation.to_string(), unread: 0, mentions: 0 });
         let event = ChatChangedEvent {
             conversation: conversation.to_string(),
             message_id: message_id.map(str::to_string),
@@ -83,12 +88,25 @@ impl ChatHandle {
         Ok(ChatReadResult { messages: page.messages, has_older: page.has_older, has_newer: page.has_newer })
     }
 
+    /// The messages of a conversation that hold every word of a search, newest first.
+    pub(crate) fn search(&self, me: &ChatPrincipal, cmd: CommandChatSearchData) -> Result<ChatSearchResult, ChatError> {
+        let page = self.store.chat_search(&cmd.conversation, me, &cmd.query, cmd.before.as_deref(), cmd.limit)?;
+        Ok(ChatSearchResult { messages: page.messages, has_more: page.has_more })
+    }
+
     /// One message, for a member of its conversation: what the pane reads after `chat:changed` names it.
     pub(crate) fn message(&self, me: &ChatPrincipal, cmd: CommandChatMessageData) -> Result<ChatMessage, ChatError> {
         self.store.chat_message(&cmd.message_id, me)
     }
 
-    pub(crate) fn post(&self, me: &ChatPrincipal, cmd: CommandChatPostData) -> Result<ChatMessage, ChatError> {
+    /// Store `cmd` as `me`'s message and wake the agents it addresses. `sender` is what the route proved (the window's
+    /// proof, or an agent's token): the bridge decides from it and not from the message.
+    pub(crate) fn post(&self, me: &ChatPrincipal, sender: Sender, cmd: CommandChatPostData) -> Result<ChatMessage, ChatError> {
+        self.post_new(me, sender, cmd).map(|(message, _)| message)
+    }
+
+    /// `post`, and whether the message is new: the same `client_id` again answers the stored one (false).
+    pub(crate) fn post_new(&self, me: &ChatPrincipal, sender: Sender, cmd: CommandChatPostData) -> Result<(ChatMessage, bool), ChatError> {
         let new = NewMessage {
             body: cmd.body,
             reply_to: cmd.reply_to,
@@ -102,10 +120,10 @@ impl ChatHandle {
             if self.presence.stopped_typing(&message.conversation, me) {
                 self.publish_presence(&message.conversation); // a message ends the typing hint
             }
-            crate::backend::chat::bridge::on_posted(&message, me);
+            super::chat_bridge::posted(&self.state, sender, &message);
             self.changed(me, &cmd.conversation, Some(&message.id), false);
         }
-        Ok(message)
+        Ok((message, inserted))
     }
 
     pub(crate) fn mark_read(&self, me: &ChatPrincipal, cmd: CommandChatMarkReadData) -> Result<ChatUnread, ChatError> {
@@ -232,17 +250,55 @@ fn shown(e: ChatError) -> String {
     e.to_string()
 }
 
+/// The commands that name a drone (as a member, or in a post's `@drone run`): each checks the drone against the drones that exist.
+fn register_drone_aware(engine: &Arc<WshRpcEngine>, handle: &ChatHandle, state: &AppState) {
+    let h = handle.clone();
+    let st = state.clone();
+    engine.register_typed(COMMAND_CHAT_CREATE, move |mut cmd: CommandChatCreateData, ctx| {
+        let (h, st) = (h.clone(), st.clone());
+        async move {
+            let me = person(&ctx)?;
+            // A drone among the members must exist, and is known by its own name.
+            cmd.members = cmd.members.into_iter().map(|m| super::chat_drones::checked_member(&st, m)).collect::<Result<_, _>>()?;
+            h.create(&me, cmd).map_err(shown)
+        }
+    });
+    let h = handle.clone();
+    let st = state.clone();
+    engine.register_typed(COMMAND_CHAT_POST, move |cmd: CommandChatPostData, ctx| {
+        let (h, st) = (h.clone(), st.clone());
+        async move {
+            let me = person(&ctx)?;
+            // The person's own `@drone run <name>` (spec 3.6): refused before anything is stored when it can't run, started once
+            // after the post is stored (a retry of the same post starts nothing).
+            let drone = super::chat_drones::before_post(&st, &cmd.conversation, &cmd.body)?;
+            let (message, inserted) = h.post_new(&me, Sender::LocalPerson, cmd).map_err(shown)?;
+            if let (Some(drone), true) = (drone, inserted) {
+                super::chat_drones::start_run(&st, &drone, &message.conversation, &message.id).await;
+            }
+            Ok(message)
+        }
+    });
+    let h = handle.clone();
+    let st = state.clone();
+    engine.register_typed(COMMAND_CHAT_ADDMEMBER, move |mut cmd: CommandChatAddMemberData, ctx| {
+        let (h, st) = (h.clone(), st.clone());
+        async move {
+            let me = person(&ctx)?;
+            // A drone must exist, and is known by its own name.
+            cmd.member = super::chat_drones::checked_member(&st, cmd.member)?;
+            h.add_member(&me, cmd).map_err(shown)
+        }
+    });
+}
+
 pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let handle = ChatHandle::new(state);
+    register_drone_aware(engine, &handle, state);
     let h = handle.clone();
     engine.register_typed(COMMAND_CHAT_LIST, move |_cmd: CommandChatListData, ctx| {
         let h = h.clone();
         async move { h.list(&person(&ctx)?).map_err(shown) }
-    });
-    let h = handle.clone();
-    engine.register_typed(COMMAND_CHAT_CREATE, move |cmd: CommandChatCreateData, ctx| {
-        let h = h.clone();
-        async move { h.create(&person(&ctx)?, cmd).map_err(shown) }
     });
     let h = handle.clone();
     engine.register_typed(COMMAND_CHAT_READ, move |cmd: CommandChatReadData, ctx| {
@@ -255,9 +311,9 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
         async move { h.message(&person(&ctx)?, cmd).map_err(shown) }
     });
     let h = handle.clone();
-    engine.register_typed(COMMAND_CHAT_POST, move |cmd: CommandChatPostData, ctx| {
+    engine.register_typed(COMMAND_CHAT_SEARCH, move |cmd: CommandChatSearchData, ctx| {
         let h = h.clone();
-        async move { h.post(&person(&ctx)?, cmd).map_err(shown) }
+        async move { h.search(&person(&ctx)?, cmd).map_err(shown) }
     });
     let h = handle.clone();
     engine.register_typed(COMMAND_CHAT_MARKREAD, move |cmd: CommandChatMarkReadData, ctx| {
@@ -283,11 +339,6 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
     engine.register_typed(COMMAND_CHAT_MUTE, move |cmd: CommandChatMuteData, ctx| {
         let h = h.clone();
         async move { h.mute(&person(&ctx)?, cmd).map_err(shown) }
-    });
-    let h = handle.clone();
-    engine.register_typed(COMMAND_CHAT_ADDMEMBER, move |cmd: CommandChatAddMemberData, ctx| {
-        let h = h.clone();
-        async move { h.add_member(&person(&ctx)?, cmd).map_err(shown) }
     });
     let h = handle.clone();
     engine.register_typed(COMMAND_CHAT_TYPING, move |cmd: CommandChatTypingData, ctx| {

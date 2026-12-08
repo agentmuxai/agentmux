@@ -292,9 +292,9 @@ bundle_tool \
     ""
 bundle_tool \
     "rg.exe" \
-    "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-pc-windows-msvc.zip" \
-    "71b2fef860abe467217a538ff31de02f5258807c0129f771846f87bd029aafc5" \
-    "ripgrep-15.2.0-x86_64-pc-windows-msvc/rg.exe"
+    "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-pc-windows-msvc.zip" \
+    "f418ae83e63046a94a7b5f3a44bf3a169f66e689164856ecee02547131c73931" \
+    "ripgrep-16.0.0-x86_64-pc-windows-msvc/rg.exe"
 
 # Verify versions match. In a sandbox build the host exe is CEF's bootstrap.exe
 # (no agentmux version baked in) — the agentmux version lives in the cdylib DLL

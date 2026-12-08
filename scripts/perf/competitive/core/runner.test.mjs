@@ -142,6 +142,37 @@ describe("runMemory", () => {
         expect(run.invalidReasons).toContain("the agent was never ready before the run was measured");
         expect(adapter.calls.filter((c) => c.startsWith("session"))).toEqual([]);
     });
+    it("does not need the agent to be ready for S0, which has no agent", async () => {
+        const driver = fakeDriver();
+        const adapter = fakeAdapter(driver, { ready: async () => null });
+        const { run } = await runMemory({ ...common(driver, adapter), states: ["S0"] });
+        expect(run.valid).toBe(true);
+        expect(adapter.calls).not.toContain("ready");
+    });
+    it("gives the adapter the driver with the run's context", async () => {
+        const driver = fakeDriver();
+        let seen = null;
+        const adapter = fakeAdapter(driver, { settings: async (ctx) => ((seen = ctx), {}) });
+        await runMemory({ ...common(driver, adapter), ctx: { portable: "C:/Build" }, states: ["S0"] });
+        expect(seen).toMatchObject({ portable: "C:/Build", driver });
+    });
+    it("measures nothing and is invalid when the product never shows content, and never types into it", async () => {
+        const driver = fakeDriver({ firstContent: async () => null });
+        const adapter = fakeAdapter(driver);
+        const { run } = await runMemory({ ...common(driver, adapter), states: ["S0"] });
+        expect(run.states).toEqual({});
+        expect(run.invalidReasons).toContain("the product never showed content before the memory was measured");
+        expect(driver.state.armOptions.echo).toBe(false);
+    });
+    it("waits for the content before it settles, and gives the screen watcher a folder for its pictures", async () => {
+        const driver = fakeDriver();
+        const seen = [];
+        driver.firstContent = async () => (seen.push("content"), driver.state.t + 1200);
+        const adapter = fakeAdapter(driver, { ready: async () => (seen.push("ready"), 1) });
+        const { run } = await runMemory({ ...common(driver, adapter), ctx: { evidenceRoot: "C:/out/evidence" }, states: ["S0"] });
+        expect(seen[0]).toBe("content");
+        expect(driver.state.armOptions.evidenceDir).toBe(`C:/out/evidence/${run.runId}`);
+    });
     it("is skipped when the host is not quiet", async () => {
         const driver = fakeDriver();
         driver.state.quietOk = false;

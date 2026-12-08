@@ -17,8 +17,33 @@ machine, and only against products whose terms have been read: `core/config.mjs`
 | `schema/` | `run.schema.json`, `summary.schema.json` | built |
 | `config/` | `products.json` with each product's terms record, `profiles.json`, `hosts.example.json` (the real hosts file is kept private with the results) | built |
 | `platform/` | `driver.mjs` is the interface every operating system's driver implements; the Windows, macOS and Linux drivers | the interface and the Windows driver (`windows.mjs`, with its `windows/probe.ps1` helper); the macOS and Linux drivers later |
-| `adapters/` | one file per product; see its README for adding one | contract built, adapters later |
-| `mock-model/` | the local model server the products are pointed at | later |
+| `adapters/` | one file per product; see its README for adding one | the contract and the AgentMux adapter (`agentmux.mjs`: launch, settings, process tree; its agent-ready marker and sessions wait for the mock model); other adapters later |
+| `mock-model/` | the local model server the products are pointed at: the Anthropic messages API, the OpenAI chat and responses APIs and a local-model chat endpoint, one recorded reply at a fixed pace (workload W1) | built, tested over real loopback requests; W2 (tool calls) is added per product with its adapter |
+
+## Mock model
+
+`mock-model/server.mjs` answers every request with the same recorded reply (about 8,000 words, streamed over one minute: workload W1),
+in the protocol the request used, so a product pointed at it spends no tokens and has no network in its timing. It listens on the
+loopback only. A "token" is one word and its space; the usage numbers it reports are an estimate (a quarter of the request's characters in,
+the word count out), not a tokenizer's. It records each request and whether the client read the reply to the end.
+
+```
+node scripts/perf/competitive/mock-model/server.mjs [--port 0] [--tokens 8000] [--seconds 60]   # prints {"url","port"} and serves until stopped
+```
+
+In code: `createMockServer({ tokens, durationMs, seed })` returns `listen()`, `close()`, `stats()` and `reset()`.
+
+## Self-check
+
+`selfcheck.mjs` is the one-run check of a host: AgentMux launched from a production build for a first launch, a warm launch and a
+memory pass with no agent, to prove the driver, adapter and runner work together there. It takes the screen and keyboard of the
+host, so it runs only under a lab card, on a testbed host, with the host's custodian told. It saves small pictures of the window at each
+step (the first window, while waiting for content, the content, the echo) under `<results folder>/evidence/<run id>/`, so the markers can be
+checked by eye, which the spec asks for once per adapter.
+
+```
+node scripts/perf/competitive/selfcheck.mjs --portable <build folder> --host <id> --hosts <hosts.json> --out <results folder>
+```
 
 ## Results
 

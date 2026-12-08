@@ -202,16 +202,21 @@ v1.** The agent gets a second, light session that runs beside it and holds the s
   that makes an agent speak while it works, so it deserves its own measurement of tokens and of how often it gives a
   wrong answer for lack of context.
 
-**Mode 3: drones as members (v1, a small PR).** A drone can be a member of a channel it belongs to:
+**Mode 3: drones as members (v1, a small PR).** A drone can be a member of a channel it was added to (a person adds it; a
+drone's principal is `drone:<id>`, shown by its name):
 
-- It **posts its run's status and result** into the channel (start, finished, failed, with the run link). The post is
-  marked as a drone's and is the run's own output, which is outside text, never an instruction.
-- A person can **start one of its saved runs by mention** (`@drone run <name>`). Only a person can: an agent's mention
-  starts nothing (the loop guard), and a message from another person starts a run only where that person may fire it. The
-  run is recorded as the person who mentioned it and goes through the drone's own gates unchanged: a graph that writes
-  outside AgentMux, reads a Vault credential, runs a command or calls another drone is asked of its owner first, with the
-  existing review and countdown; the channel shows "waiting for approval", not "running".
-- A drone has no inbox: a mention that is not a run command is ignored and says so.
+- It **posts when one of its runs ends**: the run's short id and how it ended (finished, failed, cancelled), with the run id
+  in the message's origin. A clipped result or error goes in only for a drone whose graph, and the drones it calls, read no
+  Vault entry (a run's text can be what a credential-authenticated call fetched), and only after the text guard every chat
+  message passes; otherwise the post says how it ended and no more. The post is the run's own output, which is outside text,
+  never an instruction.
+- The person can **start a run by typing `@drone run <name>`** as the first line of a post, in a conversation the drone is a
+  member of. Only the local person's own post is parsed, so an agent's mention starts nothing (the loop guard), and a message
+  from another person starts nothing either (no one else can be granted a drone yet). The run is the person's own, started as
+  the Drone pane's Run button does, and the drone engine's rules about what it may do apply unchanged. The command is refused
+  before anything is stored when no drone has that name or it is not a member of this conversation; the drone posts "Started
+  run ..." when it starts. The run reads `{{trigger.chat.conversation}}` and `{{trigger.chat.message}}`.
+- A drone has no inbox and posts nothing else: a mention that is not a run command is ordinary text.
 
 ### 3.7 Search, retention, deletion
 

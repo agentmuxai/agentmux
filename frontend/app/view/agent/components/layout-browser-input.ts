@@ -3,19 +3,19 @@
 
 /**
  * Driving a page in a real headless browser with real input, for tests that need the browser's own hit testing and
- * scrolling (a wheel notch, a pointer move) and not only its layout. `layout-browser.ts` dumps a page's DOM once;
- * this keeps the page open and sends it input through the DevTools protocol (`Input.dispatchMouseEvent`), which goes
- * through the same pipeline as a mouse: hit test, wheel scrolling, hover.
+ * scrolling (a wheel notch, a pointer move) and not only its layout. `layout-browser.ts` waits for a page's
+ * measurements and closes it; this keeps the page open and sends it input through the DevTools protocol
+ * (`Input.dispatchMouseEvent`), which goes through the same pipeline as a mouse: hit test, wheel scrolling, hover.
  *
  * The browser is stopped by its own PID when the callback returns or throws. It listens on a port the browser picks,
  * on the loopback address only.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join } from "node:path";
+
+import { connectPage, evaluate, sleep, startBrowser, waitForDrawnPage, type Send } from "./layout-browser-cdp";
 
 export interface InputPage {
     /** Evaluate an expression in the page and return its JSON value (a promise is awaited). */
@@ -34,93 +34,10 @@ export interface InputPage {
     move(x: number, y: number): Promise<void>;
 }
 
-type Send = (method: string, params?: object) => Promise<unknown>;
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** Start the browser on `file` with a DevTools port of its choosing, and resolve with that port. */
-function startBrowser(
-    browser: string,
-    file: string,
-    dir: string,
-    size: { width: number; height: number },
-    timeoutMs: number
-): { child: ChildProcess; port: Promise<number> } {
-    const child = spawn(
-        browser,
-        [
-            ...(basename(browser).startsWith("chrome-headless-shell") ? [] : ["--headless=new"]),
-            "--disable-gpu",
-            "--no-sandbox",
-            "--no-first-run",
-            "--disable-smooth-scrolling",
-            "--remote-debugging-port=0",
-            `--user-data-dir=${join(dir, "profile")}`,
-            `--window-size=${size.width},${size.height}`,
-            pathToFileURL(file).href,
-        ],
-        { stdio: ["ignore", "ignore", "pipe"] }
-    );
-    const port = new Promise<number>((resolve, reject) => {
-        let err = "";
-        const timer = setTimeout(() => reject(new Error(`the browser did not start listening:\n${err}`)), timeoutMs);
-        child.stderr!.setEncoding("utf8");
-        child.stderr!.on("data", (chunk: string) => {
-            err += chunk;
-            const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(err);
-            if (m) {
-                clearTimeout(timer);
-                resolve(Number(m[1]));
-            }
-        });
-        child.on("error", reject);
-        child.on("close", () => reject(new Error(`the browser exited:\n${err}`)));
-    });
-    return { child, port };
-}
-
-/** Connect to the browser's page and return a `send` for protocol commands, and the socket to close. */
-async function connectPage(port: number): Promise<{ send: Send; socket: WebSocket }> {
-    let target: { type: string; webSocketDebuggerUrl: string } | undefined;
-    for (let i = 0; i < 100 && !target; i++) {
-        const list = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string; webSocketDebuggerUrl: string }[];
-        target = list.find((t) => t?.type === "page");
-        if (!target) await sleep(50);
-    }
-    if (!target) throw new Error("the browser opened no page");
-    const socket = new WebSocket(target.webSocketDebuggerUrl);
-    await new Promise<void>((resolve, reject) => {
-        socket.addEventListener("open", () => resolve(), { once: true });
-        socket.addEventListener("error", () => reject(new Error("could not connect to the page")), { once: true });
-    });
-    let nextId = 0;
-    const pending = new Map<number, (m: { result?: unknown; error?: { message: string } }) => void>();
-    socket.addEventListener("message", (e) => {
-        const m = JSON.parse(String(e.data));
-        const done = m.id != null ? pending.get(m.id) : undefined;
-        if (done) {
-            pending.delete(m.id);
-            done(m);
-        }
-    });
-    const send: Send = (method, params = {}) =>
-        new Promise((resolve, reject) => {
-            const id = ++nextId;
-            pending.set(id, (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)));
-            socket.send(JSON.stringify({ id, method, params }));
-        });
-    return { send, socket };
-}
-
 function inputPage(send: Send): InputPage {
     const page: InputPage = {
-        async evaluate<V>(expression: string) {
-            const r = (await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })) as {
-                result: { value: V };
-                exceptionDetails?: unknown;
-            };
-            if (r.exceptionDetails) throw new Error(`in the page: ${JSON.stringify(r.exceptionDetails).slice(0, 400)}`);
-            return r.result.value;
+        async evaluate<V>(expression: string): Promise<V> {
+            return evaluate<V>(send, expression);
         },
         async wheel(x, y, deltaY) {
             await send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY });
@@ -168,24 +85,20 @@ export async function withInputPage<T>(
     const dir = mkdtempSync(join(tmpdir(), "agentmux-input-"));
     const file = join(dir, "fixture.html");
     writeFileSync(file, html);
-    const { child, port } = startBrowser(browser, file, dir, opts, opts.timeoutMs ?? 60_000);
-    let socket: WebSocket | undefined;
+    const { child, port } = startBrowser(browser, file, dir, opts, opts.timeoutMs ?? 60_000, [
+        "--disable-smooth-scrolling",
+    ]);
+    let close: (() => void) | undefined;
     try {
-        const conn = await connectPage(await port);
-        socket = conn.socket;
+        const conn = await connectPage(await port, opts.timeoutMs ?? 60_000);
+        close = conn.close;
         const page = inputPage(conn.send);
-        // The page has loaded when it is the fixture (the target starts on about:blank) and is complete.
-        for (let i = 0; i < 200; i++) {
-            if (await page.evaluate<boolean>("location.protocol === 'file:' && document.readyState === 'complete'")) break;
-            await sleep(25);
-        }
         // Loaded is not yet drawn: input sent before the page's first frames reaches a page whose scroller the
-        // compositor does not know yet, and a wheel notch then does nothing (seen once on CI, a cold browser
-        // start). Two animation frames in the page mean it has been drawn.
-        await page.evaluate<boolean>("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))");
+        // compositor does not know yet, and a wheel notch then does nothing (seen once on CI, a cold browser start).
+        await waitForDrawnPage(conn.send);
         return await fn(page);
     } finally {
-        socket?.close();
+        close?.();
         if (child.exitCode === null) child.kill("SIGKILL");
         try {
             rmSync(dir, { recursive: true, force: true });

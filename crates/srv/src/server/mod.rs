@@ -28,6 +28,12 @@ pub(crate) mod agent_takeover;
 mod pane_binding;
 mod pane_commands;
 pub(crate) mod people;
+pub(crate) mod people_atlas;
+// Read-only file and folder sharing (People PR 5): the serving core, with no transport yet, so nothing calls it.
+#[allow(dead_code)]
+pub(crate) mod people_editor;
+#[allow(dead_code)]
+pub(crate) mod people_editor_path;
 pub(crate) mod people_audit;
 mod agent_config_guard;
 mod editor_handlers;
@@ -163,7 +169,10 @@ pub(crate) mod muxspect_memory;
 pub(crate) mod transcript_tail;
 mod coord_channel_handlers;
 mod bulletin_handlers;
+pub(crate) mod chat_drones;
 pub(crate) mod chat_handlers;
+mod chat_agent;
+mod chat_bridge;
 mod quota_mode_handler;
 mod agent_status_handlers;
 mod work_claims_handlers;
@@ -318,6 +327,9 @@ mod mcp_origin_tests;
 #[cfg(test)]
 #[path = "tests/person_only_ws_tests.rs"]
 mod person_only_ws_tests;
+#[cfg(test)]
+#[path = "tests/chat_window_only_tests.rs"]
+mod chat_window_only_tests;
 #[cfg(test)]
 #[path = "tests/quit_window_only_tests.rs"]
 mod quit_window_only_tests;

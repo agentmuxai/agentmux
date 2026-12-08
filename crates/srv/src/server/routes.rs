@@ -351,6 +351,9 @@ declared_routes! {
     // The Drone tool: an agent lists and reads the drones here, fires one with a payload and reads its
     // runs; a fire is recorded as that agent (SPEC_DRONE_REAL_WORLD_JOBS_2026_11_11.md §6.5).
     POST "/api/v1/drone/:action", Always => drone_agent::handle_drone;
+    // The Chat tool: an agent lists, reads, posts to and reacts in the conversations it is a member of, as the agent its token
+    // names (SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md 4.2). `chat_agent.rs`.
+    POST "/api/v1/chat/:action", Always => chat_agent::handle_chat;
     // The Zoom tool: an agent reads and sets zoom in its own tab and window (SPEC_MUXAPI_ZOOM_2026_11_24.md).
     POST "/api/v1/ui/zoom/:action", Always => zoom::handle_zoom;
     // The Notify tool: an agent sends a note to the person's phone, sealed to it (`muxbus::push_notify`).

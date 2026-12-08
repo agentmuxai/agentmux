@@ -266,6 +266,23 @@ fn a_merge_moves_the_grants_and_a_split_restores_them() {
 }
 
 #[test]
+fn who_a_thing_is_shared_with_is_exactly_that_thing_and_only_live_grants() {
+    let s = with_sam();
+    s.people_person_upsert(&person(KIT, "Kit", &["lan"]), 100).unwrap();
+    assert!(s.people_with("kanban_board", "board-a").unwrap().is_empty());
+    s.people_grant(SAM, "kanban_board", "board-a", "read", "operator", "", 1_000).unwrap();
+    s.people_grant(KIT, "kanban_board", "board-a", "read", "operator", "", 2_000).unwrap();
+    s.people_grant(KIT, "kanban_board", "board-b", "read", "operator", "", 3_000).unwrap();
+    assert_eq!(s.people_with("kanban_board", "board-a").unwrap(), vec![SAM.to_string(), KIT.to_string()]);
+    assert_eq!(s.people_with("kanban_board", "board-b").unwrap(), vec![KIT.to_string()]);
+    assert!(s.people_with("atlas", "board-a").unwrap().is_empty(), "another kind");
+    s.people_revoke(SAM, "kanban_board", "board-a", 4_000).unwrap();
+    assert_eq!(s.people_with("kanban_board", "board-a").unwrap(), vec![KIT.to_string()]);
+    s.people_remove(KIT).unwrap();
+    assert!(s.people_with("kanban_board", "board-a").unwrap().is_empty());
+}
+
+#[test]
 fn a_merge_needs_two_different_known_people() {
     let s = with_sam();
     assert!(!s.people_merge(SAM, SAM, 1).unwrap());
@@ -291,4 +308,26 @@ fn person_ids_are_acct_or_loc_and_one_token() {
     for bad in ["", "acct:", "loc:", "abc", "acct:a b", "acct:a\nb", "ACCT:abc", "agent:abc"] {
         assert!(!valid_person_id(bad), "{bad:?}");
     }
+}
+
+#[test]
+fn a_shared_path_is_absolute_with_no_dot_segments() {
+    let s = with_sam();
+    for bad in ["docs/", "notes.md", "./notes.md", "C:notes.md", "C:docs/", "../x", "C:/work/../x", "/srv/./x", "/srv/docs/..", r"C:\work\..\x"] {
+        assert!(grant(&s, SAM, "editor_path", bad, "read").is_err(), "{bad} must be refused");
+    }
+    for ok in ["/srv/docs/", "/srv/notes.md", "C:/work/docs/", r"C:\work\notes.md"] {
+        assert!(grant(&s, SAM, "editor_path", ok, "read").is_ok(), "{ok} must be accepted");
+    }
+}
+
+#[test]
+fn a_backslash_is_a_separator_only_in_a_drive_path() {
+    let s = with_sam();
+    grant(&s, SAM, "editor_path", "/x/docs/", "read").unwrap();
+    assert!(s.people_may(SAM, "editor_path", "/x/docs/a.md", "read"));
+    assert!(!s.people_may(SAM, "editor_path", r"/x/docs\secret", "read"), "one file in /x with a backslash in its name");
+    grant(&s, SAM, "editor_path", "C:/work/docs/", "read").unwrap();
+    assert!(s.people_may(SAM, "editor_path", r"C:\work\docs\a.md", "read"), "on a drive path both separators count");
+    assert!(!s.people_may(SAM, "editor_path", r"C:\work\docs-private\a.md", "read"));
 }

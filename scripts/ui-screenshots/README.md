@@ -16,6 +16,12 @@ retaken when the UI changes. The design and the reasons behind it are in
    Strip any `AGENTMUX_*` variables the shell inherited from another
    instance. The data folder must not be your own `~/.agentmux`.
 
+   Run the scripts from the release's own tag when you can: the agent and
+   landing suites install the stand-in Claude where the running app looks.
+   That version is read from the app's srv. When it cannot be read, the run
+   stops and names the pin in this checkout. A `--version` on
+   `install-fake-claude.mjs` sets the pin itself.
+
 2. **Point it at the demo project** (once):
 
    ```bash
@@ -58,7 +64,7 @@ retaken when the UI changes. The design and the reasons behind it are in
 | `publish.mjs --landing <clone> --from <run>...` | Encodes the files the landing site's manifest lists (`publish-landing.mjs`). Each entry names its source: `{ "file": "ui-agent.webp", "shot": "agent-conversation", "width": 960 }`, with `size` for a shot taken at several sizes, or `{ "file": "x.mp4", "clip": "<id>", "poster": "x-poster.webp" }`. |
 | `refresh.mjs` | All of the above, in order. |
 | `demo-env.mjs` | The made-up `acme-web` project the widgets open. |
-| `install-fake-claude.mjs` | The scripted stand-in for Claude Code the agent suite uses (no account, model or network). |
+| `install-fake-claude.mjs` | The scripted stand-in for Claude Code the agent suite uses (no account, model or network). The suites install it at the version the running app pins, read from that app's srv, not the version this checkout pins. |
 
 Retake one shot or clip with `--only <id>` on `capture.mjs` or `record.mjs`. When a shot fails, `capture.mjs` saves what was on screen as `FAILED-<id>-attempt<n>.png` next to the manifest, before the shot is cleaned up.
 

@@ -72,6 +72,12 @@ export interface FieldProps {
      * `.claude/skills/ui-form-fields`.
      */
     layout?: "inline" | "stacked" | "compact";
+    /**
+     * Where the small mark that opens the explanation sits in `compact`: `end` (the default) after the control, or
+     * `heading` right after a visible heading, so a row reads heading, mark, control. Settings rows use `heading`: it
+     * is what keeps a boolean row one line. A ghosted heading has no visible label to follow, so the mark stays last.
+     */
+    info?: "end" | "heading";
     /** Id for the control. Generated when omitted. */
     id?: string;
     class?: string;
@@ -158,7 +164,7 @@ function InfoMark(props: { onToggle: () => void }): JSX.Element {
             onMouseDown={(e) => e.preventDefault()}
             onClick={props.onToggle}
         >
-            i
+            {/* The glyph is drawn by `.ui-field-info::before`, so the mark adds nothing to the label's text. */}
         </button>
     );
 }
@@ -188,11 +194,73 @@ function HiddenDescription(props: { id: string; children: JSX.Element }): JSX.El
 }
 
 /**
+ * A text label split into everything before its last word and that word, so the mark can travel with the last word
+ * (see CompactRowContent). A label that is not text cannot be split.
+ */
+function splitLastWord(label: JSX.Element): { head: string; tail: string } | null {
+    if (typeof label !== "string") return null;
+    const m = /\S+$/.exec(label);
+    if (!m) return null;
+    return { head: label.slice(0, m.index), tail: m[0] };
+}
+
+/**
+ * The compact row's content: the heading (the label, any adornment, and — when the Field asks for it — the mark that
+ * opens the explanation), the control, and the mark alone at the row's end when it does not follow the heading.
+ */
+function CompactRowContent(p: { parts: FieldParts; ghosted: () => boolean; onToggle: () => void }): JSX.Element {
+    const field = () => p.parts.field;
+    const { labelId } = p.parts; // fixed for the Field's life
+    // The mark follows a visible heading when the Field asks (`info="heading"`, Settings rows): the heading and the mark
+    // are then one item, so a long heading wraps its text instead of pushing the mark (and the control) onto lines of
+    // their own. A ghosted heading is only the control's hidden name, so the mark stays at the row's end.
+    const inHeading = () => field().info === "heading" && !p.ghosted();
+    // With a text label the mark joins the label's last word, so a last word that fills the line takes the mark down
+    // with it instead of leaving the mark alone on the next line (the look check, 2026-12-08).
+    const tail = () => (inHeading() && field().description != null ? splitLastWord(field().label) : null);
+    return (
+        <div class="ui-field-compact-row">
+            <div class={clsx("ui-field-heading", p.ghosted() && "ui-field-heading--ghosted")}>
+                {/* The label names the control either way: visible beside a control that can't show ghost text,
+                    hidden (still its accessible name) when the heading is the ghost text. */}
+                <label
+                    class={clsx("ui-field-label", p.ghosted() && "ui-field-label--sr")}
+                    id={labelId}
+                    for={p.parts.id()}
+                >
+                    <Show when={tail()} fallback={field().label}>
+                        {(t) => (
+                            <>
+                                {t().head}
+                                <span class="ui-field-label-tail">
+                                    {t().tail}
+                                    <InfoMark onToggle={p.onToggle} />
+                                </span>
+                            </>
+                        )}
+                    </Show>
+                </label>
+                {field().adornment}
+                <Show when={field().description != null && inHeading() && tail() == null}>
+                    <InfoMark onToggle={p.onToggle} />
+                </Show>
+            </div>
+            <div class="ui-field-control">
+                <FieldContext.Provider value={p.parts.context}>{field().children}</FieldContext.Provider>
+            </div>
+            <Show when={field().description != null && !inHeading()}>
+                <InfoMark onToggle={p.onToggle} />
+            </Show>
+        </div>
+    );
+}
+
+/**
  * The `compact` layout. The explanation (and, once the ghost text is gone, the heading) shows in a hover with no delay,
  * on the row, while a control inside it has focus, and while the info mark is pinned open by a tap.
  */
 function CompactRow(props: { parts: FieldParts; ghosted: () => boolean }): JSX.Element {
-    const { labelId, descriptionId } = props.parts; // fixed for the Field's life
+    const { descriptionId } = props.parts; // fixed for the Field's life
     const field = () => props.parts.field;
     watchModality();
     let root: HTMLDivElement | undefined;
@@ -262,24 +330,7 @@ function CompactRow(props: { parts: FieldParts; ghosted: () => boolean }): JSX.E
                     </div>
                 }
             >
-                <div class="ui-field-compact-row">
-                    {/* The label names the control either way: visible beside a control that can't show ghost text,
-                        hidden (still its accessible name) when the heading is the ghost text. */}
-                    <label
-                        class={clsx("ui-field-label", props.ghosted() && "ui-field-label--sr")}
-                        id={labelId}
-                        for={props.parts.id()}
-                    >
-                        {field().label}
-                    </label>
-                    {field().adornment}
-                    <div class="ui-field-control">
-                        <FieldContext.Provider value={props.parts.context}>{field().children}</FieldContext.Provider>
-                    </div>
-                    <Show when={field().description != null}>
-                        <InfoMark onToggle={() => setPinned((v) => !v)} />
-                    </Show>
-                </div>
+                <CompactRowContent parts={props.parts} ghosted={props.ghosted} onToggle={() => setPinned((v) => !v)} />
             </Tooltip>
             <Show when={field().description != null}>
                 <HiddenDescription id={descriptionId}>{field().description}</HiddenDescription>

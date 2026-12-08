@@ -253,7 +253,7 @@ describe("AdvancedSection, pinned", () => {
         setSettings({ "model:bedrock_profile": "us" });
         mount();
         await flush();
-        const [globalButton, usButton] = [...row("bedrock_profile").querySelectorAll("button")] as HTMLButtonElement[];
+        const [globalButton, usButton] = [...row("bedrock_profile").querySelectorAll(".ui-field-control button")] as HTMLButtonElement[];
         log(`pressed: ${[globalButton, usButton].filter((b) => b.getAttribute("aria-checked") === "true").map((b) => b.textContent).join(",")}`);
         fireEvent.click(globalButton);
         fireEvent.click(usButton);

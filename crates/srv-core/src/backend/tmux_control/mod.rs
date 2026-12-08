@@ -25,12 +25,14 @@
 mod channel;
 mod client;
 mod commands;
+mod connect;
 mod escape;
 mod event;
 mod flow;
 mod ids;
 mod layout;
 mod manager;
+mod mirror;
 mod mirror_layout;
 mod notify;
 mod parser;
@@ -42,6 +44,8 @@ mod channel_tests;
 mod client_tests;
 #[cfg(test)]
 mod commands_tests;
+#[cfg(all(test, unix))]
+mod connect_tests;
 #[cfg(test)]
 mod damage_tests;
 #[cfg(test)]
@@ -52,6 +56,8 @@ mod layout_tests;
 mod manager_tests;
 #[cfg(test)]
 mod mirror_layout_tests;
+#[cfg(test)]
+mod mirror_tests;
 #[cfg(test)]
 mod parser_tests;
 #[cfg(test)]
@@ -77,11 +83,16 @@ pub use commands::{
     switch_session, unsubscribe, zoom_pane, BadSubscription, CaptureOptions, Command, NotOneLine,
     SubscribeTo, HEX_CHUNK,
 };
+pub use connect::connector;
 pub use escape::{escape_format, quote_arg, unescape_output};
 pub use event::{Event, Notification, Reply, ReplyStatus};
 pub use ids::{IdError, PaneId, SessionId, WindowId};
 pub use layout::{
     checksum as layout_checksum, CellContent, Layout, LayoutCell, LayoutError, MAX_CELLS, MAX_DEPTH,
+};
+pub use mirror::{
+    pane_sizes, spawn as spawn_mirror, HostError, HostFuture, Meta, MirrorCommand, MirrorHandle,
+    MirrorHost,
 };
 pub use mirror_layout::{to_layout_node, ConvertError};
 pub use parser::{Parser, DEFAULT_MAX_BODY, DEFAULT_MAX_LINE};

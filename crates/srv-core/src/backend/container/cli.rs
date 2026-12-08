@@ -22,7 +22,7 @@ pub struct CliInstall {
     pub command: String,
     /// `name@version` for the CLI and its companions.
     pub specs: Vec<String>,
-    /// The pinned version, for the pane's "Installing Claude Code 2.1.321" row.
+    /// The pinned version, for the pane's "Installing Claude Code 2.1.337" row.
     pub version: String,
     /// How it gets into the container: npm, or the pinned file or Python tool of the non-npm route
     /// (`container::cli_release`).

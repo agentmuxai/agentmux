@@ -30,7 +30,7 @@ const config = (settings: Record<string, unknown>, configerrors: Array<{ file: s
     ({ settings, configerrors }) as unknown as FullConfigType;
 
 const rowOf = (label: string): HTMLElement => {
-    const row = screen.getByText(label).closest(".setting-row");
+    const row = screen.getByText((_, el) => el?.classList.contains("ui-field-label") && el.textContent === label).closest(".setting-row");
     expect(row).not.toBeNull();
     return row as HTMLElement;
 };

@@ -206,6 +206,10 @@
             "method": "ChatMessageCommand"
         },
         {
+            "command": "chat.search",
+            "method": "ChatSearchCommand"
+        },
+        {
             "command": "chat.post",
             "method": "ChatPostCommand"
         },
@@ -2085,6 +2089,10 @@
             "opts": "{ timeout: 120000, ...opts }"
         },
         {
+            "command": "agent.modelChoice",
+            "method": "AgentModelChoiceCommand"
+        },
+        {
             "command": "agent.spend",
             "method": "AgentSpendCommand"
         },
@@ -2269,8 +2277,16 @@
             "method": "PeopleSplitCommand"
         },
         {
+            "command": "people.atlas_publish",
+            "method": "PeopleAtlasPublishCommand"
+        },
+        {
             "command": "people.audit_preview",
             "method": "PeopleAuditPreviewCommand"
+        },
+        {
+            "command": "people.shared",
+            "method": "PeopleSharedCommand"
         }
     ]
 }

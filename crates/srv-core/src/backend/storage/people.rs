@@ -163,13 +163,38 @@ fn valid_ref(kind: &str, r: &str) -> bool {
         return false;
     }
     // `*` (everything of the kind) is for the Atlas map alone: a board, a path or an agent is always named.
-    r != "*" || kind == "atlas"
+    if r == "*" && kind != "atlas" {
+        return false;
+    }
+    // A shared path is written the way the Editor route resolves it (absolute, no dot segments); the route that
+    // takes the grant makes it canonical (`server::people_editor_path::grant_ref`), this keeps any other caller honest.
+    kind != "editor_path" || absolute_path_ref(r)
+}
+
+/// Whether `r` is an absolute path with no `.` or `..` segment, by text alone (so it holds on every platform).
+fn absolute_path_ref(r: &str) -> bool {
+    let b = r.as_bytes();
+    let rest = if b.first() == Some(&b'/') {
+        &r[1..]
+    } else if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'/' || b[2] == b'\\') {
+        &r[3..]
+    } else {
+        return false;
+    };
+    !rest.split(['/', '\\']).any(|seg| seg == ".." || seg == ".")
+}
+
+/// Whether `s` is a Windows drive path (`C:\x` or `C:/x`). Only there is `\` a separator: on Linux and macOS it is an
+/// ordinary character in a name, so `/x/docs\secret` is one file in `/x`, not a file inside `/x/docs/`.
+fn is_drive_path(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'/' || b[2] == b'\\')
 }
 
 /// Whether the folder `folder` (written with a trailing `/`) contains `path`, by components. Both must already be
 /// canonical (the route resolves links before it asks); a `..` in `path` is never contained.
 fn path_within(folder: &str, path: &str) -> bool {
-    let norm = |s: &str| s.replace('\\', "/");
+    let norm = |s: &str| if is_drive_path(s) { s.replace('\\', "/") } else { s.to_string() };
     let (folder, path) = (norm(folder), norm(path));
     if path.split('/').any(|c| c == "..") {
         return false;
@@ -185,7 +210,7 @@ fn ref_covers(kind: &str, stored: &str, asked: &str) -> bool {
     match kind {
         "atlas" => stored == "*",
         // A folder is a stored path with a trailing `/`; a file is exact.
-        "editor_path" => (stored.ends_with('/') || stored.ends_with('\\')) && path_within(stored, asked),
+        "editor_path" => (stored.ends_with('/') || (is_drive_path(stored) && stored.ends_with('\\'))) && path_within(stored, asked),
         _ => false,
     }
 }
@@ -360,6 +385,17 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT person_id, COUNT(*) FROM db_people_share WHERE revoked_ms IS NULL GROUP BY person_id")?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?.collect::<rusqlite::Result<HashMap<_, _>>>()?;
+        Ok(rows)
+    }
+
+    /// Who a thing is shared with now: the person ids with a live grant on exactly this `kind` and `ref`, oldest
+    /// grant first. A person who is no longer one of your people is not listed.
+    pub fn people_with(&self, kind: &str, r#ref: &str) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT s.person_id FROM db_people_share s JOIN db_people_person p ON p.person_id = s.person_id              WHERE s.kind = ?1 AND s.ref = ?2 AND s.revoked_ms IS NULL ORDER BY s.granted_ms, s.person_id",
+        )?;
+        let rows = stmt.query_map(params![kind, r#ref], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
 

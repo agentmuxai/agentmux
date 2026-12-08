@@ -398,7 +398,8 @@ pub(super) fn held_row(req: &InjectionRequest, request_id: String, now: i64) -> 
             .and_then(|v| v.as_str().map(str::to_string))
             .unwrap_or_default(),
         delivery_tier: if verified_peer(req) { req.delivery_tier.clone().unwrap_or_default() } else { "host".to_string() },
-        sig_verified: req.sig_verified,
+        // What a Chat message was proven by is not kept: it replays as an ordinary jekt that only names its sender.
+        sig_verified: if req.chat.is_some() || req.source_agent.as_deref() == Some(crate::backend::reactive::CHAT_SENDER) { None } else { req.sig_verified },
         reagent_verified: req.reagent_verified,
         lan_verified: req.lan_verified,
         channel_verified: req.channel_verified,

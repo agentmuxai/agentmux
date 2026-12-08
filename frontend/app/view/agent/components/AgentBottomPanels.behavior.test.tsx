@@ -50,6 +50,7 @@ vi.mock("./AgentQuestionPanel", async () => ({
     AgentQuestionPanel: await h.stand("AgentQuestionPanel", { read: ["pending"], call: { onAnswer: ["q-1", "yes"], onCancel: ["q-1"] } }),
 }));
 vi.mock("../pane-requests/PaneRequestDock", async () => ({ PaneRequestDock: await h.stand("PaneRequestDock") }));
+vi.mock("./ModelChoicePanel", async () => ({ ModelChoicePanel: await h.stand("ModelChoicePanel") }));
 vi.mock("./AgentSessionNotices", async () => ({ AgentSessionNotices: await h.stand("AgentSessionNotices", { read: ["blockAtom"] }) }));
 vi.mock("./AgentStoppedBanner", async () => ({ AgentStoppedBanner: await h.stand("AgentStoppedBanner", { read: ["block"] }) }));
 vi.mock("./ForkProviderFallbackBanner", async () => ({ ForkProviderFallbackBanner: await h.stand("ForkProviderFallbackBanner", { read: ["meta"] }) }));

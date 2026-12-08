@@ -41,6 +41,8 @@ describe("a compact Field with a text control", () => {
         const info = document.querySelector<HTMLButtonElement>("button.ui-field-info")!;
         expect(info.getAttribute("aria-hidden")).toBe("true");
         expect(info.tabIndex).toBe(-1);
+        // A ghosted heading has no visible label to follow, so the mark stays at the row's end, after the control.
+        expect(document.querySelector(".ui-field-compact-row > button.ui-field-info")).toBe(info);
     });
 
     it("opens the explanation at once on keyboard focus, and closes it when focus leaves", async () => {
@@ -260,6 +262,30 @@ describe("a compact Field with a control that cannot show ghost text", () => {
             </Field>
         ));
         expect(document.querySelector(".ui-field-description:not(.ui-field-description--sr)")).toBeNull();
+    });
+
+    it("puts the (i) right after the heading, before the control, when the Field asks for it", () => {
+        render(() => (
+            <Field label="Word wrap" description="Wrap long lines" layout="compact" info="heading">
+                <Switch checked={false} onChange={() => {}} />
+            </Field>
+        ));
+        const heading = document.querySelector(".ui-field-heading")!;
+        expect(heading.querySelector(".ui-field-label")!.textContent).toBe("Word wrap");
+        expect(heading.querySelector("button.ui-field-info")).not.toBeNull();
+        // Not out at the row's end: the heading carries it, so a long heading wraps its text instead of pushing the mark
+        // (and the control) onto lines of their own.
+        expect(document.querySelector(".ui-field-compact-row > button.ui-field-info")).toBeNull();
+    });
+
+    it("leaves the (i) at the row's end by default, so a compact form outside Settings keeps its row", () => {
+        render(() => (
+            <Field label="Word wrap" description="Wrap long lines" layout="compact">
+                <Switch checked={false} onChange={() => {}} />
+            </Field>
+        ));
+        expect(document.querySelector(".ui-field-compact-row > button.ui-field-info")).not.toBeNull();
+        expect(document.querySelector(".ui-field-heading button.ui-field-info")).toBeNull();
     });
 });
 

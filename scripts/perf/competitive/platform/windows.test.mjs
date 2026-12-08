@@ -56,6 +56,23 @@ describe("the Windows driver", () => {
         expect(many.state.calls[0].script).toMatch(/Win32_Process/);
     });
 
+    it("reads the private working set with the process list in one call when asked", async () => {
+        const { driver, state } = setup(() => JSON.stringify([{ pid: 100, ppid: 1, name: "app.exe", exe: "C:/x/app.exe", startedAt: 5, privateBytes: 1234 }, { pid: 4, ppid: 0, name: "System", exe: null, startedAt: 1, privateBytes: null }]));
+        const list = await driver.processSnapshot({ memory: true });
+        expect(list.map((p) => p.privateBytes)).toEqual([1234, null]);
+        expect(state.calls).toHaveLength(1);
+        expect(state.calls[0].script).toMatch(/Win32_PerfFormattedData_PerfProc_Process/);
+        expect((await driver.processSnapshot())[0]).not.toHaveProperty("privateBytes");
+    });
+    it("tells the screen helper not to type and where to save its pictures, when asked", async () => {
+        const h = fakeHelper();
+        let given = null;
+        const startHelper = (o) => ((given = o), h.options.startHelper(o));
+        const { driver } = setup(() => "", { ...h.options, startHelper });
+        await driver.arm({ echo: false, evidenceDir: "C:/out/evidence/run-1" });
+        expect(given).toMatchObject({ echo: false, evidenceDir: "C:/out/evidence/run-1" });
+        await driver.disarm();
+    });
     it("sums the private working set of the asked pids, and says when one could not be read", async () => {
         const { driver, state } = setup(() => JSON.stringify([{ pid: 10, bytes: 100 }, { pid: 11, bytes: 50 }]));
         expect(await driver.memory([10, 11])).toEqual({ bytes: 150, byPid: { 10: 100, 11: 50 }, partial: false });
@@ -71,12 +88,20 @@ describe("the Windows driver", () => {
         expect(q.ok).toBe(false);
         expect(q.reason).toMatch(/AgentMux\.exe, claude\.exe/);
     });
-    it("is not quiet while the processor is busy, and is quiet when it stays low", async () => {
-        const busy = setup(({ script }) => (/PercentProcessorTime/.test(script) ? "35" : procs([[1, 0, "explorer.exe", 1]])));
-        expect((await busy.driver.quiesce({ seconds: 10 })).reason).toMatch(/35% busy/);
-        const calm = setup(({ script }) => (/PercentProcessorTime/.test(script) ? "2" : procs([[1, 0, "explorer.exe", 1]])));
-        expect(await calm.driver.quiesce({ seconds: 10 })).toEqual({ ok: true, reason: null });
-        expect(calm.state.t).toBeGreaterThanOrEqual(1000 + 10000);
+    it("is not quiet while the processor is busy on average, and is quiet when it stays low, with the load read in one process", async () => {
+        const load = (samples) => ({ script }) => (/PerformanceCounter/.test(script) ? JSON.stringify(samples) : procs([[1, 0, "explorer.exe", 1]]));
+        const busy = setup(load([30, 40, 35]));
+        expect((await busy.driver.quiesce({ seconds: 3 })).reason).toMatch(/averaged 35\.0% busy over 3 s \(peak 40%\)/);
+        const calm = setup(load([2, 15, 3, 2]));
+        expect(await calm.driver.quiesce({ seconds: 4 })).toEqual({ ok: true, reason: null });
+        const loads = calm.state.calls.filter((c) => /PerformanceCounter/.test(c.script ?? ""));
+        expect(loads).toHaveLength(1);
+        expect(loads[0].script).toContain("1..4");
+        expect(loads[0].options.timeoutMs).toBeGreaterThan(4000);
+    });
+    it("is not quiet when the load could not be read", async () => {
+        const { driver } = setup(({ script }) => (/PerformanceCounter/.test(script) ? "[]" : procs([[1, 0, "explorer.exe", 1]])));
+        expect((await driver.quiesce({ seconds: 3 })).ok).toBe(false);
     });
 
     it("describes the host from what the system says and what the hosts file declares", async () => {
@@ -103,6 +128,20 @@ describe("the Windows driver", () => {
         });
         await driver.terminate([100, 101, 102]);
         expect(state.calls.find((c) => /Stop-Process/.test(c.script ?? "")).script).toContain("Stop-Process -Id 102,101,100");
+    });
+    it("asks the windows to close and reports whether the processes left", async () => {
+        let closed = false;
+        const { driver, state } = setup(({ script }) => {
+            if (/CloseMainWindow/.test(script)) {
+                closed = true;
+                return "";
+            }
+            return closed ? procs([[1, 0, "explorer.exe", 1]]) : procs([[1, 0, "explorer.exe", 1], [100, 1, "app.exe", 5]]);
+        });
+        expect(await driver.quit([100])).toBe(true);
+        expect(state.calls.some((c) => /CloseMainWindow/.test(c.script ?? ""))).toBe(true);
+        const stuck = setup(({ script }) => (/CloseMainWindow/.test(script) ? "" : procs([[100, 1, "app.exe", 5]])));
+        expect(await stuck.driver.quit([100], 1000)).toBe(false);
     });
     it("throws when a process will not end", async () => {
         const { driver } = setup(({ script }) => (/Stop-Process/.test(script) ? "" : procs([[100, 1, "app.exe", 5]])));

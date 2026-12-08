@@ -102,6 +102,7 @@ import type { ChatListResult } from "@/types/rpc/ChatListResult";
 import type { ChatMessage } from "@/types/rpc/ChatMessage";
 import type { ChatPresenceResult } from "@/types/rpc/ChatPresenceResult";
 import type { ChatReadResult } from "@/types/rpc/ChatReadResult";
+import type { ChatSearchResult } from "@/types/rpc/ChatSearchResult";
 import type { ChatUnread } from "@/types/rpc/ChatUnread";
 import type { CheckCliAuthResult } from "@/types/rpc/CheckCliAuthResult";
 import type { ClaudeGlobalConfig } from "@/types/rpc/ClaudeGlobalConfig";
@@ -115,6 +116,8 @@ import type { CommandAgentDefCreateFromTemplateData } from "@/types/rpc/CommandA
 import type { CommandAgentDefHideData } from "@/types/rpc/CommandAgentDefHideData";
 import type { CommandAgentInputData } from "@/types/rpc/CommandAgentInputData";
 import type { CommandAgentLastRuntimeData } from "@/types/rpc/CommandAgentLastRuntimeData";
+import type { CommandAgentModelChoiceData } from "@/types/rpc/CommandAgentModelChoiceData";
+import type { CommandAgentModelChoiceResult } from "@/types/rpc/CommandAgentModelChoiceResult";
 import type { CommandAgentMoveHereData } from "@/types/rpc/CommandAgentMoveHereData";
 import type { CommandAgentMoveStatusData } from "@/types/rpc/CommandAgentMoveStatusData";
 import type { CommandAgentMoveToComputerData } from "@/types/rpc/CommandAgentMoveToComputerData";
@@ -192,6 +195,7 @@ import type { CommandChatPresenceData } from "@/types/rpc/CommandChatPresenceDat
 import type { CommandChatReactData } from "@/types/rpc/CommandChatReactData";
 import type { CommandChatReadData } from "@/types/rpc/CommandChatReadData";
 import type { CommandChatRemoveMemberData } from "@/types/rpc/CommandChatRemoveMemberData";
+import type { CommandChatSearchData } from "@/types/rpc/CommandChatSearchData";
 import type { CommandChatSetPresenceData } from "@/types/rpc/CommandChatSetPresenceData";
 import type { CommandChatTypingData } from "@/types/rpc/CommandChatTypingData";
 import type { CommandCheckCliAuthData } from "@/types/rpc/CommandCheckCliAuthData";
@@ -294,12 +298,14 @@ import type { CommandPaneMoveTabData } from "@/types/rpc/CommandPaneMoveTabData"
 import type { CommandPaneMoveTabsData } from "@/types/rpc/CommandPaneMoveTabsData";
 import type { CommandPaneOpenData } from "@/types/rpc/CommandPaneOpenData";
 import type { CommandPaneTabData } from "@/types/rpc/CommandPaneTabData";
+import type { CommandPeopleAtlasPublishData } from "@/types/rpc/CommandPeopleAtlasPublishData";
 import type { CommandPeopleAuditPreviewData } from "@/types/rpc/CommandPeopleAuditPreviewData";
 import type { CommandPeopleGrantData } from "@/types/rpc/CommandPeopleGrantData";
 import type { CommandPeopleMergeData } from "@/types/rpc/CommandPeopleMergeData";
 import type { CommandPeoplePersonData } from "@/types/rpc/CommandPeoplePersonData";
 import type { CommandPeopleRenameData } from "@/types/rpc/CommandPeopleRenameData";
 import type { CommandPeopleShareData } from "@/types/rpc/CommandPeopleShareData";
+import type { CommandPeopleSharedData } from "@/types/rpc/CommandPeopleSharedData";
 import type { CommandPinsAskAnswerData } from "@/types/rpc/CommandPinsAskAnswerData";
 import type { CommandPinsChangeData } from "@/types/rpc/CommandPinsChangeData";
 import type { CommandPinsListData } from "@/types/rpc/CommandPinsListData";
@@ -593,10 +599,12 @@ import type { PaneOpenResult } from "@/types/rpc/PaneOpenResult";
 import type { PaneTabEditResult } from "@/types/rpc/PaneTabEditResult";
 import type { PayloadSchemaReq } from "@/types/rpc/PayloadSchemaReq";
 import type { PayloadSchemaResp } from "@/types/rpc/PayloadSchemaResp";
+import type { PeopleAtlasPublishResult } from "@/types/rpc/PeopleAtlasPublishResult";
 import type { PeopleDoneResult } from "@/types/rpc/PeopleDoneResult";
 import type { PeopleGetResult } from "@/types/rpc/PeopleGetResult";
 import type { PeopleGrantResult } from "@/types/rpc/PeopleGrantResult";
 import type { PeopleListResult } from "@/types/rpc/PeopleListResult";
+import type { PeopleSharedResult } from "@/types/rpc/PeopleSharedResult";
 import type { PinnedSendersResult } from "@/types/rpc/PinnedSendersResult";
 import type { PinsAskAnswerResult } from "@/types/rpc/PinsAskAnswerResult";
 import type { PinsAsksResult } from "@/types/rpc/PinsAsksResult";
@@ -1062,6 +1070,10 @@ export const GeneratedApi = {
   // command "chat.message"
   ChatMessageCommand(client: RpcClient, data: CommandChatMessageData, opts?: RpcOpts): Promise<ChatMessage> {
     return client.rpcCall("chat.message", data, opts);
+  },
+  // command "chat.search"
+  ChatSearchCommand(client: RpcClient, data: CommandChatSearchData, opts?: RpcOpts): Promise<ChatSearchResult> {
+    return client.rpcCall("chat.search", data, opts);
   },
   // command "chat.post"
   ChatPostCommand(client: RpcClient, data: CommandChatPostData, opts?: RpcOpts): Promise<ChatMessage> {
@@ -3640,6 +3652,14 @@ export const GeneratedApi = {
   ): Promise<AgentModelSwitchResult> {
     return client.rpcCall("agent.model.switch", data, { timeout: 120000, ...opts });
   },
+  // command "agent.modelChoice"
+  AgentModelChoiceCommand(
+    client: RpcClient,
+    data: CommandAgentModelChoiceData,
+    opts?: RpcOpts
+  ): Promise<CommandAgentModelChoiceResult> {
+    return client.rpcCall("agent.modelChoice", data, opts);
+  },
   // command "agent.spend"
   AgentSpendCommand(client: RpcClient, data: AgentSpendReq, opts?: RpcOpts): Promise<AgentSpendResult> {
     return client.rpcCall("agent.spend", data, opts);
@@ -3864,6 +3884,14 @@ export const GeneratedApi = {
   PeopleSplitCommand(client: RpcClient, data: CommandPeopleMergeData, opts?: RpcOpts): Promise<PeopleDoneResult> {
     return client.rpcCall("people.split", data, opts);
   },
+  // command "people.atlas_publish"
+  PeopleAtlasPublishCommand(
+    client: RpcClient,
+    data: CommandPeopleAtlasPublishData,
+    opts?: RpcOpts
+  ): Promise<PeopleAtlasPublishResult> {
+    return client.rpcCall("people.atlas_publish", data, opts);
+  },
   // command "people.audit_preview"
   PeopleAuditPreviewCommand(
     client: RpcClient,
@@ -3871,5 +3899,9 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<SharedAuditPage> {
     return client.rpcCall("people.audit_preview", data, opts);
+  },
+  // command "people.shared"
+  PeopleSharedCommand(client: RpcClient, data: CommandPeopleSharedData, opts?: RpcOpts): Promise<PeopleSharedResult> {
+    return client.rpcCall("people.shared", data, opts);
   },
 };

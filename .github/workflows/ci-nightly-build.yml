@@ -113,7 +113,10 @@ jobs:
     # 120 for Linux and Windows since 2026-12-03: the Windows test leg took 83 minutes for the workspace step (about 58 compiling and 24
     # running 12.6 thousand tests) on 12-03 and was cut at 90 minutes seven minutes into the agentmux-cef step, which had compiled and was
     # running its tests. Neither keeps a cache, so a cut leg costs the whole night.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 240 || 120 }}
+    # ONE RUN: macOS 330 (was 240) so the cold compile below, cut at 240 (was 150), finishes and saves a whole cache. The 12-08 run
+    # compiled for the full 150 minutes and saved a partial 1 GB cache; the leg has not completed a test run since the cache was evicted.
+    # Put both back (240 and 150) after the first nightly whose macOS test leg is green: a warm leg takes about 31 minutes.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 330 || 120 }}
     # Test binaries with line tables only, as in ci-pr.yml: backtraces keep file and line, and the
     # biggest share of rustc's memory and link time for the large srv test binaries goes. Set on
     # every leg so the pre-build step and the test step below share one fingerprint.
@@ -340,7 +343,8 @@ jobs:
       - name: cargo nextest compile (macOS; a timeout here is a cold cache)
         id: compile
         if: matrix.mode == 'test' && matrix.os == 'macos-latest'
-        timeout-minutes: 150
+        # ONE RUN at 240; 150 normally (see the job's limit above).
+        timeout-minutes: 240
         shell: bash
         run: |
           echo "[compile 1/3 $(date -u +%H:%M:%S)] the server core's tests"

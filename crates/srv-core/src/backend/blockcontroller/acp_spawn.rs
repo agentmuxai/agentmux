@@ -602,15 +602,27 @@ impl AcpStdoutReader {
                 choice["model"] = model;
             }
         }
-        let inner = self.inner_clone.lock().unwrap();
-        let Some(tx) = inner.stdin_tx.as_ref() else { return };
-        // A model the harness does not list is never switched to: it runs its own instead. Say so, rather than
-        // let a local provider that the harness left out (an Ollama one without its key) look like success.
-        if let Some(text) = model_fallback_warning(&choice, options) {
+        let held = local_to_hosted_fallback(&choice, options);
+        {
+            let mut inner = self.inner_clone.lock().unwrap();
+            if inner.stdin_tx.is_none() {
+                return;
+            }
+            inner.pending_model_choice = held.clone();
+        }
+        self.write_model_choice(held.as_ref());
+        // A model the harness does not list is never switched to: it runs its own instead. A local one the harness left
+        // out (an Ollama one without its key) is held for the person to accept the hosted model (#49491); a hosted one is
+        // named in a note rather than let it look like success.
+        if held.is_some() {
+            crate::backend::reactive::held_notes::forget_key(&self.block_id_stdout, MODEL_FALLBACK_NOTE_KEY);
+        } else if let Some(text) = model_fallback_warning(&choice, options) {
             crate::backend::reactive::held_notes::hold(&self.block_id_stdout, MODEL_FALLBACK_NOTE_KEY, &text);
         } else {
             crate::backend::reactive::held_notes::forget_key(&self.block_id_stdout, MODEL_FALLBACK_NOTE_KEY);
         }
+        let tx = self.inner_clone.lock().unwrap().stdin_tx.clone();
+        let Some(tx) = tx else { return };
         for (config_id, value) in harness_options::switches_to_apply(options, Some(&choice)) {
             let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
             let request = serde_json::json!({
@@ -621,6 +633,11 @@ impl AcpStdoutReader {
                 tracing::warn!(block_id = %self.block_id_stdout, "[acp] the picked model could not be sent — channel full or closed");
             }
         }
+    }
+
+    /// Publish a held local→hosted model choice on the pane, or clear it with `None`.
+    fn write_model_choice(&self, choice: Option<&PendingModelChoice>) {
+        publish_model_choice(self.mstore_clone.as_ref(), self.event_bus_clone.as_ref(), &self.block_id_stdout, choice);
     }
 
     /// The answer to a switch `switch_harness_option` sent: ends its wait, with the harness's own words when it refused.
@@ -668,75 +685,19 @@ impl AcpStdoutReader {
 
     /// Send the prompt queued before the session was ready.
     fn flush_pending_prompt(&self, inner: &mut AcpInner, sid: &str) {
-        if let Some(prompt) = inner.pending_prompt.take() {
-            let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
-            self.outstanding_prompt_ids_clone.lock().unwrap().insert(id);
-            // Mark the turn active + publish, mirroring
-            // send_input's identical pattern — without
-            // this, a prompt flushed here (queued before
-            // the controller finished starting) is
-            // invisible to is_active_turn()/wasTurnActive:
-            // a concurrently-deferred /login controller
-            // refresh could then read
-            // isBackendTurnConfirmedIdle() as true and
-            // force-restart the controller while this
-            // flushed prompt is genuinely in flight.
-            // reagentx P2 on PR #2338 (thirty-first
-            // re-review).
-            self.health_clone.mark_turn_active_returning_was_active();
-            if let Some(ref broker) = self.broker_clone {
-                let status = agent_runtime_status(
-                    &self.block_id_stdout,
-                    inner.status_version,
-                    &inner.proc_status,
-                    inner.proc_exit_code,
-                    true,
-                );
-                super::super::publish_controller_status(broker, &status);
-            }
-            let req = serde_json::json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "method": "session/prompt",
-                "params": prompt_params(sid, &prompt),
-            }).to_string();
-            if let Some(ref tx) = inner.stdin_tx {
-                if tx.try_send(req).is_err() {
-                    tracing::warn!(block_id = %self.block_id_stdout, "[acp] session/prompt send failed — channel full or closed");
-                    // The text goes back to the head of the queue: the sender was told it would be sent, and the next turn end
-                    // or the next start sends it.
-                    inner.pending_prompt = Some(match inner.pending_prompt.take() {
-                        Some(later) => format!("{prompt}\n\n{later}"),
-                        None => prompt,
-                    });
-                    // Mirror send_input's enqueue-failure
-                    // rollback: this prompt was never
-                    // really sent, so it must not be
-                    // left occupying the outstanding set
-                    // or leave the turn marked active
-                    // when nothing else is genuinely
-                    // outstanding.
-                    let now_empty = {
-                        let mut outstanding = self.outstanding_prompt_ids_clone.lock().unwrap();
-                        outstanding.remove(&id);
-                        outstanding.is_empty()
-                    };
-                    if now_empty {
-                        self.health_clone.set_active_turn(false);
-                        if let Some(ref broker) = self.broker_clone {
-                            let status = agent_runtime_status(
-                                &self.block_id_stdout,
-                                inner.status_version,
-                                &inner.proc_status,
-                                inner.proc_exit_code,
-                                false,
-                            );
-                            super::super::publish_controller_status(broker, &status);
-                        }
-                    }
-                }
-            }
+        // A first prompt held for the person's local→hosted model choice sends nothing until they answer (#49491).
+        if inner.pending_model_choice.is_some() {
+            return;
         }
+        flush_held_prompt(
+            &self.block_id_stdout,
+            &self.rpc_id_clone,
+            &self.outstanding_prompt_ids_clone,
+            &self.health_clone,
+            self.broker_clone.as_ref(),
+            inner,
+            sid,
+        );
     }
 
     fn on_prompt_resolved(&self, json: &serde_json::Value, state: &mut LineState) {
@@ -923,6 +884,145 @@ impl AcpStdoutReader {
                 );
             }
         }
+    }
+}
+
+/// The pane's block meta key carrying a first prompt held for the person's local→hosted model choice
+/// (`{"asked": ..., "hosted": ...}`), or null when none is held (#49491).
+pub(super) const MODEL_CHOICE_META_KEY: &str = "agent:model-choice";
+
+/// Whether a model value names a model served locally (Ollama, LM Studio, llama.cpp, a local endpoint), from its provider
+/// prefix or an endpoint in it. A harness leaves a local provider out of its model list when its own configuration is
+/// incomplete (#49470), and someone who picked one did not choose to send their code to a hosted provider (#49491).
+pub(super) fn model_is_local(value: &str) -> bool {
+    let value = value.trim().to_ascii_lowercase();
+    const LOCAL_PREFIXES: [&str; 5] = ["ollama/", "lmstudio/", "lm-studio/", "llamacpp/", "local/"];
+    LOCAL_PREFIXES.iter().any(|prefix| value.starts_with(prefix))
+        || value.contains("localhost")
+        || value.contains("127.0.0.1")
+        || value.contains("[::1]")
+}
+
+/// The choice to hold when the model the pane asked for is local and the harness would run a hosted model instead: the
+/// two names for the person's panel. `None` when the asked model is one the harness lists (it is switched to), is not
+/// local (a hosted-to-hosted mismatch keeps the note), or the harness itself runs a local model.
+fn local_to_hosted_fallback(choice: &serde_json::Value, options: &harness_options::Options) -> Option<PendingModelChoice> {
+    let asked = choice.get("model").and_then(|v| v.as_str()).map(str::trim).filter(|m| !m.is_empty())?;
+    let select = options.model.as_ref()?;
+    if select.offers(asked) || !model_is_local(asked) || model_is_local(&select.current) {
+        return None;
+    }
+    let hosted = select.choices.iter().find(|c| c.value == select.current).map_or_else(|| select.current.clone(), |c| c.name.clone());
+    Some(PendingModelChoice { asked: asked.to_string(), hosted })
+}
+
+/// Send [`AcpInner::pending_prompt`] as `session/prompt` on `sid`: the reader does when a session opens, the controller
+/// when the person accepts a held local→hosted model choice (#49491).
+#[allow(clippy::too_many_arguments)]
+fn flush_held_prompt(
+    block_id: &str,
+    next_id: &AtomicU64,
+    outstanding_ids: &Mutex<HashSet<u64>>,
+    health: &TurnActivityTracker,
+    broker: Option<&Arc<mps::Broker>>,
+    inner: &mut AcpInner,
+    sid: &str,
+) {
+    let Some(prompt) = inner.pending_prompt.take() else { return };
+    let id = next_id.fetch_add(1, Ordering::Relaxed);
+    outstanding_ids.lock().unwrap().insert(id);
+    // Mark the turn active and publish, as send_input does: without it, a prompt flushed here before the controller
+    // finished starting is invisible to is_active_turn()/wasTurnActive, so a deferred /login refresh could read the
+    // pane as idle and force-restart the controller while this prompt is genuinely in flight.
+    health.mark_turn_active_returning_was_active();
+    if let Some(broker) = broker {
+        let status = agent_runtime_status(block_id, inner.status_version, &inner.proc_status, inner.proc_exit_code, true);
+        super::super::publish_controller_status(broker, &status);
+    }
+    let req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "session/prompt",
+        "params": prompt_params(sid, &prompt),
+    })
+    .to_string();
+    if let Some(ref tx) = inner.stdin_tx {
+        if tx.try_send(req).is_err() {
+            tracing::warn!(block_id = %block_id, "[acp] session/prompt send failed — channel full or closed");
+            // The text goes back to the head of the queue: the sender was told it would be sent, and the next turn end
+            // or the next start sends it.
+            inner.pending_prompt = Some(match inner.pending_prompt.take() {
+                Some(later) => format!("{prompt}\n\n{later}"),
+                None => prompt,
+            });
+            // Mirror send_input's enqueue-failure rollback: this prompt was never really sent, so it must not be left
+            // occupying the outstanding set or leave the turn marked active when nothing else is genuinely outstanding.
+            let now_empty = {
+                let mut outstanding = outstanding_ids.lock().unwrap();
+                outstanding.remove(&id);
+                outstanding.is_empty()
+            };
+            if now_empty {
+                health.set_active_turn(false);
+                if let Some(broker) = broker {
+                    let status = agent_runtime_status(block_id, inner.status_version, &inner.proc_status, inner.proc_exit_code, false);
+                    super::super::publish_controller_status(broker, &status);
+                }
+            }
+        }
+    }
+}
+
+/// Put a held local→hosted model choice on the pane (`MODEL_CHOICE_META_KEY`, for its two-button panel), or clear it.
+fn publish_model_choice(store: Option<&Arc<Store>>, bus: Option<&Arc<EventBus>>, block_id: &str, choice: Option<&PendingModelChoice>) {
+    let (Some(store), Some(bus)) = (store, bus) else { return };
+    let mut update = crate::backend::obj::MetaMapType::new();
+    update.insert(
+        MODEL_CHOICE_META_KEY.to_string(),
+        choice.map_or(serde_json::Value::Null, |c| serde_json::json!({ "asked": c.asked, "hosted": c.hosted })),
+    );
+    let oref = format!("block:{block_id}");
+    match crate::backend::wcore::object_meta::update_object_meta(store, &oref, &update) {
+        Ok(()) => core::broadcast_block_update(store, bus, block_id),
+        Err(e) => tracing::warn!(block_id = %block_id, error = %e, "could not put the model choice on the pane"),
+    }
+}
+
+impl AcpController {
+    /// Publish a held local→hosted model choice on the pane, or clear it with `None`.
+    pub(super) fn write_model_choice(&self, choice: Option<&PendingModelChoice>) {
+        publish_model_choice(self.mstore.as_ref(), self.event_bus.as_ref(), &self.block_id, choice);
+    }
+
+    /// The person's answer to a held local→hosted model choice: `accept` sends the held prompt on the hosted model the
+    /// harness runs; `stop` sends nothing and stops the agent, so a later message cannot reach the hosted model either.
+    /// The queued messages stay for the next start (the hold is re-armed there if the pane still asks for the local
+    /// model). Answers whether a prompt was sent.
+    pub fn resolve_model_choice(&self, accept: bool) -> Result<bool, String> {
+        let session_id = {
+            let mut inner = self.inner.lock().unwrap();
+            inner.pending_model_choice.take().ok_or_else(|| "no model choice is waiting on this agent".to_string())?;
+            inner.session_id.clone()
+        };
+        if !accept {
+            // The held prompt is not sent, and the agent is stopped: leaving the hosted session open would let the
+            // next message go to the hosted provider, which is what this choice exists to prevent (#49491).
+            self.stop(true, STATUS_DONE)?;
+            return Ok(false);
+        }
+        self.write_model_choice(None);
+        let Some(sid) = session_id else { return Ok(false) };
+        let mut inner = self.inner.lock().unwrap();
+        flush_held_prompt(
+            &self.block_id,
+            &self.next_rpc_id,
+            &self.outstanding_prompt_ids,
+            &self.health_monitor,
+            self.broker.as_ref(),
+            &mut inner,
+            &sid,
+        );
+        Ok(inner.pending_prompt.is_none())
     }
 }
 

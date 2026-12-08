@@ -75,6 +75,6 @@ pub use session::{
     attach_argv, attach_words, kill_session_argv, valid_term, SessionName, SessionNameError,
     PANE_TERM,
 };
-pub use settings::path_override;
+pub use settings::{control_enabled, path_override};
 pub use socket::{Socket, SocketError, AGENTMUX_SOCKET};
 pub use version::{Version, CONTROL_MIN, FALLBACK_MIN};

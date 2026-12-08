@@ -1,6 +1,12 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig, mergeConfig, type UserConfig } from "vitest/config";
 import { JSDOM_TS_TESTS } from "./test/jsdom-ts-tests";
 import viteConfig from "./vite.config";
+
+// `ws` ships a browser build that the frontend's resolve conditions pick; under vitest the tests run in Node, where the
+// real client is the one that can reach a browser's loopback DevTools port (layout-browser-cdp.ts). Aliased rather than
+// imported by path so the tests' own import stays ordinary.
+const WS_NODE = fileURLToPath(new URL("./node_modules/ws/index.js", import.meta.url));
 
 const EXCLUDE = [
     "**/node_modules/**",
@@ -34,6 +40,9 @@ const JSDOM_INCLUDE = ["**/*.test.tsx", ...JSDOM_TS_TESTS];
 export default mergeConfig(
     viteConfig as UserConfig,
     defineConfig({
+        resolve: {
+            alias: { ws: WS_NODE },
+        },
         test: {
             reporters: ["verbose", "junit"],
             outputFile: {

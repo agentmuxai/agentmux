@@ -27,7 +27,8 @@ function reactionPeople(keys: string[], known: Map<string, ChatPrincipal>): Chat
         const found = known.get(key);
         if (found) return found;
         const at = key.indexOf(":");
-        const kind = key.slice(0, at) === "agent" ? "agent" : "person";
+        const word = key.slice(0, at);
+        const kind = word === "agent" || word === "drone" ? word : "person";
         const id = at >= 0 ? key.slice(at + 1) : key;
         return { kind, id, name: id };
     });
@@ -132,6 +133,15 @@ export function createRpcChatClient(): ChatClient {
             } catch (e) {
                 throw refusalOf(e) ?? e;
             }
+        },
+        async search(query) {
+            const result = await RpcApi.ChatSearchCommand(TabRpcClient, {
+                conversation: query.conversation,
+                query: query.query,
+                before: query.before ?? null,
+                limit: query.limit,
+            });
+            return { messages: result.messages.map((m) => messageFromWire(m, known)), has_more: result.has_more };
         },
         async markRead(conversation, upTo) {
             await RpcApi.ChatMarkReadCommand(TabRpcClient, { conversation, up_to: upTo });

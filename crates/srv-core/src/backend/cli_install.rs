@@ -35,6 +35,8 @@ use std::path::{Path, PathBuf};
 
 use agentmux_common::DataPaths;
 
+use super::claude_native_bin::{finish_native_install, has_native_stub, write_allow_scripts};
+
 const AGENTMUX_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// A pinned version string is used as a path component, so it must be a
@@ -130,7 +132,7 @@ pub fn mark_complete(dir: &Path, version: &str) -> std::io::Result<()> {
 /// still there. A marker alone isn't enough — a finished install can lose its
 /// shim later (corruption, antivirus cleanup).
 pub fn is_valid_install(dir: &Path, cli_command: &str) -> bool {
-    is_complete(dir) && installed_bin(dir, cli_command).is_some()
+    is_complete(dir) && installed_bin(dir, cli_command).is_some() && !has_native_stub(dir)
 }
 
 /// The CLI inside an install dir: an npm shim, or the program a release
@@ -176,7 +178,7 @@ pub fn find_installed(
     cli_command: &str,
 ) -> Option<PathBuf> {
     let shared = shared_cli_dir(paths, provider_id, pinned_version)
-        .filter(|d| is_complete(d))
+        .filter(|d| is_complete(d) && !has_native_stub(d))
         .inspect(|d| crate::backend::cli_prune::record_use(d, std::time::SystemTime::now()))
         .and_then(|d| installed_bin(&d, cli_command));
     shared.or_else(|| {
@@ -314,6 +316,8 @@ pub enum InstallError {
     Spawn(std::io::Error),
     NpmFailed { code: Option<i32> },
     ShimMissing { expected: PathBuf },
+    /// Claude Code's placeholder was left where the native program belongs and could not be replaced.
+    Native(String),
     Mark(PathBuf, std::io::Error),
 }
 
@@ -333,6 +337,7 @@ impl std::fmt::Display for InstallError {
             InstallError::ShimMissing { expected } => {
                 write!(f, "npm install left no CLI shim at {}", expected.display())
             }
+            InstallError::Native(message) => f.write_str(message),
             InstallError::Mark(d, e) => write!(
                 f,
                 "cannot mark the CLI install complete at {}: {e}",
@@ -409,6 +414,9 @@ pub fn install_pinned_cli_with(
     if !bin.is_file() {
         return Err(InstallError::ShimMissing { expected: bin });
     }
+    // The package's postinstall puts the native program in place of the placeholder; where npm did not run it
+    // (npm 12 blocks dependency scripts), do the same here rather than hand out a shim that cannot start.
+    finish_native_install(&dir).map_err(InstallError::Native)?;
     if let Some(d) = shared.as_deref() {
         mark_complete(d, &req.pinned_version)
             .map_err(|e| InstallError::Mark(d.to_path_buf(), e))?;
@@ -445,6 +453,8 @@ pub fn npm_isolation_args(dir: &Path) -> std::io::Result<Vec<String>> {
 /// (async IOCP and sync blocking alike) receives nothing from `cmd.exe /C`
 /// batch children on Windows until the process exits.
 fn run_npm_install(dir: &Path, package: &str, background: bool) -> std::io::Result<NpmRun> {
+    std::fs::create_dir_all(dir)?;
+    write_allow_scripts(dir, package)?;
     let out = npm_install_command(dir, package, background)?.output()?;
     Ok(NpmRun {
         success: out.status.success(),
@@ -699,6 +709,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::backend::claude_native_bin::write_wrapper_with_stub;
 
     fn paths_in(root: &Path) -> DataPaths {
         let version_dir = root
@@ -1333,5 +1344,63 @@ mod tests {
             find_installed_for_provider(&paths, "claude").is_some(),
             "and a later open finds it"
         );
+    }
+    // ── Claude Code's native program: the placeholder must never be handed out ──
+
+    #[test]
+    fn an_install_whose_postinstall_did_not_run_is_finished_by_us() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = paths_in(tmp.path());
+        if write_wrapper_with_stub(&tmp.path().join("probe"), true).is_none() {
+            return; // a platform the packages do not cover
+        }
+        let npm = |dir: &Path, pkg: &str, bg: bool| {
+            write_wrapper_with_stub(dir, true);
+            fake_npm(true, true)(dir, pkg, bg)
+        };
+        let out = install_pinned_cli_with(&paths, &claude_req(false), &|_, _| {}, npm).unwrap();
+        let dir = shared_cli_dir(&paths, "claude", "2.1.280").unwrap();
+        assert!(matches!(out, InstallOutcome::Installed(_)));
+        assert!(!has_native_stub(&dir), "the shim must not lead to the placeholder");
+        assert!(is_valid_install(&dir, "claude"));
+    }
+
+    #[test]
+    fn an_install_with_the_placeholder_and_no_platform_package_fails_and_is_not_marked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = paths_in(tmp.path());
+        let npm = |dir: &Path, pkg: &str, bg: bool| {
+            write_wrapper_with_stub(dir, false);
+            fake_npm(true, true)(dir, pkg, bg)
+        };
+        let err = install_pinned_cli_with(&paths, &claude_req(false), &|_, _| {}, npm).unwrap_err();
+        assert!(matches!(err, InstallError::Native(ref m) if m.contains("no native program")), "{err:?}");
+        let dir = shared_cli_dir(&paths, "claude", "2.1.280").unwrap();
+        assert!(!is_complete(&dir));
+        assert!(find_installed(&paths, "claude", "2.1.280", "claude").is_none());
+    }
+
+    #[test]
+    fn an_earlier_install_left_with_the_placeholder_is_not_found_and_is_redone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = paths_in(tmp.path());
+        if write_wrapper_with_stub(&tmp.path().join("probe"), true).is_none() {
+            return;
+        }
+        let dir = shared_cli_dir(&paths, "claude", "2.1.280").unwrap();
+        touch_bin(&dir, "claude");
+        write_wrapper_with_stub(&dir, true);
+        mark_complete(&dir, "2.1.280").unwrap();
+        // Marked complete, shim present, but the shim leads to the placeholder: not an install.
+        assert!(!is_valid_install(&dir, "claude"));
+        assert!(find_installed(&paths, "claude", "2.1.280", "claude").is_none());
+        // The next install clears it and finishes the job.
+        let npm = |d: &Path, pkg: &str, bg: bool| {
+            write_wrapper_with_stub(d, true);
+            fake_npm(true, true)(d, pkg, bg)
+        };
+        let out = install_pinned_cli_with(&paths, &claude_req(false), &|_, _| {}, npm).unwrap();
+        assert!(matches!(out, InstallOutcome::Installed(_)));
+        assert!(find_installed(&paths, "claude", "2.1.280", "claude").is_some());
     }
 }

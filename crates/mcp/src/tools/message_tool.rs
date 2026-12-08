@@ -28,6 +28,8 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         "Message" => {
             let (act, args) = pick("Message", ACTS, arguments)?;
             let result = match act.tool {
+                // A send to `chat:<conversation>` is a post to that conversation, by the same checks as `Chat post`.
+                "SendMessage" if super::chat_tool::is_chat_target(&args) => super::chat_tool::send_to_chat(&args, cx).await,
                 "SendMessage" | "FleetBroadcast" => fleet::call(act.tool, &args, cx).await,
                 "MessageInbox" | "MessagePeek" => inbox_tool::call(act.tool, &args, cx).await,
                 _ => overlap::call(act.tool, &args, cx).await,
