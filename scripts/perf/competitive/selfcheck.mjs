@@ -18,6 +18,7 @@ import { pathToFileURL } from "node:url";
 import agentmux from "./adapters/agentmux.mjs";
 import { CONFIG_DIR, configHash, gate, loadHosts, loadProducts } from "./core/config.mjs";
 import { runLaunch, runMemory } from "./core/runner.mjs";
+import { createDriver, PLATFORM_OF } from "./platform/index.mjs";
 import { writeRun } from "./core/results.mjs";
 import { MIN_STATE_SAMPLES } from "./core/validity.mjs";
 
@@ -50,11 +51,9 @@ async function main() {
     const a = args(process.argv.slice(2));
     const host = loadHosts(a.hosts).find((h) => h.id === a.host);
     if (!host) throw new Error(`host ${a.host} is not in ${a.hosts}`);
-    if (host.os !== "windows") throw new Error(`the ${host.os} driver is not built yet; only windows can be checked`);
-    if (process.platform !== "win32") throw new Error("this host's operating system is not the one the hosts file says");
+    if (process.platform !== PLATFORM_OF[host.os]) throw new Error("this host's operating system is not the one the hosts file says");
     const product = gate(loadProducts().find((p) => p.id === "agentmux"), "run");
-    const { createWindowsDriver } = await import("./platform/windows.mjs");
-    const driver = createWindowsDriver();
+    const driver = await createDriver(host.os);
     const harness = { commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), configHash: configHash(join(CONFIG_DIR, "products.json"), join(CONFIG_DIR, "profiles.json")) };
     const home = mkdtempSync(join(tmpdir(), "selfcheck-home-"));
     const base = { driver, adapter: agentmux, product, host, harness, profile: "selfcheck", ctx: { portable: a.portable, home, evidenceRoot: join(a.out, "evidence") } };
