@@ -6,6 +6,7 @@ import { chromeZoomAtom } from "@/app/store/chrome-zoom";
 import { getApi, windowCountAtom, backendStatusAtom, isDev } from "@/store/global";
 import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { BackendStatus } from "./BackendStatus";
+import { ChatStatus } from "./ChatStatus";
 import { ConfigStatus } from "./ConfigStatus";
 import { ConnectivityIndicator } from "./ConnectivityIndicator";
 import { BrowserPauseAllStatus } from "./BrowserPauseAllStatus";
@@ -112,6 +113,8 @@ const DROP_AT: Record<string, DropAt | undefined> = {
     // The agents part goes at tier 2, so an item with nothing waiting goes with it; while anything waits it is kept (slotDropAt).
     summary: 2,
     "browser-pause-all": 3,
+    // A count that asks for the person: kept longer than the readouts, shed before the network indicators.
+    chat: 3,
     "multi-input": 3,
     config: 3,
     host: 3,
@@ -137,6 +140,7 @@ function registerBuiltinStatusBarItems(): void {
         ["gpu", "left", () => <GpuStatus />],
         ["last-sound", "right", () => <LastSoundStatus />],
         ["summary", "right", () => <SummaryStatus />],
+        ["chat", "right", () => <ChatStatus />],
         ["workspace-stop", "right", () => <WorkspaceStopStatus />],
         ["browser-pause-all", "right", () => <BrowserPauseAllStatus />],
         ["multi-input", "right", () => <MultiInputStatus />],

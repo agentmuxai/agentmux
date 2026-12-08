@@ -605,6 +605,11 @@ fn split(
         let fraction = fraction.clamp(0.05, 0.95);
         new_node.size = (fraction * f64::from(original_size)) as f32;
         target.size = ((1.0 - fraction) * f64::from(original_size)) as f32;
+    } else {
+        // No fraction: the new pane weighs what the target does, so the two share the slot equally. A fixed default
+        // against a target whose weight has drifted from it left the target a sliver under its floor (the same rule
+        // as `applySizeFraction`, layoutTree.ts, which the window's mirror runs).
+        new_node.size = original_size;
     }
     let ordered = |target: LayoutNode, new_node: LayoutNode| match position {
         SplitPosition::Before => vec![new_node, target],

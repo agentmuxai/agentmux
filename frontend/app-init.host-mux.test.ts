@@ -81,6 +81,7 @@ vi.mock("@/app/app", () => ({ App: () => null }));
 vi.mock("@/app/store/browser-pause-all", () => h.stub("startBrowserPauseAll"));
 vi.mock("@/app/store/command-registry", () => h.stub("registerDefaultCommands"));
 vi.mock("@/app/store/input-owner", () => h.stub("registerInputOwnerTracking"));
+vi.mock("@/app/chat/chat-service", () => h.stub("startChat"));
 vi.mock("@/app/store/keymodel", () =>
     h.stub(
         "globalRefocus",

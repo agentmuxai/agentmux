@@ -1,0 +1,38 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// A member's state, by shape as well as colour: a filled dot is here (online) or busy (working, with a ring), a ring
+// alone is away, a faint ring is offline.
+.chat-presence-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 4px;
+    border-radius: 50%;
+    box-sizing: border-box;
+    vertical-align: middle;
+    flex: none;
+
+    &[data-state="online"] {
+        background: var(--success-color);
+    }
+    &[data-state="working"] {
+        background: var(--accent-color);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-color) 35%, transparent);
+    }
+    &[data-state="away"] {
+        border: 2px solid var(--warning-color);
+    }
+    &[data-state="offline"] {
+        border: 1px solid var(--secondary-text-color);
+        opacity: 0.6;
+    }
+}
+
+// Always takes its line, so the composer does not move when someone starts or stops typing.
+.chat-typing-line {
+    min-height: 1.3em;
+    padding: 0 12px;
+    font-size: 0.85em;
+    color: var(--secondary-text-color);
+}

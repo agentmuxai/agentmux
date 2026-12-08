@@ -8,7 +8,8 @@
       "custodian": "the host's custodian, by agent id",
       "displayWidth": 1920,
       "displayHeight": 1080,
-      "displayScale": 1
+      "displayScale": 1,
+      "coldCommand": ["the host's own snapshot-restore or reboot step, program first, then its arguments"]
     },
     {
       "id": "mac-1",

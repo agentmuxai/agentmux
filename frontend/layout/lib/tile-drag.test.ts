@@ -28,14 +28,19 @@ vi.mock("./crossTabDrag", () => ({ clearCrossTabDrop: () => hub.crossTabCleared+
 vi.mock("./layoutIntents", () => ({ layoutDragEnded: (m: unknown) => hub.dragsEnded.push(m) }));
 
 import { beginDrag, endDrag, isUnderway, session } from "@/app/drag/drag-session";
-import { endTileDrag, holdContainerFor, releaseTileDrag, startTileDrag } from "./tile-drag";
+import { endTileDrag, holdContainerFor, releaseTileDrag, startTileDrag, tearOffOfferedAtRelease } from "./tile-drag";
 import { dragState } from "./tilelayout-drag-state";
 
 function fakeModel(tabId = "tab-1") {
     const [get, set] = createSignal(false);
     const held = { holds: 0, releases: 0 };
+    // The red place says a release tears off while the drag is on (futureLayout.ts `tearOffOffered`); `shown` is
+    // the layout having shown a drop instead.
+    const shown = { drop: false };
     return {
         activeDrag: Object.assign(get, { _set: set }),
+        tearOffOffered: () => get() && !shown.drop,
+        shown,
         tabAtom: () => ({ oid: tabId }),
         held,
         holdContainerRect: () => void held.holds++,
@@ -74,6 +79,25 @@ describe("tile drag", () => {
         expect(hub.payloads).not.toContain(null);
         expect(session()?.released).toBe(true);
         expect(isUnderway("tile")).toBe(false);
+    });
+
+    it("remembers whether the red place still offered the tear-off at the release, after the release ends the drag", () => {
+        // pragmatic-dnd runs the source's onDrop before the drop targets', and the source's ends the drag: a pane's
+        // drop handler no longer sees `tearOffOffered` (a release off every guide tears off only while it was).
+        const offered = fakeModel();
+        startTileDrag(node, offered);
+        releaseTileDrag(offered);
+        expect(offered.tearOffOffered()).toBe(false);
+        expect(tearOffOfferedAtRelease()).toBe(true);
+
+        const shownDrop = fakeModel();
+        startTileDrag(node, shownDrop);
+        shownDrop.shown.drop = true;
+        releaseTileDrag(shownDrop);
+        expect(tearOffOfferedAtRelease()).toBe(false);
+
+        startTileDrag(node, fakeModel());
+        expect(tearOffOfferedAtRelease()).toBe(false); // a new drag starts with none
     });
 
     it("end-of-drag cleanup ends the tile session", () => {

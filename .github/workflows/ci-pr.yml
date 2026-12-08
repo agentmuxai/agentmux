@@ -2,7 +2,7 @@ name: CI (PR) — compile tests + run
 
 # The nightly (ci-nightly-build.yml) compiles + tests all three platforms, but
 # only on a `schedule` — so a broken TEST build or a stale test assertion merges
-# UNNOTICED until the next 07:00 UTC run. That is how both #1823 (a Windows-only
+# UNNOTICED until the next 07:07 UTC run. That is how both #1823 (a Windows-only
 # `cfg` break in agentmux-cef) and #1876 (JEKT `InjectionRequest` gained fields
 # its `reactive/tests.rs` constructors never got, plus 3 tests left asserting the
 # pre-JEKT message format) reached `main`: the release build workflows are
@@ -518,7 +518,7 @@ jobs:
       # nightly already runs `cargo test --workspace` on windows-latest.
       #
       # The trade, stated so it can be re-evaluated: a Windows-only RUNTIME
-      # regression now lands on main and surfaces at 07:00 UTC instead of
+      # regression now lands on main and surfaces at 07:07 UTC instead of
       # pre-merge. That risk is real here — `normalize_working_dir` folds case
       # on Windows only (NTFS is case-insensitive, Linux is not), so it
       # compiles identically on both and is meaningfully exercised on one. If
@@ -570,9 +570,12 @@ jobs:
       # fails on the PR that adds it. Builds nothing: it runs the binary the nextest step built (the script says how).
       # Only for a PR that changes a srv crate or this step's files (the classifier's R12), never in the merge queue,
       # and no other PR waits on it: when it is not needed the step shows as skipped and the next one says so.
+      # The limit is 25 minutes because the run is ~15 (2026-12-07: 906, 906 and 911 s on three runs, every test passing; the
+      # one-process time is the sum of ~6400 tests at ~0.14 s each, steady from the first decile to the last, not a
+      # slowdown with the process's age). With 15 the step passed or failed on the runner's speed.
       - name: srv tests in one process (the nightly's way)
         if: matrix.os == 'ubuntu-latest' && needs.changes.outputs.srv != 'false' && needs.changes.outputs.queue != 'true'
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: bash scripts/ci-srv-single-process.sh
       - name: srv tests in one process skipped
         if: matrix.os == 'ubuntu-latest' && (needs.changes.outputs.srv == 'false' || needs.changes.outputs.queue == 'true')

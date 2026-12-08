@@ -16,7 +16,7 @@ name: Weekly web-link report
 
 on:
   schedule:
-    - cron: '0 8 * * 1' # Mondays 08:00 UTC, after the 06:30 docs stale-sweep
+    - cron: '7 8 * * 1' # Mondays 08:07 UTC, after the 06:37 docs stale-sweep
   workflow_dispatch: {}
 
 permissions:

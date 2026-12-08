@@ -110,16 +110,19 @@
     gap: var(--space-2);
     padding: var(--space-1) var(--space-3);
     text-align: left;
+    // In a narrow rail the chips drop to a line of their own, under the name, instead of drawing over it.
+    flex-wrap: wrap;
 }
 
 .people-row-text {
-    flex: 1 1 auto;
+    flex: 1 1 6em;
     min-width: 0;
     display: flex;
     flex-direction: column;
 }
 
-.people-row-name {
+.people-row-name,
+.people-row-sub {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -131,10 +134,12 @@
 }
 
 .people-row-chips {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
+    // On its own line the chips line up with the name, not the face.
+    margin-left: auto;
     gap: var(--space-1);
 }
 

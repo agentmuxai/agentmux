@@ -818,3 +818,15 @@
         color: var(--error-text-color);
     }
 }
+
+// ── Chat unread (ChatStatus.tsx) ───────────────────────────────────────────
+// Shown only while a conversation that is not muted has something unread; a mention among them turns it to the accent.
+.status-chat {
+    &--mention {
+        color: var(--accent-color);
+    }
+    .status-chat-mentions {
+        margin-left: 4px;
+        font-weight: 600;
+    }
+}

@@ -112,8 +112,8 @@ describe("AgentComposerStrip — the CLI's own auto-compact point", () => {
         ));
         expect(screen.getByText(/~57k to auto-compact/)).toBeInTheDocument();
         const reading = screen.getByRole("button", { name: "210k / 1.0m" });
-        expect(reading.getAttribute("title")).toMatch(/Auto-compacts at 267,000 tokens \(≈57,000 tokens left\)\. The running agent reports this number\./);
-        expect(reading.getAttribute("title")).toMatch(/an agent that is already running may keep the old number until it next starts/);
+        expect(reading.getAttribute("title")).toMatch(/Compacts automatically at 267,000 tokens \(≈57,000 tokens left\)\./);
+        expect(reading.getAttribute("title")).not.toMatch(/reports this number|until it next starts|assumed/);
         expect(reading.className).toMatch(/agent-composer-strip-ctx--high/);
     });
 
@@ -727,8 +727,10 @@ describe("AgentComposerStrip — the reading's hover reports compactions", () =>
         expect(title).toContain("The context went from 267,000 to 44,000 tokens.");
     });
 
-    it("says the CLI does not tell who ran a manual compaction when srv marked none", () => {
-        expect(hover({ lastCompaction: real({ trigger: "manual" }) })).toContain("a /compact, and the CLI does not say who ran it");
+    it("calls a manual compaction a /compact, with no hedging about the CLI", () => {
+        const title = hover({ lastCompaction: real({ trigger: "manual" }) });
+        expect(title).toContain("a /compact. The context went");
+        expect(title).not.toContain("does not say who ran it");
     });
 
     it("gives the summary's size when the context's own size after it is not known yet", () => {
@@ -742,8 +744,10 @@ describe("AgentComposerStrip — the reading's hover reports compactions", () =>
         expect(title).toContain("went from 267,000 to 41,000 tokens");
     });
 
-    it("says there has been none when the conversation holds no compaction", () => {
-        expect(hover({ lastCompaction: null })).toContain("No compaction yet in this conversation.");
+    it("says nothing about a last compaction when the conversation holds none", () => {
+        const title = hover({ lastCompaction: null });
+        expect(title).not.toContain("No compaction yet");
+        expect(title).not.toContain("Last compaction");
     });
 
     it("says nothing about compactions when the strip is not given the history", () => {
@@ -754,19 +758,28 @@ describe("AgentComposerStrip — the reading's hover reports compactions", () =>
 
     it("names the one running now, beside the last one that finished", () => {
         const title = hover({ lastCompaction: real(), compacting: { trigger: "manual", startedAt: NOON } });
-        expect(title).toContain("Compacting now (a /compact, and the CLI does not say who ran it), started ");
+        expect(title).toContain("Compacting now (a /compact), started ");
         expect(title).toContain("Last compaction: ");
     });
 
-    it("says where the threshold's number comes from, and that a running agent may hold the old one", () => {
-        const reported = hover({});
-        expect(reported).toContain("The running agent reports this number.");
-        expect(reported).toContain('If you change "Compact agents at" in Settings, an agent that is already running may keep the old number until it next starts.');
-        cleanup();
+    it("opens with the agent choosing its own moment to compact, at the real hint size, and says where it compacts on its own", () => {
         render(() => <AgentComposerStrip {...baseProps} contextTokens={210_000} contextWindow={1_000_000} />);
-        const assumed = screen.getByRole("button", { name: "210k / 1.0m" }).getAttribute("title") ?? "";
-        expect(assumed).toContain("Claude Code's default for the window, assumed");
-        expect(assumed).toContain('"Compact agents at" in Settings changes it when an agent next starts.');
+        const title = screen.getByRole("button", { name: "210k / 1.0m" }).getAttribute("title") ?? "";
+        expect(title).toContain("The agent picks its own moment to compact: between tasks, once its context passes 400,000 tokens");
+        expect(title).toContain("a smaller context costs fewer tokens on every turn");
+        expect(title).toContain("If it does not choose one, it compacts automatically at 967,000 tokens.");
+        expect(title).not.toMatch(/assumed|Settings|reports this number/);
+    });
+
+    it("leaves the agent's own choice out when the hint would come after the CLI's own point, or the agent gets no hint", () => {
+        // 267k is below the 400k hint size: the CLI compacts first, so the agent never gets to choose.
+        const early = hover({});
+        expect(early).not.toContain("picks its own moment");
+        expect(early).toContain("Compacts automatically at 267,000 tokens");
+        cleanup();
+        render(() => <AgentComposerStrip {...baseProps} providerId="gemini" contextTokens={210_000} contextWindow={1_000_000} />);
+        const other = screen.getByRole("button", { name: "210k / 1.0m" }).getAttribute("title") ?? "";
+        expect(other).not.toContain("picks its own moment");
     });
 
     it("keeps the provenance note last", () => {
@@ -789,7 +802,7 @@ describe("AgentComposerStrip — the hover with no context reading (a compaction
         ));
         const title = screen.getByRole("button", { name: "session" }).getAttribute("title") ?? "";
         expect(title).toContain("Last compaction: ");
-        expect(title).toContain("a /compact, and the CLI does not say who ran it");
+        expect(title).toContain("a /compact. The context was");
         expect(title).toContain("the summary that replaced it is 5,000 tokens");
     });
 
@@ -819,7 +832,7 @@ describe("AgentComposerStrip — the hover names the agent as the cause of a com
         expect(hover({ "agent:compact_by_agent": { at: sentAt } })).toContain("the agent chose to compact (Agents compact)");
     });
 
-    it("says the CLI does not tell who ran it when the pane carries no mark", () => {
-        expect(hover({})).toContain("a /compact, and the CLI does not say who ran it");
+    it("calls it a /compact when the pane carries no mark", () => {
+        expect(hover({})).toContain("a /compact.");
     });
 });
