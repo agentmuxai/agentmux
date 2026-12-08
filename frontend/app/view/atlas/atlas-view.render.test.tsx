@@ -140,6 +140,7 @@ function rig(agents: AtlasAgent[], meta: Record<string, unknown> = {}, flows: At
     });
     const data: AtlasData = {
         graph: () => buildAtlasGraph(machines, live(), extras),
+        shared: () => ({ hosts: [], agents: [], edges: [] }),
         model: model as unknown as AtlasData["model"],
         swarm: {
             tree: () => agents.flatMap((a) => (a.blockId ? [{ blockId: a.blockId, agentName: a.name }] : [])),
