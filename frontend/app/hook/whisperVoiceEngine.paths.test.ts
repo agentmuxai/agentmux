@@ -1306,6 +1306,41 @@ describe("saying send it", () => {
         expect(submit).not.toHaveBeenCalled();
     });
 
+    it("sends on the phrase the person chose, and not on the old one", async () => {
+        h.settings["voice:sendPhrase"] = "over and out";
+        const { session } = open(true);
+        const { handle, submit } = sendable(session);
+        session.toggleListening();
+        await flush();
+        await say("Fix it. Send it.");
+        expect(handle.appendFinal).toHaveBeenLastCalledWith("Fix it. Send it.");
+        expect(submit).not.toHaveBeenCalled();
+        await say("Fix it. Over and out.");
+        expect(handle.appendFinal).toHaveBeenLastCalledWith("Fix it.");
+        expect(submit).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the words and sends nothing when the setting is off", async () => {
+        h.settings["voice:sendEnabled"] = false;
+        const { session } = open(true);
+        const { handle, submit } = sendable(session);
+        session.toggleListening();
+        await flush();
+        await say("Fix it. Send it.");
+        expect(handle.appendFinal).toHaveBeenCalledWith("Fix it. Send it.");
+        expect(submit).not.toHaveBeenCalled();
+    });
+
+    it("uses the default phrase when the setting is blank", async () => {
+        h.settings["voice:sendPhrase"] = "   ";
+        const { session } = open(true);
+        const { submit } = sendable(session);
+        session.toggleListening();
+        await flush();
+        await say("Send it.");
+        expect(submit).toHaveBeenCalledTimes(1);
+    });
+
     it("still adds the text when the pane's send throws", async () => {
         const { session } = open(true);
         const { handle, submit } = sendable(session);

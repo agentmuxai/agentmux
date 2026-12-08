@@ -34,7 +34,7 @@ import { getWebServerEndpoint } from "@/util/endpoints";
 import { getSettingsKeyAtom } from "@/app/store/global";
 import { computeRms, micLevelOf } from "./audioLevel";
 import type { PaneVoiceHandle, VoiceSession, VoiceSetupGap } from "./useVoiceInput";
-import { createDictationClock, createOrdered, newVad, resetVad, splitSendIt, vadStep, worthSending, type DictationClock } from "./voiceSegmenter";
+import { DEFAULT_SEND_PHRASE, createDictationClock, createOrdered, newVad, resetVad, splitSendIt, vadStep, worthSending, type DictationClock } from "./voiceSegmenter";
 
 // Where the audio is cut, and the voice gate, are in voiceSegmenter.ts. LEVEL_POLL_MS samples the analyser in webm
 // mode — a periodic read is inherent to Web-Audio level metering, not a hack.
@@ -157,9 +157,16 @@ function enqueuePost(s: WhisperState, blob: Blob, audioMs: number) {
         });
 }
 
+/** Settings > Recording: saying the phrase sends (on unless switched off), and what the phrase is. */
+const sendPhraseOn = () => getSettingsKeyAtom("voice:sendEnabled")() !== false;
+const sendPhrase = () => {
+    const phrase = getSettingsKeyAtom("voice:sendPhrase")();
+    return typeof phrase === "string" && phrase.trim() ? phrase : DEFAULT_SEND_PHRASE;
+};
+
 /** Puts a chunk's text in the pane; a chunk that ends in "send it" is then sent, when the pane can send. */
 function applyText(handle: PaneVoiceHandle, text: string) {
-    const said = handle.submit ? splitSendIt(text) : { text, send: false };
+    const said = handle.submit && sendPhraseOn() ? splitSendIt(text, sendPhrase()) : { text, send: false };
     if (said.text.trim()) handle.appendFinal(said.text);
     // Nothing to add: the "…" this chunk showed must not be sent as if it were words.
     else if (said.send) handle.setInterim("");
