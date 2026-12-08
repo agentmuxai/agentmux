@@ -217,6 +217,11 @@ interface StripRefs {
     measureRefs: Record<string, HTMLElement | undefined>;
 }
 
+/** The size from which the hover says the agent picks its own moment to compact, by the live settings; null when it is not offered the choice. */
+function selfCompactSize(providerId: string | undefined): number | null {
+    return selfCompactAt(providerId, getSettingsKeyAtom("agent:compacthints")() ?? true, getSettingsKeyAtom("agent:compacthintat")() ?? 400000);
+}
+
 /** What the reading's hover says about compactions; undefined when the strip is not given the history. */
 function compactionHistoryOf(props: AgentComposerStripProps): CompactionHistory | undefined {
     return props.lastCompaction === undefined
@@ -494,11 +499,7 @@ function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
                                       props.contextNote,
                                       props.autoCompact,
                                       compactionHistoryOf(props),
-                                      selfCompactAt(
-                                          props.providerId,
-                                          getSettingsKeyAtom("agent:compacthints")() ?? true,
-                                          getSettingsKeyAtom("agent:compacthintat")() ?? 400000,
-                                      ),
+                                      selfCompactSize(props.providerId),
                                   ) +
                                   // The countdown is not drawn when tight: the tooltip has it.
                                   (compact() && d.ctxCountdownText() ? ` ${d.ctxCountdownText()}` : "")
