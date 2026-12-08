@@ -9,7 +9,10 @@
 
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { findBrowser, NO_BROWSER_HINT, type BrowserLookup } from "./layout-browser";
+import { findBrowser, measureInBrowser, NO_BROWSER_HINT, type BrowserLookup } from "./layout-browser";
+
+const BROWSER = findBrowser();
+if (!BROWSER) console.info(NO_BROWSER_HINT);
 
 const CHROME_APP = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const HOME = "/home/u";
@@ -110,4 +113,53 @@ describe("findBrowser", () => {
             "/usr/bin/google-chrome"
         );
     });
+});
+
+describe("measureInBrowser", () => {
+    it("says a browser that cannot start did not listen, with what it printed", async () => {
+        // Node as the "browser": it rejects the first switch and exits, so the start never reaches a port. Any
+        // program that fails to start behaves the same, and its stderr is what says why.
+        await expect(
+            measureInBrowser(process.execPath, "<!doctype html><html></html>", { width: 200, height: 200, timeoutMs: 5000 })
+        ).rejects.toThrow(/the browser exited before it listened:[\s\S]*--headless=new/);
+    });
+});
+
+describe.skipIf(!BROWSER)("measuring a page in a browser", () => {
+    it(
+        "waits for a result the page writes after its first frames",
+        async () => {
+            // The flake this pins: a page whose measurements come from a ResizeObserver or a frame callback writes
+            // `#result` after load, and a DOM dump taken at load misses it.
+            const page = `<!doctype html><html><body><script>
+                requestAnimationFrame(() => {
+                    const pre = document.createElement("pre");
+                    pre.id = "result";
+                    pre.textContent = JSON.stringify({ written: "after the first frame" });
+                    document.body.appendChild(pre);
+                });
+            </script></body></html>`;
+            const r = await measureInBrowser<{ written: string }>(BROWSER!, page, {
+                width: 200,
+                height: 200,
+                timeoutMs: 10_000,
+            });
+            expect(r.written).toBe("after the first frame");
+        },
+        15_000
+    );
+
+    it(
+        "fails with the page it could not measure, not a retry",
+        async () => {
+            await expect(
+                measureInBrowser(BROWSER!, "<!doctype html><html><body>nothing measured here</body></html>", {
+                    width: 200,
+                    height: 200,
+                    timeoutMs: 1500,
+                })
+            ).rejects.toThrow(/the page produced no measurements:[\s\S]*the page's DOM ends with:[\s\S]*nothing measured here/);
+        },
+        15_000
+    );
 });

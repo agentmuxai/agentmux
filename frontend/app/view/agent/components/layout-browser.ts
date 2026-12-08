@@ -5,17 +5,20 @@
  * Measuring a page in a real headless browser, for layout tests jsdom can't do
  * (it has no layout). Used by `*.layout.test.tsx`.
  *
- * The page writes its measurements as JSON into `<pre id="result">`. The
- * browser is run with `--dump-dom` and stopped (by its own PID) as soon as that
- * element appears in its output: on macOS headless Chrome dumps the DOM but
- * doesn't always exit, which made a run that waited for it hit its timeout.
+ * The page writes its measurements as JSON into `<pre id="result">`, and the
+ * browser stays open until that element appears: a page may write it after its
+ * first frames (a ResizeObserver), and a DOM dump taken at load would race it.
+ * A run that writes nothing fails with what the browser said on stderr, its exit
+ * code, and the page's own DOM, so a browser that never started is told apart
+ * from a page that never measured.
  */
 
-import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join } from "node:path";
+
+import { connectPage, evaluate, sleep, startBrowser, waitForDrawnPage, waitForResult, type Send } from "./layout-browser-cdp";
 
 /** What browser lookup can see; the real machine by default, a fake in tests. */
 export interface BrowserLookup {
@@ -128,20 +131,48 @@ export const NO_BROWSER_HINT =
     "layout tests skipped: no headless browser. Install Chrome's headless shell with " +
     "`npx @puppeteer/browsers install chrome-headless-shell@stable --path ~/.cache/puppeteer`, or set AGENTMUX_TEST_BROWSER.";
 
-const RESULT_RE = /<pre id="result">([\s\S]*?)<\/pre>/;
+/** What a failed measurement can say: what the browser did, its stderr, and the page it did not measure. */
+async function failureReason(send: Send | undefined, child: ChildProcess, stderr: () => string): Promise<string> {
+    const parts: string[] = [];
+    if (child.exitCode !== null) parts.push(`the browser exited with code ${child.exitCode}`);
+    else if (child.signalCode) parts.push(`the browser was killed by ${child.signalCode}`);
+    const err = stderr().trim();
+    if (err) parts.push(`its stderr:\n${err.slice(-1500)}`);
+    if (send) {
+        try {
+            const dom = await Promise.race([
+                evaluate<string>(send, "document.documentElement.outerHTML"),
+                sleep(1000).then(() => null),
+            ]);
+            if (dom) parts.push(`the page's DOM ends with:\n${dom.slice(-1500)}`);
+        } catch {
+            // The page is gone; what the browser said is all there is.
+        }
+    }
+    return parts.length ? parts.join("\n") : "the browser and the page said nothing";
+}
 
-const unescape = (s: string) =>
-    s
-        .replace(/&quot;/g, '"')
-        .replace(/&lt;/g, "<")
-        .replace(/&gt;/g, ">")
-        .replace(/&amp;/g, "&");
+/** `p`, or a rejection that says why the browser stopped answering, after `ms`. */
+async function withTimeout<T>(p: Promise<T>, ms: number, reason: () => Promise<string>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+            void reason().then((why) => reject(new Error(`the browser did not answer within ${ms} ms:\n${why}`)));
+        }, ms);
+    });
+    try {
+        return await Promise.race([p, timeout]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
 
 /**
  * Load `html` (a whole document whose script fills `<pre id="result">`) in
- * `browser` and return the parsed result.
+ * `browser` and return the parsed result, waiting for the page to write it.
+ * `timeoutMs` bounds the browser's start and the page's answer.
  */
-export function measureInBrowser<T>(
+export async function measureInBrowser<T>(
     browser: string,
     html: string,
     opts: { width: number; height: number; timeoutMs?: number }
@@ -149,61 +180,39 @@ export function measureInBrowser<T>(
     const dir = mkdtempSync(join(tmpdir(), "agentmux-layout-"));
     const file = join(dir, "fixture.html");
     writeFileSync(file, html);
-    return new Promise<T>((resolve, reject) => {
-        const child = spawn(
-            browser,
-            [
-                // The headless shell is always headless and takes no mode.
-                ...(basename(browser).startsWith("chrome-headless-shell") ? [] : ["--headless=new"]),
-                "--disable-gpu",
-                "--no-sandbox",
-                "--no-first-run",
-                "--hide-scrollbars",
-                `--user-data-dir=${join(dir, "profile")}`,
-                `--window-size=${opts.width},${opts.height}`,
-                "--virtual-time-budget=3000",
-                "--dump-dom",
-                pathToFileURL(file).href,
-            ],
-            { stdio: ["ignore", "pipe", "ignore"] }
+    const timeoutMs = opts.timeoutMs ?? 60_000;
+    const { child, port, stderr } = startBrowser(browser, file, dir, opts, timeoutMs, ["--hide-scrollbars"]);
+    let close: (() => void) | undefined;
+    try {
+        let conn;
+        try {
+            conn = await connectPage(await port, timeoutMs);
+        } catch (e) {
+            // The browser never reached a page: its own exit code and stderr are the answer.
+            throw new Error(`could not start measuring the page: ${(e as Error).message}\n${await failureReason(undefined, child, stderr)}`);
+        }
+        close = conn.close;
+        await waitForDrawnPage(conn.send);
+        const text = await withTimeout(
+            waitForResult(conn.send, timeoutMs),
+            timeoutMs + 5_000,
+            () => failureReason(conn.send, child, stderr)
         );
-        let out = "";
-        let settled = false;
-        const finish = (err: Error | null, value?: T) => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            if (child.exitCode === null) child.kill("SIGKILL");
-            try {
-                rmSync(dir, { recursive: true, force: true });
-            } catch {
-                // the profile can still be locked for a moment on Windows
-            }
-            if (err) reject(err);
-            else resolve(value as T);
-        };
-        const timer = setTimeout(
-            () => finish(new Error(`no measurements after ${opts.timeoutMs ?? 60_000} ms:\n${out.slice(0, 2000)}`)),
-            opts.timeoutMs ?? 60_000
-        );
-        child.stdout.setEncoding("utf8");
-        child.stdout.on("data", (chunk: string) => {
-            out += chunk;
-            const m = RESULT_RE.exec(out);
-            if (m) {
-                try {
-                    finish(null, JSON.parse(unescape(m[1])) as T);
-                } catch (e) {
-                    finish(e as Error);
-                }
-            }
-        });
-        child.on("error", (e) => finish(e));
-        // `close`, not `exit`: exit can come before stdout is drained, and the
-        // result may be in the last of it.
-        child.on("close", () => {
-            const m = RESULT_RE.exec(out);
-            if (!m) finish(new Error("the page produced no measurements:\n" + out.slice(0, 2000)));
-        });
-    });
+        if (text === null) {
+            throw new Error(`the page produced no measurements:\n${await failureReason(conn.send, child, stderr)}`);
+        }
+        try {
+            return JSON.parse(text) as T;
+        } catch (e) {
+            throw new Error(`the page's measurements are not JSON (${(e as Error).message}):\n${text.slice(0, 1500)}`);
+        }
+    } finally {
+        close?.();
+        if (child.exitCode === null) child.kill("SIGKILL");
+        try {
+            rmSync(dir, { recursive: true, force: true });
+        } catch {
+            // the profile can still be locked for a moment on Windows
+        }
+    }
 }
