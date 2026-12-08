@@ -14,6 +14,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawnTerminal } from "./pty.mjs";
 import { busyReason, createWatcher, endAll, execProgram, isNotQuiet, startLineHelper, waitGone } from "./watcher.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -175,6 +176,9 @@ export function createLinuxDriver({ proc = realProc, exec = execProgram, now = (
             child.unref();
             return { pid: child.pid, startedAt };
         },
+
+        /** Starts a command-line product in a pseudo-terminal: `{ pid, startedAt, terminal }` (see `spawnTerminal`). */
+        spawnPty: ({ exe, args, cwd, env, rows, cols }) => spawnTerminal({ exe, args, cwd, env, rows, cols, now, sleep }),
 
         processSnapshot: snapshot,
 

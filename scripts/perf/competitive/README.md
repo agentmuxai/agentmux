@@ -53,6 +53,23 @@ The macOS driver compiles `platform/macos/probe.swift` once on the host (`xcrun 
 
 The Linux driver reads processes and the proportional set size (PSS, from `smaps_rollup`) straight from /proc, and watches the product's window on an X11 display with `platform/linux/probe.py`, which needs only Python 3 and the system's libX11 and libXtst. A window belongs to the product when its `_NET_WM_PID` is in the tree. The host needs a real X session (a Wayland-only session is a separate run, and the helper says so); typing needs the XTEST extension and a window manager that lets the helper give the window the keyboard focus. The quiet-host check fails while any AgentMux or agent CLI process runs. The helper was checked end to end on a virtual X display with a terminal window (window, content, typed echo, pictures); a real desktop session is the self-check's job.
 
+## Command-line products
+
+A command-line product has no window, so it is started inside a pseudo-terminal (`platform/pty/ptyrun.py`, macOS and Linux; a Windows terminal is not built yet) and its launch markers are read from the terminal, against the mock model, which answers at once so the numbers are the product's own:
+
+| Marker | In a terminal |
+|---|---|
+| T1 | the first byte the command writes |
+| T2 | the prompt ready: the screen shows the product's input prompt (the adapter says what that looks like) |
+| T3 | the first streamed token: the first words of the mock's reply to a test prompt typed at T2 appear |
+| T4 | the reply complete: its last words appear |
+
+Text is compared with all white space removed (a terminal draws a space as a cursor move). A picture of a terminal cannot be taken, so the text on it at each marker is saved under `evidence/<run id>/`. The first-run questions of a product (theme, trust, key) cannot be answered without a person, so the adapter answers them in its settings and a first run says so. `adapters/claude-code.mjs` is the first such adapter: it rebuilds the environment from a short allow-list, points the product at the mock with a made-up key, and turns its telemetry and update checks off.
+
+```
+node scripts/perf/competitive/selfcheck.mjs --product claude-code --exe <path of the claude program> --host <id> --hosts <hosts.json> --out <results folder>
+```
+
 ## Results
 
 One JSON file per run, validated against `schema/run.schema.json`, stored as
