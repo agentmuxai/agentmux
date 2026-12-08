@@ -197,11 +197,21 @@ export function noteProbe(p: Probe, now: number): void {
 export function startWatching(doProbe: () => Promise<Probe> = () => probeServerVersion(), every = PROBE_EVERY_MS): () => void {
     setCoverSince(Date.now());
     let stopped = false;
+    // One request at a time: a probe still pending when the next tick comes is not asked again.
+    let inFlight = false;
     const tick = () => {
         if (stopped) return;
-        void doProbe().then((p) => {
-            if (!stopped) noteProbe(p, Date.now());
-        });
+        // The clock the waiting is judged by moves with every tick, whether or not a probe has answered.
+        setNowMs(Date.now());
+        if (inFlight) return;
+        inFlight = true;
+        void doProbe()
+            .then((p) => {
+                if (!stopped) noteProbe(p, Date.now());
+            })
+            .finally(() => {
+                inFlight = false;
+            });
     };
     tick();
     const id = setInterval(tick, every);

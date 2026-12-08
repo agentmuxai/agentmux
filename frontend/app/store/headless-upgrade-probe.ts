@@ -13,6 +13,9 @@ export type Probe = {
     version: string | null;
 };
 
+/** How long one request may take: a host that accepts the connection and never answers is "not reachable", not a wait without end. */
+export const PROBE_TIMEOUT_MS = 5_000;
+
 /** The header every response of the server carries. */
 const VERSION_HEADER = "x-agentmux-srv-version";
 
@@ -26,7 +29,7 @@ export function versionFrom(body: unknown, header: string | null): string | null
 /** Ask the server's health route, from the page's own origin, never from a cache. A refused connection is `reachable: false`. */
 export async function probeServerVersion(doFetch: typeof fetch = (input, init) => fetch(input, init)): Promise<Probe> {
     try {
-        const res = await doFetch("/health", { cache: "no-store", credentials: "omit" });
+        const res = await doFetch("/health", { cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
         const body: unknown = await res.json().catch(() => null);
         return { reachable: true, version: versionFrom(body, res.headers.get(VERSION_HEADER)) };
     } catch {

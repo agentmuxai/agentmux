@@ -260,6 +260,21 @@ describe("watching the public route while the cover is up", () => {
         stop();
     });
 
+    it("still gives up when the server accepts the connection and never answers, and asks again only when the last request is done", async () => {
+        onSrvInfo({ version: "0.60.54" });
+        noteUpgradeStarted("0.60.55");
+        actOnServer("restarting", vi.fn());
+        noteSrvConnectionLost();
+        actOnServer("restarting", vi.fn());
+        noteSrvConnectionOpened();
+        const hung = vi.fn(() => new Promise<never>(() => {}));
+        const stop = startWatching(hung, 2_000);
+        await vi.advanceTimersByTimeAsync(GIVE_UP_AFTER_MS + 2_000);
+        expect(upgradeView(undefined, null)).toEqual({ kind: "stalled", to: "0.60.55", answering: null });
+        expect(hung).toHaveBeenCalledTimes(1);
+        stop();
+    });
+
     it("does not say signed out when this page's own connection has joined the new version", () => {
         onSrvInfo({ version: "0.60.55" });
         noteUpgradeStarted("0.60.55");
