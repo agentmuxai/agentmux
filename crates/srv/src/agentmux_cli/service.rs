@@ -329,6 +329,17 @@ fn package_bin_dir(exe: &Path) -> Option<PathBuf> {
     }
 }
 
+/// `resolved` (the real path of a program in a version folder, `<base>/<version>/bin/<name>`) by the name an update does not
+/// move: `<base>/current/bin/<name>`, when that is the same file. What a login service must run, or an upgrade moves `current`
+/// and the service starts the old version again (the Windows logon task did, and never finished an upgrade). `None` when the
+/// program is not under a `current` link of its install.
+pub fn through_current(resolved: &Path) -> Option<PathBuf> {
+    let bin = resolved.parent()?;
+    let base = bin.parent()?.parent()?;
+    let stable = base.join("current").join("bin").join(resolved.file_name()?);
+    stable.canonicalize().is_ok_and(|c| c == resolved).then_some(stable)
+}
+
 /// The PATH a service runs with: the package's own folder first, then the folders the person's tools are known to
 /// live in (`tool_dirs`: their nvm Node, Homebrew, `~/.local/bin`), then the system's. Nothing of the shell that ran
 /// `setup`: its PATH can name another install's helpers, such as the desktop app's tools, ahead of this package's, and
@@ -883,6 +894,38 @@ mod tests {
         assert!(unit.contains("Environment=\"HOME=/home/my user\"\n"), "{unit}");
         let hostile = render_unit(Path::new("/h/agentmux"), "headless", Path::new("/l"), "/p", Path::new("/h\nExecStart=/bin/evil"), None);
         assert_eq!(hostile.lines().filter(|l| l.starts_with("ExecStart=")).count(), 1, "a newline in the home starts no second setting: {hostile}");
+    }
+
+    #[test]
+    fn a_service_runs_the_installs_current_name_so_an_upgrade_that_moves_it_is_followed() {
+        use super::super::upgrade_apply::switch_current;
+        let root = tempfile::tempdir().unwrap();
+        let base = plain_path(&root.path().canonicalize().unwrap()).join("Headless");
+        let name = if cfg!(windows) { "agentmux.exe" } else { "agentmux" };
+        for version in ["0.60.63", "0.60.64"] {
+            let bin = base.join(version).join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join(name), version).unwrap();
+        }
+        let real = |version: &str| base.join(version).join("bin").join(name).canonicalize().unwrap();
+        let stable = base.join("current").join("bin").join(name);
+        // As the task is written: without Windows' `\?\` prefix.
+        let named = |version: &str| through_current(&real(version)).map(|p| plain_path(&p));
+
+        // The program as the folder of its version has it (what `current_exe` says when it was started by that path).
+        switch_current(&base, "0.60.63").unwrap();
+        assert_eq!(named("0.60.63"), Some(stable.clone()));
+        assert_eq!(named("0.60.64"), None, "a version that is not current has no such name");
+        // An upgrade moves `current`; the name the service runs follows it, the old folder's does not.
+        switch_current(&base, "0.60.64").unwrap();
+        assert_eq!(named("0.60.64"), Some(stable));
+        assert_eq!(named("0.60.63"), None);
+        // A program that is not in an install at all.
+        assert_eq!(through_current(Path::new("/nowhere/bin/agentmux")), None);
+        // The task's program, beside it, is the same name.
+        let task = task_program(&base.join("current").join("bin").join(name));
+        assert_eq!(task.file_name().unwrap(), "agentmuxw.exe");
+        assert_eq!(task.parent().unwrap(), base.join("current").join("bin"));
     }
 
     #[cfg(unix)]

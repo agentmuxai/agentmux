@@ -904,6 +904,10 @@ fn stable_exe() -> Result<PathBuf, String> {
             None
         }
     });
+    // The install's `current` name first: what an update moves, so a service made from here keeps to the version that is current.
+    if let Some(stable) = service::through_current(&resolved) {
+        return Ok(stable);
+    }
     Ok(as_run.filter(|p| p.canonicalize().is_ok_and(|c| c == resolved)).unwrap_or(resolved))
 }
 
