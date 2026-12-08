@@ -48,7 +48,7 @@ cp "$TARBALL" "$B/$NAME"
 cp "$REPO/scripts/agentmux-install-update.sh" "$REPO/scripts/install-userns-apparmor-fix.sh" "$B/"
 SUMS=""
 for f in "$NAME" agentmux-install-update.sh install-userns-apparmor-fix.sh; do
-    SUMS="$SUMS'$(sha256sum "$B/$f" | cut -d' ' -f1)' "
+    SUMS="$SUMS'$(sha256sum < "$B/$f" | cut -d' ' -f1)' "
 done
 sed -e "s|@VERSION@|$VERSION|" -e "s|@DEPENDS@|$DEPENDS|" -e "s|@SHA256SUMS@|${SUMS% }|" "$REPO/packaging/arch/PKGBUILD" > "$B/PKGBUILD"
 if grep -q '@[A-Z0-9_]*@' "$B/PKGBUILD"; then

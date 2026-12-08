@@ -26,7 +26,7 @@ rm -f "$T"/arch/.PKGINFO "$T"/arch/.MTREE "$T"/arch/.BUILDINFO "$T"/arch/.INSTAL
 # "<mode> <sha256> <path>" for every file, "link <path> -> <target>" for every link.
 listing() {
     (cd "$1" && find . \( -type f -o -type l \) -print0 | sort -z | while IFS= read -r -d '' p; do
-        if [ -L "$p" ]; then echo "link ${p#.} -> $(readlink "$p")"; else echo "$(stat -c '%a' "$p") $(sha256sum "$p" | cut -d' ' -f1) ${p#.}"; fi
+        if [ -L "$p" ]; then echo "link ${p#.} -> $(readlink "$p")"; else echo "$(stat -c '%a' "$p") $(sha256sum < "$p" | cut -d' ' -f1) ${p#.}"; fi
     done)
 }
 # Paths that differ between the two on purpose, one per line. None today: the desktop entries are made from the same templates with the
