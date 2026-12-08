@@ -238,6 +238,23 @@ describe("the attention banner", () => {
         expect(v.banner()?.classList.contains("browser-attention--gone")).toBe(true);
     });
 
+    it("is no trouble when the request is cleared (the host's update) before the fade and the answer are done", async () => {
+        const failures: unknown[] = [];
+        const onRejection = (e: unknown) => failures.push(e);
+        process.on("unhandledRejection", onRejection);
+        try {
+            const v = mount({ attention: att({ kind: "handoff", agent: "Korp", reason: "sign in" }) });
+            fireEvent.click([...v.container.querySelectorAll(".browser-attention-actions button")].find((b) => b.textContent?.trim() === "Done")!);
+            v.setAttention(undefined);
+            expect(v.banner()).toBeNull();
+            await vi.waitFor(() => expect(v.calls).toEqual(["resolve done"]));
+            await new Promise((r) => setTimeout(r, 30));
+            expect(failures).toEqual([]);
+        } finally {
+            process.off("unhandledRejection", onRejection);
+        }
+    });
+
     it("brings the banner back with the reason when the answer is refused", async () => {
         const v = mountRefusing("srv refused the answer: no such request");
         fireEvent.click([...v.container.querySelectorAll(".browser-attention-actions button")].find((b) => b.textContent?.trim() === "Done")!);

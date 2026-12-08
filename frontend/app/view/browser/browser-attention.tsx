@@ -48,6 +48,10 @@ function useAnswer(model: BrowserViewModel, a: Accessor<BrowserAttention>, root:
     const [hidden, setHidden] = createSignal(false);
     const [failure, setFailure] = createSignal<string | null>(null);
     let fade: { cancel: () => void } | undefined;
+    // `a` is the accessor <Show> hands the banner and it throws once the request is gone, so what a late callback needs to
+    // know (is this banner still up, and is it still this request) is kept in plain variables.
+    let disposed = false;
+    let currentId = a().id;
     const reset = () => {
         fade?.cancel();
         fade = undefined;
@@ -58,7 +62,7 @@ function useAnswer(model: BrowserViewModel, a: Accessor<BrowserAttention>, root:
     const answer = (decision: Decision) => {
         if (answering()) return;
         const clickedAt = performance.now();
-        const asked = a().id;
+        const asked = currentId;
         setFailure(null);
         setAnswering(decision);
         model.setAnswering(true);
@@ -68,7 +72,7 @@ function useAnswer(model: BrowserViewModel, a: Accessor<BrowserAttention>, root:
             fade = handle;
             // Out of the layout once it has faded; with motion off that is at once.
             void handle.finished.then(() => {
-                if (answering() && a().id === asked) setHidden(true);
+                if (!disposed && answering() && currentId === asked) setHidden(true);
             });
         }
         afterPaint(() => {
@@ -84,7 +88,7 @@ function useAnswer(model: BrowserViewModel, a: Accessor<BrowserAttention>, root:
                 })
                 .catch((err: unknown) => {
                     line(", refused");
-                    if (a().id !== asked) return;
+                    if (disposed || currentId !== asked) return;
                     reset();
                     setFailure((typeof err === "string" ? err : err instanceof Error ? err.message : "") || "try again");
                     const back = root();
@@ -96,14 +100,18 @@ function useAnswer(model: BrowserViewModel, a: Accessor<BrowserAttention>, root:
     createEffect(
         on(
             () => a().id,
-            () => {
+            (id) => {
+                currentId = id;
                 reset();
                 setFailure(null);
             },
             { defer: true }
         )
     );
-    onCleanup(() => model.setAnswering(false));
+    onCleanup(() => {
+        disposed = true;
+        model.setAnswering(false);
+    });
     return { answer, answering, hidden, failure };
 }
 
