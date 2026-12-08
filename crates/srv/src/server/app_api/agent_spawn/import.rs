@@ -244,8 +244,16 @@ fn make_plan_on(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Optio
             definition.harness
         ));
     }
-    let (cli_source, cli_note) = arriving_cli_source(definition.cli_source.as_deref(), &definition.harness, omarchy_here);
+    let (mut cli_source, cli_note) = arriving_cli_source(definition.cli_source.as_deref(), &definition.harness, omarchy_here);
     warnings.extend(cli_note);
+    // The computer's own copy is on this computer's PATH, not in a container (the same rule as creating an agent from the picker).
+    if at.container && cli_source == AgentCliSource::System {
+        cli_source = AgentCliSource::Managed;
+        warnings.push(format!(
+            "on the computer it came from it ran the {} already installed there; it runs in a container here, which cannot use a copy on this computer, so it runs AgentMux's own copy",
+            definition.harness
+        ));
+    }
     if !definition.parent_id.is_empty() {
         warnings.push("it was a fork or a worker of another agent; that link is not carried".to_string());
     }

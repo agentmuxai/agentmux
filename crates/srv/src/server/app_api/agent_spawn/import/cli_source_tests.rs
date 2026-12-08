@@ -129,3 +129,24 @@ async fn an_agent_arriving_on_agentmuxs_own_copy_clears_a_row_left_for_its_id_an
     assert_eq!(dest.mstore.agent_cli_source_get("agent-returning"), AgentCliSource::Managed, "it does not inherit the old row");
     assert_eq!(report(&loaded, &plan, false, Some(extra))["cli_source"], "managed");
 }
+
+#[tokio::test]
+async fn an_agent_that_runs_in_a_container_here_never_runs_the_computers_own_copy() {
+    let source = test_state();
+    let dir = tempfile::tempdir().unwrap();
+    let def = agent_in(&source, "agent-boxed", "Boxed", AgentCliSource::System);
+    let (path, _) = archive_of(&source, &def, dir.path());
+    let loaded = load(&path).unwrap();
+    let dest = test_state();
+    // An Omarchy computer would keep it; a container cannot use a copy on the computer's PATH.
+    let boxed = Where { container: true, docker: Ok(()) };
+    let plan = make_plan_on(&dest, &loaded, Mode::Copy, Some("Boxed here"), &boxed, true).map_err(|e| e.message).unwrap();
+    assert_eq!(plan.cli_source, AgentCliSource::Managed);
+    assert_eq!(plan.warnings.iter().filter(|w| w.contains("container") && w.contains("AgentMux's own copy")).count(), 1, "{:?}", plan.warnings);
+    let uid = plan.uid.clone();
+    if plan.blockers.is_empty() {
+        let (_, plan, extra) = apply(&dest, &path, &loaded, plan).map_err(|e| e.message).unwrap();
+        assert_eq!(dest.mstore.agent_cli_source_get(&uid), AgentCliSource::Managed);
+        assert_eq!(report(&loaded, &plan, false, Some(extra))["cli_source"], "managed");
+    }
+}
