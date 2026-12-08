@@ -156,6 +156,23 @@ describe("runMemory", () => {
         await runMemory({ ...common(driver, adapter), ctx: { portable: "C:/Build" }, states: ["S0"] });
         expect(seen).toMatchObject({ portable: "C:/Build", driver });
     });
+    it("measures nothing and is invalid when the product never shows content, and never types into it", async () => {
+        const driver = fakeDriver({ firstContent: async () => null });
+        const adapter = fakeAdapter(driver);
+        const { run } = await runMemory({ ...common(driver, adapter), states: ["S0"] });
+        expect(run.states).toEqual({});
+        expect(run.invalidReasons).toContain("the product never showed content before the memory was measured");
+        expect(driver.state.armOptions.echo).toBe(false);
+    });
+    it("waits for the content before it settles, and gives the screen watcher a folder for its pictures", async () => {
+        const driver = fakeDriver();
+        const seen = [];
+        driver.firstContent = async () => (seen.push("content"), driver.state.t + 1200);
+        const adapter = fakeAdapter(driver, { ready: async () => (seen.push("ready"), 1) });
+        const { run } = await runMemory({ ...common(driver, adapter), ctx: { evidenceRoot: "C:/out/evidence" }, states: ["S0"] });
+        expect(seen[0]).toBe("content");
+        expect(driver.state.armOptions.evidenceDir).toBe(`C:/out/evidence/${run.runId}`);
+    });
     it("is skipped when the host is not quiet", async () => {
         const driver = fakeDriver();
         driver.state.quietOk = false;

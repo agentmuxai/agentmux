@@ -9,8 +9,10 @@ import { members } from "./tree.mjs";
 
 /** One sample: the metric summed over the tree's members now, the member count, and whether a member could not be read. */
 export async function sampleOnce(driver, rule, launchedAt, baseline) {
-    const tree = members(await driver.processSnapshot(), rule, launchedAt, baseline);
+    const tree = members(await driver.processSnapshot({ memory: true }), rule, launchedAt, baseline);
     if (tree.length === 0) return { bytes: null, count: 0, partial: false };
+    // A driver that reads the memory with the process list has already answered; otherwise the tree is read in a second call.
+    if (tree.every((p) => typeof p.privateBytes === "number")) return { bytes: tree.reduce((sum, p) => sum + p.privateBytes, 0), count: tree.length, partial: false };
     const m = await driver.memory(tree.map((p) => p.pid));
     return { bytes: m.bytes, count: tree.length, partial: Boolean(m.partial) };
 }

@@ -56,6 +56,23 @@ describe("the Windows driver", () => {
         expect(many.state.calls[0].script).toMatch(/Win32_Process/);
     });
 
+    it("reads the private working set with the process list in one call when asked", async () => {
+        const { driver, state } = setup(() => JSON.stringify([{ pid: 100, ppid: 1, name: "app.exe", exe: "C:/x/app.exe", startedAt: 5, privateBytes: 1234 }, { pid: 4, ppid: 0, name: "System", exe: null, startedAt: 1, privateBytes: null }]));
+        const list = await driver.processSnapshot({ memory: true });
+        expect(list.map((p) => p.privateBytes)).toEqual([1234, null]);
+        expect(state.calls).toHaveLength(1);
+        expect(state.calls[0].script).toMatch(/Win32_PerfFormattedData_PerfProc_Process/);
+        expect((await driver.processSnapshot())[0]).not.toHaveProperty("privateBytes");
+    });
+    it("tells the screen helper not to type and where to save its pictures, when asked", async () => {
+        const h = fakeHelper();
+        let given = null;
+        const startHelper = (o) => ((given = o), h.options.startHelper(o));
+        const { driver } = setup(() => "", { ...h.options, startHelper });
+        await driver.arm({ echo: false, evidenceDir: "C:/out/evidence/run-1" });
+        expect(given).toMatchObject({ echo: false, evidenceDir: "C:/out/evidence/run-1" });
+        await driver.disarm();
+    });
     it("sums the private working set of the asked pids, and says when one could not be read", async () => {
         const { driver, state } = setup(() => JSON.stringify([{ pid: 10, bytes: 100 }, { pid: 11, bytes: 50 }]));
         expect(await driver.memory([10, 11])).toEqual({ bytes: 150, byPid: { 10: 100, 11: 50 }, partial: false });

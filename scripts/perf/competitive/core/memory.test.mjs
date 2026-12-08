@@ -31,6 +31,22 @@ describe("sampleOnce", () => {
     });
 });
 
+describe("sampleOnce with a driver that reads the memory with the process list", () => {
+    it("takes the numbers from the list and makes no second call, and falls back to the second call when one is missing", async () => {
+        const driver = fakeDriver();
+        const { baseline, launchedAt } = await started(driver);
+        const list = driver.processSnapshot;
+        let second = 0;
+        driver.memory = async (pids) => (second++, { bytes: 7, partial: false });
+        driver.processSnapshot = async () => (await list()).map((p) => ({ ...p, privateBytes: p.pid === 100 ? 10 : 5 }));
+        expect(await sampleOnce(driver, rule, launchedAt, baseline)).toEqual({ bytes: 15, count: 2, partial: false });
+        expect(second).toBe(0);
+        driver.processSnapshot = async () => (await list()).map((p) => ({ ...p, privateBytes: p.pid === 100 ? 10 : null }));
+        expect(await sampleOnce(driver, rule, launchedAt, baseline)).toEqual({ bytes: 7, count: 2, partial: false });
+        expect(second).toBe(1);
+    });
+});
+
 describe("sampleFor", () => {
     it("samples once an interval for the time asked", async () => {
         const driver = fakeDriver();

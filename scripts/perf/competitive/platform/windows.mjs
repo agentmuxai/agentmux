@@ -24,8 +24,9 @@ export const NOT_QUIET = ["agentmux", "agentmuxsrv", "agentmux-launcher", "claud
 const PIDS_EVERY_MS = 100;
 
 /** The real helper: `powershell -File probe.ps1`, one JSON event per line of its output. Returns `{ onLine, stop }`. */
-function startProbe({ pidsFile }) {
-    const child = nodeSpawn("powershell.exe", [...POWERSHELL, "-File", PROBE, "-PidsFile", pidsFile], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+function startProbe({ pidsFile, echo = true, evidenceDir = null }) {
+    const extra = [...(echo ? [] : ["-StopAfter", "content"]), ...(evidenceDir ? ["-EvidenceDir", evidenceDir] : [])];
+    const child = nodeSpawn("powershell.exe", [...POWERSHELL, "-File", PROBE, "-PidsFile", pidsFile, ...extra], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let text = "";
     const listeners = [];
     child.stdout.on("data", (chunk) => {
@@ -66,6 +67,14 @@ const SNAPSHOT = `Get-CimInstance Win32_Process | ForEach-Object {
   [pscustomobject]@{ pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = $_.Name; exe = $_.ExecutablePath; startedAt = $made }
 } | ConvertTo-Json -Compress`;
 
+/** Every process with the private working set of each, from one process start: a sample is one read instead of two. */
+const SNAPSHOT_WITH_MEMORY = `$perf = @{}
+Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | ForEach-Object { $perf[[int]$_.IDProcess] = [double]$_.WorkingSetPrivate }
+Get-CimInstance Win32_Process | ForEach-Object {
+  $made = 0; if ($_.CreationDate) { $made = [DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds() }
+  [pscustomobject]@{ pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = $_.Name; exe = $_.ExecutablePath; startedAt = $made; privateBytes = $perf[[int]$_.ProcessId] }
+} | ConvertTo-Json -Compress`;
+
 const memoryQuery = (pids) =>
     `Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "${pids.map((p) => `IDProcess=${Number(p)}`).join(" OR ")}" | ForEach-Object { [pscustomobject]@{ pid = [int]$_.IDProcess; bytes = [double]$_.WorkingSetPrivate } } | ConvertTo-Json -Compress`;
 
@@ -92,7 +101,8 @@ $video = Get-CimInstance Win32_VideoController | Where-Object { $_.CurrentHorizo
 export function createWindowsDriver({ exec = execProgram, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), spawnProcess = nodeSpawn, notQuiet = NOT_QUIET, startHelper = startProbe, writePids = (file, list) => writeFileSync(file, list.join("\n")) } = {}) {
     let armed = null;
     const run = (script, options) => exec("powershell.exe", [...POWERSHELL, ...encoded(script)], options);
-    const snapshot = async () => asArray(await run(SNAPSHOT)).map((p) => ({ pid: p.pid, ppid: p.ppid, name: p.name ?? "", exe: p.exe ?? "", startedAt: p.startedAt }));
+    const snapshot = async ({ memory = false } = {}) =>
+        asArray(await run(memory ? SNAPSHOT_WITH_MEMORY : SNAPSHOT)).map((p) => ({ pid: p.pid, ppid: p.ppid, name: p.name ?? "", exe: p.exe ?? "", startedAt: p.startedAt, ...(memory ? { privateBytes: p.privateBytes ?? null } : {}) }));
 
     /** Waits for the helper's event `name` for up to `timeoutMs`; resolves with its time, or null (not reached, or the helper ended). */
     const eventTime = async (name, timeoutMs, refresh = null) => {
@@ -166,15 +176,16 @@ export function createWindowsDriver({ exec = execProgram, now = () => Date.now()
 
         /**
          * Starts the screen helper and waits until it has compiled. Called before the product is launched, so the helper's own
-         * start-up is never inside a marker. `disarm` ends it.
+         * start-up is never inside a marker. `disarm` ends it. `echo: false` never types into the product (a memory run);
+         * `evidenceDir` is where the helper saves a small picture of the window at each step.
          */
-        async arm() {
+        async arm({ echo = true, evidenceDir = null } = {}) {
             if (armed) return;
             const dir = mkdtempSync(join(tmpdir(), "competitive-"));
             const pidsFile = join(dir, "pids.txt");
             writePids(pidsFile, []);
             const events = {};
-            const helper = startHelper({ pidsFile });
+            const helper = startHelper({ pidsFile, echo, evidenceDir });
             helper.onLine((line) => {
                 try {
                     const e = JSON.parse(line);
