@@ -4,6 +4,8 @@
 // The picker's "On this computer (Omarchy)" group: which of Omarchy's agents AgentMux can run here, each paired with the
 // template a click opens. Only on Omarchy: srv answers `present: false` anywhere else and the group never shows.
 // No credential is read: the sign-in state is Omarchy's own display record (srv's `omarchy.detect`).
+//
+// reactive-coverage: one-shot Omarchy being installed, and which of its agents are on PATH, are read when the picker opens; a new picker asks again, and nothing here changes while one is open.
 
 import { RpcApi } from "@/app/store/rpc-api";
 import type { AgentDefinition } from "@/app/store/rpc-api";
