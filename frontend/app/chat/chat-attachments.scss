@@ -5,6 +5,7 @@
 .chat-attachments {
     display: flex;
     flex-wrap: wrap;
+    align-items: flex-start; // a file box keeps its own height beside a taller picture
     gap: 6px;
     margin-top: 4px;
 

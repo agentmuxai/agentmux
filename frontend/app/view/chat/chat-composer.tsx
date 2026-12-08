@@ -116,6 +116,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             return;
         }
         if (!value.trim() && !taken?.refs.length) return; // only files that failed: nothing to send
+        setRefused(null); // an earlier "wait for the uploads" is answered by this send
         setBusy(true);
         // Cleared at once, as the message shows in the timeline; restored when the store refuses it.
         setText("");
