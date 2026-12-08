@@ -21,6 +21,7 @@ import { openAgentInActiveTab, startAgent } from "@/app/store/agent-runtime-live
 import { revealBlock } from "@/app/util/reveal-block";
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 import { ByKey } from "./atlas-by-key";
+import { ShareFaces } from "../people/share/share-faces";
 import { SwarmFilterBar } from "../swarm/swarm-filter-bar";
 import { CardFacts } from "./atlas-card-facts";
 import { inContainer } from "./atlas-containers";
@@ -383,6 +384,7 @@ function AtlasBar(props: {
             <IconButton icon="magnifying-glass-minus" label={t("atlas.zoom.out")} density="compact" onClick={() => props.zoom.zoomBy(1 / 1.25)} />
             <IconButton icon="magnifying-glass-plus" label={t("atlas.zoom.in")} density="compact" onClick={() => props.zoom.zoomBy(1.25)} />
             <IconButton icon="expand" label={t("atlas.zoom.fit")} density="compact" onClick={props.zoom.fit} />
+            <ShareFaces kind="atlas" thingRef="*" title="Atlas" />
         </div>
     );
 }

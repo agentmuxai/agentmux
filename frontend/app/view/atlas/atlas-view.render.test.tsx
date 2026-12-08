@@ -37,6 +37,16 @@ vi.mock("@/app/store/misc-utils", async (original) => ({
     ...(await original<Record<string, unknown>>()),
     openLink: vi.fn(async (url: string) => void opened.links.push(url)),
 }));
+// The share control is People's own (it reads the people srv lists); here it is only a mark of what the map offers to share.
+vi.mock("../people/share/share-faces", () => ({
+    ShareFaces: (props: { kind: string; thingRef: string; title: string }) => {
+        const el = document.createElement("span");
+        el.setAttribute("data-testid", "share-faces");
+        el.setAttribute("data-share", `${props.kind} ${props.thingRef} ${props.title}`);
+        return el;
+    },
+}));
+
 // The Swarm's own stop confirmation, as a title and its button: what it asks is the Swarm's to test.
 vi.mock("@/app/element/confirm-modal", () => ({
     ConfirmModal: (props: { open: boolean; title: string; confirmLabel?: string; onConfirm: () => void }) => () =>
@@ -178,6 +188,11 @@ function rig(agents: AtlasAgent[], meta: Record<string, unknown> = {}, flows: At
 }
 
 describe("AtlasView", () => {
+    it("offers to share the whole map from its bar", () => {
+        const { getByTestId } = rig([]);
+        expect(getByTestId("share-faces").getAttribute("data-share")).toBe("atlas * Atlas");
+    });
+
     it("says so when there is nothing to show", () => {
         const { getByText } = rig([]);
         expect(getByText("No agents to show yet.")).toBeTruthy();
