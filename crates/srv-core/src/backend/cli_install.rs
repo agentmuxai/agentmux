@@ -130,7 +130,92 @@ pub fn mark_complete(dir: &Path, version: &str) -> std::io::Result<()> {
 /// still there. A marker alone isn't enough — a finished install can lose its
 /// shim later (corruption, antivirus cleanup).
 pub fn is_valid_install(dir: &Path, cli_command: &str) -> bool {
-    is_complete(dir) && installed_bin(dir, cli_command).is_some()
+    is_complete(dir) && installed_bin(dir, cli_command).is_some() && !has_native_stub(dir)
+}
+
+/// The most a placeholder can weigh. The real program is hundreds of megabytes; the placeholder is a
+/// few hundred bytes of script.
+const NATIVE_STUB_MAX_BYTES: u64 = 4096;
+
+/// What `npm install` leaves as Claude Code's `claude` command: the wrapper package's `bin/claude.exe`.
+fn claude_wrapper_bin(dir: &Path) -> PathBuf {
+    claude_scope_dir(dir).join("claude-code").join("bin").join("claude.exe")
+}
+
+fn claude_scope_dir(dir: &Path) -> PathBuf {
+    dir.join("node_modules").join("@anthropic-ai")
+}
+
+/// Whether `dir` holds Claude Code's wrapper package with its placeholder still in place of the native
+/// program. The package's own postinstall swaps the program in, and npm skips it under `--ignore-scripts`
+/// (a setting some environments set outside our control); the shim then runs the placeholder, which
+/// prints "claude native binary not installed" and exits 1. False for every other provider and for a
+/// folder with no wrapper package.
+pub fn has_native_stub(dir: &Path) -> bool {
+    std::fs::metadata(claude_wrapper_bin(dir)).is_ok_and(|m| m.is_file() && m.len() < NATIVE_STUB_MAX_BYTES)
+}
+
+/// The platform packages that can hold the native program for a machine, best first: the one for its
+/// operating system and processor, and on Linux the other C library's as a second choice (a machine
+/// whose library the package's own check misjudged). Empty for a platform the packages do not cover.
+/// `os` and `arch` are `std::env::consts` values.
+fn native_package_names(os: &str, arch: &str, musl_first: bool) -> Vec<String> {
+    let os = match os {
+        "linux" => "linux",
+        "macos" => "darwin",
+        "windows" => "win32",
+        _ => return Vec::new(),
+    };
+    let arch = match arch {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        _ => return Vec::new(),
+    };
+    let base = format!("claude-code-{os}-{arch}");
+    if os != "linux" {
+        return vec![base];
+    }
+    let musl = format!("{base}-musl");
+    if musl_first { vec![musl, base] } else { vec![base, musl] }
+}
+
+/// Whether this Linux machine's C library is musl (Alpine): its loader is `/lib/ld-musl-<arch>.so.1`.
+fn host_is_musl() -> bool {
+    cfg!(target_os = "linux")
+        && std::fs::read_dir("/lib")
+            .is_ok_and(|d| d.flatten().any(|e| e.file_name().to_string_lossy().starts_with("ld-musl-")))
+}
+
+/// Put the native program in place of the placeholder: link (or, across disks, copy) the file from the
+/// platform package npm installed beside the wrapper over `bin/claude.exe`, which is what the postinstall
+/// does. Built beside the placeholder and renamed over it, so a failure part-way leaves the placeholder.
+/// `Ok(false)` when no platform package is installed (npm skipped the optional dependency).
+pub fn put_native_binary_in_place(dir: &Path) -> std::io::Result<bool> {
+    let file = if cfg!(windows) { "claude.exe" } else { "claude" };
+    let scope = claude_scope_dir(dir);
+    let names = native_package_names(std::env::consts::OS, std::env::consts::ARCH, host_is_musl());
+    let Some(src) = names.iter().map(|n| scope.join(n).join(file)).find(|p| p.is_file()) else {
+        return Ok(false);
+    };
+    let dest = claude_wrapper_bin(dir);
+    let tmp = dest.with_file_name("claude.exe.agentmux-new");
+    let _ = std::fs::remove_file(&tmp);
+    if std::fs::hard_link(&src, &tmp).is_err() {
+        if let Err(e) = std::fs::copy(&src, &tmp) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+    }
+    if let Err(e) = std::fs::rename(&tmp, &dest) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(true)
 }
 
 /// The CLI inside an install dir: an npm shim, or the program a release
@@ -176,7 +261,7 @@ pub fn find_installed(
     cli_command: &str,
 ) -> Option<PathBuf> {
     let shared = shared_cli_dir(paths, provider_id, pinned_version)
-        .filter(|d| is_complete(d))
+        .filter(|d| is_complete(d) && !has_native_stub(d))
         .inspect(|d| crate::backend::cli_prune::record_use(d, std::time::SystemTime::now()))
         .and_then(|d| installed_bin(&d, cli_command));
     shared.or_else(|| {
@@ -314,6 +399,11 @@ pub enum InstallError {
     Spawn(std::io::Error),
     NpmFailed { code: Option<i32> },
     ShimMissing { expected: PathBuf },
+    /// npm left Claude Code's placeholder where the native program belongs and no platform package
+    /// was installed to take it from (an install with optional dependencies off).
+    NativeMissing { dir: PathBuf },
+    /// The platform package is there but moving its program into place failed.
+    NativePlace(PathBuf, std::io::Error),
     Mark(PathBuf, std::io::Error),
 }
 
@@ -333,6 +423,16 @@ impl std::fmt::Display for InstallError {
             InstallError::ShimMissing { expected } => {
                 write!(f, "npm install left no CLI shim at {}", expected.display())
             }
+            InstallError::NativeMissing { dir } => write!(
+                f,
+                "the Claude CLI installed at {} has no native program: npm skipped its platform package (optional dependencies off?)",
+                dir.display()
+            ),
+            InstallError::NativePlace(d, e) => write!(
+                f,
+                "cannot put the Claude CLI's native program in place at {}: {e}",
+                d.display()
+            ),
             InstallError::Mark(d, e) => write!(
                 f,
                 "cannot mark the CLI install complete at {}: {e}",
@@ -409,6 +509,18 @@ pub fn install_pinned_cli_with(
     if !bin.is_file() {
         return Err(InstallError::ShimMissing { expected: bin });
     }
+    // The package's postinstall puts the native program in place of the placeholder; where npm did not run it
+    // (script policy of the environment), do the same here rather than hand out a shim that cannot start.
+    if has_native_stub(&dir) {
+        match put_native_binary_in_place(&dir) {
+            Ok(true) => tracing::warn!(
+                dir = %dir.display(),
+                "npm left Claude Code's placeholder in place (its postinstall did not run); put the native program in place from its platform package"
+            ),
+            Ok(false) => return Err(InstallError::NativeMissing { dir }),
+            Err(e) => return Err(InstallError::NativePlace(dir, e)),
+        }
+    }
     if let Some(d) = shared.as_deref() {
         mark_complete(d, &req.pinned_version)
             .map_err(|e| InstallError::Mark(d.to_path_buf(), e))?;
@@ -445,6 +557,8 @@ pub fn npm_isolation_args(dir: &Path) -> std::io::Result<Vec<String>> {
 /// (async IOCP and sync blocking alike) receives nothing from `cmd.exe /C`
 /// batch children on Windows until the process exits.
 fn run_npm_install(dir: &Path, package: &str, background: bool) -> std::io::Result<NpmRun> {
+    std::fs::create_dir_all(dir)?;
+    write_allow_scripts(dir, package)?;
     let out = npm_install_command(dir, package, background)?.output()?;
     Ok(NpmRun {
         success: out.status.success(),
@@ -452,6 +566,45 @@ fn run_npm_install(dir: &Path, package: &str, background: bool) -> std::io::Resu
         stdout: out.stdout,
         stderr: out.stderr,
     })
+}
+
+/// The package a `name@version` spec names (`@scope/name@1.2.3` -> `@scope/name`; a bare name is itself).
+fn spec_package_name(spec: &str) -> &str {
+    match spec.rfind('@') {
+        Some(i) if i > 0 => &spec[..i],
+        _ => spec,
+    }
+}
+
+/// npm 12 skips the install scripts of every dependency the project does not list under `allowScripts` in its
+/// `package.json` (and says so only in a warning), and refuses the `--allow-scripts` flag for a project install.
+/// Claude Code's postinstall is what puts its native program in place of a placeholder, so without it the
+/// install "succeeds" and the CLI cannot start. List the packages being installed, which are the ones AgentMux
+/// chose to run, in the install folder's `package.json`, keeping whatever else that file holds. npm before 12
+/// ignores the field.
+fn write_allow_scripts(dir: &Path, package: &str) -> std::io::Result<()> {
+    let path = dir.join("package.json");
+    let mut manifest = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    let allow = manifest
+        .as_object_mut()
+        .expect("an object")
+        .entry("allowScripts")
+        .or_insert_with(|| serde_json::json!({}));
+    if !allow.is_object() {
+        *allow = serde_json::json!({});
+    }
+    for name in package.split_whitespace().map(spec_package_name) {
+        allow
+            .as_object_mut()
+            .expect("an object")
+            .entry(name.to_string())
+            .or_insert(serde_json::Value::Bool(true));
+    }
+    std::fs::write(&path, serde_json::to_vec_pretty(&manifest).map_err(std::io::Error::other)?)
 }
 
 /// The command [`run_npm_install`] runs. Its working folder is the install folder `dir`, so nothing it does
@@ -1333,5 +1486,158 @@ mod tests {
             find_installed_for_provider(&paths, "claude").is_some(),
             "and a later open finds it"
         );
+    }
+    // ── Claude Code's native program: the placeholder must never be handed out ──
+
+    /// `<dir>/node_modules/@anthropic-ai/...` as npm leaves it when the wrapper's postinstall did not run: the
+    /// placeholder in the wrapper, the real program in this machine's platform package (when `with_platform`).
+    fn write_wrapper_with_stub(dir: &Path, with_platform: bool) -> Option<PathBuf> {
+        let wrapper = claude_wrapper_bin(dir);
+        std::fs::create_dir_all(wrapper.parent().unwrap()).unwrap();
+        std::fs::write(&wrapper, "echo 'Error: claude native binary not installed.' >&2\nexit 1\n").unwrap();
+        if !with_platform {
+            return None;
+        }
+        let name = native_package_names(std::env::consts::OS, std::env::consts::ARCH, false).into_iter().next()?;
+        let file = if cfg!(windows) { "claude.exe" } else { "claude" };
+        let src = claude_scope_dir(dir).join(name).join(file);
+        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
+        std::fs::write(&src, vec![7u8; 8192]).unwrap();
+        Some(src)
+    }
+
+    #[test]
+    fn the_platform_package_names_follow_the_wrapper_packages() {
+        let names = |os, arch, musl| native_package_names(os, arch, musl);
+        assert_eq!(names("linux", "x86_64", false), ["claude-code-linux-x64", "claude-code-linux-x64-musl"]);
+        assert_eq!(names("linux", "x86_64", true), ["claude-code-linux-x64-musl", "claude-code-linux-x64"]);
+        assert_eq!(names("linux", "aarch64", false), ["claude-code-linux-arm64", "claude-code-linux-arm64-musl"]);
+        assert_eq!(names("macos", "aarch64", false), ["claude-code-darwin-arm64"]);
+        assert_eq!(names("macos", "x86_64", true), ["claude-code-darwin-x64"]);
+        assert_eq!(names("windows", "x86_64", false), ["claude-code-win32-x64"]);
+        assert!(names("freebsd", "x86_64", false).is_empty());
+        assert!(names("linux", "riscv64", false).is_empty());
+    }
+
+    #[test]
+    fn a_small_wrapper_program_is_the_placeholder_and_a_big_one_or_none_is_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(!has_native_stub(tmp.path()), "no wrapper package at all");
+        write_wrapper_with_stub(tmp.path(), false);
+        assert!(has_native_stub(tmp.path()));
+        std::fs::write(claude_wrapper_bin(tmp.path()), vec![0u8; 100_000]).unwrap();
+        assert!(!has_native_stub(tmp.path()), "the native program is far bigger than the placeholder");
+    }
+
+    #[test]
+    fn the_native_program_goes_over_the_placeholder_and_runs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let Some(src) = write_wrapper_with_stub(tmp.path(), true) else { return };
+        assert!(put_native_binary_in_place(tmp.path()).unwrap());
+        let dest = claude_wrapper_bin(tmp.path());
+        assert!(!has_native_stub(tmp.path()));
+        assert_eq!(std::fs::read(&dest).unwrap(), std::fs::read(&src).unwrap());
+        assert!(!dest.with_file_name("claude.exe.agentmux-new").exists(), "no temporary left behind");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&dest).unwrap().permissions().mode() & 0o111, 0o111, "executable");
+        }
+    }
+
+    #[test]
+    fn without_a_platform_package_the_placeholder_stays_and_nothing_is_claimed() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_wrapper_with_stub(tmp.path(), false);
+        assert!(!put_native_binary_in_place(tmp.path()).unwrap());
+        assert!(has_native_stub(tmp.path()));
+    }
+
+    #[test]
+    fn an_install_whose_postinstall_did_not_run_is_finished_by_us() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = paths_in(tmp.path());
+        if write_wrapper_with_stub(&tmp.path().join("probe"), true).is_none() {
+            return; // a platform the packages do not cover
+        }
+        let npm = |dir: &Path, pkg: &str, bg: bool| {
+            write_wrapper_with_stub(dir, true);
+            fake_npm(true, true)(dir, pkg, bg)
+        };
+        let out = install_pinned_cli_with(&paths, &claude_req(false), &|_, _| {}, npm).unwrap();
+        let dir = shared_cli_dir(&paths, "claude", "2.1.280").unwrap();
+        assert!(matches!(out, InstallOutcome::Installed(_)));
+        assert!(!has_native_stub(&dir), "the shim must not lead to the placeholder");
+        assert!(is_valid_install(&dir, "claude"));
+    }
+
+    #[test]
+    fn an_install_with_the_placeholder_and_no_platform_package_fails_and_is_not_marked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = paths_in(tmp.path());
+        let npm = |dir: &Path, pkg: &str, bg: bool| {
+            write_wrapper_with_stub(dir, false);
+            fake_npm(true, true)(dir, pkg, bg)
+        };
+        let err = install_pinned_cli_with(&paths, &claude_req(false), &|_, _| {}, npm).unwrap_err();
+        assert!(matches!(err, InstallError::NativeMissing { .. }), "{err:?}");
+        let dir = shared_cli_dir(&paths, "claude", "2.1.280").unwrap();
+        assert!(!is_complete(&dir));
+        assert!(find_installed(&paths, "claude", "2.1.280", "claude").is_none());
+    }
+
+    #[test]
+    fn an_earlier_install_left_with_the_placeholder_is_not_found_and_is_redone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = paths_in(tmp.path());
+        if write_wrapper_with_stub(&tmp.path().join("probe"), true).is_none() {
+            return;
+        }
+        let dir = shared_cli_dir(&paths, "claude", "2.1.280").unwrap();
+        touch_bin(&dir, "claude");
+        write_wrapper_with_stub(&dir, true);
+        mark_complete(&dir, "2.1.280").unwrap();
+        // Marked complete, shim present, but the shim leads to the placeholder: not an install.
+        assert!(!is_valid_install(&dir, "claude"));
+        assert!(find_installed(&paths, "claude", "2.1.280", "claude").is_none());
+        // The next install clears it and finishes the job.
+        let npm = |d: &Path, pkg: &str, bg: bool| {
+            write_wrapper_with_stub(d, true);
+            fake_npm(true, true)(d, pkg, bg)
+        };
+        let out = install_pinned_cli_with(&paths, &claude_req(false), &|_, _| {}, npm).unwrap();
+        assert!(matches!(out, InstallOutcome::Installed(_)));
+        assert!(find_installed(&paths, "claude", "2.1.280", "claude").is_some());
+    }
+    #[test]
+    fn the_package_a_spec_names_is_found_for_scoped_and_bare_names() {
+        assert_eq!(spec_package_name("@anthropic-ai/claude-code@2.1.321"), "@anthropic-ai/claude-code");
+        assert_eq!(spec_package_name("@openai/codex"), "@openai/codex");
+        assert_eq!(spec_package_name("pi-acp@0.1.0"), "pi-acp");
+        assert_eq!(spec_package_name("left-pad"), "left-pad");
+    }
+
+    #[test]
+    fn the_install_folder_allows_the_scripts_of_the_packages_it_installs() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_allow_scripts(tmp.path(), "@anthropic-ai/claude-code@2.1.321 pi-acp@0.1.0").unwrap();
+        let read = || -> serde_json::Value {
+            serde_json::from_str(&std::fs::read_to_string(tmp.path().join("package.json")).unwrap()).unwrap()
+        };
+        assert_eq!(read()["allowScripts"], serde_json::json!({"@anthropic-ai/claude-code": true, "pi-acp": true}));
+        // Run again, and over a package.json npm wrote earlier: nothing else in it is lost, a denial stays.
+        std::fs::write(
+            tmp.path().join("package.json"),
+            r#"{"dependencies":{"x":"^1"},"allowScripts":{"pi-acp":false}}"#,
+        )
+        .unwrap();
+        write_allow_scripts(tmp.path(), "@anthropic-ai/claude-code@2.1.321 pi-acp@0.1.0").unwrap();
+        assert_eq!(read()["dependencies"], serde_json::json!({"x": "^1"}));
+        assert_eq!(read()["allowScripts"]["pi-acp"], serde_json::json!(false));
+        assert_eq!(read()["allowScripts"]["@anthropic-ai/claude-code"], serde_json::json!(true));
+        // A package.json that is not an object is replaced rather than failing the install.
+        std::fs::write(tmp.path().join("package.json"), "[1,2]").unwrap();
+        write_allow_scripts(tmp.path(), "a@1").unwrap();
+        assert_eq!(read()["allowScripts"], serde_json::json!({"a": true}));
     }
 }

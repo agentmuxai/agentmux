@@ -54,7 +54,8 @@ function failureView(via: LoginVia, failure: LoginFailure): FailureView {
         case "unavailable":
             return via === "relogin"
                 ? view(
-                      "Couldn't start a browser login or open a terminal window on this platform. " +
+                      "Couldn't start a browser login or open a terminal window. " +
+                          "The provider's CLI may also not be installed correctly (see the host log). " +
                           "Sign in to this provider from Connectors → Accounts, then try again.",
                       false,
                   )

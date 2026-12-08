@@ -72,7 +72,7 @@
         <div class="accounts-chooser-login-body">
           <div class="accounts-chooser-modes">
             <div class="oauth-byo-note">
-              "Couldn't start a browser login or open a terminal window on this platform."
+              "Couldn't start a browser login or open a terminal window. The provider's CLI may also not be installed correctly (see the host log)."
             <div class="identity-key-actions">
               <button type="button" class="ui-button ui-tone-accent identity-btn identity-btn-primary">
                 "Retry"
