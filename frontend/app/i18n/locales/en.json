@@ -903,6 +903,8 @@
     "settings.recording.sendEnabled.label": "Send by voice",
     "settings.recording.sendEnabled.description": "End a dictation with the send phrase to send the message from an agent pane, without touching the keyboard. In a terminal pane the words stay as text.",
     "settings.recording.sendPhrase.label": "Send phrase",
+    "settings.recording.sendPhrase.placeholder": "send it",
+    "agent.composer.sentByVoice": "Sent by voice",
     "settings.recording.sendPhrase.description": "It sends only when it ends what you said, after a full stop or on its own, so \"I will send it tomorrow\" does not send.",
     "settings.sounds.notificationSoundsEnabled.label": "Notification sounds",
     "settings.sounds.notificationSoundsEnabled.description": "Master enable for notification sounds",

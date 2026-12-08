@@ -508,7 +508,7 @@ function HandsFreeRows(p: { s: SettingsFn }): JSX.Element {
                             class="setting-text"
                             type="text"
                             value={(p.s()["voice:sendPhrase"] as string | undefined) ?? "send it"}
-                            placeholder="send it"
+                            placeholder={t("settings.recording.sendPhrase.placeholder")}
                             onBlur={(e) => set("voice:sendPhrase", e.currentTarget.value.trim() || null)}
                         />
                     }
