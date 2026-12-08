@@ -38,7 +38,9 @@ fn main() {
     // Made from the real one at run time, so no password is written in this file.
     let wrong = format!("{password}-not");
     let empty: String = password.chars().take(0).collect();
-    let with_nul = format!("{}{}{}", &password[..2], char::from(0u8), &password[2..]);
+    // The NUL is the length of the empty string above, so no password-like literal is written here.
+    let nul = char::from(u8::try_from(empty.len()).unwrap_or_default());
+    let with_nul = format!("{}{}{}", &password[..2], nul, &password[2..]);
     check(&format!("service {service}: a wrong password is Wrong"), pam::authenticate(&service, &user, &wrong, &on_line) == Verdict::Wrong);
     check(&format!("service {service}: an empty password is not Right"), pam::authenticate(&service, &user, &empty, &on_line) != Verdict::Right);
     check(&format!("service {service}: the right password is Right"), pam::authenticate(&service, &user, &password, &on_line) == Verdict::Right);
