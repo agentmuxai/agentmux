@@ -826,6 +826,66 @@
     }
 }
 
+// ── Connecting highlight (ConnectingRing.tsx) ──────────────────────────────
+// A short bright arc runs along the border of the LAN diamond while LAN is on and has found no peer, and around the
+// AgentMux Cloud dot while it signs in or reconnects. The ring is a square turned a quarter (the diamond; the dot's
+// own is round) with only its border showing, over a conic gradient that turns: the mask never changes, so only
+// `transform` animates and the compositor does the work. Reduced treatment (status): a still ring.
+.status-lan-diamond--searching,
+.status-muxbus-dot--connecting {
+    position: relative;
+}
+
+.status-connecting-ring {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    // A little larger than the glyph's own diamond, so the fonts that draw it a pixel off centre (they differ by
+    // system) still sit inside the ring.
+    width: 0.74em;
+    height: 0.74em;
+    margin: -0.37em 0 0 -0.37em;
+    padding: 1.5px;
+    box-sizing: border-box;
+    overflow: hidden;
+    pointer-events: none;
+    transform: rotate(45deg);
+    // Only the border: the content box is cut out of the full box.
+    -webkit-mask:
+        linear-gradient(#000 0 0) content-box,
+        linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+        linear-gradient(#000 0 0) content-box exclude,
+        linear-gradient(#000 0 0);
+
+    &::before {
+        content: "";
+        position: absolute;
+        inset: -100%;
+        background: conic-gradient(from 0deg, transparent 0 62%, var(--accent-color) 100%);
+        will-change: transform;
+        animation: am-spin calc(var(--duration-spin) * 1.6) linear infinite;
+    }
+
+    @include mixins.when-motion-reduced(status) {
+        &::before {
+            animation: none;
+            background: var(--accent-color);
+            opacity: 0.55;
+        }
+    }
+
+    // The cloud dot is round and small: a ring just outside it.
+    &--dot {
+        width: 12px;
+        height: 12px;
+        margin: -6px 0 0 -6px;
+        border-radius: 50%;
+        transform: none;
+    }
+}
+
 // ── Offline indicator (ConnectivityIndicator.tsx) ──────────────────────────
 // Shown only when a service can't be reached: red when not at all, amber
 // when some of its requests keep failing.

@@ -27,3 +27,19 @@ export function muxbusNeedsSignInAgain(s: MuxBusSessionFields | null | undefined
 export function isMuxBusSessionOk(s: MuxBusSessionFields | null | undefined): boolean {
     return !!s && s.connected && s.valid && !s.needsReauth;
 }
+
+/**
+ * The session is on its way up: a sign-in is running (`signingIn`, the controller's `loading`), srv says delivery is
+ * reconnecting (`deliveryState`, `muxbus:status`'s `delivery.state`), or the stored sign-in is good and the link is
+ * not up yet. Not when signed out, nor when only a new sign-in helps, nor when it is plainly connected.
+ */
+export function isMuxBusConnecting(
+    s: MuxBusSessionFields | null | undefined,
+    signingIn: boolean,
+    deliveryState?: string | null
+): boolean {
+    // A person signing in again is a connection under way, whatever the old sign-in was.
+    if (signingIn) return true;
+    if (s?.needsReauth) return false;
+    return deliveryState === "reconnecting" || (!!s && s.valid && !s.connected);
+}
