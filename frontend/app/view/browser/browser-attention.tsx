@@ -55,6 +55,9 @@ function useAnswer(model: BrowserViewModel, a: Accessor<BrowserAttention>, root:
     const reset = () => {
         fade?.cancel();
         fade = undefined;
+        // A fade that has finished keeps its end state (fill: forwards) and its handle can no longer cancel it: clear it,
+        // or the next request in this banner would sit at opacity 0.
+        for (const animation of root()?.getAnimations?.() ?? []) animation.cancel();
         setAnswering(null);
         setHidden(false);
         model.setAnswering(false);

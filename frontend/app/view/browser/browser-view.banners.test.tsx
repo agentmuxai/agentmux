@@ -255,6 +255,20 @@ describe("the attention banner", () => {
         }
     });
 
+    it("shows a second request in the same banner at full strength, not under the first one's finished fade", async () => {
+        const v = mount({ attention: att({ id: "a1", kind: "handoff", agent: "Korp", reason: "first" }) });
+        const cancelled: string[] = [];
+        // What a browser keeps after a fade that filled forwards: a finished animation that only a cancel clears.
+        (v.banner() as HTMLElement).getAnimations = (() => [{ cancel: () => cancelled.push("fade") }]) as never;
+        fireEvent.click([...v.container.querySelectorAll(".browser-attention-actions button")].find((b) => b.textContent?.trim() === "Done")!);
+        await vi.waitFor(() => expect(v.calls).toEqual(["resolve done"]));
+        expect(cancelled).toEqual([]);
+        v.setAttention(att({ id: "a2", kind: "handoff", agent: "Korp", reason: "second" }));
+        expect(cancelled).toEqual(["fade"]);
+        expect(v.banner()?.classList.contains("browser-attention--answering")).toBe(false);
+        expect(v.banner()?.classList.contains("browser-attention--gone")).toBe(false);
+    });
+
     it("brings the banner back with the reason when the answer is refused", async () => {
         const v = mountRefusing("srv refused the answer: no such request");
         fireEvent.click([...v.container.querySelectorAll(".browser-attention-actions button")].find((b) => b.textContent?.trim() === "Done")!);
