@@ -330,6 +330,12 @@ fn claimed_body(state: &AppState, item: &WorkItem, num: Option<i64>) -> Value {
                    Presence status (line), and again when your plan changes, when you are blocked or waiting, \
                    and when you are done.",
     });
+    // The repository the task names, for the claim's check that the agent's clone of it is not behind GitHub.
+    if let Ok(Some(task)) = state.work_store.work_board_get(&item.id) {
+        if !task.card.repo.is_empty() {
+            body["repo"] = json!(task.card.repo);
+        }
+    }
     if item.target_agent.is_empty() && item.target_agent_uid.is_empty() && item.target_group.is_empty() {
         body["unaimed"] = json!(
             "This task was not aimed at you. If it is outside your area, hand it back with Tasks release (id, attempt, \

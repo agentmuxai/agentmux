@@ -338,6 +338,23 @@ async fn every_tasks_tool_sends_the_request_it_did_and_says_what_it_said() {
 }
 
 #[tokio::test]
+async fn a_claim_of_a_task_with_a_repository_says_whether_the_clone_is_found_and_never_fails() {
+    let srv = stub_srv(
+        "200 OK",
+        json!({ "claimed": true, "attempt": 1, "num": 12, "repo": "own/repo", "item": { "id": "i1", "title": "TT", "payload": "PP" } }),
+    );
+    let fx = Fixture::new(&srv);
+    let empty = tempfile::tempdir().unwrap();
+    std::env::set_var("AGENTMUX_AGENT_WORKDIR", empty.path());
+    let said = call("WorkClaim", &json!({}), &fx.cx()).await;
+    std::env::remove_var("AGENTMUX_AGENT_WORKDIR");
+    let said = said.unwrap();
+    assert!(said.contains("No clone of own/repo found in your workspace"), "{said}");
+    assert!(said.find("No clone").unwrap() < said.find("Title: TT").unwrap(), "the line comes before the task: {said}");
+    assert_eq!(srv.seen.lock().unwrap().len(), 1, "the check asked srv for nothing more");
+}
+
+#[tokio::test]
 async fn a_claim_by_id_that_got_another_task_gives_it_straight_back() {
     let srv = stub_srv("200 OK", json!({ "claimed": true, "attempt": 1, "num": 9, "item": { "id": "other", "title": "t", "payload": "p" } }));
     let fx = Fixture::new(&srv);
