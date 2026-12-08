@@ -232,6 +232,9 @@ declare global {
         vault?(op: string, args?: Record<string, unknown>): Promise<unknown>;
         /** A Google account panel's operation (`account`, `set`), relayed to srv as the host so no agent can grant itself access. */
         google?(op: string, args?: Record<string, unknown>): Promise<unknown>;
+        /** One of the pairing panels' actions (list, ask, accept, code, share, unpair, ...), made by the person: the host relays it to srv, which
+         *  refuses it from an agent. SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md 4.4. */
+        lanPairing?(args: Record<string, unknown>): Promise<unknown>;
         /** Show one Vault value: the host has the OS (Windows Hello) confirm the
          *  person, then fetches it from srv. Rejects "cancelled" if they dismiss it. */
         vaultReveal?(args: { id: string; part: string; label: string }): Promise<unknown>;
