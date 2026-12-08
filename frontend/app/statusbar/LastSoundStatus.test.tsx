@@ -44,7 +44,22 @@ describe("LastSoundStatus", () => {
         render(() => <LastSoundStatus rows={() => [agent("korp", "blk-korp")]} />);
         noteSound({ blockId: "blk-korp", event: "tool", tool: "Bash", at: Date.now() });
         await waitFor(() => expect(screen.getByRole("button", { name: /^korp · Bash · \d+s ago\./ })).toBeInTheDocument());
-        expect(screen.getByRole("button").getAttribute("data-tip")).toBe(LAST_SOUND_TIP);
+        expect(screen.getByRole("button").getAttribute("data-tip")).toMatch(new RegExp(`^korp · Bash · \\d+s ago\\. ${LAST_SOUND_TIP}$`));
+    });
+
+    it("keeps the agent and the time, and only the words between them are cut", async () => {
+        render(() => <LastSoundStatus rows={() => [agent("Ghari", "blk-ghari")]} />);
+        const tool = 'Execute `Set-Location "C:\\repo"; git diff --stat b19692bb9c origin/main`';
+        noteSound({ blockId: "blk-ghari", event: "tool", tool, at: Date.now() });
+        const item = await screen.findByRole("button");
+        expect(item.querySelector(".status-last-sound-name")?.textContent).toBe("Ghari");
+        expect(item.querySelector(".status-last-sound-age")?.textContent).toMatch(/^\d+s ago$/);
+        const what = item.querySelector(".status-last-sound-what")?.textContent ?? "";
+        expect(what.length).toBeLessThanOrEqual(60);
+        // The whole line is in the tooltip, so cutting it in the bar loses nothing.
+        expect(item.getAttribute("data-tip")).toContain("git diff --stat b19692bb9c origin/main");
+        expect(item.getAttribute("aria-label")).toContain("git diff --stat b19692bb9c origin/main");
+        expect(item.getAttribute("aria-label")).toMatch(/^Ghari · Execute .* · \d+s ago\. /);
     });
 
     it("leaves the agent out when no running agent has the pane", async () => {

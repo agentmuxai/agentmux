@@ -911,7 +911,8 @@ export type AgentPaneEvent =
           type: "turn-start-suppressed";
           reason: string;
       }
-    | { type: "tool-started"; name: string }
+    /** `label`: the call's short words for a readout ("Running the tests"), never a whole command line. */
+    | { type: "tool-started"; name: string; label?: string }
     | { type: "tool-ended" }
     | { type: "tokens-updated"; input: number | null; output: number | null }
     /**

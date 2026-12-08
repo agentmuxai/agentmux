@@ -5,7 +5,7 @@ import { useTick } from "@/app/hook/useTick";
 import { recentSounds, subscribePlayedSounds, type PlayedSound } from "@/app/notification/sound/sound-history";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import { revealBlock } from "@/app/util/reveal-block";
-import { lastSound, soundText } from "@/app/view/audit/audit-sound";
+import { lastSound, soundParts, soundTextFull } from "@/app/view/audit/audit-sound";
 import { openAuditAtSound } from "@/app/view/audit/open-audit";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, type Accessor, type JSX } from "solid-js";
@@ -60,7 +60,8 @@ export function LastSoundStatus(props: { rows?: Accessor<AgentRuntime[]> }): JSX
     // the bar was fitted again each second (a layout a step) although the item had neither come nor gone.
     const present = createMemo(() => !!sound());
     createEffect(on(present, refitStatusBar, { defer: true }));
-    const line = (s: PlayedSound) => soundText(s, who(), now());
+    const line = (s: PlayedSound) => soundTextFull(s, who(), now());
+    const parts = (s: PlayedSound) => soundParts(s, who(), now());
     const who = () => (props.rows ?? sharedAgentRuntime().rows)().find((r) => r.block_id === sound()?.blockId)?.name;
     return (
         <Show when={sound()}>
@@ -68,10 +69,25 @@ export function LastSoundStatus(props: { rows?: Accessor<AgentRuntime[]> }): JSX
                 <StatusChip
                     class="status-last-sound"
                     onClick={(e) => (e.shiftKey ? revealBlock(s().blockId, { source: "audit" }) : openAuditAtSound(s()))}
-                    data-tip={LAST_SOUND_TIP}
+                    // The item is one short line; the whole line (the words the middle cuts) is here, and read out whole.
+                    data-tip={`${line(s())}. ${LAST_SOUND_TIP}`}
                     aria-label={`${line(s())}. ${LAST_SOUND_TIP}`}
                 >
-                    {line(s())}
+                    <Show when={parts(s()).name}>
+                        {(name) => (
+                            <>
+                                <span class="status-last-sound-name">{name()}</span>
+                                <span class="status-last-sound-sep" aria-hidden="true">
+                                    {" · "}
+                                </span>
+                            </>
+                        )}
+                    </Show>
+                    <span class="status-last-sound-what">{parts(s()).what}</span>
+                    <span class="status-last-sound-sep" aria-hidden="true">
+                        {" · "}
+                    </span>
+                    <span class="status-last-sound-age">{parts(s()).age}</span>
                 </StatusChip>
             )}
         </Show>

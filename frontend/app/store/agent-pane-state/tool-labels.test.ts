@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { foldActivities, toolActivity } from "@/app/store/agent-pane-state/tool-labels";
+import { foldActivities, toolActivity, toolWhat } from "@/app/store/agent-pane-state/tool-labels";
 
 describe("toolActivity", () => {
     it("uses the description the model wrote for a command, in progressive form", () => {
@@ -44,6 +44,35 @@ describe("toolActivity", () => {
         const label = toolActivity("Bash", { description: "Run " + "x".repeat(200) }).label;
         expect(label.length).toBe(80);
         expect(label.endsWith("…")).toBe(true);
+    });
+});
+
+describe("toolWhat (the status bar's one-line readout)", () => {
+    it("prefers the description the harness gave the call", () => {
+        expect(toolWhat("Bash", { command: "cargo test -p srv", description: "Run the srv test suite" })).toBe("Running the srv test suite");
+    });
+
+    it("keeps a description to the readout's length", () => {
+        const what = toolWhat("Bash", { description: "Run " + "x".repeat(200) });
+        expect(what.length).toBe(40);
+        expect(what.endsWith("…")).toBe(true);
+    });
+
+    it("shows a harness title that carries the whole command as its first word, never the command", () => {
+        const what = toolWhat('Execute `Set-Location "C:\\repo"; git diff --stat b19692bb9c origin/main`', {});
+        expect(what).toBe("Execute");
+        expect(what).not.toContain("Set-Location");
+    });
+
+    it("keeps a short title as it is and names an MCP tool by its own short name", () => {
+        expect(toolWhat("Run tests", {})).toBe("Run tests");
+        expect(toolWhat("mcp__agentmux__SendMessage", {})).toBe("SendMessage");
+    });
+
+    it("uses the tool's own short words when it knows the tool", () => {
+        expect(toolWhat("Read", { file_path: "/repo/health.rs" })).toBe("Reading health.rs");
+        expect(toolWhat("Bash", { command: "npm run build -- --watch" })).toBe("Building with npm");
+        expect(toolWhat("Bash", {})).toBe("Running a command");
     });
 });
 
