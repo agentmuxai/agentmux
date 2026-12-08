@@ -28,7 +28,7 @@ fn agent(state: &AppState, name: &str) -> AgentDefinition {
 }
 
 fn request(agent: Option<&str>, host: &str) -> MoveRequest {
-    MoveRequest { agent: agent.map(str::to_string), host: host.to_string(), dry_run: false, resume: false }
+    MoveRequest { agent: agent.map(str::to_string), host: host.to_string(), dry_run: false, resume: false, runtime: None }
 }
 
 async fn ask(state: &AppState, by: &AgentDefinition, req: MoveRequest) -> Result<Value, Refusal> {
@@ -76,7 +76,7 @@ fn an_archive_is_sent_in_chunks_of_the_size_the_destination_expects() {
 fn a_move_that_stopped_is_remembered_so_it_can_be_resumed() {
     let uid = uuid::Uuid::new_v4().to_string();
     assert!(read_journal(&uid).is_none());
-    let journal = Journal { move_id: "m".into(), attempt: 2, host: "narko".into(), file: PathBuf::from("a.abf"), manifest_hash: "h".into(), dest_install: "i".into(), contents: vec!["memory: 1 files".into()] };
+    let journal = Journal { move_id: "m".into(), attempt: 2, host: "narko".into(), file: PathBuf::from("a.abf"), manifest_hash: "h".into(), dest_install: "i".into(), contents: vec!["memory: 1 files".into()], runtime: "native".into() };
     write_journal(&uid, &journal).unwrap();
     let back = read_journal(&uid).unwrap();
     assert_eq!((back.move_id.as_str(), back.attempt, back.host.as_str()), ("m", 2, "narko"));
