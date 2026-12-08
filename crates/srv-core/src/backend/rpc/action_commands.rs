@@ -523,6 +523,7 @@ pub const READ_ONLY: &[&str] = &[
     "memory:launchcost",
     "memorydelivery:compose",
     "muxbus.status",
+    "people.audit_preview",
     "people.get",
     "people.list",
     "pins.asks",

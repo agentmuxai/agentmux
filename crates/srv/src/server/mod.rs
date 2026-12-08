@@ -27,6 +27,7 @@ pub(crate) mod agent_takeover;
 mod pane_binding;
 mod pane_commands;
 pub(crate) mod people;
+pub(crate) mod people_audit;
 mod agent_config_guard;
 mod editor_handlers;
 mod picker_config;
