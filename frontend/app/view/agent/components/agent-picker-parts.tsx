@@ -23,6 +23,7 @@ import { AgentPickerFilterBar } from "./AgentPickerFilterBar";
 import { SharedFolderPanel } from "./SharedFolderPanel";
 import { HiddenTemplatesSection } from "./HiddenTemplatesSection";
 import { MyAgentsList } from "./MyAgentsList";
+import { omarchyTags, type OmarchyEntry } from "./agent-picker-omarchy";
 import { createComputerChipName } from "./my-agents-computer-live";
 import type { AgentPickerProps, AgentPickerState } from "./agent-picker-state";
 
@@ -129,6 +130,25 @@ function TemplatesTier(part: { s: AgentPickerState; props: AgentPickerProps }): 
     );
 }
 
+/** The panel that opens below a harness card, whichever list the card is in. */
+function createPanelFor(s: AgentPickerState, agent: AgentDefinition, cliSource?: "system"): JSX.Element {
+    const { templates, launch, install, prereqs } = s;
+    return (
+        <AgentCreatePanel
+            template={agent}
+            draft={templates.draftFor(agent)}
+            // The Omarchy group's agent runs the copy already on this computer, found on PATH: there is nothing to install.
+            installed={cliSource === "system" ? true : install.installState()[agent.id]}
+            cliSource={cliSource}
+            probePrereqs={(fresh) => prereqs.prereqsFor(agent, fresh)}
+            recheckInstalled={() => install.recheckInstalled(agent)}
+            onCreated={(created) => launch.launchCreated(agent, created)}
+            onClose={templates.closePanel}
+            onBusyChange={templates.setPanelBusy}
+        />
+    );
+}
+
 /** The cards of a list, a card's panel opening below its row (Pattern P1, SPEC_UI_LINE_STYLE_COMPONENT_SYSTEM_2026_10_05.md §5.7). */
 function TemplateGrid(part: {
     s: AgentPickerState;
@@ -136,7 +156,7 @@ function TemplateGrid(part: {
     items: AgentDefinition[];
 }): JSX.Element {
     const { s, props } = part;
-    const { templates, launch, install, prereqs } = s;
+    const { templates, launch, install } = s;
     return (
         <CardGrid
             class="agent-picker-list"
@@ -144,11 +164,13 @@ function TemplateGrid(part: {
             items={part.items}
             keyOf={(agent) => agent.id}
             minCardWidth={240}
-            selectedKey={templates.openTemplate()}
+            selectedKey={templates.openGroup() === null ? templates.openTemplate() : null}
             onClose={templates.closePanel}
             renderCard={(agent) => (
                 <AgentCard
                     agent={agent}
+                    // On Omarchy, a harness the group also lists says which copy this card is: AgentMux's own.
+                    titleSuffix={s.omarchy.providers().has(agent.provider) ? t("agentPicker.omarchy.agentmuxSuffix") : undefined}
                     launching={launch.launching() === agent.id}
                     disabled={launch.busy() || !!retiredProviderReason(agent.provider)}
                     unavailable={retiredProviderReason(agent.provider)}
@@ -157,7 +179,7 @@ function TemplateGrid(part: {
                         install.installState()[agent.id] === false &&
                         isAgentInstalling(install.providerOfAgent.get(agent.id) ?? "")
                     }
-                    expanded={templates.openTemplate() === agent.id}
+                    expanded={templates.openGroup() === null && templates.openTemplate() === agent.id}
                     drift={install.driftState()[agent.id]}
                     onLaunch={templates.handleTemplateSelect}
                     // Right-click → Hide template. Only
@@ -172,19 +194,66 @@ function TemplateGrid(part: {
                     blockId={props.model.blockId}
                 />
             )}
-            renderDetail={(agent) => (
-                <AgentCreatePanel
-                    template={agent}
-                    draft={templates.draftFor(agent)}
-                    installed={install.installState()[agent.id]}
-                    probePrereqs={(fresh) => prereqs.prereqsFor(agent, fresh)}
-                    recheckInstalled={() => install.recheckInstalled(agent)}
-                    onCreated={(created) => launch.launchCreated(agent, created)}
-                    onClose={templates.closePanel}
-                    onBusyChange={templates.setPanelBusy}
-                />
-            )}
+            renderDetail={(agent) => createPanelFor(s, agent)}
         />
+    );
+}
+
+/** One Omarchy agent: a card for the harness, which runs the copy already on this computer. */
+function OmarchyCard(part: { s: AgentPickerState; props: AgentPickerProps; entry: OmarchyEntry }): JSX.Element {
+    const { s, props, entry } = part;
+    const { templates, launch } = s;
+    const agent = entry.template;
+    // Omarchy has it, but AgentMux's own command for the harness is not on PATH, so there is no copy it could run.
+    const cannotRun = () => (entry.omarchy.runsFromPath ? undefined : t("agentPicker.omarchy.cantRunCopy"));
+    return (
+        <AgentCard
+            agent={agent}
+            titleSuffix={t("agentPicker.omarchy.suffix")}
+            extraTags={omarchyTags(entry.omarchy)}
+            launching={launch.launching() === agent.id}
+            disabled={launch.busy() || !!retiredProviderReason(agent.provider) || !entry.omarchy.runsFromPath}
+            unavailable={retiredProviderReason(agent.provider) ?? cannotRun()}
+            // Found on PATH, so no install ribbon: the card never offers AgentMux's own copy.
+            installed={undefined}
+            expanded={templates.openGroup() === "omarchy" && templates.openTemplate() === agent.id}
+            onLaunch={(a, evt) => templates.handleTemplateSelect(a, evt, "omarchy")}
+            hasCurrentSession={false}
+            blockId={props.model.blockId}
+        />
+    );
+}
+
+/** The Omarchy group: the agents Omarchy installed that AgentMux can run. Absent unless Omarchy is here. */
+function OmarchyTier(part: { s: AgentPickerState; props: AgentPickerProps }): JSX.Element {
+    const { s, props } = part;
+    const { templates, omarchy } = s;
+    const openKey = () =>
+        templates.openGroup() === "omarchy"
+            ? (omarchy.entries().find((e) => e.template.id === templates.openTemplate())?.omarchy.id ?? null)
+            : null;
+    return (
+        <Show when={omarchy.entries().length > 0}>
+            <div class="agent-picker-templates-header" data-testid="agent-omarchy-header">
+                <span>{t("agentPicker.omarchy.header")}</span>
+            </div>
+            <p class="agent-picker-templates-hint" data-testid="agent-omarchy-hint">
+                {t("agentPicker.omarchy.hint")}
+            </p>
+            <div data-testid="agent-omarchy-list">
+                <CardGrid
+                    class="agent-picker-list"
+                    ariaLabel={t("agentPicker.omarchy.gridLabel")}
+                    items={omarchy.entries()}
+                    keyOf={(entry) => entry.omarchy.id}
+                    minCardWidth={240}
+                    selectedKey={openKey()}
+                    onClose={templates.closePanel}
+                    renderCard={(entry) => <OmarchyCard s={s} props={props} entry={entry} />}
+                    renderDetail={(entry) => createPanelFor(s, entry.template, "system")}
+                />
+            </div>
+        </Show>
     );
 }
 
@@ -271,6 +340,7 @@ export function PickerContent(part: { s: AgentPickerState; props: AgentPickerPro
         <div class="agent-view" style={{ zoom: s.zoomFactor() }}>
             <div class="agent-picker">
                 <MyAgentsTier s={s} props={part.props} />
+                <OmarchyTier s={s} props={part.props} />
                 <TemplatesTier s={s} props={part.props} />
                 {/* Phase 2 (Q2 Decision Y): collapsible
                     "Hidden templates" section, lazy-loaded so

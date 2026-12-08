@@ -191,3 +191,29 @@ fn a_harness_this_version_does_not_have_is_said_in_one_sentence_and_a_known_one_
     let retired = providers::harness_unusable_reason("antigravity").unwrap();
     assert!(retired.contains("no longer available"), "a harness AgentMux retired keeps its own sentence: {retired}");
 }
+
+/// An agent made to run the copy on this computer gets that copy or an error saying so: never an install of AgentMux's own.
+/// `dsh` is a harness AgentMux installs itself, so a missing copy would otherwise start an install.
+#[tokio::test]
+async fn an_agent_that_runs_the_copy_on_this_computer_is_refused_rather_than_given_an_install() {
+    let _guard = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
+    let dsh = providers::get_provider("dsh").expect("the dsh provider");
+    let found_on_this_machine = crate::server::cli_handlers::locate_system_cli("dsh").await.is_some();
+    let mut def = test_agent_def("omarchy-dsh", "Omarchy Dsh", "dsh", "host", 1, "");
+    let store = store_with(&mut def);
+    store.agent_cli_source_set(&def.id, crate::backend::storage::agent_cli_source::AgentCliSource::System).unwrap();
+
+    let result = resolve_cli_path(&store, &def.id, dsh).await;
+    std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
+
+    if found_on_this_machine {
+        // This machine has dsh: the answer is its own path, which is still not an install.
+        assert!(result.is_ok(), "{result:?}");
+    } else {
+        let err = result.unwrap_err();
+        assert!(err.starts_with("CLI_NOT_AVAILABLE") && err.contains("this computer"), "{err}");
+        assert!(!home.path().join("cli").exists(), "nothing was installed");
+    }
+}

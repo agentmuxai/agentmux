@@ -45,6 +45,7 @@ mod identity_auth_spawn;
 pub(crate) mod held_input;
 pub(crate) mod identity_handlers;
 pub mod install_handlers;
+mod omarchy_handlers;
 mod install_task;
 #[cfg(all(test, unix))]
 mod install_task_tests;

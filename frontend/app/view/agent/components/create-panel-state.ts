@@ -23,7 +23,13 @@ export function createPanelState(props: AgentCreatePanelProps) {
     const userInstalled = () => !!provider() && !provider()!.npmPackage && !provider()!.managedInstall;
 
     // Native or Container, decided before the form: the two host steps below only apply to Native.
-    const runtime = useRuntimeChoice(props.template, props.draft, () => providerId() ?? props.template.provider);
+    const runtime = useRuntimeChoice(
+        props.template,
+        props.draft,
+        () => providerId() ?? props.template.provider,
+        // The copy on this computer is a host program: it has no container to run in.
+        props.cliSource === "system"
+    );
     const hostSteps = () => props.draft.runtime() === "host";
 
     return { props, providerId, provider, name, userInstalled, runtime, hostSteps };

@@ -589,6 +589,7 @@ import type { NotifyTakeActivationParams } from "@/types/rpc/NotifyTakeActivatio
 import type { NotifyTakeActivationResult } from "@/types/rpc/NotifyTakeActivationResult";
 import type { OAuthClientReq } from "@/types/rpc/OAuthClientReq";
 import type { OAuthSessionReq } from "@/types/rpc/OAuthSessionReq";
+import type { OmarchyDetectResult } from "@/types/rpc/OmarchyDetectResult";
 import type { OpenInShellReq } from "@/types/rpc/OpenInShellReq";
 import type { OperatorChallengeResult } from "@/types/rpc/OperatorChallengeResult";
 import type { OtherBuildLayoutsResult } from "@/types/rpc/OtherBuildLayoutsResult";
@@ -2009,6 +2010,10 @@ export const GeneratedApi = {
   // command "install.check"
   InstallCheckCommand(client: RpcClient, data: InstallCheckReq, opts?: RpcOpts): Promise<InstallCheckResult> {
     return client.rpcCall("install.check", data, opts);
+  },
+  // command "omarchy.detect"
+  OmarchyDetectCommand(client: RpcClient, opts?: RpcOpts): Promise<OmarchyDetectResult> {
+    return client.rpcCall("omarchy.detect", {}, opts);
   },
   // command "install.start"
   InstallStartCommand(client: RpcClient, data: InstallStartReq, opts?: RpcOpts): Promise<InstallStartResult> {
