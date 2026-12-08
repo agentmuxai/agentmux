@@ -28,9 +28,18 @@ const field = (label: string, description: string, control: string, cls = "setti
 const TOGGLE = `<button class="ui-switch" role="switch" aria-checked="false"><span class="ui-switch-thumb"></span></button>`;
 const SELECT = `<select class="ui-input setting-select"><option>Default</option></select>`;
 const TEXT = `<input class="ui-input setting-text" type="text" value="">`;
+const NUMBER = `<input class="ui-input setting-number" type="number" value="2000">`;
 const SWATCHES =
     `<div class="setting-widget-color"><span>Chip</span><div class="palette-swatches">${"<i></i>".repeat(15)}</div>` +
     `<button class="ui-button">Reset</button></div>`;
+
+/** A row as Settings builds it: a compact Field, with the (i) inside the heading, after the label. */
+const compactField = (label: string, control: string, description = "Words that explain it") =>
+    `<div class="setting-row"><div class="ui-field ui-field--compact"><div class="ui-field-compact-anchor">` +
+    `<div class="ui-field-compact-row"><div class="ui-field-heading"><label class="ui-field-label">${label}</label>` +
+    `<button class="ui-field-info" aria-hidden="true" tabindex="-1">i</button></div>` +
+    `<div class="ui-field-control">${control}</div></div></div>` +
+    `<div class="ui-field-description ui-field-description--sr">${description}</div></div></div>`;
 
 /** A section of 6 groups: a header, then 3 to 5 rows, so a column could end on a header if nothing kept it with its row. */
 function flowSection(rows = 24): string {
@@ -89,6 +98,20 @@ for (const pane of document.querySelectorAll("[data-case]")) {
     }).length;
     const widget = pane.querySelector(".setting-widget-color");
     const swatches = widget && widget.querySelector(".palette-swatches");
+    const rowLayout = rows.map((row) => {
+        const label = row.querySelector(".ui-field-label");
+        const control = row.querySelector(".ui-field-control");
+        const info = row.querySelector(".ui-field-info");
+        const lr = label && label.getBoundingClientRect();
+        const cr = control && control.getBoundingClientRect();
+        const ir = info && info.getBoundingClientRect();
+        return {
+            h: Math.round(row.getBoundingClientRect().height),
+            inline: lr && cr ? Math.abs(lr.top - cr.top) <= 8 : null,
+            infoAfterLabel: ir && lr ? ir.left >= lr.right - 0.5 : null,
+            controlBasis: control ? getComputedStyle(control).flexBasis : null,
+        };
+    });
     out[pane.dataset.case] = {
         columns: xs.size,
         split,
@@ -102,6 +125,7 @@ for (const pane of document.querySelectorAll("[data-case]")) {
         order: swatches ? getComputedStyle(swatches).order : null,
         cols: swatches ? getComputedStyle(swatches).getPropertyValue("--palette-cols").trim() : null,
         tops: items.slice(0, 3).map((el) => Math.round((el.getBoundingClientRect().top - pane.getBoundingClientRect().top) * 10) / 10),
+        rowLayout,
     };
 }
 const pre = document.createElement("pre"); pre.id = "result"; pre.textContent = JSON.stringify(out); document.body.appendChild(pre);
@@ -119,6 +143,7 @@ interface Measured {
     order: string | null;
     cols: string | null;
     tops: number[];
+    rowLayout: Array<{ h: number; inline: boolean | null; infoAfterLabel: boolean | null; controlBasis: string | null }>;
 }
 
 async function measure(panes: string[]): Promise<Record<string, Measured>> {
@@ -192,9 +217,9 @@ describe.skipIf(!BROWSER)("settings columns", () => {
         expect(r.narrow.order).toBe("3");
     }, 60_000);
 
-    // A narrow pane is exactly as it was, whatever the scrollbar takes: the controls stack when the pane is 479px or
-    // less, not when the row, which a classic scrollbar narrows, is 447px or less.
-    it("stacks the controls at the pane's own 479px, with or without a scrollbar", async () => {
+    // A narrow pane is exactly as it was, whatever the scrollbar takes: a control that needs the width takes its own
+    // line when the pane is 479px or less, not when the row, which a classic scrollbar narrows, is 447px or less.
+    it("gives a select the whole line at the pane's own 479px, with or without a scrollbar", async () => {
         const widths = [400, 479, 480, 483, 487, 494, 520];
         const r = await measure(
             widths.flatMap((w) => [
@@ -207,6 +232,36 @@ describe.skipIf(!BROWSER)("settings columns", () => {
             expect(r[`plain${w}`].basis, `${w}px`).toBe(stacked);
             expect(r[`bar${w}`].basis, `${w}px with a scrollbar`).toBe(stacked);
         }
+    }, 60_000);
+
+    // The operator's report (2026-12-08, Settings > Paired devices at about 460px): a boolean row took three lines —
+    // the label, the switch, then the (i) alone. A small control keeps the label's line at every width now; only a
+    // control that needs the width takes a line of its own.
+    it("keeps a switch and a number field on the label's line at every width, with the (i) after the heading", async () => {
+        const body =
+            compactField("Word wrap", TOGGLE) +
+            compactField("Scrollback lines", NUMBER) +
+            compactField("Font family", SELECT);
+        const single = "settings-section-body settings-section-body--single";
+        const r = await measure([
+            pane("w260", 260, 1, body, single),
+            pane("w360", 360, 1, body, single),
+            pane("w470", 470, 1, body, single),
+            pane("w900", 900, 1, body, single),
+        ]);
+        for (const w of ["w260", "w360", "w470", "w900"]) {
+            expect(r[w].rowLayout[0].inline, `${w}: the switch is on the label's line`).toBe(true);
+            expect(r[w].rowLayout[0].infoAfterLabel, `${w}: the (i) follows the heading`).toBe(true);
+            // One line: the label's line box plus the row's 2px padding either side.
+            expect(r[w].rowLayout[0].h, `${w}: the switch row is one line`).toBeLessThanOrEqual(30);
+            expect(r[w].rowLayout[1].inline, `${w}: the number field is on the label's line`).toBe(true);
+        }
+        // A select needs the width: under 480px of pane it takes a line of its own; at 900 it sits beside its label.
+        for (const w of ["w260", "w360", "w470"]) {
+            expect(r[w].rowLayout[2].inline, `${w}: the select has its own line`).toBe(false);
+            expect(r[w].rowLayout[2].controlBasis, `${w}: the select takes the width`).toBe("100%");
+        }
+        expect(r.w900.rowLayout[2].inline, "w900: the select is inline").toBe(true);
     }, 60_000);
 
     it("keeps the rows above a row that grows where they were", async () => {

@@ -264,19 +264,27 @@ function CompactRow(props: { parts: FieldParts; ghosted: () => boolean }): JSX.E
             >
                 <div class="ui-field-compact-row">
                     {/* The label names the control either way: visible beside a control that can't show ghost text,
-                        hidden (still its accessible name) when the heading is the ghost text. */}
-                    <label
-                        class={clsx("ui-field-label", props.ghosted() && "ui-field-label--sr")}
-                        id={labelId}
-                        for={props.parts.id()}
-                    >
-                        {field().label}
-                    </label>
-                    {field().adornment}
+                        hidden (still its accessible name) when the heading is the ghost text. The heading and the mark
+                        that opens its explanation are one item, so a long heading wraps its text where it is instead of
+                        pushing the mark (and the control) onto a line of their own. */}
+                    <div class={clsx("ui-field-heading", props.ghosted() && "ui-field-heading--ghosted")}>
+                        <label
+                            class={clsx("ui-field-label", props.ghosted() && "ui-field-label--sr")}
+                            id={labelId}
+                            for={props.parts.id()}
+                        >
+                            {field().label}
+                        </label>
+                        {field().adornment}
+                        {/* With a ghosted heading there is no visible label to follow: the mark stays last, below. */}
+                        <Show when={field().description != null && !props.ghosted()}>
+                            <InfoMark onToggle={() => setPinned((v) => !v)} />
+                        </Show>
+                    </div>
                     <div class="ui-field-control">
                         <FieldContext.Provider value={props.parts.context}>{field().children}</FieldContext.Provider>
                     </div>
-                    <Show when={field().description != null}>
+                    <Show when={field().description != null && props.ghosted()}>
                         <InfoMark onToggle={() => setPinned((v) => !v)} />
                     </Show>
                 </div>

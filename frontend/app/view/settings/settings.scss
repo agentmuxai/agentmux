@@ -47,7 +47,7 @@
 // stays whole, a group header stays with the first thing under it, and the DOM order is the reading order.
 // SPEC_SETTINGS_WIDE_PANE_COLUMNS_2026_11_20.md 3.2.
 .settings-section-body {
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-2) var(--space-4);
     column-width: 26rem;
     column-gap: 2rem;
     column-fill: balance;
@@ -81,7 +81,7 @@
     font-weight: 600;
     @include mixins.label-caps;
     color: var(--secondary-text-color);
-    padding: var(--space-4) 0 var(--space-1);
+    padding: var(--space-3) 0 var(--space-1);
 
     &:first-child {
         padding-top: var(--space-1);
@@ -130,6 +130,12 @@
 
     &--indent {
         padding-left: var(--space-6);
+    }
+
+    // A row is one line wherever it can be: a compact form field's padding is halved here, so a switch row is as
+    // tight as a table row.
+    .ui-field--compact {
+        padding: var(--space-0-5) 0;
     }
 }
 
@@ -399,9 +405,10 @@
     }
 }
 
-// Narrow: rows have already stacked (Field wraps on its own); let the
-// controls take the full width. Keyed to the pane, as it always was: below 56rem a section is one column, so a row is
-// as wide as the pane less its padding, and these rules fire at the pane widths they always did.
+// Narrow: a control that needs the width takes a line of its own; a switch, a checkbox or a short button keeps the
+// label's line, right-aligned, so a boolean row stays one line instead of three. Keyed to the pane, as it always was:
+// below 56rem a section is one column, so a row is as wide as the pane less its padding, and these rules fire at the
+// pane widths they always did.
 @container settings (max-width: 479px) {
     .setting-select,
     .setting-text {
@@ -410,6 +417,12 @@
     }
 
     .setting-row .ui-field-control {
+        flex: 0 1 auto;
+        align-items: flex-end;
+    }
+
+    .setting-row:has(.setting-select, .setting-text, .setting-slider, .setting-widget-color, .setting-kv-editor, textarea)
+        .ui-field-control {
         flex: 1 1 100%;
         align-items: stretch;
     }
@@ -505,6 +518,12 @@
         }
 
         :where(.setting-row:not(.setting-row--indent)) .ui-field-control.ui-field-control {
+            flex: 0 1 auto;
+            align-items: flex-end;
+        }
+
+        :where(.setting-row:not(.setting-row--indent)):has(.setting-select, .setting-text, .setting-slider,
+                .setting-widget-color, .setting-kv-editor, textarea) .ui-field-control.ui-field-control {
             flex: 1 1 100%;
             align-items: stretch;
         }
@@ -530,6 +549,12 @@
         }
 
         :where(.setting-row--indent) .ui-field-control.ui-field-control {
+            flex: 0 1 auto;
+            align-items: flex-end;
+        }
+
+        :where(.setting-row--indent):has(.setting-select, .setting-text, .setting-slider,
+                .setting-widget-color, .setting-kv-editor, textarea) .ui-field-control.ui-field-control {
             flex: 1 1 100%;
             align-items: stretch;
         }
@@ -567,7 +592,7 @@
 .setting-devices-description,
 .setting-devices-empty {
     color: var(--secondary-text-color);
-    margin-bottom: var(--space-2);
+    margin-bottom: var(--space-1);
 }
 
 .setting-devices {
@@ -582,7 +607,7 @@
 
     th,
     td {
-        padding: var(--space-1) var(--space-2) var(--space-1) 0;
+        padding: var(--space-0-5) var(--space-2) var(--space-0-5) 0;
     }
 
     td:last-child {
@@ -698,7 +723,7 @@
 // Remove at the end of each, and the picker that adds one.
 .setting-hidden-agents {
     list-style: none;
-    margin: var(--space-2) 0 0;
+    margin: var(--space-1) 0 0;
     padding: 0;
     display: flex;
     flex-direction: column;

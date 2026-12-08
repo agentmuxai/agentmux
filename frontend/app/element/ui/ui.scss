@@ -474,15 +474,28 @@
     gap: var(--space-1-5) var(--space-3);
     min-width: 0;
 
-    > .ui-field-label {
-        flex: 1 1 140px;
+    > .ui-field-heading {
+        display: flex;
+        align-items: center;
+        gap: var(--space-1-5);
+        flex: 1 1 0;
         min-width: 0;
+
+        > .ui-field-label {
+            flex: 0 1 auto;
+            min-width: 0;
+        }
     }
 
     > .ui-field-control {
         flex: 0 1 auto;
         align-items: flex-end;
     }
+}
+
+// A ghosted heading is only the control's hidden name, so it takes no room; the control has the row.
+.ui-field--ghosted .ui-field-compact-row > .ui-field-heading {
+    flex: 0 0 auto;
 }
 
 // The heading is the control's ghost text: the control takes the row.
