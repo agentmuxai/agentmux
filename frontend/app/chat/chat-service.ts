@@ -21,6 +21,7 @@ import type { ChatMessage } from "@/types/rpc/ChatMessage";
 import type { ChatPrincipal } from "@/types/rpc/ChatPrincipal";
 import { ChatNotifier, type ChatToast } from "./chat-notify";
 import { ChatPresenceStore, PresenceReporter, TypingSender } from "./chat-presence";
+import { startChatAttachments } from "./chat-attachment-slots";
 import { conversationInViewAndFocused } from "./chat-visibility";
 
 /** How long a chat toast stays. */
@@ -127,6 +128,7 @@ export function startChat(): () => void {
     // The event names the conversation only; a conversation this window shows is asked again (a burst is asked once).
     stops.push(onMuxEvent(WpsEvent.ChatPresence, (event) => askAgain(event.conversation)));
     stops.push(startReporting());
+    stops.push(startChatAttachments());
     stops.push(startTypingExpiry());
     started = () => {
         for (const stop of stops.splice(0)) stop();

@@ -89,7 +89,7 @@ export function pastedFileName(file: File, now = new Date()): string {
 }
 
 /** POST one file to the upload route; resolves with its stored info. */
-async function uploadFile(file: File, name: string): Promise<AttachmentInfo> {
+export async function uploadFile(file: File, name: string): Promise<AttachmentInfo> {
     const res = await fetch(`${getWebServerEndpoint()}/api/v1/attachments/upload?name=${encodeURIComponent(name)}`, {
         method: "POST",
         headers: authHeaders(),
