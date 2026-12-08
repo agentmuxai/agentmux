@@ -37,6 +37,7 @@ function renderBar(opts: { loading?: () => boolean; reload?: () => Promise<void>
     });
     const model = {
         loadingAtom: opts.loading ?? (() => false),
+        answeringAtom: () => false,
         blockId: "block-1",
         urlAtom: () => "https://example.com/",
         titleAtom: () => "Example",

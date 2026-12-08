@@ -30,7 +30,7 @@ const rule = (selector: string): string => {
 describe("LoadMark", () => {
     it("is the mark in a slot that is always there, lit while the model loads", () => {
         const [loading, setLoading] = createSignal(false);
-        const { container } = render(() => <LoadMark model={{ loadingAtom: loading } as never} />);
+        const { container } = render(() => <LoadMark model={{ loadingAtom: loading, answeringAtom: () => false } as never} />);
         const mark = container.querySelector(".browser-load-mark")!;
         expect(mark.querySelector("svg")).not.toBeNull();
         expect(mark.getAttribute("aria-hidden")).toBe("true");
@@ -38,6 +38,17 @@ describe("LoadMark", () => {
         setLoading(true);
         expect(mark.classList.contains("is-loading")).toBe(true);
         setLoading(false);
+        expect(mark.classList.contains("is-loading")).toBe(false);
+    });
+
+    it("is also lit while an answer to the pane's request is on its way (#49553)", () => {
+        const [answering, setAnswering] = createSignal(false);
+        const { container } = render(() => <LoadMark model={{ loadingAtom: () => false, answeringAtom: answering } as never} />);
+        const mark = container.querySelector(".browser-load-mark")!;
+        expect(mark.classList.contains("is-loading")).toBe(false);
+        setAnswering(true);
+        expect(mark.classList.contains("is-loading")).toBe(true);
+        setAnswering(false);
         expect(mark.classList.contains("is-loading")).toBe(false);
     });
 });

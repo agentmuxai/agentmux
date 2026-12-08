@@ -16,7 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::json;
 
-use super::classify::{classify_from, old_host, Classified};
+use super::classify::{classify_from, known_old_host, note_excused, old_host, Classified};
 use crate::backend::lan::gate::{verdict, PeerState, Surface, Verdict, NOT_PAIRED};
 use crate::backend::reactive::types::LanOrigin;
 use crate::server::{AppState, ReactiveAuthVia};
@@ -72,6 +72,24 @@ fn route_of(method: &Method, path: &str) -> Option<Route> {
     }
 }
 
+/// What a request with no envelope is told: its AgentMux is older than the gate. The sentence a person on the sending machine reads.
+fn no_envelope_why() -> String {
+    let v = env!("CARGO_PKG_VERSION");
+    format!("its AgentMux sends no install envelope (it is older than {v}): update it to AgentMux {v} or newer, or pair it")
+}
+
+/// The answer to a refused remote operation. A sender older than the gate reads a body only on a 2xx and shows any other status as
+/// "that machine answered 403", so the refusal is a 200 carrying a refused result (`status`, `refused_reason`, `result.message`) in the
+/// shape every remote operation answers in, and the sentence says why. The keys of [`forbidden`] stay for anything that reads those.
+fn refused_op(install_id: &str, reason: &str) -> Response {
+    super::refusals::note(install_id, reason);
+    Json(json!({
+        "status": "refused", "refused_reason": "not_paired", "result": { "message": reason }, "audit_id": "",
+        "success": false, "error": reason, "reason": "not_paired"
+    }))
+    .into_response()
+}
+
 pub(crate) fn forbidden(install_id: &str, reason: &str) -> Response {
     super::refusals::note(install_id, reason);
     (StatusCode::FORBIDDEN, Json(json!({ "success": false, "error": reason, "reason": "not_paired" }))).into_response()
@@ -82,6 +100,7 @@ fn unproven(origin: &LanOrigin) -> Classified {
     match origin {
         LanOrigin::OldHost => Classified { state: PeerState::Legacy, why: String::new(), pairing: None },
         LanOrigin::Refused(why) => Classified { state: PeerState::Unpaired, why: (*why).to_string(), pairing: None },
+        LanOrigin::NoEnvelope => Classified { state: PeerState::Unpaired, why: no_envelope_why(), pairing: None },
         _ => Classified { state: PeerState::Unpaired, why: String::new(), pairing: None },
     }
 }
@@ -106,6 +125,16 @@ pub(crate) async fn gate(State(state): State<AppState>, req: Request<Body>, next
     // No envelope is covered only for a host from before envelopes, told apart by what its own address announces.
     let origin = match origin {
         LanOrigin::NoEnvelope if old_host(&state, peer_ip) => LanOrigin::OldHost,
+        // An own host that has not upgraded sends none and announces an install id: kept working for the grace, on the routes that were open
+        // before the gate (remote operations, files, names and the fleet feed), and only if this machine trusted that install before its own
+        // upgrade (section 10). Everything else with no envelope is unproven.
+        LanOrigin::NoEnvelope if route.surface.is_some() || route.fleet => match known_old_host(&state, peer_ip).await {
+            Some((install, version)) => {
+                let _ = note_excused(&install, &version, agentmux_common::time::now_secs());
+                LanOrigin::OldHost
+            }
+            None => LanOrigin::NoEnvelope,
+        },
         other => other,
     };
     // The one question about the install the envelope proves; every later check of this request reads the answer kept.
@@ -118,7 +147,7 @@ pub(crate) async fn gate(State(state): State<AppState>, req: Request<Body>, next
     if let Some(surface) = route.surface {
         if let Verdict::Refuse(reason) = verdict(classified.state, surface) {
             let reason = if classified.state == PeerState::Unpaired && !classified.why.is_empty() { format!("{NOT_PAIRED}: {}", classified.why) } else { reason.to_string() };
-            return forbidden(&id, &reason);
+            return if surface == Surface::RemoteOp { refused_op(&id, &reason) } else { forbidden(&id, &reason) };
         }
         // Another person's machine is listed, and answered only with what is shared with it. Nothing filters the answer of
         // these routes yet, so until sharing does, it is answered with nothing.
