@@ -124,3 +124,30 @@ async fn a_tab_in_a_workspace_that_is_gone_is_refused_with_the_reason() {
     let error = host.create_tab("t".into(), Meta::new()).await.unwrap_err();
     assert!(error.0.starts_with("tmux: create tab"), "{error}");
 }
+
+#[tokio::test]
+async fn the_last_tab_of_a_workspace_is_replaced_by_a_blank_one_when_it_goes() {
+    let state = test_state();
+    let events = crate::server::service::dispatch_to_reducer(&state, Command::CreateWorkspace { name: "only".into() }).await;
+    for event in &events {
+        crate::persist_subscriber::apply_event_to_mstore(event, &state.mstore).unwrap();
+    }
+    let workspace_id = events
+        .iter()
+        .find_map(|e| match e {
+            Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
+            _ => None,
+        })
+        .expect("a workspace");
+    let host = TmuxHost::new(state.clone(), workspace_id.clone());
+    let tab_id = host.create_tab("mirrored".into(), Meta::new()).await.unwrap();
+    let count = |state: &AppState| state.srv_state.try_lock().unwrap().workspaces[&workspace_id].tab_ids.clone();
+    let tabs_before = count(&state);
+    assert_eq!(tabs_before, vec![tab_id.clone()], "the mirrored tab is the only one");
+
+    host.delete_tab(tab_id.clone()).await.unwrap();
+
+    let tabs = count(&state);
+    assert_eq!(tabs.len(), 1, "{tabs:?}");
+    assert_ne!(tabs[0], tab_id, "a blank tab took its place");
+}

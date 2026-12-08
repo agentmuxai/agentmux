@@ -145,6 +145,16 @@ impl MirrorHost for TmuxHost {
     fn delete_tab(&self, tab_id: String) -> HostFuture<()> {
         let (state, workspace_id) = (self.state.clone(), self.workspace_id.clone());
         Box::pin(async move {
+            // A workspace keeps its last tab, and the mirrored ones may be all it has: a blank tab
+            // takes their place, as it would if the person closed them.
+            let only_tab = {
+                let s = state.srv_state.lock().await;
+                s.workspaces.get(&workspace_id).is_some_and(|w| w.tab_ids.len() == 1 && w.tab_ids[0] == tab_id)
+            };
+            if only_tab {
+                let command = Command::CreateTab { workspace_id: workspace_id.clone(), name: String::new() };
+                apply(&state, command, "tmux: blank tab").await?;
+            }
             crate::sagas::delete_tab::run(&state, workspace_id, tab_id)
                 .await
                 .map(|_| ())

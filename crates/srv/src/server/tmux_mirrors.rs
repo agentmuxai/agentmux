@@ -6,6 +6,7 @@
 //! detaching ends both and leaves the session running in tmux.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use super::tmux_host::TmuxHost;
@@ -21,7 +22,8 @@ use crate::backend::tmux_control::{
 
 #[derive(Default)]
 struct Registry {
-    attached: HashMap<SessionKey, MirrorHandle>,
+    /// Each mirror with the number of its attach, so the end of an old one never removes a newer one.
+    attached: HashMap<SessionKey, (u64, MirrorHandle)>,
     /// Why the last mirror of a session ended on its own, until it is attached again.
     ended: HashMap<SessionKey, String>,
 }
@@ -30,6 +32,9 @@ fn registry() -> &'static Mutex<Registry> {
     static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
     REGISTRY.get_or_init(Mutex::default)
 }
+
+/// The number of the next attach.
+static ATTACHES: AtomicU64 = AtomicU64::new(1);
 
 fn lock() -> std::sync::MutexGuard<'static, Registry> {
     registry().lock().unwrap_or_else(|e| e.into_inner())
@@ -107,6 +112,10 @@ pub(crate) async fn attach(state: &AppState, req: TmuxSessionReq) -> Result<Tmux
     if req.workspace_id.is_empty() {
         return Err("tmux.attach needs the workspace the tabs go to".to_string());
     }
+    // A mirror whose workspace is gone would run with no tabs and still count as attached.
+    if !state.srv_state.lock().await.workspaces.contains_key(&req.workspace_id) {
+        return Err(format!("the workspace {} was not found", req.workspace_id));
+    }
     let key = SessionKey::new(req.connection.clone(), req.session.clone());
     if lock().attached.contains_key(&key) {
         return Ok(TmuxSessionResult { changed: false });
@@ -118,15 +127,21 @@ pub(crate) async fn attach(state: &AppState, req: TmuxSessionReq) -> Result<Tmux
         .map_err(|_| format!("the tmux session {} is already attached", req.session))?;
     let host = Arc::new(TmuxHost::new(state.clone(), req.workspace_id));
     let (mirror, task) = spawn_mirror(host, key.clone(), handle, events);
+    let attach_number = ATTACHES.fetch_add(1, Ordering::Relaxed);
     {
         let mut registry = lock();
         registry.ended.remove(&key);
-        registry.attached.insert(key.clone(), mirror);
+        registry.attached.insert(key.clone(), (attach_number, mirror));
     }
     tokio::spawn(async move {
         let reason = task.await.unwrap_or(EndReason::Abandoned);
         let mut registry = lock();
-        registry.attached.remove(&key);
+        // Only this attach's own entry: a detach took it already, and a new attach may hold the key.
+        if registry.attached.get(&key).is_some_and(|(n, _)| *n == attach_number) {
+            registry.attached.remove(&key);
+        } else if registry.attached.contains_key(&key) {
+            return;
+        }
         match say(&reason) {
             Some(why) => {
                 tracing::info!(session = %key.session, "tmux mirror ended: {why}");
@@ -140,10 +155,12 @@ pub(crate) async fn attach(state: &AppState, req: TmuxSessionReq) -> Result<Tmux
     Ok(TmuxSessionResult { changed: true })
 }
 
-/// `tmux.detach`: stops mirroring; the session keeps running.
+/// `tmux.detach`: stops mirroring; the session keeps running. It works with `tmux:control` off too, so
+/// a mirror can be stopped after the setting is turned off. The key is free at once: the mirror takes
+/// its tabs away in the background, and an attach right after is a new mirror.
 pub(crate) fn detach(req: TmuxSessionReq) -> TmuxSessionResult {
     let key = SessionKey::new(req.connection, req.session);
-    let was = lock().attached.contains_key(&key);
+    let was = lock().attached.remove(&key).is_some();
     global_manager().detach(&key);
     TmuxSessionResult { changed: was }
 }
@@ -152,7 +169,7 @@ pub(crate) fn detach(req: TmuxSessionReq) -> TmuxSessionResult {
 pub(crate) fn command(connection: &str, session: &str, command: MirrorCommand) -> bool {
     let key = SessionKey::new(connection, session);
     match lock().attached.get(&key) {
-        Some(mirror) => {
+        Some((_, mirror)) => {
             mirror.send(command);
             true
         }
