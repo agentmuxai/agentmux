@@ -59,10 +59,13 @@ impl Store {
         conversation_of(&conn, conversation, &ChatPrincipal { kind, id, name: String::new() })
     }
 
-    /// The id of the newest message of a conversation, for a copy that asks its home for what came after it.
+    /// The id of the newest message of a conversation that the home has (one that is `delivered`: not one of this machine's own still waiting for the
+    /// home, or that failed), for a copy that asks its home for what came after it.
     pub fn chat_last_message_id(&self, conversation: &str) -> Result<Option<String>, ChatError> {
         let conn = self.conn().lock().unwrap();
-        Ok(conn.query_row("SELECT id FROM chat_message WHERE conversation = ?1 ORDER BY seq DESC LIMIT 1", params![conversation], |r| r.get(0)).optional()?)
+        Ok(conn
+            .query_row("SELECT id FROM chat_message WHERE conversation = ?1 AND state = 'delivered' ORDER BY seq DESC LIMIT 1", params![conversation], |r| r.get(0))
+            .optional()?)
     }
 
     /// The copies this machine keeps: each conversation and the install that is its home.

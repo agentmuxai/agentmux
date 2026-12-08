@@ -275,3 +275,21 @@ async fn the_picker_lists_people_of_other_machines_and_says_which_can_be_chatted
     assert_eq!(result.members[0].state, ChatPresenceState::Offline);
     assert_eq!(result.members[1].state, ChatPresenceState::Online);
 }
+
+#[tokio::test]
+async fn a_sync_with_a_cursor_the_home_does_not_know_brings_everything_and_the_copy_asks_from_what_the_home_has() {
+    let state = crate::server::tests::test_state();
+    let id = started_here(&state);
+    say(&state, &id, "01-A", "one", 10);
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let unknown = serve_sync(&state, &bob, &ids_of(ME, &bob), &id, Some("01-NEVER-THERE"));
+    assert!(unknown.ok, "an unknown cursor is not a failure: {}", unknown.why);
+    assert_eq!(unknown.messages.len(), 1);
+    // In a copy, a message of mine that the home never took is not where the next sync starts from.
+    copy_of(&state, "COPY1", "install-bob");
+    apply(&state, &bob, &ids_of(ME, &bob), WireOp::Msg { v: WIRE_VERSION, message: message("01-HOME-1", "COPY1", "loc:cy", "from the home") }).unwrap();
+    let own = NewMessage { body: "never arrived".into(), id: Some("01-ME-9".into()), sending: true, ..Default::default() };
+    let (mine, _) = state.mstore.chat_post("COPY1", &local_person(), &own, 50).unwrap();
+    state.mstore.chat_message_state_set(&mine.id, ChatMessageState::Failed).unwrap();
+    assert_eq!(state.mstore.chat_last_message_id("COPY1").unwrap().as_deref(), Some("01-HOME-1"));
+}

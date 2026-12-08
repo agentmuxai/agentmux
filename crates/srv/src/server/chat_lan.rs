@@ -431,11 +431,20 @@ fn serve_sync(state: &AppState, peer: &Pairing, ids: &Ids, conversation: &str, a
         return WireAnswer::no("this machine does not keep that conversation");
     }
     let Some(author) = ids.author(&peer.person_name) else { return WireAnswer::no("that machine has no person") };
+    // Only a conversation that is not there, or one the asker is not in, is "gone": a store that fails is trouble that passes, and a copy
+    // told it is gone is dropped with its history.
     let conv = match state.mstore.chat_conversation_for(conversation, &author) {
         Ok(c) if c.kind != ChatConversationKind::System => c,
-        _ => return WireAnswer::gone(),
+        Ok(_) | Err(ChatError::NotFound(_) | ChatError::NotMember) => return WireAnswer::gone(),
+        Err(e @ ChatError::Store(_)) => return WireAnswer::later(e.to_string()),
+        Err(e) => return WireAnswer::no(e.to_string()),
     };
+    // A cursor the home does not know (a message of the copy's that never got there) is no reason to bring nothing: the whole of what the member may see.
     let page = match state.mstore.chat_read(conversation, &author, None, after, Some(SYNC_PAGE)) {
+        Err(ChatError::NotFound(_)) if after.is_some() => state.mstore.chat_read(conversation, &author, None, None, Some(SYNC_PAGE)),
+        other => other,
+    };
+    let page = match page {
         Ok(page) => page,
         Err(e @ ChatError::Store(_)) => return WireAnswer::later(e.to_string()),
         Err(e) => return WireAnswer::no(e.to_string()),
