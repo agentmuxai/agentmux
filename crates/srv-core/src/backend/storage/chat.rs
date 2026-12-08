@@ -86,6 +86,15 @@ pub(crate) const SCHEMA: &str = "
         kind    TEXT NOT NULL DEFAULT 'file',
         PRIMARY KEY (message, hash)
     );
+    CREATE TABLE IF NOT EXISTS chat_outbox (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        install_id TEXT NOT NULL,
+        payload    TEXT NOT NULL,
+        message    TEXT,
+        created    INTEGER NOT NULL,
+        tries      INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_chat_outbox_install ON chat_outbox(install_id, id);
     CREATE VIRTUAL TABLE IF NOT EXISTS chat_search USING fts5(body, content='chat_message', content_rowid='seq', tokenize='unicode61 remove_diacritics 2');
     CREATE TRIGGER IF NOT EXISTS chat_search_insert AFTER INSERT ON chat_message BEGIN
         INSERT INTO chat_search(rowid, body) VALUES (new.seq, new.body);
@@ -136,7 +145,16 @@ pub struct NewMessage {
     pub attachments: Vec<ChatAttachmentRef>,
     /// What brought it in when it was not typed in the pane (`chat` for a jekt, a drone id).
     pub via: Option<String>,
+    /// The id the author's own machine gave it, when it comes from another machine (a retry stores nothing twice). Made here otherwise.
+    pub id: Option<String>,
+    /// When the author's machine wrote it, when it comes from another machine; never later than a few minutes from now.
+    pub created: Option<i64>,
+    /// Stored as `sending`: it waits for the conversation's home to take it (the home is another machine).
+    pub sending: bool,
 }
+
+/// How far ahead of this machine's clock a message from another machine may be dated.
+const MAX_CLOCK_AHEAD_MS: i64 = 5 * 60 * 1000;
 
 /// A page of a conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -325,6 +343,9 @@ impl Store {
         if client_id.is_some_and(|c| c.chars().count() > MAX_CLIENT_ID_CHARS) {
             return Err(ChatError::Invalid(format!("a client id is at most {MAX_CLIENT_ID_CHARS} characters")));
         }
+        if new.id.as_deref().is_some_and(|i| !valid_hash(i)) {
+            return Err(ChatError::Invalid("a message id is letters, digits, dashes and underscores".to_string()));
+        }
         let mut attachments: Vec<(String, String)> = Vec::new();
         for a in &new.attachments {
             if !valid_hash(&a.hash) {
@@ -336,6 +357,16 @@ impl Store {
         let mut conn = self.conn().lock().unwrap();
         require_visible(&conn, conversation, author)?;
         let tx = conn.transaction()?;
+        if let Some(given) = new.id.as_deref() {
+            let have: Option<String> = tx.query_row("SELECT conversation FROM chat_message WHERE id = ?1", params![given], |r| r.get(0)).optional()?;
+            if let Some(there) = have {
+                tx.commit()?;
+                if there != conversation {
+                    return Err(ChatError::Invalid("that message id is in another conversation".to_string()));
+                }
+                return Ok((message_by_id(&conn, given)?, false));
+            }
+        }
         if let Some(client_id) = client_id {
             let have: Option<String> = tx
                 .query_row(
@@ -358,10 +389,12 @@ impl Store {
                 return Err(ChatError::Invalid("the message you answer is not in this conversation".to_string()));
             }
         }
-        let id = new_message_id();
+        let id = new.id.clone().unwrap_or_else(new_message_id);
+        let created = new.created.map_or(now_ms, |c| c.clamp(0, now_ms + MAX_CLOCK_AHEAD_MS));
+        let state = if new.sending { ChatMessageState::Sending } else { ChatMessageState::Delivered };
         tx.execute(
             "INSERT INTO chat_message (id, conversation, author_kind, author_id, author_name, body, reply_to, created, state, via, client_id, mentions)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'delivered', ?9, ?10, ?11)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?12, ?9, ?10, ?11)",
             params![
                 id,
                 conversation,
@@ -370,10 +403,11 @@ impl Store {
                 author.name,
                 body,
                 new.reply_to,
-                now_ms,
+                created,
                 new.via,
                 client_id,
-                mention_column(&mentions)
+                mention_column(&mentions),
+                state.as_str()
             ],
         )?;
         for (hash, name) in &attachments {
@@ -382,7 +416,7 @@ impl Store {
                 params![id, hash, name, attachment_kind_str(kind_of_name(name))],
             )?;
         }
-        tx.execute("UPDATE chat_conversation SET last_message_at = ?2 WHERE id = ?1", params![conversation, now_ms])?;
+        tx.execute("UPDATE chat_conversation SET last_message_at = MAX(last_message_at, ?2) WHERE id = ?1", params![conversation, created])?;
         // The author has read what they wrote, and a name seen again is kept.
         tx.execute(
             "UPDATE chat_member SET read_seq = (SELECT seq FROM chat_message WHERE id = ?4), name = CASE WHEN ?5 <> '' THEN ?5 ELSE name END
@@ -505,6 +539,7 @@ impl Store {
         let conn = self.conn().lock().unwrap();
         let message = message_by_id(&conn, message_id)?;
         require_visible(&conn, &message.conversation, by)?;
+        reject_shared(&conn, &message.conversation, "editing")?;
         if message.author.key() != by.key() {
             return Err(ChatError::Forbidden("you can edit only your own messages".to_string()));
         }
@@ -521,6 +556,7 @@ impl Store {
         let conn = self.conn().lock().unwrap();
         let message = message_by_id(&conn, message_id)?;
         require_visible(&conn, &message.conversation, by)?;
+        reject_shared(&conn, &message.conversation, "deleting")?;
         let mine = message.author.key() == by.key();
         if !mine && role_in(&conn, &message.conversation, by)? != Some(ChatRole::Owner) {
             return Err(ChatError::Forbidden("you can delete only your own messages, or any in a channel you own".to_string()));
@@ -540,6 +576,7 @@ impl Store {
         let conn = self.conn().lock().unwrap();
         let message = message_by_id(&conn, message_id)?;
         require_visible(&conn, &message.conversation, who)?;
+        reject_shared(&conn, &message.conversation, "reacting to")?;
         if message.deleted {
             return Err(ChatError::Forbidden("a deleted message cannot be reacted to".to_string()));
         }
@@ -577,6 +614,7 @@ impl Store {
         }
         let conn = self.conn().lock().unwrap();
         require_visible(&conn, conversation, by)?;
+        reject_mirror(&conn, conversation)?;
         let kind = conversation_kind(&conn, conversation)?;
         match kind {
             ChatConversationKind::Dm => return Err(ChatError::Forbidden("a direct message is between two; start a group instead".to_string())),
@@ -611,6 +649,7 @@ impl Store {
         let target = ChatPrincipal { kind, id, name: String::new() };
         let conn = self.conn().lock().unwrap();
         require_visible(&conn, conversation, by)?;
+        reject_mirror(&conn, conversation)?;
         match conversation_kind(&conn, conversation)? {
             ChatConversationKind::Dm => return Err(ChatError::Forbidden("a direct message cannot be left".to_string())),
             ChatConversationKind::System => return Err(ChatError::Forbidden("a system conversation has no member list".to_string())),
@@ -671,7 +710,7 @@ fn kind_of_name(name: &str) -> ChatAttachmentKind {
     }
 }
 
-fn insert_member(conn: &Connection, conversation: &str, who: &ChatPrincipal, role: &str, now_ms: i64) -> Result<(), rusqlite::Error> {
+pub(super) fn insert_member(conn: &Connection, conversation: &str, who: &ChatPrincipal, role: &str, now_ms: i64) -> Result<(), rusqlite::Error> {
     // The history from before the join is neither shown to the new member nor counted as unread: both marks start at the
     // newest message there is.
     conn.execute(
@@ -695,7 +734,7 @@ fn dm_between(conn: &Connection, a: &ChatPrincipal, b: &ChatPrincipal) -> Result
     .optional()
 }
 
-fn conversation_kind(conn: &Connection, id: &str) -> Result<ChatConversationKind, ChatError> {
+pub(super) fn conversation_kind(conn: &Connection, id: &str) -> Result<ChatConversationKind, ChatError> {
     let kind: String = conn
         .query_row("SELECT kind FROM chat_conversation WHERE id = ?1", params![id], |r| r.get(0))
         .optional()?
@@ -703,7 +742,41 @@ fn conversation_kind(conn: &Connection, id: &str) -> Result<ChatConversationKind
     ChatConversationKind::parse(&kind).ok_or_else(|| ChatError::Store(format!("unknown conversation kind {kind}")))
 }
 
-fn role_in(conn: &Connection, conversation: &str, who: &ChatPrincipal) -> Result<Option<ChatRole>, ChatError> {
+/// The id of the install that is a conversation's home, when it is not this one (a mirror), else None.
+pub(super) fn home_of(conn: &Connection, conversation: &str) -> Result<Option<String>, ChatError> {
+    let home: Option<String> = conn.query_row("SELECT home_instance FROM chat_conversation WHERE id = ?1", params![conversation], |r| r.get(0)).optional()?;
+    Ok(home.filter(|h| !h.is_empty()))
+}
+
+/// Whether a conversation has a person of another machine in it: a member id the LAN names (`acct_…`, `loc_…`).
+pub(super) fn has_remote_people(conn: &Connection, conversation: &str) -> Result<bool, ChatError> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM chat_member WHERE conversation = ?1 AND kind = 'person' AND (substr(id, 1, 5) = 'acct_' OR substr(id, 1, 4) = 'loc_') LIMIT 1",
+            params![conversation],
+            |_| Ok(true),
+        )
+        .optional()?
+        .unwrap_or(false))
+}
+
+/// A conversation another machine keeps a copy of cannot have a message changed here yet: the copy would not follow.
+fn reject_shared(conn: &Connection, conversation: &str, what: &str) -> Result<(), ChatError> {
+    if home_of(conn, conversation)?.is_some() || has_remote_people(conn, conversation)? {
+        return Err(ChatError::Forbidden(format!("{what} a message is not yet possible in a conversation shared with another machine")));
+    }
+    Ok(())
+}
+
+/// Only a conversation's home changes who is in it (a mirror has no say yet).
+fn reject_mirror(conn: &Connection, conversation: &str) -> Result<(), ChatError> {
+    if home_of(conn, conversation)?.is_some() {
+        return Err(ChatError::Forbidden("only the machine that started this conversation changes who is in it, for now".to_string()));
+    }
+    Ok(())
+}
+
+pub(super) fn role_in(conn: &Connection, conversation: &str, who: &ChatPrincipal) -> Result<Option<ChatRole>, ChatError> {
     let role: Option<String> = conn
         .query_row(
             "SELECT role FROM chat_member WHERE conversation = ?1 AND kind = ?2 AND id = ?3",
@@ -715,7 +788,7 @@ fn role_in(conn: &Connection, conversation: &str, who: &ChatPrincipal) -> Result
 }
 
 /// The conversation exists and `me` may see and write in it: a member, or any principal for a system conversation.
-fn require_visible(conn: &Connection, conversation: &str, me: &ChatPrincipal) -> Result<(), ChatError> {
+pub(super) fn require_visible(conn: &Connection, conversation: &str, me: &ChatPrincipal) -> Result<(), ChatError> {
     if conversation_kind(conn, conversation)? == ChatConversationKind::System {
         return Ok(());
     }
@@ -776,7 +849,7 @@ fn counts(conn: &Connection, conversation: &str, me: &ChatPrincipal) -> Result<(
     Ok(row)
 }
 
-fn conversation_of(conn: &Connection, id: &str, me: &ChatPrincipal) -> Result<ChatConversation, ChatError> {
+pub(super) fn conversation_of(conn: &Connection, id: &str, me: &ChatPrincipal) -> Result<ChatConversation, ChatError> {
     let base = conn
         .query_row(
             "SELECT kind, name, topic, created, last_message_at, retention_days, system_ref FROM chat_conversation WHERE id = ?1",
@@ -853,7 +926,7 @@ fn message_row(conn: &Connection, row: &Row) -> rusqlite::Result<ChatMessage> {
     })
 }
 
-fn message_by_id(conn: &Connection, id: &str) -> Result<ChatMessage, ChatError> {
+pub(super) fn message_by_id(conn: &Connection, id: &str) -> Result<ChatMessage, ChatError> {
     conn.query_row(&format!("SELECT {MESSAGE_COLS} FROM chat_message WHERE id = ?1"), params![id], |r| message_row(conn, r))
         .optional()?
         .ok_or_else(|| ChatError::NotFound("that message".to_string()))

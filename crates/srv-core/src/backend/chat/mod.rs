@@ -12,6 +12,7 @@ pub mod bridge;
 pub mod presence;
 pub mod rules;
 pub mod types;
+pub mod wire;
 
 pub use presence::{
     presence_of_agent, ChatPresenceEntry, ChatPresenceEvent, ChatPresenceResult, ChatPresenceState, ChatTypingEntry, CommandChatPresenceData,

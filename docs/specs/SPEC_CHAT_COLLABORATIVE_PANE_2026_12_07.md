@@ -156,6 +156,27 @@ of section 4.3 (the person's direct message to one agent, typed in their own pan
 A message never shows as delivered before a tier took it; "sending", "held", "delivered" and "failed" are the jekt
 states, with the same sender notice.
 
+#### 3.4.4 The LAN tier as built (PR 10a)
+
+What the first LAN build guarantees, and what it leaves for 10b and 10c.
+
+- **Only a code pairing carries Chat.** A conversation with a person of another machine is sealed to that machine
+  (`lan_seal`), so both machines must be paired by a code. A machine that is only on the same account, or confirmed by hand,
+  has no sealing key: Chat says so and sends nothing, never unsealed.
+- **Who speaks is who the pairing says.** A request is signed by its install; the person it speaks as is the one that
+  install's pairing names, never one the payload names. A peer's own machine (the same person) speaks as the local person.
+- **The home orders a conversation; the others keep copies.** The machine that starts a conversation is its home. A member's
+  machine posts to the home; the home stores the message and tells every other machine that holds a copy. A copy accepts
+  messages and member lists only from its home; the home cannot write a message as the local person.
+- **A message says where it is.** A message of mine in a copy is `sending` until the home takes it, `held` while the home
+  does not answer (it is kept in an outbox that survives a restart and is retried; after a day it is `failed`), and
+  `delivered` when the home has it.
+- **People only.** An agent's or a drone's words, and an agent or drone as a member, stay on the machine they are on. A
+  message from another machine never reaches an agent's context: no jekt is made for it.
+- **Not yet (10b, 10c):** editing, deleting and reacting to a message in a conversation another machine has a part in; a
+  member changing who is in a copy (only the home does); catching up after a gap; a direct message without a home (a direct
+  message has its starter as home for now); attachments over the LAN (they are not sent); proposing a new home.
+
 ### 3.5 Agents in chat (cost and loops)
 
 - An agent sees a conversation only through an explicit read (`Chat read`) or because a message **addressed** it (a
