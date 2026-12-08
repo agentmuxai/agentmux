@@ -4,6 +4,22 @@
 import { describe, expect, it } from "vitest";
 import { FIREWALL_MESSAGES, firewallMessage, resolveLanIndicator } from "./lan-indicator";
 
+describe("a LAN diamond that is searching", () => {
+    it("runs the highlight only while on, with nothing wrong and no peer yet, and says so", () => {
+        const searching = resolveLanIndicator({ enabled: true, peerCount: 0 });
+        expect(searching.searching).toBe(true);
+        expect(searching.label).toBe("LAN discovery on — searching for other computers");
+    });
+
+    it("does not run it when LAN is off, a peer is found, or something is wrong", () => {
+        expect(resolveLanIndicator({ enabled: false, peerCount: 0 }).searching).toBe(false);
+        expect(resolveLanIndicator({ enabled: true, peerCount: 2 }).searching).toBe(false);
+        expect(resolveLanIndicator({ enabled: true, peerCount: 0, error: "no socket" }).searching).toBe(false);
+        expect(resolveLanIndicator({ enabled: true, peerCount: 0, discoverability: "undiscoverable" }).searching).toBe(false);
+        expect(resolveLanIndicator({ enabled: true, peerCount: 0, firewall: "blocked" }).searching).toBe(false);
+    });
+});
+
 describe("resolveLanIndicator", () => {
     it("shows the accent-filled diamond when real peers exist", () => {
         const r = resolveLanIndicator({ enabled: true, peerCount: 2 });

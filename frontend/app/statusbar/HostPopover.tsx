@@ -14,7 +14,7 @@ import { createEffect, createSignal, onCleanup, Show, untrack, type JSX } from "
 import { resolveLanIndicator } from "./lan-indicator";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { useMuxBusStatus } from "@/app/view/accounts/AgentMuxConnectPanel";
-import { isMuxBusSessionOk, muxbusNeedsSignInAgain } from "@/app/view/accounts/muxbus-session";
+import { LanDiamond, MuxBusDot } from "./ConnectIndicators";
 import { PairDevicePanel } from "./PairDevicePanel";
 import { sameMachine } from "./same-machine";
 import { StatusChip } from "./StatusChip";
@@ -110,13 +110,7 @@ const HostPopover = (): JSX.Element => {
         const timer = window.setInterval(() => void muxbus.refresh(), 60_000);
         onCleanup(() => window.clearInterval(timer));
     });
-    const muxbusOk = () => isMuxBusSessionOk(muxbus.status());
-    const muxbusTip = () =>
-        muxbusOk()
-            ? "MuxBus connected"
-            : muxbusNeedsSignInAgain(muxbus.status())
-              ? "MuxBus sign-in no longer works — click to sign in again"
-              : "MuxBus not connected — click for details and sign in";
+
 
     const lanInstances = lanInstancesAtom;
     const lanCount = () => lanInstances().length;
@@ -169,29 +163,10 @@ const HostPopover = (): JSX.Element => {
                 <span class="status-hostname">
                     {getHostName()}
                 </span>
-                {/* Three states, always one of them rendered — see
-                    docs/retro/retro-lan-diamond-vanished-after-self-peer-fix-2026-09-06.md.
-                    Peer-count alone used to drive this, so the indicator
-                    disappeared entirely once #3025 stopped an instance
-                    discovering ITSELF as a phantom peer: a lone instance with
-                    discovery genuinely on then looked identical to one with it
-                    off. Enabled-but-idle and off are distinct facts and each
-                    now has its own glyph. */}
-                <span
-                    class="status-lan-diamond"
-                    classList={{ [`status-lan-diamond--${lanIndicator().state}`]: true }}
-                    data-tip={lanIndicator().label}
-                    aria-label={lanIndicator().label}
-                >
-                    {lanIndicator().glyph}
-                </span>
+                {/* Always one of several states (ConnectIndicators.tsx). */}
+                <LanDiamond indicator={lanIndicator()} />
                 <Show when={showMuxbusCloud() && muxbus.isConfigured() && muxbus.status() !== null}>
-                    <span
-                        class="status-muxbus-dot"
-                        classList={{ "status-muxbus-dot--ok": muxbusOk() }}
-                        data-tip={muxbusTip()}
-                        aria-label={muxbusOk() ? "MuxBus connected" : "MuxBus not connected"}
-                    />
+                    <MuxBusDot muxbus={muxbus} />
                 </Show>
             </StatusChip>
             <Show when={popoverOpen()}>

@@ -50,7 +50,7 @@
     "frontend/app/statusbar/GpuStatus.tsx": 1,
     "frontend/app/statusbar/HealthNotices.tsx": 1,
     "frontend/app/statusbar/host-popover-parts.tsx": 24,
-    "frontend/app/statusbar/HostPopover.tsx": 4,
+    "frontend/app/statusbar/HostPopover.tsx": 2,
     "frontend/app/statusbar/InstancePanel.tsx": 3,
     "frontend/app/statusbar/InstancePanelRows.tsx": 1,
     "frontend/app/statusbar/InstancePanelSections.tsx": 3,

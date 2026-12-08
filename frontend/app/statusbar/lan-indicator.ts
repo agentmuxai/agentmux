@@ -132,9 +132,16 @@ export interface LanIndicator {
     glyph: "◆" | "◇";
     /** Reused for both the tooltip and the accessible name. */
     label: string;
+    /** On, with nothing wrong and no peer found yet: the status bar runs a highlight along the diamond. */
+    searching: boolean;
 }
 
 export function resolveLanIndicator(input: LanIndicatorInput): LanIndicator {
+    const described = describeLanIndicator(input);
+    return { ...described, searching: described.state === "idle" };
+}
+
+function describeLanIndicator(input: LanIndicatorInput): Omit<LanIndicator, "searching"> {
     // Off wins outright: the user turned it off, so a stale error from a
     // previous attempt is not something to nag about.
     if (!input.enabled) {
@@ -192,5 +199,5 @@ export function resolveLanIndicator(input: LanIndicatorInput): LanIndicator {
     if (input.error) {
         return { state: "error", glyph: "◇", label: `LAN discovery failed: ${input.error}` };
     }
-    return { state: "idle", glyph: "◇", label: "LAN discovery on — no peers found" };
+    return { state: "idle", glyph: "◇", label: "LAN discovery on — searching for other computers" };
 }

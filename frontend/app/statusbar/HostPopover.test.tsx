@@ -315,6 +315,34 @@ describe("MuxBus Cloud visibility setting", () => {
         expect(screen.getByText("narko")).toBeInTheDocument();
     });
 
+    it("trigger: a highlight runs along the LAN diamond while LAN is on and searching, and not when it is off", () => {
+        settingsMock.mockReturnValue({ "network:lan_discovery": true });
+        const on = renderTrigger(signedIn);
+        const diamond = on.container.querySelector(".status-lan-diamond") as HTMLElement;
+        expect(diamond.querySelector(".status-connecting-ring")).not.toBeNull();
+        expect(diamond.getAttribute("aria-label")).toBe("LAN discovery on — searching for other computers");
+        cleanup();
+        settingsMock.mockReturnValue({ "network:lan_discovery": false });
+        const off = renderTrigger(signedIn);
+        expect(off.container.querySelector(".status-lan-diamond .status-connecting-ring")).toBeNull();
+    });
+
+    it("trigger: a highlight runs around the cloud dot while it signs in or reconnects, and not when connected or signed out", () => {
+        const dot = (c: HTMLElement) => c.querySelector(".status-muxbus-dot") as HTMLElement;
+        const signingIn = renderTrigger({ ...signedIn, loading: () => true, status: () => ({ connected: false, valid: false, needsReauth: false, email: "" }) });
+        expect(dot(signingIn.container).querySelector(".status-connecting-ring")).not.toBeNull();
+        expect(dot(signingIn.container).getAttribute("aria-label")).toBe("Connecting to AgentMux Cloud");
+        cleanup();
+        const linkDown = renderTrigger({ ...signedIn, status: () => ({ connected: false, valid: true, needsReauth: false, email: "me@example.com" }) });
+        expect(dot(linkDown.container).querySelector(".status-connecting-ring")).not.toBeNull();
+        cleanup();
+        const connected = renderTrigger(signedIn);
+        expect(dot(connected.container).querySelector(".status-connecting-ring")).toBeNull();
+        cleanup();
+        const signedOut = renderTrigger({ ...signedIn, status: () => ({ connected: false, valid: false, needsReauth: false, email: "" }) });
+        expect(dot(signedOut.container).querySelector(".status-connecting-ring")).toBeNull();
+    });
+
     it("trigger: does not poll the cloud status while hidden", () => {
         vi.useFakeTimers();
         settingsMock.mockReturnValue({ "statusbar:showmuxbuscloud": false });
