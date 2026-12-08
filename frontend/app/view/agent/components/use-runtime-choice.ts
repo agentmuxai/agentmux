@@ -33,8 +33,9 @@ export function useRuntimeChoice(
     template: AgentDefinition,
     draft: CreateDraft,
     providerId: Accessor<string>,
+    nativeOnly = false
 ): RuntimeChoice {
-    const containerSupported = createMemo(() => getCliCatalogEntry(providerId())?.containerSupported ?? true);
+    const containerSupported = createMemo(() => !nativeOnly && (getCliCatalogEntry(providerId())?.containerSupported ?? true));
     // The shared toolchain-capabilities store (a daemon ping), so this can
     // never disagree with the Toolchain or the launch pre-flight about Docker
     // (#1576; RETRO_DOCKER_DETECTION_DIVERGENCE_2026_07_04.md).

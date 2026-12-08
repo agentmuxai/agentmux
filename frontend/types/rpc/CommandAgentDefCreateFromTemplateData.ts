@@ -75,4 +75,11 @@ model_vendor_base_url?: string,
  * template's own. Any other image is refused here (an agent's own image is set by editing its definition).
  * Ignored for a native agent.
  */
-container_image?: string, };
+container_image?: string, 
+/**
+ * Which copy of the harness's CLI the new agent runs: `"managed"` (AgentMux's own, the default when absent) or
+ * `"system"` (the copy on this computer's PATH, which AgentMux never changes or installs). The picker's
+ * "On this computer (Omarchy)" group sends `"system"`. A native agent only. Kept beside the definition
+ * (`Store::agent_cli_source_get`), so an agent with no value runs the managed copy.
+ */
+cli_source?: string, };

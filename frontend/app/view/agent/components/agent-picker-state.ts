@@ -12,6 +12,7 @@ import { type AgentSortOption } from "./AgentPickerFilterBar";
 import { useAgentDefinitions, useInstanceOpenDefinitions } from "./agent-definition-hooks";
 import { useInstallStates } from "./agent-picker-install";
 import { createPickerLaunch } from "./agent-picker-launch";
+import { createOmarchy } from "./agent-picker-omarchy";
 import { createPrereqs } from "./agent-picker-prereqs";
 import { usePickerReadiness } from "./agent-picker-readiness";
 import { loadStoredSort, storeSort } from "./agent-picker-sort";
@@ -54,6 +55,8 @@ export function createAgentPicker(props: AgentPickerProps) {
         install,
         clearNodejsError: () => launch.setNodejsError(null),
     });
+    // "On this computer (Omarchy)": only on Omarchy (srv answers not present anywhere else).
+    const omarchy = createOmarchy(templates.offered);
     const launch = createPickerLaunch(props, { agents, refreshOpenDefinitions, forgetTemplate: templates.forgetTemplate });
 
     // Per-pane zoom — read `term:zoom` from block meta and apply CSS
@@ -65,7 +68,7 @@ export function createAgentPicker(props: AgentPickerProps) {
     const zoomFactor = createMemo(() => readZoom(block()?.meta));
     return {
         filterQuery, setFilterQuery, sortBy, setSortBy, agents, definitionsLoading, readiness, pickerReadiness,
-        openDefinitions, openLocations, resolveOpenDefinitions, install, prereqs, templates, launch, zoomFactor,
+        openDefinitions, openLocations, resolveOpenDefinitions, install, prereqs, templates, omarchy, launch, zoomFactor,
     };
 }
 

@@ -377,6 +377,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "notify.focus",
     "notify.takeactivation",
     "notify.test",
+    "omarchy.detect",
     "openinshell",
     "pane.activateTab",
     "pane.confirm.decide",

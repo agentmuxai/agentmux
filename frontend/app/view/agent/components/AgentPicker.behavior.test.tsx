@@ -56,6 +56,11 @@ vi.mock("./agent-picker-templates", () => ({
         return h.fake.templates;
     },
 }));
+// Not Omarchy here: the group never shows and no card is labelled (the Omarchy group has its own tests).
+vi.mock("./agent-picker-omarchy", () => ({
+    createOmarchy: () => ({ entries: () => [], providers: () => new Set<string>() }),
+    omarchyTags: () => [],
+}));
 vi.mock("./agent-picker-launch", () => ({
     createPickerLaunch: (props: { model: { blockId: string } }, d: { forgetTemplate: (id: string) => void }) => {
         log(`createPickerLaunch ${props.model.blockId}`);
@@ -220,6 +225,8 @@ function fake(init: { agents?: any[]; loading?: boolean; zoom?: number } = {}) {
             shownTemplates: shown,
             installedKnown: () => true,
             openTemplate,
+            openGroup: () => null,
+            offered: () => [],
             closePanel: () => (log("closePanel"), setOpenTemplate(null)),
             handleTemplateSelect: (a: { id: string }) => (log(`handleTemplateSelect ${a.id}`), setOpenTemplate(a.id)),
             handleTemplateContextMenu: press("handleTemplateContextMenu"),

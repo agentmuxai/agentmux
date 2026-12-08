@@ -686,6 +686,7 @@ mod tests {
             agent_type: None,
             model_vendor_base_url: None,
             container_image: None,
+            cli_source: None,
         };
         let made = crate::server::agent_handlers::create_from_template(
             &state.mstore,

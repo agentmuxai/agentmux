@@ -393,7 +393,7 @@ pub(super) async fn open_agent_inner(
     };
 
     // 5. Resolve the CLI path (see `resolve_cli_path`).
-    let resolved_cli_path = steps::resolve_cli_path(provider).await?;
+    let resolved_cli_path = steps::resolve_cli_path(&mstore, &agent.id, provider).await?;
 
     // 6. Build metadata
     let controller_type = steps::open_controller_type(&agent, provider)?;

@@ -86,7 +86,16 @@ pub(super) async fn admit_open(state: &AppState, agent: &AgentDefinition) -> Res
 }
 
 /// Step 5: the provider's CLI on disk, installing the pinned version when it is missing.
-pub(super) async fn resolve_cli_path(provider: &providers::ProviderConfig) -> Result<String, String> {
+pub(super) async fn resolve_cli_path(mstore: &Store, agent_id: &str, provider: &providers::ProviderConfig) -> Result<String, String> {
+    // An agent made to run the copy on this computer gets that copy or an error: never AgentMux's own, never an install.
+    if mstore.agent_cli_source_get(agent_id) == crate::backend::storage::agent_cli_source::AgentCliSource::System {
+        return crate::server::cli_handlers::locate_system_cli(provider.id).await.map(|found| found.path).ok_or_else(|| {
+            format!(
+                "CLI_NOT_AVAILABLE: {} not found on this computer's PATH. This agent runs the copy on this computer, so AgentMux does not install one.",
+                provider.cli_command
+            )
+        });
+    }
     let paths = agentmux_common::DataPaths::from_env()
         .ok_or_else(|| "DataPaths::from_env() failed".to_string())?;
     let npm_bin = crate::backend::cli_install::npm_bin(

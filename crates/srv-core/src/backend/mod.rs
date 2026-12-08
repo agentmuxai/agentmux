@@ -103,6 +103,8 @@ pub mod mcp_seed;
 /// Phase E.4.B Phase 4 — pure layout-tree helpers (Rust port of layoutTree.ts).
 pub mod layout;
 pub mod project_instructions;
+/// Omarchy on this computer: its agents, shared instructions and skills (read-only, Linux only).
+pub mod omarchy;
 pub mod agent_runtime;
 /// The latest `agentruntime` event of each pane, readable without subscribing (the live facts).
 pub mod agent_runtime_container;
