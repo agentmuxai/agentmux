@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawnTerminal } from "./pty.mjs";
 import { busyReason, createWatcher, endAll, execProgram, isNotQuiet, startLineHelper, waitGone } from "./watcher.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -124,6 +125,9 @@ export function createMacosDriver({ exec = execProgram, now = () => Date.now(), 
             watcher.seed([child.pid]); // the helper knows the launched process at once, not after the tree's first full process list
             return { pid: child.pid, startedAt };
         },
+
+        /** Starts a command-line product in a pseudo-terminal: `{ pid, startedAt, terminal }` (see `spawnTerminal`). */
+        spawnPty: ({ exe, args, cwd, env, rows, cols }) => spawnTerminal({ exe, args, cwd, env, rows, cols, now, sleep }),
 
         processSnapshot: snapshot,
 

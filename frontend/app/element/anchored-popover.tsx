@@ -116,7 +116,8 @@ interface Room {
 
 /** `anchorTop`: where the anchor is, for a panel opening upward. With `fitWidth` the panel also stays under its container's top edge. */
 function roomFor(maxHeight: number, container: HTMLElement | undefined, fitHeight?: boolean, fitWidth?: boolean, anchorTop?: number): Room {
-    const own = fitHeight && Number.isFinite(maxHeight) ? maxHeight : undefined;
+    // A panel kept in a container is also capped to the room it has there, whether or not it asked: it never draws outside its container.
+    const own = (fitHeight || container) && Number.isFinite(maxHeight) ? maxHeight : undefined;
     const underTop = own !== undefined && fitWidth && container && anchorTop !== undefined ? anchorTop - container.getBoundingClientRect().top - ROOM_GUTTER : undefined;
     return {
         height: underTop === undefined ? own : Math.max(MIN_ROOM_HEIGHT, Math.min(own!, underTop)),
