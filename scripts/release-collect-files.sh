@@ -15,6 +15,7 @@
 #   linux-appimage            *.AppImage
 #   linux-deb                 *.deb
 #   linux-rpm                 *.rpm
+#   linux-arch                *.pkg.tar.zst
 #   linux-tarball             *.tar.xz
 #   server-package-linux-*    agentmux-headless-*.tar.gz
 #   server-package-macos-*    agentmux-headless-*.tar.gz
@@ -38,13 +39,14 @@ macos-frontend-maps *.tar.xz
 linux-appimage *.AppImage
 linux-deb *.deb
 linux-rpm *.rpm
+linux-arch *.pkg.tar.zst
 linux-tarball *.tar.xz
 server-package-linux-* agentmux-headless-*.tar.gz
 server-package-macos-* agentmux-headless-*.tar.gz
 server-package-windows-* agentmux-headless-*-windows-x64.zip'
 
 # Every name a package file can have, anywhere.
-ANY=(-name '*.7z' -o -name '*.exe' -o -name '*.msix' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.tar.xz'
+ANY=(-name '*.7z' -o -name '*.exe' -o -name '*.msix' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.tar.xz'
      -o -name 'agentmux-headless-*.tar.gz' -o -name 'agentmux-headless-*-windows-x64.zip')
 
 TAKEN="$(mktemp "${TMPDIR:-/tmp}/agentmux-collect.XXXXXX")"
