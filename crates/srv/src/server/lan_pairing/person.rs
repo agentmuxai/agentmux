@@ -112,7 +112,7 @@ async fn ask(state: &AppState, me: &Me, install_id: &str) -> Response {
         return no(StatusCode::CONFLICT, "that machine is already paired with this one");
     }
     let Some((seal_pub, seal_sig)) = crate::backend::lan_seal::offer(&me.seed) else { return no(StatusCode::INTERNAL_SERVER_ERROR, "this machine's sealing key could not be made") };
-    let nonce = crate::backend::viewer::pairing::random_bytes::<16>();
+    let nonce = code::fresh_nonce();
     let sid = new_sid();
     if let Err(why) = registry().ask(now(), sid.clone(), install_id, ip_of(&peer), nonce) {
         return refused(&why);
@@ -131,7 +131,7 @@ async fn accept(state: &AppState, me: &Me, sid: &str) -> Response {
     let Some(peer) = registry().peer(sid) else { return no(StatusCode::NOT_FOUND, "there is no such request") };
     let Some(on_net) = peer_on_network(state, &peer.install_id) else { return no(StatusCode::NOT_FOUND, "that machine is not on the network now") };
     let Some((seal_pub, seal_sig)) = crate::backend::lan_seal::offer(&me.seed) else { return no(StatusCode::INTERNAL_SERVER_ERROR, "this machine's sealing key could not be made") };
-    let nonce = crate::backend::viewer::pairing::random_bytes::<16>();
+    let nonce = code::fresh_nonce();
     if let Err(why) = registry().accept(sid, nonce, now()) {
         return refused(&why);
     }

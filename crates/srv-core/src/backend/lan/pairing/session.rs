@@ -587,8 +587,8 @@ mod tests {
 
     const KEY_ME: [u8; 32] = [1; 32];
     const KEY_THEM: [u8; 32] = [2; 32];
-    const NA: Nonce = [7; 16];
-    const NB: Nonce = [9; 16];
+    static NA: std::sync::LazyLock<Nonce> = std::sync::LazyLock::new(code::fresh_nonce);
+    static NB: std::sync::LazyLock<Nonce> = std::sync::LazyLock::new(code::fresh_nonce);
 
     fn me() -> Party<'static> {
         Party { id: "amx-me", key: &KEY_ME }
@@ -605,8 +605,8 @@ mod tests {
     /// The code the asked side (installs "amx-them", this machine "amx-me") works out for a hello that committed to NA.
     fn asked_with_code(r: &mut Registry, sid: &str, now: i64) -> String {
         r.on_hello(now, sid.into(), ip(5), peer("amx-them"), code::commitment(&NA)).unwrap();
-        r.accept(sid, NB, now).unwrap();
-        r.on_reveal(sid, "amx-them", NA, me(), now).unwrap();
+        r.accept(sid, *NB, now).unwrap();
+        r.on_reveal(sid, "amx-them", *NA, me(), now).unwrap();
         code::code(Party { id: "amx-them", key: &KEY_THEM }, me(), &NA, &NB)
     }
 
@@ -623,7 +623,7 @@ mod tests {
         assert_eq!((list.len(), list[0].phase, list[0].role), (1, Phase::Hello, Role::Asked));
         assert_eq!(list[0].code, None);
         // Nothing can be revealed to a session the person has not accepted.
-        assert_eq!(r.on_reveal("s1", "amx-them", NA, me(), 2).unwrap_err(), Refusal::OutOfOrder);
+        assert_eq!(r.on_reveal("s1", "amx-them", *NA, me(), 2).unwrap_err(), Refusal::OutOfOrder);
         // Ignore removes it and counts against nobody.
         assert!(r.ignore("s1"));
         assert!(r.list(3).is_empty());
@@ -658,8 +658,8 @@ mod tests {
     fn a_nonce_that_does_not_open_the_commitment_ends_the_session() {
         let mut r = Registry::new();
         r.on_hello(0, "s1".into(), ip(5), peer("amx-them"), code::commitment(&NA)).unwrap();
-        r.accept("s1", NB, 1).unwrap();
-        assert!(matches!(r.on_reveal("s1", "amx-them", [1; 16], me(), 2), Err(Refusal::Ended(_))));
+        r.accept("s1", *NB, 1).unwrap();
+        assert!(matches!(r.on_reveal("s1", "amx-them", code::fresh_nonce(), me(), 2), Err(Refusal::Ended(_))));
         assert_eq!(r.get("s1").unwrap().phase, Phase::Failed);
         assert!(r.get("s1").unwrap().failed.is_some(), "a failed pairing is never silent");
     }
@@ -668,8 +668,8 @@ mod tests {
     fn a_message_from_another_install_is_not_a_message_of_the_session() {
         let mut r = Registry::new();
         r.on_hello(0, "s1".into(), ip(5), peer("amx-them"), code::commitment(&NA)).unwrap();
-        r.accept("s1", NB, 1).unwrap();
-        assert_eq!(r.on_reveal("s1", "amx-other", NA, me(), 2).unwrap_err(), Refusal::Unknown);
+        r.accept("s1", *NB, 1).unwrap();
+        assert_eq!(r.on_reveal("s1", "amx-other", *NA, me(), 2).unwrap_err(), Refusal::Unknown);
         assert_eq!(r.get("s1").unwrap().phase, Phase::Exchange);
     }
 
@@ -733,19 +733,19 @@ mod tests {
     #[test]
     fn the_asking_side_shows_the_code_and_both_answers_make_the_lower_relation() {
         let mut r = Registry::new();
-        let sent = r.ask(0, "s1".into(), "amx-them", ip(5), NA).unwrap();
-        assert_eq!(sent, NA);
+        let sent = r.ask(0, "s1".into(), "amx-them", ip(5), *NA).unwrap();
+        assert_eq!(sent, *NA);
         assert_eq!(r.get("s1").unwrap().code, None, "no code before the other side accepted");
-        let revealed = r.on_accept("s1", peer("amx-them"), NB, me(), 1).unwrap();
-        assert_eq!(revealed, NA);
+        let revealed = r.on_accept("s1", peer("amx-them"), *NB, me(), 1).unwrap();
+        assert_eq!(revealed, *NA);
         let shown = r.get("s1").unwrap().code.unwrap();
         assert_eq!(shown, code::code(me(), Party { id: "amx-them", key: &KEY_THEM }, &NA, &NB));
         // The other side typed the code and answered "another person's".
         let proof = code::proof(&shown, "s1", "amx-me", "amx-them");
         assert!(matches!(r.on_their_answer("s1", "amx-them", Relation::Other, "", 2), Err(Refusal::Ended(_))), "an answer with no proof of the code ends the session");
         let mut r = Registry::new();
-        r.ask(0, "s1".into(), "amx-them", ip(5), NA).unwrap();
-        r.on_accept("s1", peer("amx-them"), NB, me(), 1).unwrap();
+        r.ask(0, "s1".into(), "amx-them", ip(5), *NA).unwrap();
+        r.on_accept("s1", peer("amx-them"), *NB, me(), 1).unwrap();
         r.on_their_answer("s1", "amx-them", Relation::Other, &proof, 2).unwrap();
         assert_eq!(r.my_answer("s1", Relation::Own, 3).unwrap(), Some(Relation::Other), "the lower answer is recorded");
         r.done("s1", 4);
@@ -771,11 +771,11 @@ mod tests {
     #[test]
     fn only_one_pairing_with_a_machine_is_open_at_a_time() {
         let mut r = Registry::new();
-        r.ask(0, "s1".into(), "amx-them", ip(5), NA).unwrap();
-        assert_eq!(r.ask(1, "s2".into(), "amx-them", ip(5), NA).unwrap_err(), Refusal::Busy);
+        r.ask(0, "s1".into(), "amx-them", ip(5), *NA).unwrap();
+        assert_eq!(r.ask(1, "s2".into(), "amx-them", ip(5), *NA).unwrap_err(), Refusal::Busy);
         assert_eq!(r.on_hello(1, "s3".into(), ip(5), peer("amx-them"), "c".into()).unwrap_err(), Refusal::Busy);
         assert!(r.cancel("s1", "cancelled", 2));
-        assert!(r.ask(3, "s4".into(), "amx-them", ip(5), NA).is_ok(), "after it ended, one can be made again");
+        assert!(r.ask(3, "s4".into(), "amx-them", ip(5), *NA).is_ok(), "after it ended, one can be made again");
     }
 
     #[test]

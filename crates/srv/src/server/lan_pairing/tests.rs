@@ -52,7 +52,7 @@ fn remote(n: u8) -> ([u8; 32], [u8; 32], String) {
 fn hello(seed: &[u8; 32], from: &str, to: &str, sid: &str, person: &str) -> Signed {
     let (seal_pub, seal_sig) = lan_seal::offer(seed).unwrap();
     let head = wire::Head { sid: sid.into(), from: from.into(), to: to.into(), ts: now() };
-    wire::sign(seed, wire::HELLO, &head, &HelloData { person_id: person.into(), name: "Pat".into(), host: "pats-laptop".into(), commit: code::commitment(&[7; 16]), seal_pub, seal_sig })
+    wire::sign(seed, wire::HELLO, &head, &HelloData { person_id: person.into(), name: "Pat".into(), host: "pats-laptop".into(), commit: code::commitment(&code::fresh_nonce()), seal_pub, seal_sig })
 }
 
 fn sid(n: u8) -> String {

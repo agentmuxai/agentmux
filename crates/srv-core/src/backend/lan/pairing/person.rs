@@ -34,7 +34,7 @@ mod tests {
     #[test]
     fn an_account_has_one_person_id_that_does_not_show_the_account() {
         let id = account_person_id("sub-1234");
-        assert!(id.starts_with("acct:") && id.len() == "acct:".len() + 16, "{id}");
+        assert!(id.starts_with("acct:") && id.len() == "acct:".len() + 16);
         assert!(valid(&id));
         assert_eq!(id, account_person_id("sub-1234"));
         assert_ne!(id, account_person_id("sub-1235"));

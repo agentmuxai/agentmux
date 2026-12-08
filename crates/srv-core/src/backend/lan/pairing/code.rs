@@ -20,6 +20,11 @@ pub struct Party<'a> {
     pub key: &'a [u8; 32],
 }
 
+/// A fresh nonce from the system's random source.
+pub fn fresh_nonce() -> Nonce {
+    ring::rand::generate::<Nonce>(&ring::rand::SystemRandom::new()).expect("the system random source failed").expose()
+}
+
 /// The commitment to `nonce` that goes in the first message, before the other side's nonce is known (lower-case hex).
 pub fn commitment(nonce: &Nonce) -> String {
     let mut h = Sha256::new();
@@ -91,8 +96,8 @@ mod tests {
 
     const KA: [u8; 32] = [1; 32];
     const KB: [u8; 32] = [2; 32];
-    const NA: Nonce = [3; 16];
-    const NB: Nonce = [4; 16];
+    static NA: std::sync::LazyLock<Nonce> = std::sync::LazyLock::new(fresh_nonce);
+    static NB: std::sync::LazyLock<Nonce> = std::sync::LazyLock::new(fresh_nonce);
 
     fn a() -> Party<'static> {
         Party { id: "amx-aaaa", key: &KA }
@@ -114,8 +119,8 @@ mod tests {
         let base = code(a(), b(), &NA, &NB);
         let other_key = [9; 32];
         assert_ne!(base, code(a(), Party { id: "amx-bbbb", key: &other_key }, &NA, &NB));
-        assert_ne!(base, code(a(), b(), &[5; 16], &NB));
-        assert_ne!(base, code(a(), b(), &NA, &[5; 16]));
+        assert_ne!(base, code(a(), b(), &fresh_nonce(), &NB));
+        assert_ne!(base, code(a(), b(), &NA, &fresh_nonce()));
         assert_ne!(base, code(a(), b(), &NB, &NA), "the nonces are not interchangeable");
     }
 
