@@ -520,6 +520,7 @@ impl Build<'_> {
             "stamps_at": stamps_at,
             "dropped_fragments": self.report.stats.dropped_fragments,
             "interrupted_lines": self.report.stats.interrupted_lines,
+            "coalesced_chunks": self.report.stats.coalesced_chunks,
             "unproven_fragments": self.report.stats.unproven_fragments,
             "pending_fragments": self.report.stats.pending_fragments,
             "orphan_fragments": self.report.stats.orphan_fragments,
@@ -571,44 +572,65 @@ fn last_done(fs: &FileStore, zone: &str) -> Option<Value> {
         .find(|v| v.get("k").and_then(Value::as_str) == Some("done"))
 }
 
+/// What [`already_compact`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Compact {
+    /// Nothing with a fragment has been appended since a pass made the file compact.
+    Yes,
+    /// A fragment was appended, no pass has made it compact, or the check could not be made.
+    No,
+    /// The pass was asked to stop while it read.
+    Stopped,
+}
+
 /// Whether the zone's `output` was made compact by an earlier pass and nothing with a fragment has
 /// been appended since. A cheap check: the file's generation and the bytes past the recorded size,
 /// read in chunks (a fragment is a `stream_event` line; a harness that writes none appends only whole
 /// lines, however much of them, and its zone is never rebuilt for the amount).
-fn already_compact(fs: &FileStore, zone: &str, gen: &str, size: i64, opts: &Options) -> bool {
-    let Some(done) = last_done(fs, zone) else { return false };
+fn already_compact(fs: &FileStore, zone: &str, gen: &str, size: i64, opts: &Options, stop: &AtomicBool) -> Compact {
+    let Some(done) = last_done(fs, zone) else { return Compact::No };
     if done.get("gen_after").and_then(Value::as_str) != Some(gen) || done.get("ok") != Some(&Value::Bool(true)) {
-        return false;
+        return Compact::No;
     }
     // The file the pass produced ends where it recorded (plus the lines copied from the old end,
     // which it counted in `bytes_after`); what has been appended since must hold no fragment.
     let covered = done.get("bytes_after").and_then(Value::as_i64).unwrap_or(-1);
     if covered < 0 || covered > size || done.get("pending_fragments").and_then(Value::as_u64).unwrap_or(1) != 0 {
-        return false;
+        return Compact::No;
     }
-    no_fragment_between(fs, zone, covered, size, opts.already_scan_bytes)
+    no_fragment_between(fs, zone, covered, size, opts, stop)
 }
 
 /// Whether no byte of `output` from `from` to `size` is a fragment line's mark. Read a chunk at a time (a mark
-/// may straddle two chunks); `false` when it holds one, when it is longer than `limit`, or when it cannot be read.
-fn no_fragment_between(fs: &FileStore, zone: &str, from: i64, size: i64, limit: i64) -> bool {
-    const MARK: &[u8] = b"\"stream_event\"";
+/// may straddle two chunks), looking at the stop flag and pausing `opts.pause` between chunks, as the build windows
+/// do, so a long gap neither holds up a shutdown nor reads at full speed. `No` when it holds a mark, when it is longer
+/// than `opts.already_scan_bytes`, or when it cannot be read.
+fn no_fragment_between(fs: &FileStore, zone: &str, from: i64, size: i64, opts: &Options, stop: &AtomicBool) -> Compact {
+    // A Claude fragment, and the chunks of an ACP harness's streamed text (a pass joins runs of them).
+    let marks: Vec<&[u8]> = std::iter::once(&b"\"stream_event\""[..]).chain(super::coalesce::MARKS.iter().map(|m| m.as_bytes())).collect();
+    let keep = marks.iter().map(|m| m.len()).max().unwrap_or(1) - 1;
     const CHUNK: i64 = 8 << 20;
-    if size - from > limit {
-        return false;
+    if size - from > opts.already_scan_bytes {
+        return Compact::No;
     }
     let (mut pos, mut carry) = (from, Vec::<u8>::new());
     while pos < size {
-        let len = CHUNK.min(size - pos);
-        let Ok(bytes) = fs.read_bytes_db(zone, "output", pos, len) else { return false };
-        carry.extend_from_slice(&bytes);
-        if carry.windows(MARK.len()).any(|w| w == MARK) {
-            return false;
+        if stopped(stop) {
+            return Compact::Stopped;
         }
-        carry.drain(..carry.len().saturating_sub(MARK.len() - 1));
+        let len = CHUNK.min(size - pos);
+        let Ok(bytes) = fs.read_bytes_db(zone, "output", pos, len) else { return Compact::No };
+        carry.extend_from_slice(&bytes);
+        if marks.iter().any(|mark| carry.windows(mark.len()).any(|w| w == *mark)) {
+            return Compact::No;
+        }
+        carry.drain(..carry.len().saturating_sub(keep));
         pos += len;
+        if pos < size && !opts.pause.is_zero() {
+            std::thread::sleep(opts.pause);
+        }
     }
-    true
+    Compact::Yes
 }
 
 /// Throw away a half-built file and its sidecar.
@@ -708,8 +730,10 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
         return Err("the file has no line count".to_string());
     }
     report.bytes_before = size0;
-    if already_compact(fs, zone, &gen, size0, opts) {
-        return Ok(Outcome::AlreadyCompact);
+    match already_compact(fs, zone, &gen, size0, opts, stop) {
+        Compact::Yes => return Ok(Outcome::AlreadyCompact),
+        Compact::Stopped => return Ok(Outcome::Stopped),
+        Compact::No => {}
     }
     // Design 2: once a pass has made the file compact, only its end is rewritten, from the boundary
     // the done record names (SPEC_TRANSCRIPT_STORE_COMPACT_PASS_HOLD_2026_12_03.md §4). The first
@@ -884,7 +908,7 @@ fn build_windows(
             // Everything that holds a finished turn is read: what is left is the live window.
             // An in-place pass that dropped nothing has nothing to rewrite (a reply still in
             // progress is left where it is; the next pass takes it once its turn settles).
-            let drops_nothing = b.report.stats.dropped_fragments == 0 && b.report.stats.interrupted_lines == 0;
+            let drops_nothing = b.report.stats.dropped_fragments == 0 && b.report.stats.interrupted_lines == 0 && b.report.stats.coalesced_chunks == 0;
             if in_place_covered.is_some() && drops_nothing {
                 return Ok(Outcome::AlreadyCompact);
             }
@@ -1198,6 +1222,7 @@ fn record_in_place(b: &Build<'_>, base: &SwapBase, new_gen: &str, map: &Map, old
         "covered_before": base.size, "stamps_at": stamps_at, "scope": "window",
         "dropped_fragments": b.report.stats.dropped_fragments,
         "interrupted_lines": b.report.stats.interrupted_lines,
+        "coalesced_chunks": b.report.stats.coalesced_chunks,
         "unproven_fragments": b.report.stats.unproven_fragments,
         "pending_fragments": b.report.stats.pending_fragments,
         "orphan_fragments": b.report.stats.orphan_fragments,
