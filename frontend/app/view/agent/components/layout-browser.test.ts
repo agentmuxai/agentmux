@@ -162,4 +162,23 @@ describe.skipIf(!BROWSER)("measuring a page in a browser", () => {
         },
         15_000
     );
+
+    it(
+        "a page whose renderer never answers rejects at the deadline",
+        async () => {
+            // The bug this pins: a fixture that blocks its own renderer (a nonterminating script) cannot answer
+            // the readiness evaluate, so an unbounded wait left the browser and its profile behind until the test
+            // runner gave up. The measurement deadline must reject, and the cleanup must still run.
+            const started = Date.now();
+            await expect(
+                measureInBrowser(BROWSER!, "<!doctype html><html><body><script>while (true) {}</script></body></html>", {
+                    width: 200,
+                    height: 200,
+                    timeoutMs: 4000,
+                })
+            ).rejects.toThrow(/did not answer within \d+ ms/);
+            expect(Date.now() - started).toBeLessThan(9_000);
+        },
+        20_000
+    );
 });

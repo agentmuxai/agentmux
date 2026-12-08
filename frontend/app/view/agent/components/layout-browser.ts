@@ -170,7 +170,10 @@ async function withTimeout<T>(p: Promise<T>, ms: number, reason: () => Promise<s
 /**
  * Load `html` (a whole document whose script fills `<pre id="result">`) in
  * `browser` and return the parsed result, waiting for the page to write it.
- * `timeoutMs` bounds the browser's start and the page's answer.
+ * `timeoutMs` is one budget for reading the page: the browser's start, the
+ * page's readiness and its answer all draw on it, so a fixture that blocks its
+ * renderer fails by this deadline (and the `finally` below still stops the
+ * browser) instead of leaving the test runner to give up on its own.
  */
 export async function measureInBrowser<T>(
     browser: string,
@@ -181,21 +184,25 @@ export async function measureInBrowser<T>(
     const file = join(dir, "fixture.html");
     writeFileSync(file, html);
     const timeoutMs = opts.timeoutMs ?? 60_000;
+    const deadline = Date.now() + timeoutMs;
+    const remaining = () => Math.max(1, deadline - Date.now());
     const { child, port, stderr } = startBrowser(browser, file, dir, opts, timeoutMs, ["--hide-scrollbars"]);
     let close: (() => void) | undefined;
     try {
         let conn;
         try {
-            conn = await connectPage(await port, timeoutMs);
+            conn = await connectPage(await port, remaining());
         } catch (e) {
             // The browser never reached a page: its own exit code and stderr are the answer.
             throw new Error(`could not start measuring the page: ${(e as Error).message}\n${await failureReason(undefined, child, stderr)}`);
         }
         close = conn.close;
-        await waitForDrawnPage(conn.send);
+        // Readiness is bounded too: a page whose renderer never answers (a nonterminating script) must reject
+        // by the deadline, not wait on a protocol reply that cannot come.
+        await withTimeout(waitForDrawnPage(conn.send), remaining(), () => failureReason(conn.send, child, stderr));
         const text = await withTimeout(
-            waitForResult(conn.send, timeoutMs),
-            timeoutMs + 5_000,
+            waitForResult(conn.send, remaining()),
+            remaining() + 5_000,
             () => failureReason(conn.send, child, stderr)
         );
         if (text === null) {
