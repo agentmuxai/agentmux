@@ -51,7 +51,7 @@ pub async fn wait_host(child: &mut tokio::process::Child, give_up_at: Option<Ins
     match wait_until(child.wait(), give_up_at).await {
         Waited::Exited(r) => r,
         Waited::GaveUp => {
-            GAVE_UP_ON.store(child.id().unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+            note_given_up_on(child.id().unwrap_or(0));
             crate::log(&format!(
                 "the host (pid {:?}) is still running {}s after it was stopped: stopping it again ({:?}) and starting the next one now",
                 child.id(),
@@ -63,30 +63,59 @@ pub async fn wait_host(child: &mut tokio::process::Child, give_up_at: Option<Ins
     }
 }
 
-/// The host that was given up on, until it is seen to be gone. 0 for none.
+/// The host that was given up on, until it is seen to be gone: its pid and when it started (a
+/// Windows file time), because a pid can be given to another process after this one is gone.
+/// A pid of 0 is none.
 #[cfg(windows)]
 static GAVE_UP_ON: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+#[cfg(windows)]
+static GAVE_UP_ON_STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether the process now holding a pid is the one that was recorded: it started at the same time.
+/// No start time now means the process is gone (or cannot be read), so it is not.
+fn same_process(recorded_start: u64, start_now: Option<u64>) -> bool {
+    start_now == Some(recorded_start)
+}
+
+/// Opens `pid` and reads when it started and whether it is still running.
+#[cfg(windows)]
+fn read_process(pid: u32) -> Option<(u64, bool)> {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let (mut create, mut exit, mut kernel, mut user): (FILETIME, FILETIME, FILETIME, FILETIME) = std::mem::zeroed();
+        let times = GetProcessTimes(h, &mut create, &mut exit, &mut kernel, &mut user) != 0;
+        let mut code = 0u32;
+        let running = GetExitCodeProcess(h, &mut code) != 0 && code == STILL_ACTIVE as u32;
+        CloseHandle(h);
+        times.then(|| (((create.dwHighDateTime as u64) << 32) | create.dwLowDateTime as u64, running))
+    }
+}
+
+/// Records the host that was given up on.
+#[cfg(windows)]
+fn note_given_up_on(pid: u32) {
+    use std::sync::atomic::Ordering;
+    let started = read_process(pid).map_or(0, |(s, _)| s);
+    GAVE_UP_ON_STARTED.store(started, Ordering::Relaxed);
+    GAVE_UP_ON.store(pid, Ordering::Relaxed);
+}
 
 /// Is the host that was given up on still running? A replacement that starts beside it can
-/// lose the profile to it and leave at once.
+/// lose the profile to it and leave at once. Another process that has taken its pid is not it.
 #[cfg(windows)]
 pub fn old_host_running() -> bool {
     use std::sync::atomic::Ordering;
-    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
-    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     let pid = GAVE_UP_ON.load(Ordering::Relaxed);
     if pid == 0 {
         return false;
     }
-    let running = unsafe {
-        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        let mut code = 0u32;
-        let running = !h.is_null() && GetExitCodeProcess(h, &mut code) != 0 && code == STILL_ACTIVE as u32;
-        if !h.is_null() {
-            CloseHandle(h);
-        }
-        running
-    };
+    let now = read_process(pid);
+    let running = now.is_some_and(|(_, alive)| alive) && same_process(GAVE_UP_ON_STARTED.load(Ordering::Relaxed), now.map(|(s, _)| s));
     if !running {
         GAVE_UP_ON.store(0, Ordering::Relaxed);
     }
@@ -167,6 +196,26 @@ mod tests {
         let got = wait_until(hung, Some(Instant::now())).await;
         assert_eq!(got, Waited::GaveUp);
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_process_that_took_the_pid_later_is_not_the_old_host() {
+        assert!(same_process(100, Some(100)));
+        assert!(!same_process(100, Some(250)), "another process, started later, holds the pid");
+        assert!(!same_process(100, None), "nothing readable there: gone");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_host_given_up_on_is_known_by_its_start_time_and_its_pid_is_dropped_when_it_is_not_it() {
+        use std::sync::atomic::Ordering;
+        // This test's own process stands for the old host: it is running.
+        note_given_up_on(std::process::id());
+        assert!(old_host_running(), "the recorded process is running");
+        // The same pid with another start time is another process that took the pid.
+        GAVE_UP_ON_STARTED.store(GAVE_UP_ON_STARTED.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
+        assert!(!old_host_running());
+        assert_eq!(GAVE_UP_ON.load(Ordering::Relaxed), 0, "the pid is dropped");
     }
 
     #[tokio::test]
