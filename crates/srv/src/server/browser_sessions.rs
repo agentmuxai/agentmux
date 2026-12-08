@@ -27,13 +27,20 @@ fn agent_of(caller: Option<&crate::server::caller::Caller>, auth: &agentmux_comm
 }
 
 /// One pane of `list`: where it is and what it shows.
-fn row(block_id: &str, block: &Block, floating: bool, background: bool) -> Value {
+fn row(block_id: &str, block: &Block, floating: bool, background: bool, agent: &str) -> Value {
     let text = |key: &str| block.meta.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-    json!({ "pane": block_id, "url": text("url"), "title": text("frame:title"), "floating": floating, "background": background })
+    // The agent's auto-approve on the pane: its sites, and its time left (none for the person's standing grant).
+    let auto_approve = crate::server::browser_bypass::active_for(block_id, agent).map(|g| {
+        json!({ "sites": g.origins, "minutes_left": g.minutes_left(), "always": g.standing.is_some() })
+    });
+    json!({
+        "pane": block_id, "url": text("url"), "title": text("frame:title"), "floating": floating, "background": background,
+        "auto_approve": auto_approve,
+    })
 }
 
 /// `POST /api/v1/ui/browser/list` — the browser panes the caller opened and still has: each pane's id, address and
-/// title, whether it floats and whether it is a background session.
+/// title, whether it floats, whether it is a background session, and the auto-approve the caller holds on it.
 pub(crate) async fn handle_ui_browser_list(
     State(state): State<AppState>,
     caller: Option<axum::Extension<crate::server::caller::Caller>>,
@@ -47,7 +54,7 @@ pub(crate) async fn handle_ui_browser_list(
     for (block_id, floating, background) in crate::server::pane_openers::opened_by_agent(&agent) {
         let Some(block) = state.mstore.get::<Block>(&block_id).ok().flatten() else { continue };
         if block.meta.get("view").and_then(Value::as_str) == Some("browser") {
-            panes.push(row(&block_id, &block, floating, background));
+            panes.push(row(&block_id, &block, floating, background, &agent));
         }
     }
     let background = panes.iter().filter(|p| p["background"] == json!(true)).count();

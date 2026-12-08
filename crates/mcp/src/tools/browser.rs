@@ -392,8 +392,12 @@ async fn run_end_bypass(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         anyhow::bail!("Browser stop_auto_approve failed: HTTP {status} — {text}");
     }
     let body: Value = resp.json().await.map_err(|e| anyhow::anyhow!("Browser stop_auto_approve: bad response: {e}"))?;
+    let held_off = body.pointer("/data/held_off").and_then(|v| v.as_bool()) == Some(true);
     Ok(if body.pointer("/data/ended").and_then(|v| v.as_bool()) == Some(true) {
-        "Auto-approve stopped: committing clicks ask the user again.".to_string()
+        let more = if held_off { " The user's standing grant for you will not answer them either, until the user turns auto-approve on again or answers your next request." } else { "" };
+        format!("Auto-approve stopped: committing clicks ask the user again.{more}")
+    } else if held_off {
+        "No auto-approve was on for you right now. The user's standing grant for you will not answer committing clicks on that pane until the user turns it on again or answers your next request.".to_string()
     } else {
         "There was no auto-approve on that pane for you to stop.".to_string()
     })
@@ -874,11 +878,18 @@ fn wait_request(arguments: &Value, auth: agentmux_common::api_types::UiAutomatio
 fn act_result_text(name: &str, r: &str, body: &serde_json::Value) -> String {
     let after = body.pointer("/data/after").cloned().unwrap_or(serde_json::Value::Null);
     if body.pointer("/data/bypassed").and_then(|v| v.as_bool()) == Some(true) {
+        let sites = body
+            .pointer("/data/bypass_sites")
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|s| s.as_str()).collect::<Vec<_>>().join(", "))
+            .filter(|s| !s.is_empty())
+            .map(|s| format!(" for {s}"))
+            .unwrap_or_default();
         let how_long = if body.pointer("/data/bypass_always").and_then(|v| v.as_bool()) == Some(true) {
-            "until the user revokes it".to_string()
+            format!("the user's standing grant{sites}, until the user revokes it")
         } else {
             let left = body.pointer("/data/bypass_minutes_left").and_then(|v| v.as_u64()).unwrap_or(0);
-            format!("{left} min left")
+            format!("granted on this pane{sites}, {left} min left")
         };
         return format!(
             "{name} {r}: done without asking (auto-approve on, {how_long}; nobody checked this one, so check \
@@ -1307,12 +1318,13 @@ mod tests {
 
         #[test]
         fn a_bypassed_or_plain_action_says_so() {
-            let bypassed = json!({ "data": { "after": null, "bypassed": true, "bypass_minutes_left": 7 } });
-            assert!(act_result_text("Browser click", "e3", &bypassed).contains("done without asking (auto-approve on, 7 min left"));
+            let bypassed = json!({ "data": { "after": null, "bypassed": true, "bypass_minutes_left": 7, "bypass_sites": ["https://a.example"] } });
+            let said = act_result_text("Browser click", "e3", &bypassed);
+            assert!(said.contains("done without asking (auto-approve on, granted on this pane for https://a.example, 7 min left"), "{said}");
             // A standing grant has no clock: never a count of minutes.
-            let standing = json!({ "data": { "after": null, "bypassed": true, "bypass_minutes_left": 5256000, "bypass_always": true } });
+            let standing = json!({ "data": { "after": null, "bypassed": true, "bypass_minutes_left": 5256000, "bypass_always": true, "bypass_sites": ["https://a.example", "https://b.example"] } });
             let said = act_result_text("Browser click", "e3", &standing);
-            assert!(said.contains("auto-approve on, until the user revokes it;"), "{said}");
+            assert!(said.contains("auto-approve on, the user's standing grant for https://a.example, https://b.example, until the user revokes it;"), "{said}");
             assert!(!said.contains("5256000"), "{said}");
             let plain = json!({ "data": { "after": { "value": "x" } } });
             assert_eq!(act_result_text("Browser fill", "e1", &plain), r#"Browser fill e1: done. The element now: {"value":"x"}"#);
