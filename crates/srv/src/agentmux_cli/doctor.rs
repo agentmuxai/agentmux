@@ -631,7 +631,7 @@ mod tests {
 
     #[test]
     fn a_start_refused_beside_another_version_is_a_warning_that_says_what_to_do_and_never_stops_setup() {
-        let blocked = crate::state::Blocked { owner: "AgentMux 0.60.27 (stable)".into(), reason: "29 migration(s) pending".into(), version: "0.60.28".into(), since_unix: 1 };
+        let blocked = crate::state::Blocked { owner: "AgentMux 0.60.27 (stable)".into(), reason: "29 migration(s) pending".into(), version: "0.60.28".into(), since_unix: 1, desktop: false };
         let facts = Facts { blocked: Some(blocked.clone()), ..good() };
         let checks = evaluate(&facts);
         assert_eq!(level_of(&checks, "shared folder"), vec![Level::Warn]);

@@ -91,6 +91,11 @@ fn record_of(shared_root: &Path, owner: &Writer) -> Option<(Record, PathBuf)> {
     (record.pid == owner.pid && record.version == owner.version && record.srv.is_file() && record.key_file.is_file()).then_some((record, file))
 }
 
+/// The web port the Headless `owner` answers on, from its own record; `None` when there is no record that is this owner's.
+pub(super) fn web_port_of(shared_root: &Path, owner: &Writer) -> Option<u16> {
+    record_of(shared_root, owner).map(|(record, _)| record.web_port)
+}
+
 /// What `me_version` does about `owner`, which holds the folder `shared_root` belongs to.
 pub(super) fn decide(shared_root: &Path, owner: &Writer, me_version: &str) -> Follow {
     if !owner.headless {

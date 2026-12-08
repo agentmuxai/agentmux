@@ -34,6 +34,8 @@ use crate::backend::storage::error::StoreError;
 
 #[path = "shared_guard_follow.rs"]
 mod follow;
+#[path = "shared_guard_one.rs"]
+mod one;
 
 /// How long a srv waits for an earlier srv of another version to exit before it runs without the
 /// shared folder.
@@ -104,6 +106,9 @@ pub(super) enum Claim {
     Owner,
     /// An earlier srv of another version has it; this one runs without.
     Deferred(Writer),
+    /// A srv of the other kind (a Headless for a desktop, a desktop for a Headless) is running: one AgentMux per machine, so this
+    /// one does not start (`one`). It is not registered.
+    Refused(Writer),
 }
 
 /// A registered srv: its place in the order of registration, and who it is.
@@ -395,6 +400,13 @@ pub fn claim_at_boot(version: &str) {
     let Some((me, claim)) = claim_this_process(version, true) else { return };
     match claim {
         Claim::Owner => tracing::info!(version, "shared guard: this srv uses the shared folder"),
+        Claim::Refused(owner) => {
+            tracing::error!(owner_pid = owner.pid, owner_headless = owner.headless, "shared guard: a srv of the other kind is running; not starting");
+            let code = one::refuse(&me, &owner, crate::registry::resolve_global_shared_root().as_deref());
+            // A Headless is supervised by a service that starts it again after any exit but 0, and this refusal does not clear until
+            // the desktop is closed. The desktop's launcher reads the code.
+            std::process::exit(if me.headless { 0 } else { code });
+        }
         Claim::Deferred(owner) => {
             record(&deferred_incident(&me, &owner, FOLLOW_ASKED.load(Ordering::Relaxed)));
             // Without the shared folder this srv cannot prepare its own data either, so it must not
@@ -469,6 +481,12 @@ fn claim_this_process(version: &str, ask_update: bool) -> Option<(Writer, Claim)
         }
         _ => None,
     };
+    // One AgentMux per machine: before this srv takes a place, a srv of the other kind that is running refuses it.
+    if std::env::var_os(one::ALLOW_ENV).is_none() {
+        if let Some(owner) = one::other_kind(&writers_dir(&root), &me, &alive) {
+            return Some((me, Claim::Refused(owner)));
+        }
+    }
     let claim = claim_in_with(&writers_dir(&root), &me, &alive, WAIT, POLL, &mut ask);
     Some((me, claim))
 }
@@ -478,8 +496,12 @@ fn claim_this_process(version: &str, ask_update: bool) -> Option<(Writer, Claim)
 /// claims on its own and tells the person about the same conflict.
 pub(crate) fn claim_for_migrate(data_dir: &Path) -> Option<i32> {
     let version = env!("CARGO_PKG_VERSION");
-    let (_, Claim::Deferred(owner)) = claim_this_process(version, false)? else { return None };
-    Some(migrate_exit_code(&owner, crate::migrations::data_needs_preparing(data_dir, version)))
+    let (me, claim) = claim_this_process(version, false)?;
+    match claim {
+        Claim::Owner => None,
+        Claim::Deferred(owner) => Some(migrate_exit_code(&owner, crate::migrations::data_needs_preparing(data_dir, version))),
+        Claim::Refused(owner) => Some(one::refuse(&me, &owner, crate::registry::resolve_global_shared_root().as_deref())),
+    }
 }
 
 /// `SHARED_FOLDER_HELD_EXIT` when another version holds the shared folder and this data needs preparing, `0` (nothing to do)
