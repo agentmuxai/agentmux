@@ -12,6 +12,8 @@
 
 import { Show, createSignal, type Accessor, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui/Button";
+import { t } from "@/app/i18n/i18n";
+import { Rich } from "@/app/i18n/rich";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 
@@ -52,7 +54,7 @@ export const ModelChoicePanel = (props: ModelChoicePanelProps): JSX.Element => {
             await RpcApi.AgentModelChoiceCommand(TabRpcClient, { block_id: props.blockId, choice });
             // srv clears the pane's meta with the answer; the panel goes with it.
         } catch (e) {
-            setFailed(`could not answer the model choice: ${e instanceof Error ? e.message : String(e)}`);
+            setFailed(t("agent.modelChoice.failed", { error: e instanceof Error ? e.message : String(e) }));
         } finally {
             setAnswering(null);
         }
@@ -61,22 +63,21 @@ export const ModelChoicePanel = (props: ModelChoicePanelProps): JSX.Element => {
     return (
         <Show when={modelChoiceOf(props.meta())}>
             {(choice) => (
-                <div class="agent-model-choice-panel" role="alertdialog" aria-live="polite" aria-label="Choose a model">
+                <div class="agent-model-choice-panel" role="alertdialog" aria-live="polite" aria-label={t("agent.modelChoice.label")}>
                     <div class="agent-model-choice-text">
-                        This agent is set to run <strong>{choice().asked}</strong>, a local model, but its harness would run{" "}
-                        <strong>{choice().hosted}</strong> instead. Nothing has been sent.
+                        <Rich k="agent.modelChoice.body" params={{ asked: choice().asked, hosted: choice().hosted }} />
                     </div>
                     <div class="agent-model-choice-actions">
                         <Button
                             density="compact"
                             disabled={answering() !== null}
                             onClick={() => answer("accept_hosted")}
-                            title={`Send this prompt to ${choice().hosted} for this run`}
+                            title={t("agent.modelChoice.useHostedTitle", { hosted: choice().hosted })}
                         >
-                            {answering() === "accept_hosted" ? "Sending…" : `Use ${choice().hosted} this time`}
+                            {answering() === "accept_hosted" ? t("agent.modelChoice.sending") : t("agent.modelChoice.useHosted", { hosted: choice().hosted })}
                         </Button>
-                        <Button density="compact" disabled={answering() !== null} onClick={() => answer("stop")} title="Leave the prompt unsent and stop the agent">
-                            Stop
+                        <Button density="compact" disabled={answering() !== null} onClick={() => answer("stop")} title={t("agent.modelChoice.stopTitle")}>
+                            {t("agent.modelChoice.stop")}
                         </Button>
                     </div>
                     <Show when={failed()}>
