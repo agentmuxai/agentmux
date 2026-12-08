@@ -42,8 +42,9 @@
 
 import type { AutoCompactPoint } from "@/app/store/agent-pane-state/auto-compact";
 import type { CompactionState } from "@/app/store/agent-pane-state/types";
+import { getSettingsKeyAtom } from "@/app/store/global";
 import type { ContextCompactedNode } from "../../../agent-model/types";
-import { compactionOnlyTitle, readAgentCompactAt, type CompactionHistory } from "./compaction-hover";
+import { compactionOnlyTitle, readAgentCompactAt, selfCompactAt, type CompactionHistory } from "./compaction-hover";
 import { formatCompactNumber } from "@/util/format-count";
 import clsx from "clsx";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, type Accessor, type JSX } from "solid-js";
@@ -493,6 +494,11 @@ function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
                                       props.contextNote,
                                       props.autoCompact,
                                       compactionHistoryOf(props),
+                                      selfCompactAt(
+                                          props.providerId,
+                                          getSettingsKeyAtom("agent:compacthints")() ?? true,
+                                          getSettingsKeyAtom("agent:compacthintat")() ?? 400000,
+                                      ),
                                   ) +
                                   // The countdown is not drawn when tight: the tooltip has it.
                                   (compact() && d.ctxCountdownText() ? ` ${d.ctxCountdownText()}` : "")
