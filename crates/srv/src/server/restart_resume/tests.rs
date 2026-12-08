@@ -582,6 +582,7 @@ async fn a_stopped_agent_on_no_list_and_without_auto_start_stays_stopped() {
 async fn an_auto_start_agent_comes_back_over_a_stop_recorded_in_an_earlier_run_but_not_one_decided_in_this_run() {
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
+    set_always_available(&state, true);
     let block = resumable(&state, &tabs[0], "ag-auto-stopped").await;
     recorded_stopped(&state, &block);
     let mut def = state.mstore.agent_def_get("ag-auto-stopped").unwrap().unwrap();
@@ -594,8 +595,19 @@ async fn an_auto_start_agent_comes_back_over_a_stop_recorded_in_an_earlier_run_b
 
     // Stopped in this run (the person's own stop): not started again by this list.
     set_desired(&state.mstore, &block, DESIRED_STOPPED);
+    assert!(!extra_still_wanted(&state, "ag-auto-stopped"), "a stop decided while the list was worked is the person's");
     assert_eq!(start_extra(&state, &[]).await, 0);
     assert!(blockcontroller::get_controller(&block).is_none());
+
+    // With the setting that keeps agents without a pane off, nothing is started at all.
+    set_always_available(&state, false);
+    let off_block = resumable(&state, &tabs[0], "ag-auto-off").await;
+    let mut def = state.mstore.agent_def_get("ag-auto-off").unwrap().unwrap();
+    def.auto_start = 1;
+    state.mstore.agent_def_update(&mut def).unwrap();
+    assert_eq!(start_extra(&state, &[]).await, 0, "the setting is off");
+    assert!(blockcontroller::get_controller(&off_block).is_none());
+    set_always_available(&state, true);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -396,17 +396,39 @@ fn extra_wanted(state: &AppState, handed_over: &[String]) -> Vec<String> {
     wanted
 }
 
+/// Whether `uid` is still one to start: not running now (a message or a window may have started it) and not stopped in this run.
+fn extra_still_wanted(state: &AppState, uid: &str) -> bool {
+    !stopped_in_this_run(state, uid) && !super::agent_lifecycle::live_agents(state).into_iter().any(|l| l.uid == uid)
+}
+
 /// Starts, with no pane, the agents that no block of this channel brings back: the `handed_over` ones (running when the desktop of
 /// another channel quit) and the `auto_start` ones, each once, after the parked agents that were running here. An agent that
 /// already runs, one stopped in this run and one another AgentMux on this computer holds (the start's own lease check refuses it)
 /// are left. A stop recorded in an earlier run does not hold an `auto_start` agent back: the person asked for it to start with
-/// AgentMux. Returns how many started.
+/// AgentMux. With the setting that keeps agents without a pane off (`agents:always_available`) nothing is started, as for the parked
+/// agents ([`run_once_with`]). Returns how many started.
 async fn start_extra(state: &AppState, handed_over: &[String]) -> usize {
+    if !crate::sagas::park_agents::enabled(state) {
+        return 0;
+    }
     let wanted = extra_wanted(state, handed_over);
     let mut started = 0;
     let last = wanted.len().saturating_sub(1);
     for (i, uid) in wanted.iter().enumerate() {
-        match super::app_api::agent_attach::start_agent_without_eviction(state, uid).await {
+        // It may have been stopped, or started by a message or a window, while the ones before it started.
+        if !extra_still_wanted(state, uid) {
+            continue;
+        }
+        let start = super::app_api::agent_attach::start_agent_without_eviction(state, uid);
+        tokio::pin!(start);
+        let result = tokio::select! {
+            r = &mut start => r,
+            () = tokio::time::sleep(SLOW_START) => {
+                tracing::warn!(agent = %uid, secs = SLOW_START.as_secs(), position = i + 1, of = last + 1, "restart resume: still starting this agent (handed over or auto start); the ones after it wait");
+                start.await
+            }
+        };
+        match result {
             Ok(_) => started += 1,
             Err(e) if e.starts_with("capacity:") => {
                 tracing::info!("restart resume: {e}; the rest stay stopped and start on their first message");
