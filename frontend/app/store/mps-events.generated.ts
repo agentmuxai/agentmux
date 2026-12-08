@@ -62,6 +62,7 @@ import type { LanDiscoverability } from "@/types/rpc/LanDiscoverability";
 import type { LanDiscoveryError } from "@/types/rpc/LanDiscoveryError";
 import type { LanFirewall } from "@/types/rpc/LanFirewall";
 import type { LanInstanceList } from "@/types/rpc/LanInstanceList";
+import type { LanPairingEvent } from "@/types/rpc/LanPairingEvent";
 import type { LspMessageEvent } from "@/types/rpc/LspMessageEvent";
 import type { MeasurePanesEvent } from "@/types/rpc/MeasurePanesEvent";
 import type { MergeFlowEvent } from "@/types/rpc/MergeFlowEvent";
@@ -206,6 +207,7 @@ export type MuxEventPayloads = {
   install_progress: InstallProgressEvent;
   jektheld: JektHeldEvent;
   "jobs:changed": JobsChangedEvent;
+  "lan:pairing": LanPairingEvent;
   laninstances: LanInstanceList;
   "laninstances:error": LanDiscoveryError;
   "laninstances:firewall": LanFirewall;
@@ -359,6 +361,7 @@ export const TYPED_MUX_EVENTS = [
   "install_progress",
   "jektheld",
   "jobs:changed",
+  "lan:pairing",
   "laninstances",
   "laninstances:error",
   "laninstances:firewall",

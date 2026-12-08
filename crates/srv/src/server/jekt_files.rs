@@ -490,7 +490,7 @@ async fn transfer_parts(svc: &attachments::Service, req: &InjectionRequest) -> R
 /// (unreachable, an error status, a body that isn't JSON), which says
 /// nothing about the peer's build.
 pub(crate) async fn peer_accepts_files(client: &reqwest::Client, url: &str, auth_key: &str, target: &str) -> Option<bool> {
-    crate::backend::lan::envelope_send::may_send(url, crate::backend::lan::gate::Surface::Names).await.ok()?;
+    crate::backend::lan::envelope_send::may_send(url, crate::backend::lan::gate::Surface::Lookup).await.ok()?;
     let mut get = client.get(format!("{url}/agentmux/reactive/agent")).query(&[("id", target)]);
     if !auth_key.is_empty() {
         get = get.header(agentmux_common::AUTH_KEY_HEADER, auth_key);

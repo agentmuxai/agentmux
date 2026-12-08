@@ -41,7 +41,7 @@ pub(crate) const COOKIE_ONLY_GET: &[&str] = &[];
 /// Routes that are the person's alone: a POST that takes the session pair and `Sec-Fetch-Site: same-origin`, and that the
 /// instance key does not open. Each entry is a reviewed decision; the test in `tests/local_session_route_tests.rs` holds each
 /// to a declared POST route and shows every other way of asking refused.
-pub(crate) const PERSON_SESSION_POST: &[&str] = &["/api/v1/person/app_update", "/api/v1/person/upgrade_request"];
+pub(crate) const PERSON_SESSION_POST: &[&str] = &["/api/v1/person/app_update", "/api/v1/person/upgrade_request", "/api/v1/person/lan_pairing"];
 
 /// What the running server accepts: set once the web listener is bound.
 struct Shape {

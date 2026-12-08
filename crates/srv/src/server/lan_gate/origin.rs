@@ -37,6 +37,14 @@ pub(crate) fn from_headers(state: &AppState, method: &str, path_and_query: &str,
     }
 }
 
+/// The install behind another person's agent `claimed`, when the install that sent the request shared it with this machine: the key a person's
+/// jekt was checked against is the one that install gave over the pairing, so the install is the one that sent it.
+pub(crate) fn person_signer(state: &AppState, envelope_install: Option<&str>, claimed: &str) -> Option<String> {
+    let id = envelope_install?;
+    let wan = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global)?;
+    wan.lan_person_agent_key(id, claimed).ok().flatten().map(|_| id.to_string())
+}
+
 /// The install behind the agent `claimed`, for a jekt whose signature verified under the key `claimed` is pinned to: the
 /// install the pin is bound to, else the install whose certificate for exactly that key the agent itself confirms
 /// (`lan_install_sig`). `None` when nothing proves one.

@@ -34,11 +34,19 @@ const OPEN: [&str; 6] = ["/", "/health", "/webhook/whatsapp", "/agentmux/widget-
 
 /// What the LAN router answers at all, by path: the peer routes, which want a key, and the open routes
 /// that are not widget files.
-const LAN: [&str; 12] = [
+const LAN: [&str; 20] = [
     "GET /",
     "GET /agentmux/agent/holding",
     "GET /agentmux/fleet",
     "GET /agentmux/fleet/events",
+    "POST /agentmux/lan/pair/abort",
+    "POST /agentmux/lan/pair/accept",
+    "POST /agentmux/lan/pair/answer",
+    "POST /agentmux/lan/pair/hello",
+    "POST /agentmux/lan/pair/reveal",
+    "POST /agentmux/lan/pair/seal",
+    "POST /agentmux/lan/pair/share",
+    "POST /agentmux/lan/pair/unpair",
     "GET /agentmux/reactive/agent",
     "GET /agentmux/reactive/agent-names",
     "POST /agentmux/reactive/inject",

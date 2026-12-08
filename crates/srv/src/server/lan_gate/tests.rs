@@ -604,7 +604,9 @@ async fn my_agents_cannot_send_to_an_install_that_is_neither_on_the_account_nor_
     assert!(forward_refusal(&state, &req, "host", &to, false).await.is_none(), "not a LAN forward: not this gate's");
     // What it may send to.
     assert!(forward_refusal(&state, &req, "lan-peer", &url("192.0.2.51"), true).await.is_none(), "my own machine, with files");
-    assert!(forward_refusal(&state, &req, "lan-peer", &url("192.0.2.52"), false).await.is_none(), "another person: a message");
+    assert!(forward_refusal(&state, &req, "lan-peer", &url("192.0.2.52"), false).await.is_some(), "another person: not an agent it shares with me");
+    wan.lan_person_agents_set(&person, &[("korp".to_string(), BASE64.encode([4u8; 32]))], now()).unwrap();
+    assert!(forward_refusal(&state, &req, "lan-peer", &url("192.0.2.52"), false).await.is_none(), "another person: a message to an agent it shares");
     assert!(forward_refusal(&state, &req, "lan-peer", &url("192.0.2.52"), true).await.is_some(), "another person: no files");
     // A host that announces no install id is sent to inside the grace, and refused after it, on every surface that can do harm.
     for with_files in [false, true] {
@@ -617,13 +619,13 @@ async fn my_agents_cannot_send_to_an_install_that_is_neither_on_the_account_nor_
         assert!(refused["error"].as_str().unwrap().contains("not paired"), "{refused}");
     }
     assert!(may_send(&state, &url("192.0.2.53"), Surface::RemoteOp).await.is_err(), "after the grace");
-    assert!(may_send(&state, &url("192.0.2.53"), Surface::Names).await.is_ok(), "names stay open for a lookup");
+    assert!(may_send(&state, &url("192.0.2.53"), Surface::Lookup).await.is_ok(), "a lookup stays open");
     assert!(may_send(&state, &url("192.0.2.99"), Surface::RemoteOp).await.is_ok(), "an address nobody announces is not a peer of this machine");
     // Remote operations and the rest, by the table.
     assert!(may_send(&state, &to, Surface::RemoteOp).await.is_err());
     assert!(may_send(&state, &url("192.0.2.52"), Surface::RemoteOp).await.is_err(), "another person: no operations");
     assert!(may_send(&state, &url("192.0.2.51"), Surface::RemoteOp).await.is_ok());
-    assert!(may_send(&state, &to, Surface::Names).await.is_err() && may_send(&state, &to, Surface::Broadcast).await.is_err());
+    assert!(may_send(&state, &to, Surface::Lookup).await.is_err() && may_send(&state, &to, Surface::Broadcast).await.is_err());
 }
 
 #[tokio::test]
