@@ -25,8 +25,9 @@ export function execProgram(file, args, { timeoutMs = 60000, env } = {}) {
 }
 
 /** Starts a helper program whose standard output is one JSON event per line. Returns `{ onLine, stop }`; when the helper ends an `exit` event carries what it said on standard error. */
-export function startLineHelper(file, args, { windowsHide = true } = {}) {
-    const child = nodeSpawn(file, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide });
+export function startLineHelper(file, args, { windowsHide = true, stdin = false, env } = {}) {
+    const child = nodeSpawn(file, args, { stdio: [stdin ? "pipe" : "ignore", "pipe", "pipe"], windowsHide, ...(env ? { env } : {}) });
+    if (stdin) child.stdin.on("error", () => {}); // the helper ended while a line was being written
     let text = "";
     const listeners = [];
     child.stdout.on("data", (chunk) => {
@@ -56,7 +57,7 @@ export function startLineHelper(file, args, { windowsHide = true } = {}) {
         if (rest) for (const fn of listeners) fn(rest);
         end(errors.trim().slice(0, 500));
     });
-    return { onLine: (fn) => listeners.push(fn), stop: () => child.kill() };
+    return { onLine: (fn) => listeners.push(fn), stop: () => child.kill(), write: (line) => child.stdin?.write(`${line}\n`) };
 }
 
 /**
@@ -149,6 +150,19 @@ export function createWatcher({ now, sleep, startHelper, writePids = (file, list
         },
     };
     return watcher;
+}
+
+/** Whether a process name is one of the `list` (another AgentMux, its server, an agent CLI): the name itself or one of its helpers ("AgentMux Helper"). */
+export function isNotQuiet(name, list) {
+    const n = String(name).toLowerCase().replace(/\.exe$/, "");
+    return list.some((entry) => n === entry || n.startsWith(`${entry} `));
+}
+
+/** The processor's mean busy share from a series of samples, as the one sentence the drivers give when it is too high; null when it is low enough. */
+export function busyReason(samples, maxLoadPct) {
+    const mean = samples.reduce((sum, v) => sum + v, 0) / Math.max(1, samples.length);
+    if (samples.length === 0 || mean > maxLoadPct) return `the processor averaged ${mean.toFixed(1)}% busy over ${samples.length} s (peak ${Math.max(0, ...samples)}%), above ${maxLoadPct}%`;
+    return null;
 }
 
 /** The pids ordered so that a process comes before its parent among them: the deepest in the tree first. */

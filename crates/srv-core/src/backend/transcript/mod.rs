@@ -32,3 +32,5 @@ mod withhold_sources_tests;
 mod history_guarantee_tests;
 #[cfg(test)]
 mod stream_cost_tests;
+#[cfg(test)]
+mod harness_roundtrip_tests;

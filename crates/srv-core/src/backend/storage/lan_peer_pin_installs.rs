@@ -54,6 +54,16 @@ impl Store {
         Ok(rows)
     }
 
+    /// The agents whose LAN pins are bound to `install_id` now, for the panel that asks what to do with a peer pinned before pairing existed.
+    pub fn lan_pin_agents_of(&self, install_id: &str) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT i.agent_id FROM db_lan_pin_installs i JOIN db_lan_peer_pubkey_pins p ON p.agent_id = i.agent_id AND p.public_key = i.public_key              WHERE i.instance_id = ?1 ORDER BY i.agent_id",
+        )?;
+        let rows = stmt.query_map(params![install_id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(rows)
+    }
+
     /// Bind `agent_id`'s pin to `install`, but only if the pin holds `key_b64` and is not bound already.
     /// `true` when it is bound to that install afterwards. A binding is never rewritten here: moving it is
     /// the pin's own move (`lan_peer_pubkey_pin_move`), which the caller binds again.

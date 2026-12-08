@@ -89,6 +89,10 @@ pub struct Options {
     /// for) the writer longer than this is counted and named in the pass summary, so a pass that
     /// stops being bounded is visible in the log without a lab.
     pub hold_budget_ms: u64,
+    /// The most appended bytes since a pass that [`already_compact`] reads, in chunks off the writer, to see that no
+    /// fragment came after it. A harness that streams no `stream_event` lines (every one but Claude's) appends only
+    /// lines that are already whole, so a long stretch of them needs no rewrite; a larger gap is built whole.
+    pub already_scan_bytes: i64,
 }
 
 impl Default for Options {
@@ -105,6 +109,7 @@ impl Default for Options {
             busy_ms: 10 * 60 * 1000,
             settle_ms: 60 * 60 * 1000,
             hold_budget_ms: 250,
+            already_scan_bytes: 1 << 30,
         }
     }
 }
@@ -567,8 +572,10 @@ fn last_done(fs: &FileStore, zone: &str) -> Option<Value> {
 }
 
 /// Whether the zone's `output` was made compact by an earlier pass and nothing with a fragment has
-/// been appended since. A cheap check: the file's generation and the bytes past the recorded size.
-fn already_compact(fs: &FileStore, zone: &str, gen: &str, size: i64) -> bool {
+/// been appended since. A cheap check: the file's generation and the bytes past the recorded size,
+/// read in chunks (a fragment is a `stream_event` line; a harness that writes none appends only whole
+/// lines, however much of them, and its zone is never rebuilt for the amount).
+fn already_compact(fs: &FileStore, zone: &str, gen: &str, size: i64, opts: &Options) -> bool {
     let Some(done) = last_done(fs, zone) else { return false };
     if done.get("gen_after").and_then(Value::as_str) != Some(gen) || done.get("ok") != Some(&Value::Bool(true)) {
         return false;
@@ -579,17 +586,29 @@ fn already_compact(fs: &FileStore, zone: &str, gen: &str, size: i64) -> bool {
     if covered < 0 || covered > size || done.get("pending_fragments").and_then(Value::as_u64).unwrap_or(1) != 0 {
         return false;
     }
-    let tail = size - covered;
-    if tail == 0 {
-        return true;
-    }
-    if tail > 64 << 20 {
+    no_fragment_between(fs, zone, covered, size, opts.already_scan_bytes)
+}
+
+/// Whether no byte of `output` from `from` to `size` is a fragment line's mark. Read a chunk at a time (a mark
+/// may straddle two chunks); `false` when it holds one, when it is longer than `limit`, or when it cannot be read.
+fn no_fragment_between(fs: &FileStore, zone: &str, from: i64, size: i64, limit: i64) -> bool {
+    const MARK: &[u8] = b"\"stream_event\"";
+    const CHUNK: i64 = 8 << 20;
+    if size - from > limit {
         return false;
     }
-    match fs.read_bytes_db(zone, "output", covered, tail) {
-        Ok(bytes) => !bytes.windows(14).any(|w| w == b"\"stream_event\""),
-        Err(_) => false,
+    let (mut pos, mut carry) = (from, Vec::<u8>::new());
+    while pos < size {
+        let len = CHUNK.min(size - pos);
+        let Ok(bytes) = fs.read_bytes_db(zone, "output", pos, len) else { return false };
+        carry.extend_from_slice(&bytes);
+        if carry.windows(MARK.len()).any(|w| w == MARK) {
+            return false;
+        }
+        carry.drain(..carry.len().saturating_sub(MARK.len() - 1));
+        pos += len;
     }
+    true
 }
 
 /// Throw away a half-built file and its sidecar.
@@ -689,7 +708,7 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
         return Err("the file has no line count".to_string());
     }
     report.bytes_before = size0;
-    if already_compact(fs, zone, &gen, size0) {
+    if already_compact(fs, zone, &gen, size0, opts) {
         return Ok(Outcome::AlreadyCompact);
     }
     // Design 2: once a pass has made the file compact, only its end is rewritten, from the boundary
