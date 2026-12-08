@@ -108,6 +108,8 @@ interface AgentCreateFormProps {
     draft: CreateDraft;
     /** The runtime the panel already decided; the form works it out itself when used alone. */
     runtime?: RuntimeChoice;
+    /** `"system"`: the new agent runs the copy of its CLI on this computer (the Omarchy group). */
+    cliSource?: "system";
     /** Launches the new agent. The form stays busy until it resolves. */
     onCreated: (agent: CreatedAgent) => Promise<void>;
     onCancel: () => void;
@@ -283,7 +285,8 @@ function useSubmit(s: SubmitState) {
     const submit = async () => {
         if (!canSubmit()) return;
         const name = draft.name().trim();
-        const agentType = draft.runtime();
+        // The copy of the CLI on this computer is a host program: whatever the runtime field reads, the agent is native.
+        const agentType = props.cliSource === "system" ? "host" : draft.runtime();
         const bundleIds = draft.bundleIds();
         const model = s.modelOptions().length > 0 ? draft.model() : "";
         s.setSubmitting(true);
@@ -303,6 +306,8 @@ function useSubmit(s: SubmitState) {
                 model_vendor_base_url: s.supportsCustomEndpoint() ? draft.modelVendorBaseUrl().trim() : "",
                 // Only the developer image is asked for; otherwise the agent keeps its template's image.
                 container_image: containerImageForChoice(agentType, draft.containerImage()),
+                // Absent: AgentMux's own copy of the CLI, as every agent made before had.
+                cli_source: props.cliSource,
             });
             await props.onCreated({
                 definitionId: resp.definition_id,
@@ -513,7 +518,7 @@ export const AgentCreateForm = (props: AgentCreateFormProps): JSX.Element => {
     // runtime-agnostic). The container is offered only when the CLI can run
     // in one and Docker is reachable. The panel decides it before this form
     // (its Tools and Install steps are host steps) and hands the answer in.
-    const runtime = props.runtime ?? useRuntimeChoice(props.template, draft, provider.effectiveProviderId);
+    const runtime = props.runtime ?? useRuntimeChoice(props.template, draft, provider.effectiveProviderId, props.cliSource === "system");
     const developerAccess = useDeveloperImageAccess(draft, runtime.canPickContainer);
     const lists = useAccountsAndBundles(provider.effectiveProviderId);
     const { canSubmit, submit, onKeyDown } = useSubmit({

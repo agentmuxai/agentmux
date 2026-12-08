@@ -49,6 +49,38 @@ async fn locate_provider_cli_uses_a_copy_on_path_only_when_the_person_asked() {
     assert_eq!(unknown, None);
 }
 
+/// An agent made to run the copy on this computer finds the one on PATH whatever `cli:usepath` says, and as the user's own
+/// (never AgentMux's); the same lookup without that choice finds nothing, because AgentMux runs its own copy.
+#[tokio::test]
+async fn locate_system_cli_finds_the_copy_on_path_without_the_global_setting() {
+    let _guard = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
+    let bin = tempfile::tempdir().unwrap();
+    let file = if cfg!(windows) { bin.path().join("claude.cmd") } else { bin.path().join("claude") };
+    std::fs::write(&file, if cfg!(windows) { "@echo off\r\n" } else { "#!/bin/sh\n" }).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let old_path = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs = vec![bin.path().to_path_buf()];
+    dirs.extend(std::env::split_paths(&old_path));
+    std::env::set_var("PATH", std::env::join_paths(dirs).unwrap());
+
+    let managed = super::locate_provider_cli_with("claude", false).await;
+    let system = super::locate_system_cli("claude").await;
+    let unknown = super::locate_system_cli("no-such-provider").await;
+
+    std::env::set_var("PATH", old_path);
+    std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
+
+    assert_eq!(managed, None, "an agent that was not made for this computer's copy does not run it");
+    assert_eq!(system.expect("the copy on PATH is found").source, super::CliSource::SystemPath);
+    assert_eq!(unknown, None);
+}
+
 /// `where` lists every match; a `.cmd` shim first must not hide the
 /// `.exe` after it, which the prompt-argument branch then picks.
 #[test]

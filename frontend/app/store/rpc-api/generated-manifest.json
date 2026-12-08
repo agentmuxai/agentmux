@@ -908,6 +908,10 @@
             "method": "InstallCheckCommand"
         },
         {
+            "command": "omarchy.detect",
+            "method": "OmarchyDetectCommand"
+        },
+        {
             "command": "install.start",
             "method": "InstallStartCommand"
         },

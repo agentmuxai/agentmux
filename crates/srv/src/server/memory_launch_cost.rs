@@ -24,6 +24,11 @@ use super::AppState;
 /// the startup file carries them. Shared by the launch
 /// (`app_api::agent_open::write_agent_config_files`) and `memory:launchcost`.
 pub(crate) fn startup_content_map(mstore: &Store, id_store: &Store, agent: &AgentDefinition) -> HashMap<String, String> {
+    startup_content_map_in(mstore, id_store, agent, &crate::backend::omarchy::Roots::here())
+}
+
+/// [`startup_content_map`] with the places Omarchy's shared instructions are read from, so a test can name them.
+fn startup_content_map_in(mstore: &Store, id_store: &Store, agent: &AgentDefinition, omarchy_roots: &crate::backend::omarchy::Roots) -> HashMap<String, String> {
     let mut content_map: HashMap<String, String> = mstore
         .agent_content_get_all(&agent.id)
         .unwrap_or_default()
@@ -31,6 +36,14 @@ pub(crate) fn startup_content_map(mstore: &Store, id_store: &Store, agent: &Agen
         .map(|fc| (fc.content_type, fc.content))
         .collect();
     let startup_block = startup_block(mstore, id_store, agent);
+    // On Omarchy a host agent also reads the shared instructions Omarchy keeps for every agent (`~/.agents/AGENTS.md`),
+    // read-only; a container agent is given nothing from the host's home.
+    let omarchy = if agent.runtime().is_container() {
+        None
+    } else {
+        crate::backend::omarchy::shared_instructions_block(omarchy_roots)
+    };
+    let startup_block = crate::backend::storage::join_startup_blocks(&startup_block, omarchy.as_deref().unwrap_or(""));
     if !startup_block.is_empty() {
         content_map
             .entry("memory".to_string())
@@ -230,7 +243,46 @@ pub(crate) fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
 
 #[cfg(test)]
 mod tests {
-    use super::delivered_by_file;
+    use super::{delivered_by_file, startup_content_map_in};
+    use crate::backend::omarchy::Roots;
+    use crate::backend::storage::agents::test_agent_def;
+    use crate::backend::storage::store::Store;
+
+    fn computer(with_omarchy: bool, instructions: &str) -> (tempfile::TempDir, Roots) {
+        let dir = tempfile::tempdir().unwrap();
+        let (omarchy, home) = (dir.path().join("omarchy"), dir.path().join("home"));
+        std::fs::create_dir_all(home.join(".agents")).unwrap();
+        if with_omarchy {
+            std::fs::create_dir_all(&omarchy).unwrap();
+        }
+        std::fs::write(home.join(".agents/AGENTS.md"), instructions).unwrap();
+        (dir, Roots { linux: true, omarchy, home })
+    }
+
+    fn memory_of(agent_type: &str, roots: &Roots) -> Option<String> {
+        let store = Store::open_in_memory().unwrap();
+        let mut def = test_agent_def("a1", "A One", "claude", agent_type, 1, "");
+        store.agent_def_insert(&mut def).unwrap();
+        startup_content_map_in(&store, &store, &def, roots).remove("memory")
+    }
+
+    #[test]
+    fn a_host_agent_on_omarchy_has_the_shared_instructions_in_its_startup_text() {
+        let (_dir, roots) = computer(true, "<!-- header -->\nAlways run the tests.");
+        let memory = memory_of("host", &roots).expect("the shared instructions reach the startup text");
+        assert!(memory.contains("Shared instructions on this computer (Omarchy)") && memory.contains("Always run the tests."), "{memory}");
+    }
+
+    #[test]
+    fn nothing_changes_off_omarchy_or_for_a_container_agent_or_with_only_a_comment_in_the_file() {
+        let (_a, off) = computer(false, "Always run the tests.");
+        assert!(!memory_of("host", &off).unwrap_or_default().contains("Always run the tests."), "not Omarchy");
+        let (_b, on) = computer(true, "Always run the tests.");
+        assert!(!memory_of("container", &on).unwrap_or_default().contains("Always run the tests."), "a container is given nothing from the host's home");
+        let (_c, bare) = computer(true, "<!-- Written by omarchy. -->\n");
+        assert!(!memory_of("host", &bare).unwrap_or_default().contains("Shared instructions"), "only Omarchy's header comment");
+    }
+
 
     #[test]
     fn a_user_owned_startup_file_stops_delivery_except_for_claude() {

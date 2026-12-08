@@ -86,6 +86,10 @@ interface AgentCardProps {
     /** The pane this card renders in. Scopes `defaultFocus` to "only if this
      *  is the selected pane and the user isn't already typing in it". */
     blockId?: string;
+    /** Said after the title, to tell two cards of one harness apart: "(Omarchy)" or "(AgentMux)" on Omarchy. */
+    titleSuffix?: string;
+    /** Chips shown before the card's own (the Omarchy group's default star and sign-in state). */
+    extraTags?: TagSpec[];
 }
 
 /** Below this width a card shows two chips and its corner action drops to its own line. */
@@ -106,7 +110,10 @@ interface CardState {
 
 function createCardState(props: AgentCardProps): CardState {
     const catalog = createMemo(() => getCliCatalogEntry(props.agent.provider));
-    const title = () => catalog()?.displayName || props.agent.name;
+    const title = () => {
+        const base = catalog()?.displayName || props.agent.name;
+        return props.titleSuffix ? `${base} ${props.titleSuffix}` : base;
+    };
     const caption = () => props.unavailable || cardCaption(catalog()) || props.agent.description || props.agent.name;
     const tags = createMemo<TagSpec[]>(() => cardTags(props));
     const chipCount = createMemo(() => tags().filter((t) => t.kind !== "ribbon").length);
@@ -123,7 +130,7 @@ function createCardState(props: AgentCardProps): CardState {
 // the ribbon is what a click will do; the chips, in the kit's fixed order, are
 // properties: Free and Local from the access data, and a newer pinned CLI.
 function cardTags(props: AgentCardProps): TagSpec[] {
-    const out: TagSpec[] = [];
+    const out: TagSpec[] = [...(props.extraTags ?? [])];
     if (props.unavailable) {
         out.push({ id: "unavailable", label: t("agentCard.unavailable"), tone: "warn", group: "fact", title: props.unavailable });
         return out;

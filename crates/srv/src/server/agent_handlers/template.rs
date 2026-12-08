@@ -424,6 +424,10 @@ pub(crate) fn copy_definition(
     mstore
         .agent_def_insert(&mut fork)
         .map_err(|e| format!("forkagentdefinition: {e}"))?;
+    // A copy runs the same copy of its CLI as its source: AgentMux's own, or the one on this computer.
+    if let Err(e) = mstore.agent_cli_source_set(&fork.id, mstore.agent_cli_source_get(&source.id)) {
+        tracing::warn!(agent = %fork.id, error = %e, "forkagentdefinition: could not copy the CLI source; the copy runs AgentMux's own");
+    }
     // Before the fork is returned, so its first spawn already
     // finds the account (see the function's doc comment). A new agent's
     // caller links the account it chose.
