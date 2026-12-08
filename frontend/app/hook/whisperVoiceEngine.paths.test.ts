@@ -73,6 +73,8 @@ class FakeRecorder {
     static instances: FakeRecorder[] = [];
     static supported: string[] = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
     static stopThrows = false;
+    /** Like a real MediaRecorder: the last chunk is handed over a moment after stop(), not inside it. */
+    static asyncStop = false;
     static isTypeSupported(mime: string) {
         return FakeRecorder.supported.includes(mime);
     }
@@ -93,7 +95,8 @@ class FakeRecorder {
     stop() {
         if (FakeRecorder.stopThrows) throw new Error("stop failed");
         this.state = "inactive";
-        this.onstop?.();
+        if (FakeRecorder.asyncStop) setTimeout(() => this.onstop?.(), 5);
+        else this.onstop?.();
     }
     emit(text: string) {
         this.ondataavailable?.({ data: new Blob([text]) });
@@ -129,6 +132,7 @@ beforeEach(() => {
     FakeRecorder.instances = [];
     FakeRecorder.supported = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
     FakeRecorder.stopThrows = false;
+    FakeRecorder.asyncStop = false;
     getUserMedia.mockReset();
     getUserMedia.mockImplementation(async () => {
         tracks = [new FakeTrack(), new FakeTrack()];
@@ -958,6 +962,82 @@ describe("posting an utterance", () => {
 });
 
 describe("stopping", () => {
+    const speak = async (ms: number, rms = 0.5) => {
+        h.rms = rms;
+        await tick(ms);
+    };
+
+    it("sends the chunk a stop click cuts, and a stop a failure caused does not send the open one (the backend just refused it)", async () => {
+        // The first chunk is refused (501): the capture stops, and the speech still open in the next chunk is not sent.
+        fetchMock.mockImplementation(async () => failJson(501, { error: "no backend" }));
+        await listen(true);
+        wavUtterance();
+        block([0.5]);
+        vi.advanceTimersByTime(400);
+        await flush();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(errors).toHaveBeenCalledTimes(1);
+    });
+
+    it("webm: a stop a failure caused does not send the open chunk either", async () => {
+        fetchMock.mockImplementation(async () => failJson(501, { error: "no backend" }));
+        await listen();
+        recorder().emit("first");
+        await speak(400);
+        await speak(0, 0);
+        await speak(700, 0); // the first chunk is cut and sent, and refused
+        const next = recorder();
+        next.emit("second");
+        await speak(400);
+        await flush();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(errors).toHaveBeenCalledTimes(1);
+    });
+
+    it("times the wait from the stop click to the chunk that click sent, even when the recorder hands it over a moment later", async () => {
+        FakeRecorder.asyncStop = true;
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        const { session } = await listen();
+        recorder().emit("voice");
+        await speak(400);
+        session.toggleListening();
+        await tick(50);
+        const lines = info.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("[perf] voice"));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain("chunks=1");
+        info.mockRestore();
+    });
+
+    it("names the pane in a refusal of the chunk a stop click sent, though the click cleared the target", async () => {
+        fetchMock.mockImplementation(async () => failJson(502, { error: "Voice input: the key was refused", code: "key-refused" }));
+        const { session } = await listen();
+        recorder().emit("voice");
+        await speak(400);
+        session.toggleListening();
+        await flush();
+        expect(session.notSetUp!()).toEqual({ blockId: "blk", missing: "groq-key-refused", detail: "Voice input: the key was refused" });
+    });
+
+    it("keeps the chunks of one dictation from clearing the placeholder of the next", async () => {
+        const gates: ((v: unknown) => void)[] = [];
+        fetchMock.mockImplementation(() => new Promise((resolve) => gates.push(() => resolve(okJson({ text: "late" })))));
+        const { session, handle } = await listen(true);
+        wavUtterance();
+        session.toggleListening();
+        await flush();
+        session.toggleListening();
+        await flush();
+        wavUtterance();
+        await flush();
+        const cleared = handle.setInterim.mock.calls.length;
+        gates[0](null); // the first dictation's chunk is answered while the second one's is still out
+        await flush();
+        expect(handle.setInterim.mock.calls.slice(cleared).map((c) => c[0])).not.toContain("");
+        gates[1](null);
+        await flush();
+        expect(handle.setInterim).toHaveBeenLastCalledWith("");
+    });
+
     it("releases everything: the level timer, the recorder, the graph and the microphone", async () => {
         const { session, handle } = await listen();
         const rec = recorder();

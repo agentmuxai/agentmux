@@ -41,6 +41,8 @@ import { createDictationClock, createOrdered, newVad, resetVad, vadStep, worthSe
 const LEVEL_POLL_MS = 100;
 /** Speech bitrate for the compact Opus the webm mode records: a fraction of the browser's default, plenty for words. */
 const SPEECH_BITS_PER_SECOND = 24_000;
+/** How long a stop click waits for the recorder to hand over its last chunk before it goes on without it. */
+const RECORDER_STOP_WAIT_MS = 2_000;
 const WAV_SAMPLE_RATE = 16_000; // whisper.cpp requires 16 kHz mono
 
 /** Pick the best MediaRecorder mime the runtime supports (opus preferred). */
@@ -123,8 +125,11 @@ interface WhisperState {
     // Chunks are uploaded the moment they are cut, and their text is applied in spoken order whichever answer
     // arrives first: applying answers as they came scrambled the composer (#1623).
     ordered: ReturnType<typeof createOrdered>;
-    /** Chunks sent whose text is not in yet: the "…" placeholder shows while there are any. */
-    pending: number;
+    /** Chunks sent whose text is not in yet: the "…" placeholder shows while there are any. One per dictation, so a
+     *  chunk of an earlier dictation that is answered late counts down its own dictation, never the new one. */
+    pending: { n: number };
+    /** The pane the mic was on when the stop click came: the chunk that click sends is answered after the target is cleared. */
+    stoppedTarget: string | null;
     /** The dictation being timed, for its one `[perf] voice` line. */
     clock: DictationClock;
 }
@@ -134,18 +139,20 @@ function enqueuePost(s: WhisperState, blob: Blob, audioMs: number) {
     const handle = s.activeHandle;
     if (!handle || blob.size === 0) return;
     const id = s.clock.chunkReady(performance.now(), audioMs, blob.size);
-    s.pending++;
+    // Taken when the chunk is cut: by the time it is answered, a stop click has cleared the target.
+    const askedFor = s.currentTargetId() ?? s.stoppedTarget;
+    const pending = s.pending;
+    pending.n++;
     safely(() => handle.setInterim("…")); // non-streaming: spinner-ish placeholder
-    const work = postSegment(s, blob, id);
+    const work = postSegment(s, blob, id, askedFor);
     const clock = s.clock;
     void s.ordered
         .submit(work, (text) => handle.appendFinal(text))
         .finally(() => {
             clock.chunkApplied(id, performance.now());
-            if (--s.pending <= 0) {
-                s.pending = 0;
-                safely(() => handle.setInterim(""));
-            }
+            if (--pending.n <= 0) pending.n = 0;
+            // The placeholder is the current dictation's: a late chunk of an earlier one does not clear it.
+            if (s.pending.n === 0) safely(() => handle.setInterim(""));
             logDictation(clock);
         });
 }
@@ -172,10 +179,9 @@ function fail(s: WhisperState, code: string) {
 }
 
 /** Posts one chunk and answers its text (null: nothing came, the error is reported as before). */
-async function postSegment(s: WhisperState, blob: Blob, id: number): Promise<string | null> {
+async function postSegment(s: WhisperState, blob: Blob, id: number, askedFor: string | null): Promise<string | null> {
     const handle = s.activeHandle;
     if (!handle) return null;
-    const askedFor = s.currentTargetId();
     try {
         const base = getWebServerEndpoint();
         const url = `${base}/api/v1/voice/transcribe?mime=${encodeURIComponent(s.mime)}&lang=${encodeURIComponent(
@@ -319,8 +325,13 @@ function onAudioProcess(s: WhisperState, e: AudioProcessingEvent) {
 
 // ── lifecycle ────────────────────────────────────────────────────────────
 
-async function stopCapture(s: WhisperState) {
+/**
+ * Stops listening. A stop click (`flush`) sends what was said since the last cut and waits for it to be cut before the wait is
+ * timed; a stop a failure caused discards it, so a backend that just refused the audio is not sent more.
+ */
+async function stopCapture(s: WhisperState, flush = false) {
     const stoppedAt = performance.now();
+    s.stoppedTarget = s.currentTargetId();
     s.isListening._set(false);
     s.currentTargetId._set(null);
     s.level._set(0);
@@ -330,19 +341,40 @@ async function stopCapture(s: WhisperState) {
     }
     // What was said since the last cut is sent, not dropped: the person who clicks stop right after speaking
     // gets those words. (`onstop` sends the chunk and does not restart, as the mic is no longer listening.)
-    if (s.recorder && s.recorder.state !== "inactive") {
-        try {
-            s.recorder.stop();
-        } catch {
-            /* ignore */
-        }
-    }
+    const rec = s.recorder;
     s.recorder = null;
+    if (rec && rec.state !== "inactive") {
+        let cut: Promise<void> = Promise.resolve();
+        try {
+            if (flush) {
+                // The recorder's last chunk is cut asynchronously: it is registered with the clock before the wait is timed.
+                const sent = new Promise<void>((resolve) => {
+                    const send = rec.onstop;
+                    rec.onstop = (e: Event) => {
+                        try {
+                            send?.call(rec, e);
+                        } finally {
+                            resolve();
+                        }
+                    };
+                });
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                const gaveUp = new Promise<void>((resolve) => (timer = setTimeout(resolve, RECORDER_STOP_WAIT_MS)));
+                cut = Promise.race([sent, gaveUp]).finally(() => clearTimeout(timer));
+            } else {
+                rec.onstop = null as any; // a failure stops the capture: the open chunk is not sent
+            }
+            rec.stop();
+        } catch {
+            cut = Promise.resolve();
+        }
+        await cut;
+    }
     if (s.processor) {
         try {
             s.processor.onaudioprocess = null as any;
             s.processor.disconnect();
-            if (s.sawSpeech) cutWavSegment(s);
+            if (flush && s.sawSpeech) cutWavSegment(s);
         } catch {
             /* ignore */
         }
@@ -360,7 +392,7 @@ async function stopCapture(s: WhisperState) {
     s.stream = null;
     stream?.getTracks().forEach((t) => t.stop());
     // Nothing left to wait for: the placeholder goes. Chunks still on their way clear it when the last is in.
-    if (s.pending === 0) safely(() => s.activeHandle?.setInterim(""));
+    if (s.pending.n === 0) safely(() => s.activeHandle?.setInterim(""));
     // The wait is timed from the click; with nothing left to wait for, the line is logged now.
     s.clock.stopped(stoppedAt);
     logDictation(s.clock);
@@ -391,7 +423,8 @@ async function startCapture(s: WhisperState) {
     s.notSetUp._set(null);
     s.clock = createDictationClock();
     s.ordered = createOrdered();
-    s.pending = 0;
+    s.pending = { n: 0 };
+    s.stoppedTarget = null;
     s.isListening._set(true);
 
     // Building the audio graph can throw — e.g. a runtime that rejects the
@@ -452,7 +485,7 @@ async function start(s: WhisperState) {
 
 function toggleListening(s: WhisperState) {
     if (s.isListening()) {
-        void stopCapture(s);
+        void stopCapture(s, true);
         return;
     }
     if (s.starting) return;
@@ -513,7 +546,8 @@ export function createWhisperVoiceSession(): VoiceSession {
         pcm: [],
         ...newVad(0),
         ordered: createOrdered(),
-        pending: 0,
+        pending: { n: 0 },
+        stoppedTarget: null,
         clock: createDictationClock(),
     };
 
