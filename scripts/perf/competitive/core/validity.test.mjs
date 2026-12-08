@@ -17,6 +17,8 @@ describe("invalidReasons", () => {
         expect(r).toEqual(["marker t4Ms was not reached"]);
         const o = invalidReasons(sampleRun({ markers: { t1Ms: 900, t2Ms: 800, t3Ms: 1500, t4Ms: 2600 } }));
         expect(o).toEqual(["the markers are out of order"]);
+        expect(invalidReasons(sampleRun({ markers: { t1Ms: 900, t2Ms: 1200, t3Ms: 1500, t4Ms: 1000 } }))).toEqual([]);
+        expect(invalidReasons(sampleRun({ markers: { t1Ms: 900, t2Ms: 1200, t3Ms: 1500, t4Ms: 800 } }))).toEqual(["the markers are out of order"]);
     });
     it("names a quiet-check failure, a cap overrun and tree gaps", () => {
         const r = invalidReasons(sampleRun(), { quiesced: false, withinCap: false, processGaps: 2 });
