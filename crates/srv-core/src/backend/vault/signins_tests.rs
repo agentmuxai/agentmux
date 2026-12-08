@@ -317,3 +317,30 @@ fn a_page_origin_with_a_slash_finds_a_site_saved_without_one() {
     assert!(offered_for(&s, PERSONAL, &["https://intranet.example.com/".to_string()]).unwrap().iter().any(|f| f.0 == id));
     assert!(same_site("https://intranet.example.com", "https://INTRANET.example.com/"));
 }
+
+#[test]
+fn a_remembered_yes_is_listed_masked_until_it_is_forgotten() {
+    let s = store();
+    let sp = space(PERSONAL, "Admin");
+    save(&s, &sp, "alex", "correct horse").unwrap();
+    assert!(remembered(&s).unwrap().is_empty(), "a saved sign-in is not remembered until it is approved");
+    approve_use(&s, &sp).unwrap();
+    let proxy = Space { proxy: true, ..space(PERSONAL, "Admin") };
+    save(&s, &proxy, "alex", "proxy secret").unwrap();
+    approve_use(&s, &proxy).unwrap();
+    let listed = remembered(&s).unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].masked_username, "al***");
+    assert_eq!(listed[0].profile, PERSONAL);
+    assert_eq!(listed[0].realm, "Admin");
+    assert!(!listed[0].proxy);
+    assert!(listed[1].proxy);
+    assert!(!format!("{listed:?}").contains("correct horse"));
+    assert!(!format!("{listed:?}").contains("proxy secret"));
+    assert!(!format!("{listed:?}").contains("alex"));
+    assert_eq!(password(&s, &sp), "correct horse");
+    forget_use(&s, &sp).unwrap();
+    let left = remembered(&s).unwrap();
+    assert_eq!(left.len(), 1);
+    assert!(left[0].proxy);
+}

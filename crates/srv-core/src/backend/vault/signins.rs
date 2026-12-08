@@ -434,6 +434,48 @@ pub fn approved_use(row: &VaultRow) -> bool {
     tags_of(row).iter().any(|t| t == APPROVED_USE)
 }
 
+/// A remembered yes the person can forget from Settings. The account is masked.
+/// The password stays sealed and is not part of this.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Remembered {
+    pub profile: String,
+    pub origin: String,
+    pub realm: String,
+    pub proxy: bool,
+    pub masked_username: String,
+}
+
+/// Every login the person approved for later challenges, in a stable order.
+pub fn remembered(store: &Store) -> Result<Vec<Remembered>, String> {
+    let mut out = Vec::new();
+    for row in store.vault_list().map_err(|e| e.to_string())? {
+        if row.kind != "login" || !approved_use(&row) {
+            continue;
+        }
+        let fields = fields_of(&row);
+        let (Some(profile), Some(origin)) = (
+            fields.get(PROFILE).cloned(),
+            fields.get(SITE).cloned(),
+        ) else {
+            continue;
+        };
+        let user = fields.get(USERNAME).map(String::as_str).unwrap_or("");
+        out.push(Remembered {
+            profile,
+            origin,
+            realm: fields.get(REALM).cloned().unwrap_or_default(),
+            proxy: fields.contains_key(PROXY),
+            masked_username: mask(user),
+        });
+    }
+    out.sort_by(|a, b| {
+        let left = (&a.profile, &a.origin, &a.realm, a.proxy);
+        let right = (&b.profile, &b.origin, &b.realm, b.proxy);
+        left.cmp(&right)
+    });
+    Ok(out)
+}
+
 /// Remember a yes for the sign-in [`find`] offers. A missing sign-in is a no-op.
 pub fn approve_use(store: &Store, s: &Space) -> Result<(), String> {
     let Some((row, _)) = find(store, s)? else { return Ok(()) };

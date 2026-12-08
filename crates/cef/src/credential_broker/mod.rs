@@ -18,8 +18,10 @@
 pub mod approval;
 pub(crate) mod challenge_kind;
 mod ask;
+mod remembered;
 
 pub(crate) use ask::{close_surface, decide, pending};
+pub(crate) use remembered::from_ipc as remembered_from_ipc;
 
 use agentmux_common::AUTH_KEY_HEADER;
 use std::collections::HashMap;
@@ -401,11 +403,29 @@ pub async fn fill_credential(
     Ok((username, password))
 }
 
-/// Called from the `browser_pane_auth_save` IPC handler after a human
-/// manually submits credentials with the "save this credential" checkbox
-/// checked (`frontend/app/view/browser/use-browser-auth.ts`). Resolves
-/// `block_id` → `identity_id` itself rather than requiring the caller to
-/// — the renderer never learns `identity_id`, only `block_id`.
+/// The `browser_pane_auth_save` command. The page names the box and the
+/// password it just typed. The profile is resolved from the pane.
+pub async fn save_from_ipc(
+    state: &Arc<AppState>,
+    args: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let block_id = args.get("block_id").and_then(|v| v.as_str()).unwrap_or("");
+    let origin = args.get("origin").and_then(|v| v.as_str()).unwrap_or("");
+    let realm = args.get("realm").and_then(|v| v.as_str()).unwrap_or("");
+    let is_proxy = args.get("is_proxy").and_then(|v| v.as_bool()).unwrap_or(false);
+    let username = args.get("username").and_then(|v| v.as_str()).unwrap_or("");
+    let password = args.get("password").and_then(|v| v.as_str()).unwrap_or("");
+    match save_credential(state, block_id, origin, realm, is_proxy, username, password).await {
+        Ok(()) => Ok(serde_json::json!(true)),
+        Err(e) => {
+            tracing::warn!("[credential-broker] browser_pane_auth_save failed: {e}");
+            Err(e)
+        }
+    }
+}
+
+/// Called from [`save_from_ipc`] after a person submits credentials and asks
+/// to save them. Resolves the pane to its profile: the page never learns it.
 pub async fn save_credential(
     state: &Arc<AppState>,
     block_id: &str,
