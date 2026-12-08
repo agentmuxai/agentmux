@@ -4203,7 +4203,6 @@
     "chat.search.more": "Older matches",
     "chat.search.failed": "The search did not run.",
     "chat.search.gone": "That message is not available any more.",
-    "chat.search.hitLabel": "{{author}}, {{time}}",
     "agent.modelChoice.label": "Choose a model",
     "agent.modelChoice.body": "This agent is set to run <strong>{{asked}}</strong>, a local model, but its harness would run <strong>{{hosted}}</strong> instead. Nothing has been sent.",
     "agent.modelChoice.useHosted": "Use {{hosted}} this time",
