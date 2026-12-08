@@ -101,7 +101,7 @@ async fn a_moved_agent_keeps_the_computers_own_copy_only_where_omarchy_is_and_ot
     let dest = test_state();
     let public = ed25519_dalek::SigningKey::from_bytes(&SEED).verifying_key().to_bytes();
     let expect = Expect { manifest_hash: &manifest_hash, source_public: public, uid: "agent-moving", name: "Mover", route: None, route_shown: "" };
-    let verified = moved::verify(&dest, &path, &expect).map_err(|_| "the archive that was offered was refused").unwrap();
+    let verified = moved::verify(&dest, &path, &expect, &Where::native()).map_err(|_| "the archive that was offered was refused").unwrap();
     let placed = moved::place(&dest, &path, verified).unwrap();
     assert_eq!(placed.uid, "agent-moving", "a move keeps the id");
     if omarchy_here {
@@ -124,7 +124,7 @@ async fn an_agent_arriving_on_agentmuxs_own_copy_clears_a_row_left_for_its_id_an
     // An earlier agent of this id (a move keeps the id) was on the computer's own copy here, and left its row.
     let dest = test_state();
     dest.mstore.agent_cli_source_set("agent-returning", AgentCliSource::System).unwrap();
-    let plan = make_plan_on(&dest, &loaded, Mode::Move, None, true).map_err(|e| e.message).unwrap();
+    let plan = make_plan_on(&dest, &loaded, Mode::Move, None, &Where::native(), true).map_err(|e| e.message).unwrap();
     let (_, plan, extra) = apply(&dest, &path, &loaded, plan).map_err(|e| e.message).unwrap();
     assert_eq!(dest.mstore.agent_cli_source_get("agent-returning"), AgentCliSource::Managed, "it does not inherit the old row");
     assert_eq!(report(&loaded, &plan, false, Some(extra))["cli_source"], "managed");
