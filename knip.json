@@ -18,6 +18,8 @@
         "docs/specs/**/*_mocks/**",
         "sdk/**/*.css",
         "scripts/perf/census/lab-census.ts",
+        "frontend/app/chat/chat-presence-view.tsx",
+        "frontend/app/chat/chat-presence.scss",
         "frontend/**/*.{darwin,linux,win32}.scss"
     ],
     "ignoreDependencies": [

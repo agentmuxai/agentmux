@@ -1,0 +1,53 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which install sent a request on a LAN route (`SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE` section 5.1), in the order of the
+//! spec: the install envelope, then the install behind the agent key that signed the jekt (its certificate and
+//! `lan_install_sig`, or the install its pin is bound to), and otherwise unproven.
+//!
+//! An agent's name alone never says which install it came from: only a jekt whose signature verified is attributed
+//! by the agent that signed it, and an unsigned or unverified one only by its envelope.
+
+use axum::http::HeaderMap;
+
+use crate::backend::lan::envelope;
+use crate::backend::reactive::types::LanOrigin;
+use crate::server::AppState;
+
+/// This install's own id, made when this machine first needs it (an install key is created when it is absent, signed in
+/// or not). `None` only when there is no identity store at all.
+pub(crate) fn own_install_id(state: &AppState) -> Option<String> {
+    let wan = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global)?;
+    wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok().map(|i| i.instance_id)
+}
+
+/// What a request's envelope came to. `body` is the request body when it was read (a streamed one is not).
+pub(crate) fn from_headers(state: &AppState, method: &str, path_and_query: &str, headers: &HeaderMap, body: Option<&[u8]>) -> LanOrigin {
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
+    if header(envelope::KEY_HEADER).is_none() {
+        return LanOrigin::NoEnvelope;
+    }
+    let Some(me) = own_install_id(state) else { return LanOrigin::NoEnvelope };
+    match envelope::verify(header, method, path_and_query, body, &me, agentmux_common::time::now_secs()) {
+        Ok(verified) => LanOrigin::Install(verified.install_id),
+        Err(why) => {
+            tracing::warn!(reason = why.reason(), "LAN request carried an install envelope that did not hold");
+            LanOrigin::Refused(why.reason())
+        }
+    }
+}
+
+/// The install behind the agent `claimed`, for a jekt whose signature verified under the key `claimed` is pinned to: the
+/// install the pin is bound to, else the install whose certificate for exactly that key the agent itself confirms
+/// (`lan_install_sig`). `None` when nothing proves one.
+pub(crate) fn install_of_verified_agent(state: &AppState, claimed: &str) -> Option<String> {
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+    let (pinned_key, _) = state.mstore.lan_peer_pubkey_pin_since(claimed).ok().flatten()?;
+    if let Ok(Some(bound)) = state.mstore.lan_pin_installed(claimed) {
+        return Some(bound.instance_id);
+    }
+    let cert = state.lan_discovery.cached_lan_cert(claimed)?;
+    let key = BASE64.decode(&pinned_key).ok()?;
+    let fresh = crate::server::reactive::lan_continuity::check_cert(&cert, claimed, &key, 0, agentmux_common::time::now_secs()).is_ok();
+    (fresh && crate::server::reactive::lan_continuity::agent_says_hosted_by(state, claimed, &pinned_key, &cert)).then_some(cert.instance_id)
+}

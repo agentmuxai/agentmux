@@ -20,7 +20,7 @@ name: Typing stress (nightly, Windows)
 
 on:
   schedule:
-    - cron: '30 15 * * *'
+    - cron: '37 15 * * *'
   workflow_dispatch:
     inputs:
       b-run:

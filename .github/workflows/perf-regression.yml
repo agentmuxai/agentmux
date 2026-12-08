@@ -21,7 +21,7 @@ name: Performance check (nightly, Windows)
 
 on:
   schedule:
-    - cron: '30 13 * * *'
+    - cron: '37 13 * * *'
   workflow_dispatch:
     inputs:
       b-run:

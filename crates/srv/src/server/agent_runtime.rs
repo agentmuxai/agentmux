@@ -414,6 +414,9 @@ pub(crate) fn spawn(state: AppState) {
                     if let Some(block_id) = ends_waiting(was, &row) {
                         resolve_waiting(&state, &block_id);
                     }
+                    // Chat shows each member's state (the store read runs off this loop).
+                    let (looked, name, runtime) = (state.clone(), row.name.clone(), row.state);
+                    tokio::task::spawn_blocking(move || super::chat_handlers::agent_state_changed(&looked, &name, runtime));
                     state.broker.publish_event_for::<crate::backend::mps_events::AgentRuntimeChanged>(
                         &row.agent_id,
                         &row,

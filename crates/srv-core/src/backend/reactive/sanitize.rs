@@ -544,12 +544,16 @@ pub fn jekt_trust(
     lan_verified: Option<bool>,
     channel_verified: Option<bool>,
     wan: Option<bool>,
+    person: bool,
 ) -> crate::backend::message_origin::OriginTrust {
     use crate::backend::message_origin::OriginTrust;
     let failed = (delivery_tier == "lan" && lan_verified == Some(false))
         || (delivery_tier == "channel" && channel_verified == Some(false))
         || wan == Some(false);
-    if delivery_tier == "lan" && lan_verified == Some(true) {
+    if delivery_tier == "lan" && person && !failed {
+        // Another person's agent, paired with this machine: never `lan-verified`, which stays my own fleet's.
+        OriginTrust::PersonVerified
+    } else if delivery_tier == "lan" && lan_verified == Some(true) {
         OriginTrust::LanVerified
     } else if delivery_tier == "channel" && channel_verified == Some(true) {
         OriginTrust::ChannelVerified
@@ -586,7 +590,7 @@ pub fn wan_verdict(req: &super::types::InjectionRequest, delivery_tier: &str) ->
 /// `lan` or `wan`) and the marker's `TRUST=` label, from the same function the marker is composed with.
 pub fn delivery_how(req: &super::types::InjectionRequest) -> (String, String) {
     let tier = req.delivery_tier.as_deref().unwrap_or("host");
-    let trust = jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, tier));
+    let trust = jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, tier), req.person_other());
     (tier.to_string(), trust.label().to_string())
 }
 
@@ -608,7 +612,11 @@ pub fn jekt_origin(
         Some(claimed) => MessageOrigin { from: Some(format!("?{}", marker_field(claimed))), ..MessageOrigin::of(crate::backend::blockcontroller::health::TriggerKind::Agent) },
         None => MessageOrigin::of(crate::backend::blockcontroller::health::TriggerKind::Agent),
     };
-    origin.trust = Some(jekt_trust(delivery_tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, delivery_tier)));
+    origin.trust = Some(jekt_trust(delivery_tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, delivery_tier), req.person_other()));
+    if let Some(person) = req.lan_person.as_ref().filter(|_| delivery_tier == "lan") {
+        origin.person = Some(crate::backend::message_origin::OriginPerson { id: person.id.clone(), name: person.name.clone(), relation: person.relation });
+        origin.paired = person.paired.then_some(true);
+    }
     origin.tier = match effective_tier {
         "info" => Some(OriginTier::Info),
         "coord" => Some(OriginTier::Coord),
@@ -682,6 +690,7 @@ pub fn wrap_jekt_message_with_files(
         reply_none,
         None,
         false,
+        None,
     )
 }
 
@@ -735,6 +744,7 @@ pub fn wrap_jekt_message_full(
     reply_none: bool,
     scheduler: Option<&super::types::SchedulerFire>,
     unproven: bool,
+    person: Option<&super::types::LanPerson>,
 ) -> String {
     let now_secs = agentmux_common::time::now_secs_u64();
     // A held message shows when it was sent, and how long it waited — never
@@ -760,7 +770,10 @@ pub fn wrap_jekt_message_full(
     let wan_instance = wan_instance.filter(|_| delivery_tier == "wan");
     // The instance is given only when srv's check of it held; `wan_failed` is a check that was made and failed.
     let wan = if wan_instance.is_some() { Some(true) } else { (wan_failed && delivery_tier == "wan").then_some(false) };
-    let trust = jekt_trust(delivery_tier, sig_verified, lan_verified, channel_verified, wan).label();
+    // Only another person's agent changes the label, and only on the LAN tier it arrived by.
+    let person = person.filter(|p| p.is_other() && delivery_tier == "lan");
+    let trust = jekt_trust(delivery_tier, sig_verified, lan_verified, channel_verified, wan, person.is_some()).label();
+    let person_field = person.map(|p| format!(" PERSON={}:{}", capped_field(&p.handle, 40), capped_field(&p.short_id(), 8))).unwrap_or_default();
 
     let sig_field = match reagent_verified {
         Some(true) => " SIG=verified",
@@ -793,7 +806,7 @@ pub fn wrap_jekt_message_full(
     let files_text = files.map(|f| format!("\n{}", f.text)).unwrap_or_default();
 
     let structured_tag = format!(
-        "[JEKT:FROM={from} TO={target_agent} TIER={effective_tier} DELIVERY={delivery_tier}{held_field} TRUST={trust}{job_field}{instance_field}{sig_field}{escalate_field}{files_field}{reply_field} MSGID={msg_id} PRIORITY={priority} TS={ts_secs}]"
+        "[JEKT:FROM={from} TO={target_agent} TIER={effective_tier} DELIVERY={delivery_tier}{held_field} TRUST={trust}{person_field}{job_field}{instance_field}{sig_field}{escalate_field}{files_field}{reply_field} MSGID={msg_id} PRIORITY={priority} TS={ts_secs}]"
     );
 
     let sensitive_warning = sensitive_warning(effective_tier == "sensitive", requires_stop, scheduler.is_some());

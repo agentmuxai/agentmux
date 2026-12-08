@@ -355,14 +355,28 @@ fn a_message_the_agent_sends_is_activity_and_one_sent_to_it_is_not() {
 #[test]
 fn the_note_to_a_watcher_says_who_what_and_how_long() {
     let tasks = vec![OwedTask { num: 1234, filer_uid: String::new(), updated_ms: 0, asked: false }, OwedTask { num: 1240, filer_uid: String::new(), updated_ms: 0, asked: false }];
-    assert_eq!(quiet_body("Pulp", false, &tasks, 22, false, "", ""), "Your agent Pulp has been quiet for 22 min on #1234, #1240. It is idle.");
+    assert_eq!(quiet_body("Pulp", false, &tasks, 22, false, false, "", ""), "Your agent Pulp has been quiet for 22 min on #1234, #1240. It is idle.");
     assert_eq!(
-        quiet_body("Pulp", true, &[], 20, false, "next I run the check", ""),
+        quiet_body("Pulp", true, &[], 20, false, false, "next I run the check", ""),
         "Your worker Pulp has been quiet for 20 min without reporting to you. It is idle after a turn that ended: \"next I run the check\""
     );
-    assert_eq!(quiet_body("Pulp", false, &tasks[..1], 35, true, "", ""), "Your agent Pulp has been quiet for 35 min on #1234. Its turn is still running but has written nothing.");
+    assert_eq!(quiet_body("Pulp", false, &tasks[..1], 35, true, false, "", ""), "Your agent Pulp has been quiet for 35 min on #1234. Its turn is still running but has written nothing.");
     assert_eq!(nudge_text(&tasks[..1], 15), "You hold #1234 and nothing has run for 15 minutes. Carry on, or say what you are waiting on.");
     assert_eq!(nudge_text(&[], 15), "You have not reported to your leader and nothing has run for 15 minutes. Carry on, or say what you are waiting on.");
+}
+
+/// A turn the harness cancelled mid-task is named as cancelled, with its task still open (#49469).
+#[test]
+fn the_note_says_a_turn_was_cancelled_and_its_task_is_still_open() {
+    let tasks = vec![held_task(49419, 0)];
+    assert_eq!(
+        quiet_body("Pulp", false, &tasks, 22, false, true, "", ""),
+        "Your agent Pulp has been quiet for 22 min on #49419. Its turn was cancelled mid-task; #49419 still open."
+    );
+    assert_eq!(
+        quiet_body("Pulp", false, &[], 22, false, true, "", ""),
+        "Your agent Pulp has been quiet for 22 min without reporting to you. Its turn was cancelled mid-task."
+    );
 }
 
 /// What the Swarm and the Kanban show (`quiet_since`): quiet from the quiet time, whether or not it was nudged or told, a
@@ -481,9 +495,9 @@ fn the_nudge_and_the_note_name_the_urgent_message_and_the_tasks_it_was_about() {
         nudge_text(&[held_task(7, 0), asked(48288)], 15),
         "You hold #7, have an unanswered urgent message about #48288 and nothing has run for 15 minutes. Carry on, or say what you are waiting on."
     );
-    assert_eq!(quiet_body("Pulp", false, &[asked(48288)], 22, false, "", ""), "Your agent Pulp has been quiet for 22 min without answering your urgent message about #48288. It is idle.");
+    assert_eq!(quiet_body("Pulp", false, &[asked(48288)], 22, false, false, "", ""), "Your agent Pulp has been quiet for 22 min without answering your urgent message about #48288. It is idle.");
     assert_eq!(
-        quiet_body("Pulp", false, &[held_task(7, 0), asked(48288)], 22, false, "", ""),
+        quiet_body("Pulp", false, &[held_task(7, 0), asked(48288)], 22, false, false, "", ""),
         "Your agent Pulp has been quiet for 22 min on #7, and has not answered your urgent message about #48288. It is idle."
     );
 }
@@ -556,7 +570,7 @@ fn a_task_the_agent_holds_and_was_also_asked_about_is_owed_both_ways() {
     let filers: Vec<&str> = owed.iter().map(|t| t.filer_uid.as_str()).collect();
     assert_eq!(filers, ["filer", "sender"], "the sender of the message is a watcher, as the filer is");
     assert_eq!(
-        quiet_body("Pulp", false, &owed, 22, false, "", ""),
+        quiet_body("Pulp", false, &owed, 22, false, false, "", ""),
         "Your agent Pulp has been quiet for 22 min on #7, and has not answered your urgent message about #7. It is idle."
     );
 }
@@ -584,12 +598,12 @@ fn an_agent_waiting_on_its_own_background_command_is_not_nudged_and_is_told_late
 #[test]
 fn the_note_names_the_command_that_is_still_running() {
     assert_eq!(
-        quiet_body("Wren", false, &[held_task(8078, 0)], 62, false, "", "gh pr checks 8078 --watch"),
+        quiet_body("Wren", false, &[held_task(8078, 0)], 62, false, false, "", "gh pr checks 8078 --watch"),
         "Your agent Wren has been quiet for 62 min on #8078. Its turn ended, and a background command is still running: gh pr checks 8078 --watch"
     );
     // A turn that is running says that, whatever else runs.
     assert_eq!(
-        quiet_body("Wren", false, &[held_task(8078, 0)], 35, true, "", "ignored"),
+        quiet_body("Wren", false, &[held_task(8078, 0)], 35, true, false, "", "ignored"),
         "Your agent Wren has been quiet for 35 min on #8078. Its turn is still running but has written nothing."
     );
 }
@@ -613,7 +627,7 @@ fn every_sender_of_an_urgent_message_about_a_task_is_kept_and_an_ask_is_not_the_
     let owed = with_asked(vec![], vec![asked_by("first", 5), asked_by("second", 6), asked_by("first", 5)]);
     let filers: Vec<&str> = owed.iter().map(|t| t.filer_uid.as_str()).collect();
     assert_eq!(filers, ["first", "second"], "each sender once");
-    assert_eq!(quiet_body("Pulp", false, &owed, 22, false, "", ""), "Your agent Pulp has been quiet for 22 min without answering your urgent message about #7. It is idle.", "the task once");
+    assert_eq!(quiet_body("Pulp", false, &owed, 22, false, false, "", ""), "Your agent Pulp has been quiet for 22 min without answering your urgent message about #7. It is idle.", "the task once");
     // Only the tasks it holds count as its own activity: a later ask does not restart its quiet time.
     let mut tasks = vec![held_task(7, 100)];
     tasks.extend(owed);

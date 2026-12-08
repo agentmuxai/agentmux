@@ -1,0 +1,54 @@
+# owner: platform (AgentY's seat)
+# Starts a scheduled workflow that GitHub did not run. GitHub drops some scheduled runs under load and never retries them: on
+# 2026-12-06 and 12-07 the cache clean-up's 06:30, 12:30 and 18:30 runs, and the 12-07 nightly (it started 13 hours late). For each
+# workflow in scripts/schedule-watchdog.mjs (WATCHED) this finds the latest slot of its own cron, and when that slot is more than the
+# workflow's grace behind and the workflow has no run since it (any event), starts it with workflow_dispatch. It runs on its own
+# schedule and after each push to main's CI, so a dropped run of its own is made up by the next push. Cheap: one API call per
+# watched workflow, about twenty seconds of a runner. The rules are in the script (tested in scripts/schedule-watchdog.test.mjs).
+name: Schedule watchdog
+
+on:
+  schedule:
+    - cron: '11,41 * * * *' # every thirty minutes, off the hour and the half hour (where GitHub drops scheduled runs first)
+  workflow_run:
+    # `+` is a pattern character in this list (one or more of the character before it): it is escaped to match the name.
+    workflows: ['CI (PR) — compile tests \+ run']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'List what would be started, start nothing'
+        required: false
+        default: 'true'
+
+permissions:
+  actions: write
+  contents: read
+
+# One watchdog at a time: two would each see "no run since the slot" before either had started the workflow.
+concurrency:
+  group: schedule-watchdog
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    # Of the CI runs that trigger it, only a push to main (a pull request's run is covered by the schedule).
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/schedule-watchdog.mjs
+            .github/workflows
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Start what GitHub did not run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run != 'false' && '--dry-run' || '' }}
+        run: node scripts/schedule-watchdog.mjs $DRY_RUN

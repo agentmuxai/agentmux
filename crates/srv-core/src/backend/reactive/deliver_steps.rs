@@ -196,6 +196,11 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     // other TIER=sensitive case above.
     let requires_stop = is_sensitive
         && (!is_cryptographically_verified || req.transcript_request_escalate_forced);
+    // Another person's agent never raises more than a coordination message (SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE section 7):
+    // a request for the sensitive tier, a keyword or a transcript request arrives as `coord`, and never stops the agent.
+    if req.person_other() {
+        return TierDecision { effective_tier: if effective_tier == "info" { "info" } else { "coord" }, requires_stop: false };
+    }
     TierDecision { effective_tier, requires_stop }
 }
 

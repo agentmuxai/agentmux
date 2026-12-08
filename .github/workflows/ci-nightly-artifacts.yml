@@ -24,7 +24,7 @@ name: CI — nightly artifacts (all platforms)
 
 on:
   schedule:
-    - cron: '0 6 * * *' # 06:00 UTC daily (ahead of Phase A at 07:00)
+    - cron: '7 6 * * *' # 06:07 UTC daily (ahead of Phase A at 07:07)
   workflow_dispatch: {}
 
 # Own group, distinct from both ci-pr.yml's and ci-nightly-build.yml's — see

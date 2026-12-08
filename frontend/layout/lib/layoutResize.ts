@@ -106,6 +106,17 @@ export const MinNodeSizePx = 128;
 // it (SPEC_BROWSER_PANE_THIN_BAR_AND_MENUS_IN_PANE_2026_10_18.md §5.5).
 export const MinBrowserPaneWidthPx = 250;
 
+/**
+ * Whether a side of a dragged border may be `size` after this tick: at or over its floor, or no smaller than the drag
+ * began with. A side that is already under its floor (a group whose smallest member is, `minExtentPx`) may not shrink
+ * further but may grow: refusing every size under the floor made a border beside such a group move not at all, in
+ * either direction, until the pointer had gone far enough to clear the floor on its own
+ * (RCA_PANE_RESIZE_STUCK_IN_ONE_TAB_2026_12_07.md).
+ */
+export function sideStaysUsable(size: number, floor: number, startSize: number): boolean {
+    return size >= Math.min(floor, startSize);
+}
+
 /** A floor per node, in the parent's size units, or one floor for all. */
 type Floors = number | Map<string, number>;
 
@@ -467,8 +478,8 @@ export function onResizeMove(
     } else {
         const beforeNodeSize = model.resizeContext.beforeNodeStartSize - clientDiff;
         if (
-            beforeNodeSize < floorOf(floors, model.resizeContext.beforeNodeId) ||
-            afterNodeSize < floorOf(floors, model.resizeContext.afterNodeId)
+            !sideStaysUsable(beforeNodeSize, floorOf(floors, model.resizeContext.beforeNodeId), model.resizeContext.beforeNodeStartSize) ||
+            !sideStaysUsable(afterNodeSize, floorOf(floors, model.resizeContext.afterNodeId), model.resizeContext.afterNodeStartSize)
         ) {
             return;
         }
