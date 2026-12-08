@@ -199,6 +199,7 @@
 /api/v1/aws/grants	open
 /api/v1/aws/grants/decide	open
 /api/v1/bulletin	open
+/api/v1/chat/x	open
 /api/v1/conn/	open
 /api/v1/conn/list	open
 /api/v1/conn/more	open
