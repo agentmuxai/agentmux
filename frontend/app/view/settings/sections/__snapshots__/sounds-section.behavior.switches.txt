@@ -5,15 +5,16 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Notification sounds"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Notification sounds"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Master enable for notification sounds"
     <div class="settings-subheader">
@@ -22,15 +23,16 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Enable"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Enable"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a subliminal synth tone for every agent tool call"
     <div class="settings-subheader">
@@ -39,30 +41,32 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Enable"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Enable"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a looping tone while an agent waits for you: a question, a tool permission, a browser hand-off or approval, an SSH consent or a widget install"
     <div class="setting-row" id="setting-sounds.waiting_toast">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Toast when an agent waits"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Toast when an agent waits"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Show a toast that names the agent waiting on you, with a link that takes you to it. Stays on when sounds are muted"
     <div class="settings-subheader">
@@ -71,15 +75,16 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Shutdown warning chime"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Shutdown warning chime"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a falling chime when something other than you asks to shut an agent down, at the start of the window to keep it and again with 5 seconds left"
 -- notification sounds back on
@@ -89,24 +94,26 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Notification sounds"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Notification sounds"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Master enable for notification sounds"
     <div class="setting-row setting-row--indent" id="setting-sounds.volume">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Volume"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Volume"
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="SliderControl" data-props="{\"max\":\"1\",\"min\":\"0\",\"step\":\"0.05\",\"value\":\"0.6\"}">
                 <span data-cb="onChange">
@@ -115,105 +122,112 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Suppress when focused"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Suppress when focused"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Don't play a pane's sound when it's already focused and visible"
     <div class="setting-row setting-row--indent" id="setting-sounds.tool_tones_flash">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Flash the tab and pane when a sound plays"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Flash the tab and pane when a sound plays"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Pulse the pane tab each sound came from, in that pane's color, and subtly its window tab — one pulse per knock, in time with the sound"
     <div class="setting-row setting-row--indent" id="setting-sounds.turn_complete">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Turn complete"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Turn complete"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a sound when an agent turn completes normally"
     <div class="setting-row setting-row--indent" id="setting-sounds.turn_error">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Turn error"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Turn error"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a sound when an agent turn ends with an error"
     <div class="setting-row setting-row--indent" id="setting-sounds.turn_interrupted">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Turn interrupted"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Turn interrupted"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a sound when an agent turn is stopped or interrupted"
     <div class="setting-row setting-row--indent" id="setting-sounds.message_accepted">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Message accepted"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Message accepted"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a sound when a queued pending message is accepted"
     <div class="setting-row setting-row--indent" id="setting-sounds.message_rejected">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Message rejected"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Message rejected"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a sound when a queued pending message is rejected"
     <div class="settings-subheader">
@@ -222,15 +236,16 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Enable"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Enable"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a subliminal synth tone for every agent tool call"
     <div class="settings-subheader">
@@ -239,30 +254,32 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Enable"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Enable"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a looping tone while an agent waits for you: a question, a tool permission, a browser hand-off or approval, an SSH consent or a widget install"
     <div class="setting-row" id="setting-sounds.waiting_toast">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Toast when an agent waits"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Toast when an agent waits"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Show a toast that names the agent waiting on you, with a link that takes you to it. Stays on when sounds are muted"
     <div class="settings-subheader">
@@ -271,15 +288,16 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Shutdown warning chime"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Shutdown warning chime"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a falling chime when something other than you asks to shut an agent down, at the start of the window to keep it and again with 5 seconds left"
 -- tool tones and waiting on
@@ -289,15 +307,16 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Notification sounds"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Notification sounds"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Master enable for notification sounds"
     <div class="settings-subheader">
@@ -306,24 +325,26 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Enable"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Enable"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a subliminal synth tone for every agent tool call"
     <div class="setting-row setting-row--indent" id="setting-sounds.tool_tones_volume">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Volume"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Volume"
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="SliderControl" data-props="{\"max\":\"1\",\"min\":\"0\",\"step\":\"0.05\",\"value\":\"0.25\"}">
                 <span data-cb="onChange">
@@ -332,9 +353,12 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Scope"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Scope"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="Select" data-props="{\"class\":\"\\\"setting-select\\\"\",\"value\":\"\\\"all\\\"\"}">
                 <span data-cb="onChange">
@@ -343,8 +367,6 @@
                   "All panes"
                 <option value="focused">
                   "Focused pane only"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Which panes play tool-call tones"
     <div class="settings-subheader">
@@ -353,24 +375,26 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Enable"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Enable"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a looping tone while an agent waits for you: a question, a tool permission, a browser hand-off or approval, an SSH consent or a widget install"
     <div class="setting-row setting-row--indent" id="setting-sounds.waiting_tone_volume">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Volume"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Volume"
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="SliderControl" data-props="{\"max\":\"1\",\"min\":\"0\",\"step\":\"0.05\",\"value\":\"0.25\"}">
                 <span data-cb="onChange">
@@ -379,30 +403,32 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Browser hand-offs and approvals"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Browser hand-offs and approvals"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Also when an agent hands you a browser pane or asks to approve something in it"
     <div class="setting-row" id="setting-sounds.waiting_toast">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Toast when an agent waits"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Toast when an agent waits"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Show a toast that names the agent waiting on you, with a link that takes you to it. Stays on when sounds are muted"
     <div class="settings-subheader">
@@ -411,15 +437,16 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Shutdown warning chime"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Shutdown warning chime"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a falling chime when something other than you asks to shut an agent down, at the start of the window to keep it and again with 5 seconds left"
 -- settings cleared
@@ -429,24 +456,26 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Notification sounds"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Notification sounds"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Master enable for notification sounds"
     <div class="setting-row setting-row--indent" id="setting-sounds.volume">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Volume"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Volume"
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="SliderControl" data-props="{\"max\":\"1\",\"min\":\"0\",\"step\":\"0.05\",\"value\":\"0.6\"}">
                 <span data-cb="onChange">
@@ -455,105 +484,112 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Suppress when focused"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Suppress when focused"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Don't play a pane's sound when it's already focused and visible"
     <div class="setting-row setting-row--indent" id="setting-sounds.tool_tones_flash">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Flash the tab and pane when a sound plays"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Flash the tab and pane when a sound plays"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Pulse the pane tab each sound came from, in that pane's color, and subtly its window tab — one pulse per knock, in time with the sound"
     <div class="setting-row setting-row--indent" id="setting-sounds.turn_complete">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Turn complete"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Turn complete"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a sound when an agent turn completes normally"
     <div class="setting-row setting-row--indent" id="setting-sounds.turn_error">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Turn error"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Turn error"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a sound when an agent turn ends with an error"
     <div class="setting-row setting-row--indent" id="setting-sounds.turn_interrupted">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Turn interrupted"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Turn interrupted"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a sound when an agent turn is stopped or interrupted"
     <div class="setting-row setting-row--indent" id="setting-sounds.message_accepted">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Message accepted"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Message accepted"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a sound when a queued pending message is accepted"
     <div class="setting-row setting-row--indent" id="setting-sounds.message_rejected">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Message rejected"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Message rejected"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a sound when a queued pending message is rejected"
     <div class="settings-subheader">
@@ -562,24 +598,26 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Enable"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Enable"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a subliminal synth tone for every agent tool call"
     <div class="setting-row setting-row--indent" id="setting-sounds.tool_tones_volume">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Volume"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Volume"
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="SliderControl" data-props="{\"max\":\"1\",\"min\":\"0\",\"step\":\"0.05\",\"value\":\"0.25\"}">
                 <span data-cb="onChange">
@@ -588,9 +626,12 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Scope"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Scope"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="Select" data-props="{\"class\":\"\\\"setting-select\\\"\",\"value\":\"\\\"all\\\"\"}">
                 <span data-cb="onChange">
@@ -599,8 +640,6 @@
                   "All panes"
                 <option value="focused">
                   "Focused pane only"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Which panes play tool-call tones"
     <div class="settings-subheader">
@@ -609,24 +648,26 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Enable"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Enable"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a looping tone while an agent waits for you: a question, a tool permission, a browser hand-off or approval, an SSH consent or a widget install"
     <div class="setting-row setting-row--indent" id="setting-sounds.waiting_tone_volume">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Volume"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Volume"
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="SliderControl" data-props="{\"max\":\"1\",\"min\":\"0\",\"step\":\"0.05\",\"value\":\"0.25\"}">
                 <span data-cb="onChange">
@@ -635,30 +676,32 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Browser hand-offs and approvals"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Browser hand-offs and approvals"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Also when an agent hands you a browser pane or asks to approve something in it"
     <div class="setting-row" id="setting-sounds.waiting_toast">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Toast when an agent waits"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Toast when an agent waits"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Show a toast that names the agent waiting on you, with a link that takes you to it. Stays on when sounds are muted"
     <div class="settings-subheader">
@@ -667,14 +710,15 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Shutdown warning chime"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Shutdown warning chime"
+              <span class="setting-saved" role="status" aria-live="polite">
+              <button type="button" class="ui-field-info" aria-hidden="true">
+                "i"
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Play a falling chime when something other than you asks to shut an agent down, at the start of the window to keep it and again with 5 seconds left"
