@@ -2993,6 +2993,25 @@
     }
   },
   {
+    "command": "chat.presence",
+    "request": "agentmux_srv_core::backend::chat::presence::CommandChatPresenceData",
+    "requestName": "CommandChatPresenceData",
+    "requestTs": {
+      "imports": [
+        "CommandChatPresenceData"
+      ],
+      "name": "CommandChatPresenceData"
+    },
+    "response": "agentmux_srv_core::backend::chat::presence::ChatPresenceResult",
+    "responseName": "ChatPresenceResult",
+    "responseTs": {
+      "imports": [
+        "ChatPresenceResult"
+      ],
+      "name": "ChatPresenceResult"
+    }
+  },
+  {
     "command": "chat.react",
     "request": "agentmux_srv_core::backend::chat::types::CommandChatReactData",
     "requestName": "CommandChatReactData",
@@ -3047,6 +3066,59 @@
         "ChatConversation"
       ],
       "name": "ChatConversation | null"
+    }
+  },
+  {
+    "command": "chat.search",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatSearchData",
+    "requestName": "CommandChatSearchData",
+    "requestTs": {
+      "imports": [
+        "CommandChatSearchData"
+      ],
+      "name": "CommandChatSearchData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatSearchResult",
+    "responseName": "ChatSearchResult",
+    "responseTs": {
+      "imports": [
+        "ChatSearchResult"
+      ],
+      "name": "ChatSearchResult"
+    }
+  },
+  {
+    "command": "chat.setpresence",
+    "request": "agentmux_srv_core::backend::chat::presence::CommandChatSetPresenceData",
+    "requestName": "CommandChatSetPresenceData",
+    "requestTs": {
+      "imports": [
+        "CommandChatSetPresenceData"
+      ],
+      "name": "CommandChatSetPresenceData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
+    "command": "chat.typing",
+    "request": "agentmux_srv_core::backend::chat::presence::CommandChatTypingData",
+    "requestName": "CommandChatTypingData",
+    "requestTs": {
+      "imports": [
+        "CommandChatTypingData"
+      ],
+      "name": "CommandChatTypingData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
     }
   },
   {
@@ -7240,6 +7312,25 @@
         "PaneTabEditResult"
       ],
       "name": "PaneTabEditResult"
+    }
+  },
+  {
+    "command": "people.audit_preview",
+    "request": "agentmux_srv::server::people_audit::CommandPeopleAuditPreviewData",
+    "requestName": "CommandPeopleAuditPreviewData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleAuditPreviewData"
+      ],
+      "name": "CommandPeopleAuditPreviewData"
+    },
+    "response": "agentmux_srv_core::backend::people_audit::SharedAuditPage",
+    "responseName": "SharedAuditPage",
+    "responseTs": {
+      "imports": [
+        "SharedAuditPage"
+      ],
+      "name": "SharedAuditPage"
     }
   },
   {

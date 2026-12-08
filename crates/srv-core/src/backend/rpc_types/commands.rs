@@ -165,6 +165,7 @@ pub const COMMAND_CHAT_LIST: &str = "chat.list";
 pub const COMMAND_CHAT_CREATE: &str = "chat.create";
 pub const COMMAND_CHAT_READ: &str = "chat.read";
 pub const COMMAND_CHAT_MESSAGE: &str = "chat.message";
+pub const COMMAND_CHAT_SEARCH: &str = "chat.search";
 pub const COMMAND_CHAT_POST: &str = "chat.post";
 pub const COMMAND_CHAT_MARKREAD: &str = "chat.markread";
 pub const COMMAND_CHAT_EDIT: &str = "chat.edit";
@@ -173,6 +174,9 @@ pub const COMMAND_CHAT_REACT: &str = "chat.react";
 pub const COMMAND_CHAT_MUTE: &str = "chat.mute";
 pub const COMMAND_CHAT_ADDMEMBER: &str = "chat.addmember";
 pub const COMMAND_CHAT_REMOVEMEMBER: &str = "chat.removemember";
+pub const COMMAND_CHAT_TYPING: &str = "chat.typing";
+pub const COMMAND_CHAT_PRESENCE: &str = "chat.presence";
+pub const COMMAND_CHAT_SETPRESENCE: &str = "chat.setpresence";
 /// The API retry a pane's CLI is waiting on, as of now (`backend::agent_api_retry`).
 pub const COMMAND_AGENT_API_RETRY: &str = "agentapiretry";
 /// Each service's reachability, as of now (`connectivity`).

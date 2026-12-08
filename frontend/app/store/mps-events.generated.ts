@@ -29,6 +29,7 @@ import type { BrowserPauseAll } from "@/types/rpc/BrowserPauseAll";
 import type { BtwAnswerChunkEvent } from "@/types/rpc/BtwAnswerChunkEvent";
 import type { CaptureMaskEvent } from "@/types/rpc/CaptureMaskEvent";
 import type { ChatChangedEvent } from "@/types/rpc/ChatChangedEvent";
+import type { ChatPresenceEvent } from "@/types/rpc/ChatPresenceEvent";
 import type { ChecksFlowEvent } from "@/types/rpc/ChecksFlowEvent";
 import type { CompactionStarted } from "@/types/rpc/CompactionStarted";
 import type { ConfigEvent } from "@/types/rpc/ConfigEvent";
@@ -174,6 +175,7 @@ export type MuxEventPayloads = {
   btw_answer_chunk: BtwAnswerChunkEvent;
   "capture:mask": CaptureMaskEvent;
   "chat:changed": ChatChangedEvent;
+  "chat:presence": ChatPresenceEvent;
   "checks-flow": ChecksFlowEvent;
   compaction_started: CompactionStarted;
   config: ConfigEvent;
@@ -326,6 +328,7 @@ export const TYPED_MUX_EVENTS = [
   "btw_answer_chunk",
   "capture:mask",
   "chat:changed",
+  "chat:presence",
   "checks-flow",
   "compaction_started",
   "config",

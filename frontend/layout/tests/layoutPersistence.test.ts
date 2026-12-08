@@ -341,6 +341,37 @@ describe("processPendingBackendActions — Phase 4b Split routes", () => {
         expect(root.children![1].size).toBe(16); // 20 - 4
     });
 
+    it("SplitHorizontal with no size and no fraction — the new pane weighs what its target does (an agent opening beside another)", async () => {
+        // RCA_PANE_RESIZE_STUCK_IN_ONE_TAB_2026_12_07.md: a fixed default weight (10) against a target that had drifted
+        // to 2.826 left the target 22% of the slot, under its floor, and the borders beside it would not move. srv
+        // gives the two equal weights (`split`, intent.rs); the mirror must build the same tree.
+        const model = createLayoutModel();
+        const target = insertBlock(model, "existing");
+        target.size = 2.826;
+
+        setPendingActions(model, [{
+            actiontype: LayoutTreeActionType.SplitHorizontal,
+            actionid: "action-h-equal",
+            blockid: "new-block",
+            targetblockid: "existing",
+            position: "after",
+            nodesize: undefined,
+            nodesizefraction: undefined,
+            focused: false,
+            magnified: false,
+            ephemeral: false,
+        }]);
+
+        await processPendingBackendActions(model);
+
+        const root = model.treeState.rootNode!;
+        expect(root.children).toHaveLength(2);
+        expect(root.children![0].data?.blockId).toBe("existing");
+        expect(root.children![0].size).toBe(2.826);
+        expect(root.children![1].data?.blockId).toBe("new-block");
+        expect(root.children![1].size).toBe(2.826);
+    });
+
     it("SplitHorizontal logs error and no-ops when targetblockid not found", async () => {
         const model = createLayoutModel();
         insertBlock(model, "existing");

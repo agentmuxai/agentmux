@@ -9,8 +9,13 @@
 //! wakes an agent goes through jekt (spec 4.3), added by the agent bridge.
 
 pub mod bridge;
+pub mod presence;
 pub mod rules;
 pub mod types;
 
+pub use presence::{
+    presence_of_agent, ChatPresenceEntry, ChatPresenceEvent, ChatPresenceResult, ChatPresenceState, ChatTypingEntry, CommandChatPresenceData,
+    CommandChatSetPresenceData, CommandChatTypingData, PresenceTracker,
+};
 pub use rules::{clean_body, local_person, new_message_id, valid_hash, valid_principal_id, ChatError, MAX_BODY_BYTES, MAX_MEMBERS};
 pub use types::*;

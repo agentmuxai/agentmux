@@ -31,12 +31,23 @@ export function ctxBand(tokens: number, contextWindow: number, point?: AutoCompa
     return "low";
 }
 
+/** What the hover says about compacting: the agent's own choice first (when it is offered one), then the point it compacts at on its own if it makes none. */
+function autoCompactLines(p: { tokens: number; source: string }, tokens: number, selfCompactAt: number | null | undefined): string {
+    const sizes = { tokens: formatExactNumber(p.tokens), left: formatExactNumber(Math.max(0, p.tokens - tokens)) };
+    if (selfCompactAt != null && selfCompactAt > 0 && selfCompactAt < p.tokens) {
+        const own = t("composerStrip.ctxSelfCompact", { hintAt: formatExactNumber(selfCompactAt) });
+        return `${own}\n${t("composerStrip.ctxAutoCompactBackstop", sizes)}`;
+    }
+    return t(p.source === "reported" ? "composerStrip.ctxAutoCompact" : "composerStrip.ctxAutoCompactAround", sizes);
+}
+
 export function contextTitle(
     tokens: number,
     contextWindow: number | undefined,
     note: string | undefined,
     point?: AutoCompactPoint | null,
     history?: CompactionHistory,
+    selfCompactAt?: number | null,
 ): string {
     // The compactions that happened or are running, before the note. Left out when the caller has no document to read them from.
     const past = history ? compactionHistoryLines(history).map((line) => `\n${line}`).join("") : "";
@@ -49,10 +60,7 @@ export function contextTitle(
     const compactLine =
         p.kind === "off"
             ? t("composerStrip.ctxCompactOff")
-            : `${t(p.source === "reported" ? "composerStrip.ctxCompactReported" : "composerStrip.ctxCompactAssumed", {
-                  tokens: formatExactNumber(p.tokens),
-                  left: formatExactNumber(Math.max(0, p.tokens - tokens)),
-              })}\n${t("composerStrip.countdownTip")}`;
+            : autoCompactLines(p, tokens, selfCompactAt);
     return (
         `Context window: ${formatExactNumber(tokens)} / ${formatExactNumber(contextWindow)} tokens (${pct}%)\n` +
         `This is the conversation sent to the model on its latest call.\n` +

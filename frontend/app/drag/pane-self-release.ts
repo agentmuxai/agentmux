@@ -47,7 +47,30 @@ export function selfReleasePayload<P extends { kind: string; node?: { id: string
     return { ...payload, selfRelease: true };
 }
 
-/** Whether a drag payload was released over its own pane (so a tear-off, wherever the pointer is). */
+/**
+ * The payload of the whole-pane drag of `nodeId`, marked for the tear-off, when it is released over another pane
+ * but on none of that pane's guides while the red place still says a release tears off. That release has no drop
+ * to commit (`dropPending` false), and before this it ended as a drop with nothing in it: the pane went back and
+ * no window opened (the operator, 2026-12-07: "While not hovering over a guide, the pane should just tear off").
+ * Null when this release is not that: a drop is pending, the red place is gone (the layout has shown a drop or the
+ * tear-off, so the pane's own place is a drop like any other), the payload is not that pane's drag, or the pane
+ * is not in this layout (a drag from another window tab).
+ */
+export function offGuidesReleasePayload<P extends { kind: string; node?: { id: string } }>(args: {
+    payload: P | null | undefined;
+    nodeId: unknown;
+    dropPending: boolean;
+    tearOffOffered: boolean;
+    inThisLayout: boolean;
+}): (P & { selfRelease: true }) | null {
+    const { payload, nodeId, dropPending, tearOffOffered, inThisLayout } = args;
+    if (dropPending || !tearOffOffered || !inThisLayout || typeof nodeId !== "string") return null;
+    if (payload?.kind !== "tile" || payload.node?.id !== nodeId) return null;
+    return { ...payload, selfRelease: true };
+}
+
+/** Whether a drag payload was marked for the tear-off by the layout: released over its own pane, or off every guide
+ *  while the red place offered it (so a tear-off, wherever the pointer is). */
 export function isSelfRelease(payload: { kind: string; selfRelease?: boolean } | null | undefined): boolean {
     return payload?.kind === "tile" && payload.selfRelease === true;
 }

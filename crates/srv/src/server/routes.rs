@@ -260,6 +260,9 @@ fn lan_forward_routes(state: &AppState) -> Router<AppState> {
         // Identity M4a: inner to the auth layer (route_layer order: the
         // last one added runs first), so it sees which key authenticated.
         .route_layer(middleware::from_fn_with_state(state.clone(), caller::caller_middleware))
+        // Which install sent it, and whether this machine talks to that install at all (`lan_gate`): inner to the auth layer,
+        // which says whether the LAN key is what let the request in.
+        .route_layer(middleware::from_fn_with_state(state.clone(), super::lan_gate::layer::gate))
         .route_layer(middleware::from_fn_with_state(state.clone(), lan_or_full_auth_middleware))
         // Outermost, so a refusal by the layers above is seen too: a line for a request to a
         // route a peer posts to that is refused, hangs or times out (`lan_watch`).

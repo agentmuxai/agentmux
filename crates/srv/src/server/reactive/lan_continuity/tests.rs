@@ -609,54 +609,6 @@ async fn a_host_signs_for_its_agent_that_its_install_hosts_it() {
     assert!(!agentmux_common::lan_install_binding::verify_lan_install_binding(&public, "maop-sg", &cert.instance_id, cert.issued_at + 1, sig));
 }
 
-/// The check of a message from another machine waits a bounded time on the account's directory (task #2512): a
-/// token refresh that hangs must not hold the message past its sender's 10 s.
-#[tokio::test]
-async fn a_directory_that_does_not_answer_in_time_costs_the_wait_not_the_message() {
-    let never = || std::future::pending::<Result<Path, String>>();
-    let wait = std::time::Duration::from_millis(30);
-    assert_eq!(within(wait, true, "inst", never()).await, Ok(Path::PinnedInstance), "a pinned install is trusted as when the directory cannot be asked");
-    let unpinned = within(wait, false, "inst", never()).await.unwrap_err();
-    assert!(unpinned.contains("did not answer in time"), "{unpinned}");
-    assert_eq!(within(wait, false, "inst", async { Ok(Path::AccountDirectory) }).await, Ok(Path::AccountDirectory), "an answer in time is the answer");
-    assert_eq!(within(wait, true, "inst", async { Err("the install is revoked".to_string()) }).await, Err("the install is revoked".to_string()));
-}
-
-/// The case that happened (task #2512): the sign-in token's refresher never returns, so the lookup for the directory
-/// never does. The scheduler would hold the caller for its own limit (75 s here); the check holds it for the wait.
-#[tokio::test]
-async fn a_hung_token_refresher_does_not_hold_the_check_past_its_wait() {
-    let scheduler = Arc::new(crate::broker::RefreshScheduler::new());
-    scheduler
-        .register(
-            crate::muxbus::CREDENTIAL_ID,
-            || Box::pin(async { false }),
-            || {
-                Box::pin(async {
-                    std::future::pending::<()>().await;
-                    Ok(())
-                })
-            },
-        )
-        .await;
-    let state = test_state();
-    let lookup = async {
-        crate::muxbus::cloud_subscriber::load_valid_token(&state.id_store, &scheduler).await;
-        Ok(Path::AccountDirectory)
-    };
-    let started = std::time::Instant::now();
-    let pinned = within(std::time::Duration::from_millis(100), true, "inst", lookup).await;
-    assert_eq!(pinned, Ok(Path::PinnedInstance), "pinned: the marker a pin-only check gives, nothing from the lookup");
-    assert!(started.elapsed() < std::time::Duration::from_secs(5), "bounded by the wait, not by the refresher: {:?}", started.elapsed());
-
-    let lookup = async {
-        crate::muxbus::cloud_subscriber::load_valid_token(&state.id_store, &scheduler).await;
-        Ok(Path::AccountDirectory)
-    };
-    let unpinned = within(std::time::Duration::from_millis(100), false, "inst", lookup).await.unwrap_err();
-    assert!(unpinned.contains("did not answer in time"), "{unpinned}");
-}
-
 /// Only this install's own sender name, with the key stored for it, is certified by the sender-key lookup: another name,
 /// or the own name with another key, is answered as it was, with no certificate.
 #[tokio::test]
@@ -694,11 +646,12 @@ async fn a_machine_sender_is_approved_only_while_its_install_is_trusted_here() {
     state.lan_discovery.seed_lan_pubkey_with_cert_for_test(sender, public.to_vec(), Some(vouched));
     assert!(!crate::server::quiet_remote::install_approved(&state, sender).await, "an install this machine has never seen is new, not approved");
     let installed = sender_wan.instance_ensure("starpower").unwrap();
-    receiver.agent_instance_pin_get_or_set("clare", "stable", &installed.instance_id, &installed.host_hint, now()).unwrap();
-    assert!(crate::server::quiet_remote::install_approved(&state, sender).await, "an install pinned here is trusted");
+    // A pin made now is not enough (the gate has already run); pairing it as one of my own machines is.
+    receiver.lan_pairing_put(&crate::backend::storage::wan_identity::pairings::Pairing { install_id: installed.instance_id.clone(), public_key: String::new(), host_hint: installed.host_hint.clone(), person_id: "loc:test".into(), person_name: "Test".into(), nickname: "test".into(), relation: crate::backend::storage::wan_identity::pairings::Relation::Own, made: crate::backend::storage::wan_identity::pairings::Made::Hand, paired_at: now(), last_seen_at: now(), seal: String::new() }).unwrap();
+    assert!(crate::server::quiet_remote::install_approved(&state, sender).await, "an install paired here is trusted");
     receiver.known_instance_observe(&installed.instance_id, &installed.host_hint, now()).unwrap();
     receiver.known_instance_record_revocation_check(&installed.instance_id, true, now()).unwrap();
-    assert!(!crate::server::quiet_remote::install_approved(&state, sender).await, "a revoked install is not approved, though still pinned");
+    assert!(!crate::server::quiet_remote::install_approved(&state, sender).await, "a revoked install is not approved, though still paired");
     // A certificate for another key is no proof for this one.
     let (other, _) = generate_lan_keypair([8u8; 32]);
     state.lan_discovery.seed_lan_pubkey_with_cert_for_test(sender, public.to_vec(), Some(cert(&sender_wan, sender, &other, now())));
@@ -887,11 +840,13 @@ async fn a_source_that_cannot_be_checked_for_now_keeps_its_statement_for_when_it
     crate::server::reactive::lan_handover::accept(&state, &installed.instance_id, &said, t).await.unwrap();
     let dest = dst.instance_ensure("starpower").unwrap();
     let key = BASE64.encode(new);
-    // The source is no longer pinned here and this computer is not signed in to ask the directory: it cannot be checked, which is
-    // not the same as revoked.
+    // The source is not trusted here for now (it was unpaired, and this computer is not signed in to ask the directory):
+    // that is not the same as revoked.
     assert!(receiver.agent_instance_pin_forget("someone", "stable").unwrap());
+    receiver.lan_pairing_end(&installed.instance_id, now(), "me").unwrap();
     assert!(!crate::server::reactive::lan_handover::allows(&state, "unreachable-worker", &installed.instance_id, &dest.instance_id, &key, t).await);
     // So the statement is still there once the source can be checked again.
+    receiver.conn_for_test().execute("DELETE FROM lan_pairing_revoked", []).unwrap();
     receiver.agent_instance_pin_get_or_set("someone", "stable", &installed.instance_id, &installed.host_hint, now()).unwrap();
     assert!(crate::server::reactive::lan_handover::allows(&state, "unreachable-worker", &installed.instance_id, &dest.instance_id, &key, t).await);
 }

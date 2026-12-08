@@ -206,6 +206,10 @@
             "method": "ChatMessageCommand"
         },
         {
+            "command": "chat.search",
+            "method": "ChatSearchCommand"
+        },
+        {
             "command": "chat.post",
             "method": "ChatPostCommand"
         },
@@ -236,6 +240,18 @@
         {
             "command": "chat.removemember",
             "method": "ChatRemoveMemberCommand"
+        },
+        {
+            "command": "chat.typing",
+            "method": "ChatTypingCommand"
+        },
+        {
+            "command": "chat.presence",
+            "method": "ChatPresenceCommand"
+        },
+        {
+            "command": "chat.setpresence",
+            "method": "ChatSetPresenceCommand"
         },
         {
             "command": "agent.open",
@@ -2255,6 +2271,10 @@
         {
             "command": "people.split",
             "method": "PeopleSplitCommand"
+        },
+        {
+            "command": "people.audit_preview",
+            "method": "PeopleAuditPreviewCommand"
         }
     ]
 }

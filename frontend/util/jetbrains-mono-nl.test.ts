@@ -89,10 +89,10 @@ describe("bundled JetBrains Mono NL", () => {
 });
 
 describe("the Omarchy skin's prose", () => {
-    it("sets the markdown font (agent prose, thinking, previews) to the same stack as --font-mono", () => {
+    it("leaves the markdown font (agent prose, thinking, previews) on the system sans: only code is JetBrains Mono", () => {
         const skin = readFileSync("frontend/app/themes/omarchy/_skin.scss", "utf8");
-        expect(skin).toMatch(/--markdown-font-family:\s*var\(--font-mono\);/);
-        expect(skin).toMatch(/--markdown-font-size:\s*13px;/);
+        expect(skin).not.toMatch(/--markdown-font-family/);
+        expect(skin).not.toMatch(/--markdown-font-size/);
         expect(skin).toMatch(/--font-mono:\s*"JetBrains Mono NL"/);
     });
 

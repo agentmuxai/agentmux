@@ -19,6 +19,11 @@ fn turn_ends_exits_and_failures_are_read_and_hidden_turns_are_not() {
         Some(WorkerEvent::TurnEnded { block_id: "b1".into(), started_at_ms: 5, ended_at_ms: 9, key: "b1/7/9".into() })
     );
     assert_eq!(parse_event(t, &[], Some(&turn("exited", "agent"))), Some(WorkerEvent::Exited { block_id: "b1".into(), key: "b1/7/9".into() }));
+    assert_eq!(
+        parse_event(t, &[], Some(&turn("cancelled", "user"))),
+        Some(WorkerEvent::TurnEnded { block_id: "b1".into(), started_at_ms: 5, ended_at_ms: 9, key: "b1/7/9".into() }),
+        "a turn the harness cancelled is still over"
+    );
     assert_eq!(parse_event(t, &[], Some(&turn("completed", "system"))), None, "AgentMux's own hidden turn");
     assert_eq!(parse_event(t, &[], Some(&json!({ "block_id": "b1", "active": true }))), None, "a turn still running");
     let f = crate::backend::mps::EVENT_AGENT_FAILURE;

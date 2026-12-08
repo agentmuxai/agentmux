@@ -19,6 +19,7 @@ use crate::backend::mps_events::PeopleChanged;
 use crate::backend::people_events::PeopleChangedEvent;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::storage::people::{PersonRow, ShareRow};
+use crate::server::people_editor_path;
 use crate::server::AppState;
 use agentmux_common::time::now_ms;
 
@@ -189,7 +190,9 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         async move {
             ctx.operator_only(WINDOW_ONLY)?;
             let note = cmd.note.unwrap_or_default();
-            let row = state.work_store.people_grant(&cmd.person_id, &cmd.kind, &cmd.r#ref, &cmd.mode, "operator", &note, now_ms()).map_err(|e| e.to_string())?;
+            // A shared path is stored as the real path (links, case and short names resolved), a folder with its `/`.
+            let shared_ref = if cmd.kind == "editor_path" { people_editor_path::grant_ref(&cmd.r#ref)? } else { cmd.r#ref.clone() };
+            let row = state.work_store.people_grant(&cmd.person_id, &cmd.kind, &shared_ref, &cmd.mode, "operator", &note, now_ms()).map_err(|e| e.to_string())?;
             changed(&state, Some(&cmd.person_id));
             Ok(PeopleGrantResult { share: share_view(row) })
         }

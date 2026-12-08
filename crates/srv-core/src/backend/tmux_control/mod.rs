@@ -31,8 +31,11 @@ mod flow;
 mod ids;
 mod layout;
 mod manager;
+mod mirror;
+mod mirror_layout;
 mod notify;
 mod parser;
+mod snapshot;
 
 #[cfg(test)]
 mod channel_tests;
@@ -49,7 +52,13 @@ mod layout_tests;
 #[cfg(test)]
 mod manager_tests;
 #[cfg(test)]
+mod mirror_layout_tests;
+#[cfg(test)]
+mod mirror_tests;
+#[cfg(test)]
 mod parser_tests;
+#[cfg(test)]
+mod snapshot_tests;
 #[cfg(test)]
 mod v3_5a_tests;
 
@@ -65,7 +74,7 @@ pub use manager::{
 pub use client::{Client, ClientEvent, CommandId, SendError, DETACH_LINE, MAX_PENDING};
 pub use commands::{
     capture_pane, continue_pane, detach, display_message, kill_pane, kill_window, list_panes,
-    list_sessions, list_windows, new_window, pause_pane, refresh_client_size,
+    list_session_panes, list_sessions, list_windows, new_window, pause_pane, refresh_client_size,
     refresh_client_window_size, rename_window, resize_pane, select_pane, select_window,
     send_keys_hex, send_keys_literal, send_keys_named, set_pause_after, split_pane, subscribe,
     switch_session, unsubscribe, zoom_pane, BadSubscription, CaptureOptions, Command, NotOneLine,
@@ -77,4 +86,13 @@ pub use ids::{IdError, PaneId, SessionId, WindowId};
 pub use layout::{
     checksum as layout_checksum, CellContent, Layout, LayoutCell, LayoutError, MAX_CELLS, MAX_DEPTH,
 };
+pub use mirror::{
+    pane_sizes, spawn as spawn_mirror, HostError, HostFuture, Meta, MirrorCommand, MirrorHandle,
+    MirrorHost,
+};
+pub use mirror_layout::{to_layout_node, ConvertError};
 pub use parser::{Parser, DEFAULT_MAX_BODY, DEFAULT_MAX_LINE};
+pub use snapshot::{
+    assemble, parse_panes, parse_windows, restore_bytes, PaneInfo, Snapshot, SnapshotError,
+    WindowInfo, WindowState, PANE_FORMAT, WINDOW_FORMAT,
+};

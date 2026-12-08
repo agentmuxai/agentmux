@@ -112,6 +112,33 @@ pub fn valid_hash(hash: &str) -> bool {
     !hash.is_empty() && hash.len() <= MAX_ID_CHARS && hash.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// The most characters of a search, and the most words of it that are used.
+pub const MAX_SEARCH_CHARS: usize = 200;
+pub const MAX_SEARCH_WORDS: usize = 8;
+
+/// What a person typed in the search box as an FTS5 `MATCH` expression. Each word becomes a quoted phrase, so an operator
+/// (`OR`, `NEAR`, `-`), a column filter (`body:`) or a wildcard typed by the caller is only text to look for; every word is
+/// required, and the last is a prefix, so a search answers while it is being typed. A word with no letter or digit has
+/// nothing to find and is dropped. None when no word is left.
+pub fn search_match(query: &str) -> Result<Option<String>, ChatError> {
+    if query.chars().count() > MAX_SEARCH_CHARS {
+        return Err(ChatError::Invalid(format!("a search is at most {MAX_SEARCH_CHARS} characters")));
+    }
+    let words: Vec<String> = query
+        .split_whitespace()
+        .map(|w| w.chars().filter(|c| !c.is_control()).collect::<String>())
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .take(MAX_SEARCH_WORDS)
+        .collect();
+    let Some((last, rest)) = words.split_last() else {
+        return Ok(None);
+    };
+    let quote = |w: &str| format!("\"{}\"", w.replace('"', "\"\""));
+    let mut parts: Vec<String> = rest.iter().map(|w| quote(w)).collect();
+    parts.push(format!("{}*", quote(last)));
+    Ok(Some(parts.join(" ")))
+}
+
 /// A name or topic: one line, trimmed, within `max` characters.
 pub fn clean_line(text: &str, max: usize, what: &str) -> Result<String, ChatError> {
     let line: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
@@ -149,6 +176,20 @@ mod tests {
         assert_eq!(clean_body("my password is hunter2").unwrap_err(), ChatError::Sensitive);
         assert_eq!(clean_body("just run rm -rf /").unwrap_err(), ChatError::Sensitive);
         assert!(clean_body("the build is green").is_ok());
+    }
+
+    #[test]
+    fn a_search_is_words_in_quotes_with_the_last_as_a_prefix() {
+        assert_eq!(search_match("  build   failed ").unwrap().as_deref(), Some("\"build\" \"failed\"*"));
+        // Operators, column filters and quotes typed by the caller are only text.
+        assert_eq!(search_match("a OR body:b").unwrap().as_deref(), Some("\"a\" \"OR\" \"body:b\"*"));
+        assert_eq!(search_match("say \"hi").unwrap().as_deref(), Some("\"say\" \"\"\"hi\"*"));
+        // Nothing to look for: punctuation alone, or nothing at all.
+        assert_eq!(search_match("- * ()").unwrap(), None);
+        assert_eq!(search_match("   ").unwrap(), None);
+        assert!(matches!(search_match(&"x".repeat(MAX_SEARCH_CHARS + 1)), Err(ChatError::Invalid(_))));
+        let many = (0..20).map(|i| format!("w{i}")).collect::<Vec<_>>().join(" ");
+        assert_eq!(search_match(&many).unwrap().unwrap().matches(' ').count(), MAX_SEARCH_WORDS - 1);
     }
 
     #[test]

@@ -1,0 +1,127 @@
+name: build-arch-package
+
+# Builds the Arch Linux package (agentmux-<v>-1-x86_64.pkg.tar.zst, for Arch, Omarchy, Manjaro and EndeavourOS) from a release's portable
+# tarball, in an archlinux container, with makepkg and packaging/arch/PKGBUILD (scripts/build-arch-package.sh does the work and proves the
+# package: namcap, an install, ldd on every binary, `agentmux --version`). The package is compared with the same release's .deb (same files,
+# same paths, same modes, same bytes) and uploaded as the artifact `linux-arch`, which release-core.yml publishes with the other Linux files and the
+# signed manifest lists. It is not signed here: the repository job signs it (docs/specs/SPEC_PACMAN_REPOSITORY_FOR_ARCH_AND_OMARCHY_2026_12_08.md).
+#
+# Two ways in:
+#   - called by build-linux.yml, after its `build` job: the tarball and the .deb are that run's artifacts (linux-tarball, linux-deb);
+#   - by hand (workflow_dispatch) with `source-release`: the tarball and the .deb are downloaded from that published release, which tests
+#     the package build on a release that already exists, without a Linux build.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "agentmux ref whose scripts and PKGBUILD to use (tag / branch / SHA)"
+        required: true
+        default: main
+      source-release:
+        description: "published release tag whose tarball and .deb to build from (for example v0.60.62)"
+        required: true
+  workflow_call:
+    inputs:
+      ref:
+        description: "agentmux ref whose scripts and PKGBUILD to use (the ref the Linux build used)"
+        required: true
+        type: string
+      release-tag:
+        description: "GitHub release tag to upload the package to (blank = skip upload)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  arch-package:
+    name: Linux x86_64 — Arch package
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    # The format is new: until a release has shipped it and the repository job reads it, a failure here must not stop the release of the
+    # other formats. The job still shows red and the step says why; the artifact is only uploaded when the package built and checked.
+    continue-on-error: ${{ inputs.source-release == '' }}
+    permissions:
+      contents: write   # `gh release upload`, when a release tag is given
+    env:
+      WORK: ${{ github.workspace }}/arch-work
+      # The container the package is built in, pinned by digest: it installs from the mirrors with `pacman -Syu`, in a job that can upload to
+      # the release (the token never enters the container). This is archlinux:base-20261206.0.635019 (also `latest` on 2026-12-08). Bump it
+      # on purpose, with the tag and date, never by following `latest`.
+      ARCH_IMAGE: archlinux@sha256:7ce4d7b3fadf988721f261c0905557907eaa30f6edc3ada279b0515cdfe567bc
+    steps:
+      - name: Resolve inputs
+        id: in
+        shell: bash
+        env:
+          I_REF: ${{ inputs.ref }}
+          I_SOURCE: ${{ inputs.source-release }}
+          I_RELEASE_TAG: ${{ inputs.release-tag }}
+        run: |
+          set -euo pipefail
+          for v in "$I_REF" "$I_SOURCE" "$I_RELEASE_TAG"; do
+            # bash's own match covers the whole string (grep checks line by line)
+            if ! [[ "$v" =~ ^[A-Za-z0-9._/+-]*$ ]]; then
+              echo "::error::an input has characters a ref or tag does not"; exit 1
+            fi
+          done
+          printf 'ref=%s\nsource=%s\nrelease_tag=%s\n' "$I_REF" "$I_SOURCE" "$I_RELEASE_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout agentmux source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.in.outputs.ref }}
+          persist-credentials: false
+
+      - name: Get the tarball and the .deb from this run's artifacts
+        if: steps.in.outputs.source == ''
+        uses: actions/download-artifact@v4
+        with:
+          pattern: linux-{tarball,deb}
+          path: ${{ env.WORK }}/in
+          merge-multiple: true
+
+      - name: Get the tarball and the .deb from the release
+        if: steps.in.outputs.source != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ steps.in.outputs.source }}
+        run: |
+          set -euo pipefail
+          V="${SOURCE#v}"
+          mkdir -p "$WORK/in"
+          gh release download "$SOURCE" --repo agentmuxai/agentmux --dir "$WORK/in" \
+            --pattern "AgentMux_${V}_amd64-portable.tar.xz" --pattern "AgentMux_${V}_amd64.deb"
+
+      - name: Build and prove the package, in an archlinux container
+        run: |
+          set -euo pipefail
+          TARBALL="$(ls "$WORK"/in/AgentMux_*_amd64-portable.tar.xz)"
+          DEB="$(ls "$WORK"/in/AgentMux_*_amd64.deb)"
+          mkdir -p "$WORK/out"
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -v "$WORK:/work" "$ARCH_IMAGE" \
+            bash /repo/scripts/build-arch-package.sh "/work/in/$(basename "$TARBALL")" /work/out
+          PKG="$(ls "$WORK"/out/agentmux-*-1-x86_64.pkg.tar.zst)"
+          echo "pkg=$PKG" >> "$GITHUB_ENV"
+          echo "deb=$DEB" >> "$GITHUB_ENV"
+
+      - name: Compare the package with the .deb
+        run: |
+          bash scripts/check-arch-package-matches-deb.sh "$pkg" "$deb"
+
+      - name: Upload the package as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-arch
+          path: ${{ env.pkg }}
+          if-no-files-found: error
+
+      - name: Upload the package to the GitHub Release
+        if: steps.in.outputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.in.outputs.release_tag }}
+        run: gh release upload "$RELEASE_TAG" "$pkg" --repo agentmuxai/agentmux --clobber

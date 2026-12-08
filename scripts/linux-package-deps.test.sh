@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for scripts/linux-package-deps.sh: the list turns into Depends and Requires lines, and
+# Tests for scripts/linux-package-deps.sh: the list turns into Depends, Requires and pacman lines, and
 # `check` fails when a staged tree needs a library nobody bundles or lists.
 #
 #   bash scripts/linux-package-deps.test.sh
@@ -68,6 +68,20 @@ echo "$out" | grep -qF "  $NEEDED" && fail "check: a bundled $NEEDED is still re
 { cat "$TMP/full.list"; echo "libnothing.so.9 | nothing"; } > "$TMP/extra.list"
 out="$(LINUX_PACKAGE_DEPS_LIST="$TMP/extra.list" bash "$SCRIPT" check "$TMP/root" 2>&1)"; rc=$?
 [ $rc -eq 0 ] && echo "$out" | grep -q 'libnothing.so.9' && pass "check: an unused entry is reported, not fatal" || fail "check: expected rc 0 naming libnothing.so.9, got rc $rc: $out"
+
+# --- arch: one package per line, the glibc floor read from the binary, the certificates ---
+arch="$(bash "$SCRIPT" arch "$TMP/root")"
+echo "$arch" | grep -qx 'alsa-lib' && pass "arch: a library is named by its Arch package" || fail "arch: alsa-lib missing"
+[ "$(echo "$arch" | grep -cx 'glib2')" = 1 ] && pass "arch: libraries of one package are declared once" || fail "arch: glib2 repeated or missing"
+echo "$arch" | grep -qx "glibc>=$want" && pass "arch: glibc>=$want, read from the binary" || fail "arch: expected glibc>=$want in: $arch"
+echo "$arch" | grep -qx 'ca-certificates' && pass "arch: the system certificates are required" || fail "arch: ca-certificates missing"
+echo "$arch" | grep -q ' ' && fail "arch: an entry has a space" || pass "arch: no entry has a space"
+
+# --- arch-covered: the real lists agree, and a library without an Arch package fails and is named ---
+bash "$SCRIPT" arch-covered >/dev/null 2>&1 && pass "arch-covered: every library of the list has an Arch package" || fail "arch-covered: the real lists disagree"
+printf 'libasound.so.2 | alsa-lib\n' > "$TMP/short-arch.list"
+out="$(LINUX_PACKAGE_DEPS_ARCH_LIST="$TMP/short-arch.list" bash "$SCRIPT" arch-covered 2>&1)"; rc=$?
+if [ $rc -eq 1 ] && echo "$out" | grep -qF 'libcairo.so.2'; then pass "arch-covered: a library with no Arch package fails and is named"; else fail "arch-covered: expected rc 1 naming libcairo.so.2, got rc $rc: $out"; fi
 
 # --- usage ---
 bash "$SCRIPT" bogus >/dev/null 2>&1; [ $? -eq 2 ] && pass "an unknown command exits 2" || fail "an unknown command should exit 2"

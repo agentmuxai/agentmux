@@ -37,8 +37,20 @@ impl LanDiscovery {
 }
 
 impl LanDiscoveryController {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seed_peers_for_test(&self, peers: Vec<LanInstance>) {
+        *self.peers_for_test.lock().unwrap_or_else(|e| e.into_inner()) = peers;
+    }
+
     /// [`LanDiscovery::get_all_instances`], empty when discovery is not running.
     pub fn get_all_instances(&self) -> Vec<LanInstance> {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            let seeded = self.peers_for_test.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if !seeded.is_empty() {
+                return seeded;
+            }
+        }
         self.slot.read().as_ref().map(|d| d.get_all_instances()).unwrap_or_default()
     }
 }
