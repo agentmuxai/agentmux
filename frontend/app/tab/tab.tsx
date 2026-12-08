@@ -24,6 +24,7 @@ import { makeORef, useMuxObjectValue } from "../store/mos";
 import { measureTabWidth } from "./tab-measure";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
 import "./tab.scss";
+import { TmuxChip } from "./tmux-tab-parts";
 import { cleanTabName, commitTabRename, TAB_NAME_MAX, takeKeysForRename } from "./tab-rename";
 import { renameRequest, requestTabRename } from "./tab-rename-request";
 
@@ -287,6 +288,7 @@ function Tab(props: TabProps): JSX.Element {
                 data-drag-region="false"
             >
                 <div ref={tabInnerRef!} class="tab-inner">
+                    <TmuxChip meta={tabData()?.meta} />
                     <div
                         ref={editableRef!}
                         class={clsx("name", { focused: isEditable() })}

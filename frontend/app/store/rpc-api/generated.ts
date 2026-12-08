@@ -693,6 +693,8 @@ import type { TmuxSessionReq } from "@/types/rpc/TmuxSessionReq";
 import type { TmuxSessionResult } from "@/types/rpc/TmuxSessionResult";
 import type { TmuxSessionsReq } from "@/types/rpc/TmuxSessionsReq";
 import type { TmuxSessionsResult } from "@/types/rpc/TmuxSessionsResult";
+import type { TmuxWindowReq } from "@/types/rpc/TmuxWindowReq";
+import type { TmuxWindowResult } from "@/types/rpc/TmuxWindowResult";
 import type { ToolIdReq } from "@/types/rpc/ToolIdReq";
 import type { ToolchainEnvResult } from "@/types/rpc/ToolchainEnvResult";
 import type { ToolchainPruneReq } from "@/types/rpc/ToolchainPruneReq";
@@ -3924,5 +3926,9 @@ export const GeneratedApi = {
   // command "tmux.sessions"
   TmuxSessionsCommand(client: RpcClient, data: TmuxSessionsReq, opts?: RpcOpts): Promise<TmuxSessionsResult> {
     return client.rpcCall("tmux.sessions", data, opts);
+  },
+  // command "tmux.window"
+  TmuxWindowCommand(client: RpcClient, data: TmuxWindowReq, opts?: RpcOpts): Promise<TmuxWindowResult> {
+    return client.rpcCall("tmux.window", data, opts);
   },
 };

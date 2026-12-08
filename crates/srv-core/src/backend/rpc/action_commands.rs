@@ -254,6 +254,7 @@ pub const ALWAYS: &[&str] = &[
     "supervisor.set-mode",
     "tmux.attach",
     "tmux.detach",
+    "tmux.window",
     "toolchain.install_system_tool",
     "toolchain.prune",
     "tooldecision",
