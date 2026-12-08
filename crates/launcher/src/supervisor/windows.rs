@@ -1327,6 +1327,7 @@ pub(crate) async fn run_windows(
                         // supervised restart (next select iteration) spawns
                         // the replacement against the rebound `srv_result`.
                         srv_recycle_kill = true;
+                        crate::host_restart::begin();
                         host_give_up_at = Some(tokio::time::Instant::now() + crate::host_stop_wait::REPLACE_AFTER);
                         log(&format!("recycling the host (pid {:?}): kill requested: {:?}", host_child.id(), host_child.start_kill()));
                     }
