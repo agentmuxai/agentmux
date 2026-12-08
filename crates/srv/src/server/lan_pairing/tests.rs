@@ -27,7 +27,7 @@ use crate::server::tests::test_state;
 use crate::server::AppState;
 
 /// The registry is one per process: the tests that use it take turns, and each starts it empty.
-static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn now() -> i64 {
     agentmux_common::time::now_secs()
@@ -206,7 +206,8 @@ async fn the_person_sees_their_own_id_and_what_is_open_and_names_a_machine_that_
 
 async fn body_of(resp: axum::response::Response) -> serde_json::Value {
     let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
-    serde_json::from_slice(&bytes).unwrap_or_default()
+    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    body.get("data").cloned().unwrap_or(body)
 }
 
 #[tokio::test]

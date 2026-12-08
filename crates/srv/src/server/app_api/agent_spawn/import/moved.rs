@@ -105,7 +105,7 @@ pub(crate) struct Placed {
 }
 
 /// Reads the archive at `path` (every part against its manifest) and checks it against the signed offer.
-pub(crate) fn verify(state: &AppState, path: &Path, expect: &Expect<'_>) -> Result<Verified, Why> {
+pub(crate) fn verify(state: &AppState, path: &Path, expect: &Expect<'_>, at: &super::Where) -> Result<Verified, Why> {
     let bad = |m: String| Why::NotWhatWasOffered(m);
     let loaded = load(path).map_err(|e| bad(e.message))?;
     if crate::backend::memory::record::sha256_hex(&loaded.manifest.signed_bytes()) != expect.manifest_hash {
@@ -118,7 +118,7 @@ pub(crate) fn verify(state: &AppState, path: &Path, expect: &Expect<'_>) -> Resu
     if loaded.manifest.agent.uid != expect.uid || loaded.manifest.agent.name != expect.name {
         return Err(bad("the archive is of another agent than the one offered".to_string()));
     }
-    let plan = make_plan(state, &loaded, Mode::Move, None).map_err(|e| bad(e.message))?;
+    let plan = make_plan(state, &loaded, Mode::Move, None, at).map_err(|e| bad(e.message))?;
     if plan.uid != expect.uid || plan.name != expect.name {
         return Err(bad("the definition in the archive is of another agent than the one offered".to_string()));
     }
