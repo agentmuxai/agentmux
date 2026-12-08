@@ -1,5 +1,54 @@
 # AgentMux Version History
 
+## 0.60.64 — 2026-12-08
+
+- Chat: a person's message in a Chat pane reaches the agent it addresses, agents get a Chat tool, and an agent's own posts wake no one
+- People: a Kanban board has a Share button with the faces of the people it is shared with, and a person's page can share a board with them (they can only look; nothing is shared until you switch it on)
+- Atlas sharing: the map keeps a copy of itself with only names, states and lines, and srv shows a person only the agents and hosts they were given (the route that serves it comes with the LAN gate)
+- Chat: search in a conversation (chat.search over an FTS5 index, the search panel, jump to a match)
+- Chat: a drone can be a member of a conversation, post how its runs end, and be run by a person's @drone run
+- People: the Audit of an agent you share with a person is served to them as only that agent's own start, end, action, registration, tool-name and turn rows from the last 7 days, never messages or what a call touched, and each read is recorded in your Audit
+- People: the serving core for read-only sharing of a file or folder from the Editor, with canonical-path checks (no transport yet)
+- the competitive benchmark harness has a Windows platform driver: process list, private working set, quiet-host check, window and frame probe (internal tooling)
+- People: in a narrow list the trust chips drop under the person's name instead of drawing over it
+- tmux control mode: a mirror keeps an app tab for each tmux window and a terminal block for each pane in step with the session (not yet shown in the UI)
+- Drone: the call tests run on a larger stack so a nested run no longer overflows it on Windows
+- Tests: the viewer's truncated-frame test uses a frame just over the limit, not 5 MB (35-42 s in the one-process run)
+- feat(agent): hold the first prompt when a local model would fall back to a hosted one
+- Updater: an Arch (pacman) install is told apart from an rpm, so it is never offered an .rpm file; the spec for a signed pacman repository
+- the competitive benchmark harness has an AgentMux adapter and a one-run self-check for a host (internal tooling)
+- Linux: an Arch Linux package (pacman, for Arch and Omarchy) is built from each release's portable tarball in an archlinux container, checked against the .deb, and published with the release
+- solid-js moves from 1.9.18 to 1.9.20, the 1.x line's latest patch
+- Node pin 24.22.3 -> 24.23.0 (.nvmrc) and the toolchain check's install hint
+- Bundled ripgrep 15.2.0 -> 16.0.0 (tool catalog, portable build, licence note)
+- The TLS crypto provider is asked for in one place, so the rustls deprecation of ring's constructor is silenced once and a later move to another provider is one change
+- rusqlite moves from 0.41 to 0.43 (SQLite 3.54.1; empty or comment-only SQL is now an error)
+- mermaid 12.3.0 -> 12.4.1 (range ^12.4.1; takes dompurify 3.5.1)
+- tmux control mode: a tmux:control setting (off by default) and the connection that starts a tmux session's control client on this computer, WSL or over ssh
+- the competitive benchmark harness's quiet-host check reads the processor load inside one process, and memory sampling keeps a steady cadence (internal tooling)
+- Agent CLI pins move to Claude Code 2.1.337, Gemini CLI 0.72.1 and Copilot CLI 1.0.122
+- the competitive benchmark harness waits for the product's content before it settles a memory run, reads the process list and memory in one call, and saves pictures of the window at each marker (internal tooling)
+- Quit AgentMux always quits: with no host, a host that does not answer, or one that does not exit, the launcher stops the app itself; a host that vanishes with its windows open is relaunched
+- The launcher's event log is timestamped, the host's CEF log from earlier runs is kept, and the launcher logs whether it managed to stop a host it is recycling
+- Competitive benchmark: a local mock model server (Anthropic, OpenAI chat and responses, local-model chat) that replays one recorded reply at a fixed pace
+- A host the launcher has stopped for a backend restart is replaced after 10 seconds even if the old process is still running, instead of leaving AgentMux without a window until it exits
+- While AgentMux restarts its window, the tray says so and a click on an agent notification waits for the window instead of being dropped
+- An agent's processes together can use only a share of the machine's memory (setting agent:jobmemorylimitgb, 0 turns it off), and the commit log names the biggest processes with their parent and agent
+- Claude CLI on Linux: put the native program in place when npm skipped the postinstall, try more terminals (xdg-terminal-exec, foot, alacritty, ghostty, kitty, TERMINAL) for a login window, and a sign-in banner that no longer blames the platform; the CLI installs now allow their own install scripts in the install folder so npm 12 runs Claude Code's postinstall
+- test: the layout-test harness waits for a page's measurements and reports why a browser failed
+- fix(bashwrap): keep a container gh shim ahead of the real gh
+- Release: the Microsoft Store job can set the Store listing images from packaging/store-listing
+- CI: the release's Microsoft Store step passes --noCommit as one argument, and a test runs that step's script before a release
+- layout tests: bound page readiness by the measurement deadline
+- fix(ui-screenshots): install the stand-in claude at the app's pin
+- Settings: boolean rows stay on one line at every pane width, with the (i) beside the heading
+- ci: the nightly's macOS test leg gets 240 minutes to compile and 330 for the job, for one run, so a cold build can finish and save its cache
+- Show a saved browser sign-in approval inside the pane that asked
+- Linux agents get the same per-agent memory limit as Windows, through cgroup v2 memory.max, falling back with one log line where the cgroup memory controller is unavailable.
+- Linux agents: only an OOM kill counts as reaching the memory limit
+- The tray stops saying AgentMux is restarting once a replacement window answers, and a reused process id is no longer taken for a host the launcher gave up on
+- Quitting AgentMux by closing its last window is no longer mistaken for a crash when the window's close report arrives just after the exit
+
 ## 0.60.63 — 2026-12-07
 
 - The runtime menu's header line is no longer cut off
