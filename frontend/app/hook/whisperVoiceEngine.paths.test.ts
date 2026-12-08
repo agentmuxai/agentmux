@@ -153,6 +153,9 @@ afterEach(() => {
     Reflect.deleteProperty(navigator, "mediaDevices");
 });
 
+/** What the engine asks the browser's own audio processing for by name, so a television in the room stays under the voice gate. */
+const PROCESSING = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+
 const makeHandle = () => ({ appendFinal: vi.fn(), setInterim: vi.fn() }) satisfies PaneVoiceHandle;
 const flush = () => vi.advanceTimersByTimeAsync(0);
 const tick = (ms: number) => vi.advanceTimersByTimeAsync(ms);
@@ -267,20 +270,20 @@ describe("pickMime", () => {
 describe("starting capture", () => {
     it("asks for the default microphone, and says it is listening", async () => {
         const { session } = await listen();
-        expect(getUserMedia).toHaveBeenCalledWith({ audio: true });
+        expect(getUserMedia).toHaveBeenCalledWith({ audio: PROCESSING });
         expect(session.isListening()).toBe(true);
     });
 
     it("asks for the chosen device exactly, but treats 'default' and none as no choice", async () => {
         h.settings["voice:inputDeviceId"] = "mic-2";
         await listen();
-        expect(getUserMedia).toHaveBeenLastCalledWith({ audio: { deviceId: { exact: "mic-2" } } });
+        expect(getUserMedia).toHaveBeenLastCalledWith({ audio: { ...PROCESSING, deviceId: { exact: "mic-2" } } });
         h.settings["voice:inputDeviceId"] = "default";
         await listen();
-        expect(getUserMedia).toHaveBeenLastCalledWith({ audio: true });
+        expect(getUserMedia).toHaveBeenLastCalledWith({ audio: PROCESSING });
         h.settings["voice:inputDeviceId"] = "";
         await listen();
-        expect(getUserMedia).toHaveBeenLastCalledWith({ audio: true });
+        expect(getUserMedia).toHaveBeenLastCalledWith({ audio: PROCESSING });
     });
 
     it("clears the last error it showed", async () => {
@@ -301,7 +304,7 @@ describe("starting capture", () => {
         expect(ctx().options).toBeUndefined();
         expect(ctx().analyser!.fftSize).toBe(2048);
         expect(ctx().source.connect).toHaveBeenCalledWith(ctx().analyser);
-        expect(recorder().options).toEqual({ mimeType: "audio/webm" });
+        expect(recorder().options).toEqual({ mimeType: "audio/webm", audioBitsPerSecond: 24_000 });
         expect(recorder().state).toBe("recording");
         expect(recorder().starts).toBe(1);
     });
@@ -381,39 +384,65 @@ describe("cutting utterances (webm)", () => {
         expect(h.polls).toBe(5);
     });
 
-    it("cuts after 800 ms of silence following speech, and not a moment before", async () => {
+    it("cuts after 600 ms of silence following speech, and not a moment before", async () => {
         await listen();
         await poll(0.5, 400);
         await poll(0, 100); // silence noticed
-        await poll(0, 700);
+        await poll(0, 500);
+        expect(FakeRecorder.instances.length).toBe(1);
         expect(recorder().state).toBe("recording");
         await poll(0, 100);
         expect(FakeRecorder.instances.length).toBe(2);
     });
 
-    it("counts a level exactly at the threshold as speech", async () => {
-        await listen();
-        await poll(0.012, 400);
+    it("counts a level exactly at the voice gate as speech, and a level just under it as no speech", async () => {
+        const { handle } = await listen();
+        recorder().emit("voice");
+        await poll(0.0299, 400);
+        await poll(0, 100);
+        await poll(0, 800);
+        expect(FakeRecorder.instances.length, "under the gate: nothing began").toBe(1);
+        recorder().emit("voice");
+        await poll(0.03, 400);
         await poll(0, 100);
         await poll(0, 800);
         expect(FakeRecorder.instances.length).toBe(2);
+        await flush();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(handle.appendFinal).toHaveBeenCalledTimes(1);
     });
 
-    it("counts a level just under the threshold as silence", async () => {
+    it("counts a level between the floor and the gate as speech that has begun going on, and a level just under the floor as silence", async () => {
         await listen();
-        await poll(0.012, 400);
+        await poll(0.5, 400);
+        await poll(0.012, 900); // quiet speech holds the chunk open
+        expect(FakeRecorder.instances.length).toBe(1);
         await poll(0.0119, 100);
-        await poll(0.0119, 800);
+        await poll(0.0119, 600);
         expect(FakeRecorder.instances.length).toBe(2);
+    });
+
+    it("cuts a chunk older than 6 s at a pause of 250 ms, so only the last chunk waits after the person stops", async () => {
+        const { handle } = await listen();
+        recorder().emit("voice");
+        await poll(0.5, 6_500);
+        await poll(0, 100);
+        await poll(0, 200);
+        expect(FakeRecorder.instances.length).toBe(1);
+        await poll(0, 100);
+        expect(FakeRecorder.instances.length).toBe(2);
+        await flush();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(handle.appendFinal).toHaveBeenCalledWith("hello");
     });
 
     it("starts the silence over when speech comes back", async () => {
         await listen();
         await poll(0.5, 400);
-        await poll(0, 500);
+        await poll(0, 400);
         await poll(0.5, 100);
         await poll(0, 100);
-        await poll(0, 600);
+        await poll(0, 400);
         expect(FakeRecorder.instances.length).toBe(1);
         await poll(0, 200);
         expect(FakeRecorder.instances.length).toBe(2);
@@ -521,15 +550,38 @@ describe("cutting utterances (webm)", () => {
         expect(stop).not.toHaveBeenCalled();
     });
 
-    it("stops recording when stopped, without restarting or sending the cut utterance", async () => {
-        const { session } = await listen();
+    it("stops recording when stopped, without restarting, and sends what was said since the last cut", async () => {
+        const { session, handle } = await listen();
         recorder().emit("voice");
         await poll(0.5, 400);
         session.toggleListening();
         await flush();
         expect(FakeRecorder.instances.length).toBe(1);
         expect(recorder().state).toBe("inactive");
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(handle.appendFinal).toHaveBeenCalledWith("hello");
+    });
+
+    it("sends nothing at a stop click when only noise was heard since the last cut", async () => {
+        const { session } = await listen();
+        recorder().emit("tv");
+        await poll(0.02, 1_000);
+        session.toggleListening();
+        await flush();
         expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("logs one [perf] voice line for a dictation, once its last chunk is in the composer", async () => {
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        const { session } = await listen();
+        recorder().emit("voice");
+        await poll(0.5, 400);
+        session.toggleListening();
+        await flush();
+        const lines = info.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("[perf] voice"));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatch(/chunks=1 audio=\d+\.\ds bytes=\d+ stop-to-text=\d+ms \(encode=\d+ms post=\d+ms apply=\d+ms\)/);
+        info.mockRestore();
     });
 });
 
@@ -603,12 +655,12 @@ describe("cutting utterances (WAV)", () => {
 
     it("measures the level of each block as its root mean square", async () => {
         await listen(true);
-        block([0.011, -0.011, 0.011, -0.011]);
+        block([0.029, -0.029, 0.029, -0.029]);
         vi.advanceTimersByTime(12_000);
         block([0]);
         await flush();
         expect(fetchMock).not.toHaveBeenCalled();
-        block([0.0121, -0.0121, 0.0121, -0.0121]);
+        block([0.0301, -0.0301, 0.0301, -0.0301]);
         vi.advanceTimersByTime(400);
         block([0]);
         vi.advanceTimersByTime(800);
@@ -625,12 +677,12 @@ describe("cutting utterances (WAV)", () => {
         expect(read).toHaveBeenCalledTimes(1);
     });
 
-    it("cuts when the silence has lasted 800 ms, not 799", async () => {
+    it("cuts when the silence has lasted 600 ms, not 599", async () => {
         await listen(true);
         block([0.5]);
         vi.advanceTimersByTime(400);
         block([0]);
-        vi.advanceTimersByTime(799);
+        vi.advanceTimersByTime(599);
         block([0]);
         await flush();
         expect(fetchMock).not.toHaveBeenCalled();
@@ -855,7 +907,7 @@ describe("posting an utterance", () => {
         expect(session.lastErrorDetail()).toBeNull();
     });
 
-    it("applies utterances in the order they were spoken, one request at a time", async () => {
+    it("sends each utterance at once and applies the text in the order they were spoken, whichever answer comes first", async () => {
         const gates: ((v: unknown) => void)[] = [];
         const words = ["first", "second"];
         fetchMock.mockImplementation(
@@ -869,11 +921,11 @@ describe("posting an utterance", () => {
         wavUtterance();
         wavUtterance();
         await flush();
-        expect(fetchMock).toHaveBeenCalledTimes(1);
-        gates[0](null);
-        await flush();
         expect(fetchMock).toHaveBeenCalledTimes(2);
         gates[1](null);
+        await flush();
+        expect(handle.appendFinal).not.toHaveBeenCalled();
+        gates[0](null);
         await flush();
         expect(handle.appendFinal.mock.calls.map((c) => c[0])).toEqual(["first", "second"]);
     });
@@ -890,7 +942,6 @@ describe("stopping", () => {
         expect(session.isListening()).toBe(false);
         expect(session.currentTargetId()).toBeNull();
         expect(rec.state).toBe("inactive");
-        expect(rec.onstop).toBeNull();
         expect(audio.close).toHaveBeenCalledTimes(1);
         expect(tracks.map((t) => t.stop.mock.calls.length)).toEqual([1, 1]);
         expect(handle.setInterim).toHaveBeenLastCalledWith("");

@@ -66,6 +66,8 @@ pub(super) async fn handle_voice_transcribe(
         return (StatusCode::NOT_IMPLEMENTED, Json(json!({ "error": VOICE_OFF }))).into_response();
     }
     let engine = resolve_engine(&settings);
+    let audio_bytes = body.len();
+    let started = std::time::Instant::now();
 
     let result = if engine == "whisper-local" {
         transcribe_local_whisper(body, lang.as_deref(), &settings).await
@@ -80,8 +82,12 @@ pub(super) async fn handle_voice_transcribe(
         }
     };
 
+    // One line per transcription, the server's half of the dictation's `[perf] voice` line (the window's half is
+    // `whisperVoiceEngine.ts`): how long the engine took for this much audio.
+    let engine_ms = started.elapsed().as_millis() as u64;
+    tracing::info!(target: "voice", "[perf] voice srv engine={engine} took={engine_ms}ms audio_bytes={audio_bytes} ok={}", result.is_ok());
     match result {
-        Ok(text) => Json(json!({ "text": text })).into_response(),
+        Ok(text) => Json(json!({ "text": text, "ms": { "engine": engine_ms } })).into_response(),
         Err(NotConfigured(msg)) => {
             // Mirrors the frontend's `service-not-allowed` UX (#1603): voice
             // isn't usable in this build/config yet.
@@ -109,7 +115,7 @@ const GROQ_GONE: &str = "The Vault key chosen for voice input is not there, is n
 
 /// `GET /api/v1/voice/status` → `{ "engine": "groq", "ready": false, "missing": "groq-key", "error": "..." }`.
 /// Whether the chosen engine has what it needs to transcribe, read from the settings and the environment
-/// alone: nothing is sent anywhere, no program is run and no model is fetched. The mic asks this before it
+/// alone: nothing of the person's is sent anywhere (a ready Groq engine only opens its connection, with no key and no audio), no program is run and no model is fetched. The mic asks this before it
 /// records, so a person with no engine set up is told at the click, not after speaking into nothing.
 pub(super) async fn handle_voice_status(State(state): State<AppState>) -> impl IntoResponse {
     let settings = read_settings_json();
@@ -117,6 +123,9 @@ pub(super) async fn handle_voice_status(State(state): State<AppState>) -> impl I
     let gap = setup_gap(&settings, &engine, Some(&state.identity_store));
     if let Some(gap) = &gap {
         log_not_configured(&gap.error);
+    } else if engine != "whisper-local" {
+        // The mic is about to record: have the connection to Groq open by the time the first utterance is cut.
+        warm_groq();
     }
     Json(json!({
         "engine": engine,
@@ -304,6 +313,30 @@ fn mime_ext(mime: &str) -> &'static str {
     }
 }
 
+/// The one client every transcription goes through, kept for the life of srv. A client made per request opened a new
+/// connection (a TCP and a TLS handshake, a few hundred ms) for every utterance; this one keeps the connection it made
+/// for the last one, and the mic's status check warms it before the first (`warm_groq`).
+fn groq_client() -> reqwest::Client {
+    static CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
+        crate::http_client::client_with(|b| b.pool_idle_timeout(std::time::Duration::from_secs(90)).tcp_keepalive(std::time::Duration::from_secs(30)).connect_timeout(std::time::Duration::from_secs(10)))
+    });
+    CLIENT.clone()
+}
+
+/// Opens (or keeps open) the connection to Groq ahead of the first utterance: a HEAD with no key and no audio, so
+/// nothing of the person's is sent. At most once in 20 s, and its answer, whatever it is, is dropped.
+fn warm_groq() {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = agentmux_common::time::now_ms_u64();
+    let last = LAST.load(std::sync::atomic::Ordering::Relaxed);
+    if now.saturating_sub(last) < 20_000 || LAST.compare_exchange(last, now, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed).is_err() {
+        return;
+    }
+    tokio::spawn(async move {
+        let _ = groq_client().head(GROQ_TRANSCRIBE_URL).timeout(std::time::Duration::from_secs(5)).send().await;
+    });
+}
+
 /// POST the audio to Groq's OpenAI-compatible transcription endpoint.
 async fn transcribe_groq(
     key: &str,
@@ -324,7 +357,7 @@ async fn transcribe_groq(
         form = form.text("language", l.to_string());
     }
 
-    let resp = crate::http_client::client()
+    let resp = groq_client()
         .post(GROQ_TRANSCRIBE_URL)
         .bearer_auth(key)
         .multipart(form)
