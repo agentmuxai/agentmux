@@ -103,10 +103,17 @@ async fn detaching_leaves_the_session_running() {
     let (handle, mut events) = attach(&server, "work");
     assert!(matches!(next(&mut events).await, SessionEvent::Up { .. }));
     handle.detach();
-    assert_eq!(
-        next(&mut events).await,
-        SessionEvent::Ended(EndReason::Detached)
-    );
+    loop {
+        match next(&mut events).await {
+            SessionEvent::Ended(reason) => {
+                assert_eq!(reason, EndReason::Detached);
+                break;
+            }
+            // What tmux said before the detach was taken.
+            SessionEvent::Notification(_) | SessionEvent::Output { .. } => {}
+            other => panic!("{other:?}"),
+        }
+    }
     assert!(server.succeeded(&["has-session", "-t", "=work"]));
 }
 
