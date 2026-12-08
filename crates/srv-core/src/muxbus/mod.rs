@@ -3,6 +3,7 @@
 
 pub mod agent_credentials;
 pub mod cloud_installs;
+pub mod cloud_limits;
 pub mod cloud_subscriber;
 pub mod delivery_status;
 pub mod discovery;

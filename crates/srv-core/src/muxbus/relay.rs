@@ -221,6 +221,9 @@ pub enum RelayOutcome {
         /// typo: the relay accepts any name.
         target_in_account: Option<bool>,
     },
+    /// AgentMux Cloud refused it for a limit (a free allowance spent, free capacity paused, too many starts): the plain-words answer for
+    /// the sender (`cloud_limits`). Nothing was sent; trying again before the time it names does not help.
+    Limited(String),
     /// The cloud was reachable and said no, or the request never landed.
     Failed(String),
 }
@@ -359,10 +362,12 @@ pub async fn relay_inject(
         };
     }
 
-    // 402 is the free-tier quota wall, which is a user-actionable condition
-    // rather than a bug — surface the cloud's own message verbatim so the
-    // upgrade URL it includes reaches the operator.
+    // 402 is the free-tier quota wall, 503 a pause of free capacity and 429 a pace limit: conditions to act on, not bugs.
+    // The cloud's own sentence reaches the sender with what to do about it (`cloud_limits`), not the raw body.
     let detail = resp.text().await.unwrap_or_default();
+    if let Some(plain) = super::cloud_limits::plain_refusal(status.as_u16(), &detail) {
+        return RelayOutcome::Limited(plain);
+    }
     RelayOutcome::Failed(format!("cloud relay rejected: HTTP {status} — {detail}"))
 }
 
@@ -616,28 +621,47 @@ mod tests {
         assert!(seen.lock().unwrap().is_none(), "nothing reached the route");
     }
 
+    async fn refused_with(status: axum::http::StatusCode, body: &'static str) -> RelayOutcome {
+        let (url, _seen, _g) = stub_relay(status, body).await;
+        relay_inject(&url, &reqwest::Client::new(), "tok", "agent2", "clare", "hello", "normal", None, None, None, None).await
+    }
+
     #[tokio::test]
-    async fn a_quota_rejection_surfaces_the_clouds_own_message() {
-        let (url, _seen, _g) = stub_relay(
+    async fn a_spent_allowance_reaches_the_sender_in_plain_words() {
+        let out = refused_with(
             axum::http::StatusCode::PAYMENT_REQUIRED,
-            r#"{"error":"quota_exceeded","upgrade_url":"https://cloud.agentmux.ai/billing"}"#,
-        )
-        .await;
-        let out = relay_inject(
-            &url,
-            &reqwest::Client::new(),
-            "tok",
-            "agent2",
-            "clare",
-            "hello",
-            "normal",
-            None, None, None, None,
+            r#"{"error":"quota_exceeded","resource":"jekt_messages","used":2000,"limit":2000,"next_reset":"2027-01-01T00:00:00.000Z","message":"You have used your 2,000 free messages for December. They come back on January 1.","retryable":false,"upgrade_url":"https://cloud.agentmux.ai/billing"}"#,
         )
         .await;
         match out {
+            RelayOutcome::Limited(t) => {
+                assert!(t.starts_with("You have used your 2,000 free messages for December."), "{t}");
+                assert!(t.contains("do not retry until then"), "{t}");
+                assert!(!t.contains("upgrade_url") && !t.contains('{'), "the raw body must not pass through: {t}");
+            }
+            other => panic!("expected Limited, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pause_and_a_pace_limit_are_limits_too_and_say_it_is_not_the_allowance() {
+        for (status, body) in [
+            (axum::http::StatusCode::SERVICE_UNAVAILABLE, r#"{"error":"free_capacity","message":"Free workspaces are paused for today.","next_reset":"2026-12-09T00:00:00.000Z","retry_after_seconds":43200,"retryable":true}"#),
+            (axum::http::StatusCode::TOO_MANY_REQUESTS, r#"{"error":"slow-down","message":"Too many starts today.","next_reset":"2026-12-09T00:00:00.000Z","retry_after_seconds":43200,"retryable":true}"#),
+        ] {
+            match refused_with(status, body).await {
+                RelayOutcome::Limited(t) => assert!(t.contains("not your allowance") && t.contains("not in a loop"), "{t}"),
+                other => panic!("expected Limited for {status}, got {other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refusal_that_is_not_a_limit_envelope_keeps_its_status_and_body() {
+        match refused_with(axum::http::StatusCode::PAYMENT_REQUIRED, r#"{"detail":"payment required"}"#).await {
             RelayOutcome::Failed(e) => {
                 assert!(e.contains("402"), "status should be visible: {e}");
-                assert!(e.contains("upgrade_url"), "cloud's own body should pass through: {e}");
+                assert!(e.contains("payment required"), "{e}");
             }
             other => panic!("expected Failed, got {other:?}"),
         }
