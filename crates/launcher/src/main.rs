@@ -34,6 +34,7 @@ mod gpu_safe_mode;
 mod hash;
 mod host_pipe;
 mod host_quit;
+mod host_restart;
 mod quit_ask;
 mod host_spawn;
 mod incidents;
