@@ -12,6 +12,7 @@ import { Show, type JSX } from "solid-js";
 import { Button, Switch } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { openSettingsAt } from "@/app/view/settings/open-settings";
+import { useHostFacts } from "./host-facts";
 import { resolveLanIndicator, type LanIndicatorState } from "./lan-indicator";
 import { publishError, type HostPopoverPanelProps } from "./host-popover-state";
 
@@ -52,12 +53,26 @@ export function lanStateLine(p: HostPopoverPanelProps): string {
 /** This computer's name on the LAN (its address is the host facts' IP row), and whether it is listening. */
 export function ThisComputerRows(props: Props): JSX.Element {
     const p = props.p;
+    // Asked again when the switch or the daemon's verdict changes: the addresses come a moment after LAN is turned on.
+    const facts = useHostFacts(() => [p.lanDiscoveryEnabled(), p.lanDiscoverability()?.state]);
+    const announced = () => {
+        const lan = facts()?.lan;
+        return lan?.running && lan.addresses.length > 0 ? `${lan.addresses.join(", ")}${lan.port != null ? ` · port ${lan.port}` : ""}` : null;
+    };
     return (
         <>
             <div class="status-bar-popover-row" data-testid="lan-this-computer">
                 <span class="status-bar-popover-label">{t("statusBar.hostPanel.thisComputer")}</span>
                 <span class="status-bar-popover-mono">{p.hostInfo()?.hostname ?? p.hostname}</span>
             </div>
+            <Show when={announced()}>
+                {(line) => (
+                    <div class="status-bar-popover-row" data-testid="lan-announced">
+                        <span class="status-bar-popover-label">{t("statusBar.hostPanel.announcesOn")}</span>
+                        <span class="status-bar-popover-mono">{line()}</span>
+                    </div>
+                )}
+            </Show>
             <div class="status-bar-popover-row" data-testid="lan-state">
                 <span class="status-bar-popover-label">{t("statusBar.hostPanel.lan")}</span>
                 <span style={{ "text-align": "right" }}>{lanStateLine(p)}</span>

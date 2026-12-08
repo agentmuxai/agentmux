@@ -14,12 +14,13 @@ import { getApi, getHostName, isDev, settingsAtom } from "@/store/global";
 import { writeText as clipboardWriteText } from "@/util/clipboard";
 import { formatUtcTimestamp } from "@/util/format-time";
 import { createSignal, For, onCleanup, onMount, type Accessor, type JSX } from "solid-js";
+import { useHostFacts } from "./host-facts";
 import { detailRows, detailsText, type DetailsInput } from "./instance-panel-details";
 import { sameMachine } from "./same-machine";
 import type { AboutDetails } from "./instance-panel-state";
 
 /** The rows the About section does not already show itself. */
-const MORE_LABELS = new Set(["Build", "Installed as", "Updates", "Last check", "Update checks", "Update download", "Data folder"]);
+const MORE_LABELS = new Set(["Build", "Installed as", "Installed on", "Updates", "Last check", "Update checks", "Update download", "Data folder", "Shared folder"]);
 /** How long the button says "Copied". */
 const COPIED_MS = 1500;
 
@@ -51,6 +52,10 @@ function rowLabel(label: string): string {
             return t("instancePanel.row.updateDownload");
         case "Data folder":
             return t("instancePanel.row.dataFolder");
+        case "Installed on":
+            return t("instancePanel.row.installedOn");
+        case "Shared folder":
+            return t("instancePanel.row.sharedFolder");
         default:
             return label;
     }
@@ -68,6 +73,7 @@ function storeUpdateLine(): string | null | undefined {
 export const AboutMore = (props: { about: Accessor<AboutDetails> }): JSX.Element => {
     const [dataDir, setDataDir] = createSignal<string | null>(null);
     const [copied, setCopied] = createSignal(false);
+    const facts = useHostFacts();
     let timer: number | undefined;
     onMount(() => {
         if (appUpdate() == null) void loadAppUpdate();
@@ -83,6 +89,7 @@ export const AboutMore = (props: { about: Accessor<AboutDetails> }): JSX.Element
             download: settingsAtom()?.["update:autodownload"] !== false,
         },
         storeLine: storeUpdateLine(),
+        facts: facts(),
         dataDir: dataDir(),
         isDev: isDev(),
     });
