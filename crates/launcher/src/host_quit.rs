@@ -78,11 +78,51 @@ pub async fn forced() {
 /// any other abnormal exit (waiting for memory first if there is none). A host that quits because
 /// its last window was closed has reported that window closed first, so the list is empty.
 pub async fn finished(state: &Mutex<State>) -> bool {
-    let vanish = vanished(quit_requested(), !state.lock().await.windows.is_empty());
-    if vanish {
+    let finished = settled(
+        || async { !state.lock().await.windows.is_empty() },
+        quit_requested,
+        REPORT_POLL,
+        REPORT_SETTLE,
+    )
+    .await;
+    if !finished {
         crate::log("CEF host exited with code 0 though nobody asked it to quit and its windows were still open — relaunching");
     }
-    !vanish
+    finished
+}
+
+/// A host closes its last window and exits straight after, and the report of that window closing
+/// reaches the launcher over a channel with no ordering against the exit. So an exit that looks like
+/// a vanish waits this long for the launcher to catch up before it is judged.
+const REPORT_SETTLE: Duration = Duration::from_millis(1500);
+const REPORT_POLL: Duration = Duration::from_millis(100);
+
+/// Whether an exit with code 0 was a finish: a quit was asked for, or the windows the launcher listed
+/// are all reported closed by the end of `settle`. A host that vanished leaves its windows listed.
+async fn settled<F, Fut>(mut windows_listed: F, quit_requested: impl Fn() -> bool, poll: Duration, settle: Duration) -> bool
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let mut waited = Duration::ZERO;
+    loop {
+        if !vanished(quit_requested(), windows_listed().await) {
+            return true;
+        }
+        if waited >= settle {
+            return false;
+        }
+        tokio::time::sleep(poll).await;
+        waited += poll;
+    }
+}
+
+/// The windows a host that has gone had open are gone with it. Without this a window left listed
+/// by a host that crashed makes a later quit look like a vanish. Windows has its own cleanup of
+/// them (`wrr`), so this is for the other systems.
+#[cfg(unix)]
+pub async fn forget_dead_host_windows(state: &Mutex<State>) {
+    state.lock().await.windows.clear();
 }
 
 fn vanished(quit_requested: bool, windows_listed: bool) -> bool {
@@ -320,6 +360,34 @@ mod tests {
         let (result, _, sends) = run(Some(Duration::from_secs(3)), true);
         assert!(result.is_err(), "this fake host never exits");
         assert_eq!(sends, vec![Host::Same]);
+    }
+
+    #[tokio::test]
+    async fn a_last_window_report_that_arrives_just_after_the_exit_is_a_finish() {
+        use std::sync::atomic::AtomicUsize;
+        let polls = AtomicUsize::new(0);
+        let listed = || {
+            let n = polls.fetch_add(1, Ordering::SeqCst);
+            async move { n < 3 } // still listed for three looks, then the report is processed
+        };
+        let finished = settled(listed, || false, Duration::from_millis(5), Duration::from_secs(5)).await;
+        assert!(finished);
+    }
+
+    #[tokio::test]
+    async fn windows_that_stay_listed_are_a_vanish_once_the_wait_is_over() {
+        let started = std::time::Instant::now();
+        let finished = settled(|| async { true }, || false, Duration::from_millis(5), Duration::from_millis(60)).await;
+        assert!(!finished);
+        assert!(started.elapsed() >= Duration::from_millis(60), "the wait was not skipped");
+    }
+
+    #[tokio::test]
+    async fn a_requested_quit_or_no_windows_is_judged_at_once() {
+        let started = std::time::Instant::now();
+        assert!(settled(|| async { true }, || true, Duration::from_secs(5), Duration::from_secs(5)).await);
+        assert!(settled(|| async { false }, || false, Duration::from_secs(5), Duration::from_secs(5)).await);
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]
