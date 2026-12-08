@@ -241,7 +241,6 @@
 158 crates/srv/src/server/http_viewer.rs::feed_stream
 118 crates/srv/src/server/http_viewer_input.rs::handle_viewer_input
 103 crates/srv/src/server/jekt_hold.rs::hold_with_reason
-118 crates/srv/src/server/muxspect_handlers.rs::handle_muxspect_find
 105 crates/srv/src/server/reactive.rs::try_cloud_relay
 110 crates/srv/src/server/remote_ops/receive.rs::receive
 115 crates/srv/src/server/service/session_other_builds.rs::restore

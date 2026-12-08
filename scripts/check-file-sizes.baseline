@@ -22,6 +22,6 @@
 2148 crates/srv-core/src/muxbus/cloud_subscriber.rs
 2085 crates/srv-core/src/persist_subscriber.rs
 1509 crates/srv-core/src/registry/migrate.rs
-2016 crates/srv/src/server/muxspect_handlers.rs
+1800 crates/srv/src/server/muxspect_handlers.rs
 1592 crates/srv/src/server/reactive.rs
 1849 frontend/app/view/swarm/swarm-model.ts
