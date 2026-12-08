@@ -94,7 +94,7 @@ pub(crate) fn start(state: &AppState) {
 /// A peer that announces no install id (a host from before install ids): sent to only while the grace of section 10 runs, as a request
 /// from one with no envelope is taken only then; its names are asked for always, a lookup needs them.
 fn to_unannounced(state: &AppState, surface: Surface) -> Result<(), String> {
-    if surface == Surface::Names || classify::compat_open(state) {
+    if surface == Surface::Lookup || classify::compat_open(state) {
         Ok(())
     } else {
         Err(crate::backend::lan::gate::NOT_PAIRED.to_string())
@@ -125,8 +125,26 @@ pub(crate) async fn forward_refusal(state: &AppState, req: &crate::backend::reac
     if !crate::backend::lan::envelope_send::is_lan_forward_kind(kind) {
         return None;
     }
-    let why = may_send(state, base_url, if with_files { Surface::Files } else { Surface::Send }).await.err()?;
+    let surface = if with_files { Surface::Files } else { Surface::Send };
+    let why = match may_send(state, base_url, surface).await {
+        Err(why) => why,
+        // Another person's machine is sent only to the agents it shares with me.
+        Ok(()) => person_target_refusal(state, base_url, &req.target_agent).await?,
+    };
     Some(serde_json::json!({ "success": false, "error": why, "refused_reason": "not_paired", "request_id": req.request_id.clone().unwrap_or_default(), "timestamp": agentmux_common::time::now_ms_u64() }))
+}
+
+/// The sentence to refuse with when `base_url` is another person's machine and `target` is not an agent it shares with this one.
+async fn person_target_refusal(state: &AppState, base_url: &str, target: &str) -> Option<String> {
+    let id = crate::backend::lan::envelope_send::announced_among(&state.lan_discovery.get_all_instances(), base_url).filter(|id| !id.is_empty())?;
+    let wan = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global)?;
+    let pairing = wan.lan_pairing_get(&id).ok().flatten().filter(|p| p.relation == crate::backend::storage::wan_identity::pairings::Relation::Other)?;
+    // An install the account lists is my own fleet whatever a pairing record says.
+    if classify::classify(state, &id).await.state != PeerState::PairedPerson {
+        return None;
+    }
+    let shared = wan.lan_person_agents_list(&pairing.install_id).unwrap_or_default().iter().any(|(name, _)| name.eq_ignore_ascii_case(target.trim()));
+    (!shared).then(|| "that agent is not shared with you".to_string())
 }
 
 /// The answer of [`admit`].

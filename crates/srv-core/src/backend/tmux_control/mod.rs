@@ -71,7 +71,8 @@ pub use channel::{
 };
 pub use flow::{Flow, FlowAction, HIGH_MARK, LOW_MARK};
 pub use manager::{
-    AlreadyAttached, Connect, ConnectError, EndReason, Manager, RequestError, SessionConfig,
+    global_manager, AlreadyAttached, Connect, ConnectError, EndReason, Manager, RequestError,
+    SessionConfig,
     SessionEvent, SessionHandle, SessionKey, Stream, PAUSE_AFTER_SECS, STABLE_AFTER,
 };
 pub use client::{Client, ClientEvent, CommandId, SendError, DETACH_LINE, MAX_PENDING};
@@ -90,6 +91,7 @@ pub use ids::{IdError, PaneId, SessionId, WindowId};
 pub use layout::{
     checksum as layout_checksum, CellContent, Layout, LayoutCell, LayoutError, MAX_CELLS, MAX_DEPTH,
 };
+pub use mirror::meta as mirror_meta;
 pub use mirror::{
     pane_sizes, spawn as spawn_mirror, HostError, HostFuture, Meta, MirrorCommand, MirrorHandle,
     MirrorHost,

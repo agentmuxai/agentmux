@@ -195,7 +195,7 @@ describe("TerminalSection, pinned", () => {
     it("writes each toggle's setting with the opposite value", async () => {
         mount();
         await flush();
-        for (const id of ["copy_on_select", "shift_enter_newline", "bracketed_paste", "cpu_mem_badge", "predictive_echo"]) trigger(id);
+        for (const id of ["copy_on_select", "shift_enter_newline", "bracketed_paste", "cpu_mem_badge", "predictive_echo", "tmux_control"]) trigger(id);
         await flush();
         await snapshot("toggles");
     });

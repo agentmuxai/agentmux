@@ -436,6 +436,39 @@
         user-select: text;
     }
 
+    // The last sound's line (LastSoundStatus.tsx): one short readout. The agent's name and "4s ago" always show;
+    // only the words between them are cut, with an ellipsis, when the line is longer than this. The whole line is
+    // in the item's tooltip, so a cut line loses nothing.
+    .status-last-sound {
+        max-width: min(48ch, 40vw);
+        min-width: 0;
+
+        .status-last-sound-name,
+        .status-last-sound-age,
+        .status-last-sound-sep {
+            flex: none;
+        }
+
+        .status-last-sound-what {
+            display: block;
+            flex: 1 1 auto;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+    }
+
+    // A widget's own words (widget-contributions.tsx): one line and at most this much, with the whole of them in
+    // its tooltip. A widget cannot widen the bar or push AgentMux's own readouts aside.
+    .status-widget-item .status-bar-item-text {
+        min-width: 0;
+        max-width: 40ch;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
     .status-version {
         // One line at any width: in a bar too narrow for it the window's edge cuts it, and the bar keeps its height.
         white-space: nowrap;

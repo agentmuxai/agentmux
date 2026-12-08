@@ -41,7 +41,8 @@ function row(id: string, width: number, parked: boolean, quiet = false, state = 
 <span class="swarm-agent-expand-spacer"></span>
 <span class="swarm-agent-icon"><i style="display:inline-block;width:14px;height:14px;background:#888"></i></span>
 <span class="swarm-agent-label">Quill</span>
-<span class="swarm-seat-slot"><span class="ui-tag ui-tag--seat-worker swarm-seat-badge"><span class="ui-tag-sr">Seat </span>Worker</span></span>
+<span class="swarm-seat-slot"><span class="ui-tag ui-tag--seat-worker ui-tag--xs swarm-seat-badge"><span class="ui-tag-sr">Seat </span>Worker</span></span>
+<span class="swarm-lan-slot"><span class="ui-tag ui-tag--neutral ui-tag--xs">LAN</span></span>
 ${mark}
 <span class="swarm-ctx-size">63k</span>
 <span class="swarm-last-active">1m ago</span>
@@ -77,6 +78,19 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
     name: fits(q('.swarm-agent-label'), q('.swarm-agent-label')) && q('.swarm-agent-label').scrollWidth <= q('.swarm-agent-label').clientWidth + 0.5,
     note: fits(q('.swarm-quiet'), q('.swarm-quiet')) && q('.swarm-quiet').scrollWidth <= q('.swarm-quiet').clientWidth + 0.5,
     badge: fits(badge, q('.swarm-seat-slot')) && badge.scrollWidth <= badge.clientWidth + 0.5,
+    // The chip's own box against its slot: a chip taller or shorter than the slot it fills leaves a band above or
+    // below its label (Kanban #49548), where the LAN and OS chips beside it are tight.
+    badgeBox: (() => {
+      const s = q('.swarm-seat-slot');
+      if (!badge || !s) return null;
+      const sb = s.getBoundingClientRect(), bb = badge.getBoundingClientRect();
+      return { top: +(bb.top - sb.top).toFixed(1), bottom: +(sb.bottom - bb.bottom).toFixed(1), h: +bb.height.toFixed(1), slotH: +sb.height.toFixed(1) };
+    })(),
+    // The LAN chip beside it, the one the operator says reads right: same size, same height (Kanban #49548).
+    lanH: (() => {
+      const t = q('.swarm-lan-slot .ui-tag');
+      return t ? +t.getBoundingClientRect().height.toFixed(1) : 0;
+    })(),
     mark: fits(q('.swarm-nopane-slot .ui-tag'), q('.swarm-nopane-slot')),
     markVisibleWidth: (() => { const t = q('.swarm-nopane-slot .ui-tag'), s = q('.swarm-nopane-slot'); if (!t) return 0; const a = t.getBoundingClientRect(), b = s.getBoundingClientRect(); const left = Math.max(a.left, b.left), right = Math.min(a.right, b.right), top = Math.max(a.top, b.top), bottom = Math.min(a.bottom, b.bottom); return right > left && bottom > top ? Math.round(right - left) : 0; })(),
     markWidth: (() => { const t = q('.swarm-nopane-slot .ui-tag'); return t ? Math.round(t.getBoundingClientRect().width) : 0; })(),
@@ -94,6 +108,8 @@ interface Measured {
     mark: boolean;
     markVisibleWidth: number;
     markWidth: number;
+    badgeBox: { top: number; bottom: number; h: number; slotH: number } | null;
+    lanH: number;
     age: boolean;
     ctx: boolean;
 }
@@ -141,6 +157,25 @@ describe.skipIf(!BROWSER)("Swarm row in a narrow pane", () => {
                 const whole = m.markVisibleWidth >= m.markWidth - 1;
                 expect(whole || m.markVisibleWidth === 0, `mark cut to ${m.markVisibleWidth} of ${m.markWidth} px at ${w}px`).toBe(true);
             }
+        }
+    });
+
+    it("makes the role chip fill its slot, with no band above or below it", () => {
+        for (const w of WIDTHS) {
+            const m = measured[`parked-${w}`];
+            if (!m.badge || !m.badgeBox) continue;
+            expect(Math.abs(m.badgeBox.top), `band above the chip at ${w}px: ${JSON.stringify(m.badgeBox)}`).toBeLessThanOrEqual(1);
+            expect(Math.abs(m.badgeBox.bottom), `band below the chip at ${w}px: ${JSON.stringify(m.badgeBox)}`).toBeLessThanOrEqual(1);
+        }
+    });
+
+    it("draws the role chip the LAN chip's height, not stretched by its slot", () => {
+        // A slot taller than the chip stretches the pill to the slot's height: the box (its wash and outline) is
+        // then taller than the LAN chip beside it, which reads as padding above and below the words (Kanban #49548).
+        for (const w of WIDTHS) {
+            const m = measured[`parked-${w}`];
+            if (!m.badge || !m.badgeBox || !m.lanH) continue;
+            expect(m.badgeBox.h, `role chip ${m.badgeBox.h}px beside the LAN chip's ${m.lanH}px at ${w}px`).toBeCloseTo(m.lanH, 1);
         }
     });
 

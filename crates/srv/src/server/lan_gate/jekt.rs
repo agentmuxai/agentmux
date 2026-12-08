@@ -72,7 +72,7 @@ pub(crate) async fn late(state: &AppState, auth_via: ReactiveAuthVia, req: &mut 
         _ => None,
     };
     let signer_install = match (&claimed, req.lan_verified) {
-        (Some(agent), Some(true)) => super::origin::install_of_verified_agent(state, agent),
+        (Some(agent), Some(true)) => super::origin::person_signer(state, install.as_deref(), agent).or_else(|| super::origin::install_of_verified_agent(state, agent)),
         _ => None,
     };
     if install.is_none() {

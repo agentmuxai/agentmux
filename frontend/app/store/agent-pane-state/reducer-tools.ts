@@ -6,6 +6,7 @@ import { makeContextReading, plausibleReading } from "./context-reading";
 import { withReading } from "./context-reading-state";
 import { outputSoFar, turnOutputTokens, withShownOutput } from "./turn-contribution";
 import { withWaitRecorded, withPhase, activityWithTool, activityWithoutTool, ledgerStamp, bumpEvent } from "./reducer-helpers";
+import { toolWhat } from "./tool-labels";
 
 /** `ToolStart`. */
 export function onToolStart(state: AgentPaneState, command: Extract<AgentPaneCommand, { type: "ToolStart" }>, nowMs: number): ReducerResult {
@@ -20,7 +21,7 @@ export function onToolStart(state: AgentPaneState, command: Extract<AgentPaneCom
         /* toolsDelta */ +1,
     );
     const events: AgentPaneEvent[] = [
-        { type: "tool-started", name: command.name },
+        { type: "tool-started", name: command.name, label: toolWhat(command.name, command.params) },
     ];
     return { state: nextState, events };
 }

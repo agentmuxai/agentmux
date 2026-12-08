@@ -206,7 +206,7 @@ fn post(h: &ChatHandle, me: &ChatPrincipal, body: &Value, conversation: String, 
         mentions,
         attachments: Vec::new(),
     };
-    let message = h.post(me, Sender::Agent(me.id.clone()), cmd).map_err(refused)?;
+    let message = h.post(me, Sender::Agent(me.id.clone()), cmd, (Vec::new(), Vec::new())).map_err(refused)?;
     Ok(json!({ "posted": true, "id": message.id, "conversation": message.conversation, "created_ms": message.created }))
 }
 

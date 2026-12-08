@@ -42,6 +42,7 @@ pub mod shell;
 pub(crate) mod stderr_log;
 pub mod subprocess;
 pub mod term_size;
+pub mod tmux_pane;
 pub mod watchdog;
 
 use std::any::Any;
@@ -82,6 +83,8 @@ pub const BLOCK_CONTROLLER_PERSISTENT: &str = "persistent";
 pub const BLOCK_CONTROLLER_ACP: &str = "acp";
 /// Muse Code over MSP (`muse serve`): msp.rs.
 pub const BLOCK_CONTROLLER_MSP: &str = "msp";
+/// A pane of a mirrored tmux session (`tmux_pane.rs`).
+pub const BLOCK_CONTROLLER_TMUX: &str = "tmux";
 pub const BLOCK_CONTROLLER_APP_SERVER: &str = "app-server";
 
 // ---- Block metadata key constants (match Go) ----
@@ -1215,3 +1218,5 @@ mod tests;
 mod container_pane_controller_tests;
 #[cfg(test)]
 mod folder_rule_tests;
+#[cfg(test)]
+mod tmux_pane_tests;
