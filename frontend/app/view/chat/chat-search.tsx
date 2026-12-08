@@ -101,9 +101,17 @@ export function ChatSearch(props: ChatSearchProps): JSX.Element {
     const search = createSearch(() => props.conversation);
     const [picked, setPicked] = createSignal<string | null>(null);
     const [gone, setGone] = createSignal(false);
+    const [jumpFailed, setJumpFailed] = createSignal(false);
     const pick = async (message: ChatMessage) => {
         setPicked(message.id);
-        setGone(!(await jumpToMessage(props.conversation, message.id)));
+        setGone(false);
+        setJumpFailed(false);
+        try {
+            setGone(!(await jumpToMessage(props.conversation, message.id)));
+        } catch {
+            // A read that fails on the way (the pages before the message) does not make it gone: it may still be there.
+            setJumpFailed(true);
+        }
     };
     return (
         <section
@@ -131,6 +139,11 @@ export function ChatSearch(props: ChatSearchProps): JSX.Element {
             <Show when={search.failed()}>
                 <p class="chat-search-note" role="alert">
                     {t("chat.search.failed")}
+                </p>
+            </Show>
+            <Show when={jumpFailed()}>
+                <p class="chat-search-note" role="alert">
+                    {t("chat.search.jumpFailed")}
                 </p>
             </Show>
             <Show when={gone()}>
