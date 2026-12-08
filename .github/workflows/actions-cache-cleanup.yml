@@ -9,15 +9,18 @@
 # and a cache the nightly saves is read once a day, so it is the first one GitHub evicts when the next release's second copy of
 # main's caches passes 10 GB. It also runs when a push to main finishes its CI, which is when main's new caches are saved: on
 # 2026-12-07 the total went from 7.9 to 11.3 GB in three and a half hours of releases and merges, between two runs, and GitHub
-# evicted the nightly's macOS cache. The rules are in scripts/actions-cache-cleanup.mjs (and tested in
+# evicted the nightly's macOS cache. Where GitHub drops a scheduled run anyway, .github/workflows/schedule-watchdog.yml starts it.
+# The rules are in scripts/actions-cache-cleanup.mjs (and tested in
 # scripts/actions-cache-cleanup.test.mjs); the totals before and after are in the log.
 name: Actions cache clean-up
 
 on:
   schedule:
-    - cron: '30 */6 * * *' # every six hours, at :30 (the top of the hour is where GitHub drops scheduled runs)
+    - cron: '41 */6 * * *' # every six hours, at :41 (the top of the hour and the half hour are where GitHub drops scheduled runs)
   workflow_run:
-    workflows: [Release, 'CI — nightly cross-platform build + test', 'CI (PR) — compile tests + run']
+    # `+` is a pattern character in this list (one or more of the character before it, so "build + test" matches neither name):
+    # it is escaped. Before 2026-12-07 these two names did not match and the clean-up never followed the nightly or a push to main.
+    workflows: [Release, 'CI — nightly cross-platform build \+ test', 'CI (PR) — compile tests \+ run']
     types: [completed]
   workflow_dispatch:
     inputs:
