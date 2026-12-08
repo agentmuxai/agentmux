@@ -40,9 +40,10 @@ import {
 import { pushFlashError } from "@/app/store/flash-notifications";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { createMemo, Show } from "solid-js";
+import { createMemo, createSignal, Show } from "solid-js";
 import type { JSX } from "solid-js";
 import { TmuxLinkBanner } from "./tmux-tab-parts";
+import { useTmuxWindowSize } from "./tmux-window-size";
 
 /**
  * Build a widget menu for right-clicking an empty tab (no panes). Grouped
@@ -243,9 +244,13 @@ const rootStyle = (): JSX.CSSProperties => ({
 
 function TabContent(props: { tabId: string }): JSX.Element {
     const s = createTabState(props);
+    const [root, setRoot] = createSignal<HTMLElement>();
+    // A tab mirrored from tmux gives its window the size of its area; any other tab does nothing here.
+    useTmuxWindowSize(() => props.tabId, root, () => s.tabData()?.blockids ?? []);
 
     return (
         <div
+            ref={setRoot}
             class="flex flex-row flex-grow min-h-0 w-full items-center justify-center overflow-hidden relative"
             style={rootStyle()}
             onContextMenu={(e) => onEmptyTabContextMenu(s, e)}

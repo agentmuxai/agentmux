@@ -296,6 +296,19 @@ body:not(.nohover) .tab.tab-colored.active.dragging {
     }
 }
 
+// The panel that asks what closing a mirrored tab means (tmux-close-panel.tsx). It hangs under the tab at the width of
+// a menu, not the width of its longest line, and stands on the opaque menu surface: the panel's own token is
+// translucent, so the pane behind would show through the words.
+.tmux-close-panel {
+    width: 22rem;
+    max-width: calc(100vw - 16px);
+    background: var(--menu-bg-color, var(--modal-bg-color));
+
+    .ui-confirm-panel {
+        background: var(--menu-bg-color, var(--modal-bg-color));
+    }
+}
+
 .tmux-link-banner {
     position: absolute;
     top: var(--space-2);

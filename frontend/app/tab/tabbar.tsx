@@ -106,7 +106,11 @@ function TabBar(props: TabBarProps): JSX.Element {
                 onClose={close.requestClose}
             />
             <CloseConfirm tabId={close.pendingCloseTabId()} onConfirm={close.confirmClose} onCancel={close.cancelClose} />
-            <TmuxClosePanel tabId={close.pendingTmuxCloseTabId()} onDone={close.cancelTmuxClose} />
+            <TmuxClosePanel
+                tabId={close.pendingTmuxCloseTabId()}
+                onDone={close.cancelTmuxClose}
+                onUnmirrored={close.closeUnmirrored}
+            />
         </div>
     );
 }

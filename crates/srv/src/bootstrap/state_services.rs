@@ -70,6 +70,9 @@ pub fn install_state_hooks(state: &AppState) {
     // `crate::sagas::orphan_reaper`'s module doc.
     crate::sagas::orphan_reaper::install(state);
 
+    // The tabs of tmux mirrors that were running when srv last stopped have nothing driving them now.
+    crate::server::tmux_mirrors::install(state);
+
     // Out-of-band native-memory write detection (fast fs-watch path + slow
     // reconciliation-sweep path) — see
     // docs/specs/SPEC_MEMORY_VERSION_CONTROL_AND_ARMORY_AUDIT_2026_08_19.md §4.5.

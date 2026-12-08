@@ -621,7 +621,7 @@
     "tmux.attach.failed": "Couldn't attach {{name}}",
     "tmux.detach.failed": "Couldn't detach {{name}}",
     "tmux.windows.one": "1 window",
-    "tmux.windows.many": "{{count}} windows",
+    "tmux.windows.other": "{{count}} windows",
     "settings.terminal.tmuxFallback.label": "Fall back to tmux",
     "settings.terminal.tmuxFallback.description": "When AgentMux's helper can't be used on an SSH host but the host has tmux 2.1 or newer, keep the session in tmux instead of ending it when the link drops. Nothing is installed on the host, and the person's own tmux configuration is not used. <place to=\"connectors/remotes\"/> can set it per host.",
     "settings.terminal.tmuxControl.label": "Mirror tmux sessions as tabs",

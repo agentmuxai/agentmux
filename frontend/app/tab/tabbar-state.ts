@@ -236,6 +236,8 @@ export interface TabClose {
     /** The mirrored tmux tab the Hide / Kill panel is asking about, if it is open. */
     pendingTmuxCloseTabId: Accessor<string | null>;
     cancelTmuxClose: () => void;
+    /** A mirrored tab no mirror holds any more: it closes as an ordinary tab does. */
+    closeUnmirrored: (tabId: string) => void;
     /** The tab the confirm modal is asking about, if it is open. */
     pendingCloseTabId: Accessor<string | null>;
     /** The modal's Close: shut it and close the tab in the same click. */
@@ -316,7 +318,15 @@ export function useTabClose(props: WorkspaceProps, lists: TabLists, selection: T
 
     const cancelTmuxClose = () => setPendingTmuxCloseTabId(null);
 
-    return { requestClose, pendingCloseTabId, confirmClose, cancelClose, pendingTmuxCloseTabId, cancelTmuxClose };
+    return {
+        requestClose,
+        pendingCloseTabId,
+        confirmClose,
+        cancelClose,
+        pendingTmuxCloseTabId,
+        cancelTmuxClose,
+        closeUnmirrored: handleClose,
+    };
 }
 
 /**

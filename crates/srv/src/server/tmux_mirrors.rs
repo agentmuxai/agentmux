@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use super::tmux_host::TmuxHost;
+use crate::backend::tmux_control::MirrorHost;
 use super::AppState;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
@@ -166,6 +167,58 @@ pub(crate) fn detach(req: TmuxSessionReq) -> TmuxSessionResult {
     TmuxSessionResult { changed: was }
 }
 
+/// How long after srv starts the stale mirrored tabs are looked for (the reducer is filled by then).
+const SWEEP_DELAY: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// A mirror lives in srv's memory only, so the tabs of one that was running when srv stopped have nothing
+/// driving them after a restart: their panes would show what they last held and take no input. Once, shortly
+/// after srv starts, those tabs are removed; attaching the session again makes them anew.
+pub(crate) fn install(state: &AppState) {
+    let state = state.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(SWEEP_DELAY).await;
+        let removed = sweep_stale_tabs(&state).await;
+        if removed > 0 {
+            tracing::info!(removed, "tmux: removed tabs of mirrors that were not running");
+        }
+    });
+}
+
+/// Removes every tab that names a tmux session no live mirror holds. Returns how many went.
+pub(crate) async fn sweep_stale_tabs(state: &AppState) -> usize {
+    let tabs: Vec<(String, String)> = {
+        let s = state.srv_state.lock().await;
+        s.workspaces
+            .iter()
+            .flat_map(|(workspace_id, workspace)| workspace.tab_ids.iter().map(move |tab| (workspace_id.clone(), tab.clone())))
+            .collect()
+    };
+    let mut removed = 0;
+    for (workspace_id, tab_id) in tabs {
+        let Some(tab) = state.mstore.get::<crate::backend::obj::Tab>(&tab_id).ok().flatten() else {
+            continue;
+        };
+        let text = |key: &str| tab.meta.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let session = text("tmux:session");
+        if session.is_empty() {
+            continue;
+        }
+        let connection = match text("tmux:conn") {
+            c if c.is_empty() => "local".to_string(),
+            c => c,
+        };
+        if lock().attached.contains_key(&SessionKey::new(connection, session)) {
+            continue;
+        }
+        let host = TmuxHost::new(state.clone(), workspace_id);
+        match host.delete_tab(tab_id.clone()).await {
+            Ok(()) => removed += 1,
+            Err(error) => tracing::warn!(%tab_id, "tmux: could not remove a stale tab: {error}"),
+        }
+    }
+    removed
+}
+
 /// The views a mirrored tab does not take: the browser, an agent and a widget. It holds the terminals of
 /// its tmux session, and what the person adds to it would go when the window goes.
 fn refused_view(view: &str) -> bool {
@@ -197,7 +250,13 @@ pub(crate) fn window(req: TmuxWindowReq) -> Result<TmuxWindowResult, String> {
     let choice = match req.action.as_str() {
         "hide" => MirrorCommand::HideWindow(id),
         "kill" => MirrorCommand::KillWindow(id),
-        other => return Err(format!("tmux.window: {other:?} is not hide or kill")),
+        "resize" => match (req.cols, req.rows) {
+            (Some(cols), Some(rows)) if (1..=1000).contains(&cols) && (1..=1000).contains(&rows) => {
+                MirrorCommand::ResizeWindow { window: id, cols, rows }
+            }
+            _ => return Err("tmux.window: resize needs cols and rows from 1 to 1000".to_string()),
+        },
+        other => return Err(format!("tmux.window: {other:?} is not hide, kill or resize")),
     };
     Ok(TmuxWindowResult { sent: command(&req.connection, &req.session, choice) })
 }

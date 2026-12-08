@@ -68,8 +68,15 @@ pub struct TmuxWindowReq {
     /// The tmux window id as the tab's meta holds it (`@2`).
     pub window: String,
     /// `hide`: the tab goes and the window keeps running in tmux. `kill`: the window ends in tmux and
-    /// its tab goes with it.
+    /// its tab goes with it. `resize`: the window takes `cols` by `rows` cells, as the tab's area gives them.
     pub action: String,
+    /// The window's size in cells, for `resize`.
+    #[serde(default)]
+    #[ts(optional)]
+    pub cols: Option<u32>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub rows: Option<u32>,
 }
 
 /// Response of `tmux.window`.

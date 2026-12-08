@@ -10,6 +10,10 @@ export type TmuxWindowReq = { connection: string, session: string,
 window: string, 
 /**
  * `hide`: the tab goes and the window keeps running in tmux. `kill`: the window ends in tmux and
- * its tab goes with it.
+ * its tab goes with it. `resize`: the window takes `cols` by `rows` cells, as the tab's area gives them.
  */
-action: string, };
+action: string, 
+/**
+ * The window's size in cells, for `resize`.
+ */
+cols?: number, rows?: number, };

@@ -92,7 +92,7 @@ export function tmuxSessionEntries(): CommandEntry[] {
             category: "tmux",
             icon: "table-columns",
             keywords: "tmux session mirror windows tabs",
-            detail: session.windows === 1 ? t("tmux.windows.one") : t("tmux.windows.many", { count: session.windows }),
+            detail: t("tmux.windows", { count: session.windows }),
             execute: () => (mirrored ? detachTmuxSession(session.name) : attachTmuxSession(session.name)),
         };
     });

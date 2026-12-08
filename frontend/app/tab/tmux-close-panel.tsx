@@ -32,25 +32,37 @@ export function tmuxWindowOf(tabId: string): { connection: string; session: stri
     };
 }
 
-/** Sends the person's choice to the mirror, which hides the tab or kills the window. */
-export async function chooseForTmuxWindow(tabId: string, action: "hide" | "kill"): Promise<void> {
+/**
+ * Sends the person's choice to the mirror, which hides the tab or kills the window. False when no mirror holds the
+ * tab (the session was detached, or srv restarted): nothing was done, and the tab is only a tab.
+ */
+export async function chooseForTmuxWindow(tabId: string, action: "hide" | "kill"): Promise<boolean> {
     const target = tmuxWindowOf(tabId);
-    if (!target) return;
-    await RpcApi.TmuxWindowCommand(TabRpcClient, {
+    if (!target) return false;
+    const result = await RpcApi.TmuxWindowCommand(TabRpcClient, {
         connection: target.connection,
         session: target.session,
         window: target.window,
         action,
     });
+    return result.sent;
 }
 
-export function TmuxClosePanel(props: { tabId: string | null; onDone: () => void }): JSX.Element {
+export function TmuxClosePanel(props: {
+    tabId: string | null;
+    onDone: () => void;
+    /** The choice reached no mirror: close the tab as any tab is closed. */
+    onUnmirrored: (tabId: string) => void;
+}): JSX.Element {
     const target = () => (props.tabId ? tmuxWindowOf(props.tabId) : null);
     const anchor = () => (props.tabId ? document.querySelector(`[data-tab-id="${props.tabId}"]`) : null);
     const choose = (action: "hide" | "kill") => async () => {
         const id = props.tabId;
         props.onDone();
-        if (id) fireAndForget(() => chooseForTmuxWindow(id, action));
+        if (!id) return;
+        fireAndForget(async () => {
+            if (!(await chooseForTmuxWindow(id, action))) props.onUnmirrored(id);
+        });
     };
     return (
         <Show when={target()}>
