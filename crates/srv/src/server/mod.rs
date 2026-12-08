@@ -80,6 +80,7 @@ pub(crate) mod jekt_endpoint;
 pub(crate) mod jekt_start;
 pub(crate) mod controller_backstop;
 pub(crate) mod agent_lifecycle;
+pub(crate) mod agent_cancelled;
 pub(crate) mod agent_wanted_running;
 pub(crate) mod restart_resume;
 pub(crate) mod availability_view;
