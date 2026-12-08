@@ -99,8 +99,10 @@ async fn a_held_message_starts_the_stopped_agent_only_for_a_host_sender_with_the
     assert_eq!(held["starting"], true, "the sender is told the agent is being started: {held}");
     assert!(held["error"].as_str().unwrap().contains("starting it"), "{held}");
 
+    // The start marks the agent running first and registers it a moment later: wait for both, or the registration
+    // check below can run in between (it failed once in CI and passed on the retry).
     for _ in 0..100 {
-        if desired_of(&state, &on).await.as_deref() == Some("running") {
+        if desired_of(&state, &on).await.as_deref() == Some("running") && state.reactive_handler.has_uid_registration("ag-on") {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;

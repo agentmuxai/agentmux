@@ -718,12 +718,23 @@ export function replaceNode(layoutState: LayoutTreeState, action: LayoutTreeRepl
 // target keeps that pool constant, so unrelated siblings are pixel-for-pixel
 // unaffected by the split — only the target's own slot divides into the
 // ghost's two sub-rects. See ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md.
-function applySizeFraction(targetNode: LayoutNode, newNode: LayoutNode, sizeFraction: number | undefined): number {
+function applySizeFraction(
+    targetNode: LayoutNode,
+    newNode: LayoutNode,
+    sizeFraction: number | undefined,
+    keepSize?: boolean
+): number {
     const originalSize = targetNode.size;
     if (sizeFraction != null) {
         const fraction = Math.min(Math.max(sizeFraction, 0.05), 0.95);
         newNode.size = fraction * originalSize;
         targetNode.size = (1 - fraction) * originalSize;
+    } else if (!keepSize) {
+        // No fraction (an agent opening a pane beside another): the new pane weighs what the target does, so the two
+        // share the slot equally. A fixed default weight against a target whose weight has drifted from it (the
+        // weights of a tab that has been resized and split for a while are on no fixed scale) left the target a
+        // sliver, under its floor (RCA_PANE_RESIZE_STUCK_IN_ONE_TAB_2026_12_07.md). srv does the same (`split`, intent.rs).
+        newNode.size = originalSize;
     }
     return originalSize;
 }
@@ -731,7 +742,7 @@ function applySizeFraction(targetNode: LayoutNode, newNode: LayoutNode, sizeFrac
 // ─── SPLIT HORIZONTAL ─────────────────────────────────────────────────────────────
 
 export function splitHorizontal(layoutState: LayoutTreeState, action: LayoutTreeSplitHorizontalAction) {
-    const { targetNodeId, newNode, position, sizeFraction } = action;
+    const { targetNodeId, newNode, position, sizeFraction, keepSize } = action;
     const targetNode = findNode(layoutState.rootNode, targetNodeId);
     if (!targetNode) {
         console.error("splitHorizontal: Target node not found", targetNodeId);
@@ -742,7 +753,7 @@ export function splitHorizontal(layoutState: LayoutTreeState, action: LayoutTree
         console.warn("splitHorizontal rejected: target is minimize-locked", targetNodeId);
         return;
     }
-    const originalTargetSize = applySizeFraction(targetNode, newNode, sizeFraction);
+    const originalTargetSize = applySizeFraction(targetNode, newNode, sizeFraction, keepSize);
 
     const parent = findParent(layoutState.rootNode, targetNodeId);
     if (parent && parent.flexDirection === FlexDirection.Row) {
@@ -783,7 +794,7 @@ export function splitHorizontal(layoutState: LayoutTreeState, action: LayoutTree
 // ─── SPLIT VERTICAL ─────────────────────────────────────────────────────────────
 
 export function splitVertical(layoutState: LayoutTreeState, action: LayoutTreeSplitVerticalAction) {
-    const { targetNodeId, newNode, position, sizeFraction } = action;
+    const { targetNodeId, newNode, position, sizeFraction, keepSize } = action;
     const targetNode = findNode(layoutState.rootNode, targetNodeId);
     if (!targetNode) {
         console.error("splitVertical: Target node not found", targetNodeId);
@@ -794,7 +805,7 @@ export function splitVertical(layoutState: LayoutTreeState, action: LayoutTreeSp
         console.warn("splitVertical rejected: target is minimize-locked", targetNodeId);
         return;
     }
-    const originalTargetSize = applySizeFraction(targetNode, newNode, sizeFraction);
+    const originalTargetSize = applySizeFraction(targetNode, newNode, sizeFraction, keepSize);
 
     const parent = findParent(layoutState.rootNode, targetNodeId);
     if (parent && parent.flexDirection === FlexDirection.Column) {

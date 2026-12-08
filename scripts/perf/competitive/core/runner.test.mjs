@@ -90,6 +90,17 @@ describe("a run that goes wrong", () => {
         await expect(runMemory({ ...common(driver, adapter), states: ["S1"] })).rejects.toThrow("no session");
         expect(driver.state.procs.map((p) => p.pid)).toEqual([1]);
     });
+    it("arms the screen watcher before the product is launched and disarms it afterwards, even when the run throws", async () => {
+        const driver = fakeDriver();
+        let armedAtLaunch = null;
+        const adapter = fakeAdapter(driver, { launch: async () => ((armedAtLaunch = driver.state.armed), driver.spawn()) });
+        await runLaunch({ ...common(driver, adapter), kind: "warm" });
+        expect(armedAtLaunch).toBe(true);
+        expect(driver.state.armed).toBe(false);
+        const failing = fakeDriver({ firstWindow: async () => { throw new Error("boom"); } });
+        await expect(runLaunch({ ...common(failing, fakeAdapter(failing)), kind: "warm" })).rejects.toThrow("boom");
+        expect(failing.state.armed).toBe(false);
+    });
     it("marks a launch run invalid when it ran past its time cap", async () => {
         const driver = fakeDriver();
         const adapter = fakeAdapter(driver, { stop: async () => driver.sleep(5000) });

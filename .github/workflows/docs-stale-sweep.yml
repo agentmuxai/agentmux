@@ -11,7 +11,7 @@ name: Docs stale sweep
 
 on:
   schedule:
-    - cron: '30 6 * * 1' # Mondays 06:30 UTC
+    - cron: '37 6 * * 1' # Mondays 06:37 UTC
   workflow_dispatch:
     inputs:
       weeks:

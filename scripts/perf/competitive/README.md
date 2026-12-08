@@ -16,7 +16,7 @@ machine, and only against products whose terms have been read: `core/config.mjs`
 | `core/` | statistics and the claim rule (`stats.mjs`), the result-file checker (`schema.mjs`), when a run counts (`validity.mjs`), the result store and monthly summary (`results.mjs`), the configuration loader and the terms gate (`config.mjs`), the adapter contract (`adapter.mjs`), which processes belong to a product (`tree.mjs`), memory sampling (`memory.mjs`), one run of a product: launch markers, memory states and growth (`runner.mjs`) | built, tested against fakes |
 | `schema/` | `run.schema.json`, `summary.schema.json` | built |
 | `config/` | `products.json` with each product's terms record, `profiles.json`, `hosts.example.json` (the real hosts file is kept private with the results) | built |
-| `platform/` | `driver.mjs` is the interface every operating system's driver implements; the Windows, macOS and Linux drivers | interface built, drivers later |
+| `platform/` | `driver.mjs` is the interface every operating system's driver implements; the Windows, macOS and Linux drivers | the interface and the Windows driver (`windows.mjs`, with its `windows/probe.ps1` helper); the macOS and Linux drivers later |
 | `adapters/` | one file per product; see its README for adding one | contract built, adapters later |
 | `mock-model/` | the local model server the products are pointed at | later |
 

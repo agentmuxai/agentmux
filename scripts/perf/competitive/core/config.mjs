@@ -85,6 +85,7 @@ export function loadHosts(path) {
         seen.add(h.id);
         if (!OSES.includes(h.os)) throw new Error(`host ${h.id}: os must be windows, macos or linux`);
         if (typeof h.custodian !== "string" || !h.custodian) throw new Error(`host ${h.id}: custodian is required (who is told before a run)`);
+        if (h.coldCommand !== undefined && !(Array.isArray(h.coldCommand) && h.coldCommand.length > 0 && h.coldCommand.every((a) => typeof a === "string"))) throw new Error(`host ${h.id}: coldCommand is a program and its arguments, as a list of strings`);
     }
     return hosts;
 }
