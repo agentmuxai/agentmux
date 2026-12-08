@@ -173,6 +173,7 @@ function desktopOnlyApi() {
             // The version panel's buttons and the answer to an agent's upgrade request. A browser has no host to relay
             // them, so they are the person's own requests from this signed-in tab (a route only that session opens).
             appUpdate: (action, now) => personRequest("/api/v1/person/app_update", { action, now: now ?? false }),
+            lanPairing: (args) => personRequest("/api/v1/person/lan_pairing", args),
             decideUpgrade: async (id, version, accept) => {
                 await personRequest("/api/v1/person/upgrade_request", { id, version, accept });
             },

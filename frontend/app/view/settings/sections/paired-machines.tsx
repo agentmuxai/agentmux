@@ -1,0 +1,76 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Machines paired by code (docs/specs/SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md section 8): whose each one is, what is shared with it
+// and Unpair as a panel inside its row. Pairing itself is done in the Swarm, where the machines are listed.
+
+import { Button } from "@/app/element/ui";
+import { TextInput } from "@/app/element/ui/inputs";
+import { Notice } from "@/app/element/ui/Notice";
+import { t } from "@/app/i18n/i18n";
+import { createActor } from "@/app/lan-pairing/lan-pairing-actor";
+import { PairedRow } from "@/app/lan-pairing/lan-pairing-row";
+import { createPairingState, pairingAvailable, type PairingState } from "@/app/lan-pairing/lan-pairing-state";
+import { createSignal, For, Show, type JSX } from "solid-js";
+import { settingEntry } from "../settings-model";
+
+export const PAIRED_MACHINES_SETTING = settingEntry({
+    id: "devices.paired_machines",
+    labelKey: "settings.devices.pairedMachines.label",
+    descriptionKey: "settings.devices.pairedMachines.description",
+    section: "devices",
+    keywords: ["pair", "paired", "lan", "network", "person", "people", "unpair", "code", "nickname", "share", "trust", "machine"],
+});
+
+/** The name this machine's person shows when they pair: a claim the other side's person reads, so it is theirs to set. */
+function MyName(props: { name: string; save: (name: string) => Promise<unknown> }): JSX.Element {
+    const [text, setText] = createSignal<string | null>(null);
+    const shown = () => text() ?? props.name;
+    return (
+        <div class="lan-pair-entry" data-testid="lan-pair-my-name">
+            <TextInput
+                value={shown()}
+                maxLength={40}
+                aria-label={t("lanPairing.myNameAria")}
+                placeholder={t("lanPairing.myNamePlaceholder")}
+                onInput={(e) => setText(e.currentTarget.value)}
+            />
+            <Button
+                disabled={text() === null || text()!.trim() === props.name || !text()!.trim()}
+                onClick={async () => {
+                    await props.save(text()!.trim());
+                    setText(null);
+                }}
+            >
+                {t("lanPairing.save")}
+            </Button>
+        </div>
+    );
+}
+
+export function PairedMachines(props: { state?: PairingState }): JSX.Element {
+    const state = props.state ?? (pairingAvailable() ? createPairingState() : undefined);
+    if (!state) return <></>;
+    const actor = createActor(state);
+    return (
+        <div id={`setting-${PAIRED_MACHINES_SETTING.id}`} class="setting-row">
+            <div class="setting-devices-description">{PAIRED_MACHINES_SETTING.description}</div>
+            <Show when={state.error()}>
+                <div class="settings-config-error" role="alert">
+                    {state.error()}
+                </div>
+            </Show>
+            <Show when={state.loaded() && !state.error()}>
+                <MyName name={state.list().me.name} save={(name) => actor.run({ action: "rename_me", name })} />
+                <Show when={actor.error()}>
+                    <Notice tone="danger" onDismiss={actor.clearError}>
+                        {actor.error()}
+                    </Notice>
+                </Show>
+                <Show when={state.list().pairings.length > 0} fallback={<div class="setting-devices-empty">{t("settings.devices.pairedMachines.none")}</div>}>
+                    <For each={state.list().pairings}>{(p) => <PairedRow p={p} actor={actor} />}</For>
+                </Show>
+            </Show>
+        </div>
+    );
+}

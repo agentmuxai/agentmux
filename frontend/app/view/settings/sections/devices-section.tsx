@@ -10,7 +10,9 @@
 // MuxBus sign-in (muxbus-sign-in.tsx) and Cloud presence (cloud-presence.tsx).
 // agentmux-mobile's SPEC_AGENT_STATUS_AND_LIVE_PANE_FEED_2026_10_07 §4.1.
 
-import type { JSX } from "solid-js";
+import { Show, type JSX } from "solid-js";
+
+import { pairingAvailable } from "@/app/lan-pairing/lan-pairing-state";
 
 import { LanFirewallNotice } from "@/app/statusbar/LanFirewallNotice";
 import { settingsAtom } from "@/app/store/global";
@@ -22,6 +24,7 @@ import { PairedDevices } from "./devices-section-parts";
 import { HIDDEN_AGENTS_SETTING, HiddenAgents } from "./hidden-agents";
 import { MUXBUS_SIGN_IN_SETTING, MuxBusSignIn } from "./muxbus-sign-in";
 import { PINNED_SENDERS_SETTING, PinnedSenders } from "./pinned-senders";
+import { PAIRED_MACHINES_SETTING, PairedMachines } from "./paired-machines";
 import { WatchedComputersList } from "./watched-computers";
 
 export { ago } from "./devices-section-state";
@@ -71,6 +74,7 @@ export const DEVICES_SETTINGS = {
     muxbus: MUXBUS_SIGN_IN_SETTING,
     cloudPresence: CLOUD_PRESENCE_SETTING,
     pinnedSenders: PINNED_SENDERS_SETTING,
+    pairedMachines: PAIRED_MACHINES_SETTING,
     publishPresence: settingEntry({
         id: "devices.publish_presence",
         labelKey: "settings.devices.publishPresence.label",
@@ -153,6 +157,10 @@ export function DevicesSection(): JSX.Element {
             <MuxBusSignIn />
             <SectionHeader label={DEVICES_SETTINGS.cloudPresence.label} />
             <CloudPresence />
+            <Show when={pairingAvailable()}>
+                <SectionHeader label={DEVICES_SETTINGS.pairedMachines.label} />
+                <PairedMachines />
+            </Show>
             <SectionHeader label={DEVICES_SETTINGS.pinnedSenders.label} />
             <PinnedSenders />
             <SettingRow

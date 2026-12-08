@@ -1,0 +1,99 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// What the pairing panels say, apart from drawing it: which sessions need the person, which machines can be asked, what a pairing is called.
+
+import type { LanInstance } from "@/types/rpc/LanInstance";
+import type { LegacyPeer, Pairing, PairingList, PairSession, Refusal } from "./lan-pairing-state";
+
+/** What the person calls a paired machine: their own nickname, else the name that machine shows, else its host. */
+export function pairingLabel(p: Pick<Pairing, "nickname" | "name" | "host" | "install_id">): string {
+    return p.nickname || p.name || p.host || p.install_id;
+}
+
+/** What a session names its other side: the person's name as claimed, else the host. */
+export function sessionLabel(s: Pick<PairSession, "name" | "host" | "install_id">): string {
+    return s.name || s.host || s.install_id;
+}
+
+/** Whether a session is still going (not ended, not failed). */
+export function isOpen(s: PairSession): boolean {
+    return s.phase !== "failed" && s.phase !== "done";
+}
+
+/** Requests from other machines that wait for this person's Pair or Ignore. */
+export function incomingRequests(list: PairingList): PairSession[] {
+    return list.sessions.filter((s) => s.role === "asked" && s.phase === "hello");
+}
+
+/** Sessions the person is in the middle of (everything open except an unanswered request). */
+export function activeSessions(list: PairingList): PairSession[] {
+    return list.sessions.filter((s) => isOpen(s) && !(s.role === "asked" && s.phase === "hello"));
+}
+
+/** Sessions that ended without a pairing: each is a line, so a failed attempt is never silent. */
+export function failedSessions(list: PairingList): PairSession[] {
+    return list.sessions.filter((s) => s.phase === "failed");
+}
+
+/** The session with `installId` that is open, if any. */
+export function openSessionWith(list: PairingList, installId: string): PairSession | undefined {
+    return list.sessions.find((s) => s.install_id === installId && isOpen(s));
+}
+
+/** The machines on the network the person can ask: they announce an install id and are neither paired nor in a session. */
+export function askable(peers: readonly LanInstance[], list: PairingList): LanInstance[] {
+    const paired = new Set(list.pairings.map((p) => p.install_id));
+    const seen = new Set<string>();
+    const out: LanInstance[] = [];
+    for (const peer of peers) {
+        const id = peer.install_id;
+        if (!id || id === list.me.install_id || paired.has(id) || seen.has(id) || openSessionWith(list, id)) continue;
+        seen.add(id);
+        out.push(peer);
+    }
+    return out;
+}
+
+/** Machines that tried to reach this one and were refused, with a name where the network still shows them. */
+export function refusalLines(list: PairingList, peers: readonly LanInstance[]): { refusal: Refusal; host: string }[] {
+    return list.refusals
+        .filter((r) => r.count > 0)
+        .map((refusal) => ({ refusal, host: peers.find((p) => !!refusal.install_id && p.install_id === refusal.install_id)?.hostname ?? "" }));
+}
+
+/** Whole seconds left until `endsAt` (epoch seconds), never below zero. */
+export function secondsLeft(endsAt: number, nowSecs: number): number {
+    return Math.max(0, Math.floor(endsAt - nowSecs));
+}
+
+/** "1:05" for sixty-five seconds. */
+export function clock(seconds: number): string {
+    const m = Math.floor(seconds / 60);
+    return `${m}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+/** The code as two groups of three digits, which is how a person reads it out. */
+export function groupedCode(code: string): string {
+    return code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code;
+}
+
+/** Whether `code` is six digits once spaces and dashes are taken out, so the button waits until it could be right. */
+export function isCodeComplete(typed: string): boolean {
+    return typed.replace(/[^0-9]/g, "").length === 6;
+}
+
+/** The legacy peers still waiting for the person (all of them, until the list is empty). */
+export function legacyWaiting(list: PairingList): LegacyPeer[] {
+    return list.legacy;
+}
+
+/** How many things in the Swarm need the person now: requests, open sessions and machines waiting to be confirmed. The tab shows it. */
+export function attentionCount(list: PairingList): number {
+    return incomingRequests(list).length + activeSessions(list).length + list.legacy.length;
+}
+
+/** Epoch seconds of a day's end as a short date for "its grace ends on ..." */
+export function dayOf(epochSecs: number, locale?: string): string {
+    return new Date(epochSecs * 1000).toLocaleDateString(locale, { month: "short", day: "numeric" });
+}
