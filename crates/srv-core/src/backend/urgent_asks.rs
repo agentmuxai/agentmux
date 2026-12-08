@@ -66,7 +66,7 @@ pub fn note_delivery(req: &InjectionRequest, response: &InjectionResponse) {
     guarded(|| {
         let tier = req.delivery_tier.as_deref().unwrap_or("host");
         let wan = super::reactive::sanitize::wan_verdict(req, tier);
-        let trust = super::reactive::sanitize::jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan);
+        let trust = super::reactive::sanitize::jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan, req.person_other());
         let now = agentmux_common::time::now_ms_u64();
         if let Some(ask) = ask_from(req.priority.as_deref(), trust, req.source_agent.as_deref(), &req.message, response.block_id.as_deref(), now) {
             push(ask);

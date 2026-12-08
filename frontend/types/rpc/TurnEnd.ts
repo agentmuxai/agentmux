@@ -3,4 +3,4 @@
 /**
  * Why a turn ended.
  */
-export type TurnEnd = "completed" | "exited";
+export type TurnEnd = "completed" | "exited" | "cancelled";

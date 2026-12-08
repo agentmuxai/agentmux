@@ -2993,6 +2993,25 @@
     }
   },
   {
+    "command": "chat.presence",
+    "request": "agentmux_srv_core::backend::chat::presence::CommandChatPresenceData",
+    "requestName": "CommandChatPresenceData",
+    "requestTs": {
+      "imports": [
+        "CommandChatPresenceData"
+      ],
+      "name": "CommandChatPresenceData"
+    },
+    "response": "agentmux_srv_core::backend::chat::presence::ChatPresenceResult",
+    "responseName": "ChatPresenceResult",
+    "responseTs": {
+      "imports": [
+        "ChatPresenceResult"
+      ],
+      "name": "ChatPresenceResult"
+    }
+  },
+  {
     "command": "chat.react",
     "request": "agentmux_srv_core::backend::chat::types::CommandChatReactData",
     "requestName": "CommandChatReactData",
@@ -3066,6 +3085,40 @@
         "ChatSearchResult"
       ],
       "name": "ChatSearchResult"
+    }
+  },
+  {
+    "command": "chat.setpresence",
+    "request": "agentmux_srv_core::backend::chat::presence::CommandChatSetPresenceData",
+    "requestName": "CommandChatSetPresenceData",
+    "requestTs": {
+      "imports": [
+        "CommandChatSetPresenceData"
+      ],
+      "name": "CommandChatSetPresenceData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
+    "command": "chat.typing",
+    "request": "agentmux_srv_core::backend::chat::presence::CommandChatTypingData",
+    "requestName": "CommandChatTypingData",
+    "requestTs": {
+      "imports": [
+        "CommandChatTypingData"
+      ],
+      "name": "CommandChatTypingData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
     }
   },
   {

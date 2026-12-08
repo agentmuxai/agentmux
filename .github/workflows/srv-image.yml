@@ -20,7 +20,7 @@ on:
       - '.dockerignore'
       - '.github/workflows/srv-image.yml'
   schedule:
-    - cron: '30 5 * * *' # 05:30 UTC daily, before the nightly artifacts at 06:00
+    - cron: '37 5 * * *' # 05:37 UTC daily, before the nightly artifacts at 06:07
   workflow_dispatch:
 
 permissions:

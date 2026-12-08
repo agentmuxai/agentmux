@@ -165,6 +165,11 @@ pub fn forget_key(block_id: &str, key: &str) {
     held().forget_key(block_id, key);
 }
 
+/// Whether a note is held for `block_id` under `key` (a caller that has just held one, or a test).
+pub fn holds(block_id: &str, key: &str) -> bool {
+    held().holds(block_id, key)
+}
+
 /// `message`, then the notes held for its pane, one per line.
 pub fn with_notes(message: &str, notes: &[(String, String)]) -> String {
     if notes.is_empty() {

@@ -313,6 +313,10 @@ pub struct AcpController {
     /// stdout-reader tasks, no ordering guarantee between them). codex P2
     /// on PR #2338 (twenty-seventh through thirtieth re-reviews).
     outstanding_prompt_ids: Arc<Mutex<HashSet<u64>>>,
+    /// The outstanding prompt ids srv itself asked to cancel (`session/cancel` from the loop guard or a
+    /// restart): their answer's `stopReason: "cancelled"` is srv's doing, not the harness aborting
+    /// mid-task, so it is not recorded as a cancelled turn (and not resumed).
+    srv_cancelled_prompts: Arc<Mutex<HashSet<u64>>>,
     /// Serializes `ensure_started`, so two deliveries that find the agent
     /// stopped can't both start it.
     start_lock: Mutex<()>,
@@ -380,6 +384,7 @@ impl AcpController {
             health_monitor,
             next_rpc_id: Arc::new(AtomicU64::new(1)),
             outstanding_prompt_ids: Arc::new(Mutex::new(HashSet::new())),
+            srv_cancelled_prompts: Arc::new(Mutex::new(HashSet::new())),
             start_lock: Mutex::new(()),
             auth_key: String::new(),
         }
@@ -499,6 +504,7 @@ impl AcpController {
     /// there they would keep the turn active for good.
     fn begin_process(&self) -> u64 {
         self.outstanding_prompt_ids.lock().unwrap().clear();
+        self.srv_cancelled_prompts.lock().unwrap().clear();
         self.health_monitor.set_active_turn(false);
         let mut inner = self.inner.lock().unwrap();
         inner.generation += 1;
@@ -913,7 +919,11 @@ impl Controller for AcpController {
             return Err("the harness has no open session to cancel".to_string());
         };
         let cancel = serde_json::json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session_id } });
-        tx.try_send(cancel.to_string()).map_err(|e| format!("session/cancel was not sent: {e}"))
+        tx.try_send(cancel.to_string()).map_err(|e| format!("session/cancel was not sent: {e}"))?;
+        // srv asked for this cancel: the answers' `cancelled` is not the harness aborting mid-task.
+        let outstanding = self.outstanding_prompt_ids.lock().unwrap();
+        self.srv_cancelled_prompts.lock().unwrap().extend(outstanding.iter().copied());
+        Ok(())
     }
 
     fn controller_type(&self) -> &str {

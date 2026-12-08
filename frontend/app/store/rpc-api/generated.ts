@@ -100,6 +100,7 @@ import type { CaptureMaskReportResult } from "@/types/rpc/CaptureMaskReportResul
 import type { ChatConversation } from "@/types/rpc/ChatConversation";
 import type { ChatListResult } from "@/types/rpc/ChatListResult";
 import type { ChatMessage } from "@/types/rpc/ChatMessage";
+import type { ChatPresenceResult } from "@/types/rpc/ChatPresenceResult";
 import type { ChatReadResult } from "@/types/rpc/ChatReadResult";
 import type { ChatSearchResult } from "@/types/rpc/ChatSearchResult";
 import type { ChatUnread } from "@/types/rpc/ChatUnread";
@@ -188,10 +189,13 @@ import type { CommandChatMarkReadData } from "@/types/rpc/CommandChatMarkReadDat
 import type { CommandChatMessageData } from "@/types/rpc/CommandChatMessageData";
 import type { CommandChatMuteData } from "@/types/rpc/CommandChatMuteData";
 import type { CommandChatPostData } from "@/types/rpc/CommandChatPostData";
+import type { CommandChatPresenceData } from "@/types/rpc/CommandChatPresenceData";
 import type { CommandChatReactData } from "@/types/rpc/CommandChatReactData";
 import type { CommandChatReadData } from "@/types/rpc/CommandChatReadData";
 import type { CommandChatRemoveMemberData } from "@/types/rpc/CommandChatRemoveMemberData";
 import type { CommandChatSearchData } from "@/types/rpc/CommandChatSearchData";
+import type { CommandChatSetPresenceData } from "@/types/rpc/CommandChatSetPresenceData";
+import type { CommandChatTypingData } from "@/types/rpc/CommandChatTypingData";
 import type { CommandCheckCliAuthData } from "@/types/rpc/CommandCheckCliAuthData";
 import type { CommandContainerCachesData } from "@/types/rpc/CommandContainerCachesData";
 import type { CommandContainerImageCheckData } from "@/types/rpc/CommandContainerImageCheckData";
@@ -1098,6 +1102,18 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<ChatConversation | null> {
     return client.rpcCall("chat.removemember", data, opts);
+  },
+  // command "chat.typing"
+  ChatTypingCommand(client: RpcClient, data: CommandChatTypingData, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("chat.typing", data, opts);
+  },
+  // command "chat.presence"
+  ChatPresenceCommand(client: RpcClient, data: CommandChatPresenceData, opts?: RpcOpts): Promise<ChatPresenceResult> {
+    return client.rpcCall("chat.presence", data, opts);
+  },
+  // command "chat.setpresence"
+  ChatSetPresenceCommand(client: RpcClient, data: CommandChatSetPresenceData, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("chat.setpresence", data, opts);
   },
   // command "agent.open"
   AgentOpenCommand(client: RpcClient, data: CommandAgentOpenData, opts?: RpcOpts): Promise<AgentOpenResult> {

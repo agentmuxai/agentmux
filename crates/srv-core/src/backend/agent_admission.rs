@@ -609,6 +609,11 @@ pub fn set_lan_discovery(lan: Arc<crate::backend::lan::discovery::LanDiscoveryCo
     let _ = LAN_DISCOVERY.set(lan);
 }
 
+/// The LAN discovery handed to admission at bootstrap, for whoever else needs the peer list (the install envelope's sender).
+pub(crate) fn lan_discovery() -> Option<Arc<crate::backend::lan::discovery::LanDiscoveryController>> {
+    LAN_DISCOVERY.get().cloned()
+}
+
 /// A LAN peer's answer to `GET /agentmux/agent/holding?uid=…`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PeerHolding {
@@ -657,12 +662,17 @@ pub async fn lan_holders(uid: &str) -> Vec<PeerHolding> {
         return Vec::new();
     }
     let queries = peers.into_iter().map(|p| async move {
-        let url = format!("{}/agentmux/agent/holding", super::lan::discovery::peer_base_url(&p.address, p.port));
+        let base = super::lan::discovery::peer_base_url(&p.address, p.port);
+        if super::lan::envelope_send::may_send(&base, super::lan::gate::Surface::Names).await.is_err() {
+            return None;
+        }
+        let url = format!("{base}/agentmux/agent/holding");
         let req = PROBE_CLIENT
             .get(url)
             .query(&[("uid", uid)])
             .header(AUTH_KEY_HEADER, p.auth_key.as_str())
             .timeout(LAN_QUERY_TIMEOUT);
+        let req = super::lan::envelope_send::attach(req, &base);
         match req.send().await {
             Ok(r) if r.status().is_success() => r.json::<PeerHolding>().await.ok(),
             _ => None,

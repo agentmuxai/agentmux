@@ -115,7 +115,7 @@ async fn a_message_sent_while_the_pane_has_no_controller_is_held_until_it_regist
     assert_eq!(attempts(&t, "req-new"), Some(0));
 
     // An unproven LAN caller is never held: it keeps the error, which is one to retry.
-    let lan = InjectionRequest { delivery_tier: Some("lan".to_string()), ..request(&t.slug, "req-lan") };
+    let lan = InjectionRequest { delivery_tier: Some("lan".to_string()), lan_origin: crate::server::lan_gate::test_support::origin(&t.state), ..request(&t.slug, "req-lan") };
     let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::LanKey, "", lan).await;
     assert!(v.get("held").is_none(), "{v}");
     assert!(crate::backend::reactive::is_transient_delivery_error(v["error"].as_str().unwrap()), "{v}");
