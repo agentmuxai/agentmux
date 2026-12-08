@@ -10,6 +10,9 @@
 
 import { formatUtcTimestamp } from "@/util/format-time";
 import type { AppUpdateStatus } from "@/types/rpc/AppUpdateStatus";
+import type { HostPanelFacts } from "@/types/rpc/HostPanelFacts";
+import type { SharedFolderFacts } from "@/types/rpc/SharedFolderFacts";
+import type { SharedFolderUser } from "@/types/rpc/SharedFolderUser";
 import type { AboutDetails } from "./instance-panel-state";
 
 /** How an install says it was installed (`AppUpdateStatus.install`), in plain words. */
@@ -48,6 +51,15 @@ export function lastCheckLine(update: AppUpdateStatus | null): string | null {
     return update != null && update.checked_ms > 0 ? formatUtcTimestamp(update.checked_ms) : null;
 }
 
+/** Who uses the shared data folder, in a few words; null when this srv has none to share. */
+export function sharedFolderLine(folder: SharedFolderFacts | null | undefined): string | null {
+    if (folder == null) return null;
+    const who = (u: SharedFolderUser) => `${u.headless ? "Headless server" : "Desktop"} v${u.version}${u.channel ? ` (${u.channel})` : ""}`;
+    if (!folder.shared) return "Not used by this one";
+    if (folder.others.length === 0) return "Only this one";
+    return [`${who(folder.own)} (this one)`, ...folder.others.map(who)].join(" + ");
+}
+
 export interface DetailsInput {
     about: AboutDetails;
     update: AppUpdateStatus | null;
@@ -55,6 +67,8 @@ export interface DetailsInput {
     autoUpdate: { check: boolean; download: boolean };
     /** What the Microsoft Store itself said, for a Store install (`storeUpdateLine`); undefined for any other install. */
     storeLine?: string | null;
+    /** `host.facts`, when srv answered it: when this version was installed, and who shares the data folder. */
+    facts?: HostPanelFacts | null;
     /** The host's data folder, when the host that runs this page reports it; else null. */
     dataDir: string | null;
     isDev: boolean;
@@ -74,6 +88,7 @@ export function detailRows(input: DetailsInput): DetailRow[] {
     add("Channel", about.channel);
     add("Commit", about.gitHash);
     add("Installed as", installWords(update?.install));
+    add("Installed on", input.facts?.installed_ms ? formatUtcTimestamp(input.facts.installed_ms) : null);
     add("Runtime", [about.platform, about.arch].filter(Boolean).join(" · "));
     add("CEF", about.cefVersion);
     add("Built", about.buildTime ? formatUtcTimestamp(about.buildTime) : null);
@@ -84,6 +99,7 @@ export function detailRows(input: DetailsInput): DetailRow[] {
     add("Update checks", autoUpdate.check ? "Automatic" : "Only when asked");
     add("Update download", autoUpdate.download ? "Automatic" : "Only when asked");
     add("Data folder", dataDir);
+    add("Shared folder", sharedFolderLine(input.facts?.shared_folder));
     return rows;
 }
 

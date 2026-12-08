@@ -2471,7 +2471,7 @@
           "type": "string"
         },
         "runtime": {
-          "description": "list, status: only native or only container agents. spawn, create: where it runs: native (on the host) or container. Left out, a Claude Code agent runs in a container when Docker answers (the user's agents:defaultruntime setting can say native), and as you or its template run otherwise; say native when it must read or write host files, run host programs or build on the host. A container needs Docker",
+          "description": "list, status: only native or only container agents. spawn, create: where it runs: native (on the host) or container. Left out, a Claude Code agent runs in a container when Docker answers (the user's agents:defaultruntime setting can say native), and as you or its template run otherwise; say native when it must read or write host files, run host programs or build on the host. A container needs Docker. import, move: where the agent runs on arrival; left out, as it ran before (a change of runtime is never implied, and the person at the destination is shown it)",
           "enum": [
             "native",
             "container"
