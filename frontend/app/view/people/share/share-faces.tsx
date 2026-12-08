@@ -61,6 +61,10 @@ export function ShareFaces(props: { kind: ShareKind; thingRef: string; title: st
                 <AnchoredPopover
                     anchor={anchor}
                     placement="bottom-end"
+                    // Inside its own pane, narrowing to it: a narrow Kanban or Atlas pane must not have the panel hang over its neighbour.
+                    containWithin={() => anchor?.closest<HTMLElement>("[data-blockid]")}
+                    fitWidth
+                    fitHeight
                     operatorOnly
                     onDismiss={() => setOpen(false)}
                     class="share-popover"
