@@ -65,6 +65,13 @@ fn open(blob: &[u8], key: &[u8; 32]) -> Option<Vec<u8>> {
     Some(plain.to_vec())
 }
 
+/// The free allowance, or a pause or limit on free service: the sender is told the cloud's own words, and the message
+/// is not held (sending it again before the reset changes nothing).
+pub(crate) fn allowance_answer(req: &InjectionRequest, refusal: &crate::muxbus::cloud_allowance::CloudRefusal) -> serde_json::Value {
+    tracing::info!(target = %req.target_agent, kind = refusal.kind, service = ?refusal.service, "cloud relay refused the send: free allowance");
+    refusal.answer(req.request_id.as_deref().unwrap_or_default(), agentmux_common::time::now_ms_u64())
+}
+
 /// Send `req` and its files through the relay: `Ok(Some(answer))` once the
 /// relay queued it, `Ok(None)` when this instance has no relay or the relay
 /// didn't take it (the caller holds or refuses), `Err` with why the files
