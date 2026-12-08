@@ -281,6 +281,8 @@ struct Extra {
     seat: bool,
     slug: String,
     warnings: Vec<String>,
+    /// The copy the agent runs, as stored: what the answer says, whatever the plan wanted.
+    cli_source: AgentCliSource,
 }
 
 type Applied = (Loaded, Plan, Extra);
@@ -306,7 +308,7 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
         return Err(fail("the file changed while it was being imported; nothing was made".to_string()));
     }
     recheck_after_consent(state, &plan)?;
-    let mut extra = Extra { memory_placed: Vec::new(), memory_skipped: Vec::new(), sessions_placed: 0, route: None, seat: false, slug: String::new(), warnings: Vec::new() };
+    let mut extra = Extra { memory_placed: Vec::new(), memory_skipped: Vec::new(), sessions_placed: 0, route: None, seat: false, slug: String::new(), warnings: Vec::new(), cli_source: AgentCliSource::Managed };
 
     let mut zones: Vec<String> = Vec::new();
     let undo = |zones: &[String], memory: &[String]| {
@@ -380,11 +382,14 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
         return Err(fail(format!("the agent could not be made: {e}")));
     }
     extra.slug = def.slug.clone();
-    if plan.cli_source == AgentCliSource::System {
-        // Not kept is said, and the agent runs AgentMux's own copy, which is what its label then says.
-        if let Err(e) = state.mstore.agent_cli_source_set(&plan.uid, AgentCliSource::System) {
+    // Always written, so an agent arriving on AgentMux's own copy clears what an earlier agent of this id left (a move keeps
+    // the id, and a row is not removed with its agent). Not kept is said, and the answer says what is stored.
+    match state.mstore.agent_cli_source_set(&plan.uid, plan.cli_source) {
+        Ok(()) => extra.cli_source = plan.cli_source,
+        Err(e) if plan.cli_source == AgentCliSource::System => {
             extra.warnings.push(format!("it could not be set to run the copy already on this computer, so it runs AgentMux's own copy: {e}"));
         }
+        Err(e) => extra.warnings.push(format!("which copy it runs could not be checked, so check it in its settings: {e}")),
     }
     if let Some(r) = &plan.definition.route {
         match crate::backend::model_gateway::launch::set_choice(&state.mstore, &plan.uid, &plan.definition.harness, &r.route, &r.model) {
@@ -461,6 +466,7 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
         warnings.extend(e.warnings.clone());
         warnings.extend(e.memory_skipped.iter().map(|s| format!("memory file skipped: {s}")));
     }
+    let cli_source = extra.as_ref().map_or(plan.cli_source, |e| e.cli_source);
     let mut out = json!({
         "dry_run": dry_run,
         "ok": plan.blockers.is_empty(),
@@ -480,7 +486,7 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
         "dropped_settings": loaded.parsed.dropped,
         "blockers": plan.blockers,
         "warnings": warnings,
-        "cli_source": if plan.cli_source == AgentCliSource::System { "system" } else { "managed" },
+        "cli_source": if cli_source == AgentCliSource::System { "system" } else { "managed" },
         "history_note": "The history is carried as it is: a secret that was pasted into a conversation and is not a value AgentMux holds is in it.",
     });
     if let Some(e) = extra {

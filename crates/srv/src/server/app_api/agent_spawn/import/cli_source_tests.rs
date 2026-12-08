@@ -112,3 +112,20 @@ async fn a_moved_agent_keeps_the_computers_own_copy_only_where_omarchy_is_and_ot
         assert!(told_once_it_is_not_omarchy(&placed.warnings), "{:?}", placed.warnings);
     }
 }
+
+#[tokio::test]
+async fn an_agent_arriving_on_agentmuxs_own_copy_clears_a_row_left_for_its_id_and_the_answer_says_what_is_stored() {
+    let source = test_state();
+    let dir = tempfile::tempdir().unwrap();
+    let def = agent_in(&source, "agent-returning", "Returner", AgentCliSource::Managed);
+    let (path, _) = archive_of(&source, &def, dir.path());
+    let loaded = load(&path).unwrap();
+
+    // An earlier agent of this id (a move keeps the id) was on the computer's own copy here, and left its row.
+    let dest = test_state();
+    dest.mstore.agent_cli_source_set("agent-returning", AgentCliSource::System).unwrap();
+    let plan = make_plan_on(&dest, &loaded, Mode::Move, None, true).map_err(|e| e.message).unwrap();
+    let (_, plan, extra) = apply(&dest, &path, &loaded, plan).map_err(|e| e.message).unwrap();
+    assert_eq!(dest.mstore.agent_cli_source_get("agent-returning"), AgentCliSource::Managed, "it does not inherit the old row");
+    assert_eq!(report(&loaded, &plan, false, Some(extra))["cli_source"], "managed");
+}
