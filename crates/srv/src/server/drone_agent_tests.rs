@@ -58,10 +58,10 @@ async fn a_drone_is_found_by_its_name_and_a_shared_name_is_refused() {
     assert!(err.starts_with("INVALID_ARG"), "{err}");
 }
 
-/// What could turn the payload into a change outside AgentMux is a person's to run: an API call that is not a
-/// read, a Vault credential, a command, another drone. `list` says so before the agent tries.
+/// An agent's first run of a graph that reaches outside AgentMux (an API call that is not a read, a command, another drone) asks
+/// the person first, and a Vault key the agent could not use itself is refused. `list` says so before the agent tries.
 #[tokio::test]
-async fn a_drone_that_could_act_on_the_payload_outside_agentmux_is_not_fired_by_an_agent() {
+async fn a_drone_that_reaches_outside_agentmux_asks_the_person_before_its_first_run() {
     let state = crate::server::tests::test_state();
     let cases = [
         ("posts", node("p", json!({ "kind": "api", "method": "POST", "url": "https://example.com/hook" })), "writes outside"),
@@ -71,8 +71,22 @@ async fn a_drone_that_could_act_on_the_payload_outside_agentmux_is_not_fired_by_
     ];
     for (name, n, why) in cases {
         let d = saved(&state, name, json!([n]));
-        let err = call(&state, "fire", json!({ "drone_id": d.id })).await.unwrap_err();
-        assert!(err.starts_with("FORBIDDEN") && err.contains(why), "{name}: {err}");
+        made_by_opaz(&state, &d);
+        let answer = act(&state, ("uid-cases", "opaz"), "fire", &json!({ "drone_id": d.id })).await;
+        if name == "reads with a key" {
+            // A Vault key the agent could not use itself is refused, and no entry is named.
+            let err = answer.unwrap_err();
+            assert!(err.starts_with("FORBIDDEN") && err.contains("Vault key") && !err.contains("some-entry"), "{err}");
+        } else {
+            // The owner's first run of a graph that reaches outside asks the person; nothing starts.
+            let answer = answer.unwrap();
+            assert_eq!(answer["asked"], true, "{name}: {answer}");
+            let request = crate::backend::sensitive_requests::registry().get(answer["request_id"].as_str().unwrap()).expect("open");
+            assert!(request.facts["what"].starts_with("first run"), "{name}: {:?}", request.facts);
+            assert!(request.facts["reaches"].starts_with("outside AgentMux") && request.facts["reaches"].contains(why), "{name}: {:?}", request.facts);
+            assert_eq!(request.facts["graph"].len(), 16, "{name}");
+            crate::backend::sensitive_requests::registry().cancel(&request.id, "uid-cases", 1).unwrap();
+        }
         assert!(state.mstore.drone_runs_for(&d.id, 10).unwrap().is_empty(), "{name}: nothing started");
         let listed = call(&state, "list", json!({})).await.unwrap();
         let row = listed["drones"].as_array().unwrap().iter().find(|r| r["id"] == d.id.as_str()).unwrap().clone();
@@ -100,9 +114,9 @@ async fn an_agents_own_run_call_is_held_to_what_an_agent_may_fire() {
         "keyed",
         json!([node("g", json!({ "kind": "api", "method": "GET", "url": "https://example.com/x", "auth": { "vault": "some-entry", "as": "bearer" } }))]),
     );
-    for d in [&posts, &keyed] {
+    for (d, why) in [(&posts, "Use the Drone tool's fire"), (&keyed, "Vault key")] {
         let err = run_allowed_for(&state, &agent, &d.id).unwrap_err();
-        assert!(err.starts_with("FORBIDDEN") && err.contains("A person runs it from the Drone pane"), "{}: {err}", d.name);
+        assert!(err.starts_with("FORBIDDEN") && err.contains(why), "{}: {err}", d.name);
         assert!(run_allowed_for(&state, &window, &d.id).is_ok(), "{}: the window's own run is unchanged", d.name);
     }
     let harmless = saved(&state, "harmless", json!([node("v", json!({ "kind": "variables" }))]));
@@ -139,6 +153,10 @@ async fn a_drone_that_reads_a_credential_shows_an_agent_no_output() {
     let state = crate::server::tests::test_state();
     let keyed = saved(&state, "keyed", json!([node("g", json!({ "kind": "api", "method": "GET", "url": "https://example.com/x", "auth": { "vault": "secret-entry" } }))]));
     let plain = saved(&state, "plain", json!([]));
+    // The drones are the agent's own: it is the key, not the ownership, that keeps the output from it.
+    for d in [&keyed, &plain] {
+        made_by_opaz(&state, d);
+    }
     for (d, tag) in [(&keyed, "keyed"), (&plain, "plain")] {
         let row = crate::drone::types::DroneRun {
             id: format!("run-{tag}"),
@@ -153,7 +171,8 @@ async fn a_drone_that_reads_a_credential_shows_an_agent_no_output() {
         state.mstore.drone_run_insert(&row).unwrap();
     }
     // A drone that calls the keyed one passes its Response up as its own value: it is withheld too.
-    let caller = saved(&state, "caller", json!([node("c", json!({ "kind": "drone", "drone_id": keyed.id }))]));
+    let caller = saved(&state, "caller", json!([node("c", json!({ "kind": "drone", "drone": keyed.id }))]));
+    made_by_opaz(&state, &caller);
     let row = crate::drone::types::DroneRun {
         id: "run-caller".into(),
         drone_id: caller.id.clone(),
@@ -237,12 +256,230 @@ async fn the_owner_and_a_given_agent_fire_at_once() {
     assert_eq!(other["asked"], true, "{other}");
 }
 
-/// What the Rule of Two refuses stays refused whoever owns the drone: the countdown is not a way round it.
+/// What the Rule of Two refuses stays refused whoever owns the drone: the countdown is not a way round it. The payload is
+/// outside text, so a graph that writes it outside has a finding and an agent never starts it.
 #[tokio::test]
-async fn owning_a_drone_that_writes_outside_does_not_let_an_agent_fire_it() {
+async fn owning_a_drone_whose_check_has_findings_does_not_let_an_agent_fire_it() {
     let state = crate::server::tests::test_state();
-    let d = saved(&state, "posts", json!([node("p", json!({ "kind": "api", "method": "POST", "url": "https://example.com/hook" }))]));
+    let nodes = json!([
+        node("w", json!({ "kind": "api", "method": "POST", "url": "https://api.example.com/x", "body": "{{trigger.text}}" })),
+        node("r", json!({ "kind": "response", "template": "ok" })),
+    ]);
+    let d = saved(&state, "posts the text", nodes);
     made_by_opaz(&state, &d);
-    let err = call(&state, "fire", json!({ "drone_id": d.id })).await.unwrap_err();
-    assert!(err.starts_with("FORBIDDEN") && err.contains("writes outside"), "{err}");
+    let err = act(&state, ("uid-findings", "opaz"), "fire", &json!({ "drone_id": d.id })).await.unwrap_err();
+    assert!(err.starts_with("FORBIDDEN") && err.contains("the check refuses"), "{err}");
+    assert!(state.mstore.drone_runs_for(&d.id, 10).unwrap().is_empty());
+}
+
+fn open_request(answer: &Value) -> crate::backend::sensitive_requests::Request {
+    crate::backend::sensitive_requests::registry().get(answer["request_id"].as_str().unwrap()).expect("the request is open")
+}
+
+/// After the person's countdown lets an agent run a graph, that agent runs the same graph at once; a changed graph, and
+/// another agent, ask again.
+#[tokio::test]
+async fn a_graph_the_countdown_let_run_runs_at_once_until_it_changes() {
+    let state = crate::server::tests::test_state();
+    let d = saved(&state, "runs a command", json!([node("r", json!({ "kind": "run", "command": ["true"] }))]));
+    state.id_store.access_set_owner(&d.id, "korp", 1).unwrap();
+    let me = ("uid-appr", "korp");
+    let first = act(&state, me, "fire", &json!({ "drone_id": d.id })).await.unwrap();
+    assert_eq!(first["asked"], true, "{first}");
+    assert!(open_request(&first).facts["what"].starts_with("first run"));
+    crate::server::drone_fire::run_after_countdown(state.clone(), open_request(&first)).await.unwrap();
+    assert_eq!(state.mstore.drone_runs_for(&d.id, 10).unwrap().len(), 1, "the countdown started it");
+    let again = act(&state, me, "fire", &json!({ "drone_id": d.id })).await.unwrap();
+    assert!(again["run_id"].is_string(), "the same graph runs at once: {again}");
+    // Another agent the drone was given to has not been let run it.
+    state.id_store.access_set_agents(&d.id, &["Opaz".to_string()], "operator", 2).unwrap();
+    let other = act(&state, ("uid-appr-2", "opaz"), "fire", &json!({ "drone_id": d.id })).await.unwrap();
+    assert_eq!(other["asked"], true, "{other}");
+    // An edit is a new graph: it asks again.
+    let mut edited = state.id_store.drone_get(&d.id).unwrap().unwrap();
+    edited.graph.nodes.push(serde_json::from_value(node("v", json!({ "kind": "variables" }))).unwrap());
+    upsert_drone(&state, edited).unwrap();
+    let changed = act(&state, me, "fire", &json!({ "drone_id": d.id })).await.unwrap();
+    assert_eq!(changed["asked"], true, "{changed}");
+}
+
+/// Two notices waiting is the most an agent may have; the third fire says so.
+#[tokio::test]
+async fn an_agent_has_at_most_two_drone_notices_waiting() {
+    let state = crate::server::tests::test_state();
+    let me = ("uid-limit", "limit-agent");
+    for i in 0..3 {
+        let d = saved(&state, &format!("cmd {i}"), json!([node("r", json!({ "kind": "run", "command": ["true", format!("{i}")] }))]));
+        state.id_store.access_set_owner(&d.id, "limit-agent", 1).unwrap();
+        let answer = act(&state, me, "fire", &json!({ "drone_id": d.id })).await;
+        if i < 2 {
+            assert_eq!(answer.unwrap()["asked"], true);
+        } else {
+            let err = answer.unwrap_err();
+            assert!(err.starts_with("LIMIT") && err.contains("waiting for the person"), "{err}");
+        }
+    }
+}
+
+/// A graph the person stopped is not asked about again by the same agent for 24 hours, and the refusal says so.
+#[tokio::test]
+async fn a_graph_the_person_stopped_is_not_asked_again_by_the_same_agent() {
+    let state = crate::server::tests::test_state();
+    let d = saved(&state, "stopped one", json!([node("r", json!({ "kind": "run", "command": ["true"] }))]));
+    state.id_store.access_set_owner(&d.id, "stopper", 1).unwrap();
+    let me = ("uid-stop", "stopper");
+    let first = act(&state, me, "fire", &json!({ "drone_id": d.id })).await.unwrap();
+    let request = open_request(&first);
+    crate::server::drone_fire::note_stopped(&request);
+    crate::backend::sensitive_requests::registry().cancel(&request.id, "uid-stop", 1).unwrap();
+    let err = act(&state, me, "fire", &json!({ "drone_id": d.id })).await.unwrap_err();
+    assert!(err.starts_with("FORBIDDEN") && err.contains("24 hours"), "{err}");
+    // The memory is of the agent (its uid), not of the name: an agent made later under the same name is not held by it.
+    let successor = act(&state, ("uid-stop-later", "stopper"), "fire", &json!({ "drone_id": d.id })).await.unwrap();
+    assert_eq!(successor["asked"], true, "{successor}");
+    crate::backend::sensitive_requests::registry().cancel(&open_request(&successor).id, "uid-stop-later", 1).unwrap();
+    // Another agent is not held by it, and a changed graph is a new question.
+    let mut edited = state.id_store.drone_get(&d.id).unwrap().unwrap();
+    edited.graph.nodes.push(serde_json::from_value(node("v", json!({ "kind": "variables" }))).unwrap());
+    upsert_drone(&state, edited).unwrap();
+    let again = act(&state, me, "fire", &json!({ "drone_id": d.id })).await.unwrap();
+    assert_eq!(again["asked"], true, "{again}");
+}
+
+/// A graph that reaches outside AgentMux gets the longer countdown; one that stays inside keeps the usual one.
+#[test]
+fn a_run_that_reaches_outside_gets_a_longer_countdown() {
+    use std::collections::BTreeMap;
+    let spec = crate::backend::sensitive_ops::spec("drone_fire").expect("the operation exists");
+    let facts = |reaches: &str| BTreeMap::from([("reaches".to_string(), reaches.to_string())]);
+    assert_eq!(spec.window_secs_for(&facts("only inside AgentMux")), 30);
+    assert_eq!(spec.window_secs_for(&facts("outside AgentMux: it runs a command")), 60);
+    assert!(spec.fallback_window_secs_for(&facts("outside AgentMux: it runs a command")) > 60);
+    assert!(spec.fallback_window_secs_for(&facts("outside AgentMux: x")) <= crate::backend::sensitive_ops::MAX_WINDOW_SECS);
+}
+
+fn calls(callee: &str) -> Value {
+    node("c", json!({ "kind": "drone", "drone": callee }))
+}
+
+/// A graph that calls another drone runs steps that are not in it, so the person's say on the caller is never reused: every
+/// fire asks, and the countdown records no approval for it.
+#[tokio::test]
+async fn a_graph_that_calls_a_drone_asks_every_time_even_after_the_countdown() {
+    let state = crate::server::tests::test_state();
+    let callee = saved(&state, "callee", json!([node("v", json!({ "kind": "variables" }))]));
+    let caller = saved(&state, "caller", json!([calls(&callee.id)]));
+    state.id_store.access_set_owner(&caller.id, "korp", 1).unwrap();
+    let me = ("uid-caller", "korp");
+    let first = act(&state, me, "fire", &json!({ "drone_id": caller.id })).await.unwrap();
+    assert_eq!(first["asked"], true, "{first}");
+    crate::server::drone_fire::run_after_countdown(state.clone(), open_request(&first)).await.unwrap();
+    // The callee is changed after the person's countdown: the caller's own graph is the same, and it still asks.
+    let mut changed = state.id_store.drone_get(&callee.id).unwrap().unwrap();
+    changed.graph = serde_json::from_value(json!({ "nodes": [node("r", json!({ "kind": "run", "command": ["true"] }))], "edges": [] })).unwrap();
+    upsert_drone(&state, changed).unwrap();
+    let again = act(&state, me, "fire", &json!({ "drone_id": caller.id })).await.unwrap();
+    assert_eq!(again["asked"], true, "{again}");
+}
+
+/// A Vault key the agent could not use, read by a drone the graph calls, is refused as if the graph read it itself, at the fire
+/// and again when the countdown ends.
+#[tokio::test]
+async fn a_called_drones_vault_key_is_held_to_the_agent_that_starts_it() {
+    let state = crate::server::tests::test_state();
+    let keyed = json!([node("g", json!({ "kind": "api", "method": "GET", "url": "https://example.com/x", "auth": { "vault": "secret-entry-2", "as": "bearer" } }))]);
+    let callee = saved(&state, "keyed callee", keyed.clone());
+    let caller = saved(&state, "calls keyed", json!([calls(&callee.id)]));
+    state.id_store.access_set_owner(&caller.id, "korp", 1).unwrap();
+    let err = act(&state, ("uid-vault-1", "korp"), "fire", &json!({ "drone_id": caller.id })).await.unwrap_err();
+    assert!(err.starts_with("FORBIDDEN") && err.contains("Vault key") && !err.contains("secret-entry-2"), "{err}");
+    // Clean when asked, then the callee changes while the request waits: the runner refuses it.
+    let clean = saved(&state, "clean callee", json!([node("v", json!({ "kind": "variables" }))]));
+    let other = saved(&state, "calls clean", json!([calls(&clean.id)]));
+    state.id_store.access_set_owner(&other.id, "korp", 1).unwrap();
+    let asked = act(&state, ("uid-vault-2", "korp"), "fire", &json!({ "drone_id": other.id })).await.unwrap();
+    let mut changed = state.id_store.drone_get(&clean.id).unwrap().unwrap();
+    changed.graph = serde_json::from_value(json!({ "nodes": keyed, "edges": [] })).unwrap();
+    upsert_drone(&state, changed).unwrap();
+    let err = crate::server::drone_fire::run_after_countdown(state.clone(), open_request(&asked)).await.unwrap_err();
+    assert!(err.contains("Vault key"), "{err}");
+    assert!(state.mstore.drone_runs_for(&other.id, 10).unwrap().is_empty(), "nothing started");
+}
+
+/// A chain of `n` drones, each calling the next, ending in one that calls nothing; the first is the agent's (korp's).
+fn chain(state: &AppState, n: usize) -> DroneDefinition {
+    let mut top = saved(state, &format!("chain{n}-leaf"), json!([node("v", json!({ "kind": "variables" }))]));
+    for i in 1..n {
+        top = saved(state, &format!("chain{n}-{i}"), json!([calls(&top.id)]));
+    }
+    state.id_store.access_set_owner(&top.id, "korp", 1).unwrap();
+    top
+}
+
+/// Drones called deeper than the check follows read as a Vault key nobody can use: the fire is refused and the run's output is
+/// withheld. A chain the check does follow to its end is not.
+#[tokio::test]
+async fn a_chain_of_calls_deeper_than_the_check_follows_reads_as_an_unknown_key() {
+    let state = crate::server::tests::test_state();
+    let (fine, deep) = (chain(&state, 8), chain(&state, 10));
+    assert!(tree_entries(&state, &fine.graph).is_empty(), "eight drones in a chain are all followed");
+    assert_eq!(tree_entries(&state, &deep.graph).len(), 1, "a deeper chain names what it could not follow");
+    let asked = act(&state, ("uid-chain-1", "korp"), "fire", &json!({ "drone_id": fine.id })).await.unwrap();
+    assert_eq!(asked["asked"], true, "{asked}");
+    let err = act(&state, ("uid-chain-2", "korp"), "fire", &json!({ "drone_id": deep.id })).await.unwrap_err();
+    assert!(err.starts_with("FORBIDDEN") && err.contains("Vault key"), "{err}");
+    assert!(!output_withheld(&state, "korp", &fine), "the followed chain's output is the owner's");
+    assert!(output_withheld(&state, "korp", &deep), "the output of a chain that could not be followed is withheld");
+}
+
+/// The window's own `rundrone` for an agent starts what `fire` would start now: a graph of the agent's that reaches outside waits for
+/// the person's countdown (which `fire` asks for), and is let through once this graph has been through it.
+#[tokio::test]
+async fn an_agents_own_run_call_follows_the_countdown_a_fire_asked_for() {
+    use crate::backend::rpc_types::RpcContext;
+    use crate::server::drone_handlers::run_allowed_for;
+    let state = crate::server::tests::test_state();
+    let agent = RpcContext { agent_id: "opaz".into(), ..Default::default() };
+    let d = saved(&state, "runs a command", json!([node("r", json!({ "kind": "run", "command": ["true"] }))]));
+    made_by_opaz(&state, &d);
+    assert!(run_allowed_for(&state, &agent, &d.id).unwrap_err().contains("Drone tool's fire"));
+    let hash = crate::drone::versions::graph_hash(&d.graph);
+    // The approval is the uid's: one given under the name alone does nothing, and an agent the srv knows by no uid asks.
+    state.id_store.approval_set(&d.id, "opaz", &hash, 1).unwrap();
+    assert!(run_allowed_for(&state, &agent, &d.id).is_err(), "an approval kept under a name is no one's");
+    let mut meta = crate::backend::obj::MetaMapType::new();
+    meta.insert("agentId".to_string(), json!("uid-opaz-live"));
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), meta, ..Default::default() };
+    state.mstore.insert(&mut block).unwrap();
+    state.reactive_handler.register_agent_full("opaz", &block.oid, None, 1, Some("opaz"), Some("uid-opaz-live"), "test.rundrone").unwrap();
+    assert!(run_allowed_for(&state, &agent, &d.id).is_err(), "the agent has a uid now, and no approval under it");
+    state.id_store.approval_set(&d.id, "uid-opaz-live", &hash, 1).unwrap();
+    assert!(run_allowed_for(&state, &agent, &d.id).is_ok(), "this graph has been through the countdown");
+    let mut edited = state.id_store.drone_get(&d.id).unwrap().unwrap();
+    edited.graph.nodes.push(serde_json::from_value(node("v", json!({ "kind": "variables" }))).unwrap());
+    upsert_drone(&state, edited).unwrap();
+    assert!(run_allowed_for(&state, &agent, &d.id).is_err(), "an edit is a new graph");
+}
+
+/// What a run returned is shown to an agent for a drone that is its own and reads no Vault key, and kept from it for any other.
+#[tokio::test]
+async fn a_run_of_a_drone_that_is_not_the_agents_shows_it_no_output() {
+    let state = crate::server::tests::test_state();
+    let d = saved(&state, "someone else's", json!([]));
+    let row = crate::drone::types::DroneRun {
+        id: "run-theirs".into(),
+        drone_id: d.id.clone(),
+        status: "done".into(),
+        started_at: 1,
+        ended_at: 2,
+        block_states: Default::default(),
+        output: "{\"fetched\":\"private\"}".into(),
+        error: String::new(),
+    };
+    state.mstore.drone_run_insert(&row).unwrap();
+    let hidden = call(&state, "runs", json!({ "drone_id": d.id })).await.unwrap();
+    assert!(!hidden.to_string().contains("private") && hidden["output_withheld"].is_string(), "{hidden}");
+    made_by_opaz(&state, &d);
+    let shown = call(&state, "runs", json!({ "drone_id": d.id })).await.unwrap();
+    assert!(shown["runs"][0]["output"].as_str().unwrap().contains("private"), "{shown}");
 }

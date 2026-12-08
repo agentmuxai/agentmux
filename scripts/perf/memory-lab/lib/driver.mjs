@@ -303,14 +303,31 @@ export async function connect(port, home, workDir) {
         },
 
         /**
-         * The panes already open in the active tab (an earlier lab start on this home opened and filled them) taken as the
+         * The scripted agents' panes already open in the home's tabs (an earlier lab start on this home opened and filled them) taken as the
          * lab's agents, instead of opening new ones: how many. Their transcripts are in the home, so the fill is not done again.
          */
         async adoptPanes(prefix) {
-            const tabId = await activeTab();
-            const blocks = (await ev(`[...document.querySelectorAll('[data-role="pane"][data-blockid]')].map((e) => e.getAttribute("data-blockid"))`)) ?? [];
-            for (const blockId of blocks) agents.push({ name: `${prefix}-${agents.length + 1}`, id: null, blockId, tabId });
-            return blocks.length;
+            // Only the scripted agents' panes (titled ...t<tab>-<n>): a home built over several tabs also shows each tab's own Agent,
+            // CPU and Swarm panes (and a Kanban), which are not lab agents. Each agent keeps the tab its name says (t3-12 = tab 3).
+            const tabIds = (await ev(`[...document.querySelectorAll('.tab[data-tab-id]')].map((t) => t.getAttribute("data-tab-id"))`)) ?? [];
+            const active = await activeTab();
+            // A reloaded page mounts only the shown tab's panes: visit each tab so every scripted agent is in the page once.
+            const seen = new Map();
+            for (let i = 0; i < Math.max(tabIds.length, 1); i++) {
+                if (tabIds.length > 1) await this.activate(i);
+                const here = (await ev(`[...document.querySelectorAll('[data-role="pane"][data-blockid]')].map((e) => [e.getAttribute("data-blockid"), (e.querySelector('[class*=header],[class*=title]')?.textContent || "").trim()])`)) ?? [];
+                for (const [blockId, title] of here) if (!seen.has(blockId)) seen.set(blockId, title);
+            }
+            if (tabIds.length > 1) await this.activate(0);
+            const found = [...seen];
+            const mine = found
+                .map(([blockId, title]) => ({ blockId, m: /t(\d+)-(\d+)\s*$/.exec(title) }))
+                // A name that shows twice (a second build on the same home) counts once.
+                .filter((x) => x.m)
+                .filter((x, i, all) => all.findIndex((y) => y.m[0] === x.m[0] && y.m[1] === x.m[1]) === i)
+                .sort((a, b) => Number(a.m[2]) - Number(b.m[2]));
+            for (const { blockId, m } of mine) agents.push({ name: `${prefix.replace(/\d+$/, "")}${m[1]}-${m[2]}`, id: null, blockId, tabId: tabIds[Number(m[1]) - 1] ?? active });
+            return mine.length;
         },
         /** `n` scripted Claude agents, opened in the active tab. */
         async addAgents(n, prefix) {

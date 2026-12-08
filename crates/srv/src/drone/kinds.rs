@@ -54,14 +54,31 @@ pub struct Param {
     pub default: Option<&'static str>,
     /// The only values allowed, when the field is a choice.
     pub choices: &'static [&'static str],
+    /// How the executor reads a choice, so the check accepts exactly the spellings that run.
+    pub spelling: Spelling,
     pub min: Option<f64>,
     pub max: Option<f64>,
     /// Written in the graph: a `{{reference}}` here is refused, because a value from outside must not choose it.
     pub fixed: bool,
+    /// The executor fills `{{references}}` in here when it runs: a text, or a field that takes any type and reads a template.
+    /// A number, an object, a list or a choice is read as written, so a reference there is not a value, it is a setting lost
+    /// at run time (a turn limit that is `{{var.turns}}` is no limit).
+    pub resolves: bool,
+}
+
+/// What a choice field's executor does to the text before it compares it with the choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spelling {
+    /// Nothing: only the choice, spelled as listed.
+    Exact,
+    /// It trims the text, then compares exactly.
+    Trimmed,
+    /// It upper-cases the text (untrimmed): any letter case of a choice.
+    AnyCase,
 }
 
 const fn p(name: &'static str, ty: Ty, title: &'static str, description: &'static str) -> Param {
-    Param { name, ty, required: false, title, description, default: None, choices: &[], min: None, max: None, fixed: false }
+    Param { name, ty, required: false, title, description, default: None, choices: &[], spelling: Spelling::Exact, min: None, max: None, fixed: false, resolves: matches!(ty, Ty::Text | Ty::Any) }
 }
 
 impl Param {
@@ -79,6 +96,22 @@ impl Param {
     }
     const fn choices(mut self, choices: &'static [&'static str]) -> Self {
         self.choices = choices;
+        self.resolves = false;
+        self
+    }
+    /// A field that takes any type, but whose executor reads it as written.
+    const fn as_written(mut self) -> Self {
+        self.resolves = false;
+        self
+    }
+    /// The executor trims the value and then matches a choice exactly.
+    const fn trimmed(mut self) -> Self {
+        self.spelling = Spelling::Trimmed;
+        self
+    }
+    /// The executor changes the value's letter case before it matches (and does not trim it).
+    const fn any_case(mut self) -> Self {
+        self.spelling = Spelling::AnyCase;
         self
     }
     const fn range(mut self, min: f64, max: f64) -> Self {
@@ -153,7 +186,7 @@ const AGENT: &[Param] = &[
         .default(r#"{"identityId":"","memoryId":"","instanceName":"","workingDirectory":""}"#),
     p("output_schema", Ty::Object, "Answer shape", "A schema the agent's answer must fit (types string, number, boolean, enum, max); the answer is read as {{this.output}} and its fields."),
     p("max_turns", Ty::Int, "Turn limit", "At most this many turns.").range(1.0, 1000.0),
-    p("allow_commands", Ty::Any, "Allowed commands", "true, or a list of command lines the agent may run. Any value here makes the node write outside AgentMux for the Rule of Two."),
+    p("allow_commands", Ty::Any, "Allowed commands", "true, or a list of command lines the agent may run. Any value here makes the node write outside AgentMux for the Rule of Two.").as_written(),
     TIMEOUT,
 ];
 const MESSAGE: &[Param] = &[
@@ -177,7 +210,8 @@ const APP_QUERY: &[Param] = &[
     p("query", Ty::Text, "Query", "What to read of AgentMux's own state.")
         .req()
         .default(r#""muxbus""#)
-        .choices(&["muxbus", "agents", "agent", "tasks", "lan_peers", "jobs", "memory", "presence"]),
+        .choices(&["muxbus", "agents", "agent", "tasks", "lan_peers", "jobs", "memory", "presence"])
+        .trimmed(),
     p("agent", Ty::Text, "Agent", "For query agent: the agent's id. Fixed in the graph.").default(r#""""#).fixed(),
     p("entry", Ty::Text, "Memory entry", "For query memory: the Global Memory entry. Fixed in the graph.").fixed(),
     p("repo", Ty::Text, "Repository", "For query presence: owner/repo to look at."),
@@ -199,7 +233,7 @@ const SPAWN: &[Param] = &[
 ];
 const API: &[Param] = &[
     p("url", Ty::Text, "URL", "The address, https. {{references}} are filled in. Text from outside may not choose the scheme or host of a call that carries a credential or changes something.").req().default(r#""""#),
-    p("method", Ty::Text, "Method", "GET and HEAD read; any other method writes outside AgentMux.").default(r#""GET""#).choices(&["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]),
+    p("method", Ty::Text, "Method", "GET and HEAD read; any other method writes outside AgentMux.").default(r#""GET""#).choices(&["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]).any_case(),
     p("headers", Ty::Object, "Headers", "Header names and values (text). Names are fixed; values may use {{references}}. Authorization comes from `auth`, never from here.").default("{}"),
     p("body", Ty::Text, "Body", "The request body as text; {{references}} are filled in.").default(r#""""#),
     p("auth", Ty::Object, "Credential", "{ \"vault\": \"<entry id>\", \"as\": \"bearer\" or \"header:<Name>\" }. A reference to a Vault entry; the value is added when the call is sent and is never in the graph."),
@@ -231,13 +265,13 @@ const WAIT: &[Param] = &[
     p("on", Ty::Text, "On", "An event's name. The run's Waiting event gives the key that ends it (the Drone tool's `resume` action takes it)."),
 ];
 const JOIN: &[Param] = &[
-    p("mode", Ty::Text, "Mode", "all waits for every branch, any for the first, n_of_m for `n` of them.").default(r#""all""#).choices(&["all", "any", "n_of_m"]),
+    p("mode", Ty::Text, "Mode", "all waits for every branch, any for the first, n_of_m for `n` of them.").default(r#""all""#).choices(&["all", "any", "n_of_m"]).trimmed(),
     p("n", Ty::Int, "n", "For mode n_of_m: how many branches must finish.").range(1.0, 1000.0),
-    p("on_branch_error", Ty::Text, "A failed branch", "fail (the default) fails the Join; skip leaves the failed branch out.").choices(&["fail", "skip"]),
+    p("on_branch_error", Ty::Text, "A failed branch", "fail (the default) fails the Join; skip leaves the failed branch out.").choices(&["fail", "skip"]).trimmed(),
 ];
 const RUN: &[Param] = &[
     p("command", Ty::List, "Command", "The program, then its arguments, as a list of text. No shell. A {{reference}} may not read text from outside.").req().default("[]"),
-    p("where", Ty::Text, "Where", "container (the default). host needs a named allowance this build does not give yet.").choices(&["container", "host"]),
+    p("where", Ty::Text, "Where", "container (the default). host needs a named allowance this build does not give yet.").choices(&["container", "host"]).trimmed(),
     p("env", Ty::Object, "Environment", "Environment variables: names and text."),
     p("cwd", Ty::Text, "Folder", "A directory inside the container."),
     p("image", Ty::Text, "Image", "The container image; this AgentMux's base image when left out. Written in the graph, not a {{reference}}.").fixed(),
@@ -440,6 +474,39 @@ mod tests {
                 assert!(!param.title.is_empty() && !param.description.is_empty(), "{}.{} has a title and a description", k.name, param.name);
             }
         }
+    }
+
+    /// What the canvas needs of the registry, as a file the frontend reads: each kind's defaults and its fields' headings and notes.
+    /// A test there checks the block registry's own defaults against it, so the two cannot drift apart unseen.
+    fn frontend_view() -> Value {
+        let kinds: Vec<Value> = KINDS
+            .iter()
+            .map(|k| {
+                let params: Vec<Value> = k
+                    .params
+                    .iter()
+                    .map(|p| {
+                        json!({ "name": p.name, "title": p.title, "description": p.description, "required": p.required, "fixed": p.fixed, "choices": p.choices })
+                    })
+                    .collect();
+                json!({ "kind": k.name, "defaults": k.defaults(), "params": params })
+            })
+            .collect();
+        json!({ "kinds": kinds })
+    }
+
+    #[test]
+    fn the_file_the_canvas_reads_is_what_the_registry_says() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../frontend/app/view/drone/drone-kinds.generated.json");
+        let want = serde_json::to_string_pretty(&frontend_view()).unwrap() + "
+";
+        if std::env::var("UPDATE_DRONE_KINDS").is_ok() {
+            std::fs::write(path, &want).unwrap();
+        }
+        let have = std::fs::read_to_string(path).unwrap_or_default().replace("
+", "
+");
+        assert_eq!(have, want, "regenerate it: UPDATE_DRONE_KINDS=1 cargo test -p agentmux-srv the_file_the_canvas_reads");
     }
 
     #[test]

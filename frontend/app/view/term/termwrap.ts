@@ -32,6 +32,7 @@ import { markStart, markEnd } from "@/perf";
 import * as wedge from "./parser-wedge";
 import { PredictiveEcho } from "./predictive-echo";
 import { resolveTermScrollSensitivity } from "./termscrollsensitivity";
+import { installFaintAsColour } from "./termfaint";
 import { paintRows, resizeAndPaint } from "./term-paint";
 import { resumeOffsetAfterTrim } from "./term-resume-offset";
 import { claimTermRenderer, forgetTermRenderer, setTermRendererOf } from "@/app/store/term-renderer";
@@ -947,6 +948,8 @@ export class TermWrap {
     }
 
     private loadRendererAddon(useWebGl: boolean) {
+        // Faint (SGR 2) text is a plain colour, not the flag the WebGL renderer draws on a black band (termfaint.ts).
+        installFaintAsColour(this.terminal);
         // Linux used to default away from WebGL here (WebKitGTK-era workaround, back
         // when the Linux build ran on a WebKitGTK webview). That's moot post-CEF —
         // there is no WebKitGTK in this app anymore — and the real Linux GPU-backend

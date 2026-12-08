@@ -66,8 +66,24 @@ struct Ran {
     events: Vec<RunEvent>,
 }
 
-/// Run `graph` as the drone `id`, with these drones saved.
+/// Run `graph` as the drone `id`, with these drones saved, on a thread with an 8 MiB stack and a current-thread runtime of its
+/// own. A run's futures are large in a debug build (a for-each whose body calls a drone nests the engine, the scheduler and the
+/// call), and a `#[tokio::test]` polls them on the test thread, whose default stack is 2 MiB: on Windows one overflowed. The
+/// stack belongs to the test alone: nothing in a build or an environment variable changes.
 async fn run_as(id: &str, graph: DroneGraph, trigger: Value, lookup: Option<Arc<dyn DroneLookup>>) -> Ran {
+    let id = id.to_string();
+    let (done, answer) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+            let _ = done.send(runtime.block_on(run_here(&id, graph, trigger, lookup)));
+        })
+        .expect("a test thread");
+    answer.await.expect("the run's thread ended without an answer")
+}
+
+async fn run_here(id: &str, graph: DroneGraph, trigger: Value, lookup: Option<Arc<dyn DroneLookup>>) -> Ran {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let states = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
     let limits = Limits { lookup, ..Limits::default() };

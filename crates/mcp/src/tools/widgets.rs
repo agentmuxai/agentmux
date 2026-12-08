@@ -160,7 +160,7 @@ async fn run_open_widget(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> 
     if !status.is_success() {
         anyhow::bail!("the pane didn't open: HTTP {status}: {result}");
     }
-    let placed = serde_json::from_value::<agentmux_common::api_types::PaneOpenResponse>(result.clone()).map(|r| super::panes::placed_note(&r)).unwrap_or_default();
+    let placed = serde_json::from_value::<agentmux_common::api_types::PaneOpenResponse>(result.clone()).map(|r| super::panes::open_note(&r)).unwrap_or_default();
     Ok(format!("Opened {view} (pane {}).{placed}", result["block_id"].as_str().unwrap_or("?")))
 }
 

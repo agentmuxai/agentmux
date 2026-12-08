@@ -155,9 +155,28 @@ pub const COMMAND_AGENT_SHUTDOWN_NOW: &str = "agentshutdownnow";
 /// AgentMux window alone.
 pub const COMMAND_AGENT_QUIT: &str = "agentquit";
 pub const COMMAND_AGENT_SHUTDOWN: &str = "agentshutdown";
+/// What Shut down would end (a turn, claims, crons), for the person's confirm: from the AgentMux window alone.
+pub const COMMAND_AGENT_SHUTDOWN_PREVIEW: &str = "agentshutdownpreview";
 pub const COMMAND_AGENT_STOP: &str = "agentstop";
 /// Take back a message that waits in srv's queue behind the agent's running process (ArrowUp on an empty composer).
 pub const COMMAND_AGENT_WITHDRAW: &str = "agentwithdraw";
+/// Chat (docs/specs/SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md): the AgentMux window's own calls; an agent uses the Chat tool.
+pub const COMMAND_CHAT_LIST: &str = "chat.list";
+pub const COMMAND_CHAT_CREATE: &str = "chat.create";
+pub const COMMAND_CHAT_READ: &str = "chat.read";
+pub const COMMAND_CHAT_MESSAGE: &str = "chat.message";
+pub const COMMAND_CHAT_SEARCH: &str = "chat.search";
+pub const COMMAND_CHAT_POST: &str = "chat.post";
+pub const COMMAND_CHAT_MARKREAD: &str = "chat.markread";
+pub const COMMAND_CHAT_EDIT: &str = "chat.edit";
+pub const COMMAND_CHAT_DELETE: &str = "chat.delete";
+pub const COMMAND_CHAT_REACT: &str = "chat.react";
+pub const COMMAND_CHAT_MUTE: &str = "chat.mute";
+pub const COMMAND_CHAT_ADDMEMBER: &str = "chat.addmember";
+pub const COMMAND_CHAT_REMOVEMEMBER: &str = "chat.removemember";
+pub const COMMAND_CHAT_TYPING: &str = "chat.typing";
+pub const COMMAND_CHAT_PRESENCE: &str = "chat.presence";
+pub const COMMAND_CHAT_SETPRESENCE: &str = "chat.setpresence";
 /// The API retry a pane's CLI is waiting on, as of now (`backend::agent_api_retry`).
 pub const COMMAND_AGENT_API_RETRY: &str = "agentapiretry";
 /// Each service's reachability, as of now (`connectivity`).
@@ -480,6 +499,9 @@ pub const COMMAND_AGENT_SEND: &str = "agent.send";
 pub const COMMAND_AGENT_STOP_API: &str = "agent.stop";
 /// Start an agent that has no pane (always-available agents; not available yet).
 pub const COMMAND_AGENT_START: &str = "agent.start";
+/// The person's answer to a first prompt held because the model asked for is local and the harness would run a hosted
+/// one instead (#49491).
+pub const COMMAND_AGENT_MODEL_CHOICE: &str = "agent.modelChoice";
 /// Every created agent with its runtime state (`server::agent_runtime`).
 pub const COMMAND_AGENTRUNTIME_LIST: &str = "agentruntime.list";
 pub const COMMAND_AGENT_STATUS: &str = "agent.status";

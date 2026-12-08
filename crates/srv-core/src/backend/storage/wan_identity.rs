@@ -43,6 +43,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use super::agent_lan_keys::random_seed_bytes;
 use super::error::StoreError;
 
+pub mod pairings;
 pub mod pins;
 pub mod revocations;
 
@@ -53,7 +54,8 @@ pub mod revocations;
 /// v4: `wan_agent_instance_pins` — which install speaks for an agent name.
 /// v5: `wan_key_retirements` (keys this install replaced, owed to a directory)
 /// and `wan_revoked_keys` (revocations learned, `revocations.rs`).
-const SCHEMA_VERSION: i64 = 5;
+/// v6: `lan_pairings` and `lan_pairing_revoked` (the installs this machine paired with, `pairings.rs`).
+const SCHEMA_VERSION: i64 = 6;
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS wan_meta (
@@ -157,6 +159,35 @@ const SCHEMA: &str = "
         record      TEXT    NOT NULL,
         learned_at  INTEGER NOT NULL,
         PRIMARY KEY (instance_id, agent_id, channel, key_fp)
+    );
+    -- v6: the peer installs this machine has paired with (pairings.rs). A pairing ends by deleting its row and
+    -- keeping a revoked entry (install id and time, no key). A binary that predates this ignores both tables.
+    CREATE TABLE IF NOT EXISTS lan_pairings (
+        install_id   TEXT    PRIMARY KEY,
+        public_key   TEXT    NOT NULL DEFAULT '',
+        host_hint    TEXT    NOT NULL DEFAULT '',
+        person_id    TEXT    NOT NULL DEFAULT '',
+        person_name  TEXT    NOT NULL DEFAULT '',
+        nickname     TEXT    NOT NULL DEFAULT '',
+        relation     TEXT    NOT NULL,
+        made         TEXT    NOT NULL DEFAULT 'code',
+        paired_at    INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL DEFAULT 0,
+        seal         TEXT    NOT NULL DEFAULT ''
+    );
+    -- v6: what this person shares with another person, keyed by that person's id and the kind of thing (`agent` today; the
+    -- People spec adds Kanban boards, Audit rows, Editor files and Atlas). A row is one item shared. Nothing is shared by default.
+    CREATE TABLE IF NOT EXISTS lan_person_shares (
+        person_id TEXT    NOT NULL,
+        kind      TEXT    NOT NULL,
+        item      TEXT    NOT NULL,
+        shared_at INTEGER NOT NULL,
+        PRIMARY KEY (person_id, kind, item)
+    );
+    CREATE TABLE IF NOT EXISTS lan_pairing_revoked (
+        install_id TEXT    PRIMARY KEY,
+        revoked_at INTEGER NOT NULL,
+        revoked_by TEXT    NOT NULL DEFAULT ''
     );
     -- (instance, agent, msgid) already delivered (§2.5). Written after
     -- successful local delivery; pruned once the message could no longer
@@ -355,6 +386,12 @@ impl WanIdentityStore {
         Ok(Self { conn: Mutex::new(conn) })
     }
 
+    /// The connection, for a test that sets up what no method does (a time moved back).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn conn_for_test(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// The newest schema version any binary has written to this file.
     #[cfg(test)]
     pub fn schema_version(&self) -> Result<i64, StoreError> {
@@ -385,6 +422,12 @@ impl WanIdentityStore {
         // Re-read whether or not this insert won: another process may have
         // minted first, and its instance is the one.
         Self::instance_load(&conn)?.ok_or_else(|| StoreError::Other("wan_instance row missing after mint".into()))
+    }
+
+    /// This install's instance if it has one, without minting it: for a reader that only asks who this install is.
+    pub fn instance_get(&self) -> Result<Option<WanInstance>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Self::instance_load(&conn)
     }
 
     fn instance_load(conn: &Connection) -> Result<Option<WanInstance>, StoreError> {
@@ -925,7 +968,7 @@ mod tests {
         }
         assert_eq!(store.agent_keys_unpublished("https://relay#acct").unwrap().len(), 1);
         assert!(!store.agent_key_is_published_to("camper", &camper, "https://relay#acct").unwrap());
-        assert_eq!(store.schema_version().unwrap(), 5);
+        assert_eq!(store.schema_version().unwrap(), 6);
     }
 
     #[test]

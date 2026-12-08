@@ -628,6 +628,11 @@ pub fn update(store: &Store, mut change: EntryChange) -> Result<(), String> {
     }
     // A new main value is the person's: the next rotation is theirs, not the agent's that made the old one.
     let replaced = change.parts.0.contains_key(kind.parts[0]);
+    // A new password is a different secret. The pane edit sends the tags it loaded, so a remembered yes for the old
+    // password is dropped here rather than carried into the new one.
+    if replaced && kind.name == "login" {
+        change.tags.retain(|t| t != signins::APPROVED_USE);
+    }
     let kept = replaced.then(|| versions::of(&row, PERSON, "replaced"));
     if replaced {
         versions::prune(store);

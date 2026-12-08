@@ -1,0 +1,82 @@
+{
+  "$comment": "One benchmark run. Bump SCHEMA_VERSION in core/schema.mjs when the shape changes; the report reads older versions.",
+  "type": "object",
+  "required": ["schemaVersion", "runId", "startedAt", "harness", "host", "product", "profile", "kind", "metric", "markers", "states", "valid", "invalidReasons"],
+  "properties": {
+    "schemaVersion": { "type": "integer", "minimum": 1 },
+    "runId": { "type": "string" },
+    "startedAt": { "type": "string" },
+    "harness": {
+      "type": "object",
+      "required": ["commit", "configHash"],
+      "properties": { "commit": { "type": "string" }, "configHash": { "type": "string" } }
+    },
+    "host": {
+      "type": "object",
+      "required": ["id", "os", "osBuild", "hardware", "display"],
+      "properties": {
+        "id": { "type": "string" },
+        "os": { "enum": ["windows", "macos", "linux"] },
+        "osBuild": { "type": "string" },
+        "hardware": {
+          "type": "object",
+          "required": ["cpu", "cores", "memoryMb"],
+          "properties": { "cpu": { "type": "string" }, "cores": { "type": "integer", "minimum": 1 }, "memoryMb": { "type": "number", "minimum": 1 } }
+        },
+        "display": {
+          "type": "object",
+          "required": ["width", "height", "scale"],
+          "properties": { "width": { "type": "integer", "minimum": 1 }, "height": { "type": "integer", "minimum": 1 }, "scale": { "type": "number", "minimum": 0 } }
+        }
+      }
+    },
+    "product": {
+      "type": "object",
+      "required": ["id", "client", "kind", "version", "installedAt"],
+      "properties": {
+        "id": { "type": "string" },
+        "client": { "type": "string" },
+        "kind": { "enum": ["desktop", "cli"] },
+        "version": { "type": "string" },
+        "versionAtEnd": { "type": ["string", "null"] },
+        "installedAt": { "type": ["string", "null"] }
+      }
+    },
+    "profile": { "enum": ["monthly", "full", "selfcheck"] },
+    "kind": { "enum": ["first", "cold", "warm", "memory", "growth"] },
+    "metric": { "enum": ["private_working_set", "physical_footprint", "pss"] },
+    "markers": {
+      "type": "object",
+      "properties": {
+        "t1Ms": { "type": ["number", "null"], "minimum": 0 },
+        "t2Ms": { "type": ["number", "null"], "minimum": 0 },
+        "t3Ms": { "type": ["number", "null"], "minimum": 0 },
+        "t4Ms": { "type": ["number", "null"], "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "states": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["samples", "processCount"],
+        "properties": {
+          "samples": { "type": "array", "items": { "type": "number", "minimum": 0 } },
+          "processCount": { "type": "integer", "minimum": 0 },
+          "secondary": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "number", "minimum": 0 } } }
+        }
+      }
+    },
+    "growth": {
+      "type": "object",
+      "required": ["blockMinutes", "blocks"],
+      "properties": {
+        "blockMinutes": { "type": "number", "minimum": 1 },
+        "blocks": { "type": "array", "items": { "type": "number", "minimum": 0 } }
+      }
+    },
+    "valid": { "type": "boolean" },
+    "invalidReasons": { "type": "array", "items": { "type": "string" } },
+    "notes": { "type": "array", "items": { "type": "string" } }
+  }
+}

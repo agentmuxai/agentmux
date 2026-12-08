@@ -17,6 +17,10 @@
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// A SettingRow label: the (i) mark splits the label's text around its last word, so getByText sees no single node.
+const labelText = (text: string) =>
+    screen.queryByText((_, el) => el?.classList.contains("ui-field-label") && el.textContent === text);
+
 const setConfig = vi.fn();
 let settings: Record<string, unknown> = {};
 
@@ -53,7 +57,7 @@ describe("Appearance — startup splash toggle", () => {
         // The row's label is positive ("show the splash"), so find the switch
         // by that row rather than by index — adding a row above must not
         // silently retarget this test.
-        const row = screen.getByText("Startup splash screen").closest(".setting-row");
+        const row = screen.getByText((_, el) => el?.classList.contains("ui-field-label") && el.textContent === "Startup splash screen").closest(".setting-row");
         expect(row).not.toBeNull();
         const toggle = row!.querySelector('[role="switch"]');
         expect(toggle).not.toBeNull();
@@ -108,17 +112,17 @@ describe("Appearance — window transparency rows", () => {
         window.api = makeTestHostApi({}, { windowTransparency: true });
         settings = { "window:transparent": true };
         render(() => <AppearanceSection />);
-        expect(screen.queryByText("Window transparency")).not.toBeNull();
-        expect(screen.queryByText("Opacity")).not.toBeNull();
+        expect(labelText("Window transparency")).not.toBeNull();
+        expect(labelText("Opacity")).not.toBeNull();
     });
 
     it("hides transparency, opacity and blur on a host without windowTransparency", () => {
         window.api = makeTestHostApi();
         settings = { "window:transparent": true };
         render(() => <AppearanceSection />);
-        expect(screen.queryByText("Window transparency")).toBeNull();
-        expect(screen.queryByText("Opacity")).toBeNull();
-        expect(screen.queryByText("Background blur")).toBeNull();
-        expect(screen.queryByText("Startup splash screen")).not.toBeNull();
+        expect(labelText("Window transparency")).toBeNull();
+        expect(labelText("Opacity")).toBeNull();
+        expect(labelText("Background blur")).toBeNull();
+        expect(labelText("Startup splash screen")).not.toBeNull();
     });
 });

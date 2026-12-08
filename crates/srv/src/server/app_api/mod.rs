@@ -64,6 +64,7 @@ pub(crate) mod agent_rename;
 pub(crate) mod agent_definition;
 pub(crate) mod agent_model;
 mod agent_harness_pick;
+mod agent_model_choice;
 mod agent_runtime_pick;
 pub(crate) mod agent_spend;
 pub(crate) mod agent_routes;
@@ -154,6 +155,7 @@ mod other_build_layouts;
 mod browser_start_page;
 mod voice;
 pub(crate) mod fleet;
+pub(crate) mod stop_rule;
 mod fleet_check_limits;
 mod fleet_forward;
 mod fleet_pacing;
@@ -253,6 +255,7 @@ pub fn register_app_api_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     crate::server::jekt_held_summary::register(engine, state);
     crate::server::prep::register(engine, state);
     agent_model::register(engine, state);
+    agent_model_choice::register(engine, state);
     agent_spend::register(engine, state);
     connectivity::register(engine);
 }

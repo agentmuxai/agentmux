@@ -14,12 +14,6 @@
     // ligature builds' blank-glyph ligatures eat repeated punctuation. Hack follows it for the icons and as the fallback.
     --font-sans: "JetBrains Mono NL", "Hack", Consolas, Menlo, monospace;
     --font-mono: "JetBrains Mono NL", "Hack", Consolas, Menlo, monospace;
-    // The agent's prose and thinking, and every markdown preview, read the same face; the bundled italic files make thinking a
-    // real italic, not a slanted regular.
-    --markdown-font-family: var(--font-mono);
-    // One step down from the system sans' 14 px, so a line of monospace prose wraps about where the sans did (a monospace
-    // character is about 15% wider); the code size (12 px) stays.
-    --markdown-font-size: 13px;
     // Omarchy's 12 px, one step looser for reading (the spec's choice; 12 px is the other).
     --font-sans-size: 13px;
 
@@ -121,6 +115,33 @@
 :root[data-skin="omarchy"] {
     .ui-switch,
     .ui-switch-thumb {
+        border-radius: 0;
+    }
+}
+
+
+// Pills, tags and chips: hard corners, like everything else Omarchy draws (rounding 0; the operator asked for them squared). Only
+// the text chips and count badges: status dots, avatars, scroll thumbs and decorative bars keep their own shape. A selector that
+// is nested in its component's stylesheet has more than one class, so these are written under `:root[...]` to outrank it.
+:root[data-skin="omarchy"] {
+    .ui-pill,
+    .ui-tag,
+    .ui-card-badge,
+    .kanban-needs-badge,
+    .kanban-section-bar__link,
+    .agent-tool-result-pill,
+    .agent-fetch-status,
+    .agent-context-compacted-label,
+    .agent-compaction-started-label,
+    .agent-memory-reinjection-label,
+    .agent-day-divider-label,
+    .agent-session-outcome-label,
+    .agent-cli-notice-label,
+    .am-badge,
+    .vault-changes__count,
+    .swarm-agent-collapsed-count,
+    .browser-signin-key-count,
+    .native-memory-manager-unverified {
         border-radius: 0;
     }
 }

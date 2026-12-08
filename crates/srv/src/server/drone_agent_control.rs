@@ -10,7 +10,7 @@
 use serde_json::{json, Value};
 
 use super::read::{check_graph, payload_fields};
-use super::{text, why_not_fireable, AppState, DroneDefinition};
+use super::{text, AppState, DroneDefinition};
 use crate::backend::drone_decision;
 use crate::backend::storage::drone_store::DroneStore;
 use crate::backend::storage::drone_types::DroneRun;
@@ -137,7 +137,7 @@ fn would_repeat(state: &AppState, row: &DroneRun, from_step: u32) -> Vec<Value> 
 
 /// `replay`: a new run from a step of one that ended. Steps with effects say what they said before and do nothing, unless
 /// `do_it_for_real` is true. A replay starts a run on the drone's graph, so it is held to what `fire` asks: a drone the agent made or
-/// was given, that an agent may fire.
+/// was given, and that a `fire` would start now.
 pub(super) async fn replay(state: &AppState, who: (&str, &str), body: &Value) -> Result<Value, String> {
     let row = run_of(state, body)?;
     let drone = state.id_store.drone_get(&row.drone_id).map_err(|e| format!("drone: {e}"))?.ok_or_else(|| format!("NOT_FOUND: drone {} of run {} no longer exists", row.drone_id, row.id))?;
@@ -148,12 +148,9 @@ pub(super) async fn replay(state: &AppState, who: (&str, &str), body: &Value) ->
     };
     let held = std::iter::once(drone.clone()).chain(ran_on.map(|graph| DroneDefinition { graph, ..drone.clone() }));
     for d in held {
-        if let Some(why) = why_not_fireable(&d) {
-            return Err(format!("FORBIDDEN: an agent can't replay a run of {:?}: {why}. A person replays it from the Drone pane", drone.name));
+        if matches!(super::stand(state, who, &d)?, super::Stand::Asks(_)) {
+            return Err(format!("FORBIDDEN: a replay of {:?} starts a run that the person has not let you start yet (not your drone, or a graph that reaches outside AgentMux and has not been through the countdown); fire it, which asks them, and replay once they have let it run", drone.name));
         }
-    }
-    if !state.id_store.access_get(&drone.id).map_err(|e| format!("drone: {e}"))?.allows(who.1) {
-        return Err(format!("FORBIDDEN: {:?} is not yours (you did not make it and were not given it); a replay starts a run of it, so ask the person, or fire it, which asks them", drone.name));
     }
     let from_step = body.get("from_step").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).ok_or("INVALID_ARG: replay needs `from_step`, the checkpoint to start from (0 is before the first step; Drone run shows the run's steps)")?;
     let real = body.get("do_it_for_real").and_then(Value::as_bool).unwrap_or(false);

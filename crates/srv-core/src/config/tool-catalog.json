@@ -47,37 +47,37 @@
       "display": "ripgrep",
       "description": "Fast recursive grep tool",
       "tier": 1,
-      "version": "15.2.0",
+      "version": "16.0.0",
       "check_cmd": "rg",
       "version_arg": "--version",
       "bundled": true,
       "platforms": {
         "windows-x64": {
-          "url": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-pc-windows-msvc.zip",
-          "sha256": "71b2fef860abe467217a538ff31de02f5258807c0129f771846f87bd029aafc5",
+          "url": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-pc-windows-msvc.zip",
+          "sha256": "f418ae83e63046a94a7b5f3a44bf3a169f66e689164856ecee02547131c73931",
           "extract": "zip",
-          "bin_in_archive": "ripgrep-15.2.0-x86_64-pc-windows-msvc/rg.exe",
+          "bin_in_archive": "ripgrep-16.0.0-x86_64-pc-windows-msvc/rg.exe",
           "bin": "rg.exe"
         },
         "macos-arm64": {
-          "url": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-aarch64-apple-darwin.tar.gz",
-          "sha256": "3750b2e93f37e0c692657da574d7019a101c0084da05a790c83fd335bad973e4",
+          "url": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-aarch64-apple-darwin.tar.gz",
+          "sha256": "5a145656d5067144001bfce6648767fd3254599aa736f1ffdb7fb907760b8ca1",
           "extract": "tar_gz",
-          "bin_in_archive": "ripgrep-15.2.0-aarch64-apple-darwin/rg",
+          "bin_in_archive": "ripgrep-16.0.0-aarch64-apple-darwin/rg",
           "bin": "rg"
         },
         "macos-x64": {
-          "url": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-apple-darwin.tar.gz",
-          "sha256": "af7825fcc69a2afc7a7aea55fc9af90e26421d8f20fe59df32e233c0b8a231c1",
+          "url": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-apple-darwin.tar.gz",
+          "sha256": "aa9183b0e0bfac03c5818895ad18b75001c402d230063898abfe5a58cd413caa",
           "extract": "tar_gz",
-          "bin_in_archive": "ripgrep-15.2.0-x86_64-apple-darwin/rg",
+          "bin_in_archive": "ripgrep-16.0.0-x86_64-apple-darwin/rg",
           "bin": "rg"
         },
         "linux-x64": {
-          "url": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-unknown-linux-musl.tar.gz",
-          "sha256": "33e15bcf1624b25cdd2a55813a47a2f95dbe126268203e76aa6a585d1e7b149c",
+          "url": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz",
+          "sha256": "54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0",
           "extract": "tar_gz",
-          "bin_in_archive": "ripgrep-15.2.0-x86_64-unknown-linux-musl/rg",
+          "bin_in_archive": "ripgrep-16.0.0-x86_64-unknown-linux-musl/rg",
           "bin": "rg"
         }
       }

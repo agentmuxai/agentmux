@@ -16,97 +16,113 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Font size"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Font"
+                <span class="ui-field-label-tail">
+                  "size"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number\\\"\",\"max\":\"32\",\"min\":\"8\",\"parse\":\"\\\"int\\\"\",\"step\":\"1\",\"value\":\"15\"}">
                 <span data-cb="onChange">
                   "change"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Terminal font size in pixels (8–32)"
     <div class="setting-row" id="setting-terminal.font_family">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Font family"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Font"
+                <span class="ui-field-label-tail">
+                  "family"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <input data-stand="TextInput" class="setting-text" type="text" placeholder="Hack, Consolas, monospace" prop-value="">
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Comma-separated font fallback list"
     <div class="setting-row" id="setting-terminal.scrollback">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Scrollback lines"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Scrollback"
+                <span class="ui-field-label-tail">
+                  "lines"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"max\":\"100000\",\"min\":\"1000\",\"parse\":\"\\\"int\\\"\",\"step\":\"1000\",\"value\":\"2000\"}">
                 <span data-cb="onChange">
                   "change"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Number of lines kept in terminal scrollback (1000–100000)"
     <div class="setting-row" id="setting-terminal.copy_on_select">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Copy on select"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Copy on"
+                <span class="ui-field-label-tail">
+                  "select"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Automatically copy selected text to clipboard"
     <div class="setting-row" id="setting-terminal.shift_enter_newline">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Shift+Enter → new line"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Shift+Enter → new"
+                <span class="ui-field-label-tail">
+                  "line"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "In a terminal: Shift+Enter sends a newline instead of running the line"
     <div class="setting-row" id="setting-terminal.mac_option_is_meta">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Option as Meta (macOS)"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Option as Meta"
+                <span class="ui-field-label-tail">
+                  "(macOS)"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="false">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "In a terminal on macOS: turn this on for word moves (Option+B, Option+F) in tmux, the shell's line editor and Emacs. Off, Option types a symbol instead. On, keys that need Option to type a character, such as accents, no longer type it"
     <div class="setting-row" id="setting-terminal.durable_ssh">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Keep SSH sessions alive"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Keep SSH sessions"
+                <span class="ui-field-label-tail">
+                  "alive"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="Select" data-props="{\"class\":\"\\\"setting-select\\\"\",\"value\":\"\\\"auto\\\"\"}">
                 <span data-cb="onChange">
@@ -117,8 +133,6 @@
                   "Always (helper, else tmux)"
                 <option value="off">
                   "Never"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Durable SSH terminals keep their shell running on the host (in AgentMux's small helper there), so a dropped link, sleep or a restart reconnects instead of ending it. On a host without the helper, the first terminal asks before installing it, and is a plain terminal if it isn't installed. If the host can't run the helper but has tmux (2.1 or newer), the session is kept in tmux instead."
           <a href="agentmux://connectors/remotes" class="place-link" data-place="agentmux://connectors/remotes" data-hover-tip="Connectors › Remotes" aria-description="Connectors › Remotes">
@@ -128,15 +142,17 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Fall back to tmux"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Fall back to"
+                <span class="ui-field-label-tail">
+                  "tmux"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "When AgentMux's helper can't be used on an SSH host but the host has tmux 2.1 or newer, keep the session in tmux instead of ending it when the link drops. Nothing is installed on the host, and the person's own tmux configuration is not used."
           <a href="agentmux://connectors/remotes" class="place-link" data-place="agentmux://connectors/remotes" data-hover-tip="Connectors › Remotes" aria-description="Connectors › Remotes">
@@ -146,13 +162,15 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Where tmux is"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Where tmux"
+                <span class="ui-field-label-tail">
+                  "is"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <input data-stand="TextInput" class="setting-text" type="text" placeholder="/opt/homebrew/bin/tmux" prop-value="">
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "When the connection's login shell does not find tmux (a Homebrew install, or a directory only the login profile adds), name the program here, e.g. /opt/homebrew/bin/tmux. Empty searches the login shell's PATH, then /opt/homebrew/bin, /usr/local/bin and /usr/bin."
           <a href="agentmux://connectors/remotes" class="place-link" data-place="agentmux://connectors/remotes" data-hover-tip="Connectors › Remotes" aria-description="Connectors › Remotes">
@@ -162,9 +180,13 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Install the helper on new hosts"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Install the helper on new"
+                <span class="ui-field-label-tail">
+                  "hosts"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="Select" data-props="{\"class\":\"\\\"setting-select\\\"\",\"value\":\"\\\"ask\\\"\"}">
                 <span data-cb="onChange">
@@ -175,8 +197,6 @@
                   "Always"
                 <option value="never">
                   "Never"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Durable terminals and file browsing on an SSH host need AgentMux's small helper there. Ask before installing it, install it without asking, or never install it. Each host can override this in"
           <a href="agentmux://connectors/remotes" class="place-link" data-place="agentmux://connectors/remotes" data-hover-tip="Connectors › Remotes" aria-description="Connectors › Remotes">
@@ -186,119 +206,135 @@
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Bracketed paste"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Bracketed"
+                <span class="ui-field-label-tail">
+                  "paste"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Allow programs to detect pasted text vs. typed text"
     <div class="setting-row" id="setting-terminal.transparency">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Terminal transparency"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Terminal"
+                <span class="ui-field-label-tail">
+                  "transparency"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="SliderControl" data-props="{\"max\":\"1\",\"min\":\"0\",\"step\":\"0.05\",\"value\":\"0.5\"}">
                 <span data-cb="onChange">
                   "change"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Terminal background transparency (0 = opaque, 1 = fully transparent)"
     <div class="setting-row" id="setting-terminal.scroll_sensitivity">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Scroll sensitivity"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Scroll"
+                <span class="ui-field-label-tail">
+                  "sensitivity"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"max\":\"10\",\"min\":\"0.1\",\"step\":\"0.1\",\"value\":\"1\"}">
                 <span data-cb="onChange">
                   "change"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Scroll wheel speed multiplier for terminal panes (0.1–10, default 1). Independent of the OS scroll-speed setting."
     <div class="setting-row" id="setting-terminal.cpu_mem_badge">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Show CPU/mem badge"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Show CPU/mem"
+                <span class="ui-field-label-tail">
+                  "badge"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Show a live CPU%/memory usage badge in the top-right corner of terminal panes"
     <div class="setting-row" id="setting-terminal.predictive_echo">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Predictive echo"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Predictive"
+                <span class="ui-field-label-tail">
+                  "echo"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="ToggleControl" data-checked="true">
                 <span data-cb="onChange">
                   "toggle"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Show local predictive echo of typed characters while waiting on a slow/remote shell"
     <div class="setting-row setting-row--indent" id="setting-terminal.predictive_echo_threshold">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Predictive echo threshold"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Predictive echo"
+                <span class="ui-field-label-tail">
+                  "threshold"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"1\",\"value\":\"0\"}">
                 <span data-cb="onChange">
                   "change"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Round-trip latency (ms) above which predictive echo kicks in"
     <div class="setting-row" id="setting-terminal.agent_max_runtime">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Agent max runtime"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Agent max"
+                <span class="ui-field-label-tail">
+                  "runtime"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"0.5\",\"value\":\"0\"}">
                 <span data-cb="onChange">
                   "change"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Hours before the watchdog kills a long-running agent pane. 0 = no limit."
     <div class="setting-row" id="setting-terminal.agent_idle_timeout">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
           <div class="ui-field-compact-row">
-            <label id="ui-field-label-cl-N" class="ui-field-label">
-              "Agent idle timeout"
-            <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Agent idle"
+                <span class="ui-field-label-tail">
+                  "timeout"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
             <div class="ui-field-control">
               <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"1\",\"value\":\"0\"}">
                 <span data-cb="onChange">
                   "change"
-            <button type="button" class="ui-field-info" aria-hidden="true">
-              "i"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Minutes of PTY silence before the watchdog kills an idle agent pane. 0 = no limit."

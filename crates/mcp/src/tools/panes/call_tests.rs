@@ -50,6 +50,14 @@ fn cases() -> Vec<Case> {
             &["Opened /w in a Files pane (block b3)"],
         ),
         c(
+            "OpenFiles",
+            json!({ "path": "/w" }),
+            json!({ "block_id": "b3", "note": "It is a background tab of the pane group that holds your pane: the person does not see it until they switch to it." }),
+            "/api/v1/pane/open",
+            json!({ "view": "files", "file": "/w" }),
+            &["Opened /w in a Files pane (block b3). It is a background tab of the pane group that holds your pane"],
+        ),
+        c(
             "OpenAgent",
             json!({ "agent_id": "x", "tab_id": "t1", "focus": true }),
             json!({ "block_id": "b4" }),

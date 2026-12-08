@@ -450,6 +450,14 @@ export function tabAgeOf(id: string, now: number = Date.now()): string | undefin
     return hours < 24 ? t("pane.tab.tip.agoHour", { n: hours }) : t("pane.tab.tip.agoDay", { n: Math.floor(hours / 24) });
 }
 
+/**
+ * A browser tab's hover card is off: the pane's tab heading already names the page, and the card (placed under the pill) sat over
+ * the address bar. The pill keeps its visible label. Every other kind of tab keeps its card.
+ */
+export function tabTooltipOff(id: string): boolean {
+    return blockMeta(id)?.view === "browser";
+}
+
 /** An agent tab's seat, from the `agent:seat` srv seeds at agent.open (SPEC_AGENT_SEATS_IN_THE_UI_2026_10_23.md §4). */
 export function tabSeatOf(id: string): string | undefined {
     const meta = blockMeta(id);

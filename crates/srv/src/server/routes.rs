@@ -260,6 +260,9 @@ fn lan_forward_routes(state: &AppState) -> Router<AppState> {
         // Identity M4a: inner to the auth layer (route_layer order: the
         // last one added runs first), so it sees which key authenticated.
         .route_layer(middleware::from_fn_with_state(state.clone(), caller::caller_middleware))
+        // Which install sent it, and whether this machine talks to that install at all (`lan_gate`): inner to the auth layer,
+        // which says whether the LAN key is what let the request in.
+        .route_layer(middleware::from_fn_with_state(state.clone(), super::lan_gate::layer::gate))
         .route_layer(middleware::from_fn_with_state(state.clone(), lan_or_full_auth_middleware))
         // Outermost, so a refusal by the layers above is seen too: a line for a request to a
         // route a peer posts to that is refused, hangs or times out (`lan_watch`).
@@ -338,6 +341,9 @@ declared_routes! {
     // The Drone tool: an agent lists and reads the drones here, fires one with a payload and reads its
     // runs; a fire is recorded as that agent (SPEC_DRONE_REAL_WORLD_JOBS_2026_11_11.md §6.5).
     POST "/api/v1/drone/:action", Always => drone_agent::handle_drone;
+    // The Chat tool: an agent lists, reads, posts to and reacts in the conversations it is a member of, as the agent its token
+    // names (SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md 4.2). `chat_agent.rs`.
+    POST "/api/v1/chat/:action", Always => chat_agent::handle_chat;
     // The Zoom tool: an agent reads and sets zoom in its own tab and window (SPEC_MUXAPI_ZOOM_2026_11_24.md).
     POST "/api/v1/ui/zoom/:action", Always => zoom::handle_zoom;
     // The Notify tool: an agent sends a note to the person's phone, sealed to it (`muxbus::push_notify`).

@@ -358,12 +358,13 @@ fn keep_once(
     reason: HoldReason,
     row: &crate::backend::storage::jekt_held::HeldJekt,
 ) -> (Result<crate::backend::storage::jekt_held::HoldOutcome, crate::backend::storage::StoreError>, Option<String>) {
-    use crate::backend::storage::jekt_held::HoldOutcome;
-    let same = if matches!(reason, HoldReason::NotRunning | HoldReason::Starting) { mstore.jekt_held_find_same(row).ok().flatten() } else { None };
-    match same {
-        Some(first) => (Ok(HoldOutcome::AlreadyHeld), Some(first)),
-        None => (mstore.jekt_held_insert(row), None),
+    if matches!(reason, HoldReason::NotRunning | HoldReason::Starting) {
+        return match mstore.jekt_held_insert_once(row, agentmux_common::time::now_ms()) {
+            Ok((outcome, first)) => (Ok(outcome), first),
+            Err(e) => (Err(e), None),
+        };
     }
+    (mstore.jekt_held_insert(row), None)
 }
 
 /// Say in the answer that the message was not held again, and which one stands.
@@ -397,7 +398,8 @@ pub(super) fn held_row(req: &InjectionRequest, request_id: String, now: i64) -> 
             .and_then(|v| v.as_str().map(str::to_string))
             .unwrap_or_default(),
         delivery_tier: if verified_peer(req) { req.delivery_tier.clone().unwrap_or_default() } else { "host".to_string() },
-        sig_verified: req.sig_verified,
+        // What a Chat message was proven by is not kept: it replays as an ordinary jekt that only names its sender.
+        sig_verified: if req.chat.is_some() || req.source_agent.as_deref() == Some(crate::backend::reactive::CHAT_SENDER) { None } else { req.sig_verified },
         reagent_verified: req.reagent_verified,
         lan_verified: req.lan_verified,
         channel_verified: req.channel_verified,
@@ -441,7 +443,8 @@ fn wan_json_of(req: &InjectionRequest) -> String {
 pub(super) fn verified_peer(req: &InjectionRequest) -> bool {
     use crate::backend::reactive::types::WanInstanceStatus;
     match req.delivery_tier.as_deref() {
-        Some("lan") => req.lan_verified == Some(true),
+        // Another person's message is never held: the person it came from is not stored with the hold.
+        Some("lan") => req.lan_verified == Some(true) && req.lan_person.is_none(),
         Some("wan") => {
             req.wan_verified == Some(true)
                 && req.wan_instance.as_ref().is_some_and(|i| i.status == WanInstanceStatus::Approved)

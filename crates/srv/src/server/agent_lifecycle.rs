@@ -253,6 +253,8 @@ pub(crate) async fn sweep_once(state: &AppState) -> usize {
 pub(crate) fn install(state: &AppState) {
     // An agent that starts a turn is wanted running, whatever stopped it before.
     super::agent_wanted_running::install(state.broker.clone(), state.mstore.clone(), state.event_bus.clone());
+    // A turn the harness cancelled mid-task is resumed once when the agent still holds a claimed task.
+    super::agent_cancelled::install(state.broker.clone(), state.clone());
     let state = state.clone();
     tokio::spawn(async move {
         loop {

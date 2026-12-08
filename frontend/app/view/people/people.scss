@@ -1,0 +1,310 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The People pane: a rail of sections (People, Conversations, Messengers) beside one thing, a conversation or a person's page.
+// In a narrow pane (`.people-pane--narrow`, below the width people-instance.tsx measures) the rail and the rest are two screens.
+
+.people-pane {
+    display: flex;
+    // The pane's host is a flex row that gives its child only the width of its content: fill it, so the narrow check and the
+    // layout follow the pane and not the content.
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    background: var(--main-bg-color);
+    color: var(--main-text-color);
+    font-size: var(--text-sm);
+}
+
+.people-rail-col {
+    flex: 0 0 clamp(150px, 28%, 240px);
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--border-color);
+    overflow-y: auto;
+
+    .people-pane--narrow & {
+        flex: 1 1 auto;
+        border-right: 0;
+    }
+}
+
+.people-section {
+    display: flex;
+    flex-direction: column;
+}
+
+.people-section-heading {
+    margin: 0;
+    padding: var(--space-2) var(--space-3) var(--space-1);
+    font-size: var(--text-sm);
+    font-weight: 700;
+}
+
+.people-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+// The People section: the rail's list of people.
+.people-people {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding-bottom: var(--space-2);
+}
+
+.people-people-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 0 var(--space-3);
+
+    // The filter keeps room to type in; in a narrow rail the button goes to its own row.
+    .people-filter {
+        flex: 1 1 8em;
+        min-width: 8em;
+    }
+}
+
+.people-add-panel {
+    margin: 0 var(--space-3);
+    padding: var(--space-2);
+    border: 1px solid var(--border-color);
+}
+
+.people-add-note,
+.people-empty {
+    margin: 0;
+    padding: 0 var(--space-3);
+    color: var(--secondary-text-color);
+}
+
+.people-add-note {
+    padding: 0 0 var(--space-2);
+}
+
+.people-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.people-row {
+    &[data-selected="true"] {
+        background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+    }
+}
+
+.people-row-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-3);
+    text-align: left;
+    // In a narrow rail the chips drop to a line of their own, under the name, instead of drawing over it.
+    flex-wrap: wrap;
+}
+
+.people-row-text {
+    flex: 1 1 6em;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.people-row-name,
+.people-row-sub {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.people-row-sub {
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+}
+
+.people-row-chips {
+    flex: 0 1 auto;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    // On its own line the chips are right-aligned.
+    margin-left: auto;
+    gap: var(--space-1);
+}
+
+// A face is a square with the person's first letter: the skin has hard corners.
+.people-face {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.9em;
+    height: 1.9em;
+    border: 1px solid var(--border-color);
+    background: color-mix(in srgb, var(--accent-color) 12%, var(--main-bg-color));
+    color: var(--main-text-color);
+    font-weight: 700;
+}
+
+// A person's page.
+.person-page {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-3);
+}
+
+.person-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+
+    .people-face {
+        width: 2.6em;
+        height: 2.6em;
+        font-size: var(--text-lg);
+    }
+}
+
+.person-head-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+}
+
+.person-name {
+    margin: 0;
+    font-size: var(--text-lg);
+}
+
+.person-claimed {
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+}
+
+.person-chips {
+    display: inline-flex;
+    gap: var(--space-1);
+}
+
+.person-rename {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.person-block-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding-bottom: var(--space-1);
+    border-bottom: 1px solid var(--border-color);
+
+    h3 {
+        margin: 0;
+        font-size: var(--text-sm);
+        font-weight: 700;
+    }
+}
+
+.person-none {
+    margin: var(--space-2) 0 0;
+    color: var(--secondary-text-color);
+}
+
+.person-shares {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.person-share {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 50%, transparent);
+
+    i {
+        flex: 0 0 auto;
+        width: 1.1em;
+        color: var(--secondary-text-color);
+        text-align: center;
+    }
+}
+
+.person-share--revoked {
+    color: var(--secondary-text-color);
+}
+
+.person-share-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.person-share-kind {
+    font-weight: 600;
+}
+
+.person-share-mode {
+    flex: 0 0 auto;
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+}
+
+.person-agents {
+    margin: var(--space-2) 0 0;
+}
+
+.person-notice {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--border-color);
+}
+
+.person-notice--error {
+    color: var(--error-text-color);
+}
+
+.person-manage {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin-top: auto;
+}
+
+.person-manage-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+}
+
+.person-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}

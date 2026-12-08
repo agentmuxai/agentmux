@@ -5,7 +5,7 @@
 
 use crate::backend::wconfig::{ConnKeywords, FullConfigType};
 
-use super::settings::path_override;
+use super::settings::{control_enabled, path_override};
 
 fn test_config(global: &str, connection: Option<(&str, &str)>) -> FullConfigType {
     let mut config = FullConfigType::default();
@@ -71,4 +71,15 @@ fn a_wsl_connection_matches_without_case_as_the_rest_of_the_code_does() {
         path_override(Some(&config), "wsl://ubuntu"),
         Some("/usr/bin/tmux".to_string())
     );
+}
+
+#[test]
+fn mirroring_is_off_unless_the_setting_says_true() {
+    assert!(!control_enabled(None));
+    let mut config = FullConfigType::default();
+    assert!(!control_enabled(Some(&config)), "unset is off");
+    config.settings.tmux_control = Some(false);
+    assert!(!control_enabled(Some(&config)));
+    config.settings.tmux_control = Some(true);
+    assert!(control_enabled(Some(&config)));
 }

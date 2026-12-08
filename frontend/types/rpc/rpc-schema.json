@@ -435,6 +435,25 @@
     }
   },
   {
+    "command": "agent.modelChoice",
+    "request": "agentmux_srv_core::backend::rpc_types::agent::CommandAgentModelChoiceData",
+    "requestName": "CommandAgentModelChoiceData",
+    "requestTs": {
+      "imports": [
+        "CommandAgentModelChoiceData"
+      ],
+      "name": "CommandAgentModelChoiceData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::agent::CommandAgentModelChoiceResult",
+    "responseName": "CommandAgentModelChoiceResult",
+    "responseTs": {
+      "imports": [
+        "CommandAgentModelChoiceResult"
+      ],
+      "name": "CommandAgentModelChoiceResult"
+    }
+  },
+  {
     "command": "agent.move-here",
     "request": "agentmux_srv_core::backend::rpc_types::agent::CommandAgentMoveHereData",
     "requestName": "CommandAgentMoveHereData",
@@ -1545,6 +1564,25 @@
         "AgentShutdownNowResult"
       ],
       "name": "AgentShutdownNowResult"
+    }
+  },
+  {
+    "command": "agentshutdownpreview",
+    "request": "agentmux_srv_core::backend::rpc_types::agent_quit::CommandAgentShutdownPreviewData",
+    "requestName": "CommandAgentShutdownPreviewData",
+    "requestTs": {
+      "imports": [
+        "CommandAgentShutdownPreviewData"
+      ],
+      "name": "CommandAgentShutdownPreviewData"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
     }
   },
   {
@@ -2800,6 +2838,306 @@
         "CaptureMaskReportResult"
       ],
       "name": "CaptureMaskReportResult"
+    }
+  },
+  {
+    "command": "chat.addmember",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatAddMemberData",
+    "requestName": "CommandChatAddMemberData",
+    "requestTs": {
+      "imports": [
+        "CommandChatAddMemberData"
+      ],
+      "name": "CommandChatAddMemberData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatConversation",
+    "responseName": "ChatConversation",
+    "responseTs": {
+      "imports": [
+        "ChatConversation"
+      ],
+      "name": "ChatConversation"
+    }
+  },
+  {
+    "command": "chat.create",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatCreateData",
+    "requestName": "CommandChatCreateData",
+    "requestTs": {
+      "imports": [
+        "CommandChatCreateData"
+      ],
+      "name": "CommandChatCreateData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatConversation",
+    "responseName": "ChatConversation",
+    "responseTs": {
+      "imports": [
+        "ChatConversation"
+      ],
+      "name": "ChatConversation"
+    }
+  },
+  {
+    "command": "chat.delete",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatDeleteData",
+    "requestName": "CommandChatDeleteData",
+    "requestTs": {
+      "imports": [
+        "CommandChatDeleteData"
+      ],
+      "name": "CommandChatDeleteData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatMessage",
+    "responseName": "ChatMessage",
+    "responseTs": {
+      "imports": [
+        "ChatMessage"
+      ],
+      "name": "ChatMessage"
+    }
+  },
+  {
+    "command": "chat.edit",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatEditData",
+    "requestName": "CommandChatEditData",
+    "requestTs": {
+      "imports": [
+        "CommandChatEditData"
+      ],
+      "name": "CommandChatEditData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatMessage",
+    "responseName": "ChatMessage",
+    "responseTs": {
+      "imports": [
+        "ChatMessage"
+      ],
+      "name": "ChatMessage"
+    }
+  },
+  {
+    "command": "chat.list",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatListData",
+    "requestName": "CommandChatListData",
+    "requestTs": {
+      "imports": [
+        "CommandChatListData"
+      ],
+      "name": "CommandChatListData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatListResult",
+    "responseName": "ChatListResult",
+    "responseTs": {
+      "imports": [
+        "ChatListResult"
+      ],
+      "name": "ChatListResult"
+    }
+  },
+  {
+    "command": "chat.markread",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatMarkReadData",
+    "requestName": "CommandChatMarkReadData",
+    "requestTs": {
+      "imports": [
+        "CommandChatMarkReadData"
+      ],
+      "name": "CommandChatMarkReadData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatUnread",
+    "responseName": "ChatUnread",
+    "responseTs": {
+      "imports": [
+        "ChatUnread"
+      ],
+      "name": "ChatUnread"
+    }
+  },
+  {
+    "command": "chat.message",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatMessageData",
+    "requestName": "CommandChatMessageData",
+    "requestTs": {
+      "imports": [
+        "CommandChatMessageData"
+      ],
+      "name": "CommandChatMessageData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatMessage",
+    "responseName": "ChatMessage",
+    "responseTs": {
+      "imports": [
+        "ChatMessage"
+      ],
+      "name": "ChatMessage"
+    }
+  },
+  {
+    "command": "chat.mute",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatMuteData",
+    "requestName": "CommandChatMuteData",
+    "requestTs": {
+      "imports": [
+        "CommandChatMuteData"
+      ],
+      "name": "CommandChatMuteData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatConversation",
+    "responseName": "ChatConversation",
+    "responseTs": {
+      "imports": [
+        "ChatConversation"
+      ],
+      "name": "ChatConversation"
+    }
+  },
+  {
+    "command": "chat.post",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatPostData",
+    "requestName": "CommandChatPostData",
+    "requestTs": {
+      "imports": [
+        "CommandChatPostData"
+      ],
+      "name": "CommandChatPostData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatMessage",
+    "responseName": "ChatMessage",
+    "responseTs": {
+      "imports": [
+        "ChatMessage"
+      ],
+      "name": "ChatMessage"
+    }
+  },
+  {
+    "command": "chat.presence",
+    "request": "agentmux_srv_core::backend::chat::presence::CommandChatPresenceData",
+    "requestName": "CommandChatPresenceData",
+    "requestTs": {
+      "imports": [
+        "CommandChatPresenceData"
+      ],
+      "name": "CommandChatPresenceData"
+    },
+    "response": "agentmux_srv_core::backend::chat::presence::ChatPresenceResult",
+    "responseName": "ChatPresenceResult",
+    "responseTs": {
+      "imports": [
+        "ChatPresenceResult"
+      ],
+      "name": "ChatPresenceResult"
+    }
+  },
+  {
+    "command": "chat.react",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatReactData",
+    "requestName": "CommandChatReactData",
+    "requestTs": {
+      "imports": [
+        "CommandChatReactData"
+      ],
+      "name": "CommandChatReactData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatMessage",
+    "responseName": "ChatMessage",
+    "responseTs": {
+      "imports": [
+        "ChatMessage"
+      ],
+      "name": "ChatMessage"
+    }
+  },
+  {
+    "command": "chat.read",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatReadData",
+    "requestName": "CommandChatReadData",
+    "requestTs": {
+      "imports": [
+        "CommandChatReadData"
+      ],
+      "name": "CommandChatReadData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatReadResult",
+    "responseName": "ChatReadResult",
+    "responseTs": {
+      "imports": [
+        "ChatReadResult"
+      ],
+      "name": "ChatReadResult"
+    }
+  },
+  {
+    "command": "chat.removemember",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatRemoveMemberData",
+    "requestName": "CommandChatRemoveMemberData",
+    "requestTs": {
+      "imports": [
+        "CommandChatRemoveMemberData"
+      ],
+      "name": "CommandChatRemoveMemberData"
+    },
+    "response": "core::option::Option<agentmux_srv_core::backend::chat::types::ChatConversation>",
+    "responseName": "core::option::Option<agentmux_srv_core::backend::chat::types::ChatConversation>",
+    "responseTs": {
+      "imports": [
+        "ChatConversation"
+      ],
+      "name": "ChatConversation | null"
+    }
+  },
+  {
+    "command": "chat.search",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatSearchData",
+    "requestName": "CommandChatSearchData",
+    "requestTs": {
+      "imports": [
+        "CommandChatSearchData"
+      ],
+      "name": "CommandChatSearchData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatSearchResult",
+    "responseName": "ChatSearchResult",
+    "responseTs": {
+      "imports": [
+        "ChatSearchResult"
+      ],
+      "name": "ChatSearchResult"
+    }
+  },
+  {
+    "command": "chat.setpresence",
+    "request": "agentmux_srv_core::backend::chat::presence::CommandChatSetPresenceData",
+    "requestName": "CommandChatSetPresenceData",
+    "requestTs": {
+      "imports": [
+        "CommandChatSetPresenceData"
+      ],
+      "name": "CommandChatSetPresenceData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
+    "command": "chat.typing",
+    "request": "agentmux_srv_core::backend::chat::presence::CommandChatTypingData",
+    "requestName": "CommandChatTypingData",
+    "requestTs": {
+      "imports": [
+        "CommandChatTypingData"
+      ],
+      "name": "CommandChatTypingData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
     }
   },
   {
@@ -6993,6 +7331,234 @@
         "PaneTabEditResult"
       ],
       "name": "PaneTabEditResult"
+    }
+  },
+  {
+    "command": "people.atlas_publish",
+    "request": "agentmux_srv::server::people_atlas::CommandPeopleAtlasPublishData",
+    "requestName": "CommandPeopleAtlasPublishData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleAtlasPublishData"
+      ],
+      "name": "CommandPeopleAtlasPublishData"
+    },
+    "response": "agentmux_srv::server::people_atlas::PeopleAtlasPublishResult",
+    "responseName": "PeopleAtlasPublishResult",
+    "responseTs": {
+      "imports": [
+        "PeopleAtlasPublishResult"
+      ],
+      "name": "PeopleAtlasPublishResult"
+    }
+  },
+  {
+    "command": "people.audit_preview",
+    "request": "agentmux_srv::server::people_audit::CommandPeopleAuditPreviewData",
+    "requestName": "CommandPeopleAuditPreviewData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleAuditPreviewData"
+      ],
+      "name": "CommandPeopleAuditPreviewData"
+    },
+    "response": "agentmux_srv_core::backend::people_audit::SharedAuditPage",
+    "responseName": "SharedAuditPage",
+    "responseTs": {
+      "imports": [
+        "SharedAuditPage"
+      ],
+      "name": "SharedAuditPage"
+    }
+  },
+  {
+    "command": "people.get",
+    "request": "agentmux_srv::server::people::CommandPeoplePersonData",
+    "requestName": "CommandPeoplePersonData",
+    "requestTs": {
+      "imports": [
+        "CommandPeoplePersonData"
+      ],
+      "name": "CommandPeoplePersonData"
+    },
+    "response": "agentmux_srv::server::people::PeopleGetResult",
+    "responseName": "PeopleGetResult",
+    "responseTs": {
+      "imports": [
+        "PeopleGetResult"
+      ],
+      "name": "PeopleGetResult"
+    }
+  },
+  {
+    "command": "people.grant",
+    "request": "agentmux_srv::server::people::CommandPeopleGrantData",
+    "requestName": "CommandPeopleGrantData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleGrantData"
+      ],
+      "name": "CommandPeopleGrantData"
+    },
+    "response": "agentmux_srv::server::people::PeopleGrantResult",
+    "responseName": "PeopleGrantResult",
+    "responseTs": {
+      "imports": [
+        "PeopleGrantResult"
+      ],
+      "name": "PeopleGrantResult"
+    }
+  },
+  {
+    "command": "people.list",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv::server::people::PeopleListResult",
+    "responseName": "PeopleListResult",
+    "responseTs": {
+      "imports": [
+        "PeopleListResult"
+      ],
+      "name": "PeopleListResult"
+    }
+  },
+  {
+    "command": "people.merge",
+    "request": "agentmux_srv::server::people::CommandPeopleMergeData",
+    "requestName": "CommandPeopleMergeData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleMergeData"
+      ],
+      "name": "CommandPeopleMergeData"
+    },
+    "response": "agentmux_srv::server::people::PeopleDoneResult",
+    "responseName": "PeopleDoneResult",
+    "responseTs": {
+      "imports": [
+        "PeopleDoneResult"
+      ],
+      "name": "PeopleDoneResult"
+    }
+  },
+  {
+    "command": "people.remove",
+    "request": "agentmux_srv::server::people::CommandPeoplePersonData",
+    "requestName": "CommandPeoplePersonData",
+    "requestTs": {
+      "imports": [
+        "CommandPeoplePersonData"
+      ],
+      "name": "CommandPeoplePersonData"
+    },
+    "response": "agentmux_srv::server::people::PeopleDoneResult",
+    "responseName": "PeopleDoneResult",
+    "responseTs": {
+      "imports": [
+        "PeopleDoneResult"
+      ],
+      "name": "PeopleDoneResult"
+    }
+  },
+  {
+    "command": "people.rename",
+    "request": "agentmux_srv::server::people::CommandPeopleRenameData",
+    "requestName": "CommandPeopleRenameData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleRenameData"
+      ],
+      "name": "CommandPeopleRenameData"
+    },
+    "response": "agentmux_srv::server::people::PeopleDoneResult",
+    "responseName": "PeopleDoneResult",
+    "responseTs": {
+      "imports": [
+        "PeopleDoneResult"
+      ],
+      "name": "PeopleDoneResult"
+    }
+  },
+  {
+    "command": "people.restore",
+    "request": "agentmux_srv::server::people::CommandPeopleShareData",
+    "requestName": "CommandPeopleShareData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleShareData"
+      ],
+      "name": "CommandPeopleShareData"
+    },
+    "response": "agentmux_srv::server::people::PeopleDoneResult",
+    "responseName": "PeopleDoneResult",
+    "responseTs": {
+      "imports": [
+        "PeopleDoneResult"
+      ],
+      "name": "PeopleDoneResult"
+    }
+  },
+  {
+    "command": "people.revoke",
+    "request": "agentmux_srv::server::people::CommandPeopleShareData",
+    "requestName": "CommandPeopleShareData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleShareData"
+      ],
+      "name": "CommandPeopleShareData"
+    },
+    "response": "agentmux_srv::server::people::PeopleDoneResult",
+    "responseName": "PeopleDoneResult",
+    "responseTs": {
+      "imports": [
+        "PeopleDoneResult"
+      ],
+      "name": "PeopleDoneResult"
+    }
+  },
+  {
+    "command": "people.shared",
+    "request": "agentmux_srv::server::people::CommandPeopleSharedData",
+    "requestName": "CommandPeopleSharedData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleSharedData"
+      ],
+      "name": "CommandPeopleSharedData"
+    },
+    "response": "agentmux_srv::server::people::PeopleSharedResult",
+    "responseName": "PeopleSharedResult",
+    "responseTs": {
+      "imports": [
+        "PeopleSharedResult"
+      ],
+      "name": "PeopleSharedResult"
+    }
+  },
+  {
+    "command": "people.split",
+    "request": "agentmux_srv::server::people::CommandPeopleMergeData",
+    "requestName": "CommandPeopleMergeData",
+    "requestTs": {
+      "imports": [
+        "CommandPeopleMergeData"
+      ],
+      "name": "CommandPeopleMergeData"
+    },
+    "response": "agentmux_srv::server::people::PeopleDoneResult",
+    "responseName": "PeopleDoneResult",
+    "responseTs": {
+      "imports": [
+        "PeopleDoneResult"
+      ],
+      "name": "PeopleDoneResult"
     }
   },
   {

@@ -1,0 +1,57 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const harness = vi.hoisted(() => {
+    const decide = vi.fn((_id: string, _approve: boolean) => Promise.resolve());
+    const row = {
+        approval_id: "ap-1",
+        block_id: "blk",
+        origin: "https://pulse.example",
+        realm: "Secure Area",
+        is_proxy: false,
+        masked_username: "al***",
+        first_use: false,
+    };
+    return { decide, row, pending: vi.fn(() => Promise.resolve([row])) };
+});
+
+vi.mock("@/util/app-api", () => ({
+    getApi: () => ({
+        listen: () => Promise.resolve(() => {}),
+        approvals: {
+            decideCredential: (id: string, approve: boolean) => harness.decide(id, approve),
+            pendingCredential: () => harness.pending(),
+        },
+    }),
+}));
+
+import { BrowserCredentialApproval } from "./browser-credential-approval";
+
+afterEach(() => {
+    cleanup();
+    harness.decide.mockClear();
+});
+
+describe("BrowserCredentialApproval", () => {
+    it("draws the question inside the pane, marked so an agent cannot press it", async () => {
+        const { container } = render(() => <BrowserCredentialApproval blockId="blk" />);
+        expect(await screen.findByText(/says: Secure Area/)).toBeTruthy();
+        const panel = container.querySelector("[data-operator-only]");
+        expect(panel).toBeTruthy();
+        expect(panel?.textContent).toContain("https://pulse.example");
+        expect(panel?.textContent).toContain("al***");
+        expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
+        expect(container.querySelector(".credential-approval-window")).toBeNull();
+    });
+
+    it("denies from Escape", async () => {
+        render(() => <BrowserCredentialApproval blockId="blk" />);
+        await screen.findByRole("button", { name: "Deny" });
+        fireEvent.keyDown(screen.getByRole("group"), { key: "Escape" });
+        expect(harness.decide).toHaveBeenCalledWith("ap-1", false);
+    });
+});

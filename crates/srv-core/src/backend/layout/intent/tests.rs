@@ -147,6 +147,52 @@ fn split_vertical_in_a_row_wraps_the_target_in_a_column() {
     assert_eq!(root.children[1].flex_direction, FlexDirection::Column);
 }
 
+/// A pane opened beside another with no fraction (an agent spawning a worker) weighs what its target does. With a
+/// fixed default weight of 10 against a target whose weight had drifted to 2.826, the target was left 22% of the slot,
+/// under its floor, and the borders beside it stopped moving (RCA_PANE_RESIZE_STUCK_IN_ONE_TAB_2026_12_07.md).
+#[test]
+fn split_with_no_fraction_gives_the_new_pane_the_targets_weight() {
+    let mut drifted = leaf("b", "bb");
+    drifted.size = 2.826;
+    let mut tree = Some(branch("r", FlexDirection::Column, vec![leaf("a", "ba"), drifted]));
+    apply(
+        &mut tree,
+        LayoutIntent::SplitHorizontal {
+            target_node_id: "b".into(),
+            new_node: leaf("n", "bn"),
+            position: SplitPosition::After,
+            size_fraction: None,
+            focused: false,
+        },
+    )
+    .unwrap();
+    let group = derive_node_id(ACTION, 1);
+    let root = tree.as_ref().unwrap();
+    assert_eq!(root.children[1].id, group);
+    assert_eq!(root.children[1].size, 2.826, "the group keeps the footprint the target had");
+    assert_eq!(root.children[1].children[0].size, 2.826);
+    assert_eq!(root.children[1].children[1].size, 2.826, "equal shares, not 10 against 2.826");
+}
+
+#[test]
+fn split_with_no_fraction_in_a_parent_of_the_same_direction_splices_at_the_targets_weight() {
+    let mut tree = three_in_a_row();
+    tree.as_mut().unwrap().children[1].size = 4.0;
+    apply(
+        &mut tree,
+        LayoutIntent::SplitHorizontal {
+            target_node_id: "b".into(),
+            new_node: leaf("n", "bn"),
+            position: SplitPosition::After,
+            size_fraction: None,
+            focused: false,
+        },
+    )
+    .unwrap();
+    let sizes: Vec<f32> = tree.as_ref().unwrap().children.iter().map(|c| c.size).collect();
+    assert_eq!(sizes, [10.0, 4.0, 4.0, 10.0]);
+}
+
 #[test]
 fn split_of_the_root_leaf_wraps_the_root() {
     let mut tree = Some(leaf("a", "ba"));

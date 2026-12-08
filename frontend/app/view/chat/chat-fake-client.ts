@@ -1,0 +1,102 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// An in-memory ChatClient for tests (and for looking at the pane before the store is wired): conversations and messages
+// held in arrays, ids in order, a push on every post as the real store does.
+
+import { ChatRefusal, type ChatClient, type ChatPostRequest, type ChatReadQuery, type ChatSearchQuery } from "./chat-client";
+import { matchesQuery } from "./chat-search-model";
+import { CHAT_MAX_BODY, type ChatChanged, type ChatConversation, type ChatMessage, type ChatPrincipal } from "./chat-model";
+
+export interface FakeChat extends ChatClient {
+    conversations: ChatConversation[];
+    messages: Map<string, ChatMessage[]>;
+    /** The last id the pane marked read, per conversation. */
+    readUpTo: Map<string, string>;
+    /** What a person or an agent elsewhere does: stores the message, raises unread, pushes the event. */
+    arrive(message: Omit<ChatMessage, "id" | "state" | "deleted" | "reactions" | "created"> & Partial<ChatMessage>): ChatMessage;
+    /** Set to make the next post fail with this reason. */
+    refuseNext: string | null;
+    /** Set to make searches fail with this message. */
+    searchFails: string | null;
+    /** How many handlers listen. */
+    listeners(): number;
+}
+
+export const ME: ChatPrincipal = { kind: "person", id: "me", name: "You" };
+
+let counter = 0;
+const nextId = (): string => `01J${String(++counter).padStart(8, "0")}`;
+
+export function conversation(partial: Partial<ChatConversation> & Pick<ChatConversation, "id" | "name" | "kind">): ChatConversation {
+    return { unread: 0, mentions: 0, muted: false, last_message_at: 0, members: [], ...partial };
+}
+
+export function createFakeChat(conversations: ChatConversation[] = []): FakeChat {
+    const handlers = new Set<(e: ChatChanged) => void>();
+    const fake: FakeChat = {
+        conversations,
+        messages: new Map(),
+        readUpTo: new Map(),
+        refuseNext: null,
+        searchFails: null,
+        async whoami() {
+            return ME;
+        },
+        async list() {
+            return fake.conversations.map((c) => ({ ...c }));
+        },
+        async read(q: ChatReadQuery) {
+            const all = fake.messages.get(q.conversation) ?? [];
+            let page = all;
+            if (q.before) page = all.filter((m) => m.id < q.before!);
+            if (q.after) page = all.filter((m) => m.id > q.after!);
+            return page.slice(q.before || !q.after ? -q.limit : 0, q.after ? q.limit : undefined).map((m) => ({ ...m }));
+        },
+        async post(r: ChatPostRequest) {
+            if (fake.refuseNext) {
+                const why = fake.refuseNext;
+                fake.refuseNext = null;
+                throw new ChatRefusal(why);
+            }
+            if (r.body.length > CHAT_MAX_BODY) throw new ChatRefusal("too long");
+            return fake.arrive({ conversation: r.conversation, author: ME, body: r.body, reply_to: r.reply_to, client_id: r.client_id, state: "delivered" });
+        },
+        async search(q: ChatSearchQuery) {
+            if (fake.searchFails) throw new Error(fake.searchFails);
+            const hits = (fake.messages.get(q.conversation) ?? [])
+                .filter((m) => !m.deleted && matchesQuery(m.body, q.query) && (!q.before || m.id < q.before))
+                .reverse();
+            return { messages: hits.slice(0, q.limit).map((m) => ({ ...m })), has_more: hits.length > q.limit };
+        },
+        async markRead(conversation, upTo) {
+            fake.readUpTo.set(conversation, upTo);
+            const c = fake.conversations.find((x) => x.id === conversation);
+            if (c) {
+                const list = fake.messages.get(conversation) ?? [];
+                c.unread = list.filter((m) => m.id > upTo && m.author.id !== ME.id).length;
+                c.mentions = Math.min(c.mentions, c.unread);
+            }
+        },
+        subscribe(handler) {
+            handlers.add(handler);
+            return () => handlers.delete(handler);
+        },
+        arrive(partial) {
+            const message: ChatMessage = { id: nextId(), state: "delivered", deleted: false, reactions: [], created: Date.now(), ...partial };
+            const list = fake.messages.get(message.conversation) ?? [];
+            list.push(message);
+            fake.messages.set(message.conversation, list);
+            const c = fake.conversations.find((x) => x.id === message.conversation);
+            if (c) {
+                c.last_message_at = message.created;
+                if (message.author.id !== ME.id) c.unread += 1;
+            }
+            const event: ChatChanged = { conversation: message.conversation, message: { ...message }, unread: c?.unread ?? 0, mentions: c?.mentions ?? 0 };
+            for (const h of [...handlers]) h(event);
+            return { ...message };
+        },
+        listeners: () => handlers.size,
+    };
+    return fake;
+}

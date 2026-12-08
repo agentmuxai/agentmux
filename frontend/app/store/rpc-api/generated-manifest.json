@@ -158,6 +158,10 @@
             "method": "AgentShutdownCommand"
         },
         {
+            "command": "agentshutdownpreview",
+            "method": "AgentShutdownPreviewCommand"
+        },
+        {
             "command": "agentshutdownnow",
             "method": "AgentShutdownNowCommand"
         },
@@ -184,6 +188,70 @@
         {
             "command": "agentwithdraw",
             "method": "AgentWithdrawCommand"
+        },
+        {
+            "command": "chat.list",
+            "method": "ChatListCommand"
+        },
+        {
+            "command": "chat.create",
+            "method": "ChatCreateCommand"
+        },
+        {
+            "command": "chat.read",
+            "method": "ChatReadCommand"
+        },
+        {
+            "command": "chat.message",
+            "method": "ChatMessageCommand"
+        },
+        {
+            "command": "chat.search",
+            "method": "ChatSearchCommand"
+        },
+        {
+            "command": "chat.post",
+            "method": "ChatPostCommand"
+        },
+        {
+            "command": "chat.markread",
+            "method": "ChatMarkReadCommand"
+        },
+        {
+            "command": "chat.edit",
+            "method": "ChatEditCommand"
+        },
+        {
+            "command": "chat.delete",
+            "method": "ChatDeleteCommand"
+        },
+        {
+            "command": "chat.react",
+            "method": "ChatReactCommand"
+        },
+        {
+            "command": "chat.mute",
+            "method": "ChatMuteCommand"
+        },
+        {
+            "command": "chat.addmember",
+            "method": "ChatAddMemberCommand"
+        },
+        {
+            "command": "chat.removemember",
+            "method": "ChatRemoveMemberCommand"
+        },
+        {
+            "command": "chat.typing",
+            "method": "ChatTypingCommand"
+        },
+        {
+            "command": "chat.presence",
+            "method": "ChatPresenceCommand"
+        },
+        {
+            "command": "chat.setpresence",
+            "method": "ChatSetPresenceCommand"
         },
         {
             "command": "agent.open",
@@ -2021,6 +2089,10 @@
             "opts": "{ timeout: 120000, ...opts }"
         },
         {
+            "command": "agent.modelChoice",
+            "method": "AgentModelChoiceCommand"
+        },
+        {
             "command": "agent.spend",
             "method": "AgentSpendCommand"
         },
@@ -2166,6 +2238,55 @@
             "command": "wsllist",
             "method": "WslListCommand",
             "send": "null"
+        },
+        {
+            "command": "people.list",
+            "method": "PeopleListCommand",
+            "send": "null"
+        },
+        {
+            "command": "people.get",
+            "method": "PeopleGetCommand"
+        },
+        {
+            "command": "people.grant",
+            "method": "PeopleGrantCommand"
+        },
+        {
+            "command": "people.revoke",
+            "method": "PeopleRevokeCommand"
+        },
+        {
+            "command": "people.restore",
+            "method": "PeopleRestoreCommand"
+        },
+        {
+            "command": "people.rename",
+            "method": "PeopleRenameCommand"
+        },
+        {
+            "command": "people.remove",
+            "method": "PeopleRemoveCommand"
+        },
+        {
+            "command": "people.merge",
+            "method": "PeopleMergeCommand"
+        },
+        {
+            "command": "people.split",
+            "method": "PeopleSplitCommand"
+        },
+        {
+            "command": "people.atlas_publish",
+            "method": "PeopleAtlasPublishCommand"
+        },
+        {
+            "command": "people.audit_preview",
+            "method": "PeopleAuditPreviewCommand"
+        },
+        {
+            "command": "people.shared",
+            "method": "PeopleSharedCommand"
         }
     ]
 }

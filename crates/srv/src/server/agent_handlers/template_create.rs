@@ -25,12 +25,12 @@ use super::template::{former_name_of_another, name_taken};
 /// the new agent's first spawn found no link, refused with "no credentials", and nothing started it again
 /// once the link landed, while Accounts already counted the agent as using the account. The same race
 /// `inherit_source_account_links` closes for a fork. Best-effort: a failure is logged and leaves the agent
-/// unbound, as before.
-fn link_new_agent_account(id_store: &Store, identity_store: &Store, broker: &Broker, def: &AgentDefinition, chosen: &str) {
+/// unbound, as before. Returns the id of the account it linked, `None` when it linked none.
+fn link_new_agent_account(id_store: &Store, identity_store: &Store, broker: &Broker, def: &AgentDefinition, chosen: &str) -> Option<String> {
     use crate::backend::providers::resolve_provider_alias;
     let provider = resolve_provider_alias(&def.provider);
     if provider.is_empty() {
-        return;
+        return None;
     }
     let same_provider = |a: &IdentityAccount| resolve_provider_alias(&a.provider) == provider;
     let chosen = chosen.trim();
@@ -39,25 +39,29 @@ fn link_new_agent_account(id_store: &Store, identity_store: &Store, broker: &Bro
             Ok(all) => all.into_iter().filter(same_provider),
             Err(e) => {
                 tracing::warn!(target: "identity", agent = %def.id, error = %e, "agentdefcreatefromtemplate: could not read the accounts; the new agent starts unbound");
-                return;
+                return None;
             }
         };
         match (mine.next(), mine.next()) {
             (Some(only), None) => only,
-            _ => return,
+            _ => return None,
         }
     } else {
         match id_store.identity_get(chosen) {
             Ok(Some(a)) if same_provider(&a) => a,
-            _ => return,
+            _ => return None,
         }
     };
     match identity_store.agent_identity_link(&def.id, &account.id, &def.provider) {
         Ok(()) => {
             tracing::info!(target: "identity", agent = %def.id, provider = %provider, "agentdefcreatefromtemplate: new agent linked to its account");
             broker.publish_event_for::<crate::backend::mps_events::AgentIdentitiesChanged>(&def.id, &(), vec![], 0);
+            Some(account.id)
         }
-        Err(e) => tracing::warn!(target: "identity", agent = %def.id, account_id = %account.id, error = %e, "agentdefcreatefromtemplate: could not link the new agent to its account"),
+        Err(e) => {
+            tracing::warn!(target: "identity", agent = %def.id, account_id = %account.id, error = %e, "agentdefcreatefromtemplate: could not link the new agent to its account");
+            None
+        }
     }
 }
 
@@ -94,20 +98,24 @@ pub(crate) fn create_from_template(
             .map_err(|e| format!("agentdefcreatefromtemplate: bundles: {e}"))?;
     }
 
-    // The stub instance that makes the agent visible in My Agents (`make_stub_idempotent`, as `agent.define` writes
+    // The account first: the stub carries it, because a My Agents list filtered to an account matches on the row's
+    // `identity_id`, and a stub without it is left out of that list until the agent's first launch.
+    let account = link_new_agent_account(id_store, identity_store, broker, &new_def, cmd.identity_id.as_deref().unwrap_or(""));
+
+    // The stub instance that makes the agent visible in My Agents (`make_stub_for_account`, as `agent.define` writes
     // it). The picker launches right after creating, but `Agents create` does not, and a definition alone is not a
     // row `ListRecentSessions` lists. Best-effort: the definition is committed, so a failed stub only means the agent
     // appears at its first launch.
-    if let Err(e) = crate::server::app_api::agent_define::make_stub_idempotent(
+    if let Err(e) = crate::server::app_api::agent_define::make_stub_for_account(
         mstore,
         &new_def.id,
         &new_def.name,
         agentmux_common::time::now_ms(),
+        account.as_deref().unwrap_or(""),
     ) {
         tracing::warn!(agent = %new_def.id, error = %e, "agentdefcreatefromtemplate: the stub instance failed; the agent appears at its first launch");
     }
 
-    link_new_agent_account(id_store, identity_store, broker, &new_def, cmd.identity_id.as_deref().unwrap_or(""));
     broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
 
     let resp = AgentDefCreateFromTemplateResult {

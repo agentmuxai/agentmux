@@ -28,7 +28,6 @@ export const PANE_OPEN_VIEWS = new Set(["editor", "term", "browser", "sysinfo", 
 
 /** The widgets a scene opens the way a person does (label and icon from the app's widget list). */
 export const WIDGETS = {
-    memory: { label: "Memory", icon: "brain" },
     kanban: { label: "Kanban", icon: "table-columns" },
     audit: { label: "Audit", icon: "list-check" },
     connectors: { label: "Connectors", icon: "plug" },
@@ -52,6 +51,8 @@ export const SCENES = [
         keep: ["swarm"],
         panes: [
             { key: "editor", view: "editor", open: { file: "{ROOT}/acme-web/src/components/Header.tsx" }, split: { of: "agents", dir: "right" } },
+            // A browser pane's page is a native view that a screenshot of the app does not include; the runner captures the page's own
+            // target and lays it over the pane (shots.mjs, compositeBrowserPanes).
             { key: "browser", view: "browser", open: { url: siteUrl("shop.html") }, split: { of: "editor", dir: "right" } },
             { key: "terminal", view: "term", open: { cwd: "{ROOT}/acme-web" }, split: { of: "editor", dir: "down" }, run: "node tools/test-output.js" },
         ],
@@ -64,17 +65,19 @@ export const SCENES = [
         title: "Research: which job queue should the shop use?",
         project: "acme-orders",
         scenario:
-            "Three agents compare three open-source job queues for a shop's order processing: one reads each queue's documentation, one fills in the comparison table in the team's notes, one benchmarks them. Two documentation pages are open in browser panes and the notes in the editor; Memory holds the note the agents read again after a restart, and the picker is the one the agents were started from.",
+            "Three agents compare three open-source job queues for a shop's order processing: one reads each queue's documentation, one fills in the comparison table in the team's notes, one benchmarks them. One documentation page is open in a browser, another and the notes in editor panes; the docs folder is open in Files, and the picker is the one the agents were started from.",
         agents: ["sources-reader", "compare-writer", "bench-runner"],
         keep: [],
         picker: true,
         panes: [
+            // One documentation page in a browser and one as Markdown in an editor (a browser pane's page is laid over the pane by the
+            // runner, shots.mjs compositeBrowserPanes).
             { key: "browser-a", view: "browser", open: { url: siteUrl("queue-a.html") }, split: { of: "agents", dir: "right" } },
-            { key: "browser-b", view: "browser", open: { url: siteUrl("queue-b.html") }, split: { of: "browser-a", dir: "right" } },
-            { key: "editor", view: "editor", open: { file: "{ROOT}/acme-orders/notes.md" }, split: { of: "browser-b", dir: "right" } },
-            { key: "memory", view: "memory" },
+            { key: "doc-b", view: "editor", open: { file: "{ROOT}/acme-orders/docs/queue-b.md" }, split: { of: "browser-a", dir: "right" } },
+            { key: "editor", view: "editor", open: { file: "{ROOT}/acme-orders/notes.md" }, split: { of: "doc-b", dir: "right" } },
+            { key: "files", view: "files", open: { cwd: "{ROOT}/acme-orders/docs" }, split: { of: "bench-runner", dir: "right" } },
         ],
-        layout: ["picker | browser A | browser B | editor", "sources-reader | compare-writer | bench-runner | memory"],
+        layout: ["picker | browser (queue A docs) | doc B | notes", "sources-reader | compare-writer | bench-runner | files"],
         kanban: [],
     },
     {
@@ -87,13 +90,15 @@ export const SCENES = [
         agents: ["dep-auditor", "authz-reviewer", "fix-writer"],
         keep: [],
         panes: [
+            // The terminal sits under the agent that runs the audit and the patch under the agent that writes it, each in a whole column
+            // (the two used to share one column, which left each too narrow for a line of the patch).
             { key: "terminal", view: "term", open: { cwd: "{ROOT}/acme-web" }, split: { of: "agents", dir: "down" }, run: "node tools/audit-output.js" },
-            { key: "editor", view: "editor", open: { file: "{ROOT}/acme-web/fix-key.patch" }, split: { of: "terminal", dir: "right" } },
+            { key: "editor", view: "editor", open: { file: "{ROOT}/acme-web/fix-key.patch" }, split: { of: "fix-writer", dir: "down" } },
             { key: "kanban", view: "kanban" },
             { key: "audit", view: "audit" },
             { key: "connectors", view: "connectors" },
         ],
-        layout: ["dep-auditor | authz-reviewer | fix-writer (asks) | kanban (findings)", "terminal | editor (patch) | audit | connectors"],
+        layout: ["dep-auditor | authz-reviewer | fix-writer (asks) | kanban (findings) | audit", "terminal (under dep-auditor) | editor (patch, under fix-writer) | connectors"],
         kanban: [
             { title: "Committed API key in config/app.json", severity: "high", state: "fixing", agent: "fix-writer" },
             { title: "/admin/export has no session check", severity: "high", state: "open", agent: "authz-reviewer" },
@@ -109,15 +114,15 @@ export const SCENES = [
         title: "Migration: the ledger database, 13 to 16, in four slices",
         project: "acme-ledger",
         scenario:
-            "Four agents each own a slice of moving a ledger database to a new major version, in parallel: the migration and its dry run, the row-count comparison, the cutover plan and the rollback rehearsal. A two-by-two of agent panes at different stages, the migration in the editor, the slices on a board, and Swarm and Tower showing the load of that many agents.",
+            "Four agents each own a slice of moving a ledger database to a new major version, in parallel: the migration and its dry run, the row-count comparison, the cutover plan and the rollback rehearsal. A two-by-two of agent panes at different stages, the migration in the editor, the slices on a board, and Swarm and the migrations folder in Files beside them.",
         agents: ["schema-migrator", "data-checker", "rollout-planner", "rollback-tester"],
         keep: ["swarm"],
         panes: [
             { key: "editor", view: "editor", open: { file: "{ROOT}/acme-ledger/migrations/0001_ledger.sql" }, split: { of: "agents", dir: "right" } },
-            { key: "tower", view: "tower", split: { of: "editor", dir: "right" } },
+            { key: "files", view: "files", open: { cwd: "{ROOT}/acme-ledger/migrations" }, split: { of: "editor", dir: "right" } },
             { key: "kanban", view: "kanban" },
         ],
-        layout: ["schema-migrator | data-checker | editor | kanban", "rollout-planner | rollback-tester | tower | swarm"],
+        layout: ["schema-migrator | data-checker | editor | kanban", "rollout-planner | rollback-tester | files | swarm"],
         kanban: [
             { title: "Slice 1: write and dry-run the migration", state: "progress", agent: "schema-migrator" },
             { title: "Slice 2: compare row counts before and after", state: "progress", agent: "data-checker" },

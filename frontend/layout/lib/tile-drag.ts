@@ -42,7 +42,16 @@ export function watchWindowExit(model: LayoutModel, nodeId: string): () => void 
     return stop;
 }
 
+/**
+ * Whether the red place still said a release tears off when the source let go. pragmatic-dnd runs the source's onDrop
+ * before the drop targets' (make-adapter.js), and the source's ends the drag (`activeDrag`, which `tearOffOffered`
+ * reads): by the time a pane's drop handler runs the layout no longer says so, and the handler needs what it said.
+ */
+let offeredAtRelease = false;
+export const tearOffOfferedAtRelease = (): boolean => offeredAtRelease;
+
 export function startTileDrag(node: LayoutNode, model: LayoutModel): void {
+    offeredAtRelease = false;
     stopWindowWatch?.();
     stopWindowWatch = watchWindowExit(model, node.id);
     const tabId = model.tabAtom()?.oid;
@@ -65,6 +74,7 @@ export function startTileDrag(node: LayoutNode, model: LayoutModel): void {
  * only marked released; the end-of-drag cleanup ends it.
  */
 export function releaseTileDrag(model: LayoutModel): void {
+    offeredAtRelease = model.tearOffOffered();
     dragState.nodeId = null;
     dragState.layoutModel = null;
     dragState.node = null;

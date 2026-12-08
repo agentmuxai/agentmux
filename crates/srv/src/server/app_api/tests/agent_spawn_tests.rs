@@ -987,7 +987,7 @@ async fn a_created_agent_is_a_named_container_agent_with_its_limits_and_is_not_a
         cpus: Some("4".into()),
     });
     let own = account_of(&leader_account(&lead));
-    let body = create::make(&state, &leader, &template, "Naki Box", &placement, Some(&own), true).unwrap();
+    let body = create::make(&state, &leader, &template, "Naki Box", &placement, Some(&own), true).await.unwrap();
     assert_eq!(body["runtime"], "container");
     assert_eq!(body["container_image"], DEFAULT_DEVELOPER_IMAGE);
     assert_eq!(body["limits"], json!({ "memory_mb": "8192", "cpus": "4" }));
@@ -1003,7 +1003,7 @@ async fn a_created_agent_is_a_named_container_agent_with_its_limits_and_is_not_a
 
     // A second one with the same name is refused and leaves nothing.
     let before = definitions(&state);
-    let e = create::make(&state, &leader, &template, "Naki Box", &placement, Some(&own), true).unwrap_err();
+    let e = create::make(&state, &leader, &template, "Naki Box", &placement, Some(&own), true).await.unwrap_err();
     assert_eq!(e.status, StatusCode::CONFLICT, "{}", e.message);
     assert_eq!(definitions(&state), before);
 }
@@ -1014,7 +1014,7 @@ async fn a_created_agent_can_be_a_native_one_from_a_container_template() {
     let (lead, _, block_id) = seed_leader(&state, "claude", "host", json!({})).await;
     let leader = leader_in(&state, &lead, &block_id);
     let template = seed_template(&state, "Boxed", "container");
-    let body = create::make(&state, &leader, &template, "On The Host", &container::Placement::Native, None, true).unwrap();
+    let body = create::make(&state, &leader, &template, "On The Host", &container::Placement::Native, None, true).await.unwrap();
     assert_eq!(body["runtime"], "native");
     assert!(body["container_image"].is_null() && body["limits"].is_null());
     let made = state.mstore.agent_def_get(body["agent_id"].as_str().unwrap()).unwrap().unwrap();
@@ -1195,3 +1195,32 @@ async fn a_created_agent_on_a_route_is_checked_against_its_templates_harness() {
 
 #[path = "agent_import_tests.rs"]
 mod agent_import_tests;
+
+/// A worker that is taken back after its open went as far as a model-gateway token ends with no token: the rollback is the whole
+/// delete, not a shorter one.
+#[tokio::test]
+async fn a_worker_taken_back_after_its_open_holds_no_gateway_token() {
+    use crate::backend::model_gateway::{catalog::KEY_ROUTE_ID, token};
+    let state = test_state();
+    let (def, tab, _) = seed_leader(&state, "claude", "host", json!({})).await;
+    let fork = crate::server::agent_handlers::copy_definition(&state.mstore, &state.id_store, &state.identity_store, &def.id, "Lead 6", false).unwrap();
+    let minted = token::token_for(&fork.name, &fork.id, KEY_ROUTE_ID);
+    assert!(token::grant_for(&minted).is_some(), "the token is live before the rollback");
+    discard_worker(&state, &tab, &fork.id).await;
+    assert!(token::grant_for(&minted).is_none(), "the token ended with the worker");
+    assert!(state.mstore.agent_def_list().unwrap().iter().all(|d| d.id != fork.id));
+}
+
+/// The same for an agent whose set-up failed right after it was made.
+#[tokio::test]
+async fn an_agent_whose_set_up_failed_holds_no_gateway_token() {
+    use crate::backend::model_gateway::{catalog::KEY_ROUTE_ID, token};
+    let state = test_state();
+    let (def, _, _) = seed_leader(&state, "claude", "host", json!({})).await;
+    let made = crate::server::agent_handlers::copy_definition(&state.mstore, &state.id_store, &state.identity_store, &def.id, "Lead 7", false).unwrap();
+    let minted = token::token_for(&made.name, &made.id, KEY_ROUTE_ID);
+    assert!(token::grant_for(&minted).is_some());
+    create::discard_created(&state, &made.id).await;
+    assert!(token::grant_for(&minted).is_none(), "the token ended with the agent");
+    assert!(state.mstore.agent_def_list().unwrap().iter().all(|d| d.id != made.id));
+}

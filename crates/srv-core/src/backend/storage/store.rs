@@ -206,6 +206,7 @@ impl Store {
         super::work_boards::seed_main(&conn)?;
         super::job_runs::apply_schema(&conn)?;
         super::dreams::apply_schema(&conn)?;
+        conn.execute_batch(super::people::SCHEMA)?;
         Ok(conn.execute_batch(super::google_grants::SCHEMA)?)
     }
 
@@ -284,6 +285,7 @@ impl Store {
         super::job_runs::apply_schema(&conn)?;
         super::dreams::apply_schema(&conn)?;
         conn.execute_batch(super::google_grants::SCHEMA)?;
+        conn.execute_batch(super::people::SCHEMA)?;
         stamp_version(&conn, IDENTITY_STORE_SCHEMA_VERSION)?;
         Ok(Self {
             conn: super::timed_mutex::TimedMutex::new(conn, "objects"),

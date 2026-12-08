@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { AGENT_COMPACT_WINDOW_MS, compactionHistoryLines, latestCompaction, readAgentCompactAt } from "./compaction-hover";
+import { AGENT_COMPACT_WINDOW_MS, compactionHistoryLines, latestCompaction, readAgentCompactAt, selfCompactAt } from "./compaction-hover";
 
 const card = (id: string, timestamp: number) =>
     ({ type: "context_compacted", id, tokensBefore: 100_000, tokensAfter: 4_000, contextAfter: 30_000, timestamp, source: "real", trigger: "auto" }) as never;
@@ -33,8 +33,8 @@ describe("compactionHistoryLines", () => {
         expect(lines[0]).toMatch(/^Compacting now/);
     });
 
-    it("says there is none, once", () => {
-        expect(compactionHistoryLines({ last: null })).toEqual(["No compaction yet in this conversation."]);
+    it("says nothing when there is none", () => {
+        expect(compactionHistoryLines({ last: null })).toEqual([]);
     });
 });
 
@@ -48,9 +48,9 @@ describe("a compaction the agent scheduled itself", () => {
     });
 
     it("is still an unattributed /compact when none was sent, or the agent's was sent after it, or long before it", () => {
-        expect(compactionHistoryLines({ last: manual(at + 1_000), agentSentAt: null })[0]).toContain("a /compact, and the CLI does not say who ran it");
-        expect(compactionHistoryLines({ last: manual(at - 1_000), agentSentAt: at })[0]).toContain("a /compact, and the CLI does not say who ran it");
-        expect(compactionHistoryLines({ last: manual(at + AGENT_COMPACT_WINDOW_MS + 1), agentSentAt: at })[0]).toContain("a /compact, and the CLI does not say who ran it");
+        expect(compactionHistoryLines({ last: manual(at + 1_000), agentSentAt: null })[0]).toContain("a /compact");
+        expect(compactionHistoryLines({ last: manual(at - 1_000), agentSentAt: at })[0]).toContain("a /compact");
+        expect(compactionHistoryLines({ last: manual(at + AGENT_COMPACT_WINDOW_MS + 1), agentSentAt: at })[0]).toContain("a /compact");
     });
 
     it("never turns an automatic compaction into the agent's", () => {
@@ -68,5 +68,20 @@ describe("a compaction the agent scheduled itself", () => {
         expect(readAgentCompactAt({ "agent:compact_by_agent": { at: "soon" } })).toBeNull();
         expect(readAgentCompactAt({})).toBeNull();
         expect(readAgentCompactAt(undefined)).toBeNull();
+    });
+});
+
+describe("selfCompactAt", () => {
+    it("is the hint size for a Claude or Codex agent while the hint is on", () => {
+        expect(selfCompactAt("claude", true, 400_000)).toBe(400_000);
+        expect(selfCompactAt("codex", true, 150_000)).toBe(150_000);
+    });
+
+    it("is null when the hint is off, the size is unusable, or the agent is not offered the choice", () => {
+        expect(selfCompactAt("claude", false, 400_000)).toBeNull();
+        expect(selfCompactAt("claude", true, 0)).toBeNull();
+        expect(selfCompactAt("claude", true, "400000")).toBeNull();
+        expect(selfCompactAt("gemini", true, 400_000)).toBeNull();
+        expect(selfCompactAt(undefined, true, 400_000)).toBeNull();
     });
 });

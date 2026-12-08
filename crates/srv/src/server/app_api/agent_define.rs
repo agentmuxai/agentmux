@@ -82,6 +82,18 @@ pub(crate) fn make_stub_idempotent(
     name: &str,
     now: i64,
 ) -> Result<(String, bool), String> {
+    make_stub_for_account(mstore, def_id, name, now, "")
+}
+
+/// [`make_stub_idempotent`] for an agent created with an account: the row carries that account's id, so a My Agents
+/// list filtered to the account lists the agent before its first launch (the filter matches the row's `identity_id`).
+pub(crate) fn make_stub_for_account(
+    mstore: &crate::backend::storage::store::Store,
+    def_id: &str,
+    name: &str,
+    now: i64,
+    identity_id: &str,
+) -> Result<(String, bool), String> {
     if let Some(existing) = mstore
         .instance_get(def_id)
         .map_err(|e| format!("agent.define: read agent row: {e}"))?
@@ -102,7 +114,7 @@ pub(crate) fn make_stub_idempotent(
         started_at: now,
         ended_at: 0,
         created_at: now,
-        identity_id: String::new(),
+        identity_id: identity_id.to_string(),
         memory_id: String::new(),
         instance_name: name.to_string(),
         working_directory: String::new(),

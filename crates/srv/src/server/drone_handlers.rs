@@ -328,28 +328,32 @@ pub(crate) fn insert_run_placeholder(state: &AppState, run_id: &str, drone_id: &
 }
 
 /// A run's row follows its wait: `needs_attention` with the reason when a step needs an
-/// answer, `waiting` at a Wait block, `running` again once either is over. Any other event leaves the row alone.
+/// answer, `waiting` at a Wait block, `running` again once either is over. It keeps the steps current too: a step that
+/// starts or ends is saved with the row, so a run still going shows how far it has got. `current` is the status the row
+/// has now. Any other event leaves the row alone.
 async fn note_attention(
     mstore: &crate::backend::storage::store::Store,
     (run_id, drone_id, started_at): (&str, &str, i64),
     ev: &RunEvent,
     final_states: &tokio::sync::Mutex<HashMap<String, crate::drone::types::BlockState>>,
+    current: &mut (RunStatus, String),
 ) {
-    let (status, error) = match ev {
-        RunEvent::NeedsAttention { reason, .. } => (RunStatus::NeedsAttention, reason.clone()),
-        RunEvent::AttentionAnswered { .. } | RunEvent::WaitEnded { .. } => (RunStatus::Running, String::new()),
-        RunEvent::Waiting { .. } => (RunStatus::Waiting, String::new()),
+    match ev {
+        RunEvent::NeedsAttention { reason, .. } => *current = (RunStatus::NeedsAttention, reason.clone()),
+        RunEvent::AttentionAnswered { .. } | RunEvent::WaitEnded { .. } => *current = (RunStatus::Running, String::new()),
+        RunEvent::Waiting { .. } => *current = (RunStatus::Waiting, String::new()),
+        RunEvent::BlockStarted { .. } | RunEvent::BlockDone { .. } | RunEvent::BlockError { .. } => {}
         _ => return,
-    };
+    }
     let row = DroneRun {
         id: run_id.to_string(),
         drone_id: drone_id.to_string(),
-        status: status.as_str().to_string(),
+        status: current.0.as_str().to_string(),
         started_at,
         ended_at: 0,
         block_states: final_states.lock().await.clone(),
         output: String::new(),
-        error,
+        error: current.1.clone(),
     };
     if let Err(e) = mstore.drone_run_update(&row) {
         tracing::warn!(run_id, error = %e, "drone_run_update failed");
@@ -364,13 +368,16 @@ pub(crate) fn spawn_run_drain(
     drone_id: String,
     started_at: i64,
     ledger_run: Option<(Arc<crate::backend::jobs::RunLedger>, String)>,
+    reads_vault: bool,
 ) {
     let mstore_for_drain = state.mstore.clone();
     let broker_for_drain = state.broker.clone();
+    let state_for_chat = state.clone();
     let run_id_for_drain = handle.run_id.clone();
     let drone_id_for_drain = drone_id;
     tokio::spawn(async move {
         let mut last_status;
+        let mut on_row = (RunStatus::Running, String::new());
         let mut output = String::new();
         let mut error = String::new();
         while let Some(ev) = handle.events.recv().await {
@@ -432,6 +439,8 @@ pub(crate) fn spawn_run_drain(
                         "drone_run_update failed"
                     ),
                 }
+                // A drone that is a member of a chat conversation says there how the run ended.
+                crate::server::chat_drones::run_ended(&state_for_chat, &drone_id_for_drain, &run_id_for_drain, last_status, &output, &error, reads_vault);
                 if let Some((ledger, ledger_id)) = &ledger_run {
                     if last_status == RunStatus::Cancelled {
                         ledger.drone_stopped(ledger_id, &row.block_states, &row.error);
@@ -441,32 +450,27 @@ pub(crate) fn spawn_run_drain(
                 }
             }
             // A run that needs attention shows it in its row, and shows it is going again when answered.
-            note_attention(&mstore_for_drain, (&run_id_for_drain, &drone_id_for_drain, started_at), &ev, &handle.final_states).await;
+            note_attention(&mstore_for_drain, (&run_id_for_drain, &drone_id_for_drain, started_at), &ev, &handle.final_states, &mut on_row).await;
             broker_for_drain.publish_event_for::<crate::backend::mps_events::DroneRun>(&run_id_for_drain, &ev, vec![], 0);
         }
     });
 }
 
-/// What an agent's own `rundrone` call may start: the drones the Drone tool may fire (nothing that writes outside
-/// AgentMux, reads a Vault credential, runs a command or calls another drone), so approving a credential or a
-/// write stays the person's. The person's window is not asked. A drone that does not exist is left for the run
-/// to report.
+/// What an agent's own `rundrone` call may start: what the Drone tool's `fire` would start now (a graph the check finds nothing
+/// wrong with, a Vault key the agent may use, and a drone of its own that stays inside AgentMux or whose graph the person has let
+/// it run). Anything that would ask the person is the Drone tool's `fire`. The person's window is not asked. A drone that
+/// does not exist is left for the run to report.
 pub(crate) fn run_allowed_for(state: &AppState, ctx: &RpcContext, drone_id: &str) -> Result<(), String> {
-    if !matches!(actor_of(ctx), Actor::Agent(_)) {
-        return Ok(());
-    }
+    let Actor::Agent(agent) = actor_of(ctx) else { return Ok(()) };
     let Ok(Some(drone)) = state.id_store.drone_get(drone_id) else {
         return Ok(());
     };
-    if let Some(why) = crate::server::drone_agent::why_not_fireable(&drone) {
-        return Err(format!("FORBIDDEN: an agent can't run {:?}: {why}. A person runs it from the Drone pane", drone.name));
-    }
-    // A drone the agent made or was given runs now. Any other is the Drone tool's `fire`, which asks the person.
-    let Actor::Agent(agent) = actor_of(ctx) else { return Ok(()) };
-    match state.id_store.access_get(drone_id) {
-        Ok(access) if access.allows(&agent) => Ok(()),
-        _ => Err(format!(
-            "FORBIDDEN: {:?} is not yours and was not given to you. Use the Drone tool's fire: it asks the person, who has a few seconds to stop it",
+    // The uid its approvals are kept under; an agent the srv has no uid for has none, so it asks.
+    let uid = state.reactive_handler.get_agent(&agent).and_then(|a| a.uid).unwrap_or_default();
+    match crate::server::drone_agent::stand(state, (&uid, &agent), &drone)? {
+        crate::server::drone_agent::Stand::Now => Ok(()),
+        crate::server::drone_agent::Stand::Asks(_) => Err(format!(
+            "FORBIDDEN: an agent can't run {:?} from here: it is not yours, or it reaches outside AgentMux and the person has not let you run it. Use the Drone tool's fire: it asks the person, who has a few seconds to stop it",
             drone.name
         )),
     }
@@ -590,7 +594,9 @@ async fn launch_loaded(
         }
     });
 
-    spawn_run_drain(state, handle, drone_id, started_at, ledger_run);
+    // Whether the graph this run starts on reads a Vault entry, for what the run's text may be shown in.
+    let reads_vault = !crate::server::drone_agent::tree_entries(state, &wf.graph).is_empty();
+    spawn_run_drain(state, handle, drone_id, started_at, ledger_run, reads_vault);
 
     Ok(run_id)
 }
@@ -782,6 +788,73 @@ use agentmux_common::time::now_ms;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn a_step(status: &str) -> crate::drone::types::BlockState {
+        crate::drone::types::BlockState { status: status.to_string(), output: None, error: None, started_at: Some(1), completed_at: None }
+    }
+
+    /// A run still going shows the steps it has got through: the saved row follows each step that starts or ends, and keeps
+    /// the status it had (a run at a wait stays waiting while another step of it ends), so `Drone run` is not a stale snapshot.
+    #[tokio::test]
+    async fn a_run_that_is_still_going_has_its_steps_in_its_row() {
+        let state = crate::server::tests::test_state();
+        let def: DroneDefinition = serde_json::from_value(serde_json::json!({ "id": "", "name": "Two steps", "created_at": 0, "updated_at": 0 })).unwrap();
+        let drone = upsert_drone(&state, def).unwrap();
+        insert_run_placeholder(&state, "run-live", &drone.id, 1).unwrap();
+        assert!(state.mstore.drone_run_get("run-live").unwrap().unwrap().block_states.is_empty(), "nothing yet");
+
+        let states = tokio::sync::Mutex::new(HashMap::from([("first".to_string(), a_step("done")), ("second".to_string(), a_step("running"))]));
+        let ids = ("run-live", drone.id.as_str(), 1);
+        let mut on_row = (RunStatus::Running, String::new());
+        let started = RunEvent::BlockStarted { run_id: "run-live".into(), block_id: "second".into() };
+        note_attention(&state.mstore, ids, &started, &states, &mut on_row).await;
+        let row = state.mstore.drone_run_get("run-live").unwrap().unwrap();
+        assert_eq!(row.status, "running");
+        assert_eq!(row.block_states["first"].status, "done", "the step that ended is in the row");
+        assert_eq!(row.block_states["second"].status, "running", "and the one that is going");
+
+        // A step ends while the run waits: the row still says waiting, and has the step.
+        let waiting = RunEvent::Waiting { run_id: "run-live".into(), block_id: "second".into(), resume_at: None, on: None, key: None };
+        note_attention(&state.mstore, ids, &waiting, &states, &mut on_row).await;
+        states.lock().await.insert("third".to_string(), a_step("done"));
+        let done = RunEvent::BlockDone { run_id: "run-live".into(), block_id: "third".into(), output: serde_json::Value::Null };
+        note_attention(&state.mstore, ids, &done, &states, &mut on_row).await;
+        let row = state.mstore.drone_run_get("run-live").unwrap().unwrap();
+        assert_eq!(row.status, "waiting");
+        assert_eq!(row.block_states.len(), 3);
+        assert_eq!(row.ended_at, 0, "it has not ended");
+    }
+
+    /// A block's state is in the states before its event is sent, so the drain, which reads them when the event arrives,
+    /// finds the step the event is about.
+    #[tokio::test]
+    async fn a_blocks_state_is_kept_before_its_event_reaches_the_drain() {
+        use crate::drone::types::{DroneGraph, FlowEdge, FlowNode, NodePosition};
+        let node = |id: &str, data: serde_json::Value| FlowNode { id: id.to_string(), position: NodePosition::default(), data, node_type: None };
+        let graph = DroneGraph {
+            nodes: vec![
+                node("start", serde_json::json!({ "kind": "variables", "entries": [{ "name": "n", "value": "x" }] })),
+                node("done", serde_json::json!({ "kind": "response", "template": "{{var.n}}!" })),
+            ],
+            edges: vec![FlowEdge { id: "e1".into(), source: "start".into(), target: "done".into(), source_handle: None, target_handle: None }],
+        };
+        let mut handle = crate::drone::executor::run_drone("d".into(), graph, serde_json::Value::Null, (None, None)).await.unwrap();
+        let mut checked = 0;
+        while let Some(ev) = handle.events.recv().await {
+            // The run goes on while this reads, so a started block may already be done: it has to be there, and a block
+            // that is reported done has to say so.
+            let (block, done) = match &ev {
+                RunEvent::BlockStarted { block_id, .. } => (block_id, false),
+                RunEvent::BlockDone { block_id, .. } => (block_id, true),
+                _ => continue,
+            };
+            let got = handle.final_states.lock().await.get(block).map(|s| s.status.clone());
+            assert!(got.is_some(), "{block} has no state when its event arrived");
+            assert!(!done || got.as_deref() == Some("done"), "{block} is {got:?} when its done event arrived");
+            checked += 1;
+        }
+        assert!(checked >= 4, "both blocks started and ended: {checked}");
+    }
 
     /// Every drone command records its request and response type, which is the
     /// property the generated bindings are derived from — a command that

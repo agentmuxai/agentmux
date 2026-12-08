@@ -169,6 +169,15 @@ pub fn fetched(agent: &str, delivered: usize, expired: &[ExpiredItem]) {
     hold(note.into_iter().collect());
 }
 
+/// Review or CI notices for `agent` that were out of date when they came and were not delivered: held as one note for
+/// its next turn, which asks nothing. Nothing when `items` is empty.
+pub fn overtaken(agent: &str, items: &[ExpiredItem]) {
+    if let Some(note) = notes::overtaken_note(agent, items) {
+        tracing::info!(agent, notices = items.len(), "muxbus: review or CI notices were out of date when they came; not delivered");
+        hold(vec![note]);
+    }
+}
+
 /// A relay message for `agent` was left at the relay, because the agent can't work now (out of quota, signed
 /// out). Remembered, so it is told once when it can.
 pub fn left_at_relay(agent: &str) {

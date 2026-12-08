@@ -920,6 +920,28 @@ wrap_request_handler! {
             cancel
         }
 
+        // A browser pane's requests carry the Chrome brand from the first one (see first_request_brands.rs).
+        fn resource_request_handler(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            is_navigation: ::std::os::raw::c_int,
+            _is_download: ::std::os::raw::c_int,
+            _request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
+        ) -> Option<ResourceRequestHandler> {
+            let is_pane = self.inner.lock().is_browser_pane;
+            if is_pane {
+                if let (Some(b), Some(r)) = (browser.as_deref(), request.as_deref()) {
+                    let url = CefString::from(&r.url()).to_string();
+                    let main_navigation = is_navigation != 0 && frame.as_deref().is_some_and(|f| f.is_main() == 1);
+                    crate::credential_broker::challenge_kind::note_request(b.identifier(), &url, main_navigation);
+                }
+            }
+            super::first_request_brands::applies_to(is_pane).then(super::first_request_brands::BrandHandler::new)
+        }
+
         // A link to open in a new tab (middle-click). See
         // AgentMuxHandler::on_open_url_from_tab: an app window never loads it
         // in its own frame.

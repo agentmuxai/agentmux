@@ -139,7 +139,8 @@ impl TokenDetail {
     pub fn line(&self) -> String {
         let t = &self.tokens;
         if t.calls == 0 && t.after_release.is_none() {
-            return "tokens: none counted yet".to_string();
+            // The rounds are recorded apart from the spend: a task can have rework before its first counted call.
+            return if self.waste.rework_rounds > 0 { format!("tokens: none counted yet, rework {}", self.waste.rework_rounds) } else { "tokens: none counted yet".to_string() };
         }
         let mut out = format!(
             "tokens: {} total (fresh {}, cache read {}, cache write {}, output {}",
@@ -169,12 +170,36 @@ impl TokenDetail {
         out
     }
 
+    /// The lines of the waste signals: the growth after each tool, the counts, and the rounds of review the bot and
+    /// Codex made, whose tokens are not counted.
+    fn waste_lines(&self) -> Vec<String> {
+        let w = &self.waste;
+        let mut out = Vec::new();
+        if !w.tools.is_empty() {
+            let shown: Vec<String> = w.tools.iter().take(TOP).map(|x| format!("{} {} answers, {} in all, largest {}", x.tool, x.calls, short(x.total), short(x.largest))).collect();
+            out.push(format!("Prompt growth after each tool: {}", shown.join("; ")));
+        }
+        let mut waste = vec![format!("rework rounds {}", w.rework_rounds), format!("CI rounds {}", w.ci_rounds), format!("repeated reads {}", w.repeated_reads), format!("compactions {}", w.compactions)];
+        if w.rebuilt_calls > 0 {
+            waste.push(format!("rebuild after compaction {} calls, {} tokens ({}% of the total)", w.rebuilt_calls, short(w.rebuilt_tokens), percent(w.rebuilt_tokens, w.total_tokens)));
+        }
+        out.push(format!("Waste signals: {}", waste.join(", ")));
+        if w.outside_review_rounds > 0 {
+            out.push(format!("Outside review: {} rounds, tokens not counted (the review bot and Codex report no usage)", w.outside_review_rounds));
+        }
+        out
+    }
+
     /// What `Tasks tokens` answers: the whole tally and where it went, in lines an agent can read at a glance.
     pub fn text(&self, name: &str) -> String {
         let t = &self.tokens;
         let mut out = vec![format!("{name}: {} tokens ({}), {} calls", short(t.total), match (t.is_final, t.closed_as.as_deref()) { (true, Some(how)) => format!("final, {how}"), (true, None) => "final, released".to_string(), _ => "so far".to_string() }, t.calls)];
         if t.calls == 0 && t.after_release.is_none() {
             out.push("Nothing counted for this task yet. AgentMux counts tokens for you: do not count or report your own.".to_string());
+            // Rounds are counted apart from the spend, so they can be there before the first counted call.
+            if self.waste.has_counts() {
+                out.extend(self.waste_lines());
+            }
             return out.join("\n");
         }
         let mut buckets = format!("  fresh input {}, cache read {}, cache write {}, output {}", short(t.fresh_input), short(t.cache_read), short(t.cache_write), short(t.output));
@@ -192,19 +217,7 @@ impl TokenDetail {
         out.extend(list("By stage", &self.stages));
         out.extend(list("By cause", &self.causes));
         out.extend(list("By agent and model", &self.agents));
-        let w = &self.waste;
-        if !w.tools.is_empty() {
-            let shown: Vec<String> = w.tools.iter().take(TOP).map(|x| format!("{} {} answers, {} in all, largest {}", x.tool, x.calls, short(x.total), short(x.largest))).collect();
-            out.push(format!("Prompt growth after each tool: {}", shown.join("; ")));
-        }
-        let mut waste = vec![format!("rework rounds {}", w.rework_rounds), format!("CI rounds {}", w.ci_rounds), format!("repeated reads {}", w.repeated_reads), format!("compactions {}", w.compactions)];
-        if w.rebuilt_calls > 0 {
-            waste.push(format!("rebuild after compaction {} calls, {} tokens ({}% of the total)", w.rebuilt_calls, short(w.rebuilt_tokens), percent(w.rebuilt_tokens, w.total_tokens)));
-        }
-        out.push(format!("Waste signals: {}", waste.join(", ")));
-        if w.outside_review_rounds > 0 {
-            out.push(format!("Outside review: {} rounds, tokens not counted (the review bot and Codex report no usage)", w.outside_review_rounds));
-        }
+        out.extend(self.waste_lines());
         if let Some(late) = t.after_release {
             let after = t.closed_as.as_deref().map_or("release".to_string(), |how| format!("the task was {how}"));
             out.push(format!("After {after}: +{} tokens, not part of the final figure", short(late)));

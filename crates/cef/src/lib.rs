@@ -737,20 +737,11 @@ pub fn run(windows_sandbox_info: *mut std::ffi::c_void) -> i32 {
     // see `credential_broker::set_runtime_handle`'s doc comment.
     credential_broker::set_runtime_handle(runtime.handle().clone());
 
-    // Lets the approval registry's TTL timer close an expired approval's
-    // subwindow. It holds `window_id` strings and nothing else by design, and
-    // its timer task has neither `AppState` nor a window handle — without
-    // this, a timed-out approval left a dead, unresponsive window open until
-    // the human closed it by hand (reagent P2 on PR #2824).
+    // The approval registry's timer closes the surface that asked.
     {
         let closer_state = app_state.clone();
         credential_broker::set_window_closer(move |window_id: &str| {
-            if let Err(e) = commands::window::close_window_by_label(
-                &closer_state,
-                &serde_json::json!({ "label": window_id }),
-            ) {
-                tracing::warn!("[credential-broker] failed to close approval window {window_id}: {e}");
-            }
+            credential_broker::close_surface(&closer_state, window_id);
         });
     }
 
@@ -1051,6 +1042,7 @@ pub fn run(windows_sandbox_info: *mut std::ffi::c_void) -> i32 {
     // verbose enough to expose load-library / resource problems but quiet
     // enough not to swamp the file in normal operation.
     let cef_log_path = log_dir.join("cef-debug.log");
+    agentmux_common::log_retention::keep_previous_runs(&cef_log_path, 3);
     let cef_log_file = CefString::from(cef_log_path.to_str().unwrap_or(""));
 
     if force_no_sandbox {
@@ -1212,12 +1204,8 @@ pub fn run(windows_sandbox_info: *mut std::ffi::c_void) -> i32 {
                 // the userns case — this covers genuinely unknown failures).
                 #[cfg(target_os = "linux")]
                 {
-                    let body = format!(
-                        "AgentMux couldn't start its browser engine (CEF init failed, code {exit_code}).\n\n\
-                         Details were written to:\n    ~/.agentmux/logs/cef-debug.log\n\n\
-                         If this mentions a sandbox/userns/AppArmor error, see docs/linux.md."
-                    );
-                    startup_error::show("AgentMux — startup failed", &body);
+                    let (title, body) = startup_error::host_failure_text(exit_code, &log_dir);
+                    startup_error::show(&title, &body, &log_dir);
                 }
                 std::process::exit(exit_code);
             }

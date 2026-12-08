@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-// The Pane Color menu's "Use for all <Label> panes" entry
+// The Color menu's "Use for all <Label> panes" entry
 // (SPEC_WIDGET_DEFAULT_PANE_COLORS_2026_10_05.md §3.7).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,7 +20,7 @@ import { currentTabInk } from "@/app/tab/tab-ink";
 
 const block = (meta: Record<string, unknown>) => ({ oid: "block-1", meta }) as unknown as Block;
 const entries = (meta: Record<string, unknown>) =>
-    (buildPaneColorSubmenu(block(meta)).find((i) => i.label === "Pane Color")?.submenu ?? []) as ContextMenuItem[];
+    (buildPaneColorSubmenu(block(meta)).find((i) => i.label === "Color")?.submenu ?? []) as ContextMenuItem[];
 const useForAll = (meta: Record<string, unknown>) => entries(meta).find((i) => i.label?.startsWith("Use for all"));
 
 let unregister: Array<() => void> = [];
@@ -33,7 +33,7 @@ beforeEach(() => {
 });
 afterEach(() => unregister.forEach((u) => u()));
 
-describe("the Pane Color menu", () => {
+describe("the Color menu", () => {
     const shape = (meta: Record<string, unknown>) => entries(meta).map((i) => (i.type === "separator" ? "-" : i.label));
     const HUES = ["Rose", "Red", "Orange", "Amber", "Yellow", "Green", "Jade", "Teal", "Sky", "Blue", "Violet", "Magenta"];
 
@@ -86,10 +86,10 @@ describe("Use for all <Label> panes", () => {
     });
 });
 
-describe("the Pane Color menu stays open on a pick", () => {
+describe("the Color menu stays open on a pick", () => {
     const live = (meta: Record<string, unknown>) => {
         const now = block(meta);
-        const items = (buildPaneColorSubmenu(now, () => now).find((i) => i.label === "Pane Color")?.submenu ?? []) as ContextMenuItem[];
+        const items = (buildPaneColorSubmenu(now, () => now).find((i) => i.label === "Color")?.submenu ?? []) as ContextMenuItem[];
         return { now, items };
     };
 

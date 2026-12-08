@@ -1,0 +1,863 @@
+{
+  "kinds": [
+    {
+      "defaults": {
+        "entries": [
+          {
+            "name": "example",
+            "value": "hello"
+          }
+        ],
+        "kind": "variables"
+      },
+      "kind": "variables",
+      "params": [
+        {
+          "choices": [],
+          "description": "A list of { name, value, reducer? }. Read later as {{var.name}}. A value may use {{references}} and filters ({{a.log | tail:20 | lower}}). reducer says how a name set again in a loop combines with its old value: replace (the default), append, merge or add.",
+          "fixed": false,
+          "name": "entries",
+          "required": false,
+          "title": "Entries"
+        }
+      ]
+    },
+    {
+      "defaults": {
+        "agent_ref": {
+          "identityId": "",
+          "instanceName": "",
+          "memoryId": "",
+          "workingDirectory": ""
+        },
+        "kind": "agent",
+        "task": ""
+      },
+      "kind": "agent",
+      "params": [
+        {
+          "choices": [],
+          "description": "The prompt the agent gets. {{references}} are filled in; text from outside is put in as quoted data.",
+          "fixed": false,
+          "name": "task",
+          "required": true,
+          "title": "Task"
+        },
+        {
+          "choices": [],
+          "description": "Which agent: { identityId, memoryId, instanceName, workingDirectory }. Empty strings mean the plain CLI with no account and no memory.",
+          "fixed": false,
+          "name": "agent_ref",
+          "required": false,
+          "title": "Agent"
+        },
+        {
+          "choices": [],
+          "description": "A schema the agent's answer must fit (types string, number, boolean, enum, max); the answer is read as {{this.output}} and its fields.",
+          "fixed": false,
+          "name": "output_schema",
+          "required": false,
+          "title": "Answer shape"
+        },
+        {
+          "choices": [],
+          "description": "At most this many turns.",
+          "fixed": false,
+          "name": "max_turns",
+          "required": false,
+          "title": "Turn limit"
+        },
+        {
+          "choices": [],
+          "description": "true, or a list of command lines the agent may run. Any value here makes the node write outside AgentMux for the Rule of Two.",
+          "fixed": false,
+          "name": "allow_commands",
+          "required": false,
+          "title": "Allowed commands"
+        },
+        {
+          "choices": [],
+          "description": "Seconds this node may take, 1 to 86400. Left out, the engine's own limit for the kind applies.",
+          "fixed": false,
+          "name": "timeout_seconds",
+          "required": false,
+          "title": "Timeout"
+        }
+      ]
+    },
+    {
+      "defaults": {
+        "body": "",
+        "kind": "message",
+        "to": ""
+      },
+      "kind": "message",
+      "params": [
+        {
+          "choices": [],
+          "description": "The agent's id. It is fixed in the graph: text from outside may not choose it.",
+          "fixed": true,
+          "name": "to",
+          "required": true,
+          "title": "To"
+        },
+        {
+          "choices": [],
+          "description": "What to say. Every {{reference}} is put in as quoted data.",
+          "fixed": false,
+          "name": "body",
+          "required": true,
+          "title": "Message"
+        },
+        {
+          "choices": [
+            "none",
+            "ok"
+          ],
+          "description": "ok lets the agent answer; none (the default) does not: a drone's message is a status, and an answer would start a turn for nothing.",
+          "fixed": false,
+          "name": "reply",
+          "required": false,
+          "title": "Reply"
+        }
+      ]
+    },
+    {
+      "defaults": {
+        "body": "",
+        "dedupe": "",
+        "kind": "task",
+        "target": "",
+        "title": ""
+      },
+      "kind": "task",
+      "params": [
+        {
+          "choices": [],
+          "description": "The task's title. Needed to file a task; not used when `note_task` is set.",
+          "fixed": false,
+          "name": "title",
+          "required": false,
+          "title": "Title"
+        },
+        {
+          "choices": [],
+          "description": "The task's brief. Every {{reference}} is put in as quoted data.",
+          "fixed": false,
+          "name": "body",
+          "required": false,
+          "title": "Body"
+        },
+        {
+          "choices": [],
+          "description": "The agent it is for; empty means anyone. Fixed in the graph.",
+          "fixed": true,
+          "name": "target",
+          "required": false,
+          "title": "For"
+        },
+        {
+          "choices": [],
+          "description": "A key: a task with the same key that is still open is not filed again.",
+          "fixed": false,
+          "name": "dedupe",
+          "required": false,
+          "title": "Dedupe key"
+        },
+        {
+          "choices": [],
+          "description": "A task number (12 or #12) this drone filed: the node then adds `note` to that task instead of filing a new one. A task another drone or person filed is refused.",
+          "fixed": false,
+          "name": "note_task",
+          "required": false,
+          "title": "Note on task"
+        },
+        {
+          "choices": [],
+          "description": "With `note_task`: the text added to the task. Every {{reference}} is put in as quoted data.",
+          "fixed": false,
+          "name": "note",
+          "required": false,
+          "title": "Note"
+        }
+      ]
+    },
+    {
+      "defaults": {
+        "body": "",
+        "kind": "notify",
+        "title": ""
+      },
+      "kind": "notify",
+      "params": [
+        {
+          "choices": [],
+          "description": "The notification's title. Fixed text.",
+          "fixed": false,
+          "name": "title",
+          "required": true,
+          "title": "Title"
+        },
+        {
+          "choices": [],
+          "description": "The notification's text. Every {{reference}} is put in as quoted data.",
+          "fixed": false,
+          "name": "body",
+          "required": false,
+          "title": "Text"
+        }
+      ]
+    },
+    {
+      "defaults": {
+        "agent": "",
+        "holder": "",
+        "job": "",
+        "kind": "app_query",
+        "pr": "",
+        "query": "muxbus",
+        "state": ""
+      },
+      "kind": "app_query",
+      "params": [
+        {
+          "choices": [
+            "muxbus",
+            "agents",
+            "agent",
+            "tasks",
+            "lan_peers",
+            "jobs",
+            "memory",
+            "presence"
+          ],
+          "description": "What to read of AgentMux's own state.",
+          "fixed": false,
+          "name": "query",
+          "required": true,
+          "title": "Query"
+        },
+        {
+          "choices": [],
+          "description": "For query agent: the agent's id. Fixed in the graph.",
+          "fixed": true,
+          "name": "agent",
+          "required": false,
+          "title": "Agent"
+        },
+        {
+          "choices": [],
+          "description": "For query memory: the Global Memory entry. Fixed in the graph.",
+          "fixed": true,
+          "name": "entry",
+          "required": false,
+          "title": "Memory entry"
+        },
+        {
+          "choices": [],
+          "description": "For query presence: owner/repo to look at.",
+          "fixed": false,
+          "name": "repo",
+          "required": false,
+          "title": "Repository"
+        },
+        {
+          "choices": [],
+          "description": "For query presence: a file or folder.",
+          "fixed": false,
+          "name": "path",
+          "required": false,
+          "title": "Path"
+        },
+        {
+          "choices": [],
+          "description": "For query presence: a branch.",
+          "fixed": false,
+          "name": "branch",
+          "required": false,
+          "title": "Branch"
+        },
+        {
+          "choices": [],
+          "description": "For query tasks: only the tasks this agent holds.",
+          "fixed": false,
+          "name": "holder",
+          "required": false,
+          "title": "Held by"
+        },
+        {
+          "choices": [],
+          "description": "For query tasks or jobs: only this state.",
+          "fixed": false,
+          "name": "state",
+          "required": false,
+          "title": "State"
+        },
+        {
+          "choices": [],
+          "description": "For query tasks: only the task with this pull request.",
+          "fixed": false,
+          "name": "pr",
+          "required": false,
+          "title": "Pull request"
+        },
+        {
+          "choices": [],
+          "description": "For query tasks: only tasks nobody has updated for this many days (a number, or text such as {{param.days}}). Each task in the answer says its updated_at and idle_days.",
+          "fixed": false,
+          "name": "idle_days",
+          "required": false,
+          "title": "Idle days"
+        },
+        {
+          "choices": [],
+          "description": "For query jobs: only this job's runs. Fixed in the graph.",
+          "fixed": true,
+          "name": "job",
+          "required": false,
+          "title": "Job"
+        },
+        {
+          "choices": [],
+          "description": "For query tasks or jobs: how many to return.",
+          "fixed": false,
+          "name": "limit",
+          "required": false,
+          "title": "Limit"
+        },
+        {
+          "choices": [],
+          "description": "For query memory: the most characters returned.",
+          "fixed": false,
+          "name": "max_chars",
+          "required": false,
+          "title": "Longest answer"
+        }
+      ]
+    },
+    {
+      "defaults": {
+        "account": "",
+        "brief": "",
+        "kind": "spawn",
+        "leader": "",
+        "model": ""
+      },
+      "kind": "spawn",
+      "params": [
+        {
+          "choices": [],
+          "description": "The agent that leads the worker. Fixed in the graph.",
+          "fixed": true,
+          "name": "leader",
+          "required": true,
+          "title": "Leader"
+        },
+        {
+          "choices": [],
+          "description": "What the worker is asked to do. Every {{reference}} is put in as quoted data.",
+          "fixed": false,
+          "name": "brief",
+          "required": true,
+          "title": "Brief"
+        },
+        {
+          "choices": [],
+          "description": "The model to use; the leader's own when empty. Fixed in the graph.",
+          "fixed": true,
+          "name": "model",
+          "required": false,
+          "title": "Model"
+        },
+        {
+          "choices": [],
+          "description": "The account to run under; the leader's own when empty. Fixed in the graph.",
+          "fixed": true,
+          "name": "account",
+          "required": false,
+          "title": "Account"
+        }
+      ]
+    },
+    {
+      "defaults": {
+        "body": "",
+        "headers": {},
+        "kind": "api",
+        "method": "GET",
+        "url": ""
+      },
+      "kind": "api",
+      "params": [
+        {
+          "choices": [],
+          "description": "The address, https. {{references}} are filled in. Text from outside may not choose the scheme or host of a call that carries a credential or changes something.",
+          "fixed": false,
+          "name": "url",
+          "required": true,
+          "title": "URL"
+        },
+        {
+          "choices": [
+            "GET",
+            "HEAD",
+            "OPTIONS",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ],
+          "description": "GET and HEAD read; any other method writes outside AgentMux.",
+          "fixed": false,
+          "name": "method",
+          "required": false,
+          "title": "Method"
+        },
+        {
+          "choices": [],
+          "description": "Header names and values (text). Names are fixed; values may use {{references}}. Authorization comes from `auth`, never from here.",
+          "fixed": false,
+          "name": "headers",
+          "required": false,
+          "title": "Headers"
+        },
+        {
+          "choices": [],
+          "description": "The request body as text; {{references}} are filled in.",
+          "fixed": false,
+          "name": "body",
+          "required": false,
+          "title": "Body"
+        },
+        {
+          "choices": [],
+          "description": "{ \"vault\": \"<entry id>\", \"as\": \"bearer\" or \"header:<Name>\" }. A reference to a Vault entry; the value is added when the call is sent and is never in the graph.",
+          "fixed": false,
+          "name": "auth",
+          "required": false,
+          "title": "Credential"
+        },
+        {
+          "choices": [],
+          "description": "How long to wait for the answer, in milliseconds.",
+          "fixed": false,
+          "name": "timeout_ms",
+          "required": false,
+          "title": "Timeout (ms)"
+        },
+        {
+          "choices": [],
+          "description": "Seconds this node may take, 1 to 86400. Left out, the engine's own limit for the kind applies.",
+          "fixed": false,
+          "name": "timeout_seconds",
+          "required": false,
+          "title": "Timeout"
+        },
+        {
+          "choices": [],
+          "description": "{ \"max\": 1 to 3, \"backoff_seconds\": 1 to 300 }: run again after a 429 or a 5xx answer, the wait doubling each time.",
+          "fixed": false,
+          "name": "retry",
+          "required": false,
+          "title": "Retry"
+        }
+      ]
+    },
+    {
+      "defaults": {
+        "expr": "",
+        "kind": "condition"
+      },
+      "kind": "condition",
+      "params": [
+        {
+          "choices": [],
+          "description": "A boolean: a == b, combined with && || ! ( ) and contains, matches, in_set, exists. The answer leaves by the `true` or `false` handle.",
+          "fixed": false,
+          "name": "expr",
+          "required": true,
+          "title": "Expression"
+        },
+        {
+          "choices": [],
+          "description": "When the Condition guards a loop: the most times the loop goes round (25 when left out).",
+          "fixed": false,
+          "name": "max_iterations",
+          "required": false,
+          "title": "Loop limit"
+        },
+        {
+          "choices": [
+            "end_run",
+            "exit_loop"
+          ],
+          "description": "end_run (the default) fails the run; exit_loop leaves the loop by the guard's other edge with {{<id>.capped}} set.",
+          "fixed": false,
+          "name": "on_cap",
+          "required": false,
+          "title": "At the limit"
+        },
+        {
+          "choices": [],
+          "description": "When it guards a loop: the most the loop may spend, in dollars.",
+          "fixed": false,
+          "name": "max_cost_usd",
+          "required": false,
+          "title": "Cost limit"
+        },
+        {
+          "choices": [],
+          "description": "When it guards a loop: the most minutes the loop may take.",
+          "fixed": false,
+          "name": "max_minutes",
+          "required": false,
+          "title": "Time limit"
+        }
+      ]
+    },
+    {
+      "defaults": {
+        "key": "",
+        "kind": "once"
+      },
+      "kind": "once",
+      "params": [
+        {
+          "choices": [],
+          "description": "The first run to reach this with a key goes out of `true`; a later run with the same key goes out of `false`. Kept per drone on this computer.",
+          "fixed": false,
+          "name": "key",
+          "required": true,
+          "title": "Key"
+        }
+      ]
+    },
+    {
+      "defaults": {
+        "kind": "approval",
+        "show": [],
+        "title": ""
+      },
+      "kind": "approval",
+      "params": [
+        {
+          "choices": [],
+          "description": "What is proposed, in the graph's own words (it may not read text from outside).",
+          "fixed": false,
+          "name": "title",
+          "required": true,
+          "title": "Title"
+        },
+        {
+          "choices": [],
+          "description": "A list of { label, value } the card shows; values may use {{references}} and are marked when they come from outside text.",
+          "fixed": false,
+          "name": "show",
+          "required": false,
+          "title": "Show"
+        }
+      ]
+    },
+    {
+      "defaults": {
+        "input": "",
+        "kind": "transform",
+        "ops": []
+      },
+      "kind": "transform",
+      "params": [
+        {
+          "choices": [],
+          "description": "A {{reference}} to the list or object to shape.",
+          "fixed": false,
+          "name": "input",
+          "required": true,
+          "title": "Input"
+        },
+        {
+          "choices": [],
+          "description": "A chain of operations (map, filter, pick, sort, group, count, sum, ...). No code runs.",
+          "fixed": false,
+          "name": "ops",
+          "required": false,
+          "title": "Operations"
+        }
+      ]
+    },
+    {
+      "defaults": {
+        "for": "30m",
+        "kind": "wait"
+      },
+      "kind": "wait",
+      "params": [
+        {
+          "choices": [],
+          "description": "A length of time up to 30 days: 500ms, 45s, 30m, 2h, 1d, or a number of seconds. Exactly one of for, until, on.",
+          "fixed": false,
+          "name": "for",
+          "required": false,
+          "title": "For"
+        },
+        {
+          "choices": [],
+          "description": "A time, RFC 3339, such as 2026-12-01T09:00:00Z. Not more than 30 days away.",
+          "fixed": false,
+          "name": "until",
+          "required": false,
+          "title": "Until"
+        },
+        {
+          "choices": [],
+          "description": "An event's name. The run's Waiting event gives the key that ends it (the Drone tool's `resume` action takes it).",
+          "fixed": false,
+          "name": "on",
+          "required": false,
+          "title": "On"
+        }
+      ]
+    },
+    {
+      "defaults": {
+        "kind": "join",
+        "mode": "all"
+      },
+      "kind": "join",
+      "params": [
+        {
+          "choices": [
+            "all",
+            "any",
+            "n_of_m"
+          ],
+          "description": "all waits for every branch, any for the first, n_of_m for `n` of them.",
+          "fixed": false,
+          "name": "mode",
+          "required": false,
+          "title": "Mode"
+        },
+        {
+          "choices": [],
+          "description": "For mode n_of_m: how many branches must finish.",
+          "fixed": false,
+          "name": "n",
+          "required": false,
+          "title": "n"
+        },
+        {
+          "choices": [
+            "fail",
+            "skip"
+          ],
+          "description": "fail (the default) fails the Join; skip leaves the failed branch out.",
+          "fixed": false,
+          "name": "on_branch_error",
+          "required": false,
+          "title": "A failed branch"
+        }
+      ]
+    },
+    {
+      "defaults": {
+        "command": [],
+        "kind": "run",
+        "timeout_seconds": 300
+      },
+      "kind": "run",
+      "params": [
+        {
+          "choices": [],
+          "description": "The program, then its arguments, as a list of text. No shell. A {{reference}} may not read text from outside.",
+          "fixed": false,
+          "name": "command",
+          "required": true,
+          "title": "Command"
+        },
+        {
+          "choices": [
+            "container",
+            "host"
+          ],
+          "description": "container (the default). host needs a named allowance this build does not give yet.",
+          "fixed": false,
+          "name": "where",
+          "required": false,
+          "title": "Where"
+        },
+        {
+          "choices": [],
+          "description": "Environment variables: names and text.",
+          "fixed": false,
+          "name": "env",
+          "required": false,
+          "title": "Environment"
+        },
+        {
+          "choices": [],
+          "description": "A directory inside the container.",
+          "fixed": false,
+          "name": "cwd",
+          "required": false,
+          "title": "Folder"
+        },
+        {
+          "choices": [],
+          "description": "The container image; this AgentMux's base image when left out. Written in the graph, not a {{reference}}.",
+          "fixed": true,
+          "name": "image",
+          "required": false,
+          "title": "Image"
+        },
+        {
+          "choices": [],
+          "description": "The exit codes that are not a failure ([0] when left out).",
+          "fixed": false,
+          "name": "ok_exit_codes",
+          "required": false,
+          "title": "Good exit codes"
+        },
+        {
+          "choices": [],
+          "description": "How long it may run: 300 when left out, at most 3600.",
+          "fixed": false,
+          "name": "timeout_seconds",
+          "required": false,
+          "title": "Timeout"
+        }
+      ]
+    },
+    {
+      "defaults": {
+        "drone": "",
+        "inputs": {},
+        "kind": "drone"
+      },
+      "kind": "drone",
+      "params": [
+        {
+          "choices": [],
+          "description": "The id of the drone to call. Fixed in the graph. A drone cannot call itself; calls nest at most 4 deep.",
+          "fixed": true,
+          "name": "drone",
+          "required": true,
+          "title": "Drone"
+        },
+        {
+          "choices": [],
+          "description": "Names and values the callee reads as {{trigger.name}}.",
+          "fixed": false,
+          "name": "inputs",
+          "required": false,
+          "title": "Inputs"
+        },
+        {
+          "choices": [],
+          "description": "A saved version of the callee to pin; the newest when left out.",
+          "fixed": false,
+          "name": "version",
+          "required": false,
+          "title": "Version"
+        },
+        {
+          "choices": [],
+          "description": "Seconds this node may take, 1 to 86400. Left out, the engine's own limit for the kind applies.",
+          "fixed": false,
+          "name": "timeout_seconds",
+          "required": false,
+          "title": "Timeout"
+        }
+      ]
+    },
+    {
+      "defaults": {
+        "body": "",
+        "items": "",
+        "kind": "foreach",
+        "max_items": 100,
+        "on_item_error": "stop"
+      },
+      "kind": "foreach",
+      "params": [
+        {
+          "choices": [],
+          "description": "A {{reference}} to the list, such as {{api.body.items}}.",
+          "fixed": false,
+          "name": "items",
+          "required": true,
+          "title": "Items"
+        },
+        {
+          "choices": [],
+          "description": "The id of the one node that runs once per item. It has no edges of its own and is not a For each, Wait or Approval.",
+          "fixed": false,
+          "name": "body",
+          "required": true,
+          "title": "Body"
+        },
+        {
+          "choices": [],
+          "description": "At most this many items (100 when left out).",
+          "fixed": false,
+          "name": "max_items",
+          "required": false,
+          "title": "Most items"
+        },
+        {
+          "choices": [
+            "stop",
+            "continue"
+          ],
+          "description": "stop (the default) fails the run; continue records it and goes on.",
+          "fixed": false,
+          "name": "on_item_error",
+          "required": false,
+          "title": "A failed item"
+        },
+        {
+          "choices": [
+            "end_run",
+            "exit_loop"
+          ],
+          "description": "end_run (the default) or exit_loop.",
+          "fixed": false,
+          "name": "on_cap",
+          "required": false,
+          "title": "At the limit"
+        },
+        {
+          "choices": [],
+          "description": "The most the loop may spend, in dollars.",
+          "fixed": false,
+          "name": "max_cost_usd",
+          "required": false,
+          "title": "Cost limit"
+        },
+        {
+          "choices": [],
+          "description": "The most minutes the loop may take.",
+          "fixed": false,
+          "name": "max_minutes",
+          "required": false,
+          "title": "Time limit"
+        }
+      ]
+    },
+    {
+      "defaults": {
+        "kind": "response",
+        "template": ""
+      },
+      "kind": "response",
+      "params": [
+        {
+          "choices": [],
+          "description": "The run's result, with {{references}} filled in. Exactly one Response per drone.",
+          "fixed": false,
+          "name": "template",
+          "required": true,
+          "title": "Result"
+        }
+      ]
+    }
+  ]
+}

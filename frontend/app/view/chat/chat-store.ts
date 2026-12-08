@@ -1,0 +1,354 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// What every Chat pane of the window shares: the conversation list with its counts, the messages read so far of each
+// conversation, and one subscription to the store's pushed event. A pane holds the store while it is open (`retainChat`)
+// and the subscription lives as long as one does. Nothing polls (spec §4.6).
+
+import { batch, createSignal } from "solid-js";
+import { ChatRefusal, getChatClient, onChatClientChange, type ChatClient, type ChatSearchPage } from "./chat-client";
+import { CHAT_MAX_BODY, type ChatChanged, type ChatConversation, type ChatMessage, type ChatPrincipal } from "./chat-model";
+
+/** How many messages one read returns, newest page first. */
+export const CHAT_PAGE = 50;
+
+export type ChatStatus = "unavailable" | "loading" | "ready" | "error";
+
+const [conversations, setConversations] = createSignal<ChatConversation[]>([]);
+const [status, setStatus] = createSignal<ChatStatus>("unavailable");
+const [self, setSelf] = createSignal<ChatPrincipal | null>(null);
+const [messages, setMessages] = createSignal<Record<string, ChatMessage[]>>({});
+const [more, setMore] = createSignal<Record<string, boolean>>({});
+/** Why a message the pane sent did not go, by its client id. */
+const [failures, setFailures] = createSignal<Record<string, string>>({});
+
+export const chatConversations = conversations;
+export const chatStatus = status;
+export const chatSelf = self;
+export const chatFailures = failures;
+
+export function messagesOf(conversation: string): ChatMessage[] {
+    return messages()[conversation] ?? [];
+}
+
+/** True while an older page than the one shown may exist. */
+export function hasOlder(conversation: string): boolean {
+    return more()[conversation] === true;
+}
+
+export function conversationById(id: string | null | undefined): ChatConversation | null {
+    return id ? (conversations().find((c) => c.id === id) ?? null) : null;
+}
+
+let holders = 0;
+let stop: (() => void) | null = null;
+let stopWatch: (() => void) | null = null;
+let generation = 0;
+
+function client(): ChatClient | null {
+    return getChatClient();
+}
+
+async function refresh(): Promise<void> {
+    const c = client();
+    const mine = ++generation;
+    if (!c) {
+        batch(() => {
+            setStatus("unavailable");
+            setConversations([]);
+            setSelf(null);
+        });
+        return;
+    }
+    setStatus("loading");
+    try {
+        const [who, list] = await Promise.all([c.whoami(), c.list()]);
+        if (mine !== generation) return;
+        batch(() => {
+            setSelf(who);
+            setConversations(list);
+            setStatus("ready");
+        });
+    } catch {
+        if (mine === generation) setStatus("error");
+    }
+}
+
+/** A message the pane made and the store has not taken: its id is the pane's own, not a store id, so it is no cursor. */
+export function isLocalOnly(m: ChatMessage): boolean {
+    return m.state === "sending" || m.state === "failed";
+}
+
+function byId(a: ChatMessage, b: ChatMessage): number {
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/** One message of an id (or of the pane's own client id) is one message: a stored message replaces its pending copy. */
+function merge(list: ChatMessage[], incoming: ChatMessage): ChatMessage[] {
+    const at = list.findIndex((m) => m.id === incoming.id || (incoming.client_id && m.client_id === incoming.client_id));
+    if (at >= 0) {
+        const next = list.slice();
+        next[at] = incoming;
+        return next;
+    }
+    // Pending messages stay at the end, where they were sent; stored ones are in id (time) order before them.
+    const stored = list.filter((m) => !isLocalOnly(m));
+    const pending = list.filter(isLocalOnly);
+    return isLocalOnly(incoming) ? [...stored, ...pending, incoming] : [...stored, incoming].sort(byId).concat(pending);
+}
+
+/**
+ * The answer to a send: the stored message takes the place of the pending copy. The chat:changed event of the same message
+ * can arrive first and add it under its own id, so the pending copy is dropped by its client id before the merge.
+ */
+function settle(list: ChatMessage[], stored: ChatMessage, client_id: string): ChatMessage[] {
+    return merge(
+        list.filter((m) => !(isLocalOnly(m) && m.client_id === client_id)),
+        { ...stored, client_id },
+    );
+}
+
+function onChanged(event: ChatChanged): void {
+    batch(() => {
+        const known = conversations().some((c) => c.id === event.conversation);
+        if (!known || event.conversation_changed) {
+            void refresh();
+        } else {
+            setConversations((list) =>
+                list.map((c) =>
+                    c.id === event.conversation
+                        ? { ...c, unread: event.unread, mentions: event.mentions, last_message_at: event.message?.created ?? c.last_message_at }
+                        : c,
+                ),
+            );
+        }
+        const message = event.message;
+        if (message && messages()[event.conversation]) {
+            setMessages((all) => ({ ...all, [event.conversation]: merge(all[event.conversation], message) }));
+        }
+    });
+}
+
+function connect(): void {
+    stop?.();
+    stop = client()?.subscribe(onChanged) ?? null;
+    void refresh();
+}
+
+/** A pane that shows chat calls this when it opens and calls the result when it closes. */
+export function retainChat(): () => void {
+    holders += 1;
+    if (holders === 1) {
+        connect();
+        stopWatch = onChatClientChange(() => {
+            // A different client: what was read from the old one is not this one's.
+            batch(() => {
+                setMessages({});
+                setMore({});
+            });
+            connect();
+        });
+    }
+    let released = false;
+    return () => {
+        if (released) return;
+        released = true;
+        holders -= 1;
+        if (holders === 0) {
+            stop?.();
+            stop = null;
+            stopWatch?.();
+            stopWatch = null;
+        }
+    };
+}
+
+/** Reads the newest page of a conversation if none has been read yet. */
+export async function loadMessages(conversation: string): Promise<void> {
+    const c = client();
+    if (!c || messages()[conversation]) return;
+    const page = await c.read({ conversation, limit: CHAT_PAGE });
+    batch(() => {
+        setMessages((all) => ({ ...all, [conversation]: all[conversation] ?? page }));
+        setMore((m) => ({ ...m, [conversation]: page.length >= CHAT_PAGE }));
+    });
+}
+
+/** Reads the page before the oldest one shown. */
+export async function loadOlder(conversation: string): Promise<void> {
+    const c = client();
+    const shown = messages()[conversation];
+    const oldest = shown?.find((m) => !isLocalOnly(m));
+    if (!c || !oldest) return;
+    const page = await c.read({ conversation, before: oldest.id, limit: CHAT_PAGE });
+    batch(() => {
+        setMessages((all) => ({
+            ...all,
+            [conversation]: [...page.filter((p) => !all[conversation].some((m) => m.id === p.id)), ...all[conversation]],
+        }));
+        setMore((m) => ({ ...m, [conversation]: page.length >= CHAT_PAGE }));
+    });
+}
+
+/** How many matches one page of a search holds. */
+export const SEARCH_PAGE = 20;
+
+/** The messages of a conversation that hold the words, newest first; the page after `before` when it is given. */
+export async function searchConversation(conversation: string, query: string, before?: string): Promise<ChatSearchPage> {
+    const c = client();
+    if (!c) throw new Error("Chat is not available");
+    return c.search({ conversation, query, before, limit: SEARCH_PAGE });
+}
+
+/** The message a search just showed, for the timeline to scroll to and mark for a moment. */
+export interface ChatJump {
+    conversation: string;
+    id: string;
+    /** Counts up, so asking for the same message again is a new jump. */
+    n: number;
+}
+
+const JUMP_MARK_MS = 2500;
+/** The most pages read to reach a message far back. */
+const MAX_JUMP_PAGES = 100;
+const [jump, setJump] = createSignal<ChatJump | null>(null);
+export const chatJump = jump;
+let jumpCounter = 0;
+let jumpTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Shows a message a search found: reads older pages until it is there, then asks the timeline to scroll to it. False if it is not to be had. */
+export async function jumpToMessage(conversation: string, id: string): Promise<boolean> {
+    const present = () => (messages()[conversation] ?? []).some((m) => m.id === id);
+    await loadMessages(conversation);
+    for (let pages = 0; !present() && hasOlder(conversation) && pages < MAX_JUMP_PAGES; pages++) await loadOlder(conversation);
+    if (!present()) return false;
+    setJump({ conversation, id, n: ++jumpCounter });
+    clearTimeout(jumpTimer);
+    jumpTimer = setTimeout(() => setJump(null), JUMP_MARK_MS);
+    return true;
+}
+
+let pendingCounter = 0;
+
+export type SendResult = { ok: true } | { ok: false; refused: string };
+
+/**
+ * Sends a message. It shows at once as "sending"; the stored message replaces it. A refusal (the credential guard, the
+ * size cap) leaves nothing behind and is returned so the composer can say why and keep the text; any other failure
+ * leaves the message in the timeline as "failed", to send again.
+ */
+export async function sendMessage(conversation: string, text: string, replyTo?: string): Promise<SendResult> {
+    const body = text.trim();
+    const c = client();
+    const me = self();
+    if (!body) return { ok: false, refused: "empty" };
+    if (!c || !me) return { ok: false, refused: "unavailable" };
+    if (body.length > CHAT_MAX_BODY) return { ok: false, refused: "too-long" };
+    const client_id = `pane-${Date.now().toString(36)}-${++pendingCounter}`;
+    const pending: ChatMessage = {
+        id: client_id,
+        client_id,
+        conversation,
+        author: me,
+        body,
+        reply_to: replyTo,
+        created: Date.now(),
+        deleted: false,
+        state: "sending",
+        reactions: [],
+    };
+    setMessages((all) => (all[conversation] ? { ...all, [conversation]: [...all[conversation], pending] } : all));
+    try {
+        const stored = await c.post({ conversation, body, reply_to: replyTo, client_id });
+        setMessages((all) => (all[conversation] ? { ...all, [conversation]: settle(all[conversation], stored, client_id) } : all));
+        return { ok: true };
+    } catch (e) {
+        if (e instanceof ChatRefusal) {
+            setMessages((all) => (all[conversation] ? { ...all, [conversation]: all[conversation].filter((m) => m.client_id !== client_id) } : all));
+            return { ok: false, refused: e.message };
+        }
+        batch(() => {
+            setMessages((all) =>
+                all[conversation]
+                    ? { ...all, [conversation]: all[conversation].map((m) => (m.client_id === client_id ? { ...m, state: "failed" as const } : m)) }
+                    : all,
+            );
+            setFailures((f) => ({ ...f, [client_id]: e instanceof Error ? e.message : String(e) }));
+        });
+        return { ok: true };
+    }
+}
+
+/** Sends a failed message again, as the same message in the timeline. */
+export async function resendMessage(message: ChatMessage): Promise<void> {
+    const c = client();
+    if (!c || !message.client_id) return;
+    const { client_id, conversation, body } = message;
+    setMessages((all) => ({
+        ...all,
+        [conversation]: (all[conversation] ?? []).map((m) => (m.client_id === client_id ? { ...m, state: "sending" as const } : m)),
+    }));
+    try {
+        const stored = await c.post({ conversation, body, reply_to: message.reply_to, client_id });
+        setMessages((all) => ({ ...all, [conversation]: settle(all[conversation] ?? [], stored, client_id) }));
+        setFailures((f) => {
+            const { [client_id]: _gone, ...rest } = f;
+            return rest;
+        });
+    } catch (e) {
+        setMessages((all) => ({
+            ...all,
+            [conversation]: (all[conversation] ?? []).map((m) => (m.client_id === client_id ? { ...m, state: "failed" as const } : m)),
+        }));
+        setFailures((f) => ({ ...f, [client_id]: e instanceof Error ? e.message : String(e) }));
+    }
+}
+
+/** Marks a conversation read up to a message: the counts drop at once, the store is told. */
+export async function markRead(conversation: string, upTo: string): Promise<void> {
+    const c = client();
+    if (!c) return;
+    const list = messages()[conversation] ?? [];
+    const last = [...list].reverse().find((m) => !isLocalOnly(m));
+    if (last && upTo >= last.id) {
+        setConversations((all) => all.map((x) => (x.id === conversation ? { ...x, unread: 0, mentions: 0 } : x)));
+    }
+    try {
+        await c.markRead(conversation, upTo);
+    } catch {
+        // The next pushed count corrects the rail.
+    }
+}
+
+/** The id the "new messages" divider goes before: the first of the other people's last `unread` messages, or null. */
+export function firstUnreadId(list: readonly ChatMessage[], unread: number, selfId: string | undefined): string | null {
+    if (unread <= 0) return null;
+    const others = list.filter((m) => m.author.id !== selfId && !isLocalOnly(m));
+    if (!others.length) return null;
+    return others[Math.max(0, others.length - unread)].id;
+}
+
+/** Asks the store again (the error state's Try again). */
+export function reloadChat(): void {
+    void refresh();
+}
+
+/** For tests: forgets everything. */
+export function resetChatStore(): void {
+    holders = 0;
+    stop?.();
+    stop = null;
+    stopWatch?.();
+    stopWatch = null;
+    generation += 1;
+    clearTimeout(jumpTimer);
+    batch(() => {
+        setJump(null);
+        setConversations([]);
+        setStatus("unavailable");
+        setSelf(null);
+        setMessages({});
+        setMore({});
+        setFailures({});
+    });
+}

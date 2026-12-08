@@ -873,15 +873,27 @@ async fn ask_other_instances(
 /// entry (`request_batch`), and the user can keep any one of them; a target that already has a window
 /// joins it. Only that agent's tab closes, so an agent stacked in the same pane keeps running.
 ///
-/// Refused up front, as `failed` with a pointer: the caller's own block (that
+/// Refused up front, as `failed` with a pointer, by the rule in `stop_rule`: the caller's own agent (that
 /// is `Stop self`), and a block that is not an agent's (that is `Stop pane`).
 /// A target on another AgentMux instance on this machine is asked there. The
 /// third answer lists targets that an older instance only stopped at once, so
 /// the caller can say their panes were left open.
+#[cfg(test)]
 pub(crate) async fn fleet_close_agents_with_override(
     state: &AppState,
     by: &str,
     caller_block: Option<&str>,
+    targets: Vec<String>,
+) -> (FleetActionResult, Vec<crate::sagas::pending_shutdown::PendingView>, Vec<String>) {
+    fleet_close_agents_as(state, by, &super::stop_rule::Asker::new([by.to_string()], caller_block), targets).await
+}
+
+/// [`fleet_close_agents_with_override`] for an asker that carries every name its panes may record (its id and its
+/// slug), as the request's token gives them.
+pub(crate) async fn fleet_close_agents_as(
+    state: &AppState,
+    by: &str,
+    asker: &super::stop_rule::Asker<'_>,
     targets: Vec<String>,
 ) -> (FleetActionResult, Vec<crate::sagas::pending_shutdown::PendingView>, Vec<String>) {
     let mut now = FleetActionResult::default();
@@ -893,13 +905,6 @@ pub(crate) async fn fleet_close_agents_with_override(
         if !seen.insert(block_id.clone()) {
             continue;
         }
-        if caller_block == Some(block_id.as_str()) {
-            now.failed.push(FleetActionFailure {
-                id: block_id,
-                error: "your own block: Stop agents closes other agents; to end your own session use Stop with action \"self\"".to_string(),
-            });
-            continue;
-        }
         let here = state.srv_state.lock().await.blocks.contains_key(&block_id);
         if !here {
             match shared_channel_for(state, &block_id) {
@@ -908,11 +913,8 @@ pub(crate) async fn fleet_close_agents_with_override(
             }
             continue;
         }
-        if !crate::sagas::orphan_reaper::is_agent_block(state, &block_id) {
-            now.failed.push(FleetActionFailure {
-                id: block_id,
-                error: "not an agent pane: close it with Stop with action \"pane\"".to_string(),
-            });
+        if let Some(refusal) = super::stop_rule::refusal(state, &block_id, asker) {
+            now.failed.push(FleetActionFailure { id: block_id, error: refusal.pointer().to_string() });
             continue;
         }
         agents.push(block_id);
@@ -1250,7 +1252,7 @@ mod broadcast_core_tests {
         use crate::backend::blockcontroller::health::TurnProvenance;
         use crate::sagas::self_quit::{gate, GateRefusal};
         let text = broadcast_turn_message("agent-1", 3, "m1", "finish the PR then quit");
-        let p = |tainted| TurnProvenance { origin: MessageOrigin::broadcast().turn_origin(), tainted, user_text: Some(text.clone()), broadcast: true };
+        let p = |tainted| TurnProvenance { origin: MessageOrigin::broadcast().turn_origin(), tainted, user_text: Some(text.clone()), broadcast: true, chat: false };
         assert_eq!(gate(Some(&p(false)), "then quit"), Ok(()));
         assert_eq!(gate(Some(&p(false)), "delete everything"), Err(GateRefusal::InstructionMismatch));
         assert_eq!(gate(Some(&p(true)), "then quit"), Err(GateRefusal::Tainted));

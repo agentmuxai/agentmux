@@ -246,6 +246,7 @@ fn node_params(
             }
         }
     }
+    report.errors.extend(presence_needs_a_filter(id, kind, data));
     for key in data.keys() {
         if COMMON_FIELDS.contains(&key.as_str()) || kind.params.iter().any(|p| p.name == key) {
             continue;
@@ -267,8 +268,16 @@ fn node_params(
 }
 
 /// What a kind needs only in one of its modes. A Task node files a task (and needs a `title`), or, with a `note_task`,
-/// adds a note to one (and needs the `note`); the executor reads only the fields of the mode it is in.
+/// adds a note to one (and needs the `note`); an App Query of `agent` needs `agent` and one of `memory` needs `entry`. The
+/// executor reads only the fields of the mode it is in. (A `presence` query needs one of three, see [`presence_needs_a_filter`].)
 fn conditionally_required(kind: &Kind, data: &serde_json::Map<String, Value>, field: &str) -> bool {
+    if kind.kind == BlockKind::AppQuery {
+        return match data.get("query").and_then(Value::as_str).map(str::trim) {
+            Some("agent") => field == "agent",
+            Some("memory") => field == "entry",
+            _ => false,
+        };
+    }
     if kind.kind != BlockKind::Task {
         return false;
     }
@@ -278,6 +287,24 @@ fn conditionally_required(kind: &Kind, data: &serde_json::Map<String, Value>, fi
         Some(_) => true,
     };
     (note_mode && field == "note") || (!note_mode && field == "title")
+}
+
+/// An App Query of `presence` asks about a repository, a path or a branch, and the executor refuses it with none of them: the
+/// problem to report, or `None`. A value that holds a `{{reference}}` is filled in when the run reaches the node, so it counts.
+fn presence_needs_a_filter(id: &str, kind: &Kind, data: &serde_json::Map<String, Value>) -> Option<Problem> {
+    if kind.kind != BlockKind::AppQuery || data.get("query").and_then(Value::as_str).map(str::trim) != Some("presence") {
+        return None;
+    }
+    let given = |field: &str| data.get(field).and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty());
+    (!(given("repo") || given("path") || given("branch"))).then(|| {
+        Problem::new(
+            id,
+            Some("repo"),
+            "missing_param",
+            "an app_query node of `presence` needs `repo`, `path` or `branch` (what to look at)",
+            Some("set data.repo, data.path or data.branch".to_string()),
+        )
+    })
 }
 
 fn missing(id: &str, kind: &Kind, param: &Param) -> Problem {
@@ -312,7 +339,10 @@ fn has_reference(v: &Value) -> bool {
 
 /// What is wrong with `v` as the value of `param`, or `None`. A text that holds a `{{reference}}` stands for any type.
 fn value_problem(id: &str, kind: &Kind, param: &Param, v: &Value) -> Option<Problem> {
-    if v.as_str().is_some_and(|s| s.contains("{{")) {
+    // A text that holds a reference stands for the value it will be, where the executor fills references in. Where it reads the
+    // field as written (a number, an object, a list, a choice), a reference from outside is not a value: it is a setting that is
+    // lost when the run reaches the node, so it falls through to the type and choice checks and is refused there.
+    if v.as_str().is_some_and(|s| s.contains("{{")) && (param.resolves || !has_reference(v)) {
         return None;
     }
     let bad_type = |want: &str| {
@@ -336,7 +366,12 @@ fn value_problem(id: &str, kind: &Kind, param: &Param, v: &Value) -> Option<Prob
         return Some(bad_type(want));
     }
     if let (false, Some(s)) = (param.choices.is_empty(), v.as_str()) {
-        if !param.choices.iter().any(|c| c.eq_ignore_ascii_case(s.trim())) {
+        let spelt = match param.spelling {
+            kinds::Spelling::Exact => param.choices.contains(&s),
+            kinds::Spelling::Trimmed => param.choices.contains(&s.trim()),
+            kinds::Spelling::AnyCase => param.choices.iter().any(|c| c.eq_ignore_ascii_case(s)),
+        };
+        if !spelt {
             return Some(Problem::new(
                 id,
                 Some(param.name),

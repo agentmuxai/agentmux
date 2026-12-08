@@ -1151,6 +1151,10 @@ jobs:
   # "Get the identity token" below). Only the app's ids are secrets of the
   # `release-store` environment, which is limited to `v*` tags.
   #
+  # The listing's images (screenshots, logos, hero art) come from packaging/store-listing: when a release changes files
+  # there (or the variable MSSTORE_LISTING_FORCE is 'true'), `msstore publish` leaves the package unsent and
+  # scripts/store-listing.mjs sets the images on that draft, then sends it only if MSSTORE_COMMIT is 'true'.
+  #
   # Not a need of `publish` or `sign-release`, and `continue-on-error`: a Store
   # problem never changes whether a release that is already published went out.
   ms-store:
@@ -1185,6 +1189,18 @@ jobs:
             exit 1
           fi
 
+      # The listing images and the script that sends them are in the repository, at the release's commit. Before the download
+      # below: a checkout empties a workspace that is not yet a repository. Tags are fetched for the comparison further down.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
       # The file the release published, so the Store gets what GitHub has.
       - name: Download the MSIX from the GitHub Release
         id: download
@@ -1210,6 +1226,39 @@ jobs:
         uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
         with:
           version: v0.4.3
+
+      # Whether the listing images are to be sent: files under packaging/store-listing changed since the release before this one
+      # (the README does not count), or MSSTORE_LISTING_FORCE is 'true' (the first time, or to send them again). Nothing here
+      # touches the Store.
+      - name: Did the Store listing images change
+        id: listing
+        shell: bash
+        env:
+          FORCE: ${{ vars.MSSTORE_LISTING_FORCE }}
+        run: |
+          set -euo pipefail
+          dir=packaging/store-listing
+          if ! find "$dir" -name '*.png' 2> /dev/null | grep -q .; then
+            echo "No images in $dir: the Store listing stays as it is."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "${TAG}^" 2> /dev/null || true)
+          why=""
+          if [ "$FORCE" = true ]; then
+            why="MSSTORE_LISTING_FORCE is true"
+          elif [ -z "$prev" ]; then
+            why="there is no earlier release tag to compare with"
+          elif ! git diff --quiet "$prev" "$TAG" -- "$dir" ":(exclude)$dir/README.md"; then
+            why="$dir changed since $prev"
+          fi
+          if [ -n "$why" ]; then
+            echo "The listing images are sent: $why."
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No change in $dir since $prev: the Store listing stays as it is."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
 
       # No stored secret: the job proves what it is with the run's identity token,
       # which the Partner Center app registration trusts only for this file on main
@@ -1260,15 +1309,37 @@ jobs:
         shell: pwsh
         env:
           MSSTORE_COMMIT: ${{ vars.MSSTORE_COMMIT }}
+          LISTING_CHANGED: ${{ steps.listing.outputs.changed }}
         run: |
           $msix = Get-ChildItem msix-download -Filter '*.msix' | Select-Object -First 1
           $commit = $env:MSSTORE_COMMIT -eq 'true'
-          $extra = if ($commit) { @() } else { @('--noCommit') }
+          # With listing images to set, the draft is not sent here: the listing step below sends it, with the images.
+          $hold = $env:LISTING_CHANGED -eq 'true'
+          # Built by statements, never `$x = if (...) { @('a') }`: an if used as a value hands out its output, and PowerShell unrolls a one-element
+          # array into the bare string, which `@extra` then splats one character at a time (v0.60.63's Store job).
+          [string[]]$extra = @()
+          if (-not $commit -or $hold) { $extra = @('--noCommit') }
           msstore publish $msix.FullName --appId $env:STORE_PRODUCT_ID @extra
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $what = if ($commit) { 'sent to the Store for certification' } else { 'left as a draft in Partner Center: check it there and send it' }
+          $what = if ($commit -and $hold) { 'uploaded as a draft; the listing step sends it with the images' } elseif ($commit) { 'sent to the Store for certification' } else { 'left as a draft in Partner Center: check it there and send it' }
           "Microsoft Store: $($msix.Name) $what." | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           'sent=true' | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+
+      # Sets the listing images on the draft the step above left, then sends the draft only if MSSTORE_COMMIT is 'true'
+      # (see scripts/store-listing.mjs for what it checks and what it never does).
+      - name: Set the Store listing images
+        id: listing_send
+        if: ${{ steps.listing.outputs.changed == 'true' }}
+        shell: bash
+        env:
+          MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          MSSTORE_COMMIT: ${{ vars.MSSTORE_COMMIT }}
+        run: |
+          set -euo pipefail
+          args=(--dir packaging/store-listing --packages msix-download)
+          if [ "$MSSTORE_COMMIT" = true ]; then args+=(--commit); fi
+          node scripts/store-listing.mjs "${args[@]}"
 
       # Names the step that failed, for `ms-store-note`. Runs only on a failure and carries no secret: it reads the steps' outcomes.
       - name: Say which step failed
@@ -1282,6 +1353,7 @@ jobs:
           O_TOKEN: ${{ steps.token.outcome }}
           O_CONFIGURE: ${{ steps.configure.outcome }}
           O_SUBMIT: ${{ steps.submit.outcome }}
+          O_LISTING: ${{ steps.listing_send.outcome }}
         run: |
           step="a step of the job"
           [ "$O_TAG" = failure ] && step="the check that the run is for the release tag"
@@ -1290,6 +1362,7 @@ jobs:
           [ "$O_TOKEN" = failure ] && step="getting the identity token for the Store app"
           [ "$O_CONFIGURE" = failure ] && step="configuring the CLI with the Store app"
           [ "$O_SUBMIT" = failure ] && step="submitting to the Microsoft Store"
+          [ "$O_LISTING" = failure ] && step="setting the Store listing images"
           echo "step=$step" >> "$GITHUB_OUTPUT"
 
   # One line, on every release, for what happened to the Store: the Store job above is skipped when its switch is off and is

@@ -93,6 +93,9 @@ pub fn register_agent_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     crate::sagas::capture_mask::register(engine);
     crate::sagas::sensitive_runners::register_all();
     crate::server::pane_commands::register(engine, state);
+    crate::server::people::register(engine, state);
+    crate::server::people_atlas::register(engine, state);
+    crate::server::people_audit::register(engine, state);
     bundle::register(engine, state);
 }
 

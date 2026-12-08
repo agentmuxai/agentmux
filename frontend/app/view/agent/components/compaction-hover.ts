@@ -12,6 +12,14 @@ import { formatExactNumber } from "@/util/format-count";
 import { formatTimeOrDate } from "@/util/format-time";
 import type { ContextCompactedNode } from "../../../agent-model/types";
 
+/** The context size from which AgentMux reminds an agent (once, as a turn ends) that it may compact before its next task, or null when this agent gets no
+ *  such reminder: only Claude and Codex agents do, and only while the "Suggest compacting" hint (`agent:compacthints`) is not off. */
+export function selfCompactAt(providerId: string | undefined, hintsOn: unknown, hintAt: unknown): number | null {
+    if (providerId !== "claude" && providerId !== "codex") return null;
+    if (hintsOn === false) return null;
+    return typeof hintAt === "number" && hintAt > 0 ? hintAt : null;
+}
+
 /** The compaction facts the hover reports: `last` is the latest finished one (null: none in this conversation), `running` the one in progress. */
 export interface CompactionHistory {
     last: ContextCompactedNode | null;
@@ -60,7 +68,6 @@ export function compactionHistoryLines(history: CompactionHistory): string[] {
     }
     const last = history.last;
     if (!last) {
-        if (!history.running) lines.push(t("composerStrip.ctxCompactNone"));
         return lines;
     }
     const when = formatTimeOrDate(last.timestamp);

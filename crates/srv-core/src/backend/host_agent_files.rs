@@ -29,7 +29,7 @@ use agentmux_common::mcp_config_path as shared;
 
 /// The Claude Code version the flags and variables of this module were last checked against, kind by kind.
 /// It follows the pinned version: a test fails when the pin moves until the check has been run again.
-pub const CHECKED_WITH_CLAUDE_CODE: &str = "2.1.321";
+pub const CHECKED_WITH_CLAUDE_CODE: &str = "2.1.337";
 
 /// The plugin AgentMux's own skills and commands are given as: the CLI lists them as `agentmux:<name>`.
 pub const PLUGIN_NAME: &str = "agentmux";

@@ -69,4 +69,8 @@ export interface LaunchOverrides {
      *  fork starts as the source was running instead of on the defaults. Each
      *  field is optional; `model` above (an explicit launch choice) wins over it. */
     carryOverRuntime?: Partial<import("../../agent-model/types").AgentRuntimeConfig>;
+    /** The model and effort picked on an ACP harness pane (`agent:harness-choice`), carried to a fork of it. They are the
+     *  harness's own strings (a harness's effort levels are not `EffortLevel`s), applied when its session opens. Wins over
+     *  what the agent remembers. */
+    harnessChoice?: Record<string, string>;
 }

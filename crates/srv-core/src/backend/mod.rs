@@ -3,6 +3,7 @@
 
 
 pub mod agent_admission;
+pub mod chat;
 pub mod open_here_mark;
 pub mod agent_route;
 pub mod session_snapshot;
@@ -117,6 +118,7 @@ pub mod providers_custom;
 pub mod harness_manifest;
 pub mod cli_download;
 pub mod cli_install;
+pub mod claude_native_bin;
 pub mod cli_prune;
 pub mod cli_uninstall;
 pub mod cli_notice;
@@ -153,6 +155,7 @@ pub mod lan;
 pub mod lsp;
 pub mod message_flow;
 pub mod pr_flow;
+pub mod pr_latest;
 pub mod reviews;
 pub mod task_flow;
 pub mod messagebus;
@@ -212,6 +215,7 @@ pub mod blocking;
 pub mod gh_guard;
 pub mod gpu;
 pub mod publish_guard;
+pub mod shared_folder_hooks;
 pub mod account_login_guard;
 pub mod pane_env;
 pub mod posix_shell;
@@ -229,6 +233,8 @@ pub mod sampler;
 // The commit attribution that uses it is Windows-only; the logic is tested everywhere.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub mod own_instance;
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub mod commit_owner;
 pub mod stall_load;
 pub mod stall_watch;
 pub mod thread_roles;
@@ -301,6 +307,8 @@ pub mod sweep_stats;
 pub mod teardown_hooks;
 pub mod work_claims;
 pub mod prompt_events;
+pub mod people_events;
+pub mod people_audit;
 pub mod drone_run_event;
 pub mod drone_cancel;
 pub mod drone_decision;

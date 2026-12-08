@@ -415,7 +415,7 @@ async function main() {
         resetSeq();
         const paneResp = await client.rpc("pane.open", { view: "term" });
         blockId = paneResp.data?.block_id;
-        if (!blockId) throw new Error(`pane.open failed: ${JSON.stringify(paneResp)}`);
+        if (!blockId) throw new Error(`pane.open failed: ${JSON.stringify(paneResp)}` + (/window/i.test(String(paneResp.error ?? "")) ? " -- the dev build refuses the window's commands to a connection that is not the window: start the instance with AGENTMUX_DEV_OPEN_RPC=1 (for example AGENTMUX_DEV_OPEN_RPC=1 task dev); see tools/tests/README.md" : ""));
         process.stdout.write(` block=${blockId}\n`);
 
         await client.rpc("eventsub", {

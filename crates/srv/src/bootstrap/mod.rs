@@ -66,6 +66,7 @@ mod messaging_bridges;
 mod network;
 mod plumbing;
 mod shutdown;
+mod shutdown_deadline;
 mod delivery;
 mod state_services;
 
@@ -76,5 +77,6 @@ pub use background::*;
 pub use network::*;
 pub use plumbing::*;
 pub use shutdown::*;
+pub use shutdown_deadline::*;
 pub use delivery::*;
 pub use state_services::*;

@@ -31,6 +31,17 @@ pub const PACKAGE_HELPER: &str = "/opt/agentmux/bin/agentmux-install-update";
 /// dpkg's list of the files the package `agentmux` installed.
 const DPKG_FILE_LIST: &str = "/var/lib/dpkg/info/agentmux.list";
 
+/// pacman's database of installed packages: one `<name>-<version>-<release>` folder each, holding a `files` list.
+const PACMAN_LOCAL_DB: &str = "/var/lib/pacman/local";
+
+/// The package manager that owns a Linux package install, which is what upgrades it (not the distribution's name).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageManager {
+    Dpkg,
+    Rpm,
+    Pacman,
+}
+
 /// How this AgentMux was installed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstallKind {
@@ -45,8 +56,8 @@ pub enum InstallKind {
     /// A Linux portable: the release tarball's `AgentMux/` folder, which holds
     /// `agentmux.sh` above `usr/bin/` (or an older folder with the marker).
     LinuxPortable { root: PathBuf },
-    /// A `.deb` (`debian`: dpkg owns it) or `.rpm` install.
-    LinuxPackage { debian: bool },
+    /// A `.deb`, `.rpm` or Arch package install: `manager` is the package manager that owns the files.
+    LinuxPackage { manager: PackageManager },
     /// AgentMux Headless from the install command: `<base>/<version>/bin/` with a `current` link in `base`, in the
     /// person's own folders (`docs/specs/SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md` §6.1).
     HeadlessUser { base: PathBuf, manager: HeadlessManager },
@@ -143,8 +154,9 @@ impl InstallKind {
             Self::MacApp { .. } if arch == "aarch64" => Some(format!("AgentMux_{version}_arm64.dmg")),
             Self::LinuxAppImage if x64 => Some(format!("AgentMux_{version}_amd64.AppImage")),
             Self::LinuxPortable { .. } if x64 => Some(format!("AgentMux_{version}_amd64-portable.tar.xz")),
-            Self::LinuxPackage { debian: true } if x64 => Some(format!("AgentMux_{version}_amd64.deb")),
-            Self::LinuxPackage { debian: false } if x64 => Some(format!("AgentMux-{version}-1.x86_64.rpm")),
+            Self::LinuxPackage { manager: PackageManager::Dpkg } if x64 => Some(format!("AgentMux_{version}_amd64.deb")),
+            Self::LinuxPackage { manager: PackageManager::Rpm } if x64 => Some(format!("AgentMux-{version}-1.x86_64.rpm")),
+            Self::LinuxPackage { manager: PackageManager::Pacman } if x64 => Some(format!("agentmux-{version}-1-x86_64.pkg.tar.zst")),
             _ => None,
         }
     }
@@ -251,7 +263,7 @@ pub fn has_uninstaller(dir: &Path) -> bool {
 }
 
 /// The kind for an srv binary at `exe` on `os` (`std::env::consts::OS`).
-fn detect_at(exe: &Path, os: &str, appimage: bool, debian: bool) -> InstallKind {
+fn detect_at(exe: &Path, os: &str, appimage: bool, package_manager: PackageManager) -> InstallKind {
     let dir = exe.parent();
     let portable_root = dir
         .filter(|d| d.join(PORTABLE_MARKER).is_file())
@@ -281,7 +293,7 @@ fn detect_at(exe: &Path, os: &str, appimage: bool, debian: bool) -> InstallKind 
         "linux" if appimage => InstallKind::LinuxAppImage,
         "linux" => match portable_root {
             Some(root) => InstallKind::LinuxPortable { root },
-            None if text.starts_with("/usr/") || text.starts_with("/opt/") => InstallKind::LinuxPackage { debian },
+            None if text.starts_with("/usr/") || text.starts_with("/opt/") => InstallKind::LinuxPackage { manager: package_manager },
             None => InstallKind::Unknown,
         },
         _ => InstallKind::Unknown,
@@ -369,11 +381,34 @@ pub fn linux_portable_root(exe: &Path) -> Option<PathBuf> {
 }
 
 /// Whether dpkg installed the file at `exe`, by its file list for the package
-/// `agentmux`; otherwise it came from an `.rpm`. The package manager that owns
-/// the install is what upgrades it, not the distribution's name: an rpm can sit
-/// on a Debian system and the reverse.
+/// `agentmux`. The package manager that owns the install is what upgrades it,
+/// not the distribution's name: an rpm can sit on a Debian system and the reverse.
 fn owned_by_dpkg(exe: &Path, file_list: &Path) -> bool {
     std::fs::read_to_string(file_list).is_ok_and(|list| list.lines().any(|l| Path::new(l) == exe))
+}
+
+/// Whether pacman installed the file at `exe`: a package `agentmux` in `local_db` whose `files` list (paths relative to `/`,
+/// under a `%FILES%` heading) names it.
+fn owned_by_pacman(exe: &Path, local_db: &Path) -> bool {
+    let Ok(rel) = exe.strip_prefix("/") else { return false };
+    let Ok(entries) = std::fs::read_dir(local_db) else { return false };
+    entries.filter_map(|e| e.ok()).any(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        // `agentmux-<version>-<release>`: the version starts with a digit, so `agentmux-bin-...` is another package.
+        let is_ours = name.strip_prefix("agentmux-").is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+        is_ours && std::fs::read_to_string(e.path().join("files")).is_ok_and(|list| list.lines().any(|l| Path::new(l) == rel))
+    })
+}
+
+/// The package manager that owns the install at `exe`: dpkg or pacman by their own file lists, else an `.rpm`.
+fn package_manager_of(exe: &Path, dpkg_list: &Path, pacman_db: &Path) -> PackageManager {
+    if owned_by_dpkg(exe, dpkg_list) {
+        PackageManager::Dpkg
+    } else if owned_by_pacman(exe, pacman_db) {
+        PackageManager::Pacman
+    } else {
+        PackageManager::Rpm
+    }
 }
 
 /// How the running AgentMux was installed.
@@ -390,7 +425,7 @@ pub fn detect() -> InstallKind {
         &exe,
         std::env::consts::OS,
         agentmux_common::runtime_mode::running_appimage(&exe).is_some(),
-        owned_by_dpkg(&exe, Path::new(DPKG_FILE_LIST)),
+        package_manager_of(&exe, Path::new(DPKG_FILE_LIST), Path::new(PACMAN_LOCAL_DB)),
     )
 }
 
@@ -411,32 +446,32 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("agentmux-0.59.26-x64-portable");
         let exe = portable(&root);
-        assert_eq!(detect_at(&exe, "windows", false, false), InstallKind::WindowsPortable { root });
+        assert_eq!(detect_at(&exe, "windows", false, PackageManager::Rpm), InstallKind::WindowsPortable { root });
         let store = Path::new(r"C:\Program Files\WindowsApps\AgentMux.AgentMux_0.59.26.0_x64__vqr1k32tkfk4y\runtime\srv.exe");
-        assert_eq!(detect_at(store, "windows", false, false), InstallKind::WindowsStore);
+        assert_eq!(detect_at(store, "windows", false, PackageManager::Rpm), InstallKind::WindowsStore);
         // Neither a portable nor an install with the uninstaller: not one
         // AgentMux knows how to upgrade (the launcher would refuse it).
         let other = Path::new(r"C:\Users\u\AppData\Local\Programs\AgentMux\runtime\srv.exe");
-        assert_eq!(detect_at(other, "windows", false, false), InstallKind::Unknown);
+        assert_eq!(detect_at(other, "windows", false, PackageManager::Rpm), InstallKind::Unknown);
         // setup.exe ships the portable's runtime/, marker and all: its
         // uninstaller is what tells the two apart.
         let installed = dir.path().join("Programs/AgentMux");
         let exe = portable(&installed);
         std::fs::write(installed.join("unins000.exe"), b"").unwrap();
-        assert_eq!(detect_at(&exe, "windows", false, false), InstallKind::WindowsSetup);
+        assert_eq!(detect_at(&exe, "windows", false, PackageManager::Rpm), InstallKind::WindowsSetup);
     }
 
     #[test]
     fn mac_and_linux_installs_are_told_apart() {
         let app = Path::new("/Applications/AgentMux.app/Contents/Helpers/AgentMux Server.app/Contents/MacOS/srv");
-        assert!(matches!(detect_at(app, "macos", false, false), InstallKind::MacApp { app, .. } if app == Path::new("/Applications/AgentMux.app")));
+        assert!(matches!(detect_at(app, "macos", false, PackageManager::Rpm), InstallKind::MacApp { app, .. } if app == Path::new("/Applications/AgentMux.app")));
         let bin = Path::new("/tmp/.mount_AgentM/usr/bin/agentmux-srv");
-        assert_eq!(detect_at(bin, "linux", true, true), InstallKind::LinuxAppImage);
+        assert_eq!(detect_at(bin, "linux", true, PackageManager::Dpkg), InstallKind::LinuxAppImage);
         let deb = Path::new("/opt/AgentMux/agentmux-srv");
-        assert_eq!(detect_at(deb, "linux", false, true), InstallKind::LinuxPackage { debian: true });
+        assert_eq!(detect_at(deb, "linux", false, PackageManager::Dpkg), InstallKind::LinuxPackage { manager: PackageManager::Dpkg });
         let dir = tempfile::tempdir().unwrap();
         let exe = portable(dir.path());
-        assert_eq!(detect_at(&exe, "linux", false, false), InstallKind::LinuxPortable { root: dir.path().to_path_buf() });
+        assert_eq!(detect_at(&exe, "linux", false, PackageManager::Rpm), InstallKind::LinuxPortable { root: dir.path().to_path_buf() });
         // The release tarball: `AgentMux/agentmux.sh` above `usr/bin/`, no
         // marker. It wins over an `APPIMAGE` a pane passed down.
         let tarball = tempfile::tempdir().unwrap();
@@ -445,17 +480,17 @@ mod tests {
         std::fs::write(root.join("agentmux.sh"), b"").unwrap();
         let srv = root.join("usr/bin/agentmux-srv-0.59.30-linux.x64");
         for appimage in [false, true] {
-            assert_eq!(detect_at(&srv, "linux", appimage, true), InstallKind::LinuxPortable { root: root.clone() });
+            assert_eq!(detect_at(&srv, "linux", appimage, PackageManager::Dpkg), InstallKind::LinuxPortable { root: root.clone() });
         }
         assert!(InstallKind::LinuxPortable { root }.can_download() && InstallKind::LinuxAppImage.can_download());
     }
 
     #[test]
     fn a_package_downloads_only_with_the_install_helper() {
-        let deb = InstallKind::LinuxPackage { debian: true };
+        let deb = InstallKind::LinuxPackage { manager: PackageManager::Dpkg };
         assert!(deb.can_download_with(true));
         assert!(!deb.can_download_with(false), "a package from before the helper shipped keeps the release page");
-        assert!(InstallKind::LinuxPackage { debian: false }.can_download_with(true));
+        assert!(InstallKind::LinuxPackage { manager: PackageManager::Rpm }.can_download_with(true));
         assert!(InstallKind::LinuxAppImage.can_download_with(false), "the other kinds don't look for it");
     }
 
@@ -470,6 +505,44 @@ mod tests {
         assert!(!owned_by_dpkg(Path::new("/opt/agentmux/bin/agentmux-srv-0.60.1-linux.x64"), &dir.path().join("missing")));
     }
 
+    /// pacman's `local/agentmux-<version>-<release>/files`: headings, then paths relative to `/`.
+    fn pacman_package(db: &Path, folder: &str, files: &str) {
+        std::fs::create_dir_all(db.join(folder)).unwrap();
+        std::fs::write(db.join(folder).join("files"), files).unwrap();
+    }
+
+    #[test]
+    fn pacman_owns_what_the_agentmux_package_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let srv = Path::new("/opt/agentmux/bin/agentmux-srv-0.60.1-linux.x64");
+        assert!(!owned_by_pacman(srv, &dir.path().join("missing")), "no pacman: nothing is owned");
+        assert!(!owned_by_pacman(srv, dir.path()), "an empty database owns nothing");
+        // Another package that happens to list the path is not this package.
+        pacman_package(dir.path(), "agentmux-bin-0.60.1-1", "%FILES%\nopt/agentmux/bin/agentmux-srv-0.60.1-linux.x64\n");
+        assert!(!owned_by_pacman(srv, dir.path()), "agentmux-bin is a different package name");
+        pacman_package(dir.path(), "agentmux-0.60.1-1", "%FILES%\nopt/\nopt/agentmux/\nopt/agentmux/bin/agentmux-srv-0.60.1-linux.x64\nusr/bin/agentmux\n");
+        assert!(owned_by_pacman(srv, dir.path()));
+        assert!(!owned_by_pacman(Path::new("/opt/agentmux/bin/agentmux-srv-0.60.0-linux.x64"), dir.path()), "another version's file");
+    }
+
+    #[test]
+    fn the_package_manager_is_the_one_whose_list_names_the_file_and_an_rpm_otherwise() {
+        let dir = tempfile::tempdir().unwrap();
+        let srv = Path::new("/opt/agentmux/bin/agentmux-srv-0.60.1-linux.x64");
+        let dpkg = dir.path().join("agentmux.list");
+        let db = dir.path().join("local");
+        // An Arch install is never offered an `.rpm`.
+        assert_eq!(package_manager_of(srv, &dpkg, &db), PackageManager::Rpm, "neither list: the rpm fallback, as before");
+        pacman_package(&db, "agentmux-0.60.1-1", "%FILES%\nopt/agentmux/bin/agentmux-srv-0.60.1-linux.x64\n");
+        assert_eq!(package_manager_of(srv, &dpkg, &db), PackageManager::Pacman);
+        std::fs::write(&dpkg, "/opt/agentmux/bin/agentmux-srv-0.60.1-linux.x64\n").unwrap();
+        assert_eq!(package_manager_of(srv, &dpkg, &db), PackageManager::Dpkg, "dpkg's own list wins");
+        assert_eq!(
+            detect_at(srv, "linux", false, PackageManager::Pacman),
+            InstallKind::LinuxPackage { manager: PackageManager::Pacman }
+        );
+    }
+
     #[test]
     fn each_kind_names_the_release_file_ci_publishes() {
         let p = InstallKind::WindowsPortable { root: PathBuf::new() };
@@ -478,9 +551,14 @@ mod tests {
         assert_eq!(InstallKind::MacApp { app: PathBuf::new(), blocked: None }.asset_name("0.59.27", "aarch64").as_deref(), Some("AgentMux_0.59.27_arm64.dmg"));
         assert_eq!(InstallKind::WindowsStore.asset_name("0.59.27", "x86_64"), None);
         assert_eq!(
-            InstallKind::LinuxPackage { debian: false }.asset_name("0.59.27", "x86_64").as_deref(),
+            InstallKind::LinuxPackage { manager: PackageManager::Rpm }.asset_name("0.59.27", "x86_64").as_deref(),
             Some("AgentMux-0.59.27-1.x86_64.rpm")
         );
+        assert_eq!(
+            InstallKind::LinuxPackage { manager: PackageManager::Pacman }.asset_name("0.59.27", "x86_64").as_deref(),
+            Some("agentmux-0.59.27-1-x86_64.pkg.tar.zst")
+        );
+        assert_eq!(InstallKind::LinuxPackage { manager: PackageManager::Pacman }.asset_name("0.59.27", "aarch64"), None);
         assert!(p.can_download());
         assert!(InstallKind::WindowsSetup.can_download());
         assert!(!InstallKind::WindowsStore.can_download());
@@ -662,7 +740,7 @@ mod tests {
         // A bundle laid out like the release's, in a folder the user can write.
         let exe = dir.path().join(NESTED);
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        let kind = detect_at(&exe, "macos", false, false);
+        let kind = detect_at(&exe, "macos", false, PackageManager::Rpm);
         assert_eq!(kind, InstallKind::MacApp { app: dir.path().join("AgentMux.app"), blocked: None });
         assert!(kind.can_download());
         // The same bundle in a folder the user can't write (root ignores modes).
@@ -670,7 +748,7 @@ mod tests {
         std::fs::create_dir_all(&locked).unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
         let in_locked = locked.join(NESTED);
-        let blocked = detect_at(&in_locked, "macos", false, false);
+        let blocked = detect_at(&in_locked, "macos", false, PackageManager::Rpm);
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
         // SAFETY: geteuid has no preconditions.
         if unsafe { libc::geteuid() } != 0 {

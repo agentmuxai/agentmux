@@ -3,7 +3,7 @@
 
 use std::sync::Mutex;
 
-use super::super::{create, list_for_pane, seal, versions, NewEntry, Parts};
+use super::super::{create, list_for_pane, seal, versions, EntryChange, NewEntry, Parts};
 use super::*;
 use crate::identity::browser_credential_store::BrowserCredential;
 
@@ -83,6 +83,69 @@ fn a_refused_sign_in_is_kept_but_not_offered_until_a_new_password_is_saved() {
     assert_eq!(save(&s, &sp, "alex", "battery staple").unwrap(), id);
     assert_eq!(password(&s, &sp), "battery staple");
     assert!(!s.vault_get(&id).unwrap().unwrap().tags.contains(REFUSED));
+}
+
+#[test]
+fn an_approved_sign_in_stays_until_deny_a_new_password_or_a_refusal() {
+    let s = store();
+    let sp = space(PERSONAL, "Admin");
+    let id = save(&s, &sp, "alex", "correct horse").unwrap();
+    let row = || s.vault_get(&id).unwrap().unwrap();
+    assert!(!approved_use(&row()));
+    approve_use(&s, &sp).unwrap();
+    assert!(approved_use(&row()));
+    assert!(!row().tags.contains("correct horse"));
+    assert_eq!(save(&s, &sp, "alex", "correct horse").unwrap(), id);
+    assert!(approved_use(&row()), "the same password keeps the yes");
+    forget_use(&s, &sp).unwrap();
+    assert!(!approved_use(&row()));
+    approve_use(&s, &sp).unwrap();
+    save(&s, &sp, "alex", "battery staple").unwrap();
+    assert!(!approved_use(&row()), "a new password drops the yes");
+    approve_use(&s, &sp).unwrap();
+    refused(&s, &sp).unwrap();
+    assert!(!row().tags.contains(APPROVED_USE));
+    assert!(row().tags.contains(REFUSED));
+}
+
+#[test]
+fn replacing_the_password_from_the_vault_drops_a_remembered_yes() {
+    let s = store();
+    let sp = space(PERSONAL, "Admin");
+    let id = save(&s, &sp, "alex", "correct horse").unwrap();
+    approve_use(&s, &sp).unwrap();
+    let row = s.vault_get(&id).unwrap().unwrap();
+    super::super::update(
+        &s,
+        EntryChange {
+            id: id.clone(),
+            label: row.label.clone(),
+            fields: fields_of(&row),
+            tags: tags_of(&row),
+            parts: Parts([("password".to_string(), "battery staple".to_string())].into()),
+            clear: Vec::new(),
+        },
+    )
+    .unwrap();
+    assert_eq!(password(&s, &sp), "battery staple");
+    assert!(!approved_use(&s.vault_get(&id).unwrap().unwrap()));
+    approve_use(&s, &sp).unwrap();
+    let row = s.vault_get(&id).unwrap().unwrap();
+    super::super::update(
+        &s,
+        EntryChange {
+            id: id.clone(),
+            label: "Renamed".into(),
+            fields: fields_of(&row),
+            tags: tags_of(&row),
+            parts: Parts::default(),
+            clear: Vec::new(),
+        },
+    )
+    .unwrap();
+    let kept = s.vault_get(&id).unwrap().unwrap();
+    assert_eq!(kept.label, "Renamed");
+    assert!(approved_use(&kept), "a label edit keeps the yes");
 }
 
 #[test]
@@ -253,4 +316,53 @@ fn a_page_origin_with_a_slash_finds_a_site_saved_without_one() {
     // The site was saved without the slash (normalised) and the page shows it with one.
     assert!(offered_for(&s, PERSONAL, &["https://intranet.example.com/".to_string()]).unwrap().iter().any(|f| f.0 == id));
     assert!(same_site("https://intranet.example.com", "https://INTRANET.example.com/"));
+}
+
+#[test]
+fn a_remembered_yes_is_listed_masked_until_it_is_forgotten() {
+    let s = store();
+    let sp = space(PERSONAL, "Admin");
+    save(&s, &sp, "alex", "correct horse").unwrap();
+    assert!(remembered(&s).unwrap().is_empty(), "a saved sign-in is not remembered until it is approved");
+    approve_use(&s, &sp).unwrap();
+    let proxy = Space { proxy: true, ..space(PERSONAL, "Admin") };
+    save(&s, &proxy, "alex", "proxy secret").unwrap();
+    approve_use(&s, &proxy).unwrap();
+    let listed = remembered(&s).unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].masked_username, "al***");
+    assert_eq!(listed[0].profile, PERSONAL);
+    assert_eq!(listed[0].realm, "Admin");
+    assert!(!listed[0].proxy);
+    assert!(listed[1].proxy);
+    assert!(!format!("{listed:?}").contains("correct horse"));
+    assert!(!format!("{listed:?}").contains("proxy secret"));
+    assert!(!format!("{listed:?}").contains("alex"));
+    assert_eq!(password(&s, &sp), "correct horse");
+    forget_use(&s, &sp).unwrap();
+    let left = remembered(&s).unwrap();
+    assert_eq!(left.len(), 1);
+    assert!(left[0].proxy);
+}
+
+#[test]
+fn a_remembered_list_shows_the_sign_in_a_later_challenge_fills() {
+    let s = store();
+    let sp = space(PERSONAL, "Admin");
+    let older = save(&s, &sp, "alex", "correct horse").unwrap();
+    approve_use(&s, &sp).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    save(&s, &sp, "sam", "battery staple").unwrap();
+    assert!(remembered(&s).unwrap().is_empty(), "the newer sign-in was not approved, so the next challenge asks");
+    let other_box = Space { realm: "Other".into(), ..space(PERSONAL, "Admin") };
+    let kept = save(&s, &other_box, "alex", "other secret").unwrap();
+    approve_use(&s, &other_box).unwrap();
+    assert_eq!(remembered(&s).unwrap().len(), 1);
+    let spare = super::super::vaults::create(&s, "Spare", super::super::vaults::VaultAgents::None).unwrap();
+    super::super::vaults::move_entry(&s, &kept, &spare.id).unwrap();
+    assert!(remembered(&s).unwrap().is_empty(), "a yes in a Vault the profile does not use is not filled");
+    forget_use(&s, &sp).unwrap();
+    forget_use(&s, &other_box).unwrap();
+    assert!(!approved_use(&s.vault_get(&older).unwrap().unwrap()));
+    assert!(!approved_use(&s.vault_get(&kept).unwrap().unwrap()));
 }

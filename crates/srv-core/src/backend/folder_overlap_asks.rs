@@ -45,7 +45,7 @@ pub enum Asked {
 /// At most this many asks wait at once; the oldest goes first.
 const MAX_OPEN: usize = 16;
 /// An ask nobody answers ends after this long.
-const OPEN_MS: u64 = 60 * 60 * 1000;
+pub const OPEN_MS: u64 = 60 * 60 * 1000;
 /// After the person says no, the pair is not asked about again for this long.
 pub const QUIET_MS: u64 = 10 * 60 * 1000;
 

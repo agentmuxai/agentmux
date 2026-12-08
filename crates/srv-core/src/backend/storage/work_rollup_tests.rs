@@ -124,6 +124,20 @@ fn spend_after_release_and_a_tasks_several_pull_requests_count_once() {
 }
 
 #[test]
+fn a_merge_noted_only_on_the_linked_pull_requests_puts_the_task_on_its_merge_day() {
+    use crate::backend::storage::work_card_prs::{CardPrState, PrReport, PrSource};
+    let (_d, s) = store();
+    task(&s, "m1", "build", "done");
+    // Last billed 10 days ago; the pull request merged yesterday, told by an event (the list, not the legacy row).
+    spend(&s, "m1", "progress", 1000, NOW - 10 * DAY_MS);
+    let report = PrReport { repo: "o/r".into(), number: 9, state: CardPrState::Merged, head: None, opened_at: Some(NOW - 2 * DAY_MS), merged_at: Some(NOW - DAY_MS), updated_at: NOW - DAY_MS };
+    s.work_card_pr_apply("m1", &report, PrSource::Holder, NOW - DAY_MS).unwrap();
+    assert!(s.work_board_get("m1").unwrap().unwrap().card.pr.is_none(), "the legacy row has no merge");
+    let r = s.work_tokens_rollup(None, since_of("7d", NOW).unwrap(), NOW).unwrap();
+    assert_eq!(r.merged, Spread { tasks: 1, median: 1000, p90: 1000 }, "merged yesterday, so in the 7 day roll-up");
+}
+
+#[test]
 fn a_roll_up_names_the_board_it_was_asked_for_and_says_nothing_of_others() {
     let (_d, s) = store();
     task(&s, "x1", "build", "claimed");

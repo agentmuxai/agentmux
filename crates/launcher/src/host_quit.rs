@@ -11,16 +11,24 @@
 //!
 //! A host from another version may not know `QuitApp` (it would drop it
 //! without a word), so for one the launcher falls back to the HTTP command
-//! that host still takes. A host that has not registered yet is waited for, as
-//! the tray always did.
+//! that host still takes.
+//!
+//! **Quit always quits.** The request is not left to a host that may be gone
+//! or stuck. It waits a few seconds for a host that is still starting, sends
+//! `QuitApp`, and then waits for the host to exit. If there is no host, the
+//! pipe refuses the request, or the host does not exit in time, the launcher
+//! stops the app itself: the supervisor ends its loop, srv closes the agents
+//! and exits through its own stop path, and the job takes the host with it.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use agentmux_common::ipc::{ClientKind, Command};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
 use crate::host_pipe::HostPipe;
-use crate::state::State;
+use crate::state::{ProcessState, State};
 
 struct Installed {
     pipe: Arc<HostPipe>,
@@ -30,81 +38,374 @@ struct Installed {
 
 static INSTALLED: OnceLock<Installed> = OnceLock::new();
 
+/// Set once a quit has been asked for, by the tray or by the agreed restart into a new version.
+static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// Set while a quit is being carried out, so a second confirmation joins it instead of starting
+/// another loop beside it.
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+/// Woken when the launcher must stop the app without the host's help.
+static FORCE: Notify = Notify::const_new();
+
+/// How long a quit waits for a host that is still starting, or whose pipe refuses the request,
+/// before the launcher stops the app itself.
+const SETTLE: Duration = Duration::from_secs(5);
+/// How long the host has to exit after it was asked to. It closes its windows and saves the
+/// session first, which takes a few seconds; a host that is still there after this is stuck.
+const EXIT_WAIT: Duration = Duration::from_secs(20);
+const POLL: Duration = Duration::from_millis(500);
+
 /// Called by the supervisor once it has the host pipe and the launcher state,
 /// from inside its runtime.
 pub fn install(pipe: Arc<HostPipe>, state: Arc<Mutex<State>>) {
     let _ = INSTALLED.set(Installed { pipe, state, runtime: tokio::runtime::Handle::current() });
 }
 
-/// What to try next, given what the launcher knows of the host.
-#[derive(Debug, PartialEq, Eq)]
-enum Step {
-    /// The host has not registered: try again shortly.
-    Wait,
-    /// The host is this version: send `QuitApp` down the pipe.
-    Pipe,
-    /// The host is another version: use the HTTP command it knows.
-    Http,
+/// Whether a quit has been asked for. A host that exits after one has quit as asked.
+pub fn quit_requested() -> bool {
+    QUIT_REQUESTED.load(Ordering::SeqCst)
 }
 
-fn step(host_version: Option<&str>, own_version: &str) -> Step {
-    match host_version {
-        None => Step::Wait,
-        Some(v) if v == own_version => Step::Pipe,
-        Some(_) => Step::Http,
+/// Completes when a quit could not be left to the host. The supervisor ends its loop on it.
+pub async fn forced() {
+    FORCE.notified().await;
+    crate::log("quit: the host did not carry it out; stopping the app from the launcher");
+}
+
+/// Whether the host's exit with code 0 was a finish. It is not when nobody asked for a quit and the
+/// launcher still lists a window the host had open: the host vanished, and is relaunched like
+/// any other abnormal exit (waiting for memory first if there is none). A host that quits because
+/// its last window was closed has reported that window closed first, so the list is empty.
+pub async fn finished(state: &Mutex<State>) -> bool {
+    let finished = settled(
+        || async { !state.lock().await.windows.is_empty() },
+        quit_requested,
+        REPORT_POLL,
+        REPORT_SETTLE,
+    )
+    .await;
+    if !finished {
+        crate::log("CEF host exited with code 0 though nobody asked it to quit and its windows were still open — relaunching");
+    }
+    finished
+}
+
+/// A host closes its last window and exits straight after, and the report of that window closing
+/// reaches the launcher over a channel with no ordering against the exit. So an exit that looks like
+/// a vanish waits this long for the launcher to catch up before it is judged.
+const REPORT_SETTLE: Duration = Duration::from_millis(1500);
+const REPORT_POLL: Duration = Duration::from_millis(100);
+
+/// Whether an exit with code 0 was a finish: a quit was asked for, or the windows the launcher listed
+/// are all reported closed by the end of `settle`. A host that vanished leaves its windows listed.
+async fn settled<F, Fut>(mut windows_listed: F, quit_requested: impl Fn() -> bool, poll: Duration, settle: Duration) -> bool
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let mut waited = Duration::ZERO;
+    loop {
+        if !vanished(quit_requested(), windows_listed().await) {
+            return true;
+        }
+        if waited >= settle {
+            return false;
+        }
+        tokio::time::sleep(poll).await;
+        waited += poll;
     }
 }
 
-/// Quits the host. Blocking: runs on the tray's thread or a blocking task,
-/// never on the async runtime.
+/// The windows a host that has gone had open are gone with it. Without this a window left listed
+/// by a host that crashed makes a later quit look like a vanish. Windows has its own cleanup of
+/// them (`wrr`), so this is for the other systems.
+#[cfg(unix)]
+pub async fn forget_dead_host_windows(state: &Mutex<State>) {
+    state.lock().await.windows.clear();
+}
+
+fn vanished(quit_requested: bool, windows_listed: bool) -> bool {
+    !quit_requested && windows_listed
+}
+
+/// What the launcher knows of the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Host {
+    /// Not registered, or registered and gone.
+    Missing,
+    /// This version: send `QuitApp` down the pipe.
+    Same,
+    /// Another version: use the HTTP command it knows.
+    Other,
+}
+
+fn host_of(host_version: Option<&str>, own_version: &str) -> Host {
+    match host_version {
+        None => Host::Missing,
+        Some(v) if v == own_version => Host::Same,
+        Some(_) => Host::Other,
+    }
+}
+
+/// The version of the host that is running, if one is. A record of a host that has exited
+/// does not count: an old one can sit beside the new host's.
+fn running_host_version(state: &State) -> Option<String> {
+    state
+        .processes
+        .values()
+        .find(|p| p.kind == ClientKind::Host && !matches!(p.state, ProcessState::Exited { .. }))
+        .map(|p| p.version.clone())
+}
+
+/// Takes the "a quit is under way" flag. False when it was already taken.
+fn begin(flag: &AtomicBool) -> bool {
+    !flag.swap(true, Ordering::SeqCst)
+}
+
+/// What a quit does next.
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    /// Ask the host, the way its version takes it.
+    Send(Host),
+    /// Look again shortly.
+    Wait,
+    /// Stop the app without the host.
+    Force(&'static str),
+}
+
+/// `waited` is the time since the quit began; `sent_at` when the request went to the host;
+/// `send_failed` whether the last attempt to send it failed.
+fn next(host: Host, waited: Duration, sent_at: Option<Duration>, send_failed: bool) -> Next {
+    if let Some(at) = sent_at {
+        return if waited.saturating_sub(at) >= EXIT_WAIT {
+            Next::Force("the host did not exit after it was asked to quit")
+        } else {
+            Next::Wait
+        };
+    }
+    match host {
+        Host::Missing if waited >= SETTLE => Next::Force("no host is running"),
+        Host::Missing => Next::Wait,
+        _ if send_failed && waited >= SETTLE => Next::Force("the host did not take the quit request"),
+        other => Next::Send(other),
+    }
+}
+
+/// Runs a quit to its end against whatever answers `observe` and `send`. `sleep` is the clock:
+/// a test passes one that only counts.
+fn drive(
+    mut observe: impl FnMut() -> Host,
+    mut send: impl FnMut(Host) -> bool,
+    mut sleep: impl FnMut(Duration),
+    log: impl Fn(&str),
+) -> Result<(), &'static str> {
+    let mut waited = Duration::ZERO;
+    let mut sent_at: Option<Duration> = None;
+    let mut send_failed = false;
+    loop {
+        match next(observe(), waited, sent_at, send_failed) {
+            Next::Force(why) => {
+                log(&format!("quit: {why} after {}s; stopping the app from the launcher", waited.as_secs()));
+                return Err(why);
+            }
+            Next::Send(via) => {
+                if send(via) {
+                    log(&format!("quit: asked the host ({via:?}); waiting for it to exit"));
+                    sent_at = Some(waited);
+                    send_failed = false;
+                } else {
+                    send_failed = true;
+                }
+            }
+            Next::Wait => {}
+        }
+        sleep(POLL);
+        waited += POLL;
+    }
+}
+
+/// Quits the app. Blocking: runs on the tray's thread or a blocking task, never on the async
+/// runtime. A quit the host does not carry out is carried out by the launcher.
 pub fn quit_host(data_dir: &std::path::Path, dir_hash: &str) {
-    const MAX_ATTEMPTS: u32 = 30;
-    const DELAY: std::time::Duration = std::time::Duration::from_secs(1);
+    QUIT_REQUESTED.store(true, Ordering::SeqCst);
+    if !begin(&QUITTING) {
+        crate::log("quit: already quitting; this request joins it");
+        return;
+    }
     let Some(ctx) = INSTALLED.get() else {
         crate::tray::forward_tray_cmd(data_dir, dir_hash, "quit_app");
         return;
     };
-    for attempt in 1..=MAX_ATTEMPTS {
-        let host_version = ctx.runtime.block_on(async {
-            let st = ctx.state.lock().await;
-            st.processes.values().find(|p| p.kind == ClientKind::Host).map(|p| p.version.clone())
-        });
-        match step(host_version.as_deref(), env!("CARGO_PKG_VERSION")) {
-            Step::Http => return crate::tray::forward_tray_cmd(data_dir, dir_hash, "quit_app"),
-            Step::Pipe => {
-                match ctx.runtime.block_on(ctx.pipe.try_send_command_no_buffer(&Command::QuitApp)) {
-                    Ok(()) => {
-                        crate::log(&format!("quit: sent to the host over its pipe (attempt {attempt})"));
-                        return;
-                    }
-                    Err(e) => crate::log(&format!("quit: the host pipe refused it (attempt {attempt}): {e:?}")),
-                }
-            }
-            Step::Wait => {}
+    let own = env!("CARGO_PKG_VERSION");
+    let observe = || {
+        let version = ctx.runtime.block_on(async { running_host_version(&*ctx.state.lock().await) });
+        host_of(version.as_deref(), own)
+    };
+    let send = |via: Host| match via {
+        Host::Other => {
+            let (dir, hash) = (data_dir.to_path_buf(), dir_hash.to_string());
+            // Retries for as long as the host's port is not reachable: not waited on here, so the
+            // time limit above still holds.
+            std::thread::spawn(move || crate::tray::forward_tray_cmd(&dir, &hash, "quit_app"));
+            true
         }
-        std::thread::sleep(DELAY);
+        _ => match ctx.runtime.block_on(ctx.pipe.try_send_command_no_buffer(&Command::QuitApp)) {
+            Ok(()) => true,
+            Err(e) => {
+                crate::log(&format!("quit: the host pipe refused it: {e:?}"));
+                false
+            }
+        },
+    };
+    if let Err(why) = drive(observe, send, std::thread::sleep, crate::log) {
+        crate::log(&format!("quit: forcing ({why})"));
+        FORCE.notify_one();
     }
-    crate::log("quit: gave up; the host never took the request");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
 
     #[test]
-    fn a_host_that_has_not_registered_is_waited_for() {
-        assert_eq!(step(None, "1.2.3"), Step::Wait);
+    fn the_host_is_told_apart_by_version() {
+        assert_eq!(host_of(None, "1.2.3"), Host::Missing);
+        assert_eq!(host_of(Some("1.2.3"), "1.2.3"), Host::Same);
+        assert_eq!(host_of(Some("1.2.2"), "1.2.3"), Host::Other);
+        assert_eq!(host_of(Some(""), "1.2.3"), Host::Other);
     }
 
     #[test]
-    fn a_host_of_this_version_gets_the_pipe_command() {
-        assert_eq!(step(Some("1.2.3"), "1.2.3"), Step::Pipe);
+    fn a_host_that_has_not_registered_yet_is_waited_for_a_few_seconds_only() {
+        assert_eq!(next(Host::Missing, Duration::ZERO, None, false), Next::Wait);
+        assert_eq!(next(Host::Missing, SETTLE - POLL, None, false), Next::Wait);
+        assert!(matches!(next(Host::Missing, SETTLE, None, false), Next::Force(_)));
     }
 
     #[test]
-    fn a_host_of_another_version_gets_the_http_command_it_knows() {
-        assert_eq!(step(Some("1.2.2"), "1.2.3"), Step::Http);
-        assert_eq!(step(Some("1.2.4"), "1.2.3"), Step::Http);
-        assert_eq!(step(Some(""), "1.2.3"), Step::Http);
+    fn a_host_of_this_version_gets_the_pipe_command_and_another_the_http_one() {
+        assert_eq!(next(Host::Same, Duration::ZERO, None, false), Next::Send(Host::Same));
+        assert_eq!(next(Host::Other, Duration::ZERO, None, false), Next::Send(Host::Other));
+    }
+
+    #[test]
+    fn a_refusing_pipe_is_retried_for_a_few_seconds_then_the_launcher_stops_the_app() {
+        assert_eq!(next(Host::Same, Duration::from_secs(1), None, true), Next::Send(Host::Same));
+        assert!(matches!(next(Host::Same, SETTLE, None, true), Next::Force(_)));
+    }
+
+    #[test]
+    fn a_host_asked_to_quit_has_a_while_to_exit() {
+        let at = Duration::from_secs(2);
+        assert_eq!(next(Host::Same, at + EXIT_WAIT - POLL, Some(at), false), Next::Wait);
+        assert!(matches!(next(Host::Same, at + EXIT_WAIT, Some(at), false), Next::Force(_)));
+    }
+
+    /// Runs `drive` on a clock that only counts, with `host_at` the time the host registers.
+    fn run(host_at: Option<Duration>, pipe_ok: bool) -> (Result<(), &'static str>, Duration, Vec<Host>) {
+        let clock = Cell::new(Duration::ZERO);
+        let sends = RefCell::new(Vec::new());
+        let result = drive(
+            || match host_at {
+                Some(t) if clock.get() >= t => Host::Same,
+                _ => Host::Missing,
+            },
+            |via| {
+                sends.borrow_mut().push(via);
+                pipe_ok
+            },
+            |d| clock.set(clock.get() + d),
+            |_| {},
+        );
+        (result, clock.get(), sends.into_inner())
+    }
+
+    /// No host at all: the quit is not left waiting for one, it stops the app from the launcher.
+    #[test]
+    fn a_missing_host_ends_in_the_launcher_stopping_the_app_within_seconds() {
+        let (result, took, sends) = run(None, true);
+        assert!(result.is_err());
+        assert!(took <= SETTLE + POLL, "took {took:?}");
+        assert!(sends.is_empty());
+    }
+
+    /// A host whose pipe takes the request but which never exits: the old code reported success.
+    #[test]
+    fn a_hung_host_that_takes_the_request_and_never_exits_is_stopped_by_the_launcher() {
+        let (result, took, sends) = run(Some(Duration::ZERO), true);
+        assert!(result.is_err());
+        assert_eq!(sends, vec![Host::Same], "asked once");
+        assert!(took >= EXIT_WAIT && took <= EXIT_WAIT + 2 * POLL, "took {took:?}");
+    }
+
+    #[test]
+    fn a_host_whose_pipe_refuses_is_stopped_by_the_launcher() {
+        let (result, took, sends) = run(Some(Duration::ZERO), false);
+        assert!(result.is_err());
+        assert!(sends.len() > 1, "retried");
+        assert!(took <= SETTLE + POLL, "took {took:?}");
+    }
+
+    #[test]
+    fn a_second_confirmation_joins_the_quit_under_way() {
+        let flag = AtomicBool::new(false);
+        assert!(begin(&flag), "the first one carries it out");
+        assert!(!begin(&flag), "the second one does not start another loop");
+    }
+
+    #[test]
+    fn a_host_that_registers_late_is_still_asked() {
+        let (result, _, sends) = run(Some(Duration::from_secs(3)), true);
+        assert!(result.is_err(), "this fake host never exits");
+        assert_eq!(sends, vec![Host::Same]);
+    }
+
+    #[tokio::test]
+    async fn a_last_window_report_that_arrives_just_after_the_exit_is_a_finish() {
+        use std::sync::atomic::AtomicUsize;
+        let polls = AtomicUsize::new(0);
+        let listed = || {
+            let n = polls.fetch_add(1, Ordering::SeqCst);
+            async move { n < 3 } // still listed for three looks, then the report is processed
+        };
+        let finished = settled(listed, || false, Duration::from_millis(5), Duration::from_secs(5)).await;
+        assert!(finished);
+    }
+
+    #[tokio::test]
+    async fn windows_that_stay_listed_are_a_vanish_once_the_wait_is_over() {
+        let started = std::time::Instant::now();
+        let finished = settled(|| async { true }, || false, Duration::from_millis(5), Duration::from_millis(60)).await;
+        assert!(!finished);
+        assert!(started.elapsed() >= Duration::from_millis(60), "the wait was not skipped");
+    }
+
+    #[tokio::test]
+    async fn a_requested_quit_or_no_windows_is_judged_at_once() {
+        let started = std::time::Instant::now();
+        assert!(settled(|| async { true }, || true, Duration::from_secs(5), Duration::from_secs(5)).await);
+        assert!(settled(|| async { false }, || false, Duration::from_secs(5), Duration::from_secs(5)).await);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn an_exit_nobody_asked_for_with_windows_still_open_is_a_vanish() {
+        assert!(vanished(false, true), "no quit asked, a window still listed");
+        assert!(!vanished(false, false), "the last window was closed: the host finished");
+        assert!(!vanished(true, true), "a quit was asked for: the host did as it was told");
+        assert!(!vanished(true, false));
+    }
+
+    #[test]
+    fn a_host_that_has_exited_does_not_count_as_running() {
+        use crate::state::ProcessRecord;
+        let mut st = State::default();
+        let rec = |state| ProcessRecord { pid: 1, kind: ClientKind::Host, state, spawned_at: String::new(), version: "1.0.0".into() };
+        st.processes.insert(1, rec(ProcessState::Exited { code: 0 }));
+        assert_eq!(running_host_version(&st), None);
+        st.processes.insert(2, ProcessRecord { pid: 2, version: "1.2.3".into(), ..rec(ProcessState::Running) });
+        assert_eq!(running_host_version(&st).as_deref(), Some("1.2.3"));
     }
 }

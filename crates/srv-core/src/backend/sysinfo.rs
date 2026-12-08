@@ -523,6 +523,7 @@ fn log_memory_attribution(sys: &mut sysinfo::System, commit_used_gb: f64, commit
         panes_mb = format!("{:.0}", result.panes_mb),
         other_mb = format!("{:.0}", result.other_mb),
         other_top = %other_top_str,
+        commit_owners = %crate::backend::commit_owner::summary(sys),
         unattributed_gb = format!("{:.2}", unattributed_gb),
         handles_top = %handles_top_str,
         process_count = samples.len(),

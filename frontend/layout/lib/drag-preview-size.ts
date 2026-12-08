@@ -149,33 +149,88 @@ export function headerGrabOffset(
 export const DRAG_PREVIEW_HOVER_MS = 250;
 
 /**
- * Run `rasterise` once the pointer has rested on the pane for `delayMs`
- * (`enter`/`leave`), or right away on `press` — a pointer-down on the pane
- * may start a drag, and the ghost has to exist when it does.
+ * How long a press on a pane's header is held, with no drag started, before the drag ghost is rasterised. The raster
+ * blocks the page's main thread for 100 to 260 ms, and a drag that starts inside that time starts late: its mouse moves
+ * were all handled before its `dragstart`, so the operating system's drag begins with the pointer already still, and on
+ * Windows it was ended by the system at once about half the time (a pane dragged 90 ms after the press did nothing).
+ * Rasterised at the press itself, it ran across exactly the moment a drag starts. A resting hover has made the ghost
+ * already for a drag that begins the usual way; one that starts before the ghost is ready shows the pane's header
+ * (`dragImageChoice`). Longer than any drag's start, so a press that is going to drag never pays for it.
+ */
+export const DRAG_PREVIEW_PRESS_MS = 400;
+
+/**
+ * Run `rasterise` once the pointer has rested on the pane for `delayMs` (`enter`), or once a press on its header has been
+ * held for `pressMs` with no drag started (`press`).
+ *
+ * The two waits are separate. A press never lets a hover's raster land while the button is down (that is the moment a drag
+ * starts, and a raster then starts it late), so it sets the hover's wait aside with the time it had left; `release` (a click
+ * that did not become a drag) gives the hover what was left, so a click on the header before the rest was over still ends
+ * with the pane's picture ready for a drag that follows. `leave` (the pointer leaving, the drag's start, a cancelled pointer)
+ * ends both.
  */
 export function createDragPreviewIntent(
     rasterise: () => void,
-    delayMs: number = DRAG_PREVIEW_HOVER_MS
-): { enter: () => void; leave: () => void; press: () => void; dispose: () => void } {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const cancel = () => {
-        if (timer !== undefined) clearTimeout(timer);
-        timer = undefined;
+    delayMs: number = DRAG_PREVIEW_HOVER_MS,
+    pressMs: number = DRAG_PREVIEW_PRESS_MS
+): { enter: () => void; leave: () => void; press: () => void; release: () => void; dispose: () => void } {
+    let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+    let pressTimer: ReturnType<typeof setTimeout> | undefined;
+    let hoverDueAt = 0;
+    // What a hover had left when a press set it aside; undefined when no hover is waiting.
+    let hoverLeft: number | undefined;
+    let pressed = false;
+    const stopHover = () => {
+        if (hoverTimer !== undefined) clearTimeout(hoverTimer);
+        hoverTimer = undefined;
+    };
+    const stopPress = () => {
+        if (pressTimer !== undefined) clearTimeout(pressTimer);
+        pressTimer = undefined;
+    };
+    const armHover = (ms: number) => {
+        stopHover();
+        hoverDueAt = Date.now() + ms;
+        hoverTimer = setTimeout(() => {
+            hoverTimer = undefined;
+            hoverLeft = undefined;
+            rasterise();
+        }, ms);
+    };
+    const leave = () => {
+        stopHover();
+        stopPress();
+        hoverLeft = undefined;
+        pressed = false;
     };
     return {
         enter: () => {
-            cancel();
-            timer = setTimeout(() => {
-                timer = undefined;
-                rasterise();
-            }, delayMs);
+            hoverLeft = delayMs;
+            // With the button down a hover is not started: the press holds it until the release.
+            if (pressed) stopHover();
+            else armHover(delayMs);
         },
-        leave: cancel,
+        leave,
         press: () => {
-            cancel();
-            rasterise();
+            if (hoverTimer !== undefined) hoverLeft = Math.max(0, hoverDueAt - Date.now());
+            stopHover();
+            stopPress();
+            pressed = true;
+            pressTimer = setTimeout(() => {
+                pressTimer = undefined;
+                hoverLeft = undefined;
+                rasterise();
+            }, pressMs);
         },
-        dispose: cancel,
+        release: () => {
+            // Only a press that set a hover aside gives it back: a release over the header of a press that began elsewhere
+            // (a button, the body) leaves a running hover to run.
+            const wasPressed = pressed;
+            pressed = false;
+            stopPress();
+            if (wasPressed && hoverLeft !== undefined) armHover(hoverLeft);
+        },
+        dispose: leave,
     };
 }
 
@@ -198,7 +253,7 @@ export const PANE_DRAG_EXCLUDED = ".pane-tab, .pane-tab-strip-add";
 /**
  * Could a press on `target` start a whole-pane drag — on the pane's header,
  * but not on a tab pill, "+" or a control (Minimize, Close, a menu button)? Only
- * then is it worth rasterising the ghost at once: switching tabs is a header
+ * then is it worth rasterising the ghost for a held press: switching tabs is a header
  * click too (#3940), and so is a click on Minimize (#48231).
  */
 export function pressCanStartPaneDrag(target: Element | null): boolean {

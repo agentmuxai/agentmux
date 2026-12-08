@@ -391,6 +391,14 @@ fn a_completed_turn_is_read_from_the_ledger_and_a_running_one_is_not() {
         watcher::parse_turn_ended_for_test(&ended),
         Some(("b1".to_string(), Some(TriggerKind::Supervisor), 4))
     );
+    // A turn the harness cancelled mid-task is over too, and judged: its work is unfinished.
+    let mut cancelled = ended.clone();
+    cancelled["end"] = serde_json::json!("cancelled");
+    assert_eq!(
+        watcher::parse_turn_ended_for_test(&cancelled),
+        Some(("b1".to_string(), Some(TriggerKind::Supervisor), 4)),
+        "a cancelled turn ends too"
+    );
     // A turn AgentMux started (a pane's start-up document) that took the user's message before it
     // ended is the user's: it is judged. One that took nothing stays AgentMux's.
     let mut startup = ended.clone();

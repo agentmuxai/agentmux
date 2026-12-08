@@ -36,6 +36,9 @@ pub mod background_container_calls;
 pub mod background_tasks;
 pub mod content;
 pub mod bulletins;
+pub mod chat;
+#[cfg(test)]
+mod chat_tests;
 pub mod coord_posts;
 pub mod user_workspaces;
 pub mod container_limits;
@@ -84,6 +87,7 @@ pub mod work_board_stages;
 pub mod work_boards;
 pub mod work_claims;
 pub mod google_grants;
+pub mod people;
 pub mod work_deps;
 pub mod work_media;
 pub mod work_card_prs;

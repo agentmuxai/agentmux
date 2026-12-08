@@ -1,0 +1,77 @@
+# Maintainer: AgentMux Corp <noreply@agentmux.ai>
+#
+# The Arch Linux package of AgentMux: the release's portable tarball, laid out the way the .deb and the .rpm are
+# (/opt/agentmux, the /usr/bin/agentmux wrapper, the desktop entries and icons, the update helper and its polkit
+# policy), so the launcher, the install helper and the updater see the same paths on every distribution.
+#
+# The release workflow builds this with scripts/build-arch-package.sh, which fills the four @...@ markers
+# (version, dependencies, checksums) from the tarball and the lists in scripts/, then runs makepkg in an archlinux
+# container. For the AUR the same file would be used with those markers filled by hand, `pkgname=agentmux-bin`,
+# and `provides=(agentmux)` with `conflicts=(agentmux)`. Spec: docs/specs/SPEC_PACMAN_REPOSITORY_FOR_ARCH_AND_OMARCHY_2026_12_08.md.
+
+pkgname=agentmux
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='AgentMux — Agent Operating Environment'
+arch=('x86_64')
+url='https://agentmux.ai'
+license=('Apache-2.0')
+depends=(@DEPENDS@)
+optdepends=('polkit: asks for your password when the app applies an update'
+            'xdg-desktop-portal: file pickers and screen sharing under Wayland')
+# The runtime is built and stripped upstream: makepkg must not strip the patched CEF library, and there is no
+# debug package for it.
+options=('!strip' '!debug' '!lto' '!buildflags' '!emptydirs')
+source=("AgentMux_${pkgver}_amd64-portable.tar.xz::https://github.com/agentmuxai/agentmux/releases/download/v${pkgver}/AgentMux_${pkgver}_amd64-portable.tar.xz"
+        'agentmux-install-update.sh'
+        'install-userns-apparmor-fix.sh')
+sha256sums=(@SHA256SUMS@)
+
+package() {
+    cd "$srcdir/AgentMux"
+
+    # The runtime. The tarball stages it under usr/ (usr/bin, usr/share/agentmux); the packages flatten that
+    # into /opt/agentmux, so the launcher finds its siblings at /opt/agentmux/bin.
+    install -d "$pkgdir/opt/agentmux"
+    cp -a usr/. "$pkgdir/opt/agentmux/"
+
+    # The AppArmor user-namespace fix, where the launcher looks for it (next to agentmux-cef).
+    install -Dm755 "$srcdir/install-userns-apparmor-fix.sh" "$pkgdir/opt/agentmux/bin/install-userns-apparmor-fix.sh"
+
+    # The in-app update helper (run through pkexec) and the polkit policy that names its path.
+    install -Dm755 "$srcdir/agentmux-install-update.sh" "$pkgdir/opt/agentmux/bin/agentmux-install-update"
+    install -Dm644 assets/linux/ai.agentmux.install-update.policy \
+        "$pkgdir/usr/share/polkit-1/actions/ai.agentmux.install-update.policy"
+
+    # The `agentmux` command: agentmux-cef is built without an RPATH, so the wrapper sets the library path; a
+    # start-at-login entry must run this wrapper, not the raw launcher. Keep it equal to the .deb's
+    # (scripts/build-deb-linux.sh); scripts/check-arch-package-matches-deb.sh compares the two.
+    install -d "$pkgdir/usr/bin"
+    cat > "$pkgdir/usr/bin/agentmux" <<'WRAP'
+#!/usr/bin/env bash
+export LD_LIBRARY_PATH="/opt/agentmux/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# A start-at-login entry must run this wrapper, not the raw launcher (which
+# cannot find libcef.so without the line above).
+export AGENTMUX_STABLE_EXE=/usr/bin/agentmux
+exec /opt/agentmux/bin/agentmux-launcher "$@"
+WRAP
+    chmod 755 "$pkgdir/usr/bin/agentmux"
+
+    # The app-menu entry (its window class is the one the binary advertises: agentmux-<channel>-<version>) and the
+    # hidden entry that declares the agentmux:// scheme.
+    local channel
+    channel="$(cat usr/share/agentmux/CHANNEL)"
+    install -Dm644 assets/linux/agentmux.desktop "$pkgdir/usr/share/applications/agentmux.desktop"
+    sed -i -e 's|^Exec=.*|Exec=/usr/bin/agentmux %F|' -e "s|__WMCLASS__|agentmux-${channel}-${pkgver}|" \
+        "$pkgdir/usr/share/applications/agentmux.desktop"
+    sed 's|__EXEC__|/usr/bin/agentmux|' assets/linux/agentmux-links.desktop > "$pkgdir/usr/share/applications/agentmux-links.desktop"
+    chmod 644 "$pkgdir/usr/share/applications/agentmux-links.desktop"
+
+    local size
+    for size in 16 32 48 64 128 256 512; do
+        if [ -f "assets/linux/icons/hicolor/${size}x${size}/apps/agentmux.png" ]; then
+            install -Dm644 "assets/linux/icons/hicolor/${size}x${size}/apps/agentmux.png" \
+                "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/agentmux.png"
+        fi
+    done
+}

@@ -368,6 +368,30 @@ fn calls_found_in_a_codex_file_are_counted_once_each_for_the_task_held_when_they
     assert_eq!(tokens(&s).calls, 2);
 }
 
+#[test]
+fn a_codex_call_read_at_the_end_of_its_turn_keeps_the_stage_the_task_was_in_when_it_was_made() {
+    let (_d, s) = store_with_task("claimed");
+    // The task moved on while the turn ran: a pull request at 3500, its merge at 4500, its release at 5500.
+    s.work_card_update("t1", &CardUpdate { pr_url: Some("https://github.com/o/r/pull/9".into()), ..Default::default() }, 3500).unwrap();
+    s.work_pr_merged("t1", 4500, 4500).unwrap();
+    s.work_pr_released("t1", "v1.0", 5500, 5500).unwrap();
+    s.conn().lock().unwrap().execute("UPDATE db_work_queue SET state = 'done' WHERE id = 't1'", []).unwrap();
+    let ledger = Ledger::default();
+    let found: Vec<FoundCall> = [(3000, "a"), (4000, "b"), (5000, "c"), (6000, "d")]
+        .iter()
+        .map(|(at, id)| FoundCall { id: format!("codex|th|{id}"), at_ms: *at, call: codex_call(10, 0, 1, "gpt-a") })
+        .collect();
+    assert_eq!(ledger.note_found(&s, "h", &same(), ZONE, &found), 4);
+    ledger.flush(&s);
+    let mut got: Vec<(String, u64)> = rows(&s).into_iter().map(|r| (r.0, r.3)).collect();
+    got.sort();
+    assert_eq!(
+        got,
+        vec![("after_release".to_string(), 1), ("merged".to_string(), 1), ("progress".to_string(), 1), ("review".to_string(), 1)],
+        "before the pull request: progress; after it, before the merge: review; after the merge, before the release: merged; after the release: after_release"
+    );
+}
+
 fn causes(s: &Store) -> Vec<(String, u64)> {
     let conn = s.conn().lock().unwrap();
     let mut stmt = conn.prepare("SELECT cause, SUM(calls) FROM db_work_spend GROUP BY cause ORDER BY cause").unwrap();
@@ -597,6 +621,30 @@ fn a_cancelled_or_failed_task_closes_like_a_released_one_and_is_tagged() {
         assert!(retried.is_final && retried.closed_as.as_deref() == Some(how), "a retry does not reopen the tally");
         assert_eq!((retried.total, retried.calls), (open.total, open.calls));
         assert!(retried.after_release > later.after_release);
+    }
+}
+
+#[test]
+fn a_call_that_grows_after_its_task_closed_adds_the_growth_to_after_release_not_to_the_final_figure() {
+    for how in ["released", "cancelled", "failed"] {
+        let (_d, s) = store_with_task("claimed");
+        let ledger = Ledger::default();
+        ledger.note(&s, "h", &same(), ZONE, line("msg_1", 10, None).as_bytes(), 3000);
+        ledger.flush(&s);
+        let open = tokens(&s);
+        if how == "released" {
+            s.work_pr_merged("t1", 4000, 4000).unwrap();
+            s.work_pr_released("t1", "v1.0", 5000, 5000).unwrap();
+            s.conn().lock().unwrap().execute("UPDATE db_work_queue SET state = 'done' WHERE id = 't1'", []).unwrap();
+        } else {
+            s.conn().lock().unwrap().execute("UPDATE db_work_queue SET state = ?1 WHERE id = 't1'", [how]).unwrap();
+        }
+        // The same message again, its output grown: a streaming call whose usage rose after the task closed.
+        assert_eq!(ledger.note(&s, "h", &same(), ZONE, line("msg_1", 40, None).as_bytes(), 6000), 0, "{how}: not a new call");
+        ledger.flush(&s);
+        let later = tokens(&s);
+        assert_eq!((later.total, later.calls), (open.total, open.calls), "{how}: the final figure does not move");
+        assert!(later.after_release.is_some_and(|n| n > 0), "{how}: the growth is its own line");
     }
 }
 

@@ -98,7 +98,7 @@ function DropupStatus(props: DropupViewProps): JSX.Element {
                     {a.driftSummary()}
                 </div>
             </div>
-            {/* Keeps its place when not needed, so the text beside it wraps the same. */}
+            {/* Takes no room when not needed (display: none), so the text beside it has the full width. */}
             <Button
                 density="compact"
                 class={clsx("agent-runtime-dropup-drift-btn", !a.differs() && "is-hidden")}

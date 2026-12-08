@@ -3,7 +3,7 @@
 //
 // The `landing-scenes` suite: one whole-window shot per mode of work for agentmux.ai (scenes.mjs), each with several
 // scripted agents working at once (agents.mjs) and the panes that work would have open (a browser on a made-up local site,
-// an editor, a terminal, Swarm, Kanban, Audit, Connectors, Memory, Tower). The landing's manifest crops the detail shots
+// an editor, a terminal, Swarm, Kanban, Audit, Connectors, Files). The landing's manifest crops the detail shots
 // it needs out of these captures (publish-landing.mjs `crop`).
 //
 //   AGENTMUX_HOME_OVERRIDE=<capture home> DEMO_DIR=<demo folder>/acme-web \
@@ -14,14 +14,15 @@
 // 127.0.0.1 for as long as the capture runs. Set LANDING_CHROME_ZOOM (a factor such as 0.85) to capture at a lower chrome
 // zoom so six to eight panes read; the capture also looks at the result before it is published, as for every shot.
 
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { CAPTURE_SCALE } from "../lib/crisp.mjs";
-import { homeProblem, installFakeClaude } from "../install-fake-claude.mjs";
-import { createAgent, deleteAgent, send, setup as agentSetup, waitFor } from "../agent-shots.mjs";
+import { homeProblem, installCaptureClaude } from "../install-fake-claude.mjs";
+import { createAgent, deleteAgent, PICKER_AGENTS, send, setup as agentSetup, waitFor } from "../agent-shots.mjs";
 import { closeTab, openNewTab, openWidget, VISIBLE_BLOCK_IDS } from "../widget-shots.mjs";
-import { demoPathProblem } from "../demo-env.mjs";
+import { DEMO_FILES, demoPathProblem } from "../demo-env.mjs";
+import { CdpSession } from "../lib/session.mjs";
 import { agentsOf, scenesScript } from "./agents.mjs";
 import { DEFAULT_PANES, PANE_OPEN_VIEWS, SCENES, WIDGETS, paneCount, withRoot } from "./scenes.mjs";
 import { serveSite, writeSceneProjects } from "./site.mjs";
@@ -31,6 +32,13 @@ const DEMO = process.env.DEMO_DIR || "D:/demo/acme-web";
 const ROOT = DEMO.replace(/[\\/]+$/, "").replace(/\\/g, "/").replace(/\/[^/]+$/, "");
 
 /** The window at a size where eight panes have room: the same 16:10 as the other whole-window shots, larger. */
+/**
+ * The terminal font size (px) a scene's terminals use. A terminal draws on a canvas that the chrome zoom does not scale, and in a
+ * 2x capture it came out about twice the size of the text around it (the first run, 15 px against the panes' own text), so it is
+ * set to read like the rest of the frame.
+ */
+export const SCENE_TERM_FONT_SIZE = 7;
+
 export const SCENE_VIEWPORT = { width: 1920, height: 1200, scale: CAPTURE_SCALE };
 const CHROME_ZOOM_KEY = "agentmux:chrome-zoom";
 const BLOCK_IDS = `[...document.querySelectorAll('.pane-stack [data-blockid]')].map(e => e.getAttribute('data-blockid'))`;
@@ -138,6 +146,53 @@ export async function dropBoard(session, ids) {
     }
 }
 
+/**
+ * A Browser pane's page is a native view above the app's page, so a screenshot of the app shows the pane empty. The page is a CDP
+ * target of its own, though: this captures that target at the size of the pane's placeholder and lays the picture over the placeholder
+ * as an <img>, so the frame shows what a person sees. The overlay goes away with the next reload.
+ */
+export async function compositeBrowserPanes(session, panes) {
+    const port = session.port;
+    if (!port) throw new Error("the session has no CDP port: capture.mjs sets it");
+    for (const { blockId, url } of panes) {
+        const rect = await session.evaluate(`(() => {
+            const e = document.querySelector('.pane-stack:has([data-blockid="${blockId}"]) .browser-placeholder');
+            if (!e) return null;
+            const r = e.getBoundingClientRect();
+            return { x: r.x, y: r.y, width: r.width, height: r.height };
+        })()`);
+        if (!rect || rect.width < 20 || rect.height < 20) throw new Error(`the browser pane for ${url} has no visible page area`);
+        let target = null;
+        for (let t = 0; t < 60 && !target; t++) {
+            const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+            target = list.find((x) => x.type === "page" && x.url === url && x.webSocketDebuggerUrl) ?? null;
+            if (!target) await session.wait(250);
+        }
+        if (!target) throw new Error(`the page ${url} did not appear as a CDP target`);
+        const page = await CdpSession.connect(target.webSocketDebuggerUrl);
+        try {
+            await page.send("Emulation.setDeviceMetricsOverride", {
+                width: Math.round(rect.width),
+                height: Math.round(rect.height),
+                deviceScaleFactor: SCENE_VIEWPORT.scale,
+                mobile: false,
+            });
+            await page.wait(500);
+            const { data } = await page.send("Page.captureScreenshot", { format: "png" }, 20000);
+            await page.send("Emulation.clearDeviceMetricsOverride").catch(() => {});
+            await session.evaluate(`(() => {
+                const img = document.createElement("img");
+                img.className = "landing-scenes-browser-overlay";
+                img.src = "data:image/png;base64,${data}";
+                img.style.cssText = "position:fixed;left:${rect.x}px;top:${rect.y}px;width:${rect.width}px;height:${rect.height}px;z-index:99999;pointer-events:none;";
+                document.body.appendChild(img);
+            })()`);
+        } finally {
+            page.ws.close();
+        }
+    }
+}
+
 /** One scene as a shot: a window tab of its own, the agents started and given their prompts, the other panes opened. */
 function sceneShot(scene) {
     const tab = { tabId: null };
@@ -154,10 +209,12 @@ function sceneShot(scene) {
             const problem = demoPathProblem(DEMO);
             if (problem) throw new Error(`DEMO_DIR: ${problem}`);
             await session.setViewport(SCENE_VIEWPORT);
-            await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": false, "notify:waiting:toast": false })`);
+            await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": false, "notify:waiting:toast": false, "term:disablewebgl": true })`);
             await session.pressKey("Escape");
             tab.tabId = null;
             await openNewTab(session, tab);
+            // The agents the agent suite's setup makes for its picker are not in these scenes: Swarm and the picker list only the scene's own.
+            for (const name of PICKER_AGENTS) await deleteAgent(session, name);
 
             // The agents, started from the picker as a person does, then each given its prompt: every one works at once.
             const blocks = {};
@@ -186,6 +243,7 @@ function sceneShot(scene) {
             // The panes beside them: `pane.open` where srv takes the view, each split against one already open, and the
             // other widgets opened the way a person opens them.
             const terminals = [];
+            const browsers = [];
             for (const p of scene.panes) {
                 let id;
                 if (PANE_OPEN_VIEWS.has(p.view)) {
@@ -199,7 +257,11 @@ function sceneShot(scene) {
                     id = await openWidgetPane(session, p.view);
                 }
                 blocks[p.key] = id;
+                // A terminal in the size of the text around it; an editor shows whole lines (a patch's lines are short), never wrapped fragments.
+                const meta = p.view === "term" ? { "term:fontsize": SCENE_TERM_FONT_SIZE } : p.view === "editor" ? { "editor:word_wrap": false } : null;
+                if (meta) await session.evaluate(`RpcApi.SetMetaCommand(TabRpcClient, { oref: "block:${id}", meta: ${JSON.stringify(meta)} })`);
                 if (p.run) terminals.push({ id, run: p.run });
+                if (p.view === "browser") browsers.push({ blockId: id, url: p.open.url });
             }
             // A scene that shows the picker leaves one open, after the agents it started.
             if (scene.picker) blocks.picker = await openWidgetPane(session, "picker");
@@ -209,13 +271,17 @@ function sceneShot(scene) {
                 await sendLine(session, t.id, t.run);
             }
             seeded = await seedBoard(session, scene);
+            await compositeBrowserPanes(session, browsers);
             // The scripted agents have no saved session behind them, so each pane would open with the "will start a new conversation"
             // notice that a real agent with history shows; it says nothing about the scene, so it is hidden for the capture (the page
             // is reloaded for the next shot, which clears the style).
-            await session.evaluate(`(() => { const s = document.createElement("style"); s.id = "landing-scenes-style"; s.textContent = ".agent-resume-preflight { display: none !important; }"; document.head.appendChild(s); })()`);
+            await session.evaluate(`(() => { const s = document.createElement("style"); s.id = "landing-scenes-style"; s.textContent = ".agent-resume-preflight, .editor-lsp-banner, .editor-lsp-status, .status-bar { display: none !important; }"; document.head.appendChild(s); })()`);
             await session.parkMouse();
         },
         verify: async (session) => {
+            // A pane that could not open its file or folder says so on screen; that must never reach the picture.
+            const broken = await session.evaluate(`document.body.innerText.includes("Couldn't open")`);
+            if (broken) return "a pane shows \"Couldn't open ...\" (a file or folder the scene names is missing from the demo folder)";
             const visible = (await session.evaluate(VISIBLE_BLOCK_IDS)).split(",").filter(Boolean);
             const wanted = paneCount(scene);
             if (visible.length !== wanted) return `${visible.length} panes are visible; the scene has ${wanted}`;
@@ -235,8 +301,8 @@ function sceneShot(scene) {
             // The agents stop when the tab closes; give srv a moment, then remove them.
             await session.wait(1000);
             for (const name of agentNames) await deleteAgent(session, name);
-            await session.evaluate(`document.getElementById("landing-scenes-style")?.remove()`);
-            await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": true, "notify:waiting:toast": true })`);
+            await session.evaluate(`document.getElementById("landing-scenes-style")?.remove(); document.querySelectorAll(".landing-scenes-browser-overlay").forEach((e) => e.remove())`);
+            await session.evaluate(`RpcApi.SetConfigCommand(TabRpcClient, { "term:showstatsbadge": true, "notify:waiting:toast": true, "term:disablewebgl": false })`);
             await session.clearViewport();
         },
     };
@@ -256,7 +322,13 @@ export async function setup(session) {
     const dir = mkdtempSync(join(tmpdir(), "landing-scenes-"));
     const script = join(dir, "conversation.json");
     writeFileSync(script, JSON.stringify(scenesScript(ROOT)));
-    installFakeClaude(home, script);
+    installCaptureClaude(home, script);
+    // The acme-web project itself (demo-env.mjs writes the same files): a scene's editor and Files pane open it.
+    for (const [rel, content] of Object.entries(DEMO_FILES)) {
+        const p = join(DEMO, rel);
+        mkdirSync(dirname(p), { recursive: true });
+        writeFileSync(p, content);
+    }
     writeSceneProjects(ROOT);
     site ??= await serveSite();
     if (process.env.LANDING_CHROME_ZOOM) await setChromeZoom(session, process.env.LANDING_CHROME_ZOOM);

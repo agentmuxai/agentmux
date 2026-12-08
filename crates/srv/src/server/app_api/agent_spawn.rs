@@ -894,20 +894,18 @@ async fn open_worker(
 }
 
 /// Remove a worker whose open failed: the pane the open may have made in
-/// `tab_id` before failing (closed as any pane is, `delete_block`), then its
-/// definition, as the `deleteagent` RPC deletes one.
+/// `tab_id` before failing (closed as any pane is, `delete_block`), then the
+/// agent itself, as the `deleteagent` RPC deletes one.
 async fn discard_worker(state: &AppState, tab_id: &str, def_id: &str) {
     if let Ok(Some(block)) = super::find_agent_block(&state.mstore, tab_id, def_id) {
         if let Err(e) = crate::sagas::delete_block::run(state, tab_id.to_string(), block.oid.clone()).await {
             tracing::warn!(def_id, block_id = %block.oid, error = %e, "agent.spawn: the unopened worker's pane is left behind");
         }
     }
-    if let Err(e) = state.mstore.agent_def_delete(def_id) {
-        tracing::warn!(def_id, error = %e, "agent.spawn: the unopened worker's definition is left behind");
-        return;
+    // The whole delete the `deleteagent` RPC runs: the open may have got as far as a gateway token or a container's storage.
+    if let Err(e) = crate::server::agent_handlers::delete_agent_definition(state, def_id, "agent.spawn").await {
+        tracing::warn!(def_id, error = %e, "agent.spawn: the unopened worker is left behind");
     }
-    crate::server::agent_handlers::purge_identity_store_rows(&state.identity_store, &state.id_store, def_id, "agent.spawn");
-    state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
 }
 
 #[cfg(test)]

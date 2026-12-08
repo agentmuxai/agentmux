@@ -113,11 +113,11 @@ const flush = async (ms = 0) => {
 };
 
 function row(label: string): HTMLElement {
-    const r = screen.getByText(label).closest(".setting-row");
+    const r = screen.getByText((_, el) => el?.classList.contains("ui-field-label") && el.textContent === label).closest(".setting-row");
     expect(r).not.toBeNull();
     return r as HTMLElement;
 }
-const hasRow = (label: string) => screen.queryByText(label) !== null;
+const hasRow = (label: string) => screen.queryAllByText((content, el) => content === label || (el?.classList.contains("ui-field-label") && el.textContent === label)).length > 0;
 const select = (label: string) => row(label).querySelector("select") as HTMLSelectElement;
 const optionTexts = (sel: HTMLSelectElement) => Array.from(sel.options).map((o) => o.textContent);
 const optionValues = (sel: HTMLSelectElement) => Array.from(sel.options).map((o) => o.value);

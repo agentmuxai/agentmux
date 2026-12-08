@@ -58,6 +58,49 @@ impl std::fmt::Display for JektTier {
     }
 }
 
+/// Which install a request on a LAN route came from, as the install envelope showed it
+/// (`backend::lan::envelope`, SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE section 5.1). Set by srv's LAN gate; never from a body.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum LanOrigin {
+    /// No envelope, and nothing that excuses it.
+    #[default]
+    NoEnvelope,
+    /// No envelope, from an address whose announcement carries no install id: a host from before envelopes, within the grace
+    /// (`lan_gate::classify::old_host`). Never set for a sender that announces an install id.
+    OldHost,
+    /// The envelope held: this install sent it.
+    Install(String),
+    /// An envelope was sent and did not hold; the sentence says why.
+    Refused(&'static str),
+}
+
+/// The person behind a jekt from a paired install (SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE section 7), set by srv's LAN gate
+/// from the pairing it holds, never from a request: the field is `serde(skip)`, so no body sets it and no forward carries it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanPerson {
+    /// `acct:<16 hex>` or `loc:<random>`.
+    pub id: String,
+    /// The name this machine paired under: a claim of that machine, shown as one.
+    pub name: String,
+    /// The handle the person's agents are addressed by (`name@handle`), unique on this machine.
+    pub handle: String,
+    pub relation: crate::backend::message_origin::OriginRelation,
+    /// Paired by code or by hand.
+    pub paired: bool,
+}
+
+impl LanPerson {
+    /// Another person's: the marker says `person-verified`, and the tier is capped.
+    pub fn is_other(&self) -> bool {
+        self.relation == crate::backend::message_origin::OriginRelation::Other
+    }
+
+    /// The first characters of the id after its prefix, for the marker's `PERSON=<handle>:<short id>`.
+    pub fn short_id(&self) -> String {
+        self.id.split_once(':').map_or(self.id.as_str(), |(_, rest)| rest).chars().take(8).collect()
+    }
+}
+
 /// The sender name of a scheduled fire. The name alone proves nothing: only [`SchedulerFire`] does.
 pub const SCHEDULER_SENDER: &str = "cron";
 
@@ -76,9 +119,27 @@ pub struct SchedulerFire {
     pub runs_for: String,
 }
 
+/// The sender of a message from a Chat conversation: the person's own key. It is no agent id (an id has no `:`, and a name
+/// with one is made into a route name without it), so no agent can be registered or named under it.
+pub const CHAT_SENDER: &str = "person:local";
+
+/// What proves a jekt is a Chat message delivered by this AgentMux's own chat bridge: the conversation it came from.
+/// Set by srv where it delivers in process, never read from a request.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChatVia {
+    /// The conversation's id.
+    pub conversation: String,
+}
+
 /// Request to inject a message into an agent's terminal.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct InjectionRequest {
+    /// Set only by this AgentMux's chat bridge, for a message it delivers from a conversation (see [`ChatVia`]). `skip`
+    /// keeps it out of both directions: no request body can set it, and it never travels (a forwarded copy is unproven at
+    /// the receiving end). A message that carries it is at most `TIER=info` and never has `ESCALATE`
+    /// (`deliver_steps::decide_tier`): a message in Chat is never an approval of anything.
+    #[serde(skip)]
+    pub chat: Option<ChatVia>,
     /// Set only by the scheduler's in-process fire (see [`SchedulerFire`]), and only for a job whose definition has an
     /// identified writer. `skip` keeps it out of both directions: no request body can set it, and it never travels
     /// (a forwarded copy is unproven at the receiving end).
@@ -309,6 +370,13 @@ pub struct InjectionRequest {
     /// (`docs/specs/SPEC_JEKT_LAN_TIER_SIGNING_2026_08_15.md` §2.4/§2.5).
     #[serde(skip_deserializing, default, skip_serializing_if = "Option::is_none")]
     pub lan_verified: Option<bool>,
+    /// The person behind this jekt, when it came from a paired install (see [`LanPerson`]). `serde(skip)`: srv sets it from its own
+    /// records, a body cannot, and it never travels or is held.
+    #[serde(skip)]
+    pub lan_person: Option<LanPerson>,
+    /// Which install sent this request over a LAN route (see [`LanOrigin`]). `serde(skip)`: set by srv, never by a body.
+    #[serde(skip)]
+    pub lan_origin: LanOrigin,
     /// The sending instance's channel id, as declared by the sender and bound
     /// into `channel_sig`'s signed material
     /// (`SPEC_JEKT_CROSS_CHANNEL_TRUST_2026_09_02.md` §D5). Client-supplied,
@@ -497,6 +565,10 @@ pub struct FilesDelivery {
 }
 
 impl InjectionRequest {
+    /// Whether this jekt came from another person's paired install (see [`LanPerson`]).
+    pub fn person_other(&self) -> bool {
+        self.lan_person.as_ref().is_some_and(LanPerson::is_other)
+    }
     /// Count a fire of this AgentMux's own scheduler as proven: `sig_verified` reads `Some(true)`, as for a sender
     /// whose agent token proved it, so the marker, the record, the audit line and the stop rule all follow from the one
     /// function that reads it. Only a request that carries [`SchedulerFire`] qualifies (never the sender name alone),
@@ -511,6 +583,20 @@ impl InjectionRequest {
             self.sig_verified = Some(true);
         } else {
             self.scheduler_fire = None;
+        }
+    }
+
+    /// Count a message of this AgentMux's own chat bridge as proven, as [`Self::prove_scheduler_fire`] does for a fire: only
+    /// a request that carries [`ChatVia`] on the host tier, whose sender check has not failed, qualifies; anything else drops
+    /// the fact, so a marker never names a conversation it did not prove. Safe to call more than once.
+    pub fn prove_chat(&mut self) {
+        let proven = self.chat.as_ref().is_some_and(|via| !via.conversation.trim().is_empty())
+            && self.delivery_tier.as_deref().map_or(true, |tier| tier == "host")
+            && self.sig_verified != Some(false);
+        if proven {
+            self.sig_verified = Some(true);
+        } else {
+            self.chat = None;
         }
     }
 
@@ -1108,6 +1194,9 @@ mod uid_addressing_tests {
 #[cfg(test)]
 #[path = "scheduler_fire_tests.rs"]
 mod scheduler_fire_tests;
+#[cfg(test)]
+#[path = "chat_marker_tests.rs"]
+mod chat_marker_tests;
 
 #[cfg(test)]
 #[path = "trust_label_tests.rs"]

@@ -105,7 +105,7 @@
 }
 
 // Narrow: name and buttons share the first row, the node types take the full row under them.
-@container (max-width: 640px) {
+@container (max-width: 960px) {
     .drone-bar-name {
         order: 1;
         flex: 1 1 120px;
@@ -530,7 +530,7 @@
     cursor: default;
 
     // The heading's column, as before: a select sits beside it in the node's width instead of dropping under it.
-    .ui-field-compact-row > .ui-field-label {
+    .ui-field-compact-row > .ui-field-heading {
         flex: 0 0 58px;
     }
 

@@ -19,6 +19,8 @@ import { code } from "./release-watch.mjs";
 const OWNER = /^# owner: (\S+) \(([^)]*)\)[ \t]*$/m;
 const RED = ["failure", "timed_out"];
 const SKIPPED = ["cancelled", "skipped", "neutral", "stale"];
+const PAGE = 10;
+const MAX_PAGES = 5;
 
 /** The scheduled workflows of a directory: `[{ file, owner, leader }]`, owner "none" when the header has no owner line. */
 export function scheduledWorkflows(dir) {
@@ -34,17 +36,21 @@ export function scheduledWorkflows(dir) {
 }
 
 /**
- * How a workflow stands, from its completed scheduled runs on main, newest first: `{ red: <consecutive red runs, newest first>, since }`.
- * Runs that were cancelled or skipped are passed over; the streak ends at the first run that is not red.
+ * How a workflow stands, from its completed scheduled runs on main, newest first: `{ red: <consecutive red runs, newest first>, since, ended }`.
+ * Runs that were cancelled or skipped are passed over; the streak ends at the first run that is not red, and `ended` says one was found.
  */
 export function streak(runs) {
     const counted = runs.filter((r) => !SKIPPED.includes(r.conclusion));
     const red = [];
+    let ended = false;
     for (const r of counted) {
-        if (!RED.includes(r.conclusion)) break;
+        if (!RED.includes(r.conclusion)) {
+            ended = true;
+            break;
+        }
         red.push(r);
     }
-    return { red, since: red.length ? red[red.length - 1].created_at : null };
+    return { red, since: red.length ? red[red.length - 1].created_at : null, ended };
 }
 
 /** Is a workflow red by the rule: at least `need` red scheduled runs in a row, the newest first. */
@@ -76,6 +82,25 @@ async function json(get, url) {
 }
 
 /**
+ * A workflow's streak, read page by page until a run ends it (one that is neither red nor passed over) or its history is used up, at most
+ * MAX_PAGES pages. The newest runs can all be cancelled or skipped, with the failures behind them, so one page can't say. When the limit
+ * is reached with no ending run: a streak that already has `need` red runs is red (its length and start are a lower bound); otherwise the
+ * history is not read far enough to say, so this throws, and the caller counts the workflow as unread, never as green.
+ */
+async function readStreak(get, repo, file, need) {
+    const runs = [];
+    for (let page = 1; page <= MAX_PAGES; page++) {
+        const { workflow_runs: got } = await json(get, `https://api.github.com/repos/${repo}/actions/workflows/${encodeURIComponent(file)}/runs?event=schedule&branch=main&status=completed&per_page=${PAGE}&page=${page}`);
+        runs.push(...got);
+        const s = streak(runs);
+        if (s.ended || got.length < PAGE) return s;
+    }
+    const s = streak(runs);
+    if (s.red.length >= need) return s;
+    throw new Error(`the last ${runs.length} scheduled runs of ${file} are all cancelled or skipped, or fewer than ${need} red: not read far enough to say`);
+}
+
+/**
  * The watched workflows that are red, and the ones that could not be read: `{ reds, unread }`. A workflow that cannot be read (a rate
  * limit, a server error) is not evidence that it is green, so the caller must not close the issue on an answer that has one.
  */
@@ -84,8 +109,7 @@ export async function findReds({ workflows, repo, get, need = 2 }) {
     const unread = [];
     for (const w of workflows) {
         try {
-            const { workflow_runs: runs } = await json(get, `https://api.github.com/repos/${repo}/actions/workflows/${encodeURIComponent(w.file)}/runs?event=schedule&branch=main&status=completed&per_page=10`);
-            const s = streak(runs);
+            const s = await readStreak(get, repo, w.file, need);
             if (s.red.length >= need) reds.push({ ...w, ...s });
         } catch (e) {
             console.error(`${w.file}: ${e.message}`);

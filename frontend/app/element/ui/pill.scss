@@ -10,6 +10,11 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
+    // A chip is one line: in a narrow column it moves to the next row whole (its container wraps), and one wider than the
+    // column is cut at the edge (its title says the rest), never broken across two lines.
+    white-space: nowrap;
+    max-width: 100%;
+    overflow: hidden;
     font-size: var(--text-xs);
     font-weight: 500;
     padding: 0 var(--space-2);

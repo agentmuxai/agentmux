@@ -59,6 +59,14 @@ fn refuse_host_run(graph: &DroneGraph) -> Result<(), String> {
     ))
 }
 
+/// A graph an agent saves reads only the Vault keys the agent could use itself.
+fn refuse_unusable_vault(state: &AppState, graph: &DroneGraph, agent: &str) -> Result<(), String> {
+    match super::vault_refusal(state, graph, agent) {
+        Some(why) => Err(format!("INVALID_ARG: the graph was not saved: {why}")),
+        None => Ok(()),
+    }
+}
+
 /// A node with no position of its own is placed: the nodes of a graph that has none go in columns by how far they are from a
 /// start, so an agent never computes coordinates and what it made opens tidy. A graph with any position of its own is left as it is.
 pub(super) fn lay_out(graph: &mut DroneGraph) {
@@ -135,6 +143,7 @@ fn create_with(state: &AppState, who: (&str, &str), body: &Value, templates: Opt
         return Err(format!("INVALID_ARG: a drone named {:?} exists already (id {other}); a name picks one drone, so choose another", drone.name));
     }
     refuse_host_run(&drone.graph)?;
+    refuse_unusable_vault(state, &drone.graph, who.1)?;
     let fields = trigger_fields_of(body)?.unwrap_or_else(by_hand_fields);
     let report = check_graph(state, &drone.graph, &fields, None);
     if !report.ok() {
@@ -145,15 +154,42 @@ fn create_with(state: &AppState, who: (&str, &str), body: &Value, templates: Opt
     Ok(saved_answer(&saved, &report))
 }
 
-/// Whether the agent may change this drone: the one that made it, or one it was given. Any other asks the person first, which is
-/// slice 4's notice and veto; until then it is refused, and says whose it is.
-fn may_change(state: &AppState, who: (&str, &str), drone: &DroneDefinition) -> Result<(), String> {
+/// Whether the agent made this drone or was given it: its change is made at once. Any other asks the person first, and the
+/// answer says whose it is.
+fn may_change(state: &AppState, who: (&str, &str), drone: &DroneDefinition) -> Result<Result<(), String>, String> {
     let access = state.id_store.access_get(&drone.id).map_err(|e| format!("drone: {e}"))?;
     if access.allows(who.1) {
-        return Ok(());
+        return Ok(Ok(()));
     }
-    let owner = if access.owner.is_empty() { "a person".to_string() } else { access.owner.clone() };
-    Err(format!("FORBIDDEN: {:?} was made by {owner} and not given to you, so you can't change it; ask its owner, or a person", drone.name))
+    Ok(Err(if access.owner.is_empty() { "a person".to_string() } else { access.owner.clone() }))
+}
+
+/// The nodes in a list, for the notice: at most ten.
+fn some(nodes: &[String]) -> String {
+    let shown: Vec<&str> = nodes.iter().take(10).map(|s| s.as_str()).collect();
+    format!("{}{}", shown.join(", "), if nodes.len() > 10 { format!(" +{} more", nodes.len() - 10) } else { String::new() })
+}
+
+/// A node as the notice names it: its id and its kind, as in `n3 (api)`; a node whose kind changed shows both, `n3 (api -> run)`.
+fn named(id: &str, before: Option<&Value>, after: Option<&Value>) -> String {
+    let kind = |d: Option<&Value>| d.and_then(|d| d.get("kind")).and_then(Value::as_str).unwrap_or("?").to_string();
+    let (was, now) = (kind(before), kind(after));
+    match (before, after) {
+        (Some(_), Some(_)) if was != now => format!("{id} ({was} -> {now})"),
+        (Some(_), None) => format!("{id} ({was})"),
+        _ => format!("{id} ({now})"),
+    }
+}
+
+/// What a change by an agent to a drone of `owner`'s says in the notice: whose it is and which nodes differ, each with its kind.
+fn change_summary(drone: &DroneDefinition, next: Option<&DroneDefinition>, owner: &str, agent: &str) -> String {
+    let Some(next) = next else { return format!("{agent} would delete {:?}, made by {owner}", drone.name) };
+    let by_id = |g: &DroneGraph| g.nodes.iter().map(|n| (n.id.clone(), n.data.clone())).collect::<std::collections::BTreeMap<_, _>>();
+    let (a, b) = (by_id(&drone.graph), by_id(&next.graph));
+    let added: Vec<String> = b.iter().filter(|(k, _)| !a.contains_key(*k)).map(|(k, v)| named(k, None, Some(v))).collect();
+    let removed: Vec<String> = a.iter().filter(|(k, _)| !b.contains_key(*k)).map(|(k, v)| named(k, Some(v), None)).collect();
+    let changed: Vec<String> = a.iter().filter_map(|(k, v)| b.get(k).filter(|w| *w != v).map(|w| named(k, Some(v), Some(w)))).collect();
+    format!("{agent} would change {:?}, made by {owner}; nodes added: [{}], removed: [{}], changed: [{}]", drone.name, some(&added), some(&removed), some(&changed))
 }
 
 /// The nodes that differ between two graphs, by id: added, removed and changed, for an agent that must decide whether to re-read.
@@ -192,9 +228,9 @@ fn expected_revision(body: &Value) -> Result<String, String> {
 }
 
 /// `update`: a change to a drone's name, description or graph, made from a revision.
-pub(super) fn update(state: &AppState, who: (&str, &str), body: &Value) -> Result<Value, String> {
+pub(super) async fn update(state: &AppState, who: (&str, &str), body: &Value) -> Result<Value, String> {
     let drone = find(state, body)?;
-    may_change(state, who, &drone)?;
+    let owner = may_change(state, who, &drone)?.err();
     let expected = expected_revision(body)?;
     let new_name = text(body, "name");
     let new_description = body.get("description").and_then(Value::as_str).map(|s| s.trim().to_string());
@@ -202,6 +238,7 @@ pub(super) fn update(state: &AppState, who: (&str, &str), body: &Value) -> Resul
     if new_name.is_empty() && new_description.is_none() && new_graph.is_none() {
         return Err("INVALID_ARG: update changes at least one of name, description or graph".to_string());
     }
+    let (drone, next) = {
     let _one_at_a_time = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     // Read again under the lock: the drone the revision is compared with is the one that is saved over.
     let drone = find(state, body)?;
@@ -224,6 +261,7 @@ pub(super) fn update(state: &AppState, who: (&str, &str), body: &Value) -> Resul
     let report = match new_graph {
         Some(mut graph) => {
             refuse_host_run(&graph)?;
+            refuse_unusable_vault(state, &graph, who.1)?;
             let fields = match trigger_fields_of(body)? {
                 Some(f) => f,
                 None => payload_fields(state, &drone.id),
@@ -238,21 +276,45 @@ pub(super) fn update(state: &AppState, who: (&str, &str), body: &Value) -> Resul
         }
         None => check_graph(state, &next.graph, &payload_fields(state, &drone.id), Some(&drone.id)),
     };
-    let saved = upsert_drone_as(state, next, &saved_by(who.1))?;
-    Ok(saved_answer(&saved, &report))
+    if owner.is_none() {
+        let saved = upsert_drone_as(state, next, &saved_by(who.1))?;
+        return Ok(saved_answer(&saved, &report));
+    }
+    (drone, next)
+    };
+    // Not the agent's drone: the person is asked, and the change is made when the countdown ends unstopped.
+    let owner = owner.unwrap_or_default();
+    let summary = change_summary(&drone, Some(&next), &owner, who.1);
+    let (base, proposed) = (revision(&drone.name, &drone.description, &drone.graph), revision(&next.name, &next.description, &next.graph));
+    crate::server::drone_fire::ask_change(state, who, &drone, (crate::server::drone_fire::Change::Update(Box::new(next)), summary), &base, &proposed).await
 }
 
 /// `delete`: a drone no job that is on runs and no run is going. The answer to a refusal lists what holds it.
-pub(super) fn delete(state: &AppState, who: (&str, &str), body: &Value) -> Result<Value, String> {
+pub(super) async fn delete(state: &AppState, who: (&str, &str), body: &Value) -> Result<Value, String> {
     let drone = find(state, body)?;
-    may_change(state, who, &drone)?;
+    let owner = may_change(state, who, &drone)?.err();
     let expected = expected_revision(body)?;
-    let _one_at_a_time = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
-    let drone = find(state, body)?;
-    let current = revision(&drone.name, &drone.description, &drone.graph);
-    if current != expected {
-        return Err(conflict(state, &drone, &current, None));
-    }
+    let drone = {
+        let _one_at_a_time = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+        let drone = find(state, body)?;
+        let current = revision(&drone.name, &drone.description, &drone.graph);
+        if current != expected {
+            return Err(conflict(state, &drone, &current, None));
+        }
+        refuse_if_in_use(state, &drone)?;
+        if owner.is_none() {
+            let deleted = delete_drone_as(state, DeleteDroneReq { id: drone.id.clone() }, &saved_by(who.1))?;
+            return Ok(json!({ "deleted": deleted.deleted, "drone_id": drone.id, "name": drone.name }));
+        }
+        drone
+    };
+    let summary = change_summary(&drone, None, &owner.unwrap_or_default(), who.1);
+    let base = revision(&drone.name, &drone.description, &drone.graph);
+    crate::server::drone_fire::ask_change(state, who, &drone, (crate::server::drone_fire::Change::Delete, summary), &base, &base).await
+}
+
+/// A drone that a job that is on runs, or that has a run going, is not deleted from under them; the answer says what holds it.
+fn refuse_if_in_use(state: &AppState, drone: &DroneDefinition) -> Result<(), String> {
     let on: Vec<Value> = jobs_of(state, &drone.id).into_iter().filter(|j| j["enabled"] == true).collect();
     if !on.is_empty() {
         return Err(format!("CONFLICT: {:?} is run by a job that is on; turn the job off or delete it first (Schedule pause or delete): {}", drone.name, Value::Array(on)));
@@ -268,8 +330,38 @@ pub(super) fn delete(state: &AppState, who: (&str, &str), body: &Value) -> Resul
     if !going.is_empty() {
         return Err(format!("CONFLICT: {:?} has run(s) going ({}); let them end, or cancel them, first", drone.name, going.join(", ")));
     }
-    let deleted = delete_drone_as(state, DeleteDroneReq { id: drone.id.clone() }, &saved_by(who.1))?;
-    Ok(json!({ "deleted": deleted.deleted, "drone_id": drone.id, "name": drone.name }))
+    Ok(())
+}
+
+/// The countdown of a change ended unstopped: make it, if the drone is still as the agent read it and what it reads and checks
+/// still holds. Recorded as the agent. Says what was done.
+pub(super) fn apply_change(state: &AppState, slug: &str, drone: &DroneDefinition, base_revision: &str, change: &crate::server::drone_fire::Change) -> Result<String, String> {
+    use crate::server::drone_fire::Change;
+    let _one_at_a_time = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+    let current = revision(&drone.name, &drone.description, &drone.graph);
+    if current != base_revision {
+        return Err(format!("{:?} changed while the request waited, so it is not what the person saw; read it again and ask again", drone.name));
+    }
+    match change {
+        Change::Update(next) => {
+            refuse_host_run(&next.graph)?;
+            refuse_unusable_vault(state, &next.graph, slug)?;
+            let report = check_graph(state, &next.graph, &payload_fields(state, &drone.id), Some(&drone.id));
+            if !report.ok() {
+                return Err(refused(&report));
+            }
+            if let Some(other) = name_taken(state, &next.name, &drone.id) {
+                return Err(format!("a drone named {:?} exists already (id {other})", next.name));
+            }
+            let saved = upsert_drone_as(state, (**next).clone(), &saved_by(slug))?;
+            Ok(format!("{:?} was changed as you asked (revision {}).", saved.name, revision(&saved.name, &saved.description, &saved.graph)))
+        }
+        Change::Delete => {
+            refuse_if_in_use(state, drone)?;
+            delete_drone_as(state, DeleteDroneReq { id: drone.id.clone() }, &saved_by(slug))?;
+            Ok(format!("{:?} was deleted as you asked.", drone.name))
+        }
+    }
 }
 
 #[cfg(test)]

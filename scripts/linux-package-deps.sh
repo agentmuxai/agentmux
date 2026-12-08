@@ -4,6 +4,8 @@
 # Usage:
 #   bash scripts/linux-package-deps.sh deb <root>     one Depends entry per line
 #   bash scripts/linux-package-deps.sh rpm <root>     one Requires entry per line
+#   bash scripts/linux-package-deps.sh arch <root>    one Arch package (and version floor) per line
+#   bash scripts/linux-package-deps.sh arch-covered   fail when a library of the list has no Arch package
 #   bash scripts/linux-package-deps.sh check <root>   fail when the staged tree under <root>
 #                                                     needs a library nobody bundles or lists
 #
@@ -63,6 +65,28 @@ case "${1:-}" in
         # Not a library: the package that holds the system certificates, named alike on Fedora and openSUSE.
         echo "ca-certificates"
         ;;
+    arch)
+        root="${2:?usage: linux-package-deps.sh arch <root>}"
+        # One Arch package per line: the package that carries each listed library, once.
+        ARCH_LIST="${LINUX_PACKAGE_DEPS_ARCH_LIST:-$HERE/linux-package-deps-arch.list}"
+        sed -e 's/#.*//' -e 's/[[:space:]]*|[[:space:]]*/|/g' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$ARCH_LIST" | grep -v '^$' | cut -d'|' -f2 | sort -u
+        floor="$(glibc_floor "$root")"
+        [ -z "$floor" ] || echo "glibc>=$floor"
+        echo "ca-certificates"
+        ;;
+    arch-covered)
+        # Every library of the main list has a line in the Arch list.
+        ARCH_LIST="${LINUX_PACKAGE_DEPS_ARCH_LIST:-$HERE/linux-package-deps-arch.list}"
+        have_arch="$(sed -e 's/#.*//' -e 's/[[:space:]]*|.*//' -e 's/^[[:space:]]*//' "$ARCH_LIST" | grep -v '^$' | sort -u)"
+        lacking="$(entries | cut -d'|' -f1 | sort -u | grep -vxF -f <(printf '%s\n' "$have_arch") || true)"
+        if [ -n "$lacking" ]; then
+            echo "linux-package-deps: the Arch list has no package for:" >&2
+            printf '  %s\n' $lacking >&2
+            echo "Add each to scripts/linux-package-deps-arch.list." >&2
+            exit 1
+        fi
+        echo "linux-package-deps: the Arch list covers every listed library"
+        ;;
     check)
         root="${2:?usage: linux-package-deps.sh check <root>}"
         [ -d "$root" ] || { echo "linux-package-deps: $root is not a directory" >&2; exit 2; }
@@ -94,7 +118,7 @@ case "${1:-}" in
         echo "linux-package-deps: ok ($(printf '%s\n' "$listed" | wc -l | tr -d ' ') declared libraries cover $(sort -u "$needed" | wc -l | tr -d ' ') needed)"
         ;;
     *)
-        echo "usage: linux-package-deps.sh deb <root> | rpm <root> | check <root>" >&2
+        echo "usage: linux-package-deps.sh deb <root> | rpm <root> | arch <root> | arch-covered | check <root>" >&2
         exit 2
         ;;
 esac

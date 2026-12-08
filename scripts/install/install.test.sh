@@ -10,6 +10,8 @@ REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 FAILS=0
+# The tests name the shell startup folders themselves: a runner that has these set must not move where the installer writes.
+unset ZDOTDIR XDG_CONFIG_HOME
 
 pass() { echo "ok   - $1"; }
 # Portable: GNU sed -i and sha256sum are not on a stock Mac (BSD sed reads the next word as a backup suffix).
@@ -393,8 +395,8 @@ else
     SHELL=/bin/zsh PATH="$W/h/.local/bin:$PATH" run_install "$W/good" > /dev/null 2>&1
     [ ! -e "$W/h/.zprofile" ] && pass "nothing is written when ~/.local/bin is on the PATH already" || fail "nothing is written when ~/.local/bin is on the PATH already"
     # The file choice per system, from the script's own functions.
-    path_files_for() { # <OS: linux|macos> <shell path> <home>
-        ( OS="$1"; SHELL="$2"; HOME="$3"; eval "$(sed -n '/^# ---- the PATH ----/,/^# ---- Linux ----/p' "$SCRIPT")"; path_files | tr '
+    path_files_for() { # <OS: linux|macos> <shell path> <home> [ZDOTDIR] [XDG_CONFIG_HOME]
+        ( OS="$1"; SHELL="$2"; HOME="$3"; ZDOTDIR="${4:-}"; XDG_CONFIG_HOME="${5:-}"; eval "$(sed -n '/^# ---- the PATH ----/,/^# ---- Linux ----/p' "$SCRIPT")"; path_files | tr '
 ' ' ' )
     }
     mkdir -p "$W/hm"
@@ -404,6 +406,11 @@ else
     [ "$(path_files_for macos /bin/bash "$W/hp")" = "$W/hp/.profile " ] && pass "bash on macOS with only ~/.profile: that file, so a new ~/.bash_profile does not shadow it" || fail "bash on macOS with only ~/.profile ($(path_files_for macos /bin/bash "$W/hp"))"
     [ "$(path_files_for linux /bin/bash "$W/hl")" = "$W/hl/.bash_login " ] && pass "bash with only ~/.bash_login: that file" || fail "bash with only ~/.bash_login ($(path_files_for linux /bin/bash "$W/hl"))"
     [ "$(path_files_for linux "" "$W/hm")" = "$W/hm/.profile " ] && pass "Linux with no \$SHELL set: ~/.profile" || fail "Linux with no \$SHELL set: ~/.profile"
+    # zsh reads its files from ZDOTDIR when it is set, and from the home folder only when it is not; fish reads conf.d from XDG_CONFIG_HOME.
+    [ "$(path_files_for linux /bin/zsh "$W/hm")" = "$W/hm/.zprofile $W/hm/.zshrc " ] && pass "zsh with no ZDOTDIR: the home folder's files" || fail "zsh with no ZDOTDIR ($(path_files_for linux /bin/zsh "$W/hm"))"
+    [ "$(path_files_for linux /bin/zsh "$W/hm" "$W/zd")" = "$W/zd/.zprofile $W/zd/.zshrc " ] && pass "zsh with ZDOTDIR set: its files, not the home folder's" || fail "zsh with ZDOTDIR set ($(path_files_for linux /bin/zsh "$W/hm" "$W/zd"))"
+    [ "$(path_files_for linux /usr/bin/fish "$W/hm")" = "$W/hm/.config/fish/conf.d/agentmux.fish " ] && pass "fish with no XDG_CONFIG_HOME: ~/.config" || fail "fish with no XDG_CONFIG_HOME ($(path_files_for linux /usr/bin/fish "$W/hm"))"
+    [ "$(path_files_for linux /usr/bin/fish "$W/hm" "" "$W/xdg")" = "$W/xdg/fish/conf.d/agentmux.fish " ] && pass "fish with XDG_CONFIG_HOME set: that folder" || fail "fish with XDG_CONFIG_HOME set ($(path_files_for linux /usr/bin/fish "$W/hm" "" "$W/xdg"))"
 
     # With the app's real key the test signature must not verify.
     expect "another key's signature is refused" 1 "signature does not match" env AGENTMUX_INSTALL_TEST_KEYS="k1:m9HRZ4UOiBU2vyrjlHXj1D0CjfhAazI2DGdII9JSJLE=" HOME="$W/h" AGENTMUX_INSTALL_ROOT="$W/none" AGENTMUX_INSTALL_OS=Linux AGENTMUX_INSTALL_ARCH=x86_64 AGENTMUX_INSTALL_PM=none AGENTMUX_INSTALL_RELEASE_BASE="$W/good" sh "$SCRIPT" --no-launch --method download --version "$VER"

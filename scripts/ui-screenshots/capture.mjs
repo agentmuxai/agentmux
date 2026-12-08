@@ -11,7 +11,7 @@
 //
 // Usage:
 //   node scripts/ui-screenshots/capture.mjs [--port N] [--out DIR] [--only id1,id2]
-//       [--suite manual|widgets|chrome|agent|memory|landing|landing-scenes|sysinfo] [--sizes small,medium,large|all]
+//       [--suite manual|widgets|chrome|agent|memory|landing|landing-scenes|tutorial-steps|feature-highlights|sysinfo] [--sizes small,medium,large|all]
 //       [--redact from=to]... [--no-redact]
 //
 // --suite picks the manifest: `manual` (shots.mjs, the default), `widgets`
@@ -21,6 +21,8 @@
 // (memory-shots.mjs: Memory, Connectors and a widget approval, spec §11) or
 // `landing` (landing-shots.mjs: shots for agentmux.ai, each proving one claim) or
 // `landing-scenes` (landing-scenes/shots.mjs: one whole workspace per mode of work, scripted agents working at once) or
+// `tutorial-steps` (tutorial-steps/shots.mjs: one shot per step of a pattern tutorial on the blog, in the same scenes) or
+// `feature-highlights` (feature-highlights/shots.mjs: one shot per feature the home page shows: Atlas, Drone, the Omarchy themes) or
 // `sysinfo` (sysinfo-shots.mjs: every plot of the Sysinfo pane, for the System Metrics page).
 // --sizes limits which of
 // sizes.mjs's sizes a shot with `sizes: true` is captured in (default: all);
@@ -53,7 +55,7 @@ import { scaleProblem } from "./lib/crisp.mjs";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 /** Suite name → manifest module (relative to this directory). */
-const SUITES = { manual: "./shots.mjs", widgets: "./widget-shots.mjs", chrome: "./chrome-shots.mjs", agent: "./agent-shots.mjs", memory: "./memory-shots.mjs", landing: "./landing-shots.mjs", "landing-scenes": "./landing-scenes/shots.mjs", sysinfo: "./sysinfo-shots.mjs" };
+const SUITES = { manual: "./shots.mjs", widgets: "./widget-shots.mjs", chrome: "./chrome-shots.mjs", agent: "./agent-shots.mjs", memory: "./memory-shots.mjs", landing: "./landing-shots.mjs", "landing-scenes": "./landing-scenes/shots.mjs", "tutorial-steps": "./tutorial-steps/shots.mjs", "feature-highlights": "./feature-highlights/shots.mjs", sysinfo: "./sysinfo-shots.mjs" };
 
 function parseArgs(argv) {
     const args = {
@@ -150,6 +152,8 @@ async function main() {
     const target = await findMainTarget(args.port);
     console.log(`Main target: ${target.title} — ${target.url}`);
     const session = await CdpSession.connect(target.webSocketDebuggerUrl);
+    /** The CDP port, for a suite that needs another target of the same instance (a Browser pane's own page). */
+    session.port = args.port;
     await session.send("Runtime.enable");
     await session.send("Page.bringToFront").catch(() => {});
     // A confirm()/alert() blocks the page, and CEF draws it where CDP can't
@@ -228,6 +232,14 @@ async function main() {
                 }
             } catch (err) {
                 lastErr = err;
+                // What was on screen when the shot failed, next to the manifest: a failure line alone can't say what the layout looked like,
+                // and the cleanup below puts the instance back to its default.
+                try {
+                    const { data } = await session.send("Page.captureScreenshot", { format: "png" }, 20000);
+                    writeFileSync(join(args.out, `FAILED-${shot.id}-attempt${attempt}.png`), Buffer.from(data, "base64"));
+                } catch {
+                    // The failure itself is reported below; a missing picture of it is not another one.
+                }
             }
             // SHOTS_DEBUG=keep leaves the shot's state in place to inspect.
             if (process.env.SHOTS_DEBUG === "keep") break;

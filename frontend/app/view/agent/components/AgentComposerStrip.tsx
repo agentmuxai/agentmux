@@ -42,8 +42,9 @@
 
 import type { AutoCompactPoint } from "@/app/store/agent-pane-state/auto-compact";
 import type { CompactionState } from "@/app/store/agent-pane-state/types";
+import { getSettingsKeyAtom } from "@/app/store/global";
 import type { ContextCompactedNode } from "../../../agent-model/types";
-import { compactionOnlyTitle, readAgentCompactAt, type CompactionHistory } from "./compaction-hover";
+import { compactionOnlyTitle, readAgentCompactAt, selfCompactAt, type CompactionHistory } from "./compaction-hover";
 import { formatCompactNumber } from "@/util/format-count";
 import clsx from "clsx";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, type Accessor, type JSX } from "solid-js";
@@ -214,6 +215,11 @@ interface StripRefs {
     // after the DOM it describes has committed — no other reactive
     // consumer needs it directly.
     measureRefs: Record<string, HTMLElement | undefined>;
+}
+
+/** The size from which the hover says the agent picks its own moment to compact, by the live settings; null when it is not offered the choice. */
+function selfCompactSize(providerId: string | undefined): number | null {
+    return selfCompactAt(providerId, getSettingsKeyAtom("agent:compacthints")() ?? true, getSettingsKeyAtom("agent:compacthintat")() ?? 400000);
 }
 
 /** What the reading's hover says about compactions; undefined when the strip is not given the history. */
@@ -493,6 +499,7 @@ function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
                                       props.contextNote,
                                       props.autoCompact,
                                       compactionHistoryOf(props),
+                                      selfCompactSize(props.providerId),
                                   ) +
                                   // The countdown is not drawn when tight: the tooltip has it.
                                   (compact() && d.ctxCountdownText() ? ` ${d.ctxCountdownText()}` : "")

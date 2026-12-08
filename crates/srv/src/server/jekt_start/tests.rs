@@ -99,8 +99,10 @@ async fn a_held_message_starts_the_stopped_agent_only_for_a_host_sender_with_the
     assert_eq!(held["starting"], true, "the sender is told the agent is being started: {held}");
     assert!(held["error"].as_str().unwrap().contains("starting it"), "{held}");
 
+    // The start marks the agent running first and registers it a moment later: wait for both, or the registration
+    // check below can run in between (it failed once in CI and passed on the retry).
     for _ in 0..100 {
-        if desired_of(&state, &on).await.as_deref() == Some("running") {
+        if desired_of(&state, &on).await.as_deref() == Some("running") && state.reactive_handler.has_uid_registration("ag-on") {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -227,4 +229,67 @@ async fn the_same_message_resent_while_held_is_held_once() {
     assert!(other_words.get("duplicate_of").is_none() && other_sender.get("duplicate_of").is_none());
     let ids: Vec<String> = state.mstore.jekt_held_for_target("ag-dup", 10).unwrap().into_iter().map(|r| r.request_id).collect();
     assert_eq!(ids, ["req-1", "req-3", "req-4"], "one copy of the repeated message");
+}
+
+/// #49422 (wish 69), on top of #49116: the start refused by the sender's minute is not lost. The
+/// sender is told when it goes ahead, a resend while it waits is the same message held once, the
+/// start runs by itself when the window opens, and the held message is delivered exactly once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_refused_by_the_senders_minute_is_retried_and_the_message_is_delivered_once() {
+    let mut state = test_state();
+    // A pane-less block delivered to by this fake sender: the replay's delivery, and nothing else
+    // (the test state has no controller for a block it never opened).
+    state.reactive_handler = Box::leak(Box::new(crate::backend::reactive::handler::ReactiveHandler::new()));
+    let deliveries = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let received = deliveries.clone();
+    state.reactive_handler.set_message_sender(std::sync::Arc::new(move |_block_id, message, _blocks, _origin, _expires_at_ms| {
+        received.lock().unwrap().push(message.to_string());
+        Ok(crate::backend::reactive::types::SenderDelivery::Delivered)
+    }));
+    set_always_available(&state, true);
+    state.config_watcher.update_settings(serde_json::from_value(serde_json::json!({ "agents:start_per_minute": 1, "agents:always_available": true })).unwrap());
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_agent_block(&state, &tabs[0], "ag-retry").await;
+    dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: block.clone() }).await;
+
+    // The sender's one start for this minute is already spent, but its place frees in a few seconds:
+    // the start is refused now and retried then. No test waits out a real minute.
+    let sender = format!("retry-sender-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+    crate::server::start_rate::record_start_at(&sender, agentmux_common::time::now_ms_u64().saturating_sub(55_000));
+
+    let held = hold_as(&state, "ag-retry", crate::server::ReactiveAuthVia::FullAuthKey, &sender, "run the check", "req-retry").await.expect("held");
+    assert_eq!(held["held"], true, "{held}");
+    assert!(held.get("starting").is_none(), "nothing is under way yet, so the sender is not told it is: {held}");
+    assert!(held["starts_in_s"].as_u64().is_some_and(|s| (1..=61).contains(&s)), "the answer says when the start goes ahead: {held}");
+    // A resend while the start waits is the same message: it is not held beside the first.
+    let resent = hold_as(&state, "ag-retry", crate::server::ReactiveAuthVia::FullAuthKey, &sender, "run the check", "req-retry-2").await.expect("held");
+    assert_eq!(resent["duplicate_of"], "req-retry", "{resent}");
+    let kept = state.mstore.jekt_held_for_target("ag-retry", 10).unwrap();
+    assert_eq!(kept.len(), 1, "one copy of the message waits for the start: {kept:?}");
+
+    // The retry runs by itself when the window opens.
+    let mut started = false;
+    for _ in 0..400 {
+        if state.reactive_handler.has_uid_registration("ag-retry") && desired_of(&state, &block).await.as_deref() == Some("running") {
+            started = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(started, "a start refused by the limit is retried when the window opens");
+    // The held message reaches it once, and is gone afterwards.
+    let mut outcomes = Vec::new();
+    for _ in 0..100 {
+        outcomes.extend(crate::server::jekt_held::replay_pass(&state).await);
+        if !deliveries.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(deliveries.lock().unwrap().len(), 1, "the held message is delivered once: {outcomes:?}");
+    assert!(outcomes.contains(&("req-retry".to_string(), crate::server::jekt_held::ReplayOutcome::Delivered)), "{outcomes:?}");
+    assert!(state.mstore.jekt_held_for_target("ag-retry", 10).unwrap().is_empty(), "the delivered row is gone");
+    // Nothing is left to deliver on a later pass, and the resend was never a second copy.
+    crate::server::jekt_held::replay_pass(&state).await;
+    assert_eq!(deliveries.lock().unwrap().len(), 1, "never delivered twice");
 }

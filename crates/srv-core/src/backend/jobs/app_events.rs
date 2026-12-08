@@ -93,6 +93,8 @@ pub fn raw_of(ev: &MuxEvent) -> Option<Raw> {
         let outcome = match l.end? {
             TurnEnd::Completed => "completed",
             TurnEnd::Exited => "errored",
+            // The harness aborted the turn mid-way: not a finished turn, and not a failure either.
+            TurnEnd::Cancelled => "cancelled",
         };
         if l.trigger.is_some_and(|t| t.kind == TriggerKind::System) {
             return None;

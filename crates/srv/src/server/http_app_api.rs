@@ -126,6 +126,7 @@ pub(super) async fn handle_fleet_bulk_stop(
     };
     let by = {
         let mstore = state.mstore.clone();
+        let uid = uid.clone();
         tokio::task::spawn_blocking(move || mstore.agent_names_by_id(&uid).ok().flatten().map(|row| row.slug)).await.ok().flatten()
     };
     let Some(by) = by.filter(|slug| !slug.is_empty()) else {
@@ -142,7 +143,7 @@ pub(super) async fn handle_fleet_bulk_stop(
         notes.push("signal and staged no longer apply: Stop agents closes the agent's tab".to_string());
     }
     let (result, pending, left_open) =
-        app_api::fleet::fleet_close_agents_with_override(&state, &by, caller_block.as_deref(), req.targets).await;
+        app_api::fleet::fleet_close_agents_as(&state, &by, &app_api::stop_rule::Asker::new([uid, by.clone()], caller_block.as_deref()), req.targets).await;
     // An older AgentMux on this machine that predates the override only stopped
     // these at once. Said here for those; the MCP layer says it for a target
     // whose window an older instance opened (`effect: stop`).

@@ -113,18 +113,46 @@ async fn an_update_names_the_revision_it_was_made_from_and_a_stale_one_is_a_conf
     assert_eq!(stored(&state, &id).graph.nodes.len(), 2);
 }
 
+/// Another's drone is not changed or deleted at once: the person is asked first, with whose it is and which nodes differ, and the
+/// change is made when the countdown ends unstopped, recorded as the agent, if the drone is still as the agent read it.
 #[tokio::test]
-async fn a_drone_another_agent_or_a_person_made_is_not_changed_or_deleted_here() {
+async fn a_drone_another_agent_or_a_person_made_is_changed_or_deleted_only_after_the_countdown() {
     let state = crate::server::tests::test_state();
+    let open = |a: &Value| crate::backend::sensitive_requests::registry().get(a["request_id"].as_str().unwrap()).expect("open");
     let by_person = upsert_drone(&state, serde_json::from_value(json!({ "id": "", "name": "Theirs", "created_at": 0, "updated_at": 0, "graph": plain("x") })).unwrap()).unwrap();
     let rev = revision(&by_person.name, &by_person.description, &by_person.graph);
-    for action in ["update", "delete"] {
-        let err = call(&state, action, json!({ "drone_id": by_person.id, "expected_revision": rev, "name": "Mine now" })).await.unwrap_err();
-        assert!(err.starts_with("FORBIDDEN") && err.contains("made by a person"), "{action}: {err}");
-    }
+    let me = ("uid-chg-1", "opaz");
+    let asked = act(&state, me, "update", &json!({ "drone_id": by_person.id, "expected_revision": rev, "name": "Mine now" })).await.unwrap();
+    assert_eq!(asked["asked"], true, "{asked}");
+    assert_eq!(stored(&state, &by_person.id).name, "Theirs", "nothing changed yet");
+    let request = open(&asked);
+    assert!(request.facts["what"].starts_with("change of a drone"), "{:?}", request.facts);
+    assert!(request.facts["can_do"].contains("made by a person"), "{:?}", request.facts);
+    // The countdown ends unstopped: the change is made, as the agent, and the drone is still its first owner's.
+    crate::server::drone_fire::run_after_countdown(state.clone(), request).await.unwrap();
+    assert_eq!(stored(&state, &by_person.id).name, "Mine now");
+    assert_eq!(state.id_store.version_list(&by_person.id, 1).unwrap()[0].saved_by, "agent:opaz");
+    assert!(!state.id_store.access_get(&by_person.id).unwrap().allows("opaz"), "a change the person allowed is not a grant");
+    // A change made over another one is not made: the revision the agent read is gone.
+    let rev2 = revision("Mine now", &by_person.description, &by_person.graph);
+    let stale = act(&state, ("uid-chg-2", "opaz"), "update", &json!({ "drone_id": by_person.id, "expected_revision": rev2, "description": "later" })).await.unwrap();
+    let other = state.id_store.drone_get(&by_person.id).unwrap().unwrap();
+    upsert_drone(&state, DroneDefinition { name: "Someone else's edit".into(), ..other }).unwrap();
+    let err = crate::server::drone_fire::run_after_countdown(state.clone(), open(&stale)).await.unwrap_err();
+    assert!(err.contains("changed while the request waited"), "{err}");
+    assert_eq!(stored(&state, &by_person.id).description, by_person.description, "the stale change was not made");
+    // A delete asks too, and removes the drone only when the countdown ends.
+    let rev3 = revision(&stored(&state, &by_person.id).name, &by_person.description, &by_person.graph);
+    let del = act(&state, ("uid-chg-3", "opaz"), "delete", &json!({ "drone_id": by_person.id, "expected_revision": rev3 })).await.unwrap();
+    assert_eq!(del["asked"], true, "{del}");
+    assert!(state.id_store.drone_get(&by_person.id).unwrap().is_some());
+    crate::server::drone_fire::run_after_countdown(state.clone(), open(&del)).await.unwrap();
+    assert!(state.id_store.drone_get(&by_person.id).unwrap().is_none(), "deleted after the countdown");
+    // Another agent's drone asks the same way.
     let made = call_as(&state, "loap", "create", json!({ "name": "Loap's", "graph": plain("y") })).await.unwrap();
-    let err = call(&state, "update", json!({ "drone_id": made["drone_id"], "expected_revision": made["revision"], "name": "Opaz's" })).await.unwrap_err();
-    assert!(err.starts_with("FORBIDDEN") && err.contains("loap"), "{err}");
+    let asked = act(&state, ("uid-chg-4", "opaz"), "update", &json!({ "drone_id": made["drone_id"], "expected_revision": made["revision"], "name": "Opaz's" })).await.unwrap();
+    assert_eq!(asked["asked"], true, "{asked}");
+    assert!(open(&asked).facts["can_do"].contains("made by loap"), "{:?}", open(&asked).facts);
     assert_eq!(stored(&state, made["drone_id"].as_str().unwrap()).name, "Loap's");
 }
 
@@ -186,6 +214,15 @@ fn nodes_with_no_position_go_in_columns_by_distance_and_a_placed_graph_is_left_a
 }
 
 #[tokio::test]
+async fn a_graph_that_reads_a_vault_key_the_agent_could_not_use_is_not_saved() {
+    let state = crate::server::tests::test_state();
+    let g = json!({ "nodes": [node("g", json!({ "kind": "api", "method": "GET", "url": "https://example.com/x", "auth": { "vault": "secret-entry-1", "as": "bearer" } }))], "edges": [] });
+    let err = call(&state, "create", json!({ "name": "Keyed", "graph": g })).await.unwrap_err();
+    assert!(err.starts_with("INVALID_ARG") && err.contains("Vault key") && !err.contains("secret-entry-1"), "{err}");
+    assert!(state.id_store.drone_list().unwrap().is_empty(), "nothing was stored");
+}
+
+#[tokio::test]
 async fn a_template_and_its_settings_make_a_drone_the_agent_owns() {
     let state = crate::server::tests::test_state();
     let tmp = tempfile::tempdir().unwrap();
@@ -221,6 +258,18 @@ async fn a_template_and_its_settings_make_a_drone_the_agent_owns() {
     assert!(create_with(&state, ("agent-uid-1", "opaz"), &ask, None).unwrap_err().contains("aren't available"));
 }
 
+
+#[tokio::test]
+async fn a_graph_that_calls_a_drone_reading_a_key_the_agent_could_not_use_is_not_saved() {
+    let state = crate::server::tests::test_state();
+    let keyed = json!([node("g", json!({ "kind": "api", "method": "GET", "url": "https://example.com/x", "auth": { "vault": "secret-entry-3", "as": "bearer" } }))]);
+    let callee: DroneDefinition = serde_json::from_value(json!({ "id": "", "name": "keyed", "created_at": 0, "updated_at": 0, "graph": { "nodes": keyed, "edges": [] } })).unwrap();
+    let callee = upsert_drone(&state, callee).unwrap();
+    let g = json!({ "nodes": [node("c", json!({ "kind": "drone", "drone": callee.id }))], "edges": [] });
+    let err = call(&state, "create", json!({ "name": "Calls it", "graph": g })).await.unwrap_err();
+    assert!(err.starts_with("INVALID_ARG") && err.contains("Vault key") && !err.contains("secret-entry-3"), "{err}");
+}
+
 /// The Drone pane asks where a drone stands to tell that someone else changed the one it has open.
 #[tokio::test]
 async fn the_state_of_a_drone_is_its_revision_and_who_saved_it_last() {
@@ -235,4 +284,21 @@ async fn the_state_of_a_drone_is_its_revision_and_who_saved_it_last() {
     assert_eq!(second.revision, next["revision"].as_str().unwrap());
     assert_ne!(first.revision, second.revision);
     assert!(crate::server::drone_handlers::get_drone_state(&state, crate::server::drone_handlers::GetDroneReq { id: "no-such".into() }).is_err());
+}
+
+/// The notice for a change to someone else's drone names each added, removed and changed node with its kind, so the person can
+/// see what a node does without opening the drone.
+#[tokio::test]
+async fn the_change_notice_names_each_nodes_kind() {
+    let state = crate::server::tests::test_state();
+    let made = call(&state, "create", json!({ "name": "Theirs", "graph": plain("ok") })).await.unwrap();
+    let before = stored(&state, made["drone_id"].as_str().unwrap());
+    let mut after = before.clone();
+    after.graph.nodes.retain(|n| n.id != "v");
+    after.graph.nodes.push(serde_json::from_value(node("g", json!({ "kind": "api", "method": "GET", "url": "https://example.com/x" }))).unwrap());
+    after.graph.nodes.iter_mut().find(|n| n.id == "done").unwrap().data = json!({ "kind": "notify", "text": "x" });
+    let said = change_summary(&before, Some(&after), "korp", "opaz");
+    assert!(said.contains("added: [g (api)]") && said.contains("removed: [v (variables)]") && said.contains("changed: [done (response -> notify)]"), "{said}");
+    after.graph.nodes.iter_mut().find(|n| n.id == "done").unwrap().data = json!({ "kind": "response", "template": "other" });
+    assert!(change_summary(&before, Some(&after), "korp", "opaz").contains("changed: [done (response)]"));
 }

@@ -452,6 +452,24 @@
     }
   },
   {
+    "event": "chat:changed",
+    "payloadTs": {
+      "imports": [
+        "ChatChangedEvent"
+      ],
+      "name": "ChatChangedEvent"
+    }
+  },
+  {
+    "event": "chat:presence",
+    "payloadTs": {
+      "imports": [
+        "ChatPresenceEvent"
+      ],
+      "name": "ChatPresenceEvent"
+    }
+  },
+  {
     "event": "checks-flow",
     "payloadTs": {
       "imports": [
@@ -913,6 +931,15 @@
         "PaneConfirmView"
       ],
       "name": "PaneConfirmView"
+    }
+  },
+  {
+    "event": "people:changed",
+    "payloadTs": {
+      "imports": [
+        "PeopleChangedEvent"
+      ],
+      "name": "PeopleChangedEvent"
     }
   },
   {

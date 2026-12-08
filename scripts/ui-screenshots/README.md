@@ -16,6 +16,12 @@ retaken when the UI changes. The design and the reasons behind it are in
    Strip any `AGENTMUX_*` variables the shell inherited from another
    instance. The data folder must not be your own `~/.agentmux`.
 
+   Run the scripts from the release's own tag when you can: the agent and
+   landing suites install the stand-in Claude where the running app looks.
+   That version is read from the app's srv. When it cannot be read, the run
+   stops and names the pin in this checkout. A `--version` on
+   `install-fake-claude.mjs` sets the pin itself.
+
 2. **Point it at the demo project** (once):
 
    ```bash
@@ -58,9 +64,9 @@ retaken when the UI changes. The design and the reasons behind it are in
 | `publish.mjs --landing <clone> --from <run>...` | Encodes the files the landing site's manifest lists (`publish-landing.mjs`). Each entry names its source: `{ "file": "ui-agent.webp", "shot": "agent-conversation", "width": 960 }`, with `size` for a shot taken at several sizes, or `{ "file": "x.mp4", "clip": "<id>", "poster": "x-poster.webp" }`. |
 | `refresh.mjs` | All of the above, in order. |
 | `demo-env.mjs` | The made-up `acme-web` project the widgets open. |
-| `install-fake-claude.mjs` | The scripted stand-in for Claude Code the agent suite uses (no account, model or network). |
+| `install-fake-claude.mjs` | The scripted stand-in for Claude Code the agent suite uses (no account, model or network). The suites install it at the version the running app pins, read from that app's srv, not the version this checkout pins. |
 
-Retake one shot or clip with `--only <id>` on `capture.mjs` or `record.mjs`.
+Retake one shot or clip with `--only <id>` on `capture.mjs` or `record.mjs`. When a shot fails, `capture.mjs` saves what was on screen as `FAILED-<id>-attempt<n>.png` next to the manifest, before the shot is cleaned up.
 
 ## Adding a shot or a clip
 
@@ -78,7 +84,7 @@ Retake one shot or clip with `--only <id>` on `capture.mjs` or `record.mjs`.
 `capture.mjs --suite landing-scenes` takes one whole-window shot per mode of work for agentmux.ai: development, research,
 security and migration (`landing-scenes/scenes.mjs`). Each has several scripted agents working at once (`agents.mjs`, played
 by fake-claude from one merged script, each agent picked by its own prompt) and the panes that work would have open: a browser
-on made-up pages served from 127.0.0.1 (`site.mjs`), an editor, a terminal, Swarm, Kanban, Audit, Connectors, Memory, Tower.
+on made-up pages served from 127.0.0.1 (`site.mjs`), an editor, a terminal, Swarm, Kanban, Audit, Connectors, Files (the host's own figures, a Memory pane's token counts and the status bar are never in a frame: they would show real data).
 Everything is invented (`acme-*`, `.example`, localhost) and `landing-scenes.test.mjs` checks that no host, address or path in
 it is real.
 
@@ -90,8 +96,34 @@ AGENTMUX_HOME_OVERRIDE=<that folder> DEMO_DIR=<demo folder>/acme-web LANDING_CHR
 `DEMO_DIR` is the `acme-web` folder `demo-env.mjs` made; the scene projects (`acme-orders`, `acme-ledger`) are written beside it.
 The tool paths and the terminal prompt in a frame show this folder, so give it a short name that reads as invented and sits outside
 the home folder (`C:/acme/acme-web`, `/opt/acme/acme-web`): a path such as `C:/Users/Public/scenes12345/demo/acme-web` ends up in the picture.
+The scenes open only panes that are drawn in the app's own page: a Browser pane's page is a native view that a CDP screenshot does not
+include (it would come out blank), so the scenes show the project's Files pane and Markdown documents in editor panes instead. Set
+`"term:disablewebgl": true` in the instance's `settings.json` before launching it (the runner also sets it at run time), or a terminal comes
+out empty. `shots.mjs` writes the acme-web project into `DEMO_DIR` itself, and a shot fails if any pane says it couldn't open its file.
 `LANDING_CHROME_ZOOM` is the chrome zoom factor, so six to eight panes read. The runner turns the "waiting for you" toast off
 and hides the "will start a new conversation" notice (the scripted agents have no saved session behind them) for the capture. A scene is captured once; the landing's
 `public/screenshots/manifest.json` then crops the details it needs out of that one capture with a `crop` rectangle (fractions
 of the image: `{ "x": 0.5, "y": 0, "width": 0.5, "height": 0.6 }`), and `publish.mjs --landing` encodes each crop at its
 `width`. Look at every frame before publishing it, as for any shot.
+
+### tutorial-steps
+
+`capture.mjs --suite tutorial-steps` takes one shot per step of a pattern tutorial (the blog's `patterns` series), set in one of the
+landing scenes above: the same made-up workspace, but as it stands at each step, not as the finished window
+(`tutorial-steps/tutorials.mjs`: the scene, the cards, and for each frame whether the cards are on the board, whether the agents
+have their prompts (all of them, or a list so the others stay idle), and how long they run; a tutorial can also leave out a pane
+of the scene that a later frame opens itself, such as the board). It uses that suite's setup, demo folder and scripted agents, and every frame is a
+capture of its own that brings the scene up to that step, so a frame never depends on the one before it. Same command and
+environment as above with `--suite tutorial-steps`; `--only tutorial-<tutorial>-<frame>` takes one frame. Shot ids are
+`tutorial-<tutorial id>-<frame id>`.
+
+
+### feature-highlights
+
+`capture.mjs --suite feature-highlights` takes one whole-window shot per feature that agentmux.ai's home page shows
+(`feature-highlights/features.mjs`): Atlas (every agent on a map), Drone (a saved drone's graph) and the Omarchy look (the same
+workspace in a dark and a light palette). Each is a window tab of its own with a few of the landing scenes' scripted agents working
+and the feature's pane beside them, so the pictures have the same made-up work as the scenes. It uses the landing-scenes setup,
+demo folder and scripted agents; a shot that sets a theme puts the default back when it is done. Same command and environment as
+above with `--suite feature-highlights`; `--only feature-<id>` takes one shot. The landing's manifest crops the detail each section
+needs, as for the scenes.

@@ -1215,14 +1215,8 @@ pub fn open_login_terminal(args: &serde_json::Value) -> Result<serde_json::Value
             "{}{}; echo; echo '[login finished — press Enter to close]'; read _",
             export_prelude, cmd_str,
         );
-        let candidates: [(&str, &[&str]); 4] = [
-            ("x-terminal-emulator", &["-e", "sh", "-c"]),
-            ("gnome-terminal", &["--", "sh", "-c"]),
-            ("konsole", &["-e", "sh", "-c"]),
-            ("xterm", &["-e", "sh", "-c"]),
-        ];
         let mut spawned = false;
-        for (bin, prefix_args) in candidates {
+        for (bin, prefix_args) in super::cli_login_terminal::linux_terminal_candidates(std::env::var("TERMINAL").ok().as_deref()) {
             let mut command = std::process::Command::new(bin);
             // Still set .envs() too — harmless for emulators that DON'T
             // proxy via a persistent server (xterm, konsole typically
@@ -1236,7 +1230,7 @@ pub fn open_login_terminal(args: &serde_json::Value) -> Result<serde_json::Value
         }
         if !spawned {
             return Err(
-                "open_login_terminal: no terminal emulator found (tried x-terminal-emulator, gnome-terminal, konsole, xterm)"
+                "open_login_terminal: no terminal emulator found (tried xdg-terminal-exec, $TERMINAL, foot, alacritty, ghostty, kitty, x-terminal-emulator, gnome-terminal, konsole, xterm)"
                     .to_string(),
             );
         }

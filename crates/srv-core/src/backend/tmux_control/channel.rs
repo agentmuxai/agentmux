@@ -116,6 +116,17 @@ struct Request {
     reply: Option<oneshot::Sender<Result<Reply, ChannelError>>>,
 }
 
+/// The reply to a command already in the queue.
+#[derive(Debug)]
+pub struct PendingReply(oneshot::Receiver<Result<Reply, ChannelError>>);
+
+impl PendingReply {
+    /// Waits for the reply; fails when the channel closed first.
+    pub async fn wait(self) -> Result<Reply, ChannelError> {
+        self.0.await.map_err(|_| ChannelError::Closed)?
+    }
+}
+
 /// The handle to a running channel. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct Channel {
@@ -129,6 +140,13 @@ impl Channel {
     /// Sends `command` and waits for its reply, which may be an error reply
     /// (`ReplyStatus::Error`): that is tmux's answer, not a failure of the channel.
     pub async fn request(&self, command: Command) -> Result<Reply, ChannelError> {
+        self.request_queued(command).await?.wait().await
+    }
+
+    /// Puts `command` in the queue, in order with every other command, and returns at once with
+    /// what will wait for its reply. A caller that must keep the order of two commands queues both
+    /// before it waits for either.
+    pub async fn request_queued(&self, command: Command) -> Result<PendingReply, ChannelError> {
         let (tx, rx) = oneshot::channel();
         self.requests
             .send(Request {
@@ -137,7 +155,7 @@ impl Channel {
             })
             .await
             .map_err(|_| ChannelError::Closed)?;
-        rx.await.map_err(|_| ChannelError::Closed)?
+        Ok(PendingReply(rx))
     }
 
     /// Sends `command` and does not wait for the reply. It is still counted against

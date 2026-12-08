@@ -172,6 +172,10 @@ pub enum TurnEnd {
     Completed,
     /// The agent's process exited.
     Exited,
+    /// The harness ended the pass without finishing the turn (`stopReason: "cancelled"`: a mid-turn
+    /// abort, e.g. while it was compacting). The task it was on is still open; the quiet watch says so,
+    /// and srv resumes it once.
+    Cancelled,
 }
 
 /// The turn as the user sees it: from leaving idle to returning to it with
@@ -237,6 +241,11 @@ pub struct TurnLedger {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub end: Option<TurnEnd>,
+    /// The last pass was cancelled by the harness (`stopReason: "cancelled"`): the turn is recorded as
+    /// [`TurnEnd::Cancelled`], not as one that finished. Not part of the wire: `end` says it.
+    #[serde(skip)]
+    #[ts(skip)]
+    cancelled: bool,
 }
 
 impl TurnActivityTrackerInner {
@@ -284,7 +293,8 @@ impl TurnLedger {
     fn close_if_lapsed(&mut self, now: u64) {
         if self.ended_at_ms.is_none() && !self.active && !self.settling_at(now) {
             self.ended_at_ms = Some(self.last_pass_ended_at_ms.unwrap_or(now));
-            self.end = Some(TurnEnd::Completed);
+            self.end = Some(if self.cancelled { TurnEnd::Cancelled } else { TurnEnd::Completed });
+            self.cancelled = false;
             self.settle_until_ms = None;
         }
     }
@@ -380,6 +390,7 @@ pub fn ledger_transition(before: Option<&TurnLedger>, after: Option<&TurnLedger>
     if a.end.is_some() && b.end.is_none() {
         return Some(match a.end {
             Some(TurnEnd::Exited) => "ended: the process exited",
+            Some(TurnEnd::Cancelled) => "ended: the harness cancelled the turn",
             _ => "ended",
         });
     }
@@ -414,19 +425,29 @@ pub struct TurnProvenance {
     pub user_text: Option<String>,
     /// The turn was started by the human's Swarm broadcast (`TriggerKind::Broadcast`).
     pub broadcast: bool,
+    /// The turn was started by the person's direct message from their Chat pane (`MessageOrigin::chat_user`): their
+    /// words for the work they ask for, typed somewhere other than this agent's pane.
+    pub chat: bool,
 }
 
 impl TurnProvenance {
     fn from_input(input: TurnInput) -> Self {
         let origin = input.origin();
         let broadcast = input.from.kind == TriggerKind::Broadcast;
+        let chat = origin == TurnOrigin::User && input.from.is_chat_user();
         let user_text = (origin == TurnOrigin::User).then_some(input.text);
-        TurnProvenance { origin, tainted: false, user_text, broadcast }
+        TurnProvenance { origin, tainted: false, user_text, broadcast, chat }
     }
     /// The turn was started by a Swarm broadcast: the user's own message, sent
     /// to many panes at once.
     pub fn is_broadcast(&self) -> bool {
         self.broadcast
+    }
+    /// The turn was started by the person's message from a Chat pane. It is theirs for the work it asks for, and
+    /// does not authorise an upgrade or a quit, or confirm an `ESCALATE=required` message: those stay with the
+    /// agent's own pane, where the person sees the request in context.
+    pub fn is_chat(&self) -> bool {
+        self.chat
     }
     fn absorb(&mut self, origin: TurnOrigin) {
         if origin != TurnOrigin::User {
@@ -560,6 +581,7 @@ impl TurnActivityTrackerInner {
                 ledger.settle_until_ms = None;
                 ledger.ended_at_ms = None;
                 ledger.end = None;
+                ledger.cancelled = false;
                 return;
             }
             ledger.close_if_lapsed(now);
@@ -588,6 +610,7 @@ impl TurnActivityTrackerInner {
             settle_until_ms: None,
             ended_at_ms: None,
             end: None,
+            cancelled: false,
         });
     }
 
@@ -605,7 +628,8 @@ impl TurnActivityTrackerInner {
             ledger.settle_until_ms = Some(now + TURN_SETTLE_MS);
         } else {
             ledger.ended_at_ms = Some(now);
-            ledger.end = Some(TurnEnd::Completed);
+            ledger.end = Some(if ledger.cancelled { TurnEnd::Cancelled } else { TurnEnd::Completed });
+            ledger.cancelled = false;
         }
     }
 }
@@ -838,6 +862,7 @@ impl TurnActivityTracker {
             tainted: false,
             user_text: None,
             broadcast: false,
+            chat: false,
         }));
         inner.begin_pass(PassStart::CliWake, None, now);
         let after = inner.stamp(&before);
@@ -901,6 +926,20 @@ impl TurnActivityTracker {
     #[cfg(test)]
     pub fn ledger(&self) -> Option<TurnLedger> {
         self.inner.lock().unwrap().ledger.clone()
+    }
+
+    /// The harness ended the running pass with `stopReason: "cancelled"` (a mid-turn abort): the turn
+    /// it ends is recorded as [`TurnEnd::Cancelled`], and the quiet watch says the turn was cancelled.
+    pub fn note_cancelled(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(ledger) = inner.ledger.as_mut().filter(|l| l.active) {
+            ledger.cancelled = true;
+        }
+    }
+
+    /// Why the last turn ended, if one has ended and no later one has started.
+    pub fn last_end(&self) -> Option<TurnEnd> {
+        self.inner.lock().unwrap().ledger.as_ref().and_then(|l| l.end)
     }
 
     /// Called when the subprocess exits.

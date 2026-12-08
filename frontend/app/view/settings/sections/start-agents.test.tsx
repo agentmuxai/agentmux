@@ -28,7 +28,7 @@ afterEach(() => {
 describe("Agents may start agents in Settings", () => {
     it("is off until the person turns it on, and turning it on writes agent:maystartagents", () => {
         render(() => <AgentsSection />);
-        expect(screen.getByText("Agents may start agents")).toBeTruthy();
+        expect(screen.getByText((_, el) => el?.classList.contains("ui-field-label") && el.textContent === "Agents may start agents")).toBeTruthy();
         expect(startSwitch()?.getAttribute("aria-checked")).toBe("false");
         fireEvent.click(startSwitch()!);
         expect(setConfig).toHaveBeenCalledWith({}, { "agent:maystartagents": true });

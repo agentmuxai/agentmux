@@ -16,7 +16,9 @@
  * How fresh a held body is: a body is held so that a pointer move does not cost it a layout, not so that it is stale.
  * A body whose catch-up costs the next frame no more than a frame (CHEAP_FRAME_MS) follows its frame on every frame,
  * as a window resize does, several to a frame while that stays free (a tab of many light panes is not a ring of frames);
- * the rest wait for the pace or a pause. The reasoning, the measurements and the history are
+ * the rest wait for the pace or a pause. A body that costs the next frame more than that but less than HEAVY_FRAME_MS (a
+ * code editor, about 32 ms) is medium: it catches up every MEDIUM_PACE_MS, one such body a pace, so it follows the border
+ * a few times a second at one late frame each. The reasoning, the measurements and the history are
  * in docs/specs/SPEC_PANE_RESIZE_LIVE_CONTENT_2026_12_04.md; the transcript, the one body that stays heavy, is task 48765.
  */
 
@@ -79,6 +81,18 @@ export const STARVED_ROUNDS = 3;
  * frame's jitter.
  */
 export const CHEAP_FRAME_MS = 24;
+/**
+ * A body whose catch-up cost the next frame more than CHEAP_FRAME_MS but no more than this, in ms, is medium (a code
+ * editor relaying out, about 32 ms): it makes one late frame, not a stall. Over this it is heavy. The bounds are a frame
+ * and a half to three frames of the page; the measured editor (frame-after p50 32 ms) sits inside them.
+ */
+export const HEAVY_FRAME_MS = 50;
+/**
+ * A medium body catches up on its own short pace, in ms, while the pointer moves: one medium body per pace, whatever
+ * their number, so the late frames it makes are at most one in about nine. Not the 500 ms of a body that has not been
+ * measured, and not a pause as the heavy ones wait for.
+ */
+export const MEDIUM_PACE_MS = 150;
 
 export function dragRefreshMs(): number {
     try {
@@ -118,6 +132,11 @@ const heavy = new WeakSet<CatchUp>();
 // A body whose catch-up cost the frame after it no more than a frame (CHEAP_FRAME_MS) is cheap: it follows its frame on
 // every frame, not on the pace. A body that has not caught up yet in this drag is tried once, and the cost says which.
 const cheap = new WeakSet<CatchUp>();
+// A body whose catch-up cost the frame after it more than a frame but less than HEAVY_FRAME_MS is medium: it catches up
+// on MEDIUM_PACE_MS, a body at a time, not on the pace and not only at a pause.
+const medium = new WeakSet<CatchUp>();
+const lastRunAt = new WeakMap<CatchUp, number>();
+let lastMediumAt = 0;
 const tried = new WeakSet<CatchUp>();
 let fastRound = false;
 // The bodies a quick round lays out in one frame: they share it while that costs the next frame no more than a frame, the
@@ -212,6 +231,26 @@ function onDragPointerMove(e: Event): void {
     stats.lastMoveAt = e.timeStamp;
 }
 
+/**
+ * The medium bodies' turn: while the pointer moves, one of them, the one that has waited longest, catches up every
+ * MEDIUM_PACE_MS. Its frame is the only one in the round (its cost is its own to read), and it is a late frame the border
+ * takes once. A pause or a round in progress serves them with the rest.
+ */
+function runMedium(t: number): boolean {
+    if (round || t - lastMoveAt >= DRAG_PAUSE_MS || t - lastMediumAt < MEDIUM_PACE_MS) return false;
+    const due = [...catchUps]
+        .filter((run) => medium.has(run) && !heavy.has(run))
+        .sort((a, b) => (lastRunAt.get(a) ?? 0) - (lastRunAt.get(b) ?? 0));
+    for (const run of due) {
+        if (!run()) continue;
+        lastRan = { runs: [run], at: t };
+        lastRunAt.set(run, t);
+        lastMediumAt = t;
+        return true;
+    }
+    return false;
+}
+
 function clockStep(t: number): void {
     clockFrame = undefined;
     if (catchUps.size === 0) return;
@@ -233,14 +272,24 @@ function clockStep(t: number): void {
             }
         } else {
             const run = runs[0];
-            if (behind && cost > BEHIND_FRAME_MS) heavy.add(run);
+            // A kind that is known to be heavy stays so whatever one catch-up cost.
+            const byKind = HEAVY_VIEWS.has(bodyOf.get(run)?.view ?? "");
             if (cost <= CHEAP_FRAME_MS) {
                 cheap.add(run);
-                // A body that made one late frame is not heavy for the rest of the drag: a quiet frame after it says so,
-                // unless it is a kind that is known to be heavy.
-                if (heavy.has(run) && !HEAVY_VIEWS.has(bodyOf.get(run)?.view ?? "")) heavy.delete(run);
+                medium.delete(run);
+                // A body that made one late frame is not heavy for the rest of the drag: a quiet frame after it says so.
+                if (heavy.has(run) && !byKind) heavy.delete(run);
                 if (quickBudget === 1 && t >= growAfter) quickBudget = 2;
-            } else cheap.delete(run);
+            } else {
+                cheap.delete(run);
+                if (cost > HEAVY_FRAME_MS) {
+                    medium.delete(run);
+                    heavy.add(run);
+                } else if (!byKind) {
+                    medium.add(run);
+                    heavy.delete(run);
+                }
+            }
         }
     }
     if (lastFrameAt > 0) noteFrameGap(lastRan?.runs[0], t - lastFrameAt);
@@ -249,11 +298,11 @@ function clockStep(t: number): void {
     const pace = dragRefreshMs();
     // A page that is only ever late (a display that draws 30 times a second) still catches up, at a bounded wait.
     const starved = t - lastRoundAt >= pace * STARVED_ROUNDS;
-    if ((!behind || starved) && pace > 0) {
+    if ((!behind || starved) && pace > 0 && !runMedium(t)) {
         const paused = t - lastMoveAt >= DRAG_PAUSE_MS;
         if (!round && (paused || t - lastRoundAt >= pace)) {
             // The pace's round is for the bodies the quick rounds do not serve: a cheap body follows its frame already.
-            round = [...catchUps].filter((run) => paused || (!heavy.has(run) && !cheap.has(run)));
+            round = [...catchUps].filter((run) => paused || (!heavy.has(run) && !cheap.has(run) && !medium.has(run)));
             fastRound = false;
         }
         if (!round) {
@@ -301,6 +350,7 @@ function addCatchUp(run: CatchUp, body: { view: string; el: HTMLElement | null |
         quickBudget = 1;
         growAfter = 0;
         lastRoundAt = performance.now();
+        lastMediumAt = lastRoundAt;
         lastMoveAt = lastRoundAt;
         window.addEventListener("pointermove", onDragPointerMove, { capture: true, passive: true });
         if (typeof requestAnimationFrame === "function" && dragRefreshMs() > 0) clockFrame = requestAnimationFrame(clockStep);

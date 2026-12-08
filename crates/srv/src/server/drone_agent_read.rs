@@ -8,7 +8,7 @@
 
 use serde_json::{json, Map, Value};
 
-use super::{find, text, why_not_fireable, AppState, DroneDefinition};
+use super::{find, text, AppState, DroneDefinition};
 use crate::server::drone_handlers::{DroneCardInfo, DroneLastRun};
 use crate::backend::job_templates as jt;
 use crate::backend::job_templates::manifest::JobTemplateKind;
@@ -288,16 +288,16 @@ fn bounded(value: &Value) -> (Value, bool) {
 }
 
 /// `run`: one run's steps and where it stands. A step's output is shown under the rule `runs` has: for a drone an
-/// agent may fire, and withheld, with the reason, for any other (what a credential-authenticated call fetched is not
+/// agent owns or was given and that reads no Vault credential, and withheld, with the reason, for any other (what a credential-authenticated call fetched is not
 /// the agent's to read).
-pub(super) fn run(state: &AppState, body: &Value) -> Result<Value, String> {
+pub(super) fn run(state: &AppState, agent: &str, body: &Value) -> Result<Value, String> {
     let run_id = text(body, "run_id");
     if run_id.is_empty() {
         return Err("INVALID_ARG: run_id is required (from Drone runs, or the run_id Drone fire answered)".to_string());
     }
     let row = state.mstore.drone_run_get(&run_id).map_err(|e| format!("drone run: {e}"))?.ok_or_else(|| format!("NOT_FOUND: no run {run_id:?}"))?;
     let drone = state.id_store.drone_get(&row.drone_id).ok().flatten();
-    let withheld = drone.as_ref().map_or(true, |d| why_not_fireable(d).is_some());
+    let withheld = drone.as_ref().map_or(true, |d| super::output_withheld(state, agent, d));
 
     let kind_of = |node: &str| -> Option<String> {
         let g = drone.as_ref().map(|d| &d.graph)?;
@@ -334,7 +334,7 @@ pub(super) fn run(state: &AppState, body: &Value) -> Result<Value, String> {
         answer["output"] = out;
         answer["output_cut"] = json!(cut);
     } else {
-        answer["output_withheld"] = json!("an agent can't fire this drone (see get), so its output and error text are not shown to an agent; the Drone pane has them");
+        answer["output_withheld"] = json!("this drone is not yours, or it reads a Vault credential, so its output and error text are not shown to an agent; the Drone pane has them");
     }
     answer["checkpoint"] = checkpoint_of(state, &run_id);
     Ok(answer)

@@ -10,6 +10,7 @@ pub mod autostart;
 pub mod taskbar_attention;
 pub mod cli_login;
 mod cli_login_device_code;
+mod cli_login_terminal;
 mod login_console;
 pub mod window;
 pub mod deeplink_open;

@@ -105,6 +105,12 @@
           "x-section": "Terminal",
           "x-nodefault": "unset (auto): the login shell, then the usual install directories"
         },
+        "tmux:control": {
+          "type": "boolean",
+          "description": "Let an attached tmux session be mirrored as AgentMux tabs: each tmux window is a tab and each pane a terminal. Needs tmux 3.2 or newer. Your own tmux keys and bindings do not run in a mirrored pane; the AgentMux ones do. Off by default while the feature is new.",
+          "x-section": "Terminal",
+          "default": false
+        },
         "term:copyonselect": {
           "type": "boolean",
           "description": "Copy selected text to the clipboard as you select it.",
@@ -1612,6 +1618,17 @@
           "default": true,
           "description": "Run agents' process trees at below-normal CPU priority, so their builds and tests yield to AgentMux and your foreground apps.",
           "x-section": "Agents"
+        },
+        "agent:jobmemorylimitgb": {
+          "type": "number",
+          "minimum": -1,
+          "default": -1,
+          "description": "The most memory, in GB, that one agent's processes may use together (Windows and Linux only; not macOS). Past it, the agent's own processes are refused memory or ended, so a runaway build cannot take the whole machine. -1 (automatic): 30% of what the machine can commit (RAM plus swap, or page file), at least 8 GB. 0 turns the limit off. Applies from an agent's next start.",
+          "x-section": "Agents",
+          "x-platform": [
+            "windows",
+            "linux"
+          ]
         },
         "fleet:quota_mode": {
           "type": "string",

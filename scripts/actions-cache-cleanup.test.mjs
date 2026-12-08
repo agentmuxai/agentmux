@@ -31,9 +31,9 @@ describe("choose", () => {
         expect(ids([cache(1, "refs/pull/10/merge", "k", 4)])).toEqual([1]);
     });
 
-    it("removes a merge queue group's cache after one idle day", () => {
-        expect(ids([cache(1, "refs/heads/gh-readonly-queue/main/pr-1-abc", "k", 0.5)])).toEqual([]);
-        expect(ids([cache(1, "refs/heads/gh-readonly-queue/main/pr-1-abc", "k", 2)])).toEqual([1]);
+    it("removes a merge queue group's cache after two idle hours", () => {
+        expect(ids([cache(1, "refs/heads/gh-readonly-queue/main/pr-1-abc", "k", 1 / 24)])).toEqual([]);
+        expect(ids([cache(1, "refs/heads/gh-readonly-queue/main/pr-1-abc", "k", 0.25)])).toEqual([1]);
     });
 
     it("leaves main's caches for eight idle days, so a weekly job keeps its cache", () => {
@@ -93,6 +93,11 @@ describe("the workflows", () => {
         const yml = read(".github/workflows/actions-cache-cleanup.yml");
         expect(yml.split("\n")[0]).toMatch(/^# owner: /);
         expect(yml).toMatch(/schedule:\n\s+- cron:/);
+        // GitHub drops scheduled runs: the clean-up also follows a release and the nightly, whose run is the one that needs the room.
+        expect(yml).toMatch(/workflow_run:\n(?:\s+#.*\n)+\s+workflows: \[Release, 'CI — nightly cross-platform build \\\+ test', 'CI \(PR\) — compile tests \\\+ run'\]/);
+        // ... and after a push to main's CI, which is where main's caches are saved; one clean-up at a time.
+        expect(yml).toMatch(/github\.event\.workflow_run\.event == 'push'/);
+        expect(yml).toMatch(/concurrency:\n\s+group: actions-cache-cleanup\n\s+cancel-in-progress: false/);
         expect(yml).toMatch(/^ {2}actions: write$/m);
         expect(yml).toMatch(/node scripts\/actions-cache-cleanup\.mjs/);
     });

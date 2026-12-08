@@ -199,6 +199,7 @@
 /api/v1/aws/grants	everyone	open
 /api/v1/aws/grants/decide	everyone	open
 /api/v1/bulletin	everyone	open
+/api/v1/chat/x	everyone	open
 /api/v1/conn/	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
 /api/v1/conn/list	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
 /api/v1/conn/more	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.

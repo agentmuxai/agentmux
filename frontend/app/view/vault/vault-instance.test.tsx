@@ -24,6 +24,8 @@ const host = () => ({
 });
 
 import { create } from "./vault-instance";
+import { vaultPaneTab } from "./vault";
+import { memberMismatch, type PaneTabMember } from "@/app/block/lazy-pane-tab";
 
 describe("the Vault pane", () => {
     afterEach(() => {
@@ -51,5 +53,21 @@ describe("the Vault pane", () => {
     it("puts no buttons in the pane's tab: Import, Export and the note are in the Vault's body", () => {
         const instance = createRoot(() => create(host()));
         expect(instance.headerActions).toBeUndefined();
+    });
+
+    it("has the members its lazy manifest declares, so opening it logs no [pane-tab] error", () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        const ctx = host();
+        const instance = createRoot((dispose) => {
+            const real = create(ctx);
+            const standIn = vaultPaneTab.create(ctx as never);
+            const declared = Object.keys(standIn).filter((k) => k !== "component" && k !== "dispose") as PaneTabMember[];
+            dispose();
+            expect(memberMismatch(declared, real)).toEqual([]);
+            return real;
+        });
+        expect(instance).toBeDefined();
+        expect(error).not.toHaveBeenCalled();
+        error.mockRestore();
     });
 });

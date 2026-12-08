@@ -34,6 +34,8 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+const rememberRuntime = vi.fn();
+vi.mock("../remembered-runtime", () => ({ rememberRuntime: (...a: unknown[]) => rememberRuntime(...a) }));
 const patchRuntime = vi.fn();
 vi.mock("../runtime-apply", () => ({ patchRuntime: (...a: unknown[]) => patchRuntime(...a), applyRuntimeChange: vi.fn() }));
 
@@ -74,6 +76,7 @@ async function open() {
 beforeEach(() => {
     _resetHarnessRefreshForTests();
     patchRuntime.mockReset().mockResolvedValue({});
+    rememberRuntime.mockReset();
     setMeta.mockReset().mockResolvedValue(undefined);
     switchOption.mockReset().mockResolvedValue(undefined);
     modelPanel.mockReset().mockResolvedValue({ harness: "grok", current: null, previous: null, routes: [] });
@@ -121,6 +124,21 @@ describe("AgentRuntimeDropup for an ACP harness", () => {
         expect(setMeta).toHaveBeenCalledWith({}, { oref: "block:block-1", meta: { "agent:harness-choice": { model: "grok-4.7", effort: "low" } } });
         expect(switchOption).toHaveBeenCalledWith({}, { block_id: "block-1", kind: "effort", value: "low" }, { timeout: 20000 });
         expect(patchRuntime).not.toHaveBeenCalled();
+    });
+
+    it("remembers an effort pick for the agent, as the harness's own string, since the pane's runtime cannot hold it", async () => {
+        renderDropup({ ...paneMeta("grok-4.7", "high"), agentId: "agent-9" });
+        await open();
+        await userEvent.click(screen.getByRole("option", { name: "Low" }));
+        expect(rememberRuntime).toHaveBeenCalledWith("agent-9", { effort: "low" });
+        expect(patchRuntime).not.toHaveBeenCalled();
+    });
+
+    it("does not remember an effort for a model pick (its runtime carries the model)", async () => {
+        renderDropup({ ...paneMeta("grok-4.7", "high"), agentId: "agent-9" });
+        await open();
+        await userEvent.click(screen.getByRole("option", { name: /Grok 4\.7 Fast/ }));
+        expect(rememberRuntime).not.toHaveBeenCalled();
     });
 
     it("writes quick picks in order, each on the choice before it, not on the pane's stale meta", async () => {

@@ -152,6 +152,16 @@ impl EventLog {
     }
 }
 
+/// One event as a disk line: its JSON with `logged_at_ms` (when it was written) added, so the
+/// file can be lined up with the other logs after the fact. Readers ignore the extra field.
+fn stamped_line(event: &Event, now_ms: i64) -> Result<Vec<u8>, serde_json::Error> {
+    let mut value = serde_json::to_value(event)?;
+    if let Some(object) = value.as_object_mut() {
+        object.insert("logged_at_ms".to_string(), now_ms.into());
+    }
+    serde_json::to_vec(&value)
+}
+
 /// Background task: write events to the disk file as they arrive
 /// on the broadcast bus. Rotates when the file exceeds
 /// `MAX_DISK_BYTES`.
@@ -187,7 +197,7 @@ pub async fn run_disk_writer(
     loop {
         match events_rx.recv().await {
             Ok(event) => {
-                let mut buf = match serde_json::to_vec(&event) {
+                let mut buf = match stamped_line(&event, crate::time::now_ms()) {
                     Ok(b) => b,
                     Err(e) => {
                         warn(&format!("[event-log] serialize failed: {}", e));
@@ -338,6 +348,16 @@ mod tests {
             to: LifecyclePhase::Running,
             version: v,
         }
+    }
+
+    #[test]
+    fn a_disk_line_carries_when_it_was_written_and_still_reads_as_the_event() {
+        let event = lifecycle_event(7);
+        let line = stamped_line(&event, 1_796_703_701_000).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&line).unwrap();
+        assert_eq!(value["logged_at_ms"], 1_796_703_701_000_i64);
+        let back: Event = serde_json::from_slice(&line).unwrap();
+        assert_eq!(back, event, "readers of the file ignore the extra field");
     }
 
     fn registered_event(v: u64) -> Event {

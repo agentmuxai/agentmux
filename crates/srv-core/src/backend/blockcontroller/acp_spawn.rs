@@ -18,6 +18,8 @@ struct AcpStdoutReader {
     health_clone: Arc<TurnActivityTracker>,
     rpc_id_clone: Arc<AtomicU64>,
     outstanding_prompt_ids_clone: Arc<Mutex<HashSet<u64>>>,
+    /// The outstanding prompts srv asked `session/cancel` for: their `cancelled` answer is srv's doing.
+    srv_cancelled_prompts_clone: Arc<Mutex<HashSet<u64>>>,
     mstore_clone: Option<Arc<Store>>,
     event_bus_clone: Option<Arc<EventBus>>,
     global_output_zone: Option<String>,
@@ -173,6 +175,7 @@ impl AcpController {
         let health_clone = self.health_monitor.clone();
         let rpc_id_clone = self.next_rpc_id.clone();
         let outstanding_prompt_ids_clone = self.outstanding_prompt_ids.clone();
+        let srv_cancelled_prompts_clone = self.srv_cancelled_prompts.clone();
         let mstore_clone = self.mstore.clone();
         let event_bus_clone = self.event_bus.clone();
         // Resolve the agent's GLOBAL transcript zone once (see persistent/spawn.rs).
@@ -186,6 +189,7 @@ impl AcpController {
             health_clone,
             rpc_id_clone,
             outstanding_prompt_ids_clone,
+            srv_cancelled_prompts_clone,
             mstore_clone,
             event_bus_clone,
             global_output_zone,
@@ -383,7 +387,13 @@ impl AcpStdoutReader {
         let inner = self.inner_clone.lock().unwrap();
         let (Some(tx), Some(session_id)) = (inner.stdin_tx.as_ref(), inner.session_id.as_ref()) else { return false };
         let cancel = serde_json::json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session_id } });
-        tx.try_send(cancel.to_string()).is_ok()
+        if tx.try_send(cancel.to_string()).is_err() {
+            return false;
+        }
+        // srv asked for this cancel: the answers' `cancelled` is not the harness aborting mid-task.
+        let outstanding = self.outstanding_prompt_ids_clone.lock().unwrap();
+        self.srv_cancelled_prompts_clone.lock().unwrap().extend(outstanding.iter().copied());
+        true
     }
 
     /// The commands the agent announces (`available_commands_update`): compaction is offered when `compact` is one.
@@ -592,8 +602,27 @@ impl AcpStdoutReader {
                 choice["model"] = model;
             }
         }
-        let inner = self.inner_clone.lock().unwrap();
-        let Some(tx) = inner.stdin_tx.as_ref() else { return };
+        let held = local_to_hosted_fallback(&choice, options);
+        {
+            let mut inner = self.inner_clone.lock().unwrap();
+            if inner.stdin_tx.is_none() {
+                return;
+            }
+            inner.pending_model_choice = held.clone();
+        }
+        self.write_model_choice(held.as_ref());
+        // A model the harness does not list is never switched to: it runs its own instead. A local one the harness left
+        // out (an Ollama one without its key) is held for the person to accept the hosted model (#49491); a hosted one is
+        // named in a note rather than let it look like success.
+        if held.is_some() {
+            crate::backend::reactive::held_notes::forget_key(&self.block_id_stdout, MODEL_FALLBACK_NOTE_KEY);
+        } else if let Some(text) = model_fallback_warning(&choice, options) {
+            crate::backend::reactive::held_notes::hold(&self.block_id_stdout, MODEL_FALLBACK_NOTE_KEY, &text);
+        } else {
+            crate::backend::reactive::held_notes::forget_key(&self.block_id_stdout, MODEL_FALLBACK_NOTE_KEY);
+        }
+        let tx = self.inner_clone.lock().unwrap().stdin_tx.clone();
+        let Some(tx) = tx else { return };
         for (config_id, value) in harness_options::switches_to_apply(options, Some(&choice)) {
             let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
             let request = serde_json::json!({
@@ -604,6 +633,11 @@ impl AcpStdoutReader {
                 tracing::warn!(block_id = %self.block_id_stdout, "[acp] the picked model could not be sent — channel full or closed");
             }
         }
+    }
+
+    /// Publish a held local→hosted model choice on the pane, or clear it with `None`.
+    fn write_model_choice(&self, choice: Option<&PendingModelChoice>) {
+        publish_model_choice(self.mstore_clone.as_ref(), self.event_bus_clone.as_ref(), &self.block_id_stdout, choice);
     }
 
     /// The answer to a switch `switch_harness_option` sent: ends its wait, with the harness's own words when it refused.
@@ -651,75 +685,19 @@ impl AcpStdoutReader {
 
     /// Send the prompt queued before the session was ready.
     fn flush_pending_prompt(&self, inner: &mut AcpInner, sid: &str) {
-        if let Some(prompt) = inner.pending_prompt.take() {
-            let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
-            self.outstanding_prompt_ids_clone.lock().unwrap().insert(id);
-            // Mark the turn active + publish, mirroring
-            // send_input's identical pattern — without
-            // this, a prompt flushed here (queued before
-            // the controller finished starting) is
-            // invisible to is_active_turn()/wasTurnActive:
-            // a concurrently-deferred /login controller
-            // refresh could then read
-            // isBackendTurnConfirmedIdle() as true and
-            // force-restart the controller while this
-            // flushed prompt is genuinely in flight.
-            // reagentx P2 on PR #2338 (thirty-first
-            // re-review).
-            self.health_clone.mark_turn_active_returning_was_active();
-            if let Some(ref broker) = self.broker_clone {
-                let status = agent_runtime_status(
-                    &self.block_id_stdout,
-                    inner.status_version,
-                    &inner.proc_status,
-                    inner.proc_exit_code,
-                    true,
-                );
-                super::super::publish_controller_status(broker, &status);
-            }
-            let req = serde_json::json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "method": "session/prompt",
-                "params": prompt_params(sid, &prompt),
-            }).to_string();
-            if let Some(ref tx) = inner.stdin_tx {
-                if tx.try_send(req).is_err() {
-                    tracing::warn!(block_id = %self.block_id_stdout, "[acp] session/prompt send failed — channel full or closed");
-                    // The text goes back to the head of the queue: the sender was told it would be sent, and the next turn end
-                    // or the next start sends it.
-                    inner.pending_prompt = Some(match inner.pending_prompt.take() {
-                        Some(later) => format!("{prompt}\n\n{later}"),
-                        None => prompt,
-                    });
-                    // Mirror send_input's enqueue-failure
-                    // rollback: this prompt was never
-                    // really sent, so it must not be
-                    // left occupying the outstanding set
-                    // or leave the turn marked active
-                    // when nothing else is genuinely
-                    // outstanding.
-                    let now_empty = {
-                        let mut outstanding = self.outstanding_prompt_ids_clone.lock().unwrap();
-                        outstanding.remove(&id);
-                        outstanding.is_empty()
-                    };
-                    if now_empty {
-                        self.health_clone.set_active_turn(false);
-                        if let Some(ref broker) = self.broker_clone {
-                            let status = agent_runtime_status(
-                                &self.block_id_stdout,
-                                inner.status_version,
-                                &inner.proc_status,
-                                inner.proc_exit_code,
-                                false,
-                            );
-                            super::super::publish_controller_status(broker, &status);
-                        }
-                    }
-                }
-            }
+        // A first prompt held for the person's local→hosted model choice sends nothing until they answer (#49491).
+        if inner.pending_model_choice.is_some() {
+            return;
         }
+        flush_held_prompt(
+            &self.block_id_stdout,
+            &self.rpc_id_clone,
+            &self.outstanding_prompt_ids_clone,
+            &self.health_clone,
+            self.broker_clone.as_ref(),
+            inner,
+            sid,
+        );
     }
 
     fn on_prompt_resolved(&self, json: &serde_json::Value, state: &mut LineState) {
@@ -747,6 +725,9 @@ impl AcpStdoutReader {
             None
         };
         if let Some(resolved_id) = resolved_id {
+            // srv's own cancel (the loop guard, a restart) answers `cancelled` too: that is not a
+            // harness abort, so it is never recorded as a cancelled turn or resumed.
+            let srv_cancelled = self.srv_cancelled_prompts_clone.lock().unwrap().remove(&resolved_id);
             let turn_is_over = {
                 let mut outstanding = self.outstanding_prompt_ids_clone.lock().unwrap();
                 resolve_prompt_and_check_idle(&mut outstanding, resolved_id)
@@ -756,6 +737,14 @@ impl AcpStdoutReader {
             }
             state.turn_over = turn_is_over;
             if turn_is_over {
+                // `cancelled` is a turn the harness aborted mid-way (a mid-turn abort, e.g. inside a
+                // compaction), not one that finished: its turn is recorded as cancelled so the quiet
+                // watch can say so and srv can resume it once, and it is not a clean turn for the
+                // compaction/hint bookkeeping below.
+                let cancelled = !srv_cancelled && json.pointer("/result/stopReason").and_then(|v| v.as_str()) == Some("cancelled");
+                if cancelled {
+                    self.health_clone.note_cancelled();
+                }
                 self.health_clone.set_active_turn(false);
                 // Publish turn_active: false now. Nothing else does for an ACP
                 // controller until kill or exit, so wasTurnActive stays stuck and a
@@ -780,7 +769,7 @@ impl AcpStdoutReader {
                 if unannounced {
                     crate::backend::context_reading::note_acp_commands(&self.block_id_stdout, false);
                 }
-                let clean = json.get("error").is_none();
+                let clean = json.get("error").is_none() && !cancelled;
                 if let Some(note) = crate::backend::context_reading::acp_compaction_turn_ended(&self.block_id_stdout, resolved_id, clean) {
                     crate::backend::reactive::held_notes::hold(&self.block_id_stdout, crate::backend::context_reading::COMPACTION_NOTE_KEY, &note);
                 }
@@ -898,6 +887,145 @@ impl AcpStdoutReader {
     }
 }
 
+/// The pane's block meta key carrying a first prompt held for the person's local→hosted model choice
+/// (`{"asked": ..., "hosted": ...}`), or null when none is held (#49491).
+pub(super) const MODEL_CHOICE_META_KEY: &str = "agent:model-choice";
+
+/// Whether a model value names a model served locally (Ollama, LM Studio, llama.cpp, a local endpoint), from its provider
+/// prefix or an endpoint in it. A harness leaves a local provider out of its model list when its own configuration is
+/// incomplete (#49470), and someone who picked one did not choose to send their code to a hosted provider (#49491).
+pub(super) fn model_is_local(value: &str) -> bool {
+    let value = value.trim().to_ascii_lowercase();
+    const LOCAL_PREFIXES: [&str; 5] = ["ollama/", "lmstudio/", "lm-studio/", "llamacpp/", "local/"];
+    LOCAL_PREFIXES.iter().any(|prefix| value.starts_with(prefix))
+        || value.contains("localhost")
+        || value.contains("127.0.0.1")
+        || value.contains("[::1]")
+}
+
+/// The choice to hold when the model the pane asked for is local and the harness would run a hosted model instead: the
+/// two names for the person's panel. `None` when the asked model is one the harness lists (it is switched to), is not
+/// local (a hosted-to-hosted mismatch keeps the note), or the harness itself runs a local model.
+fn local_to_hosted_fallback(choice: &serde_json::Value, options: &harness_options::Options) -> Option<PendingModelChoice> {
+    let asked = choice.get("model").and_then(|v| v.as_str()).map(str::trim).filter(|m| !m.is_empty())?;
+    let select = options.model.as_ref()?;
+    if select.offers(asked) || !model_is_local(asked) || model_is_local(&select.current) {
+        return None;
+    }
+    let hosted = select.choices.iter().find(|c| c.value == select.current).map_or_else(|| select.current.clone(), |c| c.name.clone());
+    Some(PendingModelChoice { asked: asked.to_string(), hosted })
+}
+
+/// Send [`AcpInner::pending_prompt`] as `session/prompt` on `sid`: the reader does when a session opens, the controller
+/// when the person accepts a held local→hosted model choice (#49491).
+#[allow(clippy::too_many_arguments)]
+fn flush_held_prompt(
+    block_id: &str,
+    next_id: &AtomicU64,
+    outstanding_ids: &Mutex<HashSet<u64>>,
+    health: &TurnActivityTracker,
+    broker: Option<&Arc<mps::Broker>>,
+    inner: &mut AcpInner,
+    sid: &str,
+) {
+    let Some(prompt) = inner.pending_prompt.take() else { return };
+    let id = next_id.fetch_add(1, Ordering::Relaxed);
+    outstanding_ids.lock().unwrap().insert(id);
+    // Mark the turn active and publish, as send_input does: without it, a prompt flushed here before the controller
+    // finished starting is invisible to is_active_turn()/wasTurnActive, so a deferred /login refresh could read the
+    // pane as idle and force-restart the controller while this prompt is genuinely in flight.
+    health.mark_turn_active_returning_was_active();
+    if let Some(broker) = broker {
+        let status = agent_runtime_status(block_id, inner.status_version, &inner.proc_status, inner.proc_exit_code, true);
+        super::super::publish_controller_status(broker, &status);
+    }
+    let req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "session/prompt",
+        "params": prompt_params(sid, &prompt),
+    })
+    .to_string();
+    if let Some(ref tx) = inner.stdin_tx {
+        if tx.try_send(req).is_err() {
+            tracing::warn!(block_id = %block_id, "[acp] session/prompt send failed — channel full or closed");
+            // The text goes back to the head of the queue: the sender was told it would be sent, and the next turn end
+            // or the next start sends it.
+            inner.pending_prompt = Some(match inner.pending_prompt.take() {
+                Some(later) => format!("{prompt}\n\n{later}"),
+                None => prompt,
+            });
+            // Mirror send_input's enqueue-failure rollback: this prompt was never really sent, so it must not be left
+            // occupying the outstanding set or leave the turn marked active when nothing else is genuinely outstanding.
+            let now_empty = {
+                let mut outstanding = outstanding_ids.lock().unwrap();
+                outstanding.remove(&id);
+                outstanding.is_empty()
+            };
+            if now_empty {
+                health.set_active_turn(false);
+                if let Some(broker) = broker {
+                    let status = agent_runtime_status(block_id, inner.status_version, &inner.proc_status, inner.proc_exit_code, false);
+                    super::super::publish_controller_status(broker, &status);
+                }
+            }
+        }
+    }
+}
+
+/// Put a held local→hosted model choice on the pane (`MODEL_CHOICE_META_KEY`, for its two-button panel), or clear it.
+fn publish_model_choice(store: Option<&Arc<Store>>, bus: Option<&Arc<EventBus>>, block_id: &str, choice: Option<&PendingModelChoice>) {
+    let (Some(store), Some(bus)) = (store, bus) else { return };
+    let mut update = crate::backend::obj::MetaMapType::new();
+    update.insert(
+        MODEL_CHOICE_META_KEY.to_string(),
+        choice.map_or(serde_json::Value::Null, |c| serde_json::json!({ "asked": c.asked, "hosted": c.hosted })),
+    );
+    let oref = format!("block:{block_id}");
+    match crate::backend::wcore::object_meta::update_object_meta(store, &oref, &update) {
+        Ok(()) => core::broadcast_block_update(store, bus, block_id),
+        Err(e) => tracing::warn!(block_id = %block_id, error = %e, "could not put the model choice on the pane"),
+    }
+}
+
+impl AcpController {
+    /// Publish a held local→hosted model choice on the pane, or clear it with `None`.
+    pub(super) fn write_model_choice(&self, choice: Option<&PendingModelChoice>) {
+        publish_model_choice(self.mstore.as_ref(), self.event_bus.as_ref(), &self.block_id, choice);
+    }
+
+    /// The person's answer to a held local→hosted model choice: `accept` sends the held prompt on the hosted model the
+    /// harness runs; `stop` sends nothing and stops the agent, so a later message cannot reach the hosted model either.
+    /// The queued messages stay for the next start (the hold is re-armed there if the pane still asks for the local
+    /// model). Answers whether a prompt was sent.
+    pub fn resolve_model_choice(&self, accept: bool) -> Result<bool, String> {
+        let session_id = {
+            let mut inner = self.inner.lock().unwrap();
+            inner.pending_model_choice.take().ok_or_else(|| "no model choice is waiting on this agent".to_string())?;
+            inner.session_id.clone()
+        };
+        if !accept {
+            // The held prompt is not sent, and the agent is stopped: leaving the hosted session open would let the
+            // next message go to the hosted provider, which is what this choice exists to prevent (#49491).
+            self.stop(true, STATUS_DONE)?;
+            return Ok(false);
+        }
+        self.write_model_choice(None);
+        let Some(sid) = session_id else { return Ok(false) };
+        let mut inner = self.inner.lock().unwrap();
+        flush_held_prompt(
+            &self.block_id,
+            &self.next_rpc_id,
+            &self.outstanding_prompt_ids,
+            &self.health_monitor,
+            self.broker.as_ref(),
+            &mut inner,
+            &sid,
+        );
+        Ok(inner.pending_prompt.is_none())
+    }
+}
+
 /// The model a harness says it runs in its `session/new` or `session/resume` answer, for the harnesses whose answer is read for it.
 /// Only the DeepSeek Harness's: its choice's name is the model id, and its pane has no model of its own to show. Another
 /// harness's model is read from its options as they are (`harness_options`) and told as the CLI's own report.
@@ -925,564 +1053,29 @@ pub(super) fn model_of_config_options(json: &serde_json::Value) -> Option<String
     name.map(str::to_string).or_else(|| (!current.trim().is_empty() && !current.trim_start().starts_with('[')).then(|| current.trim().to_string()))
 }
 
-#[cfg(test)]
-mod brake_tests {
-    use super::*;
-    use serde_json::json;
+/// The pane note key for "the model this agent was asked to run is not one its harness offers".
+pub(super) const MODEL_FALLBACK_NOTE_KEY: &str = "harness-model-fallback";
 
-    fn reader_of(c: &AcpController) -> AcpStdoutReader {
-        AcpStdoutReader {
-            block_id_stdout: "brake-block".into(),
-            broker_clone: None,
-            filestore_clone: None,
-            inner_clone: c.inner.clone(),
-            health_clone: c.health_monitor.clone(),
-            rpc_id_clone: c.next_rpc_id.clone(),
-            outstanding_prompt_ids_clone: c.outstanding_prompt_ids.clone(),
-            mstore_clone: None,
-            event_bus_clone: None,
-            global_output_zone: None,
-            watch: Default::default(),
-        }
+/// The warning to hold in the pane when the model the pane asks for is not one the harness lists: the
+/// harness runs its own instead, silently otherwise. How a local provider the harness left out (an
+/// Ollama one without its `apiKey`, say) looked like success while the agent ran a hosted model (#49470).
+fn model_fallback_warning(choice: &serde_json::Value, options: &harness_options::Options) -> Option<String> {
+    let asked = choice.get("model").and_then(|v| v.as_str()).map(str::trim).filter(|m| !m.is_empty())?;
+    let select = options.model.as_ref()?;
+    if select.offers(asked) {
+        return None;
     }
-
-    fn reader() -> (AcpStdoutReader, mpsc::Receiver<String>) {
-        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
-        let (tx, rx) = mpsc::channel(32);
-        {
-            let mut inner = c.inner.lock().unwrap();
-            inner.stdin_tx = Some(tx);
-            inner.session_id = Some("sess-1".into());
-        }
-        (reader_of(&c), rx)
-    }
-
-    fn failing_round(r: &AcpStdoutReader, n: usize) {
-        let call = json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "tool_call", "toolCallId": format!("c{n}"), "title": "web_fetch", "status": "in_progress", "rawInput": { "url": "https://x.test" } } } });
-        let ended = json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "tool_call_update", "toolCallId": format!("c{n}"), "status": "failed" } } });
-        r.handle_line(call.to_string());
-        r.handle_line(ended.to_string());
-    }
-
-    /// What the DeepSeek Harness answers `session/new` with (0.2.2-rc.5, recorded): its model is a choice whose value is an opaque
-    /// pair and whose name is the model.
-    #[test]
-    fn the_model_a_harness_runs_is_the_name_of_the_choice_its_config_selects() {
-        let dsh = serde_json::json!({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s","configOptions":[
-            {"id":"model","name":"Model","category":"model","type":"select","currentValue":"[\"deepseek-official\",\"deepseek-v4-flash\"]","options":[
-                {"group":"deepseek-official","name":"DeepSeek","options":[{"value":"[\"deepseek-official\",\"deepseek-v4-flash\"]","name":"deepseek-v4-flash"}]}]},
-            {"id":"reasoning_effort","name":"Reasoning effort","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"high","name":"High"}]}]}});
-        assert_eq!(model_of_config_options(&dsh).as_deref(), Some("deepseek-v4-flash"));
-        let flat = serde_json::json!({"result":{"configOptions":[{"id":"model","category":"model","currentValue":"m2","options":[{"value":"m1","name":"Model One"},{"value":"m2","name":"Model Two"}]}]}});
-        assert_eq!(model_of_config_options(&flat).as_deref(), Some("Model Two"));
-        let plain = serde_json::json!({"result":{"configOptions":[{"id":"model","category":"model","currentValue":"gpt-x","options":[]}]}});
-        assert_eq!(model_of_config_options(&plain).as_deref(), Some("gpt-x"), "no named choice: the value itself, when it is text");
-        let opaque = serde_json::json!({"result":{"configOptions":[{"id":"model","category":"model","currentValue":"[\"a\",\"b\"]","options":[]}]}});
-        assert_eq!(model_of_config_options(&opaque), None, "an opaque pair with no name is no model");
-        assert_eq!(model_of_config_options(&serde_json::json!({"result":{"sessionId":"s"}})), None, "an answer with no options");
-        let listed = serde_json::json!({"result":{"configOptions":[{"id":"model","category":"model","currentValue":"m","options":[{"value":"m","name":"Gemini 2.5 Pro"}]}]}});
-        assert_eq!(model_the_harness_reports("dsh", &listed).as_deref(), Some("Gemini 2.5 Pro"));
-        assert_eq!(model_the_harness_reports("gemini", &listed), None, "another harness's display name is not a model id");
-        assert_eq!(model_the_harness_reports("opencode", &dsh), None);
-        crate::backend::context_reading::observe_acp_model("brake-model-block", "deepseek-v4-flash");
-        assert_eq!(crate::backend::context_reading::get("brake-model-block").and_then(|r| r.model).as_deref(), Some("deepseek-v4-flash"));
-        crate::backend::context_reading::forget("brake-model-block");
-    }
-
-    fn grok_rows() -> Vec<String> {
-        include_str!("acp_fixtures/grok-1.0.92-signed-in-model-options.jsonl").lines().map(str::to_string).collect()
-    }
-
-    /// An open session on a Grok Build that has said what it lists; `rx` is what the controller writes to it.
-    fn grok_session() -> (AcpController, AcpStdoutReader, mpsc::Receiver<String>) {
-        let c = AcpController::new("tab".into(), "brake-grok-block".into(), None, None, None, None);
-        let (tx, rx) = mpsc::channel(32);
-        c.set_session_for_test(tx, "sess-1");
-        let r = reader_of(&c);
-        r.handle_line(grok_rows()[0].clone());
-        (c, r, rx)
-    }
-
-    #[tokio::test]
-    async fn a_switch_is_sent_as_plain_text_and_ends_when_the_harness_answers() {
-        let (c, r, mut rx) = grok_session();
-        let answered = grok_rows()[2].replace("\"id\":4", "\"id\":99");
-        let switch = c.switch_harness_option("model", "grok-4.6");
-        let harness = async {
-            let sent: serde_json::Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
-            assert_eq!(sent["method"], "session/set_config_option");
-            assert_eq!(sent["params"], json!({ "sessionId": "sess-1", "configId": "model", "value": "grok-4.6" }));
-            r.handle_line(answered.replace("\"id\":99", &format!("\"id\":{}", sent["id"])));
-        };
-        let (result, ()) = tokio::join!(switch, harness);
-        assert_eq!(result, Ok(()));
-        assert!(c.inner.lock().unwrap().option_switches.is_empty(), "nothing is left waiting");
-    }
-
-    #[tokio::test]
-    async fn the_harness_refusing_a_switch_gives_its_reason() {
-        let (c, r, mut rx) = grok_session();
-        let refusal = grok_rows()[3].clone();
-        let switch = c.switch_harness_option("effort", "low");
-        let harness = async {
-            let sent: serde_json::Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
-            assert_eq!(sent["params"]["configId"], "reasoning_effort");
-            r.handle_line(refusal.replace("\"id\":5", &format!("\"id\":{}", sent["id"])));
-        };
-        let (result, ()) = tokio::join!(switch, harness);
-        assert_eq!(result, Err("Invalid params".to_string()));
-    }
-
-    #[tokio::test]
-    async fn a_value_the_harness_never_listed_is_refused_before_anything_is_sent() {
-        let (c, _r, mut rx) = grok_session();
-        assert!(c.switch_harness_option("model", "opus").await.unwrap_err().contains("does not list"));
-        assert!(c.switch_harness_option("mode", "x").await.unwrap_err().contains("unknown setting"));
-        assert!(rx.try_recv().is_err());
-        let fresh = AcpController::new("tab".into(), "brake-none".into(), None, None, None, None);
-        assert_eq!(fresh.switch_harness_option("model", "grok-4.6").await.unwrap_err(), SESSION_NOT_OPEN, "before a session opens the pick is only kept, not refused");
-        let (tx, _rx) = mpsc::channel(4);
-        fresh.set_session_for_test(tx, "s");
-        assert!(fresh.switch_harness_option("model", "grok-4.6").await.unwrap_err().contains("lists no model"), "an open session whose harness lists nothing");
-    }
-
-    #[test]
-    fn an_update_from_the_harness_replaces_what_it_is_known_to_run() {
-        let (c, r, _rx) = grok_session();
-        let before = c.inner.lock().unwrap().harness.clone();
-        assert_eq!(before.model.as_ref().unwrap().current, "grok-4.7");
-        r.handle_line(grok_rows()[1].replace("\"currentValue\":\"grok-4.7\"", "\"currentValue\":\"grok-4.6\""));
-        assert_eq!(c.inner.lock().unwrap().harness.model.as_ref().unwrap().current, "grok-4.6");
-    }
-
-    #[tokio::test]
-    async fn the_fifth_identical_failing_call_cancels_the_turn_once_and_the_next_turn_is_watched_again() {
-        let (r, mut rx) = reader();
-        for n in 1..=4 {
-            failing_round(&r, n);
-        }
-        assert!(rx.try_recv().is_err(), "four failures are not a loop");
-        failing_round(&r, 5);
-        let cancel: serde_json::Value = serde_json::from_str(&rx.try_recv().expect("session/cancel")).unwrap();
-        assert_eq!((cancel["method"].as_str(), cancel["params"]["sessionId"].as_str(), cancel.get("id")), (Some("session/cancel"), Some("sess-1"), None), "a notification for the open session");
-        for n in 6..=9 {
-            failing_round(&r, n);
-        }
-        assert!(rx.try_recv().is_err(), "once per turn, not at every failure after it");
-        // The agent answers the prompt with `cancelled`: the turn is over and the guard looks again.
-        r.handle_line(json!({ "jsonrpc": "2.0", "id": 3, "result": { "stopReason": "cancelled" } }).to_string());
-        for n in 10..=14 {
-            failing_round(&r, n);
-        }
-        assert!(rx.try_recv().is_ok(), "the next turn's loop is cut too");
-    }
-
-    /// A steering prompt the agent rejects while an earlier prompt still runs answers a prompt, but the turn goes on: the
-    /// guard keeps what it counted, and a turn it already cancelled is not cancelled again (#47457).
-    #[tokio::test]
-    async fn a_rejected_steering_prompt_does_not_reset_the_guard_while_the_turn_goes_on() {
-        let (r, mut rx) = reader();
-        r.outstanding_prompt_ids_clone.lock().unwrap().extend([3, 4]);
-        for n in 1..=4 {
-            failing_round(&r, n);
-        }
-        r.handle_line(json!({ "jsonrpc": "2.0", "id": 4, "error": { "code": -32000, "message": "busy" } }).to_string());
-        assert!(rx.try_recv().is_err(), "four failures are not a loop");
-        failing_round(&r, 5);
-        assert!(rx.try_recv().is_ok(), "the four counted before the rejection still count");
-        r.outstanding_prompt_ids_clone.lock().unwrap().insert(5);
-        r.handle_line(json!({ "jsonrpc": "2.0", "id": 5, "error": { "code": -32000, "message": "busy" } }).to_string());
-        for n in 6..=10 {
-            failing_round(&r, n);
-        }
-        assert!(rx.try_recv().is_err(), "the turn was cancelled once and a rejected prompt does not cancel it again");
-        // The last prompt running answers: the turn is over and the guard looks again.
-        r.handle_line(json!({ "jsonrpc": "2.0", "id": 3, "result": { "stopReason": "cancelled" } }).to_string());
-        for n in 11..=15 {
-            failing_round(&r, n);
-        }
-        assert!(rx.try_recv().is_ok(), "the next turn is watched");
-    }
-
-    #[tokio::test]
-    async fn nothing_is_watched_while_a_loaded_session_replays() {
-        let (r, mut rx) = reader();
-        r.inner_clone.lock().unwrap().loading_session = Some("old".into());
-        for n in 1..=6 {
-            failing_round(&r, n);
-        }
-        assert!(rx.try_recv().is_err(), "an earlier conversation's failures are history, not a loop");
-    }
-
-    fn prompt_sent(rx: &mut mpsc::Receiver<String>) -> (u64, String) {
-        let sent: serde_json::Value = serde_json::from_str(&rx.try_recv().expect("a session/prompt")).unwrap();
-        assert_eq!(sent["method"], "session/prompt");
-        (sent["id"].as_u64().unwrap(), sent["params"]["prompt"][0]["text"].as_str().unwrap().to_string())
-    }
-
-    /// An agent that takes one prompt at a time (dsh) refuses a second with "a prompt is already in flight", and the
-    /// message was lost while the sender was told it was delivered: it waits for the turn's end instead (#49083).
-    #[tokio::test]
-    async fn a_message_sent_during_a_turn_waits_for_its_end_and_goes_then_as_the_next_prompt() {
-        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
-        let (tx, mut rx) = mpsc::channel(32);
-        {
-            let mut inner = c.inner.lock().unwrap();
-            inner.stdin_tx = Some(tx);
-            inner.session_id = Some("sess-1".into());
-        }
-        let r = reader_of(&c);
-        assert_eq!(c.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap(), SendOutcome::Sent);
-        let (first_id, text) = prompt_sent(&mut rx);
-        assert_eq!(text, "first");
-
-        assert_eq!(c.submit_input(BlockInputUnion::data(b"second".to_vec())).unwrap(), SendOutcome::Deferred, "the answer says it waits");
-        assert_eq!(c.submit_input(BlockInputUnion::data(b"third".to_vec())).unwrap(), SendOutcome::Deferred);
-        assert!(rx.try_recv().is_err(), "nothing is sent while the first prompt is in flight");
-
-        r.handle_line(json!({ "jsonrpc": "2.0", "id": first_id, "result": { "stopReason": "end_turn" } }).to_string());
-        let (next_id, text) = prompt_sent(&mut rx);
-        assert_eq!(text, "second\n\nthird", "what arrived during the turn goes as one prompt");
-        assert_ne!(next_id, first_id);
-        assert!(c.health_monitor.is_active_turn(), "the queued prompt starts the next turn");
-        assert_eq!(*c.outstanding_prompt_ids.lock().unwrap(), HashSet::from([next_id]));
-        assert!(c.inner.lock().unwrap().pending_prompt.is_none());
-
-        r.handle_line(json!({ "jsonrpc": "2.0", "id": next_id, "result": { "stopReason": "end_turn" } }).to_string());
-        assert!(rx.try_recv().is_err(), "nothing more is waiting");
-        assert!(!c.health_monitor.is_active_turn());
-        assert_eq!(c.submit_input(BlockInputUnion::data(b"after".to_vec())).unwrap(), SendOutcome::Sent, "an idle agent gets it at once");
-    }
-
-    /// The turn ends by an error (the agent refused the prompt): a message queued behind it still goes.
-    #[tokio::test]
-    async fn a_message_queued_behind_a_turn_that_ends_in_an_error_still_goes() {
-        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
-        let (tx, mut rx) = mpsc::channel(32);
-        {
-            let mut inner = c.inner.lock().unwrap();
-            inner.stdin_tx = Some(tx);
-            inner.session_id = Some("sess-1".into());
-        }
-        let r = reader_of(&c);
-        c.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
-        let (first_id, _) = prompt_sent(&mut rx);
-        c.submit_input(BlockInputUnion::data(b"second".to_vec())).unwrap();
-        r.handle_line(json!({ "jsonrpc": "2.0", "id": first_id, "error": { "code": -32000, "message": "model error" } }).to_string());
-        assert_eq!(prompt_sent(&mut rx).1, "second");
-    }
-
-    /// The process is gone when the turn ends: the message stays queued for the next start, which sends it.
-    #[tokio::test]
-    async fn a_queued_message_stays_queued_when_the_process_is_gone_at_the_turns_end() {
-        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
-        let (tx, mut rx) = mpsc::channel(32);
-        {
-            let mut inner = c.inner.lock().unwrap();
-            inner.stdin_tx = Some(tx);
-            inner.session_id = Some("sess-1".into());
-        }
-        let r = reader_of(&c);
-        c.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
-        let (first_id, _) = prompt_sent(&mut rx);
-        c.submit_input(BlockInputUnion::data(b"second".to_vec())).unwrap();
-        c.inner.lock().unwrap().stdin_tx = None;
-        r.handle_line(json!({ "jsonrpc": "2.0", "id": first_id, "result": { "stopReason": "end_turn" } }).to_string());
-        assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("second"));
-        assert!(c.outstanding_prompt_ids.lock().unwrap().is_empty());
-        assert!(!c.health_monitor.is_active_turn());
-    }
-
-    /// A message that arrives after the turn ended, before the queue was flushed, goes first with what waited, in one
-    /// prompt; the flush then finds a turn in flight and sends nothing (a second prompt would be refused).
-    #[tokio::test]
-    async fn a_message_between_the_turns_end_and_the_flush_takes_the_queue_with_it() {
-        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
-        let (tx, mut rx) = mpsc::channel(32);
-        {
-            let mut inner = c.inner.lock().unwrap();
-            inner.stdin_tx = Some(tx);
-            inner.session_id = Some("sess-1".into());
-        }
-        let r = reader_of(&c);
-        c.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
-        let (first_id, _) = prompt_sent(&mut rx);
-        c.submit_input(BlockInputUnion::data(b"queued".to_vec())).unwrap();
-        // The reader has emptied the outstanding set and not yet flushed.
-        c.outstanding_prompt_ids.lock().unwrap().remove(&first_id);
-        assert_eq!(c.submit_input(BlockInputUnion::data(b"late".to_vec())).unwrap(), SendOutcome::Sent);
-        assert_eq!(prompt_sent(&mut rx).1, "queued\n\nlate");
-        r.flush_queued_prompt();
-        assert!(rx.try_recv().is_err(), "nothing is sent while that prompt is in flight");
-        assert!(c.inner.lock().unwrap().pending_prompt.is_none());
-    }
-
-    /// The flush leaves the queue alone while a prompt is in flight.
-    #[tokio::test]
-    async fn the_flush_waits_while_a_prompt_is_in_flight() {
-        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
-        let (tx, mut rx) = mpsc::channel(32);
-        {
-            let mut inner = c.inner.lock().unwrap();
-            inner.stdin_tx = Some(tx);
-            inner.session_id = Some("sess-1".into());
-            inner.pending_prompt = Some("queued".into());
-        }
-        c.outstanding_prompt_ids.lock().unwrap().insert(9);
-        reader_of(&c).flush_queued_prompt();
-        assert!(rx.try_recv().is_err());
-        assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("queued"));
-    }
-
-    fn controller_in_session(block: &str) -> (AcpController, mpsc::Receiver<String>) {
-        let c = AcpController::new("tab".into(), block.into(), None, None, None, None);
-        let (tx, rx) = mpsc::channel(32);
-        c.set_session_for_test(tx, "sess-1");
-        (c, rx)
-    }
-
-    fn reader_for(c: &AcpController, block: &str) -> AcpStdoutReader {
-        let mut r = reader_of(c);
-        r.block_id_stdout = block.into();
-        r
-    }
-
-    fn usage(used: u64) -> String {
-        json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "usage_update", "used": used, "size": 256_000 } } }).to_string()
-    }
-
-    fn end_turn(id: u64) -> String {
-        json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } }).to_string()
-    }
-
-    fn announce(names: &[&str]) -> String {
-        let cmds: Vec<_> = names.iter().map(|n| json!({ "name": n, "description": "x" })).collect();
-        json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "available_commands_update", "availableCommands": cmds } } }).to_string()
-    }
-
-    /// The agent's usage feeds the reading, and the turn's clean end holds the note naming what its harness can do.
-    #[tokio::test]
-    async fn a_turn_end_over_the_hint_size_holds_the_note_for_what_the_harness_offers() {
-        for (names, expect_compact) in [(vec!["init", "review"], false), (vec!["init", "compact"], true)] {
-            let block = format!("acp-hint-{}", uuid::Uuid::new_v4());
-            let (c, mut rx) = controller_in_session(&block);
-            let r = reader_for(&c, &block);
-            r.handle_line(announce(&names));
-            c.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
-            let (id, _) = prompt_sent(&mut rx);
-            r.handle_line(usage(130_000));
-            assert_eq!(crate::backend::context_reading::get(&block).and_then(|x| x.tokens), Some(130_000));
-            r.handle_line(end_turn(id));
-            let (message, _held) = crate::backend::reactive::held_notes::attach(&block, "next");
-            assert!(message.contains("Your context is 130K of 256K tokens."), "{message}");
-            assert_eq!(message.contains("Agents compact"), expect_compact, "{message}");
-            crate::backend::context_reading::forget(&block);
-        }
-    }
-
-    /// A turn that ends in an error gives no hint.
-    #[tokio::test]
-    async fn a_turn_that_ends_in_an_error_holds_no_note() {
-        let block = format!("acp-hint-{}", uuid::Uuid::new_v4());
-        let (c, mut rx) = controller_in_session(&block);
-        let r = reader_for(&c, &block);
-        c.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
-        let (id, _) = prompt_sent(&mut rx);
-        r.handle_line(usage(130_000));
-        r.handle_line(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": "model error" } }).to_string());
-        let (message, _held) = crate::backend::reactive::held_notes::attach(&block, "next");
-        assert_eq!(message, "next");
-        crate::backend::context_reading::forget(&block);
-    }
-
-    /// A new process has announced nothing yet: the commands of the old one don't count for it.
-    #[tokio::test]
-    async fn the_announced_commands_are_forgotten_when_the_agent_starts_again() {
-        let block = format!("acp-cmds-{}", uuid::Uuid::new_v4());
-        let (c, _rx) = controller_in_session(&block);
-        let r = reader_for(&c, &block);
-        r.handle_line(announce(&["/compact"]));
-        assert!(r.offers_compaction(), "a leading slash is not part of the name");
-        c.inner.lock().unwrap().announced_commands = None;
-        assert!(!r.offers_compaction());
-    }
-
-    /// The flush cannot enqueue (the writer has gone): what was queued stays queued for the next start.
-    #[tokio::test]
-    async fn a_queue_the_flush_cannot_enqueue_stays_queued() {
-        let block = format!("acp-flush-{}", uuid::Uuid::new_v4());
-        let (c, rx) = controller_in_session(&block);
-        let r = reader_for(&c, &block);
-        c.inner.lock().unwrap().pending_prompt = Some("queued".into());
-        drop(rx);
-        r.flush_queued_prompt();
-        assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("queued"));
-        assert!(c.outstanding_prompt_ids.lock().unwrap().is_empty());
-        assert!(!c.health_monitor.is_active_turn());
-    }
-
-    /// What each pinned harness announced in a recorded signed-out probe, and so whether AgentMux offers its agents
-    /// compaction: only OpenCode answers `session/new` signed out, with commands that do not include `compact`; the
-    /// others announce nothing there (dsh) or need a sign-in first (Pi, Copilot, Grok), so nothing is offered yet.
-    #[tokio::test]
-    async fn the_recorded_harness_answers_say_what_each_announces() {
-        let fixtures: [(&str, &str, Option<Vec<&str>>); 5] = [
-            ("dsh", include_str!("acp_fixtures/dsh-0.2.2-rc.5-signed-out.jsonl"), None),
-            ("pi", include_str!("acp_fixtures/pi-acp-0.0.35-signed-out.jsonl"), None),
-            ("grok", include_str!("acp_fixtures/grok-1.0.92-signed-out.jsonl"), None),
-            ("copilot", include_str!("acp_fixtures/copilot-1.0.115-signed-out.jsonl"), None),
-            ("opencode", include_str!("acp_fixtures/opencode-1.19.6-signed-out.jsonl"), Some(vec!["customize-opencode", "init", "review"])),
-        ];
-        for (name, lines, announced) in fixtures {
-            let c = AcpController::new("tab".into(), format!("acp-fixture-{name}"), None, None, None, None);
-            let r = reader_of(&c);
-            for line in lines.lines() {
-                r.handle_line(line.to_string());
-            }
-            assert_eq!(c.inner.lock().unwrap().announced_commands.as_ref().map(|v| v.iter().map(|c| c.name.as_str()).collect::<Vec<_>>()), announced, "{name}");
-            assert!(!r.offers_compaction(), "{name} offers no compaction");
-        }
-    }
-
-    /// A harness announces what it can do before it answers `session/load`: those commands count, because a restored agent
-    /// would otherwise refuse `Agents compact` until the harness happened to announce them again (#8943).
-    #[tokio::test]
-    async fn commands_announced_while_a_session_loads_are_kept() {
-        let c = AcpController::new("tab".into(), "acp-load".into(), None, None, None, None);
-        let r = reader_of(&c);
-        {
-            let mut inner = c.inner.lock().unwrap();
-            inner.loading_session = Some("old-sid".into());
-            inner.session_request_id = Some(5);
-        }
-        r.handle_line(announce(&["compact"]));
-        assert!(r.offers_compaction(), "announced during the replay");
-    }
-
-    /// The compaction is the `/compact` prompt's, and only that prompt's end finishes it: an error answering another prompt
-    /// while it runs neither drops it nor ends it (#8943).
-    #[tokio::test]
-    async fn a_compaction_belongs_to_the_prompt_that_carried_it() {
-        let block = format!("acp-compact-{}", uuid::Uuid::new_v4());
-        let (c, mut rx) = controller_in_session(&block);
-        let r = reader_for(&c, &block);
-        r.handle_line(usage(400_000));
-        crate::backend::context_reading::begin_acp_compaction(&block);
-        c.submit_input(BlockInputUnion::data(b"/compact".to_vec())).unwrap();
-        let (id, text) = prompt_sent(&mut rx);
-        assert_eq!(text, "/compact");
-        r.handle_line(json!({ "jsonrpc": "2.0", "id": id + 100, "error": { "code": -32603, "message": "an earlier prompt" } }).to_string());
-        assert!(crate::backend::context_reading::get(&block).is_some_and(|x| x.compacting), "still compacting");
-        r.handle_line(usage(390_000));
-        r.handle_line(end_turn(id));
-        r.handle_line(usage(60_000));
-        let (message, _held) = crate::backend::reactive::held_notes::attach(&block, "next");
-        assert!(message.contains("Compacted: 400K to 60K tokens."), "{message}");
-        crate::backend::context_reading::forget(&block);
-    }
-
-    /// `Agents fresh` forgets the saved session, so the launch that follows asks every harness for `session/new` and not
-    /// `session/resume` of the old one: checked against each harness's recorded `initialize` answer, where the same answer
-    /// with a saved session asks to load or resume it.
-    #[tokio::test]
-    async fn after_a_fresh_start_every_recorded_harness_is_asked_for_a_new_session() {
-        let fixtures = [
-            ("dsh", include_str!("acp_fixtures/dsh-0.2.2-rc.5-signed-out.jsonl")),
-            ("pi", include_str!("acp_fixtures/pi-acp-0.0.35-signed-out.jsonl")),
-            ("grok", include_str!("acp_fixtures/grok-1.0.92-signed-out.jsonl")),
-            ("copilot", include_str!("acp_fixtures/copilot-1.0.115-signed-out.jsonl")),
-            ("opencode", include_str!("acp_fixtures/opencode-1.19.6-signed-out.jsonl")),
-        ];
-        for (name, lines) in fixtures {
-            let initialized = lines.lines().find(|l| l.contains("\"agentCapabilities\"")).expect("the initialize answer");
-            let method_after = |saved: Option<&str>| {
-                let c = AcpController::new("tab".into(), format!("acp-fresh-{name}"), None, None, None, None);
-                let (tx, mut rx) = mpsc::channel(8);
-                {
-                    let mut inner = c.inner.lock().unwrap();
-                    inner.stdin_tx = Some(tx);
-                    inner.init_request_id = Some(1);
-                    inner.resume_session_id = saved.map(str::to_string);
-                }
-                reader_of(&c).handle_line(initialized.to_string());
-                serde_json::from_str::<serde_json::Value>(&rx.try_recv().expect("a session request")).unwrap()["method"].as_str().unwrap().to_string()
-            };
-            assert_eq!(method_after(None), "session/new", "{name}: a fresh start opens a new session");
-            assert_ne!(method_after(Some("old-sid")), "session/new", "{name}: a saved session would be taken back");
-        }
-    }
-
-    /// `Agents compact` is offered by what the harness announced: a `compact` with an input hint takes a focus, one
-    /// without takes none, and a harness that announced no `compact` is refused with what to do instead.
-    #[tokio::test]
-    async fn the_compaction_request_follows_what_the_harness_announced() {
-        let c = AcpController::new("tab".into(), "acp-request".into(), None, None, None, None);
-        let r = reader_of(&c);
-        assert_eq!(c.compaction_request(), Err(crate::backend::context_reading::ACP_NO_COMPACT));
-        r.handle_line(announce(&["init", "review"]));
-        assert_eq!(c.compaction_request(), Err(crate::backend::context_reading::ACP_NO_COMPACT));
-        r.handle_line(announce(&["compact"]));
-        assert_eq!(c.compaction_request(), Ok(false));
-        r.handle_line(json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "available_commands_update", "availableCommands": [{ "name": "compact", "description": "x", "input": { "hint": "instructions" } }] } } }).to_string());
-        assert_eq!(c.compaction_request(), Ok(true));
-    }
-
-    fn one_turn(r: &AcpStdoutReader, c: &AcpController, rx: &mut mpsc::Receiver<String>, text: &str, used: u64) {
-        c.submit_input(BlockInputUnion::data(text.as_bytes().to_vec())).unwrap();
-        let (id, sent) = prompt_sent(rx);
-        assert_eq!(sent, text);
-        r.handle_line(usage(used));
-        r.handle_line(end_turn(id));
-    }
-
-    /// Reaching `agent:compactat` (600K when unset) sends one `/compact` after the turn. A later turn still over the
-    /// line sends none; dropping under it and crossing again sends one more. The count is the manual compact's.
-    #[tokio::test]
-    async fn crossing_the_compact_point_sends_one_compact_after_the_turn() {
-        let block = format!("acp-auto-{}", uuid::Uuid::new_v4());
-        let (c, mut rx) = controller_in_session(&block);
-        let r = reader_for(&c, &block);
-        r.handle_line(announce(&["compact"]));
-        one_turn(&r, &c, &mut rx, "work", 599_999);
-        assert!(rx.try_recv().is_err(), "under the point");
-        one_turn(&r, &c, &mut rx, "work", 600_000);
-        let (cid, text) = prompt_sent(&mut rx);
-        assert_eq!(text, "/compact");
-        assert!(crate::backend::context_reading::get(&block).is_some_and(|x| x.compacting));
-        r.handle_line(usage(610_000));
-        r.handle_line(end_turn(cid));
-        r.handle_line(usage(610_000));
-        assert_eq!(crate::backend::context_reading::get(&block).unwrap().compactions, 1);
-        let (message, _held) = crate::backend::reactive::held_notes::attach(&block, "next");
-        assert!(message.contains("still 610K"), "{message}");
-        one_turn(&r, &c, &mut rx, "work", 620_000);
-        assert!(rx.try_recv().is_err(), "still over the line");
-        one_turn(&r, &c, &mut rx, "work", 100_000);
-        one_turn(&r, &c, &mut rx, "work", 600_000);
-        assert_eq!(prompt_sent(&mut rx).1, "/compact");
-        crate::backend::context_reading::forget(&block);
-    }
-
-    /// After the session's first turn, silence means it can't be compacted. A later `compact` clears that;
-    /// a list without it sets it again. An error turn counts. Nothing is sent, including before the turn.
-    #[tokio::test]
-    async fn a_harness_without_the_compact_command_gets_none() {
-        let block = format!("acp-auto-{}", uuid::Uuid::new_v4());
-        let (c, mut rx) = controller_in_session(&block);
-        let r = reader_for(&c, &block);
-        let note = || crate::backend::context_reading::get(&block).and_then(|reading| crate::backend::context_reading::acp_compact_note(&reading));
-        assert_eq!(note(), None, "before any turn");
-        c.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
-        let (id, _) = prompt_sent(&mut rx);
-        r.handle_line(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": "model error" } }).to_string());
-        assert_eq!(note(), Some(crate::backend::context_reading::ACP_NO_COMPACT));
-        assert!(rx.try_recv().is_err(), "an error turn sends nothing");
-        r.handle_line(announce(&["compact"]));
-        assert_eq!(note(), None, "a compact command clears it");
-        r.handle_line(announce(&["init", "review"]));
-        assert_eq!(note(), Some(crate::backend::context_reading::ACP_NO_COMPACT));
-        one_turn(&r, &c, &mut rx, "work", 700_000);
-        assert!(rx.try_recv().is_err(), "a list without compact sends nothing");
-        crate::backend::context_reading::forget(&block);
-    }
+    let name_of = |value: &str| select.choices.iter().find(|c| c.value == value).map_or_else(|| value.to_string(), |c| c.name.clone());
+    let mut listed: Vec<String> = select.choices.iter().map(|c| c.name.clone()).collect();
+    let more = listed.len().saturating_sub(12);
+    listed.truncate(12);
+    let listed = if more > 0 { format!("{} and {more} more", listed.join(", ")) } else { listed.join(", ") };
+    Some(format!(
+        "This agent is set to run {asked}, but its harness does not list that model and is running {} instead. It lists: {listed}. A local provider (such as Ollama) is left out of a harness's model list when its own configuration is incomplete.",
+        name_of(&select.current)
+    ))
 }
+
+#[cfg(test)]
+#[path = "acp_spawn_tests.rs"]
+mod brake_tests;

@@ -802,11 +802,14 @@
     @include mixins.truncate;
 }
 .agent-runtime-dropup-drift-btn {
-    // A kit compact Button; it keeps its place when not needed.
+    // A kit compact Button. When not needed it gives its width back to the text: kept in place but invisible it left the
+    // headline about 150px of the 300px panel and cut "Changes apply on the next turn." to "Changes apply on the ne…". The
+    // text is two single lines of a fixed height, so nothing moves vertically when the button comes and goes (it is shorter
+    // than the two lines).
     flex: 0 0 auto;
 
     &.is-hidden {
-        visibility: hidden;
+        display: none;
     }
 }
 

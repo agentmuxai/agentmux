@@ -186,7 +186,7 @@ async fn a_replay_is_held_to_the_rule_of_fire_and_starts_a_run_recorded_as_the_a
     // A drone that writes outside AgentMux is a person's to replay.
     let (outside, outside_run) = needing_attention(&state, "Writes outside").await;
     let err = call(&state, "replay", json!({ "run_id": outside_run, "from_step": 0 })).await.unwrap_err();
-    assert!(err.starts_with("FORBIDDEN") && err.contains("writes outside"), "{err}");
+    assert!(err.starts_with("FORBIDDEN") && err.contains("not let you start"), "{err}");
     state.id_store.access_set_owner(&outside.id, "opaz", 1).unwrap();
     assert!(call(&state, "replay", json!({ "run_id": outside_run, "from_step": 0, "do_it_for_real": true })).await.unwrap_err().starts_with("FORBIDDEN"));
 
@@ -196,7 +196,7 @@ async fn a_replay_is_held_to_the_rule_of_fire_and_starts_a_run_recorded_as_the_a
     resume_runs(&state, None).await;
     status_of(&state, &drone, &run_id, "done").await;
     let err = call(&state, "replay", json!({ "run_id": run_id, "from_step": 1 })).await.unwrap_err();
-    assert!(err.starts_with("FORBIDDEN") && err.contains("not yours"), "{err}");
+    assert!(err.starts_with("FORBIDDEN") && err.contains("not let you start"), "{err}");
 
     state.id_store.access_set_owner(&drone.id, "opaz", 1).unwrap();
     let err = call(&state, "replay", json!({ "run_id": run_id })).await.unwrap_err();
@@ -220,6 +220,6 @@ async fn a_replay_is_held_to_the_graph_the_run_ran_on_and_not_only_the_one_saved
     state.id_store.access_set_owner(&drone.id, "opaz", 1).unwrap();
     for real in [false, true] {
         let err = call(&state, "replay", json!({ "run_id": run_id, "from_step": 0, "do_it_for_real": real })).await.unwrap_err();
-        assert!(err.starts_with("FORBIDDEN") && err.contains("writes outside"), "real={real}: {err}");
+        assert!(err.starts_with("FORBIDDEN") && err.contains("not let you start"), "real={real}: {err}");
     }
 }

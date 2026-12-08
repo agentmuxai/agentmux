@@ -11,6 +11,7 @@ import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
 
 import { KanbanBoard, useCardDrop } from "./kanban-board";
+import { ShareFaces } from "@/app/view/people/share/share-faces";
 import { KanbanBoardPicker } from "./kanban-board-picker";
 import { AgentChip, agentStateWords } from "./kanban-card";
 import { agentLabel, columnOf, isFinishedColumn, repoLabel, WAITS_FILTERS } from "./kanban-columns";
@@ -50,6 +51,9 @@ export function KanbanToolbar(props: Part): JSX.Element {
     return (
         <div class="kanban-toolbar">
             <KanbanBoardPicker s={s} />
+            <Show when={s.selectedInfo()}>
+                {(board) => <ShareFaces kind="kanban_board" thingRef={board().id} title={board().name} />}
+            </Show>
             <div class="kanban-toolbar__find">
                 <FilterInput
                     value={s.query()}

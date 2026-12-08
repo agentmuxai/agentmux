@@ -17,7 +17,7 @@ import { formatWhen } from "./vault-format";
 import { openVault } from "./open-vault";
 import { createAgentNames } from "./vault-agent-names";
 import { AGENT_GRANT, grantText, SIGNIN_GRANT } from "./vault-grant-labels";
-import { loadActivity, loadGrants, revokeGrant, vaultAvailable, vaultChangedMs, type GrantedEntry } from "./vault-store";
+import { loadActivity, loadGrants, revokeGrant, vaultAvailable, vaultChangedMs, vaultReadMemo, type GrantedEntry } from "./vault-store";
 
 /** How many of the agents' doings to list at first, and how many more each "Show more" adds. */
 const PAGE = 50;
@@ -76,15 +76,21 @@ function useAgentUses(visible: () => boolean) {
     const rows = () => found()?.slice(0, shown()) ?? null;
     const moreLoaded = () => (found()?.length ?? 0) > shown();
     const moreToRead = () => readFull() && lines() < WINDOW_MAX;
-    const load = () =>
-        Promise.all([loadActivity(lines()), loadGrants()])
+    const readMemo = vaultReadMemo();
+    const load = () => {
+        readMemo.start();
+        return Promise.all([loadActivity(lines()), loadGrants()])
             .then(([activity, grants]) => {
                 setFound(activity.filter(isAgentUse));
                 setReadFull(activity.length >= lines());
                 setGranted(grants);
                 setError(null);
             })
-            .catch((e) => setError(String(e)));
+            .catch((e) => {
+                readMemo.failed();
+                setError(String(e));
+            });
+    };
     const showMore = () => {
         // Every doing already read is on screen: read further back as well.
         const readMore = !moreLoaded() && moreToRead();
@@ -96,10 +102,10 @@ function useAgentUses(visible: () => boolean) {
         }
     };
     // When first shown, and again whenever the Vault changes while shown (a use is recorded,
-    // a grant is made or revoked).
+    // a grant is made or revoked); not when it comes back a moment later with nothing changed.
     createEffect(
         on([visible, vaultChangedMs], ([isShown]) => {
-            if (isShown) void load();
+            if (isShown && !(found() !== null && readMemo.fresh())) void load();
         })
     );
     return { found, rows, granted, error, setError, lines, load, showMore, moreLoaded, moreToRead, readFull, canShowMore: () => moreLoaded() || moreToRead() };

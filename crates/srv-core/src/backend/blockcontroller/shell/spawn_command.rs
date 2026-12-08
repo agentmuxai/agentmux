@@ -150,11 +150,20 @@ impl ShellController {
         let overrides =
             cmd_env_overrides(&self.live_settings(), &self.with_agent_identity(block_meta));
         overrides.apply_to(&mut c);
+        // An agent's shell in a folder a container agent can write gets the git settings that keep that folder's own
+        // configuration from running a program, read in the distro, and listed in WSLENV so they cross.
+        let mut git_keys: Vec<String> = Vec::new();
+        if obj::meta_get_bool(block_meta, crate::backend::git_program_settings::META_KEY_PTYSHELL_GIT_PROGRAM_SETTINGS, false) {
+            for (key, value) in crate::backend::git_program_settings::wsl_entries(distro) {
+                c.env(&key, value);
+                git_keys.push(key);
+            }
+        }
         c.env(
             "WSLENV",
             crate::backend::remote::wsl::wslenv_with(
                 &std::env::var("WSLENV").unwrap_or_default(),
-                overrides.vars.iter().map(|(k, _)| k.as_str()),
+                overrides.vars.iter().map(|(k, _)| k.as_str()).chain(git_keys.iter().map(String::as_str)),
             ),
         );
         c
@@ -338,9 +347,9 @@ impl ShellController {
         }
         // And the git settings that keep a shared folder's own configuration from running a program.
         if obj::meta_get_bool(block_meta, crate::backend::git_program_settings::META_KEY_PTYSHELL_GIT_PROGRAM_SETTINGS, false) {
-            let entries = crate::backend::git_program_settings::entries_over(
+            let entries = crate::backend::git_program_settings::entries_here(
                 |k| cmd.get_env(k).and_then(|v| v.to_str()).map(str::to_string),
-                &crate::backend::git_program_settings::persons_values(),
+                &std::collections::HashMap::new(),
             );
             for (key, value) in entries {
                 cmd.env(key, value);

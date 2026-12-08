@@ -5,6 +5,7 @@ use super::*;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use tower::ServiceExt;
+use crate::server::lan_gate::test_support::LanSigned as _;
 
 use crate::backend::reactive as backend_reactive;
 use crate::backend::wconfig;
@@ -427,6 +428,23 @@ async fn cors_preflight_allows_the_range_request_header() {
 // Codex P2 on #4073: the frontend reads a ranged file's total size from
 // `Content-Range`, which isn't CORS-safelisted, so it must be exposed like
 // X-ZoneFileInfo or `Response.headers.get()` returns null.
+// A file nobody has saved yet (a terminal's output for a pane just opened) is no error to the browser: it answers 204, and the web client
+// reads that as "no file". A 404 is logged in the console as a failed load.
+#[tokio::test]
+async fn a_file_not_saved_yet_is_answered_204_not_404() {
+    let app = test_router();
+    for name in ["cache%3Aterm%3Afull", "term&offset=0"] {
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(format!("/agentmux/file?zoneid=nonexistent&name={name}"))
+            .header("X-AuthKey", "test-secret-key")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::NO_CONTENT, "{name}");
+    }
+}
+
 #[tokio::test]
 async fn cors_exposes_content_range_to_cross_origin_callers() {
     let app = test_router();
@@ -1653,11 +1671,13 @@ async fn self_endpoint_resolves_seeded_agent() {
 
 #[tokio::test]
 async fn lan_key_is_accepted_on_reactive_agent_lookup() {
-    let app = test_router();
+    let state = test_state();
+    let app = build_router(state.clone());
     let req = Request::builder()
         .method(Method::GET)
         .uri("/agentmux/reactive/agent?id=nonexistent")
         .header("X-AuthKey", "test-lan-key")
+        .lan_signed(&state, "GET", "/agentmux/reactive/agent?id=nonexistent", b"")
         .body(Body::empty())
         .unwrap();
     let resp = app.oneshot(req).await.unwrap();
@@ -1742,11 +1762,12 @@ async fn lan_key_can_list_agent_names() {
         .register_agent(&agent_id, &format!("names-test-block-{unique}"), None)
         .unwrap();
 
-    let app = build_router(state);
+    let app = build_router(state.clone());
     let req = Request::builder()
         .method(Method::GET)
         .uri("/agentmux/reactive/agent-names")
         .header("X-AuthKey", "test-lan-key")
+        .lan_signed(&state, "GET", "/agentmux/reactive/agent-names", b"")
         .body(Body::empty())
         .unwrap();
     let resp = app.oneshot(req).await.unwrap();
@@ -1782,11 +1803,12 @@ async fn agent_names_exposes_names_only_not_registration_internals() {
         )
         .unwrap();
 
-    let app = build_router(state);
+    let app = build_router(state.clone());
     let req = Request::builder()
         .method(Method::GET)
         .uri("/agentmux/reactive/agent-names")
         .header("X-AuthKey", "test-lan-key")
+        .lan_signed(&state, "GET", "/agentmux/reactive/agent-names", b"")
         .body(Body::empty())
         .unwrap();
     let resp = app.oneshot(req).await.unwrap();
@@ -1835,6 +1857,7 @@ async fn agent_names_carries_kinds_from_the_block() {
         .method(Method::GET)
         .uri("/agentmux/reactive/agent-names")
         .header("X-AuthKey", "test-lan-key")
+        .lan_signed(&state, "GET", "/agentmux/reactive/agent-names", b"")
         .body(Body::empty())
         .unwrap();
     let resp = build_router(state).oneshot(req).await.unwrap();
@@ -1880,6 +1903,7 @@ async fn agent_names_carries_known_provider_ids() {
         .method(Method::GET)
         .uri("/agentmux/reactive/agent-names")
         .header("X-AuthKey", "test-lan-key")
+        .lan_signed(&state, "GET", "/agentmux/reactive/agent-names", b"")
         .body(Body::empty())
         .unwrap();
     let resp = build_router(state).oneshot(req).await.unwrap();
@@ -1920,6 +1944,7 @@ async fn agent_names_carries_status_and_now_ms() {
         .method(Method::GET)
         .uri("/agentmux/reactive/agent-names")
         .header("X-AuthKey", "test-lan-key")
+        .lan_signed(&state, "GET", "/agentmux/reactive/agent-names", b"")
         .body(Body::empty())
         .unwrap();
     let resp = build_router(state).oneshot(req).await.unwrap();
@@ -1960,6 +1985,7 @@ async fn agent_names_carries_summary_lines_unless_sharing_is_off() {
             .method(Method::GET)
             .uri("/agentmux/reactive/agent-names")
             .header("X-AuthKey", "test-lan-key")
+            .lan_signed(&state, "GET", "/agentmux/reactive/agent-names", b"")
             .body(Body::empty())
             .unwrap();
         let resp = build_router(state).oneshot(req).await.unwrap();
@@ -3444,7 +3470,7 @@ mod fleet_tests {
                     h3.lock().unwrap().push(format!("stop-pending:{}", body["by"].as_str().unwrap_or("")));
                     axum::Json(serde_json::json!({
                         "success": true,
-                        "pending": { "request_id": "remote-req-1", "by": "Korp", "via": "FleetBulkStop", "deadline_ms": 42, "joined": false },
+                        "pending": { "request_id": "remote-req-1", "by": "Zeltcaller", "via": "FleetBulkStop", "deadline_ms": 42, "joined": false },
                     }))
                 }),
             );
@@ -3469,13 +3495,13 @@ mod fleet_tests {
         let state = test_state();
 
         let (now, pending) =
-            crate::server::app_api::fleet::fleet_stop_keep_pane_with_override(&state, "Korp", vec![block_id.clone()], None, None).await;
+            crate::server::app_api::fleet::fleet_stop_keep_pane_with_override(&state, "Zeltcaller", vec![block_id.clone()], None, None).await;
         std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
 
         assert!(now.succeeded.is_empty() && now.failed.is_empty(), "nothing is stopped at once");
         assert_eq!(pending.len(), 1);
         assert_eq!((pending[0].block_id.as_str(), pending[0].request_id.as_str()), (block_id.as_str(), "remote-req-1"));
-        assert_eq!(hits.lock().unwrap().clone(), vec!["stop-pending:Korp".to_string()], "asked there, never the plain stop");
+        assert_eq!(hits.lock().unwrap().clone(), vec!["stop-pending:Zeltcaller".to_string()], "asked there, never the plain stop");
 
         // The MCP polls THIS instance; the answer comes from the peer.
         let resp = crate::server::app_api::pane::handle_shutdown_status(
@@ -3502,14 +3528,14 @@ mod fleet_tests {
         write_raw_shared_entry(&shared_dir, "peer-agent-y", &peer_url, &block_id, "peer-secret-key");
         let state = test_state();
 
-        let result = crate::server::app_api::agent_io::agent_bulk_stop(&state, "Korp", vec![block_id.clone()], None, None).await.unwrap();
+        let result = crate::server::app_api::agent_io::agent_bulk_stop(&state, "Zeltcaller", vec![block_id.clone()], None, None).await.unwrap();
         std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
 
         assert!(result.succeeded.is_empty() && result.failed.is_empty(), "nothing is stopped at once");
         assert_eq!(result.pending, vec![block_id.clone()]);
-        assert_eq!(hits.lock().unwrap().clone(), vec!["stop-pending:Korp".to_string()], "asked there, never the plain stop");
+        assert_eq!(hits.lock().unwrap().clone(), vec!["stop-pending:Zeltcaller".to_string()], "asked there, never the plain stop");
         let staged = Some(crate::backend::rpc_types::StagePlanInput { batch_size: 1, max_fail_percentage: 0 });
-        let refused = crate::server::app_api::agent_io::agent_bulk_stop(&state, "Korp", vec![block_id.clone()], None, staged).await;
+        let refused = crate::server::app_api::agent_io::agent_bulk_stop(&state, "Zeltcaller", vec![block_id.clone()], None, staged).await;
         assert!(refused.unwrap_err().contains("staged"), "a staged rollout is not applied to the windows");
     }
 
@@ -3518,7 +3544,7 @@ mod fleet_tests {
         use crate::server::app_api::agent_io::window_caller_for;
         let state = test_state();
         assert_eq!(window_caller_for(&state, "", "blk-any").await, None, "the window's own connection stops at once");
-        assert_eq!(window_caller_for(&state, "Korp", "blk-any").await.as_deref(), Some("Korp"));
+        assert_eq!(window_caller_for(&state, "Zeltcaller", "blk-any").await.as_deref(), Some("Zeltcaller"));
     }
 
     #[tokio::test]
@@ -3526,7 +3552,7 @@ mod fleet_tests {
         use crate::server::app_api::agent_io::refuse_other_agents_processes;
         let state = test_state();
         assert!(refuse_other_agents_processes(&state, "", "blk-any").await.is_ok());
-        let err = refuse_other_agents_processes(&state, "Korp", "blk-any").await.unwrap_err();
+        let err = refuse_other_agents_processes(&state, "Zeltcaller", "blk-any").await.unwrap_err();
         assert!(err.starts_with("FORBIDDEN") && err.contains("Agents stop"), "{err}");
     }
 
@@ -3549,7 +3575,7 @@ mod fleet_tests {
 
         let started = std::time::Instant::now();
         let (_, pending) =
-            crate::server::app_api::fleet::fleet_stop_keep_pane_with_override(&state, "Korp", targets, None, None).await;
+            crate::server::app_api::fleet::fleet_stop_keep_pane_with_override(&state, "Zeltcaller", targets, None, None).await;
         let took = started.elapsed();
         std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
 
@@ -3569,7 +3595,7 @@ mod fleet_tests {
         let state = test_state();
 
         let (now, pending) =
-            crate::server::app_api::fleet::fleet_stop_keep_pane_with_override(&state, "Korp", vec![block_id.clone()], None, None).await;
+            crate::server::app_api::fleet::fleet_stop_keep_pane_with_override(&state, "Zeltcaller", vec![block_id.clone()], None, None).await;
         std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
 
         assert!(pending.is_empty());
@@ -3600,7 +3626,7 @@ mod fleet_tests {
                     h2.lock().unwrap().push(serde_json::json!({ "route": "stop-pending", "body": body }));
                     axum::Json(serde_json::json!({
                         "success": true,
-                        "pending": { "request_id": "remote-req-2", "by": "Korp", "via": "FleetBulkStop", "effect": "close_tab", "deadline_ms": 42, "joined": false },
+                        "pending": { "request_id": "remote-req-2", "by": "Zeltcaller", "via": "FleetBulkStop", "effect": "close_tab", "deadline_ms": 42, "joined": false },
                     }))
                 }),
             );
@@ -3625,7 +3651,7 @@ mod fleet_tests {
         let state = test_state();
 
         let (now, pending, left_open) =
-            crate::server::app_api::fleet::fleet_close_agents_with_override(&state, "Korp", None, vec![block_id.clone()]).await;
+            crate::server::app_api::fleet::fleet_close_agents_with_override(&state, "Zeltcaller", None, vec![block_id.clone()]).await;
         std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
 
         assert!(now.succeeded.is_empty() && now.failed.is_empty() && left_open.is_empty());
@@ -3634,7 +3660,7 @@ mod fleet_tests {
         assert_eq!(hits.len(), 1, "asked there once, never the plain stop: {hits:?}");
         assert_eq!(hits[0]["route"], "stop-pending");
         assert_eq!(hits[0]["body"]["mode"], "close");
-        assert_eq!(hits[0]["body"]["by"], "Korp");
+        assert_eq!(hits[0]["body"]["by"], "Zeltcaller");
     }
 
     /// An instance that predates the override only stops, leaving the pane: the
@@ -3717,7 +3743,7 @@ mod fleet_tests {
         let resp = super::super::handle_agent_stop_pending_forward(
             axum::extract::State(state.clone()),
             None,
-            axum::Json(super::super::AgentStopPendingForwardRequest { block_id: block_id.clone(), signal: None, by: "Korp".into(), mode: String::new() }),
+            axum::Json(super::super::AgentStopPendingForwardRequest { block_id: block_id.clone(), signal: None, by: "Zeltcaller".into(), mode: String::new() }),
         )
         .await
         .into_response();
@@ -3726,7 +3752,7 @@ mod fleet_tests {
         assert_eq!(v["success"], true);
         let request_id = v["pending"]["request_id"].as_str().unwrap().to_string();
         let here = crate::sagas::pending_shutdown::status(&request_id).unwrap();
-        assert_eq!((here.status, here.by.as_str(), here.via.as_str()), ("pending", "Korp (as claimed by another AgentMux)", "FleetBulkStop"));
+        assert_eq!((here.status, here.by.as_str(), here.via.as_str()), ("pending", "Zeltcaller (as claimed by another AgentMux)", "FleetBulkStop"));
         assert!(!stopped.load(std::sync::atomic::Ordering::SeqCst), "not stopped during the window");
         assert_eq!(crate::sagas::pending_shutdown::keep(&state, &block_id, &request_id), "kept_by_user");
         crate::backend::blockcontroller::delete_controller(&block_id);
@@ -3735,7 +3761,7 @@ mod fleet_tests {
         let resp = super::super::handle_agent_stop_pending_forward(
             axum::extract::State(state.clone()),
             None,
-            axum::Json(super::super::AgentStopPendingForwardRequest { block_id: "nowhere".into(), signal: None, by: "Korp".into(), mode: String::new() }),
+            axum::Json(super::super::AgentStopPendingForwardRequest { block_id: "nowhere".into(), signal: None, by: "Zeltcaller".into(), mode: String::new() }),
         )
         .await
         .into_response();
@@ -3794,7 +3820,7 @@ async fn shutdown_status_route_reaches_its_handler() {
     let v = crate::sagas::pending_shutdown::request(
         &state,
         "blk-status-route",
-        "Korp",
+        "Zeltcaller",
         "FleetBulkStop",
         "",
         crate::sagas::pending_shutdown::Action::Stop { signal: None, stop_background: None },
@@ -6010,6 +6036,7 @@ async fn m4a_a_token_on_a_lan_key_request_is_not_attributed() {
     let req = Request::builder()
         .uri("/agentmux/reactive/agent-names")
         .header("X-AuthKey", "test-lan-key")
+        .lan_signed(&state, "GET", "/agentmux/reactive/agent-names", b"")
         .header("X-Agent-Token", &token)
         .body(Body::empty())
         .unwrap();
@@ -7411,7 +7438,7 @@ async fn a_message_to_an_agent_out_of_quota_is_held_until_it_can_work() {
     assert_eq!(state.mstore.jekt_held_for_target(&uid, 10).unwrap()[0].attempts, 0);
 
     // A LAN caller is never held: refused with the reason instead.
-    let v = super::reactive::deliver(&state, super::ReactiveAuthVia::LanKey, "", req("req-quota-lan")).await;
+    let v = super::reactive::deliver(&state, super::ReactiveAuthVia::LanKey, "", InjectionRequest { lan_origin: super::lan_gate::test_support::origin(&state), ..req("req-quota-lan") }).await;
     assert_eq!(v["success"], false, "{v}");
     assert!(v.get("held").is_none(), "{v}");
     let error = v["error"].as_str().unwrap();
@@ -7445,7 +7472,7 @@ async fn a_message_to_an_agent_out_of_quota_is_held_until_it_can_work() {
     assert_eq!(rows.iter().find(|row| row.request_id == "req-signed-out").unwrap().attempts, 0);
     assert_eq!(deliveries.lock().unwrap().len(), 1);
 
-    let refused = super::reactive::deliver(&state, super::ReactiveAuthVia::LanKey, "", req("req-signed-out-lan")).await;
+    let refused = super::reactive::deliver(&state, super::ReactiveAuthVia::LanKey, "", InjectionRequest { lan_origin: super::lan_gate::test_support::origin(&state), ..req("req-signed-out-lan") }).await;
     assert_eq!(refused["success"], false, "{refused}");
     assert!(refused.get("held").is_none(), "{refused}");
     assert!(crate::backend::reactive::is_unavailable_refusal(refused["error"].as_str().unwrap()), "{refused}");
@@ -7627,13 +7654,16 @@ async fn lan_router_serves_health() {
 
 #[tokio::test]
 async fn lan_router_serves_the_lan_forwarding_routes() {
+    let state = test_state();
+    let lan = build_routers(state.clone()).lan;
     let req = Request::builder()
         .method(Method::GET)
         .uri("/agentmux/reactive/agent-names")
         .header("X-AuthKey", "test-lan-key")
+        .lan_signed(&state, "GET", "/agentmux/reactive/agent-names", b"")
         .body(Body::empty())
         .unwrap();
-    let resp = lan_router().oneshot(req).await.unwrap();
+    let resp = lan.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
     let req = Request::builder()
@@ -7641,11 +7671,12 @@ async fn lan_router_serves_the_lan_forwarding_routes() {
         .uri("/agentmux/reactive/inject")
         .header("X-AuthKey", "test-lan-key")
         .header("Content-Type", "application/json")
+        .lan_signed(&state, "POST", "/agentmux/reactive/inject", serde_json::json!({"target_agent": "nonexistent", "message": "hi"}).to_string().as_bytes())
         .body(Body::from(
             serde_json::json!({"target_agent": "nonexistent", "message": "hi"}).to_string(),
         ))
         .unwrap();
-    let resp = lan_router().oneshot(req).await.unwrap();
+    let resp = lan.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 }
 
@@ -7702,7 +7733,7 @@ async fn fleet_snapshot_is_names_only_sorted_and_deduplicated() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    assert_eq!(resp.headers()[header::ETAG], format!("\"{epoch}:2\"").as_str());
+    assert_eq!(resp.headers()[header::ETAG], format!("\"{epoch}:2m\"").as_str());
     assert_eq!(resp.headers()[header::CACHE_CONTROL], "no-cache");
     assert_eq!(resp.headers()[header::CONTENT_TYPE], "application/json");
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
@@ -7729,7 +7760,7 @@ async fn fleet_snapshot_is_names_only_sorted_and_deduplicated() {
 #[tokio::test]
 async fn fleet_snapshot_answers_304_to_a_matching_if_none_match() {
     let state = test_state();
-    let etag = format!("\"{}\"", state.fleet_feed.event_id(&state.fleet_feed.snapshot()));
+    let etag = format!("\"{}\"", state.fleet_feed.event_id_as(&state.fleet_feed.snapshot(), true));
     let app = build_router(state.clone());
     let resp = app
         .clone()
@@ -7782,7 +7813,7 @@ async fn fleet_events_start_with_retry_and_the_snapshot() {
     assert_eq!(next_body_chunk(&mut body).await.unwrap(), "retry: 3000\n\n");
     let snapshot = feed.snapshot();
     let event = next_body_chunk(&mut body).await.unwrap();
-    let head = format!("event: fleet\nid: {}\ndata: ", feed.event_id(&snapshot));
+    let head = format!("event: fleet\nid: {}\ndata: ", feed.event_id_as(&snapshot, true));
     let data = event
         .strip_prefix(&head)
         .and_then(|rest| rest.strip_suffix("\n\n"))
@@ -7795,7 +7826,7 @@ async fn fleet_events_start_with_retry_and_the_snapshot() {
         assert!(now.and_then(|n| n.as_u64()).is_some_and(|n| n > 0), "now_ms: {text}");
         json
     };
-    assert_eq!(without_now(data), without_now(&feed.body_json(&snapshot)));
+    assert_eq!(without_now(data), without_now(&feed.body_json_as(&snapshot, true)));
     assert_eq!(feed.open_streams(), 1);
     drop(body);
     assert_eq!(feed.open_streams(), 0, "a dropped response body frees the slot");
@@ -7805,7 +7836,7 @@ async fn fleet_events_start_with_retry_and_the_snapshot() {
 async fn fleet_events_resume_quietly_and_then_follow_changes() {
     let state = test_state();
     let feed = state.fleet_feed.clone();
-    let current = feed.event_id(&feed.snapshot());
+    let current = feed.event_id_as(&feed.snapshot(), true);
     let resp = build_router(state)
         .oneshot(fleet_request("/agentmux/fleet/events", Some("test-lan-key"), &[("Last-Event-ID", &current)]))
         .await
@@ -7821,7 +7852,7 @@ async fn fleet_events_resume_quietly_and_then_follow_changes() {
     }
     feed.observe(["Clamk".to_string()]);
     let event = next_body_chunk(&mut body).await.unwrap();
-    assert!(event.starts_with(&format!("event: fleet\nid: {}:2\n", feed.epoch())), "{event}");
+    assert!(event.starts_with(&format!("event: fleet\nid: {}:2m\n", feed.epoch())), "{event}");
     assert!(event.contains(r#""agents":["Clamk"]"#), "{event}");
 }
 

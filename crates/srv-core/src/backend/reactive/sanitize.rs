@@ -544,12 +544,16 @@ pub fn jekt_trust(
     lan_verified: Option<bool>,
     channel_verified: Option<bool>,
     wan: Option<bool>,
+    person: bool,
 ) -> crate::backend::message_origin::OriginTrust {
     use crate::backend::message_origin::OriginTrust;
     let failed = (delivery_tier == "lan" && lan_verified == Some(false))
         || (delivery_tier == "channel" && channel_verified == Some(false))
         || wan == Some(false);
-    if delivery_tier == "lan" && lan_verified == Some(true) {
+    if delivery_tier == "lan" && person && !failed {
+        // Another person's agent, paired with this machine: never `lan-verified`, which stays my own fleet's.
+        OriginTrust::PersonVerified
+    } else if delivery_tier == "lan" && lan_verified == Some(true) {
         OriginTrust::LanVerified
     } else if delivery_tier == "channel" && channel_verified == Some(true) {
         OriginTrust::ChannelVerified
@@ -586,7 +590,7 @@ pub fn wan_verdict(req: &super::types::InjectionRequest, delivery_tier: &str) ->
 /// `lan` or `wan`) and the marker's `TRUST=` label, from the same function the marker is composed with.
 pub fn delivery_how(req: &super::types::InjectionRequest) -> (String, String) {
     let tier = req.delivery_tier.as_deref().unwrap_or("host");
-    let trust = jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, tier));
+    let trust = jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, tier), req.person_other());
     (tier.to_string(), trust.label().to_string())
 }
 
@@ -608,7 +612,11 @@ pub fn jekt_origin(
         Some(claimed) => MessageOrigin { from: Some(format!("?{}", marker_field(claimed))), ..MessageOrigin::of(crate::backend::blockcontroller::health::TriggerKind::Agent) },
         None => MessageOrigin::of(crate::backend::blockcontroller::health::TriggerKind::Agent),
     };
-    origin.trust = Some(jekt_trust(delivery_tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, delivery_tier)));
+    origin.trust = Some(jekt_trust(delivery_tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, delivery_tier), req.person_other()));
+    if let Some(person) = req.lan_person.as_ref().filter(|_| delivery_tier == "lan") {
+        origin.person = Some(crate::backend::message_origin::OriginPerson { id: person.id.clone(), name: person.name.clone(), relation: person.relation });
+        origin.paired = person.paired.then_some(true);
+    }
     origin.tier = match effective_tier {
         "info" => Some(OriginTier::Info),
         "coord" => Some(OriginTier::Coord),
@@ -682,6 +690,8 @@ pub fn wrap_jekt_message_with_files(
         reply_none,
         None,
         false,
+        None,
+        None,
     )
 }
 
@@ -735,6 +745,8 @@ pub fn wrap_jekt_message_full(
     reply_none: bool,
     scheduler: Option<&super::types::SchedulerFire>,
     unproven: bool,
+    person: Option<&super::types::LanPerson>,
+    chat: Option<&super::types::ChatVia>,
 ) -> String {
     let now_secs = agentmux_common::time::now_secs_u64();
     // A held message shows when it was sent, and how long it waited — never
@@ -760,7 +772,10 @@ pub fn wrap_jekt_message_full(
     let wan_instance = wan_instance.filter(|_| delivery_tier == "wan");
     // The instance is given only when srv's check of it held; `wan_failed` is a check that was made and failed.
     let wan = if wan_instance.is_some() { Some(true) } else { (wan_failed && delivery_tier == "wan").then_some(false) };
-    let trust = jekt_trust(delivery_tier, sig_verified, lan_verified, channel_verified, wan).label();
+    // Only another person's agent changes the label, and only on the LAN tier it arrived by.
+    let person = person.filter(|p| p.is_other() && delivery_tier == "lan");
+    let trust = jekt_trust(delivery_tier, sig_verified, lan_verified, channel_verified, wan, person.is_some()).label();
+    let person_field = person.map(|p| format!(" PERSON={}:{}", capped_field(&p.handle, 40), capped_field(&p.short_id(), 8))).unwrap_or_default();
 
     let sig_field = match reagent_verified {
         Some(true) => " SIG=verified",
@@ -787,28 +802,36 @@ pub fn wrap_jekt_message_full(
     // Only a proven fire says what proved it: the verdict is the one `TRUST=` reads, never the fact alone.
     let scheduler = scheduler.filter(|_| sig_verified == Some(true) && delivery_tier == "host");
     let job_field = scheduler.map(scheduler_fields).unwrap_or_default();
+    let chat = chat.filter(|_| sig_verified == Some(true) && delivery_tier == "host"); // only a proven chat delivery names its conversation
+    let chat_field = chat.map(|via| format!(" VIA=chat CHAT={}", marker_field(&via.conversation))).unwrap_or_default();
     let files_field = files.map(|f| format!(" FILES={}", f.delivered)).unwrap_or_default();
     // The sender asked for no reply: a reply would only start a turn, and srv refuses one.
     let reply_field = if reply_none { " REPLY=none" } else { "" };
     let files_text = files.map(|f| format!("\n{}", f.text)).unwrap_or_default();
 
     let structured_tag = format!(
-        "[JEKT:FROM={from} TO={target_agent} TIER={effective_tier} DELIVERY={delivery_tier}{held_field} TRUST={trust}{job_field}{instance_field}{sig_field}{escalate_field}{files_field}{reply_field} MSGID={msg_id} PRIORITY={priority} TS={ts_secs}]"
+        "[JEKT:FROM={from} TO={target_agent} TIER={effective_tier} DELIVERY={delivery_tier}{held_field} TRUST={trust}{person_field}{job_field}{chat_field}{instance_field}{sig_field}{escalate_field}{files_field}{reply_field} MSGID={msg_id} PRIORITY={priority} TS={ts_secs}]"
     );
 
     let sensitive_warning = sensitive_warning(effective_tier == "sensitive", requires_stop, scheduler.is_some());
     // The header line names the sender in words; only an unproven one needs more than its marker name.
     let shown_from = if unproven { UNPROVEN_FROM_TEXT.to_string() } else { from.clone() };
 
-    let reply_hint = if from_is_agent {
-        format!("Reply: mcp__agentmux__Message (action \"send\", to \"{from}\"), not a built-in SendMessage")
-    } else {
-        "Reply: not available — the sender is not an agent id".to_string()
-    };
+    let reply_hint = reply_hint(chat, from_is_agent.then_some(from.as_str()));
 
     format!(
         "{structured_tag}\n────────────────────────────────────────────────────────────\nFrom: {shown_from} | To: {target_agent} | ts={ts_secs}{sensitive_warning}\n{msg}{files_text}\n────────────────────────────────────────────────────────────\n{reply_hint}\n[/JEKT]"
     )
+}
+
+/// The line under a message that says how to answer it: in the conversation for a chat message (never as a message to the
+/// sender), to the sending agent for a jekt, and not at all for a sender that is no agent id.
+fn reply_hint(chat: Option<&super::types::ChatVia>, agent: Option<&str>) -> String {
+    match (chat, agent) {
+        (Some(via), _) => format!("Reply: mcp__agentmux__Chat (action \"post\", conversation \"{}\")", marker_field(&via.conversation)),
+        (None, Some(from)) => format!("Reply: mcp__agentmux__Message (action \"send\", to \"{from}\"), not a built-in SendMessage"),
+        (None, None) => "Reply: not available — the sender is not an agent id".to_string(),
+    }
 }
 
 /// A WAN message for an agent name pinned to another install opens with a line
@@ -856,10 +879,24 @@ pub fn broadcast_turn_message(target_agent: &str, recipients: usize, msg_id: &st
 /// cannot carry one. See `docs/specs/SPEC_AGENT_INPUT_ORIGIN_MARKS_2026_11_24.md`.
 pub const USER_MARK_HEAD: &str = "[USER:FROM=user TS=";
 
+/// The head of the mark on the signed-in person's direct message to one agent, typed in their own Chat pane:
+/// `[USER:FROM=user VIA=chat TS=<unix secs>]`. It is the person's words for the work they ask for, and the `VIA=chat`
+/// says where they were typed: it is not the agent's own pane, so it never authorises what the pane's own message
+/// does (an upgrade, a quit, the confirmation of an `ESCALATE=required` message). Only srv writes it, and only for a
+/// message the window proved (`MessageOrigin::chat_user`): `neutralize_markers` quotes `[USER:` inside every delivered
+/// body, so no body can carry one.
+pub const CHAT_USER_MARK_HEAD: &str = "[USER:FROM=user VIA=chat TS=";
+
 /// The person's words with the mark in front, as the model receives them.
 pub fn user_turn_message(body: &str) -> String {
     let ts_secs = agentmux_common::time::now_secs_u64();
     format!("{USER_MARK_HEAD}{ts_secs}]\n{body}")
+}
+
+/// The person's words from their Chat pane with the chat mark in front, as the model receives them.
+pub fn chat_user_turn_message(body: &str) -> String {
+    let ts_secs = agentmux_common::time::now_secs_u64();
+    format!("{CHAT_USER_MARK_HEAD}{ts_secs}]\n{body}")
 }
 
 /// The text another agent's action on the Kanban (start, send back, answer, reassign) puts in the target
@@ -873,7 +910,7 @@ pub fn kanban_agent_message(from: &str, text: &str) -> String {
 
 /// `text` without a leading user mark: only the exact shape srv writes counts, so a lookalike stays as written.
 pub fn strip_user_mark(text: &str) -> &str {
-    let Some(rest) = text.strip_prefix(USER_MARK_HEAD) else { return text };
+    let Some(rest) = text.strip_prefix(USER_MARK_HEAD).or_else(|| text.strip_prefix(CHAT_USER_MARK_HEAD)) else { return text };
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
     if digits == 0 {
         return text;

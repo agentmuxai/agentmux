@@ -60,25 +60,36 @@ pub(crate) async fn record_running_at_exit(state: &AppState, ids: &[String]) {
     let st = state.clone();
     let ids: HashSet<String> = ids.iter().cloned().collect();
     let pending = PENDING.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let running = tokio::task::spawn_blocking(move || {
-        let Ok(blocks) = super::app_api::agent_block::blocks_in_tabs_or_parked(&st.mstore) else {
-            return Vec::new();
-        };
-        let pending = without_stopped(&st, pending);
-        let uids: Vec<String> = blocks
-            .into_iter()
-            .filter(|(block, tab)| tab.is_none() && ids.contains(&block.oid))
-            .filter(|(block, _)| is_up(block))
-            .filter(|(block, _)| crate::sagas::park_agents::is_parkable(&st, &block.oid))
-            .filter_map(|(block, _)| crate::sagas::park_agents::agent_of_block(&st, &block.oid, &block).map(|a| a.id))
-            .collect();
-        with_pending(uids, &pending)
-    })
-    .await
-    .unwrap_or_default();
+    let running = tokio::task::spawn_blocking(move || to_record(&st, &ids, pending)).await.unwrap_or_default();
     if let Some(paths) = agentmux_common::DataPaths::from_env() {
         save_exit_snapshot(&EXIT_SNAPSHOT, &paths.instance_dir, &running);
     }
+}
+
+/// The list [`record_running_at_exit`] saves: the parked agents of `ids` that are up, the `pending` ones, and the host
+/// agents left stopped for the person's go-ahead that nobody has answered. BLOCKING (store reads).
+fn to_record(state: &AppState, ids: &HashSet<String>, pending: Vec<String>) -> Vec<String> {
+    let Ok(blocks) = super::app_api::agent_block::blocks_in_tabs_or_parked(&state.mstore) else {
+        return Vec::new();
+    };
+    let waiting = waiting_for_the_person();
+    let pending = without_stopped(state, pending.into_iter().chain(waiting).collect());
+    let uids: Vec<String> = blocks
+        .into_iter()
+        .filter(|(block, tab)| tab.is_none() && ids.contains(&block.oid))
+        .filter(|(block, _)| is_up(block))
+        .filter(|(block, _)| crate::sagas::park_agents::is_parkable(state, &block.oid))
+        .filter_map(|(block, _)| crate::sagas::park_agents::agent_of_block(state, &block.oid, &block).map(|a| a.id))
+        .collect();
+    with_pending(uids, &pending)
+}
+
+/// The host agents restart resume left stopped for want of the person's go-ahead for a shared folder, and that they
+/// have not answered: they have no controller, so they are not up at exit, and without the list the next start would
+/// lose the card and the way back.
+fn waiting_for_the_person() -> Vec<String> {
+    let now = agentmux_common::time::now_ms_u64();
+    crate::backend::folder_overlap_asks::asks().list(now).into_iter().filter(|ask| ask.agent.is_empty()).map(|ask| ask.host_id).collect()
 }
 
 /// Whether the agent in `block` is up, as the Agents list shows it: a persistent agent has a running process,

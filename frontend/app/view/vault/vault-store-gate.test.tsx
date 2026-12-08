@@ -7,10 +7,10 @@
 import { createRoot } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-let handler: ((data: unknown) => void) | null = null;
+const handlers = new Map<string, (data: unknown) => void>();
 vi.mock("@/app/store/mps", () => ({
-    onMuxEvent: (_event: string, f: (data: unknown) => void) => {
-        handler = f;
+    onMuxEvent: (event: string, f: (data: unknown) => void) => {
+        handlers.set(event, f);
         return () => {};
     },
 }));
@@ -20,10 +20,11 @@ const vault = vi.fn(async (op: string): Promise<unknown> => {
 });
 vi.mock("@/util/app-api", () => ({ getApi: () => ({ approvals: { vault } }) }));
 
-import { followVault, holdVaultShown } from "./vault-store";
+import { WpsEvent } from "@/app/store/mps-events";
+import { dropVaultReads, followVault, forgetListRead, holdVaultShown } from "./vault-store";
 
 const lists = () => vault.mock.calls.filter((c) => c[0] === "list").length;
-const event = () => handler?.({ requests: [], uses: [], changed_ms: Date.now() });
+const event = () => handlers.get(WpsEvent.Vault)?.({ requests: [], uses: [], changed_ms: Date.now() });
 const settle = () => new Promise((r) => setTimeout(r, 10));
 
 describe("when the Vault's list is read", () => {
@@ -84,5 +85,56 @@ describe("when the Vault's list is read", () => {
         event();
         await settle();
         expect(lists()).toBe(before + 1);
+    });
+
+    describe("a view that comes back a moment after it was hidden", () => {
+        const comeBack = async () => {
+            const release = holdVaultShown();
+            await settle();
+            release();
+        };
+        beforeEach(async () => {
+            followVault();
+            forgetListRead();
+            await comeBack();
+            vault.mockClear();
+        });
+
+        it("reads nothing when nothing changed", async () => {
+            await comeBack();
+            expect(lists()).toBe(0);
+        });
+
+        it("reads again after the Vault changed while it was hidden", async () => {
+            event();
+            await comeBack();
+            expect(lists()).toBe(1);
+        });
+
+        it("reads again after every read was dropped (a lock or a sign-out), even within the time a read counts as current", async () => {
+            dropVaultReads();
+            await comeBack();
+            expect(lists()).toBe(1);
+        });
+
+        it("reads again after an account signed in or out, which sends no Vault event", async () => {
+            handlers.get(WpsEvent.IdentityAccountsChanged)?.(undefined);
+            await comeBack();
+            expect(lists()).toBe(1);
+        });
+
+        it("reads again after a read that failed, such as a locked keychain", async () => {
+            // The failed read asks again at once on the next view, then the one after it is fresh.
+            vault.mockImplementationOnce(async () => {
+                throw new Error("keychain: locked");
+            });
+            forgetListRead();
+            await comeBack();
+            expect(lists()).toBe(1);
+            await comeBack();
+            expect(lists()).toBe(2);
+            await comeBack();
+            expect(lists()).toBe(2);
+        });
     });
 });

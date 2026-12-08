@@ -7,7 +7,7 @@ import { type WebSocket, newWebSocket } from "@/util/wsutil";
 import { debugLog } from "@/util/debuglog";
 import { census } from "@/perf/census";
 import { flightRecorder } from "@/perf/flight-recorder";
-import { createSlowHandlerWatch } from "./ws-slow-handler";
+import { commandForResponse, createSlowHandlerWatch } from "./ws-slow-handler";
 import { layoutReadProbe } from "./layout-read-probe";
 import { createHandlerCostTally } from "./ws-handler-cost";
 import { isOperatorProofSettled, operatorProofReady, reproveAfterRefusedInput, waitsForProof } from "./operator-proof";
@@ -249,41 +249,52 @@ class WSControl {
 
     onmessage(event: MessageEvent) {
         const handlingStart = performance.now();
-        flightRecorder()?.count("ws-message");
-        census()?.count("ws", "message");
         let eventData = null;
-        if (event.data != null) {
-            eventData = JSON.parse(event.data);
-        }
-        if (eventData == null) {
-            return;
-        }
-        if (eventData.type == "ping") {
-            this.wsConn.send(JSON.stringify({ type: "pong", stime: Date.now() }));
-            return;
-        }
-        if (eventData.type == "pong") {
-            // nothing
-            return;
-        }
-        if (eventData.type == "bus:error") {
-            // A keystroke or resize srv refused for a lapsed proof: prove the connection again.
-            reproveAfterRefusedInput(eventData.error);
-        }
-        if (this.messageCallback) {
-            layoutReadProbe.enter(eventData); // off unless debug:layoutreadprobe is on
-            try {
-                this.messageCallback(eventData);
-            } catch (e) {
-                console.log("[error] messageCallback", e);
-            } finally {
-                layoutReadProbe.leave();
+        let parseMs = 0;
+        let command: string | undefined;
+        try {
+            flightRecorder()?.count("ws-message");
+            census()?.count("ws", "message");
+            if (event.data != null) {
+                eventData = JSON.parse(event.data);
+                parseMs = performance.now() - handlingStart;
             }
+            if (eventData == null) {
+                return;
+            }
+            if (eventData.type == "ping") {
+                this.wsConn.send(JSON.stringify({ type: "pong", stime: Date.now() }));
+                return;
+            }
+            if (eventData.type == "pong") {
+                // nothing
+                return;
+            }
+            if (eventData.type == "bus:error") {
+                // A keystroke or resize srv refused for a lapsed proof: prove the connection again.
+                reproveAfterRefusedInput(eventData.error);
+            }
+            command = commandForResponse(eventData);
+            if (this.messageCallback) {
+                layoutReadProbe.enter(eventData); // off unless debug:layoutreadprobe is on
+                try {
+                    this.messageCallback(eventData);
+                } catch (e) {
+                    console.log("[error] messageCallback", e);
+                } finally {
+                    layoutReadProbe.leave();
+                }
+            }
+            // Every message's time, by kind, one log line a minute when the page spent real time here (ws-handler-cost.ts).
+            noteHandlerCost(handlingStart, eventData);
+        } finally {
+            // A message handled in 40 ms or more is named in the log (ws-slow-handler.ts), whichever way it left: the
+            // parse, a ping and a throw are in the frame too.
+            watchSlowHandler(handlingStart, eventData, typeof event.data === "string" ? event.data.length : 0, {
+                parseMs,
+                command,
+            });
         }
-        // A message handled in 40 ms or more is named in the log (ws-slow-handler.ts).
-        watchSlowHandler(handlingStart, eventData, typeof event.data === "string" ? event.data.length : 0);
-        // Every message's time, by kind, one log line a minute when the page spent real time here (ws-handler-cost.ts).
-        noteHandlerCost(handlingStart, eventData);
     }
 
     sendPing() {
