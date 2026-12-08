@@ -148,24 +148,25 @@ impl Waits {
 pub struct Real;
 
 impl Real {
-    fn run(args: &[&str]) -> Result<(), String> {
+    /// `what` names the command in an error; the arguments are not repeated there (they carry the user's id, which a log has no use for).
+    fn run(what: &str, args: &[&str]) -> Result<(), String> {
         let out = Command::new("launchctl").args(args).stdin(Stdio::null()).stdout(Stdio::null()).no_window().output().map_err(|e| format!("cannot run launchctl: {e}"))?;
         if out.status.success() {
             return Ok(());
         }
-        Err(format!("`launchctl {}` failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()))
+        Err(format!("`launchctl {what}` failed: {}", String::from_utf8_lossy(&out.stderr).trim()))
     }
 }
 
 impl Launchctl for Real {
     fn loaded(&self, target: &str) -> bool {
-        Self::run(&["print", target]).is_ok()
+        Self::run("print", &["print", target]).is_ok()
     }
     fn bootout(&self, target: &str) {
-        let _ = Self::run(&["bootout", target]);
+        let _ = Self::run("bootout", &["bootout", target]);
     }
     fn bootstrap(&self, domain: &str, file: &Path) -> Result<(), String> {
-        Self::run(&["bootstrap", domain, &file.to_string_lossy()])
+        Self::run("bootstrap", &["bootstrap", domain, &file.to_string_lossy()])
     }
     fn pause(&self, d: Duration) {
         std::thread::sleep(d);
@@ -185,7 +186,7 @@ pub fn unload(ctl: &dyn Launchctl, waits: &Waits, target: &str) -> Result<(), St
         }
         ctl.pause(waits.poll);
     }
-    Err(format!("{target} did not leave in {} seconds", u64::from(waits.gone_polls) * waits.poll.as_secs().max(1)))
+    Err(format!("the service did not leave in {} seconds", u64::from(waits.gone_polls) * waits.poll.as_secs().max(1)))
 }
 
 /// Load the file, trying again when the manager refuses it (it is often still busy with the job that was there). With
@@ -239,7 +240,7 @@ pub fn swap_file(ctl: &dyn Launchctl, waits: &Waits, domain: &str, label: &str, 
     let _ = unload(ctl, waits, &target);
     match load(ctl, waits, domain, &target, file, true) {
         Ok(()) => Err(format!("{failed}; the service file as it was is back and loaded")),
-        Err(e) => Err(format!("{failed}; and the file it had did not load either ({e}). Run: launchctl bootstrap {domain} \"{}\"", file.display())),
+        Err(e) => Err(format!("{failed}; and the file it had did not load either ({e}). Run: launchctl bootstrap \"gui/$(id -u)\" \"{}\"", file.display())),
     }
 }
 
@@ -325,7 +326,7 @@ fn schedule(paths: &agentmux_common::DataPaths, exe: &Path, data_home: Option<&P
     args.extend(["responsible-app".to_string(), "--base".to_string(), base.to_string_lossy().into_owned(), "--job".to_string(), job.clone()]);
     let plist = dir.join(format!("{job}.plist"));
     std::fs::write(&plist, render_job_plist(&job, &args, &dir.join("responsible-app.log"))).map_err(|e| format!("cannot write {}: {e}", plist.display()))?;
-    Real::run(&["bootstrap", &format!("gui/{}", crate::service::uid()), &plist.to_string_lossy()])
+    Real::run("bootstrap", &["bootstrap", &format!("gui/{}", crate::service::uid()), &plist.to_string_lossy()])
 }
 
 /// `agentmux responsible-app`: what the job does. It waits for the server to answer (a server still preparing its data is
@@ -345,7 +346,7 @@ pub fn command(paths: &agentmux_common::DataPaths, base: &Path, job: &str) -> i3
     };
     let plist = base.join(agentmux_common::headless_upgrade::UPGRADE_DIR).join(format!("{job}.plist"));
     let _ = std::fs::remove_file(plist);
-    let _ = Real::run(&["bootout", &format!("gui/{}/{job}", crate::service::uid())]);
+    let _ = Real::run("bootout", &["bootout", &format!("gui/{}/{job}", crate::service::uid())]);
     code
 }
 

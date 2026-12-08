@@ -127,7 +127,7 @@ fn when_neither_file_will_load_the_error_says_what_to_run_and_the_old_file_is_th
     fake.new_refused.set(u32::MAX);
     fake.old_refused = true;
     let err = swap(&fake, &file).unwrap_err();
-    assert!(err.contains("launchctl bootstrap gui/501"), "{err}");
+    assert!(err.contains("launchctl bootstrap \"gui/$(id -u)\""), "{err}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), OLD);
 }
 
