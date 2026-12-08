@@ -50,7 +50,7 @@ const VERSION = (() => {
         const pinned = readFileSync(join(here, ".version"), "utf8").trim();
         if (pinned) return pinned;
     } catch {}
-    return "2.1.321";
+    return "2.1.337";
 })();
 
 const args = process.argv.slice(2);
