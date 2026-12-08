@@ -292,7 +292,7 @@ body:not(.nohover) .tab.tab-colored.active.dragging {
     opacity: 0.8;
 
     &.tab-tmux-down {
-        color: var(--warning-color);
+        color: var(--warning-text-color);
     }
 }
 

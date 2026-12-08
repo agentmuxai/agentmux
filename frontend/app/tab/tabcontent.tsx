@@ -246,7 +246,12 @@ function TabContent(props: { tabId: string }): JSX.Element {
     const s = createTabState(props);
     const [root, setRoot] = createSignal<HTMLElement>();
     // A tab mirrored from tmux gives its window the size of its area; any other tab does nothing here.
-    useTmuxWindowSize(() => props.tabId, root, () => s.tabData()?.blockids ?? []);
+    useTmuxWindowSize(
+        () => props.tabId,
+        root,
+        () => s.tabData()?.blockids ?? [],
+        () => s.tabData()?.meta?.["tmux:link"]
+    );
 
     return (
         <div

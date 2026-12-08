@@ -5,7 +5,9 @@
  * The size of a mirrored tmux window, as the tab gives it. tmux owns the grid of the panes, so what a terminal fits
  * to its own box is not passed on; instead the tab's area, in cells, goes to tmux (`tmux.window` resize), and tmux
  * lays the panes out in it. The area is what the tab's terminals cover, divided by the size of a character cell.
- * It is sent 150 ms after the area stops changing, as a terminal's size is, and only when it differs from the last.
+ * It is sent 150 ms after the area stops changing, as a terminal's size is, and only when it differs from the last
+ * one a mirror took. When the link to tmux comes back the mirror is a new tmux client with no size of ours, so the
+ * size is sent again.
  */
 
 import { RpcApi } from "@/app/store/rpc-api";
@@ -49,32 +51,39 @@ export function terminalArea(root: HTMLElement): { width: number; height: number
     return { width: (right - left) / zoom, height: (bottom - top) / zoom };
 }
 
-/** The last size sent for each tab, so an unchanged area is not sent again. */
-const sent = new Map<string, string>();
-
-/** Keeps a mirrored tab's window the size of the tab: call it once for a tab, with the element its panes are in. */
-export function useTmuxWindowSize(tabId: () => string, root: () => HTMLElement | undefined, blockIds: () => readonly string[]): void {
+/**
+ * Keeps a mirrored tab's window the size of the tab: call it once for a tab, with the element its panes are in.
+ * `link` is the tab's `tmux:link`: a change of it starts the sizing over, as does a change of the tab's panes.
+ */
+export function useTmuxWindowSize(
+    tabId: () => string,
+    root: () => HTMLElement | undefined,
+    blockIds: () => readonly string[],
+    link: () => unknown
+): void {
     createEffect(() => {
         const el = root();
         const id = tabId();
         const ids = blockIds();
+        link();
         const target = tmuxWindowOf(id);
         if (!el || !target) return;
+        // What a mirror last took, kept here so it goes with the tab and a new link starts without it.
+        let taken = "";
         let timer: ReturnType<typeof setTimeout> | undefined;
         let retries = 0;
+        const again = () => {
+            if (retries++ < MAX_RETRIES) timer = setTimeout(measure, RETRY_MS);
+        };
         const measure = () => {
             const cell = cellSizeOf(ids);
             const area = terminalArea(el);
             const cells = cell && area ? windowCells(area, cell) : null;
-            if (!cells) {
-                if (retries++ < MAX_RETRIES) timer = setTimeout(measure, RETRY_MS);
-                return;
-            }
-            const key = `${target.connection}/${target.session}/${target.window}:${cells.cols}x${cells.rows}`;
-            if (sent.get(id) === key) return;
-            sent.set(id, key);
+            if (!cells) return again();
+            const key = `${cells.cols}x${cells.rows}`;
+            if (taken === key) return;
             fireAndForget(async () => {
-                await RpcApi.TmuxWindowCommand(TabRpcClient, {
+                const result = await RpcApi.TmuxWindowCommand(TabRpcClient, {
                     connection: target.connection,
                     session: target.session,
                     window: target.window,
@@ -82,6 +91,9 @@ export function useTmuxWindowSize(tabId: () => string, root: () => HTMLElement |
                     cols: cells.cols,
                     rows: cells.rows,
                 });
+                // No mirror held the window (the link is down): ask again, the size is not taken yet.
+                if (result.sent) taken = key;
+                else again();
             });
         };
         const schedule = () => {
