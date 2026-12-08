@@ -22,6 +22,7 @@ mod logs;
 mod uninstall;
 mod upgrade_apply;
 mod keyring_probe;
+mod launchd_app;
 mod process;
 mod reach;
 mod service;
@@ -210,6 +211,16 @@ enum Cmd {
         /// The plan the server wrote: `<install folder>/upgrade/plan.json`.
         plan: PathBuf,
     },
+    /// Name the AgentMux Headless app in this install's launchd service, once (what the server starts after an upgrade from a version that had no app). macOS.
+    #[command(hide = true)]
+    ResponsibleApp {
+        /// The install folder.
+        #[arg(long)]
+        base: PathBuf,
+        /// The one-shot launchd job this runs in, which it takes away when it is done.
+        #[arg(long)]
+        job: String,
+    },
     /// The version.
     Version {
         #[arg(long)]
@@ -278,6 +289,7 @@ fn dispatch(cli: Cli) -> i32 {
             }
         },
         Cmd::UpgradeApply { plan } => upgrade_apply::command(&paths, &plan),
+        Cmd::ResponsibleApp { base, job } => launchd_app::command(&paths, &base, &job),
         Cmd::Update { check, yes, version, now, rollback } => update_cmd::cmd_update(&paths, &update_args(check, yes, version, now, rollback), check, in_an_agents_terminal),
         Cmd::Account(args) => account::cmd_account(&paths, &args),
         Cmd::Uninstall { remove_data, yes } => cmd_uninstall(&paths, remove_data, yes),
@@ -503,6 +515,9 @@ fn cmd_run(paths: &DataPaths, args: &ServerArgs) -> i32 {
     }
     if let Err(code) = prepare_data(paths, &srv) {
         return code;
+    }
+    if let Ok(exe) = stable_exe() {
+        launchd_app::schedule_if_needed(paths, &exe, data_home_override().as_deref());
     }
     state::clear_blocked(&paths.instance_dir);
     let record = ServerState {
