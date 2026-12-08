@@ -18,7 +18,7 @@ use super::append::append_transcript;
 use super::migrate::{migrate_zone, Options, Outcome};
 use crate::backend::storage::filestore::FileStore;
 
-const ZONE: &str = "agent:roundtrip-def:current";
+pub(super) const ZONE: &str = "agent:roundtrip-def:current";
 
 /// What a harness writes for one turn, in order, one line each (the pane's own message first).
 struct Harness {
@@ -28,11 +28,11 @@ struct Harness {
     turn: fn(n: usize) -> Vec<String>,
 }
 
-fn l(v: Value) -> String {
+pub(super) fn l(v: Value) -> String {
     v.to_string()
 }
 
-fn user(n: usize) -> String {
+pub(super) fn user(n: usize) -> String {
     l(json!({ "type": "user", "message": { "role": "user", "content": format!("question {n}") } }))
 }
 
@@ -103,26 +103,26 @@ const HARNESSES: &[Harness] = &[
     Harness { id: "muse", fragments: false, turn: json_rpc },
 ];
 
-fn is_fragment(line: &str) -> bool {
+pub(super) fn is_fragment(line: &str) -> bool {
     serde_json::from_str::<Value>(line).is_ok_and(|v| v.get("type").and_then(Value::as_str) == Some("stream_event"))
 }
 
-fn quick() -> Options {
+pub(super) fn quick() -> Options {
     Options { pause: Duration::ZERO, ..Options::default() }
 }
 
-fn never() -> AtomicBool {
+pub(super) fn never() -> AtomicBool {
     AtomicBool::new(false)
 }
 
 /// Write `lines` as the harness's reader does: one at a time, to the agent's zone, with no block copy.
-fn write(block: &str, fs: &Arc<FileStore>, lines: &[String]) {
+pub(super) fn write(block: &str, fs: &Arc<FileStore>, lines: &[String]) {
     for line in lines {
         append_transcript(None, block, format!("{line}\n").as_bytes(), None, Some((fs, ZONE)), true, None);
     }
 }
 
-fn stored(fs: &FileStore, name: &str) -> String {
+pub(super) fn stored(fs: &FileStore, name: &str) -> String {
     let size = fs.line_state(ZONE, name).unwrap().map_or(0, |s| s.size);
     String::from_utf8(fs.read_bytes_db(ZONE, name, 0, size).unwrap()).unwrap()
 }
