@@ -279,11 +279,7 @@ pub fn menu_model(running: bool, start_at_login: Option<bool>) -> Vec<MenuItem> 
             // state the user can see is true. When the service is NOT
             // reachable the wording still has to change — "New Window" would
             // promise something that cannot happen — hence "Start AgentMux".
-            label: if running {
-                "New Window".to_string()
-            } else {
-                "Start AgentMux".to_string()
-            },
+            label: crate::host_restart::first_item_label(running, crate::host_restart::under_way()).to_string(),
             action: TrayAction::OpenWindow,
             check: None,
         },
