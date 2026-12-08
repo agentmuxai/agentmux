@@ -292,6 +292,16 @@ impl AcpInner {
         self.pending_prompt = Some(self.joined_with_queue(message));
     }
 
+    /// Queue `message` and answer true while a local→hosted model choice is held: nothing is sent until the person
+    /// picks (#49491).
+    fn hold_for_model_choice(&mut self, message: &str) -> bool {
+        if self.pending_model_choice.is_none() {
+            return false;
+        }
+        self.queue(message.to_string());
+        true
+    }
+
     /// The queue, if any, followed by `message`, taken as one text.
     fn joined_with_queue(&mut self, message: String) -> String {
         match self.pending_prompt.take() {
@@ -591,16 +601,11 @@ impl AcpController {
                 let mut inner = self.inner.lock().unwrap();
                 match inner.session_id.clone() {
                     Some(sid) => {
-                        // A first prompt waits for the person to say whether it may go to the hosted model the
-                        // harness runs instead of the local one asked for (#49491): send nothing until they answer.
-                        if inner.pending_model_choice.is_some() {
-                            inner.queue(message);
+                        if inner.hold_for_model_choice(&message) {
                             return Ok(SendOutcome::Deferred);
                         }
-                        // A turn is in flight: an ACP agent takes one prompt at a time (dsh refuses a second with
-                        // "a prompt is already in flight", and the message is lost), so the message waits for the
-                        // turn's end (`flush_queued_prompt`). Checked with the outstanding set locked, so the turn
-                        // cannot end between this check and the queueing and strand the message.
+                        // A turn in flight: an ACP agent takes one prompt at a time, so the message waits for the
+                        // turn's end (`flush_queued_prompt`); the outstanding set is locked so it cannot end in between.
                         {
                             let outstanding = self.outstanding_prompt_ids.lock().unwrap();
                             if !outstanding.is_empty() {
