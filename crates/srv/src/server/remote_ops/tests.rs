@@ -9,7 +9,7 @@ use crate::server::remote_ops::op::{lan_audience, OpStatus, RemoteOp, RemoteOpRe
 use serde_json::json;
 
 use super::receive::receive;
-use super::send::{explain_not_found, explain_too_old, resolve_peer};
+use super::send::{explain_not_found, explain_too_old, host_for, resolve_peer};
 use crate::backend::lan::peer_words::describe_peer;
 use crate::backend::lan::discovery::LanInstance;
 use crate::backend::storage::wan_identity::WanIdentityStore;
@@ -217,6 +217,53 @@ fn a_peer_back_under_a_new_key_is_one_instance_a_caller_can_name() {
             let found = resolve_peer(&peers, host).unwrap_or_else(|e| panic!("{host}: {e}"));
             assert_eq!((found.version.as_str(), found.auth_key.as_str()), ("0.60.41", "new"), "{host}");
         }
+    }
+}
+
+/// An upgrade leaves the old release's entry next to the new one's, under another port and key, until its record expires
+/// (about 75 minutes): the same install, so one instance, and the newer release is the one that runs (#49542).
+#[test]
+fn an_upgrade_leaves_one_instance_not_two_to_choose_between() {
+    let mut old = install_peer("starpower", "macos-app", "old-key", 29702, &["Masty", "maop", "clare"]);
+    old.version = "0.60.62".into();
+    old.install_id = "inst-starpower".into();
+    old.first_seen = 100;
+    old.last_polled_ok = 1_793_800_000;
+    let mut new = install_peer("starpower", "macos-app", "new-key", 29700, &[]);
+    new.version = "0.60.63".into();
+    new.install_id = "inst-starpower".into();
+    new.first_seen = 900;
+    new.last_polled_ok = 0;
+    for peers in [vec![old.clone(), new.clone()], vec![new.clone(), old.clone()]] {
+        for host in ["starpower", "starpower/stable", "starpower/stable/macos-app"] {
+            let found = resolve_peer(&peers, host).unwrap_or_else(|e| panic!("{host}: {e}"));
+            assert_eq!((found.version.as_str(), found.port), ("0.60.63", 29700), "{host}: the newer release replaces the old one");
+        }
+    }
+    // Another install of the same name is another instance: the two installs are still told apart.
+    let mut other = install_peer("starpower", "homebrew", "other-key", 29701, &[]);
+    other.install_id = "inst-other".into();
+    let peers = vec![old, new, other];
+    assert!(resolve_peer(&peers, "starpower/stable").unwrap_err().contains("starpower/stable/homebrew"));
+    assert_eq!(resolve_peer(&peers, "starpower/stable/macos-app").unwrap().version, "0.60.63");
+}
+
+/// Two instances that look alike in everything a name can say (two installs that advertise no install id, or two ids on one
+/// machine) are offered under names that differ by port, and those names are accepted (#49542).
+#[test]
+fn two_instances_that_look_alike_are_named_by_port() {
+    let one = install_peer("starpower", "macos-app", "key-1", 29700, &["Masty"]);
+    let two = install_peer("starpower", "macos-app", "key-2", 29702, &[]);
+    let peers = vec![one, two];
+    let refusal = resolve_peer(&peers, "starpower/stable/macos-app").unwrap_err();
+    assert!(refusal.contains("starpower/stable/macos-app:29700") && refusal.contains("starpower/stable/macos-app:29702"), "{refusal}");
+    assert_eq!(resolve_peer(&peers, "starpower/stable/macos-app:29702").unwrap().port, 29702);
+    assert_eq!(resolve_peer(&peers, "starpower:29700").unwrap().agents, vec!["Masty"], "the port alone narrows a bare name");
+    assert!(resolve_peer(&peers, "starpower/stable/macos-app:29799").unwrap_err().contains("no machine"), "a port nobody runs");
+    // The name `Agents list` shows for each is one `resolve_peer` takes back.
+    for p in &peers {
+        let named = host_for(p, &peers);
+        assert_eq!(resolve_peer(&peers, &named).unwrap_or_else(|e| panic!("{named}: {e}")).port, p.port, "{named}");
     }
 }
 

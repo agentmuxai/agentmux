@@ -70,14 +70,20 @@ pub(super) fn explain_too_old(result: &mut RemoteOpResult, peer: &LanInstance) {
 
 /// The one LAN instance `host` names, or why not. `machine`, `machine/channel` or
 /// `machine/channel/install` (`windows-store`, or "Microsoft Store"): two installs of one channel on a
-/// host differ only by how they are installed.
+/// host differ only by how they are installed. Any of them may end in `:port` (`starpower/stable/macos-app:29702`), which
+/// two instances that look alike are told apart by.
 pub(crate) fn resolve_peer(peers: &[LanInstance], host: &str) -> Result<LanInstance, String> {
     let wanted = host.trim();
     if wanted.is_empty() {
         return Err("name the machine (host): remote operations never default to a machine".into());
     }
-    let mut parts = wanted.splitn(3, '/').map(str::trim);
-    let name = parts.next().unwrap_or(wanted);
+    // A trailing `:port` is the instance's port, not part of a name.
+    let (named, port) = match wanted.rsplit_once(':') {
+        Some((head, tail)) if !head.is_empty() && !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) => (head.trim(), tail.parse::<u16>().ok()),
+        _ => (wanted, None),
+    };
+    let mut parts = named.splitn(3, '/').map(str::trim);
+    let name = parts.next().unwrap_or(named);
     let channel = parts.next();
     let install = parts.next();
     // One machine found at two addresses is one instance, not two to choose between.
@@ -86,6 +92,7 @@ pub(crate) fn resolve_peer(peers: &[LanInstance], host: &str) -> Result<LanInsta
         .iter()
         .filter(|p| {
             p.hostname.trim().eq_ignore_ascii_case(name)
+                && port.is_none_or(|n| p.port == n)
                 && channel.is_none_or(|c| p.channel.eq_ignore_ascii_case(c))
                 && install.is_none_or(|i| p.install.eq_ignore_ascii_case(i) || install_words(&p.install).eq_ignore_ascii_case(i))
         })
@@ -97,13 +104,17 @@ pub(crate) fn resolve_peer(peers: &[LanInstance], host: &str) -> Result<LanInsta
             Err(format!("no machine {wanted:?} among the LAN peers; they are: {}", known.join(", ")))
         }
         many => {
-            // Said so that a name can be copied: the install part tells two of one channel apart.
+            // Said so that a name can be copied: the install part tells two of one channel apart, and the port two that
+            // look alike in everything else.
+            let base_of = |p: &LanInstance| {
+                let base = format!("{}/{}", p.hostname.trim(), p.channel);
+                if p.install.is_empty() { base } else { format!("{base}/{}", p.install) }
+            };
+            let bases: Vec<String> = many.iter().map(|p| base_of(p)).collect();
             let names: Vec<String> = many
                 .iter()
-                .map(|p| {
-                    let base = format!("{}/{}", p.hostname.trim(), p.channel);
-                    if p.install.is_empty() { base } else { format!("{base}/{}", p.install) }
-                })
+                .zip(&bases)
+                .map(|(p, base)| if bases.iter().filter(|b| *b == base).count() > 1 { format!("{base}:{}", p.port) } else { base.clone() })
                 .collect();
             Err(format!("{wanted:?} fits more than one instance: name one of {}", names.join(", ")))
         }
@@ -118,11 +129,13 @@ pub(crate) fn host_for(peer: &LanInstance, all: &[LanInstance]) -> String {
     if peer.channel.is_empty() {
         return name.to_string();
     }
-    let twin = all.iter().any(|q| (q.address != peer.address || q.port != peer.port) && q.hostname.trim().eq_ignore_ascii_case(name) && q.channel.eq_ignore_ascii_case(&peer.channel));
-    if twin && !peer.install.is_empty() {
-        format!("{name}/{}/{}", peer.channel, peer.install)
+    let others = || all.iter().filter(|q| (q.address != peer.address || q.port != peer.port) && q.hostname.trim().eq_ignore_ascii_case(name) && q.channel.eq_ignore_ascii_case(&peer.channel));
+    let base = if others().next().is_some() && !peer.install.is_empty() { format!("{name}/{}/{}", peer.channel, peer.install) } else { format!("{name}/{}", peer.channel) };
+    // Two that even the install does not tell apart: the port does.
+    if others().any(|q| q.install.eq_ignore_ascii_case(&peer.install)) {
+        format!("{base}:{}", peer.port)
     } else {
-        format!("{name}/{}", peer.channel)
+        base
     }
 }
 
