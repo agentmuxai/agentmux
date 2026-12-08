@@ -193,6 +193,7 @@ impl ResyncCtx<'_> {
             BLOCK_CONTROLLER_ACP => self.start_acp(),
             BLOCK_CONTROLLER_MSP => self.start_msp(),
             BLOCK_CONTROLLER_APP_SERVER => self.start_app_server(),
+            BLOCK_CONTROLLER_TMUX => self.start_tmux(),
             _ => Err(format!("unknown controller type: {controller_type}")),
         }
     }
@@ -368,6 +369,13 @@ impl ResyncCtx<'_> {
         let result = ctrl.start(self.block.meta.clone(), self.rt_opts, self.force);
         notify_tracked_blocks_changed();
         result
+    }
+
+    /// A mirrored tmux pane: the keys typed in it go to the pane of the attached session.
+    fn start_tmux(self) -> Result<(), String> {
+        let ctrl = Arc::new(tmux_pane::TmuxPaneController::new(self.block.oid.clone()));
+        register_controller(&self.block.oid, ctrl.clone());
+        ctrl.start(self.block.meta.clone(), self.rt_opts, self.force)
     }
 
     fn start_app_server(self) -> Result<(), String> {
