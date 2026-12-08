@@ -282,8 +282,9 @@ async fn call(base: &str, agent_id: &str, token: &str, http: &reqwest::Client, p
         "channel": crate::backend::reactive::registry::local_channel_id(),
         "version": env!("CARGO_PKG_VERSION"),
         // A sender asks before sending files through the relay, and seals
-        // their keys to this.
-        "features": [agentmux_common::jekt_files::CLOUD_FEATURE],
+        // their keys to this; it seals a message's body to it only when the
+        // install says it opens one.
+        "features": [agentmux_common::jekt_files::CLOUD_FEATURE, super::body_seal::FEATURE],
         "seal": seal_offer(agent_id),
     });
     post(base, path, token, http, Some(agent_id), &body).await

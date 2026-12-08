@@ -15,7 +15,7 @@ use super::*;
 pub(in crate::server) async fn try_cloud_relay(state: &AppState, req: &InjectionRequest, caller_uid: &str) -> Option<serde_json::Value> {
     match cloud_relay_verdict(state, req, caller_uid).await {
         CloudVerdict::Accepted(body) => Some(body),
-        CloudVerdict::Limited(_) | CloudVerdict::Skipped => None,
+        CloudVerdict::Limited(_) | CloudVerdict::Refused(_) | CloudVerdict::Skipped => None,
     }
 }
 
@@ -26,6 +26,9 @@ pub(in crate::server) enum CloudVerdict {
     /// AgentMux Cloud refused it for a limit (a free allowance spent, free capacity paused, too fast): what to tell the sender, in plain words
     /// (`muxbus::cloud_limits`). Nothing was sent, and it does not help to try again before the time it names.
     Limited(String),
+    /// The message could not be put into the form it is relayed in (sealed to its receiving agent): what to tell the sender, in a
+    /// sentence. Nothing was sent, and the message is not held.
+    Refused(String),
     /// The tier does not apply, or the relay did not take it for another reason.
     Skipped,
 }
@@ -55,6 +58,14 @@ pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &Injec
     };
 
     let priority = req.priority.as_deref().unwrap_or("normal");
+    // The message as it goes to the relay: sealed to the receiving agent when its lease offers a key (`jekt_body`).
+    let wire = match crate::server::jekt_body::for_relay(state, &crate::muxbus::relay::rest_base_url(), &credential.token, source, req).await {
+        Ok(wire) => wire,
+        Err(why) => {
+            tracing::warn!(target = %req.target_agent, why, "cloud relay: the message could not be sealed; not sent");
+            return CloudVerdict::Refused(why);
+        }
+    };
     // SPEC_WAN_JEKT_SIGNED_BY_SRV_2026_10_14.md: srv signs at the origin for the agent the
     // request's token names (`wan_signer`). Any unmet condition relays unsigned; the reason rides
     // on the "queued" log line so the receiver can tell it from a sender that never signed.
@@ -79,7 +90,7 @@ pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &Injec
         &credential.token,
         source,
         &req.target_agent,
-        &req.message,
+        &wire,
         priority,
         carried.as_ref(), req.cloud_files.as_deref(), req.jekt_tier.as_ref(), req.expires_at_ms,
     )

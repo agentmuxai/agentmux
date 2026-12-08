@@ -90,7 +90,7 @@ pub(crate) async fn relay(state: &super::AppState, req: &InjectionRequest, calle
     let refused = |why: &str| format!("files refused: {} {why}; nothing was sent", req.target_agent);
     let held_by = takes_cloud_files(&holder).map_err(refused)?;
     let seal_to = match &held_by.seal {
-        Some(offer) => Some(recipient(state, &base, &req.target_agent, &held_by.channel, offer).await.map_err(|why| refused(&why))?),
+        Some(offer) => Some(recipient(state, &base, &req.target_agent, &held_by.channel, offer, "files").await.map_err(|why| refused(&why))?),
         None => None,
     };
     let cloud_req = upload(&base, &state.http_client, &credential.token, source, req, seal_to.as_ref()).await?;
@@ -100,25 +100,26 @@ pub(crate) async fn relay(state: &super::AppState, req: &InjectionRequest, calle
 /// The key to seal `target`'s files to, from its lease's offer, checked
 /// against the agent's record in the account's key directory. `Err` says
 /// why not, after the target's name: a holder that offers a key gets sealed
-/// keys or nothing, never plain ones.
-async fn recipient(
+/// keys or nothing, never plain ones. `what` is what is sealed to it, for the words.
+pub(crate) async fn recipient(
     state: &super::AppState,
     base: &str,
     target: &str,
     channel: &str,
     offer: &jekt_seal::SealOffer,
+    what: &str,
 ) -> Result<Recipient, String> {
-    const NO_IDENTITY: &str = "can't be sent sealed files: this AgentMux has no WAN identity";
-    const SIGNED_OUT: &str = "can't be sent sealed files: this AgentMux isn't signed in to the cloud";
-    let wan = crate::backend::storage::wan_identity::global().ok_or(NO_IDENTITY)?;
+    let no_identity = format!("can't be sent sealed {what}: this AgentMux has no WAN identity");
+    let signed_out = format!("can't be sent sealed {what}: this AgentMux isn't signed in to the cloud");
+    let wan = crate::backend::storage::wan_identity::global().ok_or_else(|| no_identity.clone())?;
     let own = wan
         .instance_ensure(&crate::backend::reactive::registry::local_host_label())
-        .map_err(|_| NO_IDENTITY)?;
+        .map_err(|_| no_identity.clone())?;
     // The directory answers the account's own token, not an agent's.
-    let scheduler = crate::broker::get_global().ok_or(SIGNED_OUT)?;
+    let scheduler = crate::broker::get_global().ok_or_else(|| signed_out.clone())?;
     let token = crate::muxbus::cloud_subscriber::load_valid_token(&state.id_store, &scheduler)
         .await
-        .ok_or(SIGNED_OUT)?;
+        .ok_or(signed_out)?;
     let dir = crate::muxbus::wan_verify::Directory {
         base_url: base,
         http: &state.http_client,

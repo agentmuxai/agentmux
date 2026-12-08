@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 pub mod agent_credentials;
+pub mod body_seal;
 pub mod cloud_installs;
 pub mod cloud_limits;
 pub mod cloud_subscriber;
