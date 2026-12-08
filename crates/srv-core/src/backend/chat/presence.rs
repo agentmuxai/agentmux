@@ -161,6 +161,8 @@ impl PresenceTracker {
                 let state = match m.principal.kind {
                     ChatPrincipalKind::Person => person_at(&inner, &m.principal.key(), now_ms),
                     ChatPrincipalKind::Agent => agents.get(&m.principal.id).copied().unwrap_or(ChatPresenceState::Offline),
+                    // A drone has no session to watch: it runs when asked (`@drone run`), so it is always reachable.
+                    ChatPrincipalKind::Drone => ChatPresenceState::Online,
                 };
                 ChatPresenceEntry { principal: m.principal.clone(), state }
             })

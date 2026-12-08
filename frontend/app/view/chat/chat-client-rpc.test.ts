@@ -160,3 +160,12 @@ describe("the RPC chat client", () => {
         expect(principalKey(jory)).toBe("agent:jory");
     });
 });
+
+
+describe("a reaction by a drone", () => {
+    it("is named as a drone, not as a person", async () => {
+        const { messageFromWire } = await import("./chat-client-rpc");
+        const message = messageFromWire(wireMessage({ reactions: [{ emoji: "👍", by: ["drone:d1", "agent:jory", "person:local"] }] }) as never);
+        expect(message.reactions[0].by.map((p) => p.kind)).toEqual(["drone", "agent", "person"]);
+    });
+});

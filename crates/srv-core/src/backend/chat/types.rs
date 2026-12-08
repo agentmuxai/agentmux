@@ -6,13 +6,15 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Who a principal is: a person, or an agent.
+/// Who a principal is: a person, an agent, or a drone (a saved automation that posts its runs' status into the channels it
+/// belongs to; its id is the drone's id).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 #[serde(rename_all = "lowercase")]
 pub enum ChatPrincipalKind {
     Person,
     Agent,
+    Drone,
 }
 
 impl ChatPrincipalKind {
@@ -20,12 +22,14 @@ impl ChatPrincipalKind {
         match self {
             Self::Person => "person",
             Self::Agent => "agent",
+            Self::Drone => "drone",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "person" => Some(Self::Person),
             "agent" => Some(Self::Agent),
+            "drone" => Some(Self::Drone),
             _ => None,
         }
     }

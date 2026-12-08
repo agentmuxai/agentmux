@@ -368,9 +368,11 @@ pub(crate) fn spawn_run_drain(
     drone_id: String,
     started_at: i64,
     ledger_run: Option<(Arc<crate::backend::jobs::RunLedger>, String)>,
+    reads_vault: bool,
 ) {
     let mstore_for_drain = state.mstore.clone();
     let broker_for_drain = state.broker.clone();
+    let state_for_chat = state.clone();
     let run_id_for_drain = handle.run_id.clone();
     let drone_id_for_drain = drone_id;
     tokio::spawn(async move {
@@ -437,6 +439,8 @@ pub(crate) fn spawn_run_drain(
                         "drone_run_update failed"
                     ),
                 }
+                // A drone that is a member of a chat conversation says there how the run ended.
+                crate::server::chat_drones::run_ended(&state_for_chat, &drone_id_for_drain, &run_id_for_drain, last_status, &output, &error, reads_vault);
                 if let Some((ledger, ledger_id)) = &ledger_run {
                     if last_status == RunStatus::Cancelled {
                         ledger.drone_stopped(ledger_id, &row.block_states, &row.error);
@@ -590,7 +594,9 @@ async fn launch_loaded(
         }
     });
 
-    spawn_run_drain(state, handle, drone_id, started_at, ledger_run);
+    // Whether the graph this run starts on reads a Vault entry, for what the run's text may be shown in.
+    let reads_vault = !crate::server::drone_agent::tree_entries(state, &wf.graph).is_empty();
+    spawn_run_drain(state, handle, drone_id, started_at, ledger_run, reads_vault);
 
     Ok(run_id)
 }
