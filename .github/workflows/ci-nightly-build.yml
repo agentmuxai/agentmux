@@ -116,10 +116,11 @@ jobs:
     # ONE RUN: macOS 330 (was 240) so the cold compile below, cut at 240 (was 150), finishes and saves a whole cache. The 12-08 run
     # compiled for the full 150 minutes and saved a partial 1 GB cache; the leg has not completed a test run since the cache was evicted.
     # Put both back (240 and 150) after the first nightly whose macOS test leg is green: a warm leg takes about 31 minutes.
-    # 210 for Linux and Windows since 2026-12-08 (was 120 on 12-03): Windows now builds the workspace one rustc at a time,
-    # which needs longer than 120, and the agentmux-cef step (60) needs its room after it. Linux keeps its three-job cap
-    # and fits well inside. A timeout is a hang bound only (GitHub's own cap is 360).
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 330 || 210 }}
+    # 240 for Linux and Windows since 2026-12-08 (was 120 on 12-03): Windows now builds the workspace one rustc at a
+    # time (its step is 150), and the agentmux-cef step (60) needs its room after it, with about 30 minutes for the
+    # setup steps and slack. Linux keeps its three-job cap and fits well inside. A timeout is a hang bound only
+    # (GitHub's own cap is 360).
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 330 || 240 }}
     # Test binaries with line tables only, as in ci-pr.yml: backtraces keep file and line, and the
     # biggest share of rustc's memory and link time for the large srv test binaries goes. Set on
     # every leg so the pre-build step and the test step below share one fingerprint.
