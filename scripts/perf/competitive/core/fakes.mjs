@@ -29,6 +29,12 @@ export function fakeDriver(over = {}) {
         },
         processSnapshot: async () => state.procs.map((p) => ({ ...p })),
         memory: async (pids) => ({ bytes: pids.reduce((s, pid) => s + (pid === 100 ? 100 * MB : 50 * MB), 0), partial: false }),
+        arm: async () => {
+            state.armed = true;
+        },
+        disarm: async () => {
+            state.armed = false;
+        },
         firstWindow: async () => state.t + 900,
         firstContent: async () => state.t + 1200,
         firstEcho: async () => state.t + 1500,

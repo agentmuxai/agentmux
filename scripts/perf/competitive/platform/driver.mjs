@@ -4,18 +4,20 @@
 // What a platform driver is: one module per operating system (windows, macos, linux) with these methods, so the core and the
 // adapters never name an operating system. The runner calls only these.
 
-/** The methods every driver has, with what each does. Times are milliseconds on the driver's monotonic clock (`now`). */
+/** The methods every driver has, with what each does. Times are milliseconds on the driver's clock (`now`). */
 export const DRIVER_METHODS = {
     os: "the operating system, 'windows', 'macos' or 'linux'",
-    now: "the monotonic clock, in milliseconds",
+    now: "the clock, in milliseconds, that process start times and every marker are on (the system clock, so they compare directly)",
     sleep: "resolve after n milliseconds",
-    hostInfo: "the hardware, operating-system build and display of this host, as the run file records them",
+    hostInfo: "the host entry of the hosts file in, the host as the run file records it out: its id, operating-system build, hardware and display",
     metric: "the name of the memory number this driver reports: private_working_set, physical_footprint or pss",
     quiesce: "check the host is quiet before a run (no other AgentMux or agent process, low load for a while): { ok, reason }",
     prepareCold: "empty the operating system's file cache by the host's own command (a snapshot restore or a reboot step); throws when the host has none",
     spawn: "start a program with a private data folder and environment; returns { pid, startedAt } where startedAt is read from now() just before the call",
     processSnapshot: "every process now: [{ pid, ppid, name, exe, startedAt }]",
     memory: "the memory metric of the given pids: { bytes, byPid, partial } where partial is true when a process could not be read",
+    arm: "start whatever watches the screen, before the product is launched, so the watcher's own start-up is never inside a marker; resolve when it is ready",
+    disarm: "stop that watcher and remove what it left; harmless when it was never armed",
     firstWindow: "resolve with the time the first visible window with a client area appears among the given pids, or null at the timeout",
     firstContent: "resolve with the time that window first shows something other than its first frame (screen capture), or null at the timeout",
     firstEcho: "type a marker character at a steady rate into the window and resolve with the time one is first drawn in the input region, or null",
