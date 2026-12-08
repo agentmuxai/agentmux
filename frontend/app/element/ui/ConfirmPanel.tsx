@@ -14,6 +14,8 @@ export interface ConfirmPanelProps {
     /** What the confirming button says ("Delete account"). */
     confirmLabel: string;
     cancelLabel: string;
+    /** A third answer between Cancel and the confirm (a tmux tab: hide it and leave the window running). */
+    alternate?: { label: string; onClick: () => void | Promise<void> };
     /** The confirm is a deletion: the danger line tone. */
     destructive?: boolean;
     /** What the question tells the person: shown between the title and the buttons. */
@@ -79,6 +81,13 @@ export function ConfirmPanel(props: ConfirmPanelProps): JSX.Element {
                 <Button onClick={cancel} disabled={pending()}>
                     {props.cancelLabel}
                 </Button>
+                <Show when={props.alternate}>
+                    {(alternate) => (
+                        <Button disabled={pending()} onClick={() => void alternate().onClick()}>
+                            {alternate().label}
+                        </Button>
+                    )}
+                </Show>
                 <Button tone={props.destructive ? "danger" : "accent"} busy={pending()} onClick={() => void confirm()}>
                     {props.confirmLabel}
                 </Button>

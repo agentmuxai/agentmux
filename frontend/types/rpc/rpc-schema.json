@@ -9265,6 +9265,25 @@
     }
   },
   {
+    "command": "tmux.window",
+    "request": "agentmux_srv_core::backend::rpc_types::tmux::TmuxWindowReq",
+    "requestName": "TmuxWindowReq",
+    "requestTs": {
+      "imports": [
+        "TmuxWindowReq"
+      ],
+      "name": "TmuxWindowReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::tmux::TmuxWindowResult",
+    "responseName": "TmuxWindowResult",
+    "responseTs": {
+      "imports": [
+        "TmuxWindowResult"
+      ],
+      "name": "TmuxWindowResult"
+    }
+  },
+  {
     "command": "toolchain.env",
     "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::toolchain::ToolchainEnvReq>",
     "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::toolchain::ToolchainEnvReq>",

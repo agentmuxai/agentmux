@@ -100,11 +100,14 @@ pub(super) async fn create_block(state: &AppState, call: &WebCallType) -> Reply 
         return Err(WebReturnType::error(e));
     }
     let tab_id = create_block_tab(call)?;
+    let meta_value = serde_json::to_value(&block_def.meta).unwrap_or(serde_json::Value::Null);
+    if let Err(e) = crate::server::tmux_mirrors::refuse_new_pane(state, &tab_id, &meta_value) {
+        return Err(WebReturnType::error(e));
+    }
     // Phase E.2c.4 — CreateBlock dispatches through the reducer
     // (forward+compensate on SQLite failure). The reducer
     // assigns the block_id; the persist subscriber's apply
     // path writes the Block row with the caller's meta map.
-    let meta_value = serde_json::to_value(&block_def.meta).unwrap_or(serde_json::Value::Null);
     let events = dispatch_to_reducer(state, Command::CreateBlock { tab_id: tab_id.clone(), meta: meta_value }).await;
     // Surface reducer Error events (tab not found).
     if let Some(err_msg) = reducer_error(&events) {

@@ -321,6 +321,18 @@
       "users": [
         "crates/cef/src/commands/vault_confirm/mod.rs"
       ]
+    },
+    {
+      "name": "agents running at exit",
+      "paths": [
+        "agents-running-at-exit.json"
+      ],
+      "why": "When the desktop app quits and AgentMux Headless starts on the same computer (a switch of channel), the agents the desktop had running must come back with no pane. Each channel writes the agents it had up at exit under its own name and the time; a server with no window takes the desktop entries newer than its own last exit (at most a week old) and starts those agents (task #49563).",
+      "gate": "A read tolerates what it does not know: a missing, damaged or differently shaped file is an empty list and is never an error, an entry of another kind is ignored, and the write is a whole file (temp file, then rename). A start of any agent still goes through the agent's lease, so an agent another AgentMux on the computer holds is refused there, not started twice.",
+      "lock": "One entry per channel, rewritten whole by read, change and rename at exit and at a start that takes a list; two channels exiting at the same moment can lose one entry, which costs a start the person makes by hand. No lock is held.",
+      "users": [
+        "crates/srv/src/server/restart_resume.rs"
+      ]
     }
   ]
 }

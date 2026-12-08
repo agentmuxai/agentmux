@@ -11,6 +11,7 @@ import { useTabTearOffEvents } from "./tab-tearoff-events";
 import { createTearOffTabAtRelease } from "./tab-tearoff-rpc";
 import { createScrollEdges } from "@/app/element/scroll-edges";
 import { CloseConfirm, TabStripScroll } from "./tabbar-parts";
+import { TmuxClosePanel } from "./tmux-close-panel";
 import {
     usePinnedTabsMigration,
     useRevealActiveTab,
@@ -105,6 +106,11 @@ function TabBar(props: TabBarProps): JSX.Element {
                 onClose={close.requestClose}
             />
             <CloseConfirm tabId={close.pendingCloseTabId()} onConfirm={close.confirmClose} onCancel={close.cancelClose} />
+            <TmuxClosePanel
+                tabId={close.pendingTmuxCloseTabId()}
+                onDone={close.cancelTmuxClose}
+                onUnmirrored={close.closeUnmirrored}
+            />
         </div>
     );
 }

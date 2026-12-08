@@ -572,6 +572,7 @@ pub const COMMAND_CONN_SESSION_END: &str = "connsessionend";
 pub const COMMAND_TMUX_SESSIONS: &str = "tmux.sessions";
 pub const COMMAND_TMUX_ATTACH: &str = "tmux.attach";
 pub const COMMAND_TMUX_DETACH: &str = "tmux.detach";
+pub const COMMAND_TMUX_WINDOW: &str = "tmux.window";
 /// Connectors → Remotes (docs/specs/SPEC_REMOTES_PANE_2026_10_05.md §4.6).
 pub const COMMAND_REMOTES_LIST: &str = "remoteslist";
 pub const COMMAND_REMOTE_SET_CONFIG: &str = "remotesetconfig";

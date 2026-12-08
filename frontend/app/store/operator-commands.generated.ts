@@ -484,6 +484,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "tmux.attach",
     "tmux.detach",
     "tmux.sessions",
+    "tmux.window",
     "toolchain.env",
     "toolchain.install_system_tool",
     "toolchain.prune",
