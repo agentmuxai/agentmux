@@ -402,6 +402,7 @@
     "browser.attention.lineLabel": "The line that will run",
     "browser.attention.showAll": "Show all ({{length}} characters)",
     "browser.attention.showAllFirst": "Show all of the line first",
+    "browser.attention.answerRefused": "Your answer was not taken: {{reason}}",
     "browser.attention.terminalShows": "What the terminal shows now (the page's words, not AgentMux's):",
     "browser.attention.back": "Back",
     "browser.attention.allowAsk": "Allow, but show me each line",
