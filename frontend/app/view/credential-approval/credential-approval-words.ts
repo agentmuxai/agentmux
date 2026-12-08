@@ -19,6 +19,8 @@ export type ApprovalWords = {
     /** The site and the realm as the window shows them (filtered and bounded). */
     origin: string;
     realm: string;
+    /** The origin, and the realm when there is one, as one line. */
+    siteLine: string;
     title: string;
     /** The first paragraph: whose box this is and what is about to be typed into it. */
     body: string;
@@ -46,12 +48,14 @@ export function approvalWords(a: Asked): ApprovalWords {
     const who = plainText(a.maskedUsername, 40) || "this account";
     const origin = plainText(a.origin);
     const shownRealm = plainText(a.realm);
+    const siteLine = shownRealm ? `${origin || "This site"} says: ${shownRealm}` : origin || "This site";
     if (a.firstUse && !a.isProxy) {
         const site = origin || "this site";
         const realm = shownRealm ? `realm “${shownRealm}” on ${site}` : site;
         return {
             origin,
             realm: shownRealm,
+            siteLine,
             title: "Use saved sign-in for the browser's sign-in box?",
             body: `This is the browser's own sign-in box for ${realm}, not part of the page. One saved sign-in for this site names no realm yet: ${who}.`,
             note: "If the site accepts it, AgentMux remembers the realm on that sign-in. The agent never sees the password.",
@@ -62,6 +66,7 @@ export function approvalWords(a: Asked): ApprovalWords {
     return {
         origin,
         realm: shownRealm,
+        siteLine,
         title: a.isProxy ? "Use saved proxy credential?" : "Use saved sign-in?",
         body: `AgentMux has a saved credential for ${who}. Approve to sign in without exposing the password to the agent controlling this pane.`,
         note: "",

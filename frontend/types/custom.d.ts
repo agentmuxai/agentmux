@@ -145,6 +145,8 @@ declare global {
     /** Host-mediated approvals (the approval windows) and the Vault's file steps. */
     type ApprovalHostApi = {
         decideCredential(approvalId: string, approve: boolean): Promise<void>;
+        /** Questions still open for a pane, drawn if the view mounts after the event. */
+        pendingCredential?(blockId: string): Promise<unknown>;
         /** Answer an SSH approval: consent, or ssh's own prompt (`text` for a secret one). */
         decideSsh(approvalId: string, approve: boolean, text: string, checkbox: boolean): Promise<void>;
         /** Answer a browser pane's banner: a hand-off (`done`) or an approval

@@ -69,12 +69,27 @@ struct Entry {
     port: i32,
     realm: String,
     is_proxy: bool,
-    /// `None` until the approval subwindow has actually been created —
-    /// see [`reserve_or_join`]'s doc comment for why reservation and
-    /// window-creation are two separate steps.
+    /// `None` until the question is on screen. A pane panel stores
+    /// `panel:<approval_id>` here; an older approval window stores its label.
     window_id: Option<String>,
+    /// Set once the question's words are known. Until then a pane that
+    /// joins has nothing to draw.
+    ask_ready: bool,
+    masked_username: String,
+    first_use: bool,
     auth_requests: Vec<AuthRequest>,
     epoch: u64,
+}
+
+/// One question a pane can draw. The password is not here.
+#[derive(Clone, Debug)]
+pub struct Panel {
+    pub approval_id: String,
+    pub origin: String,
+    pub realm: String,
+    pub is_proxy: bool,
+    pub masked_username: String,
+    pub first_use: bool,
 }
 
 fn pending() -> &'static Mutex<HashMap<String, Entry>> {
@@ -139,6 +154,9 @@ pub fn reserve_or_join(
             realm: realm.to_string(),
             is_proxy,
             window_id: None,
+            ask_ready: false,
+            masked_username: String::new(),
+            first_use: false,
             auth_requests: vec![AuthRequest { request_id, block_id }],
             epoch,
         },
@@ -188,6 +206,8 @@ pub struct ResolvedApproval {
     pub port: i32,
     pub realm: String,
     pub is_proxy: bool,
+    /// A first use is allow-once: the yes is not remembered.
+    pub first_use: bool,
     /// Every parked request riding this approval, each with its own
     /// `block_id` — see [`ParkedRequest`]. Needed in full (not just the
     /// ids) because the post-approval `Fill`-failure path has to emit a
@@ -208,9 +228,47 @@ pub fn take(approval_id: &str) -> Option<ResolvedApproval> {
         port: e.port,
         realm: e.realm,
         is_proxy: e.is_proxy,
+        first_use: e.first_use,
         auth_requests: e.auth_requests.into_iter().map(Into::into).collect(),
         window_id: e.window_id,
     })
+}
+
+fn panel_of(approval_id: &str, e: &Entry) -> Panel {
+    Panel {
+        approval_id: approval_id.to_string(),
+        origin: e.origin.clone(),
+        realm: e.realm.clone(),
+        is_proxy: e.is_proxy,
+        masked_username: e.masked_username.clone(),
+        first_use: e.first_use,
+    }
+}
+
+/// The question's words are known. Returns the panel and every pane that
+/// should draw it, or `None` when the reservation is already gone.
+pub fn note_ask(approval_id: &str, masked_username: String, first_use: bool) -> Option<(Panel, Vec<String>)> {
+    let mut g = pending().lock();
+    let e = g.get_mut(approval_id)?;
+    e.masked_username = masked_username;
+    e.first_use = first_use;
+    e.ask_ready = true;
+    let blocks = e.auth_requests.iter().map(|r| r.block_id.clone()).collect();
+    Some((panel_of(approval_id, e), blocks))
+}
+
+/// The question `block_id` is riding, once its words are known.
+pub fn panel_for_block(block_id: &str) -> Option<Panel> {
+    let g = pending().lock();
+    g.iter().find_map(|(id, e)| {
+        (e.ask_ready && e.auth_requests.iter().any(|r| r.block_id == block_id)).then(|| panel_of(id, e))
+    })
+}
+
+/// Every question `block_id` is riding.
+pub fn panels_for_block(block_id: &str) -> Vec<Panel> {
+    let g = pending().lock();
+    g.iter().filter(|(_, e)| e.ask_ready && e.auth_requests.iter().any(|r| r.block_id == block_id)).map(|(id, e)| panel_of(id, e)).collect()
 }
 
 /// Abandon a `New` reservation whose window creation failed — removes the
@@ -628,6 +686,27 @@ mod tests {
         };
         assert!(finalize_window(&approval_id, "win-1".into()));
         assert_eq!(take(&approval_id).and_then(|r| r.window_id).as_deref(), Some("win-1"));
+        drain();
+    }
+
+    #[test]
+    fn a_noted_ask_is_visible_to_its_pane_and_take_keeps_first_use() {
+        let _guard = TEST_LOCK.lock();
+        drain();
+        let approval_id = match reserve_or_join("id-a", "https://pulse.example", "pulse.example", 443, "Secure Area", false, "req-1".into(), "block-1".into()) {
+            Reservation::New { approval_id } => approval_id,
+            Reservation::Joined => unreachable!(),
+        };
+        assert!(panel_for_block("block-1").is_none());
+        let (panel, blocks) = note_ask(&approval_id, "al***".into(), true).expect("the reservation is live");
+        assert_eq!(blocks, vec!["block-1".to_string()]);
+        assert!(panel.first_use);
+        assert_eq!(panel.origin, "https://pulse.example");
+        reserve_or_join("id-a", "https://pulse.example", "pulse.example", 443, "Secure Area", false, "req-2".into(), "block-2".into());
+        let joined = panel_for_block("block-2").expect("a joiner sees the question");
+        assert_eq!(joined.approval_id, panel.approval_id);
+        assert_eq!(panels_for_block("block-1").len(), 1);
+        assert!(take(&approval_id).expect("still pending").first_use);
         drain();
     }
 }

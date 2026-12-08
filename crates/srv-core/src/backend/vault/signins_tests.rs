@@ -3,7 +3,7 @@
 
 use std::sync::Mutex;
 
-use super::super::{create, list_for_pane, seal, versions, NewEntry, Parts};
+use super::super::{create, list_for_pane, seal, versions, EntryChange, NewEntry, Parts};
 use super::*;
 use crate::identity::browser_credential_store::BrowserCredential;
 
@@ -83,6 +83,69 @@ fn a_refused_sign_in_is_kept_but_not_offered_until_a_new_password_is_saved() {
     assert_eq!(save(&s, &sp, "alex", "battery staple").unwrap(), id);
     assert_eq!(password(&s, &sp), "battery staple");
     assert!(!s.vault_get(&id).unwrap().unwrap().tags.contains(REFUSED));
+}
+
+#[test]
+fn an_approved_sign_in_stays_until_deny_a_new_password_or_a_refusal() {
+    let s = store();
+    let sp = space(PERSONAL, "Admin");
+    let id = save(&s, &sp, "alex", "correct horse").unwrap();
+    let row = || s.vault_get(&id).unwrap().unwrap();
+    assert!(!approved_use(&row()));
+    approve_use(&s, &sp).unwrap();
+    assert!(approved_use(&row()));
+    assert!(!row().tags.contains("correct horse"));
+    assert_eq!(save(&s, &sp, "alex", "correct horse").unwrap(), id);
+    assert!(approved_use(&row()), "the same password keeps the yes");
+    forget_use(&s, &sp).unwrap();
+    assert!(!approved_use(&row()));
+    approve_use(&s, &sp).unwrap();
+    save(&s, &sp, "alex", "battery staple").unwrap();
+    assert!(!approved_use(&row()), "a new password drops the yes");
+    approve_use(&s, &sp).unwrap();
+    refused(&s, &sp).unwrap();
+    assert!(!row().tags.contains(APPROVED_USE));
+    assert!(row().tags.contains(REFUSED));
+}
+
+#[test]
+fn replacing_the_password_from_the_vault_drops_a_remembered_yes() {
+    let s = store();
+    let sp = space(PERSONAL, "Admin");
+    let id = save(&s, &sp, "alex", "correct horse").unwrap();
+    approve_use(&s, &sp).unwrap();
+    let row = s.vault_get(&id).unwrap().unwrap();
+    super::super::update(
+        &s,
+        EntryChange {
+            id: id.clone(),
+            label: row.label.clone(),
+            fields: fields_of(&row),
+            tags: tags_of(&row),
+            parts: Parts([("password".to_string(), "battery staple".to_string())].into()),
+            clear: Vec::new(),
+        },
+    )
+    .unwrap();
+    assert_eq!(password(&s, &sp), "battery staple");
+    assert!(!approved_use(&s.vault_get(&id).unwrap().unwrap()));
+    approve_use(&s, &sp).unwrap();
+    let row = s.vault_get(&id).unwrap().unwrap();
+    super::super::update(
+        &s,
+        EntryChange {
+            id: id.clone(),
+            label: "Renamed".into(),
+            fields: fields_of(&row),
+            tags: tags_of(&row),
+            parts: Parts::default(),
+            clear: Vec::new(),
+        },
+    )
+    .unwrap();
+    let kept = s.vault_get(&id).unwrap().unwrap();
+    assert_eq!(kept.label, "Renamed");
+    assert!(approved_use(&kept), "a label edit keeps the yes");
 }
 
 #[test]

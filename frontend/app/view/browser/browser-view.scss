@@ -275,6 +275,13 @@ $browser-nav-stack-below: 388px;
     flex-shrink: 0;
 }
 
+// The saved-sign-in question, in the pane under the nav bar.
+.browser-credential-approval {
+    flex-shrink: 0;
+    min-width: 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
 // "Save to Vault?" for a sign-in the page sent: one line, wrapping at a narrow
 // pane so the question takes the first line and the buttons the second.
 .browser-signin-offer {
