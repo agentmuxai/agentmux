@@ -35,10 +35,11 @@ pub fn authenticate(service: &str, user: &str, password: &str, on_line: &(dyn Fn
     imp::authenticate(service, user, password, on_line)
 }
 
-/// Whether a system line says the account is locked.
+/// Whether a system line says the account is locked (faillock: "The account is locked due to 3 failed logins").
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn says_locked(line: &str) -> bool {
-    line.to_lowercase().contains("lock")
+    let line = line.to_lowercase();
+    line.contains("is locked") || line.contains("locked due to") || line.contains("been locked")
 }
 
 #[cfg(target_os = "linux")]
@@ -270,7 +271,9 @@ mod tests {
     #[test]
     fn a_lockout_line_is_recognised() {
         assert!(says_locked("The account is locked due to 3 failed logins."));
-        assert!(says_locked("Account LOCKED"));
+        assert!(says_locked("Account has been LOCKED"));
+        assert!(!says_locked("(2 minutes left to unlock)"));
+        assert!(!says_locked("Blocked by a firewall"));
         assert!(!says_locked("Place your finger on the reader"));
     }
 

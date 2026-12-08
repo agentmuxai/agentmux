@@ -32,14 +32,14 @@ export function replyText(reply: ConfirmReply): string | null {
 }
 
 /** The system's own latest line while it checks the login password ("Place your finger on the reader"). */
-function useSystemLine(on: boolean): Accessor<string | null> {
+function useSystemLine(on: boolean): [Accessor<string | null>, () => void] {
     const [line, setLine] = createSignal<string | null>(null);
     onMount(() => {
         if (!on) return;
         const stop = getApi()?.listen?.<{ line: string }>("vault-confirm-line", (p) => setLine(p?.line ?? null));
         onCleanup(() => void stop?.then((off) => off()));
     });
-    return line;
+    return [line, () => setLine(null)];
 }
 
 export interface VaultConfirmPanelProps {
@@ -77,7 +77,7 @@ export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
     const [sending, setSending] = createSignal(false);
     const [waiting, setWaiting] = createSignal(props.waitSecs > 0);
     const password = () => props.way === "password";
-    const systemLine = useSystemLine(props.way === "password");
+    const [systemLine, forgetLine] = useSystemLine(props.way === "password");
 
     const submit = async () => {
         if (sending()) return;
@@ -86,6 +86,7 @@ export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
             if (typed() !== again()) return void setSaid(t("vault.confirm.mismatch"));
         }
         setSending(true);
+        forgetLine();
         try {
             const reply = await props.answer(typed(), props.setting ? again() : undefined);
             // Whatever the answer was, it is not kept here.

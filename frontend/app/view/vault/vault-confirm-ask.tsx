@@ -19,12 +19,14 @@ export interface Asking {
     /** No passphrase exists yet: the panel is for choosing one. */
     setting: boolean;
     waitSecs: number;
+    /** With the login password: a Vault passphrase exists to offer instead. */
+    canSwitch: boolean;
 }
 
 /** The panel to open for what the host said when a Reveal or Copy began. */
 export function askingFrom(part: string, use: ConfirmUse, begun: ConfirmStart): Asking {
     const password = begun.way === "password";
-    return { part, use, way: password ? "password" : "passphrase", setting: !password && begun.set === false, waitSecs: begun.wait_secs ?? 0 };
+    return { part, use, way: password ? "password" : "passphrase", setting: !password && begun.set === false, waitSecs: begun.wait_secs ?? 0, canSwitch: begun.passphrase_set === true };
 }
 
 /** Which way confirms the person here, once the host has said; null before that. */
@@ -55,7 +57,7 @@ export function AskPanel(props: {
             answer={(passphrase, repeat) => answerConfirm(props.entry.id, a.part, a.use, a.way, passphrase, repeat)}
             onConfirmed={props.onConfirmed}
             onCancel={props.onCancel}
-            onUsePassphrase={props.onSwitch}
+            onUsePassphrase={a.canSwitch ? props.onSwitch : undefined}
             onUnavailable={props.onSwitch}
         />
     );

@@ -78,7 +78,7 @@ pub async fn begin(state: &Arc<AppState>, args: &Value) -> Result<Value, String>
     }
     let dir = dir()?;
     let now = now_ms_u64();
-    match way_for(args) {
+    match way_for(args, &dir) {
         Way::Password(_) => Ok(json!({
             "way": "password",
             "confirmed": false,
@@ -95,19 +95,33 @@ pub async fn begin(state: &Arc<AppState>, args: &Value) -> Result<Value, String>
 }
 
 /// What asks the person on Linux: the login password through PAM when it is available, else the Vault passphrase.
-/// The panel asks for the passphrase itself (`way: "passphrase"`) when the person chose it, or when PAM gave no answer.
+/// The passphrase is asked instead of an available password only when one is already set and the person chose it:
+/// choosing a first passphrase must not itself confirm them while the login password can be checked.
 enum Way {
     Password(&'static str),
     Passphrase,
 }
 
-fn way_for(args: &Value) -> Way {
-    if args.get("way").and_then(Value::as_str) != Some("passphrase") {
-        if let Ok(service) = password::availability() {
-            return Way::Password(service);
-        }
+/// Set once the system gave no answer about the login password: the way counts as unavailable until AgentMux restarts.
+static SYSTEM_GAVE_NO_ANSWER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The login password's service, when this way can be used now.
+fn password_service() -> Option<&'static str> {
+    if SYSTEM_GAVE_NO_ANSWER.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
     }
-    Way::Passphrase
+    password::availability().ok()
+}
+
+fn choose_way(wants_passphrase: bool, password_service: Option<&'static str>, passphrase_set: bool) -> Way {
+    match password_service {
+        Some(service) if !(wants_passphrase && passphrase_set) => Way::Password(service),
+        _ => Way::Passphrase,
+    }
+}
+
+fn way_for(args: &Value, dir: &std::path::Path) -> Way {
+    choose_way(args.get("way").and_then(Value::as_str) == Some("passphrase"), password_service(), passphrase::is_set(dir))
 }
 
 fn said(answer: Answer) -> Value {
@@ -139,7 +153,7 @@ pub async fn answer(state: &Arc<AppState>, args: &Value) -> Result<Value, String
     let typed = text_of(args, "passphrase");
     let repeat = text_of(args, "repeat");
     let _one = ANSWERING.lock().await;
-    if let Way::Password(service) = way_for(args) {
+    if let Way::Password(service) = way_for(args, &dir) {
         return answer_with_password(state, &dir, service, &typed, (id.as_str(), part.as_str(), action.as_str())).await;
     }
     let out = tokio::task::spawn_blocking(move || -> Result<Answer, String> {
@@ -182,6 +196,7 @@ async fn answer_with_password(state: &Arc<AppState>, dir: &std::path::Path, serv
             pam::Verdict::Locked => password::locked_by_system(&dir_owned, now).map(said),
             pam::Verdict::Unavailable(why) => {
                 tracing::warn!("[vault] the system gave no answer about the login password: {why}");
+                SYSTEM_GAVE_NO_ANSWER.store(true, std::sync::atomic::Ordering::Relaxed);
                 Ok(json!({ "confirmed": false, "unavailable": true }))
             }
         }
@@ -211,7 +226,10 @@ pub async fn status(_state: &Arc<AppState>, _args: &Value) -> Result<Value, Stri
     }
     let dir = dir()?;
     let now = now_ms_u64();
-    let password_way = password::availability();
+    let password_way = match password_service() {
+        Some(service) => Ok(service),
+        None => Err(password::availability().err().unwrap_or_else(|| "the system gave no answer about it".to_string())),
+    };
     Ok(json!({
         "way": if password_way.is_ok() { "password" } else { "passphrase" },
         "password_service": password_way.as_ref().ok(),
@@ -287,10 +305,14 @@ mod tests {
     }
 
     #[test]
-    fn the_passphrase_is_asked_when_the_person_chose_it_and_off_linux() {
-        assert!(matches!(way_for(&json!({ "way": "passphrase" })), Way::Passphrase));
-        #[cfg(not(target_os = "linux"))]
-        assert!(matches!(way_for(&json!({})), Way::Passphrase));
+    fn the_password_is_asked_when_it_can_be_checked_unless_a_set_passphrase_was_chosen() {
+        assert!(matches!(choose_way(false, Some("login"), true), Way::Password("login")));
+        assert!(matches!(choose_way(true, Some("login"), true), Way::Passphrase));
+        // Choosing a first passphrase does not stand in for the login password.
+        assert!(matches!(choose_way(true, Some("login"), false), Way::Password("login")));
+        // With no way to check the password, the passphrase is asked, and may be the first.
+        assert!(matches!(choose_way(false, None, false), Way::Passphrase));
+        assert!(matches!(choose_way(true, None, false), Way::Passphrase));
     }
 
     #[test]

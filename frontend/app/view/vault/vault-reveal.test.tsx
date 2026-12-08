@@ -381,6 +381,25 @@ describe("Reveal and Copy", () => {
             expect(vaultConfirmBegin).toHaveBeenLastCalledWith({ id: "card-company", part: "number", action: "revealed", label: "Company card", way: "passphrase" });
         });
 
+        it("offers no passphrase while the password is paused when none is set", async () => {
+            vaultConfirmBegin.mockResolvedValueOnce({ way: "password", confirmed: false, wait_secs: 900, passphrase_set: false });
+            await reveal();
+            expect((await screen.findByRole("alert")).textContent).toBe("Too many wrong answers. Wait 15 min to try again.");
+            expect(screen.queryByRole("button", { name: "Use my Vault passphrase instead" })).toBeNull();
+        });
+
+        it("shows a system line while it checks, and not the previous one on the next try", async () => {
+            asksPassword();
+            let resolveAnswer: (v: unknown) => void = () => {};
+            vaultConfirmAnswer.mockReturnValueOnce(new Promise((r) => (resolveAnswer = r)));
+            await reveal();
+            fireEvent.input(await screen.findByLabelText("Login password"), { target: { value: "not it at all" } });
+            fireEvent.click(confirmButton());
+            expect(await screen.findByText("Checking with your system…")).toBeTruthy();
+            resolveAnswer({ confirmed: false, wrong: true, free: 1, wait_secs: 0 });
+            await screen.findByRole("alert");
+        });
+
         it("asks the Vault passphrase instead when the system gives no answer", async () => {
             asksPassword();
             vaultConfirmBegin.mockResolvedValueOnce({ way: "passphrase", confirmed: false, set: true, wait_secs: 0 });
