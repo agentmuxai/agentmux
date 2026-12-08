@@ -111,7 +111,9 @@ export function applyOutcome(s: LoginState, outcome: ProviderLoginOutcome, linkC
             s.setError("Opened a terminal window, but no login was detected within 5 minutes.");
             break;
         case "terminal-unavailable":
-            s.setError("Couldn't start a browser login or open a terminal window on this platform.");
+            s.setError(
+                "Couldn't start a browser login or open a terminal window. The provider's CLI may also not be installed correctly (see the host log).",
+            );
             break;
     }
 }
