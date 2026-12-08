@@ -27,6 +27,11 @@ pub(crate) mod agent_takeover;
 mod pane_binding;
 mod pane_commands;
 pub(crate) mod people;
+// Read-only file and folder sharing (People PR 5): the serving core, with no transport yet, so nothing calls it.
+#[allow(dead_code)]
+pub(crate) mod people_editor;
+#[allow(dead_code)]
+pub(crate) mod people_editor_path;
 pub(crate) mod people_audit;
 mod agent_config_guard;
 mod editor_handlers;
