@@ -87,44 +87,8 @@ pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &Injec
 
     match outcome {
         crate::muxbus::relay::RelayOutcome::Queued { injection_id, target_in_account } => {
-            let request_id = injection_id.unwrap_or_default();
-            tracing::info!(
-                target = %req.target_agent,
-                injection_id = %request_id,
-                signed = carried.is_some(),
-                unsigned_reason,
-                // The relay answers with an `inj-w-` id when it kept a valid
-                // carried tuple; any other id means the message travels
-                // unsigned, including when it dropped a tuple as invalid.
-                cloud_kept_signature = request_id.starts_with("inj-w-"),
-                "cloud relay: queued for WAN delivery"
-            );
-            echo_jekt_to_sender_with_files(
-                state,
-                Some(source),
-                &req.target_agent,
-                &req.message,
-                &request_id,
-                None, // no receiver-side escalation to mirror: nobody has
-                None, // seen the message yet, so neither field is known
-                EchoTrust {
-                    delivery_tier: "wan",
-                    // Signing here is #2586's unbuilt WAN half: an outbound relay carries no proof
-                    // of sender identity, and claiming one would put a TRUST value on the marker
-                    // the receiver won't agree with.
-                    sig_verified: None,
-                    reagent_verified: None,
-                    lan_verified: None,
-                    channel_verified: None,
-                },
-                priority, req.files_delivery.as_ref(),
-            );
-            // Watched for the sender's sake: a message nobody picks up is reported, not forgotten
-            // (muxbus::relay_watch). The LAN peers go in the answer: the target is on none of them.
-            crate::muxbus::relay_watch::watch(state.reactive_handler, source, &req.target_agent, &request_id);
-            let peers = state.lan_discovery.get_instances().iter().map(crate::backend::lan::peer_words::describe_peer).collect();
-            let body = crate::server::name_resolution::with_did_you_mean(state, &req.target_agent, crate::muxbus::relay_watch::queued_answer(request_id.clone(), target_in_account, peers, now_unix_secs().max(0) as u64)).await;
-            CloudVerdict::Accepted(flow_notes::queued(state, req, &request_id, body))
+            let signing = (carried.is_some(), unsigned_reason);
+            CloudVerdict::Accepted(accepted(state, req, source, priority, injection_id, target_in_account, signing).await)
         }
         crate::muxbus::relay::RelayOutcome::Limited(plain) => {
             tracing::warn!(target = %req.target_agent, "cloud relay refused for a limit");
@@ -141,4 +105,55 @@ pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &Injec
             CloudVerdict::Skipped
         }
     }
+}
+
+/// The relay took the injection: the sender's echo, the watch on it, and the answer (`queued`). `signing`: whether it travels
+/// signed, and the reason when it does not. **Queued is not delivered** (see `try_cloud_relay`).
+async fn accepted(
+    state: &AppState,
+    req: &InjectionRequest,
+    source: &str,
+    priority: &str,
+    injection_id: Option<String>,
+    target_in_account: Option<bool>,
+    signing: (bool, &str),
+) -> serde_json::Value {
+    let request_id = injection_id.unwrap_or_default();
+    tracing::info!(
+        target = %req.target_agent,
+        injection_id = %request_id,
+        signed = signing.0,
+        unsigned_reason = signing.1,
+        // The relay answers with an `inj-w-` id when it kept a valid
+        // carried tuple; any other id means the message travels
+        // unsigned, including when it dropped a tuple as invalid.
+        cloud_kept_signature = request_id.starts_with("inj-w-"),
+        "cloud relay: queued for WAN delivery"
+    );
+    echo_jekt_to_sender_with_files(
+        state,
+        Some(source),
+        &req.target_agent,
+        &req.message,
+        &request_id,
+        None, // no receiver-side escalation to mirror: nobody has
+        None, // seen the message yet, so neither field is known
+        EchoTrust {
+            delivery_tier: "wan",
+            // Signing here is #2586's unbuilt WAN half: an outbound relay carries no proof
+            // of sender identity, and claiming one would put a TRUST value on the marker
+            // the receiver won't agree with.
+            sig_verified: None,
+            reagent_verified: None,
+            lan_verified: None,
+            channel_verified: None,
+        },
+        priority, req.files_delivery.as_ref(),
+    );
+    // Watched for the sender's sake: a message nobody picks up is reported, not forgotten
+    // (muxbus::relay_watch). The LAN peers go in the answer: the target is on none of them.
+    crate::muxbus::relay_watch::watch(state.reactive_handler, source, &req.target_agent, &request_id);
+    let peers = state.lan_discovery.get_instances().iter().map(crate::backend::lan::peer_words::describe_peer).collect();
+    let body = crate::server::name_resolution::with_did_you_mean(state, &req.target_agent, crate::muxbus::relay_watch::queued_answer(request_id.clone(), target_in_account, peers, now_unix_secs().max(0) as u64)).await;
+    flow_notes::queued(state, req, &request_id, body)
 }
