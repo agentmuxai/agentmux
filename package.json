@@ -108,7 +108,7 @@
         "hast-util-to-jsx-runtime": "^2.3.6",
         "html-to-image": "^1.11.13",
         "linkify-it": "^5.0.1",
-        "mermaid": "^12.3.0",
+        "mermaid": "^12.4.1",
         "pdfjs-dist": "^6.4.299",
         "qrcode": "^1.5.4",
         "rehype-raw": "^7.0.0",
