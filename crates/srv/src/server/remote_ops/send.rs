@@ -231,9 +231,21 @@ async fn post(state: &AppState, peer: &LanInstance, signed: &SignedRemoteOp) -> 
         Ok(resp) if resp.status().is_success() => resp.json::<RemoteOpResult>().await.unwrap_or_else(|e| RemoteOpResult::failed(&format!("that machine's answer was not understood: {e}"))),
         // A machine too old to have the route answers 404, or 405 when something else owns the path.
         Ok(resp) if matches!(resp.status(), reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::METHOD_NOT_ALLOWED) => RemoteOpResult::refused("peer_cannot_do_remote_ops"),
+        // A machine whose gate refused this one (a build before the refusal became a result) says why in the body.
+        Ok(resp) if resp.status() == reqwest::StatusCode::FORBIDDEN => refusal_in(resp.json::<Value>().await.ok()),
         Ok(resp) => RemoteOpResult::failed(&format!("that machine answered {}", resp.status())),
         Err(e) => RemoteOpResult::failed(&format!("couldn't reach that machine: {e}")),
     }
+}
+
+/// A 403 from the peer's gate: `{ "error": <sentence>, "reason": <name> }`. Shown as the refusal it is, with the sentence, not as "answered 403".
+fn refusal_in(body: Option<Value>) -> RemoteOpResult {
+    let said = body.as_ref().and_then(|b| b["error"].as_str()).filter(|e| !e.is_empty());
+    let Some(sentence) = said else { return RemoteOpResult::failed("that machine answered 403 Forbidden") };
+    let name = body.as_ref().and_then(|b| b["reason"].as_str()).filter(|r| !r.is_empty()).unwrap_or("refused");
+    let mut result = RemoteOpResult::refused(name);
+    result.result = json!({ "message": sentence });
+    result
 }
 
 /// `POST /api/v1/agent/remote/op`: backs the `host` argument of the MuxAPI tools. The agent is
@@ -249,4 +261,26 @@ pub(crate) async fn handle_agent_remote_op(
     };
     let result = call_as(&state, &slug, &uid, &req.host, &req.op, req.params, &req.reason).await;
     Json(json!(result)).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_403_with_a_reason_is_shown_as_the_refusal_it_is() {
+        let said = refusal_in(Some(json!({ "success": false, "error": "not paired with this machine: it unpaired this machine", "reason": "not_paired" })));
+        assert_eq!(said.refused_reason.as_deref(), Some("not_paired"));
+        assert_eq!(said.result["message"], "not paired with this machine: it unpaired this machine");
+        assert!(matches!(said.status, crate::server::remote_ops::op::OpStatus::Refused));
+    }
+
+    #[test]
+    fn a_403_with_no_sentence_stays_a_plain_answer() {
+        for body in [None, Some(json!({})), Some(json!({ "error": "" })), Some(json!("nope"))] {
+            let said = refusal_in(body);
+            assert!(matches!(said.status, crate::server::remote_ops::op::OpStatus::Failed));
+            assert_eq!(said.result["error"], "that machine answered 403 Forbidden");
+        }
+    }
 }

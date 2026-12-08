@@ -316,6 +316,7 @@ export const cefApprovals: ApprovalHostApi = {
     rememberedSignins: (args) => invokeCommand("credential_remembered", args),
     vault: (op, args) => invokeCommand("vault_op", { ...args, op }),
     google: (op, args) => invokeCommand("google_op", { ...args, op }),
+    lanPairing: (args) => invokeCommand("lan_pairing_op", args),
     vaultReveal: (args) => invokeCommand("vault_reveal", args),
     vaultCopy: (args) => invokeCommand("vault_copy", args),
     vaultConfirmBegin: (args) => invokeCommand("vault_confirm_begin", args),

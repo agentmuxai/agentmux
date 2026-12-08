@@ -18,7 +18,8 @@ export interface PaneVoiceHandle {
 export interface VoiceSetupGap {
     /** The pane whose mic was asked for. */
     blockId: string | null;
-    /** `groq-key`, `whisper-cli` or `whisper-model`; `off` when voice input is switched off. */
+    /** `groq-key`, `whisper-cli` or `whisper-model`; `off` when voice input is switched off; `groq-key-refused` once
+     *  Groq has refused the key; `groq-rate-limited`, `groq-unavailable` or `groq-network` for a transcription that failed. */
     missing: string;
     /** srv's own sentence for it. */
     detail: string | null;

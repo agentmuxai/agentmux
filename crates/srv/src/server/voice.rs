@@ -67,6 +67,7 @@ pub(super) async fn handle_voice_transcribe(
     }
     let engine = resolve_engine(&settings);
 
+    let mut identity = None;
     let result = if engine == "whisper-local" {
         transcribe_local_whisper(body, lang.as_deref(), &settings).await
     } else {
@@ -74,14 +75,33 @@ pub(super) async fn handle_voice_transcribe(
         let (keyed, store) = (settings.clone(), state.identity_store.clone());
         let key = tokio::task::spawn_blocking(move || groq_key(&keyed, Some(&store))).await.unwrap_or(GroqKey::Gone);
         match key {
-            GroqKey::Found(key) => transcribe_groq(&key, body, &mime, lang.as_deref()).await,
+            GroqKey::Found(key) => {
+                identity = Some(key_identity(&env_groq_key(), &settings, Some(&state.identity_store)));
+                // A plain key in the file (put there after the start-up move) goes into the Vault now.
+                if settings_str(&settings, GROQ_SETTING).is_some_and(|v| vault::setting_key::entry_of(&v).is_none()) {
+                    move_plain_key_soon(&state.identity_store);
+                }
+                transcribe_groq(&key, body, &mime, lang.as_deref()).await
+            }
             GroqKey::Gone => Err(NotConfigured(GROQ_GONE.to_string())),
             GroqKey::Unset => Err(NotConfigured(GROQ_NOT_CONFIGURED.to_string())),
         }
     };
 
     match result {
-        Ok(text) => Json(json!({ "text": text })).into_response(),
+        Ok(text) => {
+            if let Some(identity) = identity {
+                forget_refused(identity);
+            }
+            Json(json!({ "text": text })).into_response()
+        }
+        Err(Failed { code, msg }) => {
+            // A refused key stays refused until the setting or the entry changes: the next click is told at once.
+            if let (Some(identity), "key-refused") = (identity, code) {
+                remember_refused(identity);
+            }
+            (StatusCode::BAD_GATEWAY, Json(json!({ "error": msg, "code": code }))).into_response()
+        }
         Err(NotConfigured(msg)) => {
             // Mirrors the frontend's `service-not-allowed` UX (#1603): voice
             // isn't usable in this build/config yet.
@@ -104,6 +124,11 @@ fn voice_off(settings: &Option<serde_json::Value>) -> bool {
 
 const GROQ_NOT_CONFIGURED: &str = "Groq backend not configured — choose a Vault key for it in Settings > Recording \
      (add one to the Vault there), or set the AGENTMUX_GROQ_API_KEY environment variable";
+/// What a refused key says, and where to fix it: the pane links its own words to the setting.
+const GROQ_KEY_REFUSED: &str = "Voice input: Groq refused the key. Choose a valid key in Settings > Recording";
+const GROQ_RATE_LIMITED: &str = "Voice input: Groq is limiting requests right now. Try again in a minute";
+const GROQ_UNAVAILABLE: &str = "Voice input: Groq is not answering. Try again shortly";
+const GROQ_NETWORK: &str = "Voice input: could not reach Groq. Check the network connection";
 const GROQ_GONE: &str = "The Vault key chosen for voice input is not there, is not an API key, or was not allowed for voice input — choose it again in \
      Settings > Recording, or set the AGENTMUX_GROQ_API_KEY environment variable";
 
@@ -143,7 +168,7 @@ fn setup_gap(settings: &Option<serde_json::Value>, engine: &str, store: Option<&
 
 fn setup_gap_with(groq_env: Option<String>, settings: &Option<serde_json::Value>, engine: &str, store: Option<&crate::backend::storage::store::Store>) -> Option<SetupGap> {
     let gap = |missing, error: SttError| {
-        let (NotConfigured(error) | Upstream(error)) = error;
+        let (NotConfigured(error) | Upstream(error) | Failed { msg: error, .. }) = error;
         Some(SetupGap { missing, error })
     };
     if voice_off(settings) {
@@ -151,7 +176,11 @@ fn setup_gap_with(groq_env: Option<String>, settings: &Option<serde_json::Value>
     }
     if engine != "whisper-local" {
         // The Vault entry is looked for, never opened: the status runs whenever the mic is clicked.
+        let groq_env_again = groq_env.clone();
         return match groq_key_state_with(groq_env, settings, store) {
+            GroqKeyState::Ready if is_refused(key_identity(&groq_env_again, settings, store)) => {
+                gap("groq-key-refused", Failed { code: "key-refused", msg: GROQ_KEY_REFUSED.to_string() })
+            }
             GroqKeyState::Ready => None,
             GroqKeyState::Gone => gap("groq-key", NotConfigured(GROQ_GONE.to_string())),
             GroqKeyState::Unset => gap("groq-key", NotConfigured(GROQ_NOT_CONFIGURED.to_string())),
@@ -185,8 +214,11 @@ fn log_not_configured(msg: &str) {
 enum SttError {
     NotConfigured(String),
     Upstream(String),
+    /// The hosted engine could not do it, in a way a person can act on: `code` says which (`key-refused`, `rate-limited`,
+    /// `unavailable`, `network`) and `msg` is the short line for the pane. The pane words it by the code.
+    Failed { code: &'static str, msg: String },
 }
-use SttError::{NotConfigured, Upstream};
+use SttError::{Failed, NotConfigured, Upstream};
 
 // ── Config resolution (server-side only) ────────────────────────────────────
 
@@ -253,6 +285,57 @@ fn env_groq_key() -> Option<String> {
     (!k.is_empty()).then_some(k)
 }
 
+/// How long a refused key is remembered. After it the next click records again and Groq is asked once more, so a key
+/// the person fixed on Groq's side (not in AgentMux) works again without a restart.
+const REFUSED_FOR: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// The keys Groq refused: a number made from what names the key (the environment's key, or the setting and, for a Vault
+/// entry, when it was last changed), never the key. Changing the setting or the entry changes the number, so the memory
+/// ends by itself.
+static REFUSED: std::sync::Mutex<Vec<(u64, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+
+fn key_identity(env: &Option<String>, settings: &Option<serde_json::Value>, store: Option<&crate::backend::storage::store::Store>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    match env {
+        Some(k) => ("env", k.as_str()).hash(&mut h),
+        None => {
+            let set = settings_str(settings, GROQ_SETTING).unwrap_or_default();
+            match (vault::setting_key::entry_of(&set), store) {
+                (Some(id), Some(store)) => ("vault", id, vault::setting_key::stamp(store, id)).hash(&mut h),
+                _ => ("setting", set.as_str()).hash(&mut h),
+            }
+        }
+    }
+    h.finish()
+}
+
+fn remember_refused(identity: u64) {
+    let mut at = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
+    at.retain(|(i, when)| *i != identity && when.elapsed() < REFUSED_FOR);
+    at.push((identity, std::time::Instant::now()));
+}
+
+fn forget_refused(identity: u64) {
+    REFUSED.lock().unwrap_or_else(|e| e.into_inner()).retain(|(i, _)| *i != identity);
+}
+
+fn is_refused(identity: u64) -> bool {
+    REFUSED.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(i, when)| *i == identity && when.elapsed() < REFUSED_FOR)
+}
+
+/// Moves a plain key left in settings.json into the Vault, at most once in a while (it reads the file itself).
+fn move_plain_key_soon(store: &std::sync::Arc<crate::backend::storage::store::Store>) {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = agentmux_common::time::now_secs_u64();
+    let before = LAST.load(std::sync::atomic::Ordering::Relaxed);
+    if before != 0 && now.saturating_sub(before) < 300 {
+        return;
+    }
+    LAST.store(now, std::sync::atomic::Ordering::Relaxed);
+    crate::bootstrap::background::move_voice_key_into_vault(store);
+}
+
 enum GroqKeyState {
     Ready,
     Gone,
@@ -305,12 +388,12 @@ fn mime_ext(mime: &str) -> &'static str {
 }
 
 /// POST the audio to Groq's OpenAI-compatible transcription endpoint.
-async fn transcribe_groq(
-    key: &str,
-    audio: Bytes,
-    mime: &str,
-    lang: Option<&str>,
-) -> Result<String, SttError> {
+async fn transcribe_groq(key: &str, audio: Bytes, mime: &str, lang: Option<&str>) -> Result<String, SttError> {
+    transcribe_groq_at(GROQ_TRANSCRIBE_URL, key, audio, mime, lang).await
+}
+
+/// `transcribe_groq` against `url` (a server of the tests' own).
+async fn transcribe_groq_at(url: &str, key: &str, audio: Bytes, mime: &str, lang: Option<&str>) -> Result<String, SttError> {
     let part = reqwest::multipart::Part::bytes(audio.to_vec())
         .file_name(format!("audio.{}", mime_ext(mime)))
         .mime_str(mime)
@@ -324,13 +407,10 @@ async fn transcribe_groq(
         form = form.text("language", l.to_string());
     }
 
-    let resp = crate::http_client::client()
-        .post(GROQ_TRANSCRIBE_URL)
-        .bearer_auth(key)
-        .multipart(form)
-        .send()
-        .await
-        .map_err(|e| Upstream(format!("request failed: {e}")))?;
+    let resp = crate::http_client::client().post(url).bearer_auth(key).multipart(form).send().await.map_err(|e| {
+        tracing::warn!(target: "voice", "the request to Groq failed: {e}");
+        Failed { code: "network", msg: GROQ_NETWORK.to_string() }
+    })?;
 
     let status = resp.status();
     let text_body = resp
@@ -340,7 +420,13 @@ async fn transcribe_groq(
 
     if !status.is_success() {
         let snippet: String = text_body.chars().take(300).collect();
-        return Err(Upstream(format!("groq {}: {}", status.as_u16(), snippet)));
+        tracing::warn!(target: "voice", "transcription failed: groq {}: {snippet}", status.as_u16());
+        return Err(match status.as_u16() {
+            401 | 403 => Failed { code: "key-refused", msg: GROQ_KEY_REFUSED.to_string() },
+            429 => Failed { code: "rate-limited", msg: GROQ_RATE_LIMITED.to_string() },
+            500..=599 => Failed { code: "unavailable", msg: format!("{GROQ_UNAVAILABLE} (error {})", status.as_u16()) },
+            n => Upstream(format!("groq {n}: {snippet}")),
+        });
     }
 
     let v: serde_json::Value =
@@ -688,5 +774,96 @@ mod tests {
         assert_eq!(resolve_engine(&None), "groq");
         let s = serde_json::json!({ "voice:engine": "whisper-local" });
         assert_eq!(resolve_engine(&Some(s)), "whisper-local");
+    }
+
+    // ── Groq refusals (#49549) ──────────────────────────────────────────────────
+
+    /// A server on a free local port that answers every request with `status` and `body`, and returns its URL.
+    async fn answer_with(status: u16, body: &'static str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    // Read what the client sent (the head and its length of body), then answer.
+                    let mut got = Vec::new();
+                    let mut buf = [0u8; 8192];
+                    let mut want: Option<usize> = None;
+                    loop {
+                        let n = match tokio::time::timeout(std::time::Duration::from_millis(300), socket.read(&mut buf)).await {
+                            Ok(Ok(n)) if n > 0 => n,
+                            _ => break,
+                        };
+                        got.extend_from_slice(&buf[..n]);
+                        let text = String::from_utf8_lossy(&got).to_string();
+                        if let Some(end) = text.find("\r\n\r\n") {
+                            let head = text[..end].to_lowercase();
+                            let len = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok());
+                            want = Some(end + 4 + len.unwrap_or(0));
+                        }
+                        if want.is_some_and(|w| got.len() >= w) {
+                            break;
+                        }
+                    }
+                    let reply = format!("HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                    let _ = socket.write_all(reply.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+        url
+    }
+
+    async fn groq_says(status: u16, body: &'static str, key: &str) -> Result<String, SttError> {
+        let url = answer_with(status, body).await;
+        transcribe_groq_at(&url, key, Bytes::from_static(b"audio"), "audio/webm", None).await
+    }
+
+    /// Groq refusing the key is said as that, with where to fix it, never as an empty result or a generic failure.
+    #[tokio::test]
+    async fn a_refused_key_says_so_and_names_the_setting_that_fixes_it() {
+        for status in [401, 403] {
+            let Err(Failed { code, msg }) = groq_says(status, "{\"error\":{\"message\":\"Invalid API Key\"}}", "gsk_secret_for_the_refusal_test").await else {
+                panic!("{status} did not fail as a refusal")
+            };
+            assert_eq!(code, "key-refused", "{status}");
+            assert!(msg.contains("Groq refused the key") && msg.contains("Settings > Recording"), "{msg}");
+            assert!(!msg.contains("gsk_secret"), "the key is never in what the pane is told: {msg}");
+        }
+    }
+
+    /// The other failures each have their own short line, and a good answer is still the text.
+    #[tokio::test]
+    async fn a_busy_down_or_unreachable_groq_each_has_its_own_line() {
+        let Err(Failed { code, msg }) = groq_says(429, "{}", "gsk_a").await else { panic!("429") };
+        assert_eq!((code, msg.contains("limiting requests")), ("rate-limited", true), "{msg}");
+        let Err(Failed { code, msg }) = groq_says(503, "{}", "gsk_a").await else { panic!("503") };
+        assert_eq!((code, msg.contains("503")), ("unavailable", true), "{msg}");
+        // A port nobody listens on.
+        let closed = { std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap() };
+        let Err(Failed { code, msg }) = transcribe_groq_at(&format!("http://{closed}/"), "gsk_a", Bytes::from_static(b"a"), "audio/webm", None).await else { panic!("no server") };
+        assert_eq!((code, msg.contains("network")), ("network", true), "{msg}");
+        let Ok(text) = groq_says(200, "{\"text\":\" hello there \"}", "gsk_a").await else { panic!("200") };
+        assert_eq!(text, "hello there");
+    }
+
+    /// Once Groq has refused a key the status says so at the next click, before recording, until the setting changes.
+    #[test]
+    fn a_refused_key_is_reported_by_the_status_until_the_setting_changes() {
+        if !env_is_clean() {
+            return;
+        }
+        let refused = setting("gsk_a_key_groq_refused_in_this_test");
+        remember_refused(key_identity(&None, &refused, None));
+        let gap = setup_gap_with(None, &refused, "groq", None).expect("a refused key is a gap");
+        assert_eq!(gap.missing, "groq-key-refused");
+        assert!(gap.error.contains("Groq refused the key") && gap.error.contains("Settings > Recording"), "{}", gap.error);
+        assert!(!gap.error.contains("gsk_a_key"), "the key is never said");
+        // Another key in the setting is asked about again.
+        assert_eq!(setup_gap_with(None, &setting("gsk_another_key_not_refused"), "groq", None), None);
+        // A good answer from the key clears it.
+        forget_refused(key_identity(&None, &refused, None));
+        assert_eq!(setup_gap_with(None, &refused, "groq", None), None);
     }
 }

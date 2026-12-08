@@ -802,6 +802,32 @@ describe("posting an utterance", () => {
         expect(handle.appendFinal).not.toHaveBeenCalled();
     });
 
+    it("says a refused key in the pane, stops the mic and does not leave an empty ellipsis (#49549)", async () => {
+        const said = "Voice input: Groq refused the key. Choose a valid key in Settings > Recording";
+        fetchMock.mockImplementationOnce(async () => failJson(502, { error: said, code: "key-refused" }));
+        const { session, handle } = await utter();
+        expect(session.notSetUp!()).toEqual({ blockId: "blk", missing: "groq-key-refused", detail: said });
+        expect(session.lastErrorDetail()).toBe(said);
+        expect(session.isListening()).toBe(false);
+        expect(tracks.every((t) => t.stop.mock.calls.length === 1)).toBe(true);
+        // The placeholder is cleared (once by the answer, once by the stop), never left behind.
+        expect(handle.setInterim.mock.calls.map((c) => c[0])).toEqual(["…", "", ""]);
+        expect(handle.appendFinal).not.toHaveBeenCalled();
+        // A pane with no notice of its own gets the toast, once.
+        expect(errors).toHaveBeenCalledTimes(1);
+        expect(errors).toHaveBeenCalledWith("not-configured");
+    });
+
+    it("gives each other Groq failure its own gap: busy, not answering, not reachable", async () => {
+        for (const [code, missing] of [["rate-limited", "groq-rate-limited"], ["unavailable", "groq-unavailable"], ["network", "groq-network"]]) {
+            errors.mockReset();
+            fetchMock.mockImplementationOnce(async () => failJson(502, { error: `Voice input: ${code}`, code }));
+            const { session } = await utter();
+            expect(session.notSetUp!()?.missing).toBe(missing);
+            expect(session.isListening()).toBe(false);
+        }
+    });
+
     it("has no detail when the error body isn't readable or has no message", async () => {
         const { session } = await listen(true);
         fetchMock.mockImplementationOnce(async () => ({

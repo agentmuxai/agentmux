@@ -204,6 +204,28 @@ fn a_sweep_removes_the_session_the_store_holds_and_keeps_the_current_one() {
     assert!(!e.file(SID1).exists() && e.file(SID2).exists());
 }
 
+/// Only a Claude session file is proven against the store (its records are what `transcript::provider` reads), so a
+/// session of any other harness is never swept: the file stays whatever the store holds, and a harness added later is
+/// left alone until its own proof exists. One run per registered harness.
+#[test]
+fn a_session_of_a_harness_other_than_claude_is_never_swept() {
+    let others: Vec<&str> = crate::backend::providers::all_providers().map(|p| p.id).filter(|id| *id != "claude").collect();
+    assert!(others.len() >= 8, "every harness but Claude is in the registry: {others:?}");
+    for id in others {
+        let e = Env::new();
+        let a = e.start_as(id, 1_000, SID1, &e.config);
+        e.end(&a, 2_000);
+        e.start_as(id, 3_000, SID2, &e.config);
+        e.put(SID1, "the harness's own record of an ended session");
+        e.put(SID2, "current");
+        e.store(&format!("agent:{DEF}:current"), SID1, "the harness's own record of an ended session");
+        assert!(e.ended(&on(7), later()).is_empty(), "{id}: its sessions are not looked at");
+        let r = sweep(&e.fs, &e.roots, &on(60), later(), &e.admit);
+        assert_eq!((r.ended, r.removed_files, r.imported_records, r.failed), (0, 0, 0, 0), "{id}");
+        assert!(e.file(SID1).exists() && e.file(SID2).exists(), "{id}: nothing was removed");
+    }
+}
+
 #[test]
 fn a_conversation_that_was_archived_still_proves_the_session() {
     let e = Env::new();
