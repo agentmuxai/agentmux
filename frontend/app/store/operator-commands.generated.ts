@@ -395,6 +395,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "people.rename",
     "people.restore",
     "people.revoke",
+    "people.shared",
     "people.split",
     "pins.adopt",
     "pins.ask.answer",

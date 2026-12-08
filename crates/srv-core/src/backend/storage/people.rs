@@ -388,6 +388,17 @@ impl Store {
         Ok(rows)
     }
 
+    /// Who a thing is shared with now: the person ids with a live grant on exactly this `kind` and `ref`, oldest
+    /// grant first. A person who is no longer one of your people is not listed.
+    pub fn people_with(&self, kind: &str, r#ref: &str) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT s.person_id FROM db_people_share s JOIN db_people_person p ON p.person_id = s.person_id              WHERE s.kind = ?1 AND s.ref = ?2 AND s.revoked_ms IS NULL ORDER BY s.granted_ms, s.person_id",
+        )?;
+        let rows = stmt.query_map(params![kind, r#ref], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
     /// The agents of yours a person may message (the LAN spec's per-person list of shared agents).
     pub fn people_agents(&self, person_id: &str) -> Result<Vec<String>, StoreError> {
         Ok(self.people_shares(person_id)?.into_iter().filter(|s| s.kind == "agent_message").map(|s| s.r#ref).collect())

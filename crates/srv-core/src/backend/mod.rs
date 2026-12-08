@@ -233,6 +233,8 @@ pub mod sampler;
 // The commit attribution that uses it is Windows-only; the logic is tested everywhere.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub mod own_instance;
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub mod commit_owner;
 pub mod stall_load;
 pub mod stall_watch;
 pub mod thread_roles;

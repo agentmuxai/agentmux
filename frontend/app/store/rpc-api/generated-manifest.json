@@ -2283,6 +2283,10 @@
         {
             "command": "people.audit_preview",
             "method": "PeopleAuditPreviewCommand"
+        },
+        {
+            "command": "people.shared",
+            "method": "PeopleSharedCommand"
         }
     ]
 }

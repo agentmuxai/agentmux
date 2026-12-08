@@ -708,6 +708,7 @@ pub(crate) async fn run_windows(
     // (docs/retro/retro-subagent-backfill-storm-oom-2026-07-17.md).
     let mut srv_oom_restarts: Vec<std::time::Instant> = Vec::new();
     let mut srv_recycle_kill = false;
+    let mut host_give_up_at: Option<tokio::time::Instant> = None;
     // SPEC_LAUNCHER_TEARDOWN_BACKSTOP_2026_07_11 Phase 1 — observe-only
     // UI-thread liveness prober. Low rate (60s); the first tick is delayed
     // a full interval so a booting host (whose UI thread isn't pumping yet
@@ -915,7 +916,8 @@ pub(crate) async fn run_windows(
                     }
                 }
             }
-            host_status = host_child.wait() => {
+            host_status = crate::host_stop_wait::wait_host(&mut host_child, host_give_up_at) => {
+                host_give_up_at = None;
                 // SPEC_LAUNCHER_TEARDOWN_BACKSTOP Phase 2 — the host exiting
                 // (cleanly, crashing, or recycled) always stands the armed
                 // teardown down: an Armed machine's whole premise is "the
@@ -936,7 +938,7 @@ pub(crate) async fn run_windows(
                         break 1;
                     }
                 };
-                if code == 0 && crate::host_quit::finished(&state).await {
+                if code == 0 && crate::host_quit::finished(&state).await && !crate::host_stop_wait::lost_to_old_host() {
                     log("CEF host exited cleanly (code 0) — shutting down");
                     break 0;
                 }
@@ -1129,6 +1131,10 @@ pub(crate) async fn run_windows(
                         }
                         restart_splash_seq += 1;
                         splash_event_name = respawn_splash_for_restart(&dir_hash, restart_splash_seq, &startup_sink);
+                        tokio::select! {
+                            _ = crate::host_stop_wait::until_old_host_gone() => {}
+                            _ = crate::host_quit::forced() => break 0,
+                        }
                         match spawn_host_supervised(
                             real_exe,
                             args,
@@ -1325,6 +1331,8 @@ pub(crate) async fn run_windows(
                         // supervised restart (next select iteration) spawns
                         // the replacement against the rebound `srv_result`.
                         srv_recycle_kill = true;
+                        crate::host_restart::begin();
+                        host_give_up_at = Some(tokio::time::Instant::now() + crate::host_stop_wait::REPLACE_AFTER);
                         log(&format!("recycling the host (pid {:?}): kill requested: {:?}", host_child.id(), host_child.start_kill()));
                     }
                     Err(e) => {

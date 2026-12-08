@@ -855,6 +855,7 @@ pub(crate) async fn run_unix(
                 // its profile, SIGKILL if it hasn't stopped in time); the host arm starts the next
                 // one against `srv.result`.
                 srv_recycle_kill = true;
+                crate::host_restart::begin();
                 crate::host_spawn::kill_process_group_gracefully(&host_child);
                 host_kill_at = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(1500));
             }

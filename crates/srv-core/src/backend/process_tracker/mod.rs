@@ -30,6 +30,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 pub mod ancestry;
+pub mod memory_limit;
 pub mod registry;
 
 #[cfg(windows)]
@@ -183,6 +184,21 @@ pub trait TrackerHandle: Send + Sync {
     /// See `docs/analysis/ANALYSIS_SRV_HTTP_STALL_IO_DRIVER_STARVATION_2026_09_26.md` §8.3.
     fn set_below_normal_priority(&self, _on: bool) -> Result<(), String> {
         Ok(())
+    }
+
+    /// Cap the memory all of this tree's processes may use together, in bytes
+    /// (`None` lifts the cap). Past it a process's allocation fails inside that
+    /// process, so a runaway build fails inside its own tree. Windows only for
+    /// now (a Job Object memory limit); a no-op elsewhere.
+    fn set_memory_limit(&self, _limit_bytes: Option<u64>) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// `(peak, limit)` in bytes when the tree's peak use has reached its memory
+    /// limit, so something in it was probably refused memory. `None` otherwise,
+    /// and where there is no limit.
+    fn memory_limit_reached(&self) -> Option<(u64, u64)> {
+        None
     }
 
     /// Ask every member to exit (SIGTERM): the graceful step a teardown

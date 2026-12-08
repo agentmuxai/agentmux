@@ -58,6 +58,11 @@ async fn the_window_shares_lists_and_stops_sharing() {
     h.call(COMMAND_PEOPLE_GRANT, json!({ "person_id": SAM, "kind": "agent_message", "ref": "agent-1", "mode": "message" })).await.unwrap();
     assert!(h.state.work_store.people_may(SAM, "kanban_board", "board-a", "read"));
 
+    let who = h.call(COMMAND_PEOPLE_SHARED, json!({ "kind": "kanban_board", "ref": "board-a" })).await.unwrap();
+    assert_eq!(who["people"], json!([SAM]));
+    let nobody = h.call(COMMAND_PEOPLE_SHARED, json!({ "kind": "kanban_board", "ref": "board-b" })).await.unwrap();
+    assert_eq!(nobody["people"], json!([]));
+
     let got = h.call(COMMAND_PEOPLE_GET, json!({ "person_id": SAM })).await.unwrap();
     assert_eq!(got["person"]["you_share"], 2);
     assert_eq!(got["shares"].as_array().unwrap().len(), 2);
@@ -107,6 +112,7 @@ async fn an_agent_connection_changes_nothing_and_an_unproven_one_neither() {
         for (command, data) in [
             (COMMAND_PEOPLE_LIST, json!(null)),
             (COMMAND_PEOPLE_GET, json!({ "person_id": SAM })),
+            (COMMAND_PEOPLE_SHARED, json!({ "kind": "atlas", "ref": "*" })),
             (COMMAND_PEOPLE_GRANT, json!({ "person_id": SAM, "kind": "atlas", "ref": "*", "mode": "read" })),
             (COMMAND_PEOPLE_REVOKE, share("atlas", "*")),
             (COMMAND_PEOPLE_RESTORE, share("atlas", "*")),
