@@ -169,9 +169,8 @@ export function createAgentFooter(props: AgentFooterProps) {
     onMount(() => restoreDraftOnMount(c));
 
     useComposerVoiceHandle(props.viewModel, () => textareaRef, () => {
-        handleSend(c);
-        // The box is empty only when the message went: a send that was refused keeps its hint ("still working").
-        if (textareaRef && textareaRef.value === "") showSendHint("Sent by voice");
+        // Only a message that went is said to have: an empty box, or a send held back, keeps its own hint.
+        if (handleSend(c)) showSendHint("Sent by voice");
     });
     useComposerFocusHandle(props.viewModel, () => textareaRef);
 
