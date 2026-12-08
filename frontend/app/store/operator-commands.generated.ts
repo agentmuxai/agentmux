@@ -30,6 +30,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "agent.list",
     "agent.model.panel",
     "agent.model.switch",
+    "agent.modelChoice",
     "agent.move-here",
     "agent.move-status",
     "agent.move-to-computer",

@@ -2085,6 +2085,10 @@
             "opts": "{ timeout: 120000, ...opts }"
         },
         {
+            "command": "agent.modelChoice",
+            "method": "AgentModelChoiceCommand"
+        },
+        {
             "command": "agent.spend",
             "method": "AgentSpendCommand"
         },

@@ -154,7 +154,7 @@ async fn a_session_that_cannot_take_the_asked_model_says_so_in_the_pane() {
     let store = std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
     let mut block = crate::backend::obj::Block { oid: block_id.clone(), ..Default::default() };
     block.meta.insert("agentProvider".into(), json!("grok"));
-    block.meta.insert(harness_options::CHOICE_META_KEY.into(), json!({ "model": "ollama/llama3" }));
+    block.meta.insert(harness_options::CHOICE_META_KEY.into(), json!({ "model": "gpt-5" }));
     store.insert(&mut block).unwrap();
     let c = AcpController::new("tab".into(), block_id.clone(), None, None, None, None);
     let (tx, _rx) = mpsc::channel(32);
@@ -171,6 +171,128 @@ async fn a_session_that_cannot_take_the_asked_model_says_so_in_the_pane() {
     crate::backend::wcore::object_meta::update_object_meta(&store, &format!("block:{block_id}"), &update).unwrap();
     r.handle_line(grok_rows()[0].clone());
     assert!(!crate::backend::reactive::held_notes::holds(&block_id, MODEL_FALLBACK_NOTE_KEY), "the harness lists it now: no warning");
+}
+
+/// A local model is told apart from a hosted one by its provider prefix or an endpoint in the value (#49491).
+#[test]
+fn a_local_model_is_recognized_by_its_provider_or_endpoint() {
+    for local in [
+        "ollama/llama3",
+        "OLLAMA/qwen2.5",
+        "lmstudio/qwen",
+        "lm-studio/x",
+        "llamacpp/mistral",
+        "local/phi",
+        "http://localhost:11434/v1",
+        "http://127.0.0.1:1234",
+        "http://[::1]:8080",
+    ] {
+        assert!(model_is_local(local), "{local}");
+    }
+    for hosted in ["grok-4.7", "gpt-5", "deepseek-v4-flash", ""] {
+        assert!(!model_is_local(hosted), "{hosted}");
+    }
+}
+
+fn grok_options() -> harness_options::Options {
+    harness_options::options_of(&json!([{
+        "id": "model", "category": "model", "currentValue": "grok-4.7",
+        "options": [{"value": "grok-4.7", "name": "Grok 4.7"}, {"value": "grok-4.6", "name": "Grok 4.6"}]
+    }]))
+}
+
+/// Only a local model the harness would replace with a hosted one is held for the person: a listed model is switched to,
+/// a hosted-to-hosted mismatch keeps the note, and a harness already running a local model is left alone.
+#[test]
+fn only_a_local_model_the_harness_would_replace_is_held_for_a_choice() {
+    let options = grok_options();
+    let held = local_to_hosted_fallback(&json!({ "model": "ollama/llama3" }), &options).expect("a choice to make");
+    assert_eq!((held.asked.as_str(), held.hosted.as_str()), ("ollama/llama3", "Grok 4.7"));
+    assert!(local_to_hosted_fallback(&json!({ "model": "grok-4.6" }), &options).is_none(), "the harness lists it: it is switched to");
+    assert!(local_to_hosted_fallback(&json!({ "model": "grok-9" }), &options).is_none(), "a hosted mismatch keeps the note");
+    assert!(local_to_hosted_fallback(&json!({}), &options).is_none(), "nothing was asked for");
+    let local_running = harness_options::options_of(&json!([{
+        "id": "model", "category": "model", "currentValue": "localhost:11434/llama3",
+        "options": [{"value": "http://127.0.0.1:11434/v1", "name": "Local Llama"}]
+    }]));
+    assert!(local_to_hosted_fallback(&json!({ "model": "ollama/llama3" }), &local_running).is_none(), "the harness runs a local model itself");
+}
+
+/// A pane with a local model asked for and a hosted one the harness runs; the reader sees the session open for it.
+fn local_choice_setup() -> (
+    AcpController,
+    AcpStdoutReader,
+    mpsc::Receiver<String>,
+    std::sync::Arc<crate::backend::storage::store::Store>,
+    String,
+) {
+    let block_id = uuid::Uuid::new_v4().to_string();
+    let store = std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    let bus = std::sync::Arc::new(crate::backend::eventbus::EventBus::new());
+    let mut block = crate::backend::obj::Block { oid: block_id.clone(), ..Default::default() };
+    block.meta.insert("agentProvider".into(), json!("grok"));
+    block.meta.insert(harness_options::CHOICE_META_KEY.into(), json!({ "model": "ollama/llama3" }));
+    store.insert(&mut block).unwrap();
+    let c = AcpController::new("tab".into(), block_id.clone(), None, Some(bus.clone()), Some(store.clone()), None);
+    let (tx, rx) = mpsc::channel(32);
+    c.set_session_for_test(tx, "sess-1");
+    c.inner.lock().unwrap().pending_prompt = Some("hello".into());
+    let mut r = reader_of(&c);
+    r.block_id_stdout = block_id.clone();
+    r.mstore_clone = Some(store.clone());
+    r.event_bus_clone = Some(bus);
+    (c, r, rx, store, block_id)
+}
+
+fn model_choice_meta(store: &crate::backend::storage::store::Store, block_id: &str) -> serde_json::Value {
+    store
+        .must_get::<crate::backend::obj::Block>(block_id)
+        .unwrap()
+        .meta
+        .get(MODEL_CHOICE_META_KEY)
+        .cloned()
+        .unwrap_or(serde_json::Value::Null)
+}
+
+/// A local model the harness cannot run holds the first prompt: nothing is sent, the pane is told both models, and the
+/// person's "Use hosted" sends it on the hosted model (#49491).
+#[tokio::test]
+async fn a_local_to_hosted_fallback_holds_the_first_prompt_until_the_person_accepts_the_hosted_model() {
+    let (c, r, mut rx, store, block_id) = local_choice_setup();
+    r.handle_line(grok_rows()[0].clone());
+    let held = c.inner.lock().unwrap().pending_model_choice.clone().expect("a held choice");
+    assert_eq!((held.asked.as_str(), held.hosted.as_str()), ("ollama/llama3", "Grok 4.7"));
+    assert!(rx.try_recv().is_err(), "nothing is sent while the choice is open");
+    assert_eq!(model_choice_meta(&store, &block_id), json!({ "asked": "ollama/llama3", "hosted": "Grok 4.7" }));
+    assert!(!crate::backend::reactive::held_notes::holds(&block_id, MODEL_FALLBACK_NOTE_KEY), "the panel says it, not a note");
+    assert_eq!(c.submit_input(BlockInputUnion::data(b"typed".to_vec())).unwrap(), SendOutcome::Deferred, "a message typed meanwhile waits too");
+    assert!(rx.try_recv().is_err());
+
+    assert!(c.resolve_model_choice(true).unwrap(), "the held prompt goes to the hosted model");
+    let sent: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+    assert_eq!(sent["method"], "session/prompt");
+    let text = sent["params"].to_string();
+    assert!(text.contains("hello") && text.contains("typed"), "{text}");
+    assert!(c.inner.lock().unwrap().pending_model_choice.is_none());
+    assert_eq!(model_choice_meta(&store, &block_id), serde_json::Value::Null, "the panel is cleared");
+}
+
+/// "Stop" leaves the prompt unsent and drops it; the pane's panel is cleared.
+#[tokio::test]
+async fn a_local_to_hosted_fallback_leaves_the_prompt_unsent_when_the_person_stops() {
+    let (c, r, mut rx, store, block_id) = local_choice_setup();
+    r.handle_line(grok_rows()[0].clone());
+    assert!(!c.resolve_model_choice(false).unwrap());
+    assert!(rx.try_recv().is_err(), "stop sends nothing");
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none(), "the prompt is dropped");
+    assert!(c.inner.lock().unwrap().pending_model_choice.is_none());
+    assert_eq!(model_choice_meta(&store, &block_id), serde_json::Value::Null);
+}
+
+#[test]
+fn an_answer_with_no_held_choice_is_refused() {
+    let c = AcpController::new("tab".into(), "no-choice".into(), None, None, None, None);
+    assert!(c.resolve_model_choice(true).unwrap_err().contains("no model choice is waiting"));
 }
 
 /// `cancelled` is a mid-turn abort, not a finished turn: the ledger records it as cancelled (the

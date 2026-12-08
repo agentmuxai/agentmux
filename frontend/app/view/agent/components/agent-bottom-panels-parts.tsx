@@ -36,6 +36,7 @@ import { HistoryLoadFailedBanner } from "./HistoryLoadFailedBanner";
 import { PaneRow } from "./PaneRow";
 import { TurnAwayDigest } from "./TurnAwayDigest";
 import { PendingMessagesPanel } from "./PendingMessagesPanel";
+import { ModelChoicePanel } from "./ModelChoicePanel";
 import type { AgentBottomPanelsProps, BottomPanelsState } from "./agent-bottom-panels-state";
 
 type Part = { p: AgentBottomPanelsProps; t: BottomPanelsState };
@@ -94,6 +95,9 @@ export function RequestStack(part: Part): JSX.Element {
                 renders nothing when no ToolNode is in pending_approval.
                 Spec: docs/specs/SPEC_DECISION_PROMPT_2026_04_24.md §5. */}
             <div class="agent-request-stack">
+                {/* A local model the harness would replace with a hosted one holds the first prompt: nothing is sent
+                    until the person answers (#49491). Above the decisions: the agent is waiting to start at all. */}
+                <ModelChoicePanel blockId={p.blockId} meta={() => p.block()?.meta} />
                 <AgentDecisionPanel
                     pending={p.pendingDecisions}
                     onDecide={p.onDecide}

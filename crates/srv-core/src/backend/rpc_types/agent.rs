@@ -59,6 +59,33 @@ pub struct CommandAgentStatusData {
     pub block_id: String,
 }
 
+/// Request for agent.modelChoice — the person's answer to a first prompt held because the model asked for is local and
+/// the harness would run a hosted model instead (#49491).
+#[derive(Debug, Clone, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+#[serde(rename_all = "snake_case")]
+pub struct CommandAgentModelChoiceData {
+    pub block_id: String,
+    pub choice: ModelChoice,
+}
+
+/// What the person picked for a held prompt: send it on the hosted model this once, or leave it unsent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+#[serde(rename_all = "snake_case")]
+pub enum ModelChoice {
+    AcceptHosted,
+    Stop,
+}
+
+/// What `agent.modelChoice` answers.
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandAgentModelChoiceResult {
+    /// True when the held prompt was sent on the hosted model; false when it was left unsent.
+    pub sent: bool,
+}
+
 /// Request for agent.output — read buffered output lines from an agent pane.
 #[derive(Debug, Clone, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
