@@ -111,20 +111,21 @@ export async function connectPage(port: number, timeoutMs = 5000): Promise<PageC
         socket.addEventListener("error", () => reject(new Error("could not connect to the page")), { once: true });
     });
     let nextId = 0;
-    const pending = new Map<number, (m: { result?: unknown; error?: { message: string } }) => void>();
+    // A list, scanned by id, rather than a map from the page's ids: the page's message is untrusted input, and a map
+    // lookup by it is exactly the shape of an unvalidated dynamic method call.
+    const pending: { id: number; done: (m: { result?: unknown; error?: { message: string } }) => void }[] = [];
     socket.addEventListener("message", (e) => {
         const m = JSON.parse(String(e.data));
-        const done = m.id != null ? pending.get(m.id) : undefined;
-        if (done) {
-            pending.delete(m.id);
-            done(m);
-        }
+        const at = pending.findIndex((p) => p.id === m.id);
+        if (at < 0) return;
+        const [p] = pending.splice(at, 1);
+        p.done(m);
     });
     // A page that goes away rejects what is waiting instead of leaving a caller to its own timeout.
     const gone = new Error("the browser's page closed");
     socket.addEventListener("close", () => {
-        for (const done of pending.values()) done({ error: { message: gone.message } });
-        pending.clear();
+        for (const p of pending) p.done({ error: { message: gone.message } });
+        pending.length = 0;
     });
     const send: Send = (method, params = {}) =>
         new Promise((resolve, reject) => {
@@ -133,7 +134,10 @@ export async function connectPage(port: number, timeoutMs = 5000): Promise<PageC
                 return;
             }
             const id = ++nextId;
-            pending.set(id, (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)));
+            pending.push({
+                id,
+                done: (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)),
+            });
             socket.send(JSON.stringify({ id, method, params }));
         });
     return { send, close: () => socket.close() };
