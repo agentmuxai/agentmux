@@ -437,8 +437,13 @@ impl<'a> Tiers<'a> {
                 return Some(held);
             }
         }
-        if let Some(body) = try_cloud_relay(state, req, caller_uid).await {
-            return Some(body);
+        // A refusal for a limit (a free allowance spent, free capacity paused) is kept to tell the sender, if nothing
+        // below holds the message: it says what ran out and when it returns, not that the agent was not found.
+        let mut limited = None;
+        match cloud_relay_verdict(state, req, caller_uid).await {
+            CloudVerdict::Accepted(body) => return Some(body),
+            CloudVerdict::Limited(plain) => limited = Some(plain),
+            CloudVerdict::Skipped => {}
         }
         // 5. No tier knew the target: hold it for the agent's return, when
         //    the durable jekt conditions hold.
@@ -456,6 +461,6 @@ impl<'a> Tiers<'a> {
                 return Some(held);
             }
         }
-        None
+        limited.map(|plain| serde_json::json!({ "success": false, "refused": true, "request_id": req.request_id, "error": plain }))
     }
 }
