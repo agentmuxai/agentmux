@@ -274,6 +274,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_PACMAN_REPOSITORY_FOR_ARCH_AND_OMARCHY_2026_12_08`](SPEC_PACMAN_REPOSITORY_FOR_ARCH_AND_OMARCHY_2026_12_08.md) | Spec: a signed pacman repository for Arch and Omarchy, next to apt and dnf | draft | 2026-12-08 |  |
 | [`SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07`](SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md) | Spec: Chat, conversations in the People pane: channels, private messages and group messages | active | 2026-12-07 |  |
 | [`SPEC_COMPETITIVE_BENCHMARK_MEMORY_AND_LOAD_TIME_2026_12_07`](SPEC_COMPETITIVE_BENCHMARK_MEMORY_AND_LOAD_TIME_2026_12_07.md) | Competitive benchmark: a standing harness for memory and load time, AgentMux against other agent apps, on Windows, macOS and Linux | active | 2026-12-07 |  |
 | [`SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07`](SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md) | Spec: Several people on one LAN, and a pairing-code gate before another machine is trusted (task #2848; build #2849) | active | 2026-12-07 |  |
