@@ -106,7 +106,9 @@ pub(crate) fn parse_event(event: &str, scopes: &[String], data: Option<&serde_js
             d.get("ended_at_ms").and_then(|t| t.as_u64()).unwrap_or(0)
         );
         return match d.get("end").and_then(|e| e.as_str()) {
-            Some("completed") => Some(WorkerEvent::TurnEnded {
+            // A cancelled turn is over as well: the same "a turn ended" bookkeeping (a worker's
+            // question for its leader is settled by any end), and the quiet watch says it was cancelled.
+            Some("completed" | "cancelled") => Some(WorkerEvent::TurnEnded {
                 block_id,
                 started_at_ms: d.get("started_at_ms").and_then(|s| s.as_u64()).unwrap_or(0),
                 ended_at_ms: d.get("ended_at_ms").and_then(|s| s.as_u64()).unwrap_or(0),

@@ -221,15 +221,27 @@ impl FleetFeed {
         format!("{}:{}", self.epoch, snapshot.rev)
     }
 
+    /// [`Self::event_id`] of the view a caller gets: the minimal view has a tag of its own, so a cache never serves one for the other.
+    pub fn event_id_as(&self, snapshot: &FleetSnapshot, minimal: bool) -> String {
+        if minimal { format!("{}:{}m", self.epoch, snapshot.rev) } else { self.event_id(snapshot) }
+    }
+
     /// The `/agentmux/fleet` body, on one line, with `now_ms` read as it is
     /// served, so a peer can tell how long a state has held without trusting
     /// its own clock against this one. `now_ms` is not part of the snapshot:
     /// it never bumps `rev` or changes the `ETag`.
     pub fn body_json(&self, snapshot: &FleetSnapshot) -> String {
-        self.body_json_at(snapshot, agentmux_common::time::now_ms_u64())
+        self.body_json_at(snapshot, agentmux_common::time::now_ms_u64(), false)
     }
 
-    fn body_json_at(&self, snapshot: &FleetSnapshot, now_ms: u64) -> String {
+    /// The body for a caller this machine does not know (`minimal`): the names, where each runs and each one's state, and nothing
+    /// else: no summary lines and no viewer port.
+    pub fn body_json_as(&self, snapshot: &FleetSnapshot, minimal: bool) -> String {
+        self.body_json_at(snapshot, agentmux_common::time::now_ms_u64(), minimal)
+    }
+
+    fn body_json_at(&self, snapshot: &FleetSnapshot, now_ms: u64, minimal: bool) -> String {
+        let no_lines = BTreeMap::new();
         serde_json::to_string(&FleetBody {
             epoch: &self.epoch,
             rev: snapshot.rev,
@@ -243,8 +255,8 @@ impl FleetFeed {
             agent_kinds: &snapshot.agent_kinds,
             now_ms,
             agent_status: &snapshot.agent_status,
-            agent_lines: &snapshot.agent_lines,
-            viewer_port: snapshot.viewer_port,
+            agent_lines: if minimal { &no_lines } else { &snapshot.agent_lines },
+            viewer_port: if minimal { None } else { snapshot.viewer_port },
         })
         .unwrap_or_default()
     }
@@ -337,6 +349,15 @@ impl FleetFeed {
         self: &Arc<Self>,
         last_event_id: Option<&str>,
     ) -> Option<impl Stream<Item = Result<Bytes, Infallible>> + Send + 'static> {
+        self.open_stream_as(last_event_id, false)
+    }
+
+    /// [`Self::open_stream`] for the view a caller gets (see [`Self::body_json_as`]).
+    pub fn open_stream_as(
+        self: &Arc<Self>,
+        last_event_id: Option<&str>,
+        minimal: bool,
+    ) -> Option<impl Stream<Item = Result<Bytes, Infallible>> + Send + 'static> {
         let slot = StreamSlot::acquire(&self.streams)?;
         let feed = Arc::clone(self);
         let mut rx = self.tx.subscribe();
@@ -345,8 +366,8 @@ impl FleetFeed {
             let _slot = slot;
             yield Ok(Bytes::from_static(RETRY_PREAMBLE));
             let current = rx.borrow_and_update().clone();
-            if resume_from.as_deref() != Some(feed.event_id(&current).as_str()) {
-                yield Ok(feed.event_bytes(&current));
+            if resume_from.as_deref() != Some(feed.event_id_as(&current, minimal).as_str()) {
+                yield Ok(feed.event_bytes(&current, minimal));
             }
             let mut heartbeat = tokio::time::interval_at(tokio::time::Instant::now() + feed.heartbeat, feed.heartbeat);
             heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -357,7 +378,7 @@ impl FleetFeed {
                             break;
                         }
                         let snapshot = rx.borrow_and_update().clone();
-                        yield Ok(feed.event_bytes(&snapshot));
+                        yield Ok(feed.event_bytes(&snapshot, minimal));
                     }
                     _ = heartbeat.tick() => {
                         yield Ok(Bytes::from_static(HEARTBEAT));
@@ -369,11 +390,11 @@ impl FleetFeed {
 
     /// One `fleet` event. `body_json` is serde output, so it holds no raw
     /// newline that could break the `data:` line.
-    fn event_bytes(&self, snapshot: &FleetSnapshot) -> Bytes {
+    fn event_bytes(&self, snapshot: &FleetSnapshot, minimal: bool) -> Bytes {
         Bytes::from(format!(
             "event: fleet\nid: {}\ndata: {}\n\n",
-            self.event_id(snapshot),
-            self.body_json(snapshot)
+            self.event_id_as(snapshot, minimal),
+            self.body_json_as(snapshot, minimal)
         ))
     }
 
@@ -554,7 +575,7 @@ mod tests {
                 ("Gone", status(AgentState::Idle, 3_000)),
             ],
         ));
-        let v: serde_json::Value = serde_json::from_str(&f.body_json_at(&f.snapshot(), 5_000)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&f.body_json_at(&f.snapshot(), 5_000, false)).unwrap();
         assert_eq!(v["now_ms"], 5_000);
         assert_eq!(
             v["agent_status"],
@@ -582,6 +603,24 @@ mod tests {
         assert!(f.observe_fleet(with_lines(&[])));
         let v: serde_json::Value = serde_json::from_str(&f.body_json(&f.snapshot())).unwrap();
         assert!(v.get("agent_lines").is_none(), "no lines, no field: {v}");
+    }
+
+    #[test]
+    fn the_minimal_view_has_names_kinds_and_states_and_no_lines_or_viewer_port() {
+        let port = Arc::new(AtomicU16::new(29702));
+        let f = FleetFeed::new("h".into(), "c".into(), "v".into()).with_viewer_port(port);
+        let observation = FleetObservation {
+            agent_lines: [("AgentY".to_string(), "Fixing the login race".to_string())].into_iter().collect(),
+            ..with_status(&["AgentY"], &[("AgentY", status(AgentState::Working, 1_000))])
+        };
+        assert!(f.observe_fleet(observation));
+        let full: serde_json::Value = serde_json::from_str(&f.body_json_as(&f.snapshot(), false)).unwrap();
+        assert!(full.get("agent_lines").is_some() && full.get("viewer_port").is_some());
+        let minimal: serde_json::Value = serde_json::from_str(&f.body_json_as(&f.snapshot(), true)).unwrap();
+        assert!(minimal.get("agent_lines").is_none() && minimal.get("viewer_port").is_none(), "{minimal}");
+        assert_eq!(minimal["agents"], serde_json::json!(["AgentY"]));
+        assert_eq!(minimal["agent_status"]["AgentY"]["state"], "working");
+        assert_ne!(f.event_id_as(&f.snapshot(), true), f.event_id_as(&f.snapshot(), false), "a cache never serves one view for the other");
     }
 
     #[test]
@@ -675,7 +714,7 @@ mod tests {
         let mut got: serde_json::Value = serde_json::from_str(data).unwrap();
         let now_ms = got["now_ms"].as_u64().expect("now_ms");
         got["now_ms"] = serde_json::json!(0);
-        let want: serde_json::Value = serde_json::from_str(&f.body_json_at(&f.snapshot(), 0)).unwrap();
+        let want: serde_json::Value = serde_json::from_str(&f.body_json_at(&f.snapshot(), 0, false)).unwrap();
         assert_eq!(got, want);
         assert!(now_ms > 0);
     }

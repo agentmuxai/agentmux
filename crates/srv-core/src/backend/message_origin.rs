@@ -38,6 +38,8 @@ pub enum OriginTrust {
     HostVerified,
     ChannelVerified,
     LanVerified,
+    /// Another person's agent, paired with this machine: its words, not my own fleet's (`lan-verified` stays what it was).
+    PersonVerified,
     WanVerified,
     Unverified,
     SelfDeclared,
@@ -51,6 +53,7 @@ impl OriginTrust {
             OriginTrust::HostVerified => "host-verified",
             OriginTrust::ChannelVerified => "channel-verified",
             OriginTrust::LanVerified => "lan-verified",
+            OriginTrust::PersonVerified => "person-verified",
             OriginTrust::WanVerified => "wan-verified",
             OriginTrust::Unverified => "unverified",
             OriginTrust::SelfDeclared => "self-declared",
@@ -67,6 +70,27 @@ pub enum OriginTier {
     Info,
     Coord,
     Sensitive,
+}
+
+/// Whose machine a message came from, relative to this person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+#[serde(rename_all = "snake_case")]
+pub enum OriginRelation {
+    /// One of this person's own machines.
+    Own,
+    /// Another person's machine.
+    Other,
+}
+
+/// The person behind a message from a paired install: the id and name that machine showed when it paired (a claim of
+/// that machine until this person paired it), and whether it is theirs or another person's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct OriginPerson {
+    pub id: String,
+    pub name: String,
+    pub relation: OriginRelation,
 }
 
 /// How a jekt reached this srv, as in the marker's `DELIVERY=`.
@@ -105,6 +129,15 @@ pub struct MessageOrigin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub trust: Option<OriginTrust>,
+    /// The person behind a message from a paired install (`SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE` section 7); absent when the message
+    /// is not from one, or its origin is unproven.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub person: Option<OriginPerson>,
+    /// `true` when the message came from an install paired by code or by hand; absent for the account's own installs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub paired: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub tier: Option<OriginTier>,
@@ -145,6 +178,8 @@ impl MessageOrigin {
             kind,
             from: None,
             trust: None,
+            person: None,
+            paired: None,
             tier: None,
             delivery: None,
             sig: None,

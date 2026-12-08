@@ -27,11 +27,13 @@ fn if_none_match_matches(header_value: Option<&axum::http::HeaderValue>, etag: &
 /// `If-None-Match` already names it.
 pub(super) async fn handle_fleet(
     State(state): State<AppState>,
+    view: Option<axum::extract::Extension<super::lan_gate::layer::FleetView>>,
     headers: axum::http::HeaderMap,
 ) -> Response {
+    let minimal = view.is_some_and(|v| v.0.minimal);
     let feed = &state.fleet_feed;
     let snapshot = feed.snapshot();
-    let etag = format!("\"{}\"", feed.event_id(&snapshot));
+    let etag = format!("\"{}\"", feed.event_id_as(&snapshot, minimal));
     if if_none_match_matches(headers.get(header::IF_NONE_MATCH), &etag) {
         return (
             StatusCode::NOT_MODIFIED,
@@ -48,7 +50,7 @@ pub(super) async fn handle_fleet(
             (header::ETAG, etag),
             (header::CACHE_CONTROL, "no-cache".to_string()),
         ],
-        feed.body_json(&snapshot),
+        feed.body_json_as(&snapshot, minimal),
     )
         .into_response()
 }
@@ -58,13 +60,14 @@ pub(super) async fn handle_fleet(
 /// 15 s. 503 once `fleet_feed::MAX_STREAMS` streams are open.
 pub(super) async fn handle_fleet_events(
     State(state): State<AppState>,
+    view: Option<axum::extract::Extension<super::lan_gate::layer::FleetView>>,
     headers: axum::http::HeaderMap,
 ) -> Response {
     let last_event_id = headers
         .get("last-event-id")
         .and_then(|v| v.to_str().ok())
         .map(str::trim);
-    let Some(stream) = state.fleet_feed.open_stream(last_event_id) else {
+    let Some(stream) = state.fleet_feed.open_stream_as(last_event_id, view.is_some_and(|v| v.0.minimal)) else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({"error": "too many fleet event streams"})),

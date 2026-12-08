@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "$comment": "Copy to hosts.json (kept private with the results) and fill in. One entry per testbed host; the id is a short label that appears in result folders.",
+  "hosts": [
+    {
+      "id": "win-1",
+      "os": "windows",
+      "custodian": "the host's custodian, by agent id",
+      "displayWidth": 1920,
+      "displayHeight": 1080,
+      "displayScale": 1,
+      "coldCommand": ["the host's own snapshot-restore or reboot step, program first, then its arguments"]
+    },
+    {
+      "id": "mac-1",
+      "os": "macos",
+      "custodian": "the host's custodian, by agent id",
+      "displayWidth": 1920,
+      "displayHeight": 1080,
+      "displayScale": 2
+    },
+    {
+      "id": "linux-1",
+      "os": "linux",
+      "custodian": "the host's custodian, by agent id",
+      "displayWidth": 1920,
+      "displayHeight": 1080,
+      "displayScale": 1
+    }
+  ]
+}

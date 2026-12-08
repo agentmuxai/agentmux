@@ -304,6 +304,8 @@ pub mod sweep_stats;
 pub mod teardown_hooks;
 pub mod work_claims;
 pub mod prompt_events;
+pub mod people_events;
+pub mod people_audit;
 pub mod drone_run_event;
 pub mod drone_cancel;
 pub mod drone_decision;

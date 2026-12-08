@@ -908,6 +908,7 @@ impl Handler {
             req.reply.as_deref() == Some("none"),
             req.scheduler_fire.as_ref(),
             req.unproven,
+            req.lan_person.as_ref(),
             req.chat.as_ref(),
         );
 

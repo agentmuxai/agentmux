@@ -140,7 +140,7 @@ export const TIPS: TipRow[] = [
         gesture: "dblclick",
         where: "on a window tab's name",
         label: "Rename the tab (Enter saves, Esc cancels)",
-        source: { file: "frontend/app/tab/tab.tsx", anchor: "onDblClick={() => handleRenameTab()}" },
+        source: { file: "frontend/app/tab/tab.tsx", anchor: "requestTabRename(props.id);" },
     },
     {
         id: "tab:rightclick",

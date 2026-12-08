@@ -13,7 +13,7 @@ name: Input-handler guardrails
 
 on:
   schedule:
-    - cron: '0 10 * * *' # nightly
+    - cron: '7 10 * * *' # nightly
   workflow_dispatch: {}
 
 # Read-only by default; a job that needs more says so itself (job-level permissions replace this

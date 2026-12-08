@@ -76,7 +76,9 @@ struct TurnEnded {
 /// running or settling, or one that ended by its process exiting.
 fn parse_turn_ended(data: &serde_json::Value) -> Option<TurnEnded> {
     let t = PublishedTurn::deserialize(data).ok()?;
-    if t.end != Some(TurnEnd::Completed) {
+    // A turn the harness cancelled is over too, and judged: the work it was on is unfinished. An exit
+    // is reported by the failure path, not judged here.
+    if !matches!(t.end, Some(TurnEnd::Completed | TurnEnd::Cancelled)) {
         return None;
     }
     let trigger = t.effective_trigger();

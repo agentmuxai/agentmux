@@ -38,10 +38,22 @@ fn secret_name(name: &str) -> bool {
     SECRET_WORDS.iter().any(|w| name.contains(w))
 }
 
-/// Withholds the credential-named string fields under `value`, each under an owner of its own.
+/// Whether a string reads as a credential whatever its field is called: long, one run of letters and digits with no
+/// space, not an address (an email or a URL). The keychain holds secrets only, so a value of this shape under any
+/// name is withheld; a short or plain value under a name that is no credential's is left alone.
+fn token_shaped(s: &str) -> bool {
+    s.len() >= 20
+        && !s.contains(char::is_whitespace)
+        && !s.contains('@')
+        && !s.contains("://")
+        && s.bytes().any(|b| b.is_ascii_digit())
+        && s.bytes().any(|b| b.is_ascii_alphabetic())
+}
+
+/// Withholds the string fields under `value` that are credential-named or token-shaped, each under an owner of its own.
 fn walk(owner: &str, value: &Value, in_secret: bool) -> bool {
     match value {
-        Value::String(s) if in_secret && !s.is_empty() => {
+        Value::String(s) if (in_secret || token_shaped(s)) && !s.is_empty() => {
             hold(owner, s, None);
             true
         }
@@ -54,8 +66,8 @@ fn walk(owner: &str, value: &Value, in_secret: bool) -> bool {
 }
 
 /// A secret read from or written to the OS keychain under `account_id`. A JSON object (an OAuth account's tokens, a
-/// sign-in blob) is withheld field by field, for the fields whose names say they are credentials; anything else is
-/// withheld as it is.
+/// sign-in blob) is withheld field by field, for the fields whose names say they are credentials and the ones whose
+/// values are token-shaped under any name; anything else is withheld as it is.
 pub fn keychain(account_id: &str, secret: &str) {
     let owner = format!("keychain:{account_id}");
     let trimmed = secret.trim_start();

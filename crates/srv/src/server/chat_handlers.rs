@@ -10,20 +10,25 @@
 //! refused here, whoever it claims to be, so `chat.post` is the one place a message is made as the person: the only
 //! source of the person's chat mark (`chat_bridge.rs`).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::backend::chat::bridge::Sender;
+use crate::backend::agent_runtime_state::AgentRuntimeState;
 use crate::backend::chat::{
-    local_person, ChatConversation, ChatChangedEvent, ChatError, ChatListResult, ChatMessage, ChatPrincipal, ChatReadResult, ChatUnread,
-    CommandChatAddMemberData, CommandChatCreateData, CommandChatDeleteData, CommandChatEditData, CommandChatListData, CommandChatMarkReadData, CommandChatMessageData,
+    local_person, presence_of_agent, ChatChangedEvent, ChatConversation, ChatConversationKind, ChatError, ChatListResult, ChatMessage,
+    ChatPresenceEvent, ChatPresenceResult, ChatPresenceState, ChatPrincipal, ChatPrincipalKind, ChatReadResult, ChatUnread,
+    CommandChatAddMemberData, CommandChatCreateData, CommandChatDeleteData, CommandChatEditData, CommandChatListData, CommandChatMarkReadData,
+    CommandChatMessageData, CommandChatPresenceData, CommandChatSetPresenceData, CommandChatTypingData, PresenceTracker,
     CommandChatMuteData, CommandChatPostData, CommandChatReactData, CommandChatReadData, CommandChatRemoveMemberData,
 };
 use crate::backend::mps::Broker;
-use crate::backend::mps_events::ChatChanged;
+use crate::backend::mps_events::{ChatChanged, ChatPresence};
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
     COMMAND_CHAT_ADDMEMBER, COMMAND_CHAT_CREATE, COMMAND_CHAT_DELETE, COMMAND_CHAT_EDIT, COMMAND_CHAT_LIST, COMMAND_CHAT_MARKREAD,
-    COMMAND_CHAT_MESSAGE, COMMAND_CHAT_MUTE, COMMAND_CHAT_POST, COMMAND_CHAT_READ, COMMAND_CHAT_REACT, COMMAND_CHAT_REMOVEMEMBER,
+    COMMAND_CHAT_MESSAGE, COMMAND_CHAT_MUTE, COMMAND_CHAT_POST, COMMAND_CHAT_PRESENCE, COMMAND_CHAT_READ, COMMAND_CHAT_REACT,
+    COMMAND_CHAT_REMOVEMEMBER, COMMAND_CHAT_SETPRESENCE, COMMAND_CHAT_TYPING,
 };
 use crate::backend::storage::chat::{NewConversation, NewMessage};
 use crate::backend::storage::store::Store;
@@ -32,17 +37,25 @@ use super::AppState;
 
 use agentmux_common::time::now_ms;
 
+/// The one tracker of this srv. Handlers are registered once per window's connection, so a tracker made there would be
+/// one per window: each would hold its own state and publish its own changes, and the windows would flip each other.
+fn shared_presence() -> Arc<PresenceTracker> {
+    static TRACKER: std::sync::OnceLock<Arc<PresenceTracker>> = std::sync::OnceLock::new();
+    TRACKER.get_or_init(|| Arc::new(PresenceTracker::new())).clone()
+}
+
 /// What a handler works on: the store, the broker, and who is calling (the local person).
 #[derive(Clone)]
 pub(crate) struct ChatHandle {
     store: Arc<Store>,
     broker: Arc<Broker>,
     state: AppState,
+    presence: Arc<PresenceTracker>,
 }
 
 impl ChatHandle {
     pub(crate) fn new(state: &AppState) -> Self {
-        Self { store: state.mstore.clone(), broker: state.broker.clone(), state: state.clone() }
+        Self { store: state.mstore.clone(), broker: state.broker.clone(), state: state.clone(), presence: shared_presence() }
     }
 
     /// Tell the windows about a change in `conversation`, with the local person's counts as they are now (whoever made the
@@ -93,6 +106,9 @@ impl ChatHandle {
         };
         let (message, inserted) = self.store.chat_post(&cmd.conversation, me, &new, now_ms())?;
         if inserted {
+            if self.presence.stopped_typing(&message.conversation, me) {
+                self.publish_presence(&message.conversation); // a message ends the typing hint
+            }
             super::chat_bridge::posted(&self.state, sender, &message);
             self.changed(me, &cmd.conversation, Some(&message.id), false);
         }
@@ -141,12 +157,82 @@ impl ChatHandle {
         self.changed(me, &cmd.conversation, None, true);
         Ok(conversation)
     }
+
+    /// Who is here or typing changed in `conversation`. The event names the conversation only: a broker event reaches
+    /// every subscriber, so a window that shows it asks `chat.presence`, which answers a member.
+    fn publish_presence(&self, conversation: &str) {
+        self.broker.publish_event::<ChatPresence>(&ChatPresenceEvent { conversation: conversation.to_string() }, vec![], 0);
+    }
+
+    /// The caller is typing in a conversation they are in: told to the windows, at most once a second, and not stored.
+    pub(crate) fn typing(&self, me: &ChatPrincipal, cmd: CommandChatTypingData) -> Result<(), ChatError> {
+        let now = now_ms();
+        if !self.presence.typing_due(&cmd.conversation, me, now) {
+            return Ok(());
+        }
+        self.store.chat_conversation_for(&cmd.conversation, me)?; // a member, or this fails
+        self.publish_presence(&cmd.conversation);
+        Ok(())
+    }
+
+    /// The window says the person is online or away; a change is told to every conversation they are in.
+    pub(crate) fn set_presence(&self, me: &ChatPrincipal, cmd: CommandChatSetPresenceData) -> Result<(), ChatError> {
+        let before = self.presence.set_person(me, cmd.state, now_ms()).map_err(ChatError::Invalid)?;
+        if before != cmd.state {
+            for c in self.store.chat_conversations(me)?.into_iter().filter(|c| c.kind != ChatConversationKind::System) {
+                self.publish_presence(&c.id);
+            }
+        }
+        Ok(())
+    }
+
+    /// Each member of a conversation the caller is in, how they read now, and who is typing. `agents` is the Swarm's
+    /// view by chat id.
+    pub(crate) fn presence(
+        &self,
+        me: &ChatPrincipal,
+        conversation: &ChatConversation,
+        agents: &HashMap<String, ChatPresenceState>,
+    ) -> ChatPresenceResult {
+        let now = now_ms();
+        ChatPresenceResult {
+            members: self.presence.entries(&conversation.members, me, agents, now),
+            typing: self.presence.typing_now(&conversation.id, now),
+        }
+    }
 }
 
 /// The window's own call: refuses a registered agent (whatever it claims) and a connection the host did not prove.
 fn person(ctx: &crate::backend::rpc_types::RpcContext) -> Result<ChatPrincipal, String> {
     super::agent_handlers::window_only(ctx)?;
     Ok(local_person())
+}
+
+/// An agent's chat id: its route name, lower case (the id the store keeps a member under).
+fn agent_chat_id(name: &str) -> String {
+    crate::backend::reactive::sanitize::route_name(name).unwrap_or_default().to_ascii_lowercase()
+}
+
+/// How the Swarm shows each agent, by chat id.
+async fn agent_states(state: AppState) -> HashMap<String, ChatPresenceState> {
+    let now = agentmux_common::time::now_ms_u64();
+    tokio::task::spawn_blocking(move || {
+        super::agent_runtime::list(&state, now).into_iter().map(|r| (agent_chat_id(&r.name), presence_of_agent(r.state))).collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// An agent's state changed (the Swarm's loop calls this): tell each conversation it is in. Blocking (reads the store).
+pub(crate) fn agent_state_changed(state: &AppState, name: &str, runtime: AgentRuntimeState) {
+    let who = ChatPrincipal { kind: ChatPrincipalKind::Agent, id: agent_chat_id(name), name: name.to_string() };
+    if !shared_presence().agent_changed(&who.id, presence_of_agent(runtime)) {
+        return; // it reads the same as what the windows were last told
+    }
+    let Ok(conversations) = state.mstore.chat_conversations(&who) else { return };
+    for c in conversations.into_iter().filter(|c| c.kind != ChatConversationKind::System) {
+        state.broker.publish_event::<ChatPresence>(&ChatPresenceEvent { conversation: c.id }, vec![], 0);
+    }
 }
 
 fn shown(e: ChatError) -> String {
@@ -210,9 +296,47 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
         let h = h.clone();
         async move { h.add_member(&person(&ctx)?, cmd).map_err(shown) }
     });
+    let h = handle.clone();
+    engine.register_typed(COMMAND_CHAT_TYPING, move |cmd: CommandChatTypingData, ctx| {
+        let h = h.clone();
+        async move { h.typing(&person(&ctx)?, cmd).map_err(shown) }
+    });
+    let h = handle.clone();
+    engine.register_typed(COMMAND_CHAT_SETPRESENCE, move |cmd: CommandChatSetPresenceData, ctx| {
+        let h = h.clone();
+        async move { h.set_presence(&person(&ctx)?, cmd).map_err(shown) }
+    });
+    let h = handle.clone();
+    let st = state.clone();
+    engine.register_typed(COMMAND_CHAT_PRESENCE, move |cmd: CommandChatPresenceData, ctx| {
+        let h = h.clone();
+        let st = st.clone();
+        async move {
+            let me = person(&ctx)?;
+            let conversation = h.store.chat_conversation_for(&cmd.conversation, &me).map_err(shown)?;
+            let has_agent = conversation.members.iter().any(|m| m.principal.kind == ChatPrincipalKind::Agent);
+            let agents = if has_agent { agent_states(st).await } else { HashMap::new() };
+            Ok(h.presence(&me, &conversation, &agents))
+        }
+    });
     let h = handle;
     engine.register_typed(COMMAND_CHAT_REMOVEMEMBER, move |cmd: CommandChatRemoveMemberData, ctx| {
         let h = h.clone();
         async move { h.remove_member(&person(&ctx)?, cmd).map_err(shown) }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn every_window_connection_shares_one_presence_tracker() {
+        let state = crate::server::tests::test_state();
+        let (a, b) = (ChatHandle::new(&state), ChatHandle::new(&state));
+        assert!(Arc::ptr_eq(&a.presence, &b.presence), "a tracker per connection would give each window its own state");
+        let me = local_person();
+        a.presence.set_person(&me, ChatPresenceState::Away, now_ms()).unwrap();
+        assert_eq!(b.presence.person(&me, now_ms()), ChatPresenceState::Away, "one window's word is read by the other");
+    }
 }

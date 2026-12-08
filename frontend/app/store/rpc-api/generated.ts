@@ -100,6 +100,7 @@ import type { CaptureMaskReportResult } from "@/types/rpc/CaptureMaskReportResul
 import type { ChatConversation } from "@/types/rpc/ChatConversation";
 import type { ChatListResult } from "@/types/rpc/ChatListResult";
 import type { ChatMessage } from "@/types/rpc/ChatMessage";
+import type { ChatPresenceResult } from "@/types/rpc/ChatPresenceResult";
 import type { ChatReadResult } from "@/types/rpc/ChatReadResult";
 import type { ChatUnread } from "@/types/rpc/ChatUnread";
 import type { CheckCliAuthResult } from "@/types/rpc/CheckCliAuthResult";
@@ -187,9 +188,12 @@ import type { CommandChatMarkReadData } from "@/types/rpc/CommandChatMarkReadDat
 import type { CommandChatMessageData } from "@/types/rpc/CommandChatMessageData";
 import type { CommandChatMuteData } from "@/types/rpc/CommandChatMuteData";
 import type { CommandChatPostData } from "@/types/rpc/CommandChatPostData";
+import type { CommandChatPresenceData } from "@/types/rpc/CommandChatPresenceData";
 import type { CommandChatReactData } from "@/types/rpc/CommandChatReactData";
 import type { CommandChatReadData } from "@/types/rpc/CommandChatReadData";
 import type { CommandChatRemoveMemberData } from "@/types/rpc/CommandChatRemoveMemberData";
+import type { CommandChatSetPresenceData } from "@/types/rpc/CommandChatSetPresenceData";
+import type { CommandChatTypingData } from "@/types/rpc/CommandChatTypingData";
 import type { CommandCheckCliAuthData } from "@/types/rpc/CommandCheckCliAuthData";
 import type { CommandContainerCachesData } from "@/types/rpc/CommandContainerCachesData";
 import type { CommandContainerImageCheckData } from "@/types/rpc/CommandContainerImageCheckData";
@@ -290,6 +294,12 @@ import type { CommandPaneMoveTabData } from "@/types/rpc/CommandPaneMoveTabData"
 import type { CommandPaneMoveTabsData } from "@/types/rpc/CommandPaneMoveTabsData";
 import type { CommandPaneOpenData } from "@/types/rpc/CommandPaneOpenData";
 import type { CommandPaneTabData } from "@/types/rpc/CommandPaneTabData";
+import type { CommandPeopleAuditPreviewData } from "@/types/rpc/CommandPeopleAuditPreviewData";
+import type { CommandPeopleGrantData } from "@/types/rpc/CommandPeopleGrantData";
+import type { CommandPeopleMergeData } from "@/types/rpc/CommandPeopleMergeData";
+import type { CommandPeoplePersonData } from "@/types/rpc/CommandPeoplePersonData";
+import type { CommandPeopleRenameData } from "@/types/rpc/CommandPeopleRenameData";
+import type { CommandPeopleShareData } from "@/types/rpc/CommandPeopleShareData";
 import type { CommandPinsAskAnswerData } from "@/types/rpc/CommandPinsAskAnswerData";
 import type { CommandPinsChangeData } from "@/types/rpc/CommandPinsChangeData";
 import type { CommandPinsListData } from "@/types/rpc/CommandPinsListData";
@@ -583,6 +593,10 @@ import type { PaneOpenResult } from "@/types/rpc/PaneOpenResult";
 import type { PaneTabEditResult } from "@/types/rpc/PaneTabEditResult";
 import type { PayloadSchemaReq } from "@/types/rpc/PayloadSchemaReq";
 import type { PayloadSchemaResp } from "@/types/rpc/PayloadSchemaResp";
+import type { PeopleDoneResult } from "@/types/rpc/PeopleDoneResult";
+import type { PeopleGetResult } from "@/types/rpc/PeopleGetResult";
+import type { PeopleGrantResult } from "@/types/rpc/PeopleGrantResult";
+import type { PeopleListResult } from "@/types/rpc/PeopleListResult";
 import type { PinnedSendersResult } from "@/types/rpc/PinnedSendersResult";
 import type { PinsAskAnswerResult } from "@/types/rpc/PinsAskAnswerResult";
 import type { PinsAsksResult } from "@/types/rpc/PinsAsksResult";
@@ -634,6 +648,7 @@ import type { SessionExportResult } from "@/types/rpc/SessionExportResult";
 import type { SessionRestoreResult } from "@/types/rpc/SessionRestoreResult";
 import type { SessionResumePreflightResult } from "@/types/rpc/SessionResumePreflightResult";
 import type { SetDroneAgentsReq } from "@/types/rpc/SetDroneAgentsReq";
+import type { SharedAuditPage } from "@/types/rpc/SharedAuditPage";
 import type { ShellExecResult } from "@/types/rpc/ShellExecResult";
 import type { ShellList } from "@/types/rpc/ShellList";
 import type { ShellStatusResult } from "@/types/rpc/ShellStatusResult";
@@ -1083,6 +1098,18 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<ChatConversation | null> {
     return client.rpcCall("chat.removemember", data, opts);
+  },
+  // command "chat.typing"
+  ChatTypingCommand(client: RpcClient, data: CommandChatTypingData, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("chat.typing", data, opts);
+  },
+  // command "chat.presence"
+  ChatPresenceCommand(client: RpcClient, data: CommandChatPresenceData, opts?: RpcOpts): Promise<ChatPresenceResult> {
+    return client.rpcCall("chat.presence", data, opts);
+  },
+  // command "chat.setpresence"
+  ChatSetPresenceCommand(client: RpcClient, data: CommandChatSetPresenceData, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("chat.setpresence", data, opts);
   },
   // command "agent.open"
   AgentOpenCommand(client: RpcClient, data: CommandAgentOpenData, opts?: RpcOpts): Promise<AgentOpenResult> {
@@ -3800,5 +3827,49 @@ export const GeneratedApi = {
   // command "wsllist"
   WslListCommand(client: RpcClient, opts?: RpcOpts): Promise<Array<string>> {
     return client.rpcCall("wsllist", null, opts);
+  },
+  // command "people.list"
+  PeopleListCommand(client: RpcClient, opts?: RpcOpts): Promise<PeopleListResult> {
+    return client.rpcCall("people.list", null, opts);
+  },
+  // command "people.get"
+  PeopleGetCommand(client: RpcClient, data: CommandPeoplePersonData, opts?: RpcOpts): Promise<PeopleGetResult> {
+    return client.rpcCall("people.get", data, opts);
+  },
+  // command "people.grant"
+  PeopleGrantCommand(client: RpcClient, data: CommandPeopleGrantData, opts?: RpcOpts): Promise<PeopleGrantResult> {
+    return client.rpcCall("people.grant", data, opts);
+  },
+  // command "people.revoke"
+  PeopleRevokeCommand(client: RpcClient, data: CommandPeopleShareData, opts?: RpcOpts): Promise<PeopleDoneResult> {
+    return client.rpcCall("people.revoke", data, opts);
+  },
+  // command "people.restore"
+  PeopleRestoreCommand(client: RpcClient, data: CommandPeopleShareData, opts?: RpcOpts): Promise<PeopleDoneResult> {
+    return client.rpcCall("people.restore", data, opts);
+  },
+  // command "people.rename"
+  PeopleRenameCommand(client: RpcClient, data: CommandPeopleRenameData, opts?: RpcOpts): Promise<PeopleDoneResult> {
+    return client.rpcCall("people.rename", data, opts);
+  },
+  // command "people.remove"
+  PeopleRemoveCommand(client: RpcClient, data: CommandPeoplePersonData, opts?: RpcOpts): Promise<PeopleDoneResult> {
+    return client.rpcCall("people.remove", data, opts);
+  },
+  // command "people.merge"
+  PeopleMergeCommand(client: RpcClient, data: CommandPeopleMergeData, opts?: RpcOpts): Promise<PeopleDoneResult> {
+    return client.rpcCall("people.merge", data, opts);
+  },
+  // command "people.split"
+  PeopleSplitCommand(client: RpcClient, data: CommandPeopleMergeData, opts?: RpcOpts): Promise<PeopleDoneResult> {
+    return client.rpcCall("people.split", data, opts);
+  },
+  // command "people.audit_preview"
+  PeopleAuditPreviewCommand(
+    client: RpcClient,
+    data: CommandPeopleAuditPreviewData,
+    opts?: RpcOpts
+  ): Promise<SharedAuditPage> {
+    return client.rpcCall("people.audit_preview", data, opts);
   },
 };

@@ -40,7 +40,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
   schedule:
-    # Nightly, after the 07:00 build's compile: the version matrix is what needs the wall time.
+    # Nightly, after the 07:07 build's compile: the version matrix is what needs the wall time.
     - cron: "37 7 * * *"
   workflow_dispatch:
 

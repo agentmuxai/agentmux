@@ -272,8 +272,12 @@ export const WpsEvent = {
     CaptureMask: "capture:mask",
     /** Something changed in a Chat conversation (crates/srv/src/server/chat_handlers.rs); the People pane never polls. */
     ChatChanged: "chat:changed",
+    /** A member of a Chat conversation came, went or is typing (crates/srv/src/server/chat_handlers.rs). */
+    ChatPresence: "chat:presence",
     /** The agents the person said "Always" to, after a change (crates/srv-core/src/backend/agent_grants.rs). */
     AgentGrants: "agent:grants",
+    /** Who is one of your people, or what is shared with them, changed (crates/srv/src/server/people.rs). */
+    PeopleChanged: "people:changed",
     AmbientSpent: "ambient:spent",
     BlockReveal: "block:reveal",
     /** An agent opened a pane without taking the person's tab; the window they are in offers to show it (crates/srv/src/server/http_open.rs). */

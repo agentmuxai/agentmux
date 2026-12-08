@@ -47,7 +47,7 @@ const CASES: &[(&str, Option<bool>, Option<bool>, Option<bool>, Option<bool>, &s
 #[test]
 fn a_failed_check_is_unverified_on_every_tier_and_an_unchecked_sender_is_not() {
     for (tier, sig, lan, channel, wan, label) in CASES {
-        assert_eq!(jekt_trust(tier, *sig, *lan, *channel, *wan).label(), *label, "{tier} sig={sig:?} lan={lan:?} channel={channel:?} wan={wan:?}");
+        assert_eq!(jekt_trust(tier, *sig, *lan, *channel, *wan, false).label(), *label, "{tier} sig={sig:?} lan={lan:?} channel={channel:?} wan={wan:?}");
     }
 }
 
@@ -94,6 +94,7 @@ fn the_marker_the_audit_line_and_the_record_agree() {
             false,
             None,
             false,
+            None,
             None,
         );
         let shown = marker.split(' ').find_map(|field| field.strip_prefix("TRUST=")).expect("a TRUST field");

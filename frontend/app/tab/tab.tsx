@@ -24,7 +24,8 @@ import { makeORef, useMuxObjectValue } from "../store/mos";
 import { measureTabWidth } from "./tab-measure";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
 import "./tab.scss";
-import { renameRequest } from "./tab-rename-request";
+import { cleanTabName, commitTabRename, TAB_NAME_MAX, takeKeysForRename } from "./tab-rename";
+import { renameRequest, requestTabRename } from "./tab-rename-request";
 
 // The stored hex only names a slot of the shared palette, a hue or Black or White
 // (theme/palette.ts), the same slots panes, agents and browser profiles use.
@@ -151,28 +152,27 @@ function Tab(props: TabProps): JSX.Element {
         }
     };
 
-    const handleRenameTab = (event?: MouseEvent) => {
-        event?.stopPropagation();
+    // The one place a rename begins (every way asks with `requestTabRename`); the keys come back first (tab-rename.ts).
+    const beginRename = async () => {
+        await takeKeysForRename();
         setIsEditable(true);
-        editableTimeoutId = setTimeout(() => {
-            selectEditableText();
-        }, 0);
+        editableRef?.focus();
+        editableTimeoutId = setTimeout(selectEditableText, 0);
     };
 
-    // A shortcut asked this tab to start renaming (tab-rename-request.ts).
     createEffect(
         on(renameRequest, (req) => {
-            if (req?.tabId === props.id) handleRenameTab();
+            if (req?.tabId === props.id) void beginRename();
         }, { defer: true })
     );
 
     const handleBlur = () => {
-        let newText = editableRef.innerText.trim();
-        newText = newText || originalName();
+        if (!isEditable()) return; // not renaming: nothing to save or refocus
+        const newText = cleanTabName(editableRef.innerText, originalName());
         editableRef.innerText = newText;
         setIsEditable(false);
         props.onNaturalWidth?.(measureTabWidth(newText));
-        fireAndForget(() => ObjectService.UpdateTabName(props.id, newText));
+        fireAndForget(() => commitTabRename(props.id, newText, originalName()));
         setTimeout(() => refocusNode(null), 10);
     };
 
@@ -201,7 +201,7 @@ function Tab(props: TabProps): JSX.Element {
             editableRef.blur();
             event.preventDefault();
             event.stopPropagation();
-        } else if (curLen >= 128 && !["Backspace", "Delete", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+        } else if (curLen >= TAB_NAME_MAX && !["Backspace", "Delete", "ArrowLeft", "ArrowRight"].includes(event.key)) {
             event.preventDefault();
             event.stopPropagation();
         }
@@ -298,7 +298,7 @@ function Tab(props: TabProps): JSX.Element {
                         // name area — the tab's largest surface — still starts
                         // a reorder drag normally.
                         draggable={isEditable() ? false : undefined}
-                        onDblClick={() => handleRenameTab()}
+                        onDblClick={(e) => { e.stopPropagation(); requestTabRename(props.id); }}
                         onBlur={handleBlur}
                         onKeyDown={handleKeyDown}
                         onInput={handleRenameInput}
@@ -322,7 +322,7 @@ function Tab(props: TabProps): JSX.Element {
                     anchor={colorPickerAnchor()}
                     currentColor={tabColor()}
                     onColorSelect={handleColorSelect}
-                    onRename={() => handleRenameTab()}
+                    onRename={() => requestTabRename(props.id)}
                     onClose={() => setShowColorPicker(false)}
                 />
             </Show>

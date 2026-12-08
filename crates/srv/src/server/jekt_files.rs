@@ -353,7 +353,7 @@ pub(crate) fn derives_on_receipt(req: &InjectionRequest) -> bool {
         && req.wan_verified == Some(true)
         && req.wan_instance.as_ref().is_some_and(|i| i.status == WanInstanceStatus::Approved);
     matches!(
-        crate::backend::reactive::sanitize::jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_pinned.then_some(true)),
+        crate::backend::reactive::sanitize::jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_pinned.then_some(true), req.person_other()),
         OriginTrust::HostVerified | OriginTrust::ChannelVerified | OriginTrust::LanVerified | OriginTrust::WanVerified
     )
 }
@@ -429,14 +429,31 @@ fn release(msgid: &str) {
 /// The body of a forward with files: the request's JSON length (u32,
 /// big-endian), the JSON, then each file's bytes in manifest order, read
 /// from this instance's store.
-pub(crate) async fn transfer_body(req: &InjectionRequest) -> Result<reqwest::Body, String> {
+/// The first part, the request in front of the files, comes back too: it is what the sender's LAN envelope binds to.
+pub(crate) async fn transfer_body(req: &InjectionRequest) -> Result<(reqwest::Body, Vec<u8>), String> {
     let svc = attachments::get().ok_or("files refused: the attachment store isn't available")?;
-    Ok(reqwest::Body::wrap_stream(transfer_stream(&svc, req).await?))
+    let (stream, head) = transfer_parts(&svc, req).await?;
+    Ok((reqwest::Body::wrap_stream(stream), head))
+}
+
+/// `fwd` with the body of a forward: the jekt as JSON, or with files the length-prefixed request and the files after it (and then the request's
+/// bytes too, which the sender's LAN envelope binds to).
+pub(crate) async fn forward_body(fwd: reqwest::RequestBuilder, req: &InjectionRequest) -> Result<(reqwest::RequestBuilder, Option<Vec<u8>>), String> {
+    if req.files.is_none() {
+        return Ok((fwd.json(req), None));
+    }
+    let (body, head) = transfer_body(req).await?;
+    Ok((fwd.body(body).timeout(TRANSFER_TIMEOUT), Some(head)))
 }
 
 type ByteStream = futures_util::stream::BoxStream<'static, std::io::Result<axum::body::Bytes>>;
 
+#[cfg(test)]
 async fn transfer_stream(svc: &attachments::Service, req: &InjectionRequest) -> Result<ByteStream, String> {
+    Ok(transfer_parts(svc, req).await?.0)
+}
+
+async fn transfer_parts(svc: &attachments::Service, req: &InjectionRequest) -> Result<(ByteStream, Vec<u8>), String> {
     use futures_util::StreamExt;
     let json = serde_json::to_vec(req).map_err(|e| e.to_string())?;
     // The receiver reads at most this much before the files; a message too
@@ -450,6 +467,7 @@ async fn transfer_stream(svc: &attachments::Service, req: &InjectionRequest) -> 
     }
     let mut head = (json.len() as u32).to_be_bytes().to_vec();
     head.extend_from_slice(&json);
+    let sent_head = head.clone();
     let mut parts = vec![futures_util::stream::once(async move { Ok::<_, std::io::Error>(axum::body::Bytes::from(head)) }).boxed()];
     for f in req.files.as_deref().unwrap_or_default() {
         let file = match svc.store().find_blob(&f.sha256) {
@@ -464,7 +482,7 @@ async fn transfer_stream(svc: &attachments::Service, req: &InjectionRequest) -> 
         }
         parts.push(tokio_util::io::ReaderStream::new(file).boxed());
     }
-    Ok(futures_util::stream::iter(parts).flatten().boxed())
+    Ok((futures_util::stream::iter(parts).flatten().boxed(), sent_head))
 }
 
 /// Whether the LAN peer at `url` takes files for `target`: its agent answer
@@ -472,10 +490,12 @@ async fn transfer_stream(svc: &attachments::Service, req: &InjectionRequest) -> 
 /// (unreachable, an error status, a body that isn't JSON), which says
 /// nothing about the peer's build.
 pub(crate) async fn peer_accepts_files(client: &reqwest::Client, url: &str, auth_key: &str, target: &str) -> Option<bool> {
+    crate::backend::lan::envelope_send::may_send(url, crate::backend::lan::gate::Surface::Names).await.ok()?;
     let mut get = client.get(format!("{url}/agentmux/reactive/agent")).query(&[("id", target)]);
     if !auth_key.is_empty() {
         get = get.header(agentmux_common::AUTH_KEY_HEADER, auth_key);
     }
+    let get = crate::backend::lan::envelope_send::attach(get, url);
     let resp = get.send().await.ok().filter(|r| r.status().is_success())?;
     let body = resp.json::<serde_json::Value>().await.ok()?;
     Some(
@@ -507,6 +527,8 @@ pub(super) async fn handle_reactive_inject_files(
     axum::extract::State(state): axum::extract::State<super::AppState>,
     axum::extract::Extension(auth_via): axum::extract::Extension<super::ReactiveAuthVia>,
     caller: Option<axum::extract::Extension<super::caller::Caller>>,
+    origin: Option<axum::extract::Extension<super::lan_gate::layer::OriginExt>>,
+    bound: Option<axum::extract::Extension<super::lan_gate::layer::BodyBind>>,
     body: axum::body::Body,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
@@ -520,14 +542,17 @@ pub(super) async fn handle_reactive_inject_files(
     super::lan_watch::stage("reading the request");
     let stream = body.into_data_stream().map(|r| r.map_err(std::io::Error::other));
     let mut reader = tokio_util::io::StreamReader::new(stream);
-    let header = tokio::time::timeout(HEADER_TIMEOUT, read_request(&mut reader)).await;
-    let req = match header.unwrap_or_else(|_| Err("request timed out".to_string())) {
-        Ok(req) => req,
+    let header = tokio::time::timeout(HEADER_TIMEOUT, read_request_with_head(&mut reader)).await;
+    let (mut req, head) = match header.unwrap_or_else(|_| Err("request timed out".to_string())) {
+        Ok(read) => read,
         Err(e) => {
             let body = serde_json::json!({ "success": false, "error": e });
             return (axum::http::StatusCode::BAD_REQUEST, axum::Json(body)).into_response();
         }
     };
+    // What the sender's envelope signed is this request, not another one sent under the same envelope.
+    if let Some(refused) = super::lan_gate::layer::check_head(bound.as_deref(), &head) { return refused; }
+    req.lan_origin = origin.map(|axum::extract::Extension(o)| o.0).unwrap_or_default();
     super::lan_watch::claimed(req.source_agent.as_deref().unwrap_or(""));
     super::lan_watch::stage("delivery");
     super::actor::check_actor(&state, caller.as_deref(), super::actor::ActorSite::Inject, req.source_agent.as_deref());
@@ -535,7 +560,13 @@ pub(super) async fn handle_reactive_inject_files(
     axum::Json(receive(&state, auth_via, &caller_uid, req, &mut reader).await).into_response()
 }
 
+#[cfg(test)]
 async fn read_request<R: tokio::io::AsyncRead + Unpin>(reader: &mut R) -> Result<InjectionRequest, String> {
+    Ok(read_request_with_head(reader).await?.0)
+}
+
+/// [`read_request`], with the bytes it read (the length and the JSON): what the sender's envelope signed.
+async fn read_request_with_head<R: tokio::io::AsyncRead + Unpin>(reader: &mut R) -> Result<(InjectionRequest, Vec<u8>), String> {
     use tokio::io::AsyncReadExt;
     let len = reader.read_u32().await.map_err(|e| format!("no request: {e}"))?;
     if len == 0 || len > MAX_REQUEST_JSON {
@@ -543,7 +574,10 @@ async fn read_request<R: tokio::io::AsyncRead + Unpin>(reader: &mut R) -> Result
     }
     let mut json = vec![0u8; len as usize];
     reader.read_exact(&mut json).await.map_err(|e| format!("request cut short: {e}"))?;
-    serde_json::from_slice(&json).map_err(|e| format!("request unreadable: {e}"))
+    let req = serde_json::from_slice(&json).map_err(|e| format!("request unreadable: {e}"))?;
+    let mut head = len.to_be_bytes().to_vec();
+    head.extend_from_slice(&json);
+    Ok((req, head))
 }
 
 async fn receive<R: tokio::io::AsyncRead + Unpin>(
@@ -558,9 +592,11 @@ async fn receive<R: tokio::io::AsyncRead + Unpin>(
     req.delivery_tier = Some(resolve_delivery_tier(auth_via, req.delivery_tier.as_deref()));
     req.audit_source_uid = caller_uid.to_string();
     super::actor::source_from_token(&state.mstore, caller_uid, &mut req);
+    if let Err(answer) = super::lan_gate::jekt::early(state, auth_via, &req).await { return answer; }
     verify_jekt_signature(state, &mut req);
     verify_reagent_signature(&mut req, agentmux_common::time::now_secs());
     verify_lan_signature(state, &mut req).await;
+    if let Err(answer) = super::lan_gate::jekt::late(state, auth_via, &mut req).await { return answer; }
     verify_cross_channel_signature(state, &mut req);
     let mut replay = replay::reserve(&mut req, agentmux_common::time::now_secs());
     req.route_unsigned_target();

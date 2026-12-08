@@ -29,6 +29,7 @@ import type { BrowserPauseAll } from "@/types/rpc/BrowserPauseAll";
 import type { BtwAnswerChunkEvent } from "@/types/rpc/BtwAnswerChunkEvent";
 import type { CaptureMaskEvent } from "@/types/rpc/CaptureMaskEvent";
 import type { ChatChangedEvent } from "@/types/rpc/ChatChangedEvent";
+import type { ChatPresenceEvent } from "@/types/rpc/ChatPresenceEvent";
 import type { ChecksFlowEvent } from "@/types/rpc/ChecksFlowEvent";
 import type { CompactionStarted } from "@/types/rpc/CompactionStarted";
 import type { ConfigEvent } from "@/types/rpc/ConfigEvent";
@@ -82,6 +83,7 @@ import type { PaneConfirmView } from "@/types/rpc/PaneConfirmView";
 import type { PathChangedEvent } from "@/types/rpc/PathChangedEvent";
 import type { PendingClearedEvent } from "@/types/rpc/PendingClearedEvent";
 import type { PendingView } from "@/types/rpc/PendingView";
+import type { PeopleChangedEvent } from "@/types/rpc/PeopleChangedEvent";
 import type { PinAsksEvent } from "@/types/rpc/PinAsksEvent";
 import type { PlaceFloatingPaneEvent } from "@/types/rpc/PlaceFloatingPaneEvent";
 import type { ProcessAddedEvent } from "@/types/rpc/ProcessAddedEvent";
@@ -173,6 +175,7 @@ export type MuxEventPayloads = {
   btw_answer_chunk: BtwAnswerChunkEvent;
   "capture:mask": CaptureMaskEvent;
   "chat:changed": ChatChangedEvent;
+  "chat:presence": ChatPresenceEvent;
   "checks-flow": ChecksFlowEvent;
   compaction_started: CompactionStarted;
   config: ConfigEvent;
@@ -225,6 +228,7 @@ export type MuxEventPayloads = {
   output: ProtocolFrame;
   "pane:agentopened": PaneAgentOpenedEvent;
   "pane:confirm": PaneConfirmView;
+  "people:changed": PeopleChangedEvent;
   pinasks: PinAsksEvent;
   "pins:changed": null;
   placefloatingpane: PlaceFloatingPaneEvent;
@@ -324,6 +328,7 @@ export const TYPED_MUX_EVENTS = [
   "btw_answer_chunk",
   "capture:mask",
   "chat:changed",
+  "chat:presence",
   "checks-flow",
   "compaction_started",
   "config",
@@ -376,6 +381,7 @@ export const TYPED_MUX_EVENTS = [
   "output",
   "pane:agentopened",
   "pane:confirm",
+  "people:changed",
   "pinasks",
   "pins:changed",
   "placefloatingpane",

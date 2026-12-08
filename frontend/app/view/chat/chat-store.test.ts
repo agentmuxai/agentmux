@@ -105,6 +105,25 @@ describe("the chat store", () => {
         expect(list[0].author.id).toBe(ME.id);
     });
 
+    it("does not double a sent message whose event arrives before the answer to the send", async () => {
+        await loadMessages("gen");
+        let answer!: () => void;
+        const slow = new Promise<void>((r) => (answer = r));
+        let stored!: ReturnType<FakeChat["arrive"]>;
+        // The wire's message carries no client id, so the event cannot say which pending copy it replaces.
+        fake.post = async () => {
+            stored = fake.arrive({ conversation: "gen", author: ME, body: "hi" });
+            await slow;
+            return stored;
+        };
+        const sent = sendMessage("gen", "hi");
+        await settle();
+        expect(messagesOf("gen")).toHaveLength(2);
+        answer();
+        await sent;
+        expect(messagesOf("gen").map((m) => [m.id, m.state])).toEqual([[stored.id, "delivered"]]);
+    });
+
     it("leaves nothing behind when the store refuses a message, and says why", async () => {
         await loadMessages("gen");
         fake.refuseNext = "it holds a credential";
