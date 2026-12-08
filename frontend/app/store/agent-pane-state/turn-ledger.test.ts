@@ -70,6 +70,14 @@ describe("parseTurnLedger", () => {
         });
     });
 
+    it("reads each end srv names, and none for one it doesn't know", () => {
+        const wire = { turn_id: 1, started_at_ms: 1, active: false, ended_at_ms: 2 };
+        expect(parseTurnLedger({ ...wire, end: "completed" })?.end).toBe("completed");
+        expect(parseTurnLedger({ ...wire, end: "exited" })?.end).toBe("exited");
+        expect(parseTurnLedger({ ...wire, end: "cancelled" })?.end).toBe("cancelled");
+        expect(parseTurnLedger({ ...wire, end: "something-new" })?.end).toBeNull();
+    });
+
     it("rejects anything that isn't one", () => {
         expect(parseTurnLedger(null)).toBeNull();
         expect(parseTurnLedger({ turn_id: 1 })).toBeNull();
