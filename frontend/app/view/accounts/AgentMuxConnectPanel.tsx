@@ -77,6 +77,8 @@ const DISCONNECTED: MuxBusStatus = {
 export interface MuxBusController {
     status: Accessor<MuxBusStatus | null>;
     loading: Accessor<boolean>;
+    /** True only while a sign-in (`connect`) is in flight: `loading` is also set by a sign-out. */
+    signingIn: Accessor<boolean>;
     error: Accessor<string | null>;
     /** Re-pull `muxbus.status`. Treats any error as "disconnected". */
     refresh: () => Promise<void>;
@@ -157,6 +159,7 @@ async function connectThroughThePage(request: Parameters<typeof RpcApi.MuxBusLog
 export function useMuxBusStatus(): MuxBusController {
     const [status, setStatus] = createSignal<MuxBusStatus | null>(null);
     const [loading, setLoading] = createSignal(false);
+    const [signingIn, setSigningIn] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
     const [signInUrl, setSignInUrl] = createSignal<string | null>(null);
 
@@ -193,6 +196,7 @@ export function useMuxBusStatus(): MuxBusController {
         }
         setError(null);
         setLoading(true);
+        setSigningIn(true);
         const request = identityProvider ? { ...signIn, identityProvider } : signIn;
         try {
             if (signsInThroughThePage()) return await connectThroughThePage(request, { signedIn: async () => { await refresh(); refreshOthers(refresh); }, fail: setError, address: setSignInUrl });
@@ -212,6 +216,7 @@ export function useMuxBusStatus(): MuxBusController {
             setError(String(e));
         } finally {
             setLoading(false);
+            setSigningIn(false);
         }
     };
 
@@ -243,6 +248,7 @@ export function useMuxBusStatus(): MuxBusController {
     return {
         status,
         loading,
+        signingIn,
         error,
         refresh,
         connect,

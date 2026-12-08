@@ -38,7 +38,7 @@ export function LanDiamond(props: { indicator: LanIndicator }): JSX.Element {
 export function MuxBusDot(props: { muxbus: MuxBusController }): JSX.Element {
     const ok = () => isMuxBusSessionOk(props.muxbus.status());
     // Signing in, reconnecting, or signed in with the link not up yet: the dot, green or red, gets the highlight.
-    const connecting = () => isMuxBusConnecting(props.muxbus.status(), props.muxbus.loading(), muxbusDelivery()?.state);
+    const connecting = () => isMuxBusConnecting(props.muxbus.status(), props.muxbus.signingIn(), muxbusDelivery()?.state);
     const tip = () =>
         connecting()
             ? t("statusBar.cloudConnecting")

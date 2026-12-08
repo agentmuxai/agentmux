@@ -82,6 +82,7 @@ const hostInfo = {
 const muxbus = {
     status: () => null,
     loading: () => false,
+    signingIn: () => false,
     error: () => null,
     refresh: async () => {},
     connect: async () => {},
@@ -329,9 +330,13 @@ describe("MuxBus Cloud visibility setting", () => {
 
     it("trigger: a highlight runs around the cloud dot while it signs in or reconnects, and not when connected or signed out", () => {
         const dot = (c: HTMLElement) => c.querySelector(".status-muxbus-dot") as HTMLElement;
-        const signingIn = renderTrigger({ ...signedIn, loading: () => true, status: () => ({ connected: false, valid: false, needsReauth: false, email: "" }) });
+        const signingIn = renderTrigger({ ...signedIn, signingIn: () => true, status: () => ({ connected: false, valid: false, needsReauth: false, email: "" }) });
         expect(dot(signingIn.container).querySelector(".status-connecting-ring")).not.toBeNull();
         expect(dot(signingIn.container).getAttribute("aria-label")).toBe("Connecting to AgentMux Cloud");
+        cleanup();
+        // A sign-out in flight sets `loading` too, but it is not a connection attempt.
+        const signingOut = renderTrigger({ ...signedIn, loading: () => true, status: () => ({ connected: false, valid: false, needsReauth: false, email: "" }) });
+        expect(dot(signingOut.container).querySelector(".status-connecting-ring")).toBeNull();
         cleanup();
         const linkDown = renderTrigger({ ...signedIn, status: () => ({ connected: false, valid: true, needsReauth: false, email: "me@example.com" }) });
         expect(dot(linkDown.container).querySelector(".status-connecting-ring")).not.toBeNull();

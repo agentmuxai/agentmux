@@ -16,6 +16,7 @@ function controller(): MuxBusController & { disconnect: ReturnType<typeof vi.fn>
     return {
         status: () => null,
         loading: () => false,
+        signingIn: () => false,
         error: () => null,
         refresh: async () => {},
         connect: async () => {},
