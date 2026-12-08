@@ -380,6 +380,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "pane.moveTabs",
     "pane.open",
     "pane.removeTab",
+    "people.atlas_publish",
     "people.get",
     "people.grant",
     "people.list",
