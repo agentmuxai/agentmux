@@ -58,6 +58,9 @@ jobs:
   # commit: a tag cannot bring its own gate).
   gate:
     name: Release gate (a release commit on main)
+    # Skipped only in a Store-listing-only run (see `ms-store`): nothing downstream of the gate then runs, `suite` first, so the
+    # run builds, signs and publishes nothing. Skipping can only remove work, never add any.
+    if: ${{ vars.MSSTORE_LISTING_ONLY != github.ref_name }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1155,12 +1158,19 @@ jobs:
   # there (or the variable MSSTORE_LISTING_FORCE is 'true'), `msstore publish` leaves the package unsent and
   # scripts/store-listing.mjs sets the images on that draft, then sends it only if MSSTORE_COMMIT is 'true'.
   #
+  # A Store-listing-only run: to put new listing images on the Store without a new release, set the repository variable
+  # MSSTORE_LISTING_ONLY to an existing release tag (v0.60.64) and run `gh workflow run release.yml --ref v0.60.64`. The run
+  # is for the tag (so the `release-store` environment's v* rule holds), the gate and everything that builds, signs or publishes
+  # is skipped, and this job runs alone: it downloads the tag's MSIX from its GitHub Release, takes the images and the script from
+  # MAIN (the tag's commit may be older than the art), leaves a draft with `--noCommit`, sets the images on it and sends it only
+  # if MSSTORE_COMMIT is 'true'. The variable names one tag, so a later release is never affected by it; clear it afterwards.
+  #
   # Not a need of `publish` or `sign-release`, and `continue-on-error`: a Store
   # problem never changes whether a release that is already published went out.
   ms-store:
     name: Submit the Microsoft Store update
     needs: [gate, publish]
-    if: ${{ vars.MSSTORE_SUBMIT_ENABLED == 'true' && !cancelled() && needs.publish.result == 'success' }}
+    if: ${{ vars.MSSTORE_SUBMIT_ENABLED == 'true' && !cancelled() && (needs.publish.result == 'success' || (vars.MSSTORE_LISTING_ONLY == github.ref_name && github.ref_type == 'tag')) }}
     runs-on: windows-latest
     environment: release-store
     continue-on-error: true
@@ -1173,7 +1183,10 @@ jobs:
       contents: read
       id-token: write
     env:
-      TAG: v${{ needs.gate.outputs.version }}
+      # The gate's version; in a listing-only run the gate is skipped and the run's own tag is the release.
+      TAG: ${{ needs.gate.outputs.version && format('v{0}', needs.gate.outputs.version) || github.ref_name }}
+      # 'true' in a listing-only run (the variable names this run's tag).
+      LISTING_ONLY: ${{ vars.MSSTORE_LISTING_ONLY == github.ref_name }}
       # The Store listing's product id (the same one the app's "Update in the Store" opens).
       STORE_PRODUCT_ID: 9P9QCXNNCRK3
     steps:
@@ -1193,7 +1206,7 @@ jobs:
       # below: a checkout empties a workspace that is not yet a repository. Tags are fetched for the comparison further down.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ vars.MSSTORE_LISTING_ONLY == github.ref_name && 'main' || github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -1245,7 +1258,9 @@ jobs:
           fi
           prev=$(git describe --tags --abbrev=0 --match 'v*' "${TAG}^" 2> /dev/null || true)
           why=""
-          if [ "$FORCE" = true ]; then
+          if [ "$LISTING_ONLY" = true ]; then
+            why="this is a listing-only run for $TAG, with the images of main"
+          elif [ "$FORCE" = true ]; then
             why="MSSTORE_LISTING_FORCE is true"
           elif [ -z "$prev" ]; then
             why="there is no earlier release tag to compare with"

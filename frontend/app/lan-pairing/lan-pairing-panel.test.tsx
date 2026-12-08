@@ -1,0 +1,279 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/** The Swarm's pairing section, step by step (docs/specs/SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md sections 4, 6, 8 and 10). */
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { LanInstance } from "@/types/rpc/LanInstance";
+import { LanPairingPanel } from "./lan-pairing-panel";
+import { createPairingState, type LegacyPeer, type Pairing, type PairingAction, type PairingList, type PairSession } from "./lan-pairing-state";
+
+afterEach(cleanup);
+
+const ME = { install_id: "amx-me", person_id: "loc:1", name: "Sam" };
+
+function session(over: Partial<PairSession> = {}): PairSession {
+    return {
+        sid: "s1",
+        role: "asked",
+        phase: "hello",
+        install_id: "amx-pat",
+        person_id: "loc:2",
+        name: "Pat",
+        host: "pats-laptop",
+        mode: "type",
+        code: null,
+        tries_left: 3,
+        my_relation: null,
+        their_relation: null,
+        failed: null,
+        expires_at: Math.floor(Date.now() / 1000) + 90,
+        ...over,
+    };
+}
+
+function pairing(over: Partial<Pairing> = {}): Pairing {
+    return {
+        install_id: "amx-pat",
+        host: "pats-laptop",
+        person_id: "loc:2",
+        name: "Pat",
+        nickname: "",
+        relation: "other",
+        made: "code",
+        paired_at: 1_700_000_000,
+        last_seen_at: Math.floor(Date.now() / 1000) - 5,
+        shared: [],
+        shared_with_me: [],
+        ...over,
+    };
+}
+
+function legacy(over: Partial<LegacyPeer> = {}): LegacyPeer {
+    return { install_id: "amx-old", host: "starpower", agents: ["clare"], state: "legacy", why: "", ends_at: Math.floor(Date.now() / 1000) + 5 * 86400, ...over };
+}
+
+function machine(over: Partial<PairingList> = {}, peers: Partial<LanInstance>[] = [], agents: string[] = ["Clare", "Masty"]) {
+    const list: PairingList = { me: ME, sessions: [], pairings: [], refusals: [], legacy: [], ...over };
+    const calls: PairingAction[] = [];
+    const act = vi.fn(async (args: PairingAction) => {
+        calls.push(args);
+        return args.action === "list" ? list : {};
+    });
+    const state = createPairingState(act, false);
+    render(() => <LanPairingPanel state={state} peers={() => peers as LanInstance[]} agentNames={() => agents} />);
+    return { calls, act };
+}
+
+const did = (calls: PairingAction[], action: string) => calls.find((c) => c.action === action);
+
+describe("the pairing section", () => {
+    it("is not there when there is nothing to say", async () => {
+        machine();
+        await waitFor(() => expect(screen.queryByTestId("lan-pair-section")).toBeNull());
+    });
+
+    it("shows a request with the name as a claim, and nothing happens until the person presses Pair", async () => {
+        const { calls } = machine({ sessions: [session()] });
+        const request = await screen.findByTestId("lan-pair-request");
+        expect(request.textContent).toContain("Pat (claimed) on pats-laptop wants to pair");
+        expect(request.textContent).toContain("only what that machine says");
+        expect(did(calls, "accept")).toBeUndefined();
+        fireEvent.click(screen.getByRole("button", { name: "Pair" }));
+        await waitFor(() => expect(did(calls, "accept")).toMatchObject({ sid: "s1" }));
+    });
+
+    it("ignores a request on Ignore", async () => {
+        const { calls } = machine({ sessions: [session()] });
+        fireEvent.click(await screen.findByRole("button", { name: "Ignore" }));
+        await waitFor(() => expect(did(calls, "ignore")).toMatchObject({ sid: "s1" }));
+    });
+
+    it("shows the asking person the code, large and in two groups, with the person to read it to", async () => {
+        machine({ sessions: [session({ role: "asking", phase: "code", code: "048213" })] });
+        const code = await screen.findByTestId("lan-pair-code");
+        expect(code.textContent).toBe("048 213");
+        expect(screen.getByTestId("lan-pair-session").textContent).toContain("Read this code to the person at Pat");
+    });
+
+    it("asks the asked person to type the code, and the button waits for six digits", async () => {
+        const { calls } = machine({ sessions: [session({ phase: "code" })] });
+        const box = await screen.findByLabelText("Six-digit pairing code");
+        const confirm = screen.getByRole("button", { name: "Confirm" }) as HTMLButtonElement;
+        expect(confirm.disabled).toBe(true);
+        expect(screen.getByTestId("lan-pair-session").textContent).toContain("Type the code shown on Pat");
+        fireEvent.input(box, { target: { value: "048 213" } });
+        expect(confirm.disabled).toBe(false);
+        fireEvent.click(confirm);
+        await waitFor(() => expect(did(calls, "code")).toMatchObject({ sid: "s1", code: "048 213" }));
+    });
+
+    it("lets the asked person choose to compare instead, and then shows the same code and asks if it matches", async () => {
+        const { calls } = machine({ sessions: [session({ phase: "code" })] });
+        fireEvent.click(await screen.findByRole("button", { name: "Show it here instead" }));
+        await waitFor(() => expect(did(calls, "show_here")).toMatchObject({ sid: "s1" }));
+        cleanup();
+        const second = machine({ sessions: [session({ phase: "code", mode: "compare", code: "048213" })] });
+        expect((await screen.findByTestId("lan-pair-code")).textContent).toBe("048 213");
+        fireEvent.click(screen.getByRole("button", { name: "It matches" }));
+        await waitFor(() => expect(did(second.calls, "compare")).toMatchObject({ same: true }));
+        fireEvent.click(screen.getByRole("button", { name: "It does not" }));
+        await waitFor(() => expect(second.calls.filter((c) => c.action === "compare").pop()).toMatchObject({ same: false }));
+    });
+
+    it("asks whose machine it is once the code matched, saying what the other person answered", async () => {
+        const { calls } = machine({ sessions: [session({ role: "asking", phase: "relation", their_relation: "other" })] });
+        const panel = await screen.findByTestId("lan-pair-session");
+        expect(panel.textContent).toContain("this is another person's machine");
+        fireEvent.click(screen.getByRole("button", { name: "My own machine" }));
+        await waitFor(() => expect(did(calls, "answer")).toMatchObject({ sid: "s1", relation: "own" }));
+        fireEvent.click(screen.getByRole("button", { name: "Another person's" }));
+        await waitFor(() => expect(calls.filter((c) => c.action === "answer").pop()).toMatchObject({ relation: "other" }));
+    });
+
+    it("says in one line that a pairing did not match, so a failed attempt is never silent", async () => {
+        machine({ sessions: [session({ phase: "failed", failed: "the code was wrong three times" })] });
+        const line = await screen.findByTestId("lan-pair-failed");
+        expect(line.textContent).toContain("A pairing with pats-laptop did not match.");
+        expect(line.textContent).toContain("The code was wrong three times");
+    });
+
+    it("counts who tried to reach this machine, naming the host where the network shows it", async () => {
+        machine({ refusals: [{ install_id: "amx-pat", count: 3, last_at: Math.floor(Date.now() / 1000), reason: "not paired" }] }, [{ install_id: "amx-pat", hostname: "pats-laptop", address: "10.0.0.5" }]);
+        expect((await screen.findByTestId("lan-pair-refused")).textContent).toContain("pats-laptop tried to reach you (3 times)");
+    });
+
+    it("lists the machines that can be asked behind a toggle and asks the one the person presses", async () => {
+        const { calls } = machine({ pairings: [pairing()] }, [
+            { install_id: "amx-new", hostname: "newbox", address: "10.0.0.9", os: "linux" },
+            { install_id: "amx-pat", hostname: "pats-laptop", address: "10.0.0.5" },
+            { install_id: "", hostname: "old-host", address: "10.0.0.7" },
+        ]);
+        fireEvent.click(await screen.findByRole("button", { name: "Pair a machine (1 on this network)" }));
+        const rows = screen.getAllByTestId("lan-pair-askable");
+        expect(rows).toHaveLength(1);
+        fireEvent.click(screen.getByRole("button", { name: "Pair with newbox" }));
+        await waitFor(() => expect(did(calls, "ask")).toMatchObject({ install_id: "amx-new" }));
+    });
+});
+
+describe("a paired machine", () => {
+    it("says whose it is, what is shared both ways, and names it by the person's own nickname first", async () => {
+        machine({ pairings: [pairing({ nickname: "Pat's laptop", shared: ["clare"], shared_with_me: ["iris"] })] });
+        const row = await screen.findByTestId("lan-pair-row");
+        expect(row.textContent).toContain("Pat's laptop");
+        expect(row.textContent).toContain("Pat's machine");
+        expect(screen.getByTestId("lan-pair-shared").textContent).toContain("You share: clare");
+        expect(screen.getByTestId("lan-pair-shared").textContent).toContain("They share: iris@Pat's laptop");
+    });
+
+    it("says an own machine is mine and offers no Share", async () => {
+        machine({ pairings: [pairing({ relation: "own" })] });
+        const row = await screen.findByTestId("lan-pair-row");
+        expect(row.textContent).toContain("my machine");
+        expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+    });
+
+    it("notes a pairing confirmed by hand", async () => {
+        machine({ pairings: [pairing({ made: "hand" })] });
+        expect((await screen.findByTestId("lan-pair-row")).textContent).toContain("confirmed by hand");
+    });
+
+    it("unpairs from a panel inside the row, with no modal, and Keep leaves it paired", async () => {
+        const { calls } = machine({ pairings: [pairing()] });
+        fireEvent.click(await screen.findByRole("button", { name: "Unpair" }));
+        const panel = screen.getByRole("group", { name: "Unpair Pat?" });
+        expect(panel.closest("[data-testid=lan-pair-row]")).not.toBeNull();
+        expect(screen.queryByRole("dialog")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+        expect(screen.queryByRole("group", { name: "Unpair Pat?" })).toBeNull();
+        expect(did(calls, "unpair")).toBeUndefined();
+        fireEvent.click(screen.getByRole("button", { name: "Unpair" }));
+        const confirm = screen.getAllByRole("button", { name: "Unpair" }).pop()!;
+        fireEvent.click(confirm);
+        await waitFor(() => expect(did(calls, "unpair")).toMatchObject({ install_id: "amx-pat" }));
+    });
+
+    it("sends the whole list of agents to share, so it can also be emptied", async () => {
+        const { calls } = machine({ pairings: [pairing({ shared: ["clare"] })] });
+        fireEvent.click(await screen.findByRole("button", { name: "Share" }));
+        const boxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+        expect(boxes.map((b) => b.checked)).toEqual([true, false]);
+        fireEvent.click(boxes[0]);
+        fireEvent.click(boxes[1]);
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(did(calls, "share")).toMatchObject({ install_id: "amx-pat", agents: ["Masty"] }));
+    });
+
+    it("keeps an agent that is already shared but has no row (stopped) shared when only another is changed", async () => {
+        const { calls } = machine({ pairings: [pairing({ shared: ["clare", "gone"] })] });
+        fireEvent.click(await screen.findByRole("button", { name: "Share" }));
+        const boxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+        expect(boxes).toHaveLength(3);
+        fireEvent.click(boxes[1]); // Masty
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(did(calls, "share")?.agents).toEqual(["Clare", "Masty", "gone"]));
+    });
+
+    it("offers no Save when this machine has no agents to share and none is shared", async () => {
+        machine({ pairings: [pairing()] }, [], []);
+        fireEvent.click(await screen.findByRole("button", { name: "Share" }));
+        expect(screen.getByText("This machine has no agents to share.")).toBeTruthy();
+        expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it("keeps a nickname for itself", async () => {
+        const { calls } = machine({ pairings: [pairing()] });
+        fireEvent.click(await screen.findByRole("button", { name: "Name" }));
+        fireEvent.input(screen.getByLabelText("Your name for this machine"), { target: { value: "pat-2" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(did(calls, "nickname")).toMatchObject({ install_id: "amx-pat", nickname: "pat-2" }));
+    });
+});
+
+describe("the first-start panel", () => {
+    it("lists a machine trusted before pairing with its agents and the day its grace ends, and takes the person's word", async () => {
+        const { calls } = machine({ legacy: [legacy()] });
+        const panel = await screen.findByTestId("lan-pair-legacy");
+        expect(panel.textContent).toContain("1 machine was trusted before pairing existed");
+        expect(panel.textContent).toContain("starpower");
+        expect(panel.textContent).toContain("agents: clare");
+        expect(panel.textContent).toContain("keeps working as before until");
+        fireEvent.click(screen.getByRole("button", { name: "Mine" }));
+        await waitFor(() => expect(did(calls, "legacy_mine")).toMatchObject({ install_id: "amx-old" }));
+        fireEvent.click(screen.getByRole("button", { name: "Someone else's" }));
+        await waitFor(() => expect(did(calls, "legacy_other")).toMatchObject({ install_id: "amx-old" }));
+        fireEvent.click(screen.getByRole("button", { name: "Unpair" }));
+        await waitFor(() => expect(did(calls, "legacy_unpair")).toMatchObject({ install_id: "amx-old" }));
+    });
+
+    it("offers Pair or Forget, not Mine, for a machine the account says is not its own", async () => {
+        const { calls } = machine({ legacy: [legacy({ state: "unpaired", why: "not on this account" })] }, [{ install_id: "amx-old", hostname: "starpower", address: "10.0.0.2" }]);
+        const panel = await screen.findByTestId("lan-pair-legacy");
+        expect(panel.textContent).toContain("is not on your account");
+        expect(screen.queryByRole("button", { name: "Mine" })).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Pair" }));
+        await waitFor(() => expect(did(calls, "ask")).toMatchObject({ install_id: "amx-old" }));
+        fireEvent.click(screen.getByRole("button", { name: "Forget" }));
+        await waitFor(() => expect(did(calls, "legacy_unpair")).toMatchObject({ install_id: "amx-old" }));
+    });
+
+    it("cannot ask a machine that is not on the network now", async () => {
+        machine({ legacy: [legacy({ state: "unpaired" })] });
+        const pair = (await screen.findByRole("button", { name: "Pair" })) as HTMLButtonElement;
+        expect(pair.disabled).toBe(true);
+    });
+
+    it("shows a refusal's own words", async () => {
+        const act = vi.fn(async (args: PairingAction) => {
+            if (args.action === "list") return { me: ME, sessions: [], pairings: [pairing()], refusals: [], legacy: [] };
+            throw new Error("that machine is not paired with this one");
+        });
+        const state = createPairingState(act, false);
+        render(() => <LanPairingPanel state={state} peers={() => []} agentNames={() => []} />);
+        fireEvent.click(await screen.findByRole("button", { name: "Name" }));
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        expect((await screen.findByText("that machine is not paired with this one")).textContent).toBeTruthy();
+    });
+});
