@@ -28,7 +28,7 @@ impl ViewerTls {
     /// A rustls server configuration for this certificate, HTTP/1.1 only.
     pub fn server_config(&self) -> Result<Arc<rustls::ServerConfig>, String> {
         use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(agentmux_common::tls_provider::ring_provider());
         let mut config = rustls::ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .map_err(|e| e.to_string())?
