@@ -155,6 +155,11 @@ pub struct SettingsType {
     /// host; without tmux nothing changes.
     #[serde(rename = "term:tmuxfallback", default, skip_serializing_if = "Option::is_none")]
     pub term_tmux_fallback: Option<bool>,
+    /// Mirror an attached tmux session as AgentMux tabs, one per tmux window, with a terminal for
+    /// each pane (the tmux support spec, docs/specs/SPEC_TMUX_SUPPORT_2026_12_05.md §5). Off unless
+    /// true while the feature is new.
+    #[serde(rename = "tmux:control", default, skip_serializing_if = "Option::is_none")]
+    pub tmux_control: Option<bool>,
 
     #[serde(rename = "term:copyonselect", default, skip_serializing_if = "Option::is_none")]
     pub term_copy_on_select: Option<bool>,

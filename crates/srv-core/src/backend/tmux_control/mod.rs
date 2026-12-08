@@ -25,6 +25,7 @@
 mod channel;
 mod client;
 mod commands;
+mod connect;
 mod escape;
 mod event;
 mod flow;
@@ -43,6 +44,8 @@ mod channel_tests;
 mod client_tests;
 #[cfg(test)]
 mod commands_tests;
+#[cfg(all(test, unix))]
+mod connect_tests;
 #[cfg(test)]
 mod damage_tests;
 #[cfg(test)]
@@ -80,6 +83,7 @@ pub use commands::{
     switch_session, unsubscribe, zoom_pane, BadSubscription, CaptureOptions, Command, NotOneLine,
     SubscribeTo, HEX_CHUNK,
 };
+pub use connect::connector;
 pub use escape::{escape_format, quote_arg, unescape_output};
 pub use event::{Event, Notification, Reply, ReplyStatus};
 pub use ids::{IdError, PaneId, SessionId, WindowId};

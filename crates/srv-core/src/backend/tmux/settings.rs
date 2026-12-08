@@ -24,3 +24,8 @@ fn non_blank(value: &str) -> Option<String> {
     let trimmed = value.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
+
+/// Whether tmux sessions may be mirrored as tabs (`tmux:control`, §5): off unless set to true.
+pub fn control_enabled(config: Option<&FullConfigType>) -> bool {
+    config.is_some_and(|c| c.settings.tmux_control == Some(true))
+}
