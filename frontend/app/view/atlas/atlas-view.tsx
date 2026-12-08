@@ -384,7 +384,7 @@ function AtlasBar(props: {
             <IconButton icon="magnifying-glass-minus" label={t("atlas.zoom.out")} density="compact" onClick={() => props.zoom.zoomBy(1 / 1.25)} />
             <IconButton icon="magnifying-glass-plus" label={t("atlas.zoom.in")} density="compact" onClick={() => props.zoom.zoomBy(1.25)} />
             <IconButton icon="expand" label={t("atlas.zoom.fit")} density="compact" onClick={props.zoom.fit} />
-            <ShareFaces kind="atlas" thingRef="*" title="Atlas" />
+            <ShareFaces kind="atlas" thingRef="*" title={t("atlas.share.title")} />
         </div>
     );
 }
