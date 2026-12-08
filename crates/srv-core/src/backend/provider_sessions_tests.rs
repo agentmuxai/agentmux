@@ -401,7 +401,7 @@ fn a_later_session_of_another_harness_does_not_make_claudes_session_a_replaced_o
     e.put(SID1, "the conversation");
     e.store(&format!("agent:{DEF}:current"), SID1, "the conversation");
     e.start_as("codex", 3_000, "cccccccc-1111-2222-3333-444444444444", &e.config);
-    let ended = e.ended(&on(60), later());
+    let ended = e.ended(&on(7), later());
     assert_eq!(ended.iter().map(|x| x.reason).collect::<Vec<_>>(), [Reason::Idle], "idle, not replaced by a session it was never resumed into");
 }
 
