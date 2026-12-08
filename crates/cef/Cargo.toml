@@ -57,7 +57,7 @@ zeroize = "1"
 # (the AgentMux libcef fork) for begin_window_drag, needed by Linux's
 # patched-libcef feature; Windows/macOS carry the same patched binding
 # unused, same as before the split ever existed.
-cef = { version = "156", default-features = false, features = ["build-util"] }
+cef = { version = "158", default-features = false, features = ["build-util"] }
 # Native "pick a file" dialog for the Media pane (SPEC_MEDIA_PANE_2026_07_26.md).
 # Default features pick the right native backend per platform (Win32
 # IFileDialog / macOS NSOpenPanel / Linux GTK3).

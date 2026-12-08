@@ -1275,9 +1275,9 @@ dependencies = [
 
 [[package]]
 name = "cef"
-version = "156.4.0+156.0.26"
+version = "158.1.0+158.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f48d6e78916f115e21933b44c39bd20de0bd25c753fb86b61fb4e2b84b001877"
+checksum = "a3b51d945d25a84637b352200f9f328059f8567f39911f650738b62958415ecb"
 dependencies = [
  "anyhow",
  "cargo_metadata",
@@ -1295,8 +1295,8 @@ dependencies = [
 
 [[package]]
 name = "cef-dll-sys"
-version = "156.4.0+156.0.26"
-source = "git+https://github.com/agentmuxai/cef-rs?rev=070a3597d238e0b45c4f4c5150db324da168b7f2#070a3597d238e0b45c4f4c5150db324da168b7f2"
+version = "158.1.0+158.0.7"
+source = "git+https://github.com/agentmuxai/cef-rs?rev=eed218c390efde2ff4c3681b2d8db2d82022bfab#eed218c390efde2ff4c3681b2d8db2d82022bfab"
 dependencies = [
  "anyhow",
  "cc",
@@ -2045,8 +2045,8 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
 name = "download-cef"
-version = "3.0.0"
-source = "git+https://github.com/agentmuxai/cef-rs?rev=070a3597d238e0b45c4f4c5150db324da168b7f2#070a3597d238e0b45c4f4c5150db324da168b7f2"
+version = "3.0.1"
+source = "git+https://github.com/agentmuxai/cef-rs?rev=eed218c390efde2ff4c3681b2d8db2d82022bfab#eed218c390efde2ff4c3681b2d8db2d82022bfab"
 dependencies = [
  "bzip2",
  "clap",
