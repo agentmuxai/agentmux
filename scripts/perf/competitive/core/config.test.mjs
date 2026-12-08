@@ -114,6 +114,27 @@ describe("loading", () => {
         writeFileSync(path, JSON.stringify({ products: [product({ id: "x", kind: "tablet" }), product({ id: "y" }), product({ id: "y" })] }));
         expect(() => loadProducts(path)).toThrow(/kind must be[\s\S]*y: appears more than once/);
     });
+    it("refuses a products file with no products array, so the terms gate never has nothing to check", () => {
+        const path = join(dir, "products.json");
+        writeFileSync(path, JSON.stringify({}));
+        expect(() => loadProducts(path)).toThrow(/products must be an array/);
+        writeFileSync(path, JSON.stringify({ products: {} }));
+        expect(() => loadProducts(path)).toThrow(/products must be an array/);
+    });
+    it("checks a profile's growthMinutes: a whole number, and required when growth is on", () => {
+        const path = join(dir, "profiles.json");
+        const profile = (o = {}) => ({ first: 0, cold: 5, warm: 10, memoryPasses: 1, growth: false, capMinutes: 120, ...o });
+        const load = (o) => {
+            writeFileSync(path, JSON.stringify({ profiles: { p: profile(o) } }));
+            return loadProfiles(path);
+        };
+        expect(() => load({ growth: true })).toThrow(/profile p: growthMinutes is required when growth is true/);
+        expect(() => load({ growth: true, growthMinutes: -1 })).toThrow(/profile p: growthMinutes must be a whole number/);
+        expect(() => load({ growth: true, growthMinutes: 1.5 })).toThrow(/profile p: growthMinutes must be a whole number/);
+        expect(() => load({ growth: false, growthMinutes: "60" })).toThrow(/profile p: growthMinutes must be a whole number/);
+        expect(load({ growth: true, growthMinutes: 60 }).p.growthMinutes).toBe(60);
+        expect(load({ growth: false }).p.growth).toBe(false);
+    });
     it("checks the hosts file: ids, os, custodian, repeats", () => {
         const path = join(dir, "hosts.json");
         const host = (o = {}) => ({ id: "h1", os: "linux", custodian: "someone", ...o });

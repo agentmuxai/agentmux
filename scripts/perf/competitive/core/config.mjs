@@ -55,14 +55,15 @@ export function productProblems(p) {
 /** Reads `products.json`, throwing with every problem when it is not well formed or an id repeats. */
 export function loadProducts(path = join(CONFIG_DIR, "products.json")) {
     const doc = readJson(path);
-    const problems = (doc.products ?? []).flatMap(productProblems);
-    const ids = (doc.products ?? []).map((p) => p.id);
+    if (!Array.isArray(doc.products)) throw new Error("products file is not valid:\n  products must be an array");
+    const problems = doc.products.flatMap(productProblems);
+    const ids = doc.products.map((p) => p.id);
     for (const id of new Set(ids.filter((x, i) => ids.indexOf(x) !== i))) problems.push(`product ${id}: appears more than once`);
     if (problems.length) throw new Error(`products file is not valid:\n  ${problems.join("\n  ")}`);
     return doc.products;
 }
 
-/** Reads `profiles.json`: `{ name: { first, cold, warm, memoryPasses, growth, capMinutes } }`. */
+/** Reads `profiles.json`: `{ name: { first, cold, warm, memoryPasses, growth, growthMinutes, capMinutes } }`. */
 export function loadProfiles(path = join(CONFIG_DIR, "profiles.json")) {
     const { profiles } = readJson(path);
     for (const [name, p] of Object.entries(profiles)) {
@@ -71,6 +72,9 @@ export function loadProfiles(path = join(CONFIG_DIR, "profiles.json")) {
         }
         if (p.capMinutes < 1) throw new Error(`profile ${name}: capMinutes must be at least 1`);
         if (typeof p.growth !== "boolean") throw new Error(`profile ${name}: growth must be true or false`);
+        const minutes = p.growthMinutes;
+        if (minutes !== undefined && (!Number.isInteger(minutes) || minutes < 0)) throw new Error(`profile ${name}: growthMinutes must be a whole number, 0 or more`);
+        if (p.growth && minutes === undefined) throw new Error(`profile ${name}: growthMinutes is required when growth is true`);
     }
     return profiles;
 }
