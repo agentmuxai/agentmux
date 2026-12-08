@@ -34,7 +34,7 @@ use crate::backend::storage::store::Store;
 
 /// The cloud rejects anything larger (10 KB maximum). Checked locally so an oversized message fails with a
 /// useful error instead of a bare 400 after a round trip.
-const MAX_RELAY_MESSAGE_BYTES: usize = 10240;
+pub const MAX_RELAY_MESSAGE_BYTES: usize = 10240;
 
 /// The longest delivery lifetime the cloud route accepts, in seconds (24 h).
 /// A sender's later deadline is clamped to it: the route cannot hold a message

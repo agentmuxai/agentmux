@@ -443,6 +443,7 @@ impl<'a> Tiers<'a> {
         match cloud_relay_verdict(state, req, caller_uid).await {
             CloudVerdict::Accepted(body) => return Some(body),
             CloudVerdict::Limited(plain) => limited = Some(plain),
+            CloudVerdict::Refused(plain) => return Some(refused_answer(req, plain)),
             CloudVerdict::Skipped => {}
         }
         // 5. No tier knew the target: hold it for the agent's return, when
@@ -461,6 +462,11 @@ impl<'a> Tiers<'a> {
                 return Some(held);
             }
         }
-        limited.map(|plain| serde_json::json!({ "success": false, "refused": true, "request_id": req.request_id, "error": plain }))
+        limited.map(|plain| refused_answer(req, plain))
     }
+}
+
+/// The answer to a send that was refused, with the reason for the sender in plain words.
+fn refused_answer(req: &InjectionRequest, plain: String) -> serde_json::Value {
+    serde_json::json!({ "success": false, "refused": true, "request_id": req.request_id, "error": plain })
 }

@@ -539,3 +539,81 @@ async fn a_message_the_relay_held_for_minutes_says_when_it_was_sent() {
     assert!(typed.contains("(sent ") && typed.contains(") old news"), "{typed}");
     assert!(!typed.contains(") fresh news"), "{typed}");
 }
+
+// ── sealed bodies ──
+
+/// An agent's WAN keypair, and what a sender seals to after checking its offer.
+fn sealing_agent(seed: u8, name: &str) -> (crate::backend::jekt_seal::Recipient, ([u8; 32], [u8; 32])) {
+    use agentmux_common::jekt_sign::{generate_wan_keypair, WanKeyRecord};
+    let (public, private) = generate_wan_keypair([seed; 32]);
+    let record = WanKeyRecord::certify(&[9; 32], name, "stable", &public, "starpower", 1_792_000_000).unwrap();
+    let offer = crate::backend::jekt_seal::offer(&record.instance_id, name, &public, &private).unwrap();
+    (crate::backend::jekt_seal::check_offer(&offer, &record, name).unwrap(), (public, private))
+}
+
+fn sealed_row(id: &str, text: &str, to: &crate::backend::jekt_seal::Recipient, agent: &str) -> PendingInj {
+    pulled(serde_json::json!({ "id": id, "message": crate::muxbus::body_seal::seal(text, to, agent).unwrap() }))
+}
+
+#[test]
+fn a_sealed_body_is_opened_before_anything_reads_it() {
+    let (to, keys) = sealing_agent(1, "lazo");
+    let mut injections = vec![sealed_row("inj-1", "the plan, as written", &to, "lazo"), pulled(serde_json::json!({ "id": "inj-2", "message": "plain" }))];
+    let left = super::steps::open_bodies("lazo", &mut injections, |_| Some(keys));
+    assert_eq!(left, 0);
+    assert_eq!(injections.iter().map(|i| i.message.as_str()).collect::<Vec<_>>(), ["the plan, as written", "plain"]);
+    // What is delivered is the text, whatever the relay stored.
+    assert_eq!(wan_request(&injections[0], "lazo").message, "the plan, as written");
+}
+
+#[test]
+fn a_body_that_does_not_open_here_is_taken_out_and_the_others_stay() {
+    let (to, keys) = sealing_agent(1, "lazo");
+    let (_, other_keys) = sealing_agent(2, "lazo");
+    let mut injections = vec![
+        sealed_row("inj-1", "for another install", &to, "lazo"),
+        sealed_row("inj-2", "for this one", &to, "lazo"),
+        sealed_row("inj-3", "for another agent", &to, "lark"),
+    ];
+    // This install holds another key for lazo: the first and the third do not open (the third is for lark).
+    assert_eq!(super::steps::open_bodies("lazo", &mut injections, |_| Some(other_keys)), 3);
+    assert!(injections.is_empty());
+    // No key for the agent here at all.
+    let mut injections = vec![sealed_row("inj-4", "x", &to, "lazo")];
+    assert_eq!(super::steps::open_bodies("lazo", &mut injections, |_| None), 1);
+    // The right key opens the second only.
+    let mut injections = vec![sealed_row("inj-5", "for this one", &to, "lazo"), sealed_row("inj-6", "for lark", &to, "lark")];
+    assert_eq!(super::steps::open_bodies("lazo", &mut injections, |_| Some(keys)), 1);
+    assert_eq!(injections.len(), 1);
+    assert_eq!(injections[0].message, "for this one");
+}
+
+#[tokio::test]
+async fn a_sealed_body_that_does_not_open_is_not_claimed_and_a_plain_one_beside_it_is() {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    // The tests have no WAN identity: nothing here can open a seal.
+    let (to, _) = sealing_agent(1, &agent);
+    let (base, asked) = relay(vec![won(&["inj-2"])]).await;
+
+    let pulled = PendingResp { injections: vec![sealed_row("inj-1", "sealed words", &to, &agent), self::pulled(serde_json::json!({ "id": "inj-2", "source_agent": "camper", "message": "plain words" }))], expired: Vec::new() };
+    claim(&base, &agent, handler, pulled, true).await;
+
+    assert_eq!(body_of(&asked, "POST /reactive/ack"), [serde_json::json!({ "injection_ids": ["inj-2"] })], "only the plain one is claimed");
+    let typed = typed.lock().unwrap().join("\n");
+    assert!(typed.contains("plain words") && !typed.contains("sealed words") && !typed.contains(crate::muxbus::body_seal::PREFIX), "{typed}");
+}
+
+#[tokio::test]
+async fn a_pull_of_only_sealed_bodies_that_do_not_open_claims_nothing() {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    let (to, _) = sealing_agent(1, &agent);
+    let (base, asked) = relay(vec![]).await;
+
+    let pulled = PendingResp { injections: vec![sealed_row("inj-1", "sealed words", &to, &agent)], expired: Vec::new() };
+    assert!(matches!(claim(&base, &agent, handler, pulled, true).await, AgentSyncOutcome::Ok));
+
+    assert!(lines(&asked).is_empty(), "nothing claimed, nothing released");
+    assert!(typed.lock().unwrap().is_empty());
+}
