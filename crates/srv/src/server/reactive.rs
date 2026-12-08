@@ -714,7 +714,15 @@ pub(crate) use super::hold_reason::HoldReason;
 pub(in crate::server) use super::jekt_hold::hold_for_absent_target;
 use super::jekt_hold::{hold_applies, hold_before_delivery};
 
-/// Tier 4. `Some(body)` when the cloud accepted the injection (sender echo emitted); `None` when it
+/// The free allowance, or a pause or limit on free service: the sender is told the cloud's own words, and the message
+/// is not held (sending it again before the reset changes nothing).
+fn allowance_answer(req: &InjectionRequest, refusal: &crate::muxbus::cloud_allowance::CloudRefusal) -> serde_json::Value {
+    tracing::info!(target = %req.target_agent, kind = refusal.kind, service = ?refusal.service, "cloud relay refused the send: free allowance");
+    refusal.answer(req.request_id.as_deref().unwrap_or_default(), now_unix_secs().max(0) as u64 * 1000)
+}
+
+/// Tier 4. `Some(body)` when the cloud accepted the injection (sender echo emitted), or refused it for the free
+/// allowance (a refused answer with the cloud's words); `None` when it
 /// doesn't apply or didn't take, leaving the caller to return its original error.
 ///
 /// **Queued is not delivered:** `success: true` means "handed to the relay", the strongest claim
@@ -813,6 +821,7 @@ pub(super) async fn try_cloud_relay(state: &AppState, req: &InjectionRequest, ca
             let body = super::name_resolution::with_did_you_mean(state, &req.target_agent, crate::muxbus::relay_watch::queued_answer(request_id.clone(), target_in_account, peers, now_unix_secs().max(0) as u64)).await;
             Some(flow_notes::queued(state, req, &request_id, body))
         }
+        crate::muxbus::relay::RelayOutcome::Refused(refusal) => Some(allowance_answer(req, &refusal)),
         crate::muxbus::relay::RelayOutcome::Failed(e) => {
             tracing::warn!(
                 target = %req.target_agent,

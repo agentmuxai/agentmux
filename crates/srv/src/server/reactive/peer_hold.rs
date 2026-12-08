@@ -212,6 +212,8 @@ async fn send_over_relay(state: &AppState, row: &HeldJekt) -> Sent {
     let mut req = request_for(row);
     req.message = late_message(row, agentmux_common::time::now_ms());
     match try_cloud_relay(state, &req, &row.audit_source_uid).await {
+        // Refused for the free allowance: kept and sent again later, the allowance comes back.
+        Some(answer) if answer.get("refused").and_then(serde_json::Value::as_bool) == Some(true) => Sent::Later,
         Some(_) => Sent::Gone,
         None => Sent::Later,
     }

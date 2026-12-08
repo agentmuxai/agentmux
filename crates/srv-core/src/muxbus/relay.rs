@@ -221,6 +221,9 @@ pub enum RelayOutcome {
         /// typo: the relay accepts any name.
         target_in_account: Option<bool>,
     },
+    /// The cloud turned the send down for the free allowance (or a pause or limit on free service): its own words,
+    /// for the sender. Sending again before the reset changes nothing.
+    Refused(super::cloud_allowance::CloudRefusal),
     /// The cloud was reachable and said no, or the request never landed.
     Failed(String),
 }
@@ -360,9 +363,11 @@ pub async fn relay_inject(
     }
 
     // 402 is the free-tier quota wall, which is a user-actionable condition
-    // rather than a bug — surface the cloud's own message verbatim so the
-    // upgrade URL it includes reaches the operator.
+    // rather than a bug — surface the cloud's own message verbatim.
     let detail = resp.text().await.unwrap_or_default();
+    if let Some(refusal) = super::cloud_allowance::CloudRefusal::parse(status.as_u16(), &detail) {
+        return RelayOutcome::Refused(refusal);
+    }
     RelayOutcome::Failed(format!("cloud relay rejected: HTTP {status} — {detail}"))
 }
 
@@ -614,6 +619,35 @@ mod tests {
         .await;
         assert!(matches!(out, RelayOutcome::Failed(_)), "dropped, got {out:?}");
         assert!(seen.lock().unwrap().is_none(), "nothing reached the route");
+    }
+
+    #[tokio::test]
+    async fn an_allowance_refusal_comes_back_as_the_clouds_own_words() {
+        let (url, _seen, _g) = stub_relay(
+            axum::http::StatusCode::PAYMENT_REQUIRED,
+            r#"{"error":"quota_exceeded","service":"relay","resource":"jekt_messages","unit":"messages","used":50,"limit":50,"period":"2026-12","next_reset":"2027-01-01T00:00:00.000Z","message":"You have used your free messages for December. They come back on January 1.","add_credit_url":null,"retryable":false,"request_id":null}"#,
+        )
+        .await;
+        let out = relay_inject(&url, &reqwest::Client::new(), "tok", "agent2", "clare", "hello", "normal", None, None, None, None).await;
+        match out {
+            RelayOutcome::Refused(r) => {
+                assert_eq!(r.kind, "used-up");
+                assert_eq!(r.message, "You have used your free messages for December. They come back on January 1.");
+                assert_eq!(r.add_credit_url, None);
+            }
+            other => panic!("expected Refused, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pause_on_the_clouds_side_is_refused_too_but_another_503_is_a_failure() {
+        let paused = r#"{"error":"free_capacity","service":"relay","message":"Free service is paused for today. This is on our side, not your allowance.","next_reset":"2026-12-09T00:00:00.000Z","retry_after_seconds":43200,"retryable":true,"request_id":null}"#;
+        let (url, _seen, _g) = stub_relay(axum::http::StatusCode::SERVICE_UNAVAILABLE, paused).await;
+        let out = relay_inject(&url, &reqwest::Client::new(), "tok", "agent2", "clare", "hello", "normal", None, None, None, None).await;
+        assert!(matches!(out, RelayOutcome::Refused(ref r) if r.kind == "paused" && r.retryable), "got {out:?}");
+        let (url, _seen, _g) = stub_relay(axum::http::StatusCode::SERVICE_UNAVAILABLE, "upstream down").await;
+        let out = relay_inject(&url, &reqwest::Client::new(), "tok", "agent2", "clare", "hello", "normal", None, None, None, None).await;
+        assert!(matches!(out, RelayOutcome::Failed(_)), "got {out:?}");
     }
 
     #[tokio::test]
