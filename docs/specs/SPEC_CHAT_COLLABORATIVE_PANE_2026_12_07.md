@@ -180,8 +180,11 @@ What the first LAN build guarantees, and what it leaves for 10b and 10c.
 - **Who can be added (10b).** `chat.people` lists the people of other machines this machine is paired with, whether one of their
   machines is on the network, and whether the pairing can carry a private conversation (made with a code). A person whose
   machine is not on the network reads as offline in the member list (the pane shows it as unreachable).
-- **Not yet (10c):** editing, deleting and reacting to a message in a conversation another machine has a part in; a member
-  changing who is in a copy (only the home does); a direct message without a home (a direct message has its starter as home
+- **Changing a message (10c).** A person edits their own message, deletes it (or, as a channel's owner, any), or reacts to one, in a
+  shared conversation. At the home it is done and the machines that hold a copy are told by whom. In a copy, the home is asked
+  first and the change is made here only when it took it, so the two never differ; a home that does not answer is an error to
+  read, not a change that waits. A copy never takes a change in the local person's name from its home.
+- **Not yet (10c, later parts):** a member changing who is in a copy (only the home does); a direct message without a home (a direct message has its starter as home
   for now); attachments over the LAN (they are not sent); proposing a new home.
 
 ### 3.5 Agents in chat (cost and loops)

@@ -99,14 +99,10 @@ fn my_own_message_in_a_copy_waits_for_the_home_and_is_then_delivered_or_failed()
 }
 
 #[test]
-fn a_shared_conversation_refuses_what_the_other_machines_would_not_follow() {
+fn a_shared_conversation_refuses_a_member_change_a_copy_has_no_say_in() {
     let s = store();
     let bob = person("loc_bob");
     s.chat_mirror_conversation(&mirror("G1", ChatConversationKind::Group, "", &[(&bob, ChatRole::Member), (&me(), ChatRole::Member), (&person("loc_cy"), ChatRole::Member)]), "install-bob", &me(), 100).unwrap();
-    let (m, _) = s.chat_post("G1", &me(), &NewMessage { body: "hi".into(), sending: true, ..Default::default() }, 200).unwrap();
-    assert!(matches!(s.chat_edit(&m.id, &me(), "changed", 300), Err(ChatError::Forbidden(_))));
-    assert!(matches!(s.chat_delete(&m.id, &me(), 300), Err(ChatError::Forbidden(_))));
-    assert!(matches!(s.chat_react(&m.id, &me(), "👍", true, 300), Err(ChatError::Forbidden(_))));
     assert!(matches!(s.chat_add_member("G1", &me(), &person("loc_dee"), 300), Err(ChatError::Forbidden(_))), "only the home changes who is in it");
     assert!(matches!(s.chat_remove_member("G1", &me(), "person:local"), Err(ChatError::Forbidden(_))));
     // A conversation made here with a person of another machine in it is shared too; one with local people only is not.
@@ -114,8 +110,6 @@ fn a_shared_conversation_refuses_what_the_other_machines_would_not_follow() {
     let mine = s.chat_conversation_create(&with_bob, &me(), 400).unwrap().id;
     assert!(s.chat_is_shared(&mine).unwrap());
     assert_eq!(s.chat_home(&mine).unwrap(), None, "this machine is the home of what it started");
-    let (own, _) = s.chat_post(&mine, &me(), &NewMessage { body: "x".into(), ..Default::default() }, 500).unwrap();
-    assert!(matches!(s.chat_edit(&own.id, &me(), "y", 600), Err(ChatError::Forbidden(_))));
     let plain = NewConversation { kind: ChatConversationKind::Group, name: None, topic: None, members: vec![person("a"), person("b")] };
     let local = s.chat_conversation_create(&plain, &me(), 700).unwrap().id;
     assert!(!s.chat_is_shared(&local).unwrap());

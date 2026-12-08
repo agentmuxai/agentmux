@@ -23,7 +23,7 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Extension;
 
-use crate::backend::chat::wire::{role_of, Ids, WireAnswer, WireConversation, WireMember, WireMessage, WireOp, MAX_WIRE_BYTES, MAX_WIRE_MEMBERS, SYNC_PAGE, WIRE_VERSION};
+use crate::backend::chat::wire::{role_of, Ids, WireAnswer, WireChange, WireConversation, WireMember, WireMessage, WireOp, MAX_WIRE_BYTES, MAX_WIRE_MEMBERS, SYNC_PAGE, WIRE_VERSION};
 use crate::backend::chat::{local_person, ChatPeopleResult, ChatPerson, ChatPresenceResult, ChatPresenceState, ChatConversation, ChatConversationKind, ChatError, ChatMessage, ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatRole};
 use crate::backend::lan::gate::Surface;
 use crate::backend::reactive::types::LanOrigin;
@@ -65,6 +65,94 @@ fn remote_person_id(who: &ChatPrincipal) -> Option<String> {
     }
     let person = who.id.replacen('_', ":", 1);
     (person.starts_with("acct:") || person.starts_with("loc:")).then_some(person)
+}
+
+// ---------------------------------------------------------------------- changing a message
+
+/// What a person does to a message that is already there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Change {
+    Edit(String),
+    Delete,
+    React { emoji: String, on: bool },
+}
+
+impl Change {
+    fn wire(&self) -> WireChange {
+        match self {
+            Self::Edit(body) => WireChange::Edit { body: body.clone() },
+            Self::Delete => WireChange::Delete,
+            Self::React { emoji, on } => WireChange::React { emoji: emoji.clone(), on: *on },
+        }
+    }
+
+    fn of(wire: WireChange) -> Self {
+        match wire {
+            WireChange::Edit { body } => Self::Edit(body),
+            WireChange::Delete => Self::Delete,
+            WireChange::React { emoji, on } => Self::React { emoji, on },
+        }
+    }
+
+    /// Do it to the stored message, as `by`: the store's own rules say whether `by` may (the author edits; the author or a channel's owner deletes; a member reacts).
+    fn run(&self, state: &AppState, message: &str, by: &ChatPrincipal) -> Result<ChatMessage, ChatError> {
+        match self {
+            Self::Edit(body) => state.mstore.chat_edit(message, by, body, now_ms()),
+            Self::Delete => state.mstore.chat_delete(message, by, now_ms()),
+            Self::React { emoji, on } => state.mstore.chat_react(message, by, emoji, *on, now_ms()),
+        }
+    }
+}
+
+/// The window changes a message. In a conversation this machine keeps (or in one with no other machine in it) it is done here and the machines
+/// that hold a copy are told; in a copy, the machine that keeps the conversation is asked first and the change is made here only when it took it,
+/// so the two never differ. A home that does not answer is an error to read, not a change that waits.
+pub(crate) async fn change(state: &AppState, handle: &crate::server::chat_handlers::ChatHandle, message_id: &str, change: Change) -> Result<ChatMessage, ChatError> {
+    let me = local_person();
+    let message = state.mstore.chat_message(message_id, &me)?;
+    let Some(home) = state.mstore.chat_home(&message.conversation)? else {
+        return match &change {
+            Change::Edit(body) => handle.edit(&me, crate::backend::chat::CommandChatEditData { message_id: message_id.to_string(), body: body.clone() }),
+            Change::Delete => handle.delete(&me, crate::backend::chat::CommandChatDeleteData { message_id: message_id.to_string() }),
+            Change::React { emoji, on } => handle.react(&me, crate::backend::chat::CommandChatReactData { message_id: message_id.to_string(), emoji: emoji.clone(), on: *on }),
+        };
+    };
+    let peer = pairing_of(state, &home).ok_or_else(|| ChatError::Forbidden("the machine that keeps this conversation is not paired with this one any more".to_string()))?;
+    let op = WireOp::Change { v: WIRE_VERSION, conversation: message.conversation.clone(), message: message_id.to_string(), change: change.wire() };
+    let answer = send(state, &peer, &op).await.map_err(|why| ChatError::Forbidden(format!("couldn't reach the machine that keeps this conversation: {why}")))?;
+    if !answer.ok {
+        return Err(ChatError::Forbidden(answer.why));
+    }
+    let done = change.run(state, message_id, &me)?;
+    handle.changed(&me, &done.conversation, Some(&done.id), false);
+    Ok(done)
+}
+
+/// A message was just changed here in a conversation this machine keeps: the machines that hold a copy are told by whom.
+pub(crate) fn change_stored(state: &AppState, conversation: &str, by: &ChatPrincipal, message: &str, change: Change) {
+    if !state.mstore.chat_is_shared(conversation).unwrap_or(false) || state.mstore.chat_home(conversation).ok().flatten().is_some() {
+        return;
+    }
+    let (state, conversation, by, message) = (state.clone(), conversation.to_string(), by.clone(), message.to_string());
+    spawn(async move {
+        if let Some(me) = my_person(&state).await {
+            fan_out_change(&state, &me, &conversation, &by, &message, &change, None).await;
+        }
+    });
+}
+
+async fn fan_out_change(state: &AppState, me: &str, conversation: &str, by: &ChatPrincipal, message: &str, change: &Change, except: Option<&str>) {
+    let Ok(conv) = state.mstore.chat_conversation_any(conversation) else { return };
+    for peer in copy_holders(state, &conv) {
+        if except == Some(peer.install_id.as_str()) {
+            continue;
+        }
+        // An agent's words are not on the other machines, so a change to them is not either.
+        let Some(by_wire) = ids_of(me, &peer).to_wire(by) else { continue };
+        let op = WireOp::Changed { v: WIRE_VERSION, conversation: conversation.to_string(), message: message.to_string(), by: by_wire, change: change.wire() };
+        queue(state, &peer.install_id, &op, None);
+        deliver(state, &peer.install_id).await;
+    }
 }
 
 // ---------------------------------------------------------------------- who can be added
@@ -492,6 +580,49 @@ fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), 
     let handle = crate::server::chat_handlers::ChatHandle::new(state);
     match op {
         WireOp::Sync { .. } => Err(ChatError::Invalid("a sync is asked of a home, it is not told to a copy".to_string())),
+        WireOp::Change { conversation, message, change, .. } => {
+            // A member's install asks this machine, the home, to change a message: as the person the pairing says, and in a conversation this machine keeps.
+            if state.mstore.chat_home(&conversation)?.is_some() {
+                return Err(ChatError::Forbidden("this machine does not keep that conversation".to_string()));
+            }
+            let author = ids.author(&peer.person_name).ok_or_else(|| ChatError::Invalid("that machine has no person".to_string()))?;
+            let stored = state.mstore.chat_message(&message, &author)?;
+            if stored.conversation != conversation {
+                return Err(ChatError::Invalid("that message is in another conversation".to_string()));
+            }
+            let change = Change::of(change);
+            let done = change.run(state, &message, &author)?;
+            handle.changed(&local_person(), &done.conversation, Some(&done.id), false);
+            let (state, except) = (state.clone(), peer.install_id.clone());
+            spawn(async move {
+                if let Some(me) = my_person(&state).await {
+                    fan_out_change(&state, &me, &conversation, &author, &message, &change, Some(&except)).await;
+                }
+            });
+            Ok(())
+        }
+        WireOp::Changed { conversation, message, by, change, .. } => {
+            // Only the conversation's home tells a copy that a message was changed, and never in the local person's name.
+            if state.mstore.chat_home(&conversation)?.as_deref() != Some(peer.install_id.as_str()) {
+                return Err(ChatError::Forbidden("that conversation is not kept by this machine from you".to_string()));
+            }
+            let by = ids.to_local(&by, "").ok_or_else(|| ChatError::Invalid("a change is by a person of the LAN".to_string()))?;
+            if by.key() == local_person().key() {
+                return Err(ChatError::Forbidden("the home cannot change a message as you".to_string()));
+            }
+            let stored = match state.mstore.chat_message(&message, &by) {
+                Ok(stored) => stored,
+                // A message this copy never had (a gap that a sync has yet to close) has nothing to change.
+                Err(ChatError::NotFound(_)) => return Ok(()),
+                Err(e) => return Err(e),
+            };
+            if stored.conversation != conversation {
+                return Err(ChatError::Invalid("that message is in another conversation".to_string()));
+            }
+            let done = Change::of(change).run(state, &message, &by)?;
+            handle.changed(&local_person(), &done.conversation, Some(&done.id), false);
+            Ok(())
+        }
         WireOp::Conv { conversation, .. } => {
             let members: Vec<(ChatPrincipal, ChatRole)> =
                 conversation.members.iter().take(MAX_WIRE_MEMBERS).filter_map(|m| Some((ids.to_local(&m.person, &m.name)?, role_of(m.owner)))).collect();
