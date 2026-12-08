@@ -795,49 +795,14 @@ pub(crate) async fn run_via_pty(
     cmd.env("GIT_PAGER", "cat");
     cmd.env("PAGER", "cat");
 
-    // PATH fix-up: bashwrap is a Windows exe, so when MSYS2/Git Bash
-    // spawned us it converted PATH to Windows form, which has
-    // /c/Windows/system32, /c/Program Files/nodejs, etc. but NOT
-    // /usr/bin, /usr/local/bin, /mingw64/bin where coreutils lives.
-    // Without -l (above), the child bash inherits the Windows PATH
-    // and every external command becomes "command not found".
-    //
-    // Derive MSYS2 bin dirs from bash's own location — typically
-    // bash sits at `C:\Program Files\Git\usr\bin\bash.exe`, so the
-    // three dirs we need are reachable as siblings/cousins of that.
-    // Pre-pend them to the inherited PATH; the existing Windows
-    // entries stay so platform-specific tools (cmd, powershell, gh,
-    // ...) still resolve.
-    if let Some(usr_bin) = bash.parent() {
-        let mut prefix_dirs: Vec<std::ffi::OsString> = vec![usr_bin.to_path_buf().into()];
-        if let Some(usr) = usr_bin.parent() {
-            // /usr/local/bin sibling of /usr/bin.
-            let local_bin = usr.join("local").join("bin");
-            if local_bin.exists() {
-                prefix_dirs.push(local_bin.into());
-            }
-            // /mingw64/bin sibling of /usr (Git for Windows layout).
-            if let Some(git_root) = usr.parent() {
-                let mingw64_bin = git_root.join("mingw64").join("bin");
-                if mingw64_bin.exists() {
-                    prefix_dirs.push(mingw64_bin.into());
-                }
-            }
-        }
-        let existing_path = std::env::var_os("PATH").unwrap_or_default();
-        let mut all_dirs: Vec<std::path::PathBuf> =
-            prefix_dirs.iter().map(std::path::PathBuf::from).collect();
-        if !existing_path.is_empty() {
-            for p in std::env::split_paths(&existing_path) {
-                all_dirs.push(p);
-            }
-        }
-        let new_path = std::env::join_paths(&all_dirs)
-            .context("joining PATH entries for child bash")?;
+    // Coreutils in front on Windows only. Elsewhere, leave PATH so
+    // `/usr/local/bin` stays ahead of `/usr/bin`.
+    let existing_path = std::env::var_os("PATH").unwrap_or_default();
+    let new_path = crate::bash_path::child_bash_path(bash, &existing_path)?;
+    if new_path != existing_path {
         cmd.env("PATH", &new_path);
         tracing::info!(
             target: "bashwrap",
-            prepended_dirs = ?prefix_dirs,
             "PATH fix-up for child bash (no login-shell startup needed)",
         );
     }
