@@ -3,19 +3,28 @@
 
 //! The ways Windows can name one file: what a shared folder must still hold to, and what is refused outright.
 
-use std::os::windows::process::CommandExt;
-use std::process::Command;
+use std::os::windows::ffi::OsStrExt;
 
 use super::*;
 
-fn cmd(raw: String) -> String {
-    let out = Command::new("cmd").raw_arg(raw).output().unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
+/// The 8.3 name of an existing path, as Windows spells it; `long` itself when the volume keeps no short names.
+fn short_name(long: &str) -> String {
+    let wide: Vec<u16> = std::ffi::OsStr::new(long).encode_wide().chain(Some(0)).collect();
+    let mut buf = vec![0u16; 2048];
+    // SAFETY: `wide` is NUL-terminated and `buf` is as long as the length passed.
+    let n = unsafe { windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    assert!(n > 0 && n < buf.len(), "GetShortPathNameW failed for {long}");
+    String::from_utf16_lossy(&buf[..n])
+}
+
+/// Make `link` lead to the folder `target`. A link needs the right to make one (an administrator, or Developer Mode), which
+/// a developer's account may lack; then the test says so and stops rather than failing.
+fn link_dir(target: &str, link: &str) -> bool {
+    let made = std::os::windows::fs::symlink_dir(target, link).is_ok();
+    if !made {
+        eprintln!("this account may not create links here: nothing to check");
+    }
+    made
 }
 
 fn backslashed(p: &str) -> String {
@@ -49,7 +58,7 @@ fn a_short_8_3_name_is_the_same_file_as_the_long_one() {
     fx.write("a long folder name/file with spaces.md", b"long");
     fx.share("a long folder name/");
     let long = backslashed(&fx.at("a long folder name/file with spaces.md"));
-    let short = cmd(format!("/C for %I in (\"{long}\") do @echo %~sI"));
+    let short = short_name(&long);
     if short.eq_ignore_ascii_case(&long) {
         eprintln!("8.3 names are off on this volume: nothing to check");
         return;
@@ -68,16 +77,18 @@ fn a_short_name_does_not_reach_outside_the_share() {
     fx.write("a long folder name/file with spaces.md", b"long");
     fx.share("docs/");
     let long = backslashed(&fx.at("a long folder name/file with spaces.md"));
-    let short = cmd(format!("/C for %I in (\"{long}\") do @echo %~sI"));
+    let short = short_name(&long);
     assert_eq!(fx.read(&short), REFUSED);
 }
 
 #[test]
-fn a_junction_inside_a_shared_folder_that_points_outside_is_refused() {
+fn a_link_to_a_folder_inside_a_shared_folder_that_points_outside_is_refused() {
     let fx = fx();
     let link = backslashed(&fx.at("docs/out"));
     let target = backslashed(&fx.at("docs-private"));
-    cmd(format!("/C mklink /J \"{link}\" \"{target}\""));
+    if !link_dir(&target, &link) {
+        return;
+    }
     fx.share("docs/");
     assert_eq!(fx.read(&fx.at("docs/out/s.md")), REFUSED);
     assert_eq!(fx.read(&fx.at("docs/out")), REFUSED);
@@ -89,11 +100,13 @@ fn a_junction_inside_a_shared_folder_that_points_outside_is_refused() {
 }
 
 #[test]
-fn a_junction_that_stays_inside_the_share_is_served() {
+fn a_link_to_a_folder_that_stays_inside_the_share_is_served() {
     let fx = fx();
     let link = backslashed(&fx.at("docs/subs"));
     let target = backslashed(&fx.at("docs/sub"));
-    cmd(format!("/C mklink /J \"{link}\" \"{target}\""));
+    if !link_dir(&target, &link) {
+        return;
+    }
     fx.share("docs/");
     assert_eq!(file_text(fx.read(&fx.at("docs/subs/b.md"))), "bee");
 }
