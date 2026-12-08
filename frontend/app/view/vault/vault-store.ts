@@ -266,9 +266,14 @@ export async function copyVaultPart(id: string, part: string, label: string): Pr
 /** What a confirmation is for: showing a value or copying it. */
 export type ConfirmUse = "revealed" | "copied";
 
-/** What the host said when a Reveal or Copy began: the system confirmed the person (`os`), or the panel is to ask (`passphrase`). */
+/** How the person is confirmed: the system's own prompt (`os`), the login password checked through PAM (`password`), or the Vault passphrase. */
+export type ConfirmWay = "os" | "password" | "passphrase";
+
+/** What the host said when a Reveal or Copy began: the system confirmed the person (`os`), or the panel is to ask. */
 export interface ConfirmStart {
-    way: "os" | "passphrase";
+    way: ConfirmWay;
+    /** With the login password: whether a Vault passphrase exists to offer instead. */
+    passphrase_set?: boolean;
     confirmed: boolean;
     /** Whether a Vault passphrase exists; false means the panel is for setting one. */
     set?: boolean;
@@ -283,11 +288,16 @@ export interface ConfirmReply {
     /** Wrong answers left before the first wait. */
     free?: number;
     wait_secs?: number;
+    /** The system gave no answer about the login password: the Vault passphrase is to ask instead. */
+    unavailable?: boolean;
 }
 
 /** What confirms the person on this computer, for Settings and the pane's note. */
 export interface ConfirmStatus {
-    way: "os" | "passphrase";
+    way: ConfirmWay;
+    /** The PAM service the login password is checked through, or why it can't be. */
+    password_service?: string | null;
+    password_unavailable?: string | null;
     set?: boolean;
     wait_secs?: number;
     forgot_left_secs?: number | null;
@@ -295,17 +305,17 @@ export interface ConfirmStatus {
 }
 
 /** Starts a confirmation of the person for one use of one part. Rejects "cancelled" if they dismiss the system's prompt. */
-export async function beginConfirm(id: string, part: string, action: ConfirmUse, label: string): Promise<ConfirmStart> {
+export async function beginConfirm(id: string, part: string, action: ConfirmUse, label: string, way?: "passphrase"): Promise<ConfirmStart> {
     const relay = getApi()?.approvals?.vaultConfirmBegin;
     if (!relay) throw new Error("Confirming it is you needs the AgentMux desktop app.");
-    return (await relay({ id, part, action, label })) as ConfirmStart;
+    return (await relay({ id, part, action, label, ...(way ? { way } : {}) })) as ConfirmStart;
 }
 
 /** The panel's answer. The passphrase goes to the host and nowhere else. */
-export async function answerConfirm(id: string, part: string, action: ConfirmUse, passphrase: string, repeat?: string): Promise<ConfirmReply> {
+export async function answerConfirm(id: string, part: string, action: ConfirmUse, way: "password" | "passphrase", passphrase: string, repeat?: string): Promise<ConfirmReply> {
     const relay = getApi()?.approvals?.vaultConfirmAnswer;
     if (!relay) throw new Error("Confirming it is you needs the AgentMux desktop app.");
-    return (await relay({ id, part, action, passphrase, ...(repeat === undefined ? {} : { repeat }) })) as ConfirmReply;
+    return (await relay({ id, part, action, passphrase, ...(way === "passphrase" ? { way } : {}), ...(repeat === undefined ? {} : { repeat }) })) as ConfirmReply;
 }
 
 /** What confirms the person here; null where the host can't say. */
