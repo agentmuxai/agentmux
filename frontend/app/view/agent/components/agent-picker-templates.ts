@@ -22,6 +22,47 @@ function isOfferedTemplate(a: AgentDefinition): boolean {
     return a.is_seeded === 1 && !retiredProviderReason(a.provider);
 }
 
+/** Where a card's panel opens: under the New Agent cards, or under the Omarchy group's. One template shows in both. */
+export type TemplateGroup = "omarchy";
+
+/** Which card's panel is open, and under which list; closing clears both. */
+function createOpenPanel() {
+    const [openTemplate, setOpenTemplate] = createSignal<string | null>(null);
+    // Which list the open panel belongs to: null is the New Agent cards.
+    const [openGroup, setOpenGroup] = createSignal<TemplateGroup | null>(null);
+    const open = (templateId: string, group: TemplateGroup | null) => {
+        setOpenTemplate(templateId);
+        setOpenGroup(group);
+    };
+    const close = () => {
+        setOpenTemplate(null);
+        setOpenGroup(null);
+    };
+    return { openTemplate, openGroup, open, close };
+}
+
+/**
+ * What was typed in each harness's new-agent panel, kept while the picker is open. A harness listed in two places (the New
+ * Agent cards and the Omarchy group) has a draft for each: what one panel chose, such as a container, is not the other's.
+ */
+function createDrafts() {
+    const drafts = new Map<string, CreateDraft>();
+    const keyOf = (templateId: string, group: TemplateGroup | null) => `${group ?? ""}:${templateId}`;
+    const draftFor = (template: AgentDefinition, group: TemplateGroup | null = null): CreateDraft => {
+        const key = keyOf(template.id, group);
+        let draft = drafts.get(key);
+        if (!draft) {
+            draft = createCreateDraft(template);
+            drafts.set(key, draft);
+        }
+        return draft;
+    };
+    const forget = (templateId: string) => {
+        for (const group of [null, "omarchy"] as const) drafts.delete(keyOf(templateId, group));
+    };
+    return { draftFor, forget };
+}
+
 export function createTemplates(d: {
     agents: Accessor<AgentDefinition[]>;
     install: Pick<InstallStates, "installState" | "checkInstalled">;
@@ -30,43 +71,36 @@ export function createTemplates(d: {
     const { agents } = d;
     const { installState, checkInstalled } = d.install;
     const setNodejsError = (_: null): void => d.clearNodejsError();
-    const [openTemplate, setOpenTemplate] = createSignal<string | null>(null);
+    const panel = createOpenPanel();
+    const { openTemplate, openGroup } = panel;
     // The open panel is creating an agent: it can't close or move meanwhile.
     const [panelBusy, setPanelBusy] = createSignal(false);
-    const drafts = new Map<string, CreateDraft>();
-    const draftFor = (template: AgentDefinition): CreateDraft => {
-        let draft = drafts.get(template.id);
-        if (!draft) {
-            draft = createCreateDraft(template);
-            drafts.set(template.id, draft);
-        }
-        return draft;
-    };
+    const { draftFor, forget } = createDrafts();
 
-    const handleTemplateSelect = (agent: AgentDefinition, _evt?: MouseEvent | KeyboardEvent) => {
+    const handleTemplateSelect = (agent: AgentDefinition, _evt?: MouseEvent | KeyboardEvent, group: TemplateGroup | null = null) => {
         if (panelBusy()) return;
         setNodejsError(null);
-        if (openTemplate() === agent.id) {
-            setOpenTemplate(null);
+        if (openTemplate() === agent.id && openGroup() === group) {
+            panel.close();
             return;
         }
         // `checkInstalled` resolves through the bundle (#2594); the mount-time
         // check has normally answered already.
         if (installState()[agent.id] === undefined) void checkInstalled(agent);
-        setOpenTemplate(agent.id);
+        panel.open(agent.id, group);
     };
 
     /** Escape or Cancel in the open panel; refused while it creates an agent. */
     const closePanel = (): boolean => {
         if (panelBusy()) return false;
-        setOpenTemplate(null);
+        panel.close();
         return true;
     };
 
     /** The agent the panel's form created is launched (or stopped short): close its panel and forget what was typed. */
     const forgetTemplate = (templateId: string): void => {
-        drafts.delete(templateId);
-        if (openTemplate() === templateId) setOpenTemplate(null);
+        forget(templateId);
+        if (openTemplate() === templateId) panel.close();
     };
 
     // Phase 2 (Q2 Decision Y — hide templates): right-click on a
@@ -133,6 +167,8 @@ export function createTemplates(d: {
 
     return {
         openTemplate,
+        openGroup,
+        offered: templates,
         setPanelBusy,
         draftFor,
         handleTemplateSelect,

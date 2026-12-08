@@ -39,6 +39,13 @@ pub(crate) fn render_agent_config_files(
     // shared with the `listagentskills` RPC handler so the frontend's
     // pre-launch skill fetch and this materialization path never diverge.
     let effective_skills = mstore.effective_skills(identity_store, &agent.id);
+    // On Omarchy, a host agent also has the skills Omarchy keeps for every agent (`~/.agents/skills`), read-only.
+    let effective_skills = crate::backend::omarchy::with_shared_skills(
+        &crate::backend::omarchy::Roots::here(),
+        effective_skills,
+        &agent.id,
+        !agent.runtime().is_container(),
+    );
 
     let mut config_files = crate::backend::agent_config::build_config_files(
         &content_map,

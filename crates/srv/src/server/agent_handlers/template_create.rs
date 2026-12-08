@@ -89,9 +89,19 @@ pub(crate) fn create_from_template(
     }
 
     let mut new_def = cloned_definition(id_store, template, &name, &cmd)?;
+    let cli_source = crate::backend::storage::agent_cli_source::AgentCliSource::parse(cmd.cli_source.as_deref())
+        .map_err(|e| format!("agentdefcreatefromtemplate: {e}"))?;
+    if cli_source == crate::backend::storage::agent_cli_source::AgentCliSource::System && new_def.runtime().is_container() {
+        return Err("agentdefcreatefromtemplate: a container agent cannot run the copy on this computer".to_string());
+    }
     mstore
         .agent_def_insert(&mut new_def)
         .map_err(|e| format!("agentdefcreatefromtemplate: insert: {e}"))?;
+    if let Err(e) = mstore.agent_cli_source_set(&new_def.id, cli_source) {
+        // The agent would run a copy it was not made for: take it back rather than leave it.
+        let _ = mstore.agent_def_delete(&new_def.id);
+        return Err(format!("agentdefcreatefromtemplate: cli source: {e}"));
+    }
     if let Some(bundle_ids) = cmd.bundle_ids.as_deref().filter(|ids| !ids.is_empty()) {
         mstore
             .agent_bundles_set(&new_def.id, bundle_ids)

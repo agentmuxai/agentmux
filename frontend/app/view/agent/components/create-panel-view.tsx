@@ -62,6 +62,7 @@ function CreateStep(props: { p: PanelParts }): JSX.Element {
                 template={panelProps.template}
                 draft={panelProps.draft}
                 runtime={s.runtime}
+                cliSource={panelProps.cliSource}
                 onCreated={panelProps.onCreated}
                 onCancel={() => panelProps.onClose()}
                 onBusyChange={panelProps.onBusyChange}

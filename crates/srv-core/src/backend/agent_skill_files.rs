@@ -50,6 +50,13 @@ pub fn refresh_for_block(meta: &MetaMapType, mstore: &Store, identity_store: &St
     };
     let slug = if agent.slug.is_empty() { agent.id.clone() } else { agent.slug.clone() };
     let skills = mstore.effective_skills(identity_store, &agent.id);
+    // The same Omarchy shared skills `agent.open` wrote, or the next start would remove them as no longer bound.
+    let skills = crate::backend::omarchy::with_shared_skills(
+        &crate::backend::omarchy::Roots::here(),
+        skills,
+        &agent.id,
+        !agent.runtime().is_container(),
+    );
     // The same files `agent.open` would write for these skills; only the skill-derived ones are kept.
     // The name the pane was launched under fills `{{AGENT}}` in a skill, as it did when the files were first written.
     let launched_name = meta_get_string(meta, "agentName", "");
