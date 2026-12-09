@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The size of the pane a `Browser open` made, in its answer (docs/specs/SPEC_BROWSER_PANE_NOT_ON_SCREEN_2026_11_24.md §5.1).
+//! The size of the pane a `Browser open` made, in its answer.
 //!
 //! A pane docked in a crowded tab gets a viewport of a few dozen CSS pixels, and one in a tab that is not the active one
 //! shows nothing to the person. The agent finds out only when a click fails. The answer now says how big the pane is and

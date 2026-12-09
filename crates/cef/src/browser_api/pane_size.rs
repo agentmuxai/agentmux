@@ -1,9 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! How big a browser pane's page is laid out, for srv's `Browser open` answer
-//! (docs/specs/SPEC_BROWSER_PANE_NOT_ON_SCREEN_2026_11_24.md §5.1). Asked of the browser's own layout metrics, not of
-//! the page: no page script runs, so a page busy in its main thread, or one that shows a secret, answers all the same.
+//! How big a browser pane's page is laid out, for srv's `Browser open` answer. Asked of the browser's own layout
+//! metrics, not of the page: no page script runs, so a page busy in its main thread, or one that shows a secret, answers all the same.
 
 use std::sync::Arc;
 
