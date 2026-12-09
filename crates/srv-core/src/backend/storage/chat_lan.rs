@@ -154,14 +154,14 @@ impl Store {
         Ok(Some(conversation_of(&conn, &mirror.id, me)?))
     }
 
-    /// Whether `who` may read the file `hash`: it is attached to a message of a conversation they are in, sent after they joined, and not deleted.
+    /// Whether `who` may read the file `hash`: it is attached to a message of a conversation they are in, after the point they joined at (the rule reads and syncs use), and not deleted.
     pub fn chat_file_visible(&self, hash: &str, who: &ChatPrincipal) -> Result<bool, ChatError> {
         let conn = self.conn().lock().unwrap();
         Ok(conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM chat_attachment a
                               JOIN chat_message m ON m.id = a.message
                               JOIN chat_member cm ON cm.conversation = m.conversation
-                             WHERE a.hash = ?1 AND cm.kind = ?2 AND cm.id = ?3 AND m.created >= cm.joined)",
+                             WHERE a.hash = ?1 AND cm.kind = ?2 AND cm.id = ?3 AND m.seq > cm.join_seq)",
             params![hash, who.kind.as_str(), who.id],
             |r| r.get::<_, bool>(0),
         )?)

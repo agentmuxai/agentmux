@@ -827,6 +827,8 @@ fn dm_changed(state: &AppState, handle: &crate::server::chat_handlers::ChatHandl
 /// How many files this machine fetches at once, and how many times it asks a machine that does not have one yet (about ten minutes).
 static FETCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 const FILE_TRIES: u32 = 30;
+/// Why a download gave up on a machine that did not answer or did not have the file.
+const PEER_GONE: &str = "that machine did not have the file";
 
 fn fetching() -> &'static Mutex<HashSet<String>> {
     static SET: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -862,7 +864,6 @@ fn fetch_in_background(state: &AppState, from: &Pairing, files: Vec<JektFile>) {
 }
 
 async fn fetch_files(state: &AppState, from: &Pairing, files: Vec<JektFile>) {
-    let Ok(_slot) = FETCHES.acquire().await else { return };
     let svc = crate::backend::attachments::init(state.broker.clone(), state.config_watcher.clone());
     for file in files {
         if svc.store().has_blob(&file.sha256) || !fetching().lock().unwrap().insert(file.sha256.clone()) {
@@ -876,6 +877,11 @@ async fn fetch_files(state: &AppState, from: &Pairing, files: Vec<JektFile>) {
         if let Err(why) = result {
             let _ = tokio::fs::remove_file(&tmp).await;
             tracing::info!("chat: a file from another machine was not fetched: {why}");
+            if why == PEER_GONE {
+                // The machine is not answering: the rest of this message's files wait for the message to be told again, not for a slot.
+                fetching().lock().unwrap().remove(&file.sha256);
+                return;
+            }
         }
         fetching().lock().unwrap().remove(&file.sha256);
     }
@@ -891,13 +897,18 @@ async fn download(state: &AppState, from: &Pairing, file: &JektFile, tmp: &std::
     let (mut offset, mut waits) = (0u64, 0u32);
     while offset < file.size {
         let op = WireOp::File { v: WIRE_VERSION, sha256: file.sha256.clone(), offset };
-        let answer = match send(state, from, &op).await {
+        // A slot is held for the request only, never while waiting to ask again.
+        let reply = {
+            let _slot = FETCHES.acquire().await.map_err(|e| e.to_string())?;
+            send(state, from, &op).await
+        };
+        let answer = match reply {
             Ok(a) if a.ok => a,
             Ok(a) if !a.retry => return Err(a.why),
             _ => {
                 waits += 1;
                 if waits > FILE_TRIES {
-                    return Err("that machine did not have the file".to_string());
+                    return Err(PEER_GONE.to_string());
                 }
                 tokio::time::sleep(RETRY_EVERY).await;
                 continue;
