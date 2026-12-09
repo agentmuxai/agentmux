@@ -16,13 +16,31 @@ use cef::Rect;
 #[cfg(any(target_os = "windows", test))]
 const PLACED_TOLERANCE_PX: i32 = 1;
 
-/// Whether `got`, where a pane's window really is, is the rect it was told (`want`) within `PLACED_TOLERANCE_PX`.
+/// The range a child window's position can take: Windows keeps it in 16 bits, so a pane parked far off screen
+/// (the page of a hidden tab is sent to x = -100000) is placed at the edge of the range instead.
+#[cfg(any(target_os = "windows", test))]
+const WINDOW_COORD_RANGE: std::ops::RangeInclusive<i32> = -32768..=32767;
+
+/// `want` as the system can place it: the position held to `WINDOW_COORD_RANGE`, the size as it was.
+#[cfg(any(target_os = "windows", test))]
+fn reachable(want: &Rect) -> Rect {
+    let hold = |v: i32| v.clamp(*WINDOW_COORD_RANGE.start(), *WINDOW_COORD_RANGE.end());
+    Rect {
+        x: hold(want.x),
+        y: hold(want.y),
+        width: want.width,
+        height: want.height,
+    }
+}
+
+/// Whether `got`, where a pane's window really is, is the rect it was told (`want`) within `PLACED_TOLERANCE_PX`,
+/// a rect beyond what a window can take counting as told when the window sits at the nearest it can.
 #[cfg(any(target_os = "windows", test))]
 fn placed_as_told(got: &Rect, want: &Rect) -> bool {
     let edges = |r: &Rect| [r.x, r.y, r.x + r.width, r.y + r.height];
     edges(got)
         .iter()
-        .zip(edges(want))
+        .zip(edges(&reachable(want)))
         .all(|(g, w)| (g - w).abs() <= PLACED_TOLERANCE_PX)
 }
 
@@ -173,6 +191,68 @@ mod tests {
             ),
             "a pane at the origin, empty"
         );
+    }
+
+    #[test]
+    fn a_pane_parked_far_off_screen_is_placed_when_it_sits_at_the_edge_of_what_a_window_can_take() {
+        // The page of a hidden tab is sent to x = -100000; the system places it at -32768, still off screen. That is
+        // where it was told to be as far as it can go, not a miss to put back on every park.
+        let parked = Rect {
+            x: -100_000,
+            y: 0,
+            width: 749,
+            height: 971,
+        };
+        let at_the_edge = Rect {
+            x: -32_768,
+            y: 0,
+            width: 749,
+            height: 971,
+        };
+        assert!(placed_as_told(&at_the_edge, &parked));
+        assert!(
+            !placed_as_told(
+                &Rect {
+                    x: 0,
+                    y: 0,
+                    width: 749,
+                    height: 971
+                },
+                &parked
+            ),
+            "a parked pane found on screen is a miss"
+        );
+        assert!(
+            !placed_as_told(
+                &Rect {
+                    x: -32_768,
+                    y: 0,
+                    width: 700,
+                    height: 971
+                },
+                &parked
+            ),
+            "the size still has to be as told"
+        );
+    }
+
+    #[test]
+    fn a_rect_inside_the_range_is_left_as_it_is() {
+        let r = Rect {
+            x: -20,
+            y: 7,
+            width: 300,
+            height: 200,
+        };
+        let held = reachable(&r);
+        assert_eq!((held.x, held.y, held.width, held.height), (-20, 7, 300, 200));
+        let far = reachable(&Rect {
+            x: 90_000,
+            y: -90_000,
+            width: 10,
+            height: 10,
+        });
+        assert_eq!((far.x, far.y), (32_767, -32_768));
     }
 
     #[test]
