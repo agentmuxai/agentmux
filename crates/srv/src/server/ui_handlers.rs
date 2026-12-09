@@ -791,6 +791,7 @@ pub(crate) async fn handle_ui_browser_open(
         }
     }
     let mut data = crate::server::app_api::floater_place::open_answer(&result, &browsing_as, floated_behind);
+    crate::server::browser_open_size::add_to_answer(&state, &result, floating, &mut data).await;
     if let (false, Some(o)) = (already.is_empty(), data.as_object_mut()) {
         o.insert("already_on_site".to_string(), json!(already));
     }
