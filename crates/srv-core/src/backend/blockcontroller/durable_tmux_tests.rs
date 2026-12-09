@@ -296,8 +296,6 @@ if n == 0 and drop_after:
     time.sleep(float(drop_after))
     client.kill()
     sys.exit(255)
-os.chdir(os.environ['FAKE_TMUX_STATE'])
-argv = [argv[0], '-vv'] + argv[1:]
 os.execvp(argv[0], argv)
 "#;
 
@@ -508,22 +506,7 @@ os.execvp(argv[0], argv)
             .expect("the run ends")
             .expect("the task joins");
         assert!(ended.is_none(), "a detach leaves without ending the session");
-        if !sessions(&socket_dir, &bin).contains(session) {
-            let again = run_tmux(&socket_dir, &bin, &["list-sessions"]);
-            let ps = std::process::Command::new("ps").args(["-ax", "-o", "pid,ppid,pgid,sess,stat,etime,command"]).output().unwrap();
-            let ps = String::from_utf8_lossy(&ps.stdout).lines().filter(|l| l.contains("tmux")).collect::<Vec<_>>().join("\n");
-            let mut logs = String::new();
-            for entry in std::fs::read_dir(dir.path()).unwrap().flatten() {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with("tmux-") && name.ends_with(".log") && !name.contains("-out-") {
-                    let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
-                    let lines: Vec<&str> = text.lines().filter(|l| !l.contains("notify_add") && !l.contains("_ref:") && !l.contains("cmd_pack_argv") && !l.contains("sending message 105")).collect();
-                    let from = lines.len().saturating_sub(if name.contains("server") { 160 } else { 40 });
-                    logs.push_str(&format!("---- {name} ({} lines, last {})\n{}\n", lines.len(), lines.len() - from, lines[from..].join("\n")));
-                }
-            }
-            panic!("the session is gone. list-sessions: status {:?} stderr {:?}\nps:\n{ps}\nlogs:\n{logs}", again.status.code(), String::from_utf8_lossy(&again.stderr));
-        }
+        assert!(sessions(&socket_dir, &bin).contains(session), "the session is still there for the next start");
         run_tmux(&socket_dir, &bin, &["kill-server"]);
     }
 }
