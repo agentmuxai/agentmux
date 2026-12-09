@@ -24,7 +24,7 @@ export function BlockSuspenseSpinner(props: { blockId: string; agent: () => stri
     onCleanup(() => clearTimeout(timer));
     return (
         <Show when={late()}>
-            <BrainSpinner />
+            <BrainSpinner still />
         </Show>
     );
 }
