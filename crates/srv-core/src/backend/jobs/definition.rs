@@ -246,10 +246,40 @@ pub enum Action {
     },
     /// Runs the Drone `drone_id`: the run's input is what fired the job
     /// (`{{trigger.*}}`).
+    ///
+    /// With `run_on`, the run is on another host (Drone spec §3.3): that host's drone of this one's name.
     Drone {
         #[serde(default)]
         drone_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run_on: Option<RunOn>,
     },
+}
+
+/// Where a drone job runs when it is not here: a LAN peer by name (`host`), or the first peer, by name, with an operating
+/// system (`label`: `os:<windows|macos|linux>`; fleet tags are not there yet). Exactly one of the two.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunOn {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub host: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+}
+
+impl RunOn {
+    /// What is wrong with it, or `None`.
+    pub fn problem(&self) -> Option<String> {
+        let (host, label) = (self.host.trim(), self.label.trim());
+        match (host.is_empty(), label.is_empty()) {
+            (true, true) => Some("action: run_on needs a host or a label".to_string()),
+            (false, false) => Some("action: run_on takes a host or a label, not both".to_string()),
+            (false, true) => None,
+            (true, false) => match label.split_once(':') {
+                Some(("os", rest)) if !rest.trim().is_empty() => None,
+                _ => Some("action: a run_on label is os:<windows|macos|linux>".to_string()),
+            },
+        }
+    }
 }
 
 impl Action {
@@ -533,7 +563,13 @@ impl JobDefinition {
             Action::Spawn { leader, brief, .. } if blank(leader) || blank(brief) => {
                 Err("action: spawn needs leader and brief".to_string())
             }
-            Action::Drone { drone_id } if blank(drone_id) => Err("action: drone needs a drone_id".to_string()),
+            Action::Drone { drone_id, .. } if blank(drone_id) => Err("action: drone needs a drone_id".to_string()),
+            Action::Drone { run_on: Some(run_on), .. } => match run_on.problem() {
+                Some(problem) => Err(problem),
+                // The request to the other machine is signed by an agent: the job's owner.
+                None if blank(&self.owner) => Err("action: run_on needs the job's owner to be an agent (it signs the request to the other machine)".to_string()),
+                None => Ok(()),
+            },
             _ => Ok(()),
         }
     }

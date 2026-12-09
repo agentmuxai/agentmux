@@ -248,6 +248,8 @@ pub(crate) fn lookup(op: &str) -> Option<Op> {
         // A peer fires one of this machine's drones (the Drone spec's `peer_event`). It runs as `slug@machine`, who owns no drone
         // here, so the owner is asked first and this machine's own check and caps apply: a certified caller, like any change.
         "drone.fire" => Op::write(|state, caller, params| Box::pin(drone_ops::fire(state, caller, params))),
+        // Where a run stands, for the machine that started it (`run_on` follows it): status and times, no output.
+        "drone.run_status" => Op::read_personal(|state, caller, params| Box::pin(drone_ops::run_status(state, caller, params))),
         #[cfg(test)]
         "test.change" => Op::write(|_, caller, _| Box::pin(async move { Ok(serde_json::json!({ "changed_by": caller.actor() })) })),
         _ => return None,

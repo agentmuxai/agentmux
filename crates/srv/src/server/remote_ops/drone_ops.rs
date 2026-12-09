@@ -16,6 +16,7 @@
 use serde_json::{json, Value};
 
 use super::{AppState, RemoteCaller, RemoteRefusal, RemoteResult};
+use crate::drone::storage::DroneStore;
 use crate::server::drone_agent;
 
 /// A drone-agent error (`CODE: text`) as the refusal a peer reads.
@@ -40,6 +41,20 @@ pub(super) async fn fire(state: &AppState, caller: &RemoteCaller, params: Value)
         "input": { "kind": "peer_event", "from": actor, "machine": caller.machine, "payload": payload },
     });
     drone_agent::fire(state, (&uid, &actor), &body).await.map_err(refused)
+}
+
+/// `{ run_id }`: where a run this machine started for a peer stands: `status`, `started_at` and `ended_at` (0 while it goes on).
+/// No output and no error text: those can hold what a Vault credential fetched, and the run id is only what a peer was given.
+pub(super) async fn run_status(state: &AppState, _caller: &RemoteCaller, params: Value) -> RemoteResult {
+    let id = params.get("run_id").and_then(Value::as_str).map(str::trim).unwrap_or_default();
+    if id.is_empty() {
+        return Err(RemoteRefusal::new("invalid_arg", "run_id is required"));
+    }
+    match state.mstore.drone_run_get(id) {
+        Ok(Some(run)) => Ok(json!({ "run_id": run.id, "status": run.status, "started_at": run.started_at, "ended_at": run.ended_at })),
+        Ok(None) => Err(RemoteRefusal::new("not_found", "no such run")),
+        Err(e) => Err(RemoteRefusal::failed(format!("drone run: {e}"))),
+    }
 }
 
 #[cfg(test)]

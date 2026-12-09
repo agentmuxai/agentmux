@@ -144,6 +144,7 @@ mod ws_register;
 mod cli_version;
 mod ws_resync;
 mod drone_agent;
+mod drone_run_on;
 pub(crate) mod drone_approval_handlers;
 pub(crate) mod drone_access_handlers;
 pub(crate) mod drone_fire;

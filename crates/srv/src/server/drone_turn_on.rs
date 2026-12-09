@@ -138,7 +138,7 @@ fn fields_for(def: &JobDefinition) -> Vec<payload_schema::PayloadField> {
 /// `Ok` when `def` may be on, or why not. `prompt` is whether this is a turn-on that asks (a new job, a resume, an edit of
 /// what it runs or when), for an operator who has not yet said yes.
 pub(crate) fn allowed(state: &AppState, def: &JobDefinition, origin: Origin, prompt: bool) -> Result<(), Stop> {
-    let Action::Drone { drone_id } = &def.action else { return Ok(()) };
+    let Action::Drone { drone_id, .. } = &def.action else { return Ok(()) };
     if !def.enabled {
         return Ok(());
     }
@@ -169,7 +169,7 @@ pub(crate) fn graph_allowed(state: &AppState, drone: &DroneDefinition) -> Result
     let load = loader(state, Some(drone));
     for job in &jobs {
         let def = JobDefinition::from_job(job);
-        let Action::Drone { drone_id } = &def.action else { continue };
+        let Action::Drone { drone_id, .. } = &def.action else { continue };
         let Some((_, root)) = load(drone_id, None) else { continue };
         if *drone_id != drone.id && !rule_of_two::calls(&root, &drone.id, &load) {
             continue;
