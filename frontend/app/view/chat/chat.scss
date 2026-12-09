@@ -489,10 +489,11 @@
     position: relative;
 }
 
-// The buttons float over the top right of the message they act on: they take no height, so nothing moves when they show.
+// The buttons float just above the right end of the message they act on, so they never hide its text. They take no
+// height, so nothing moves when they show.
 .chat-actions {
     position: absolute;
-    top: -0.9em;
+    bottom: 100%;
     right: 0;
     display: flex;
     gap: 2px;
