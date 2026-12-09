@@ -23,8 +23,8 @@ Remove a folder's files and a release does not delete the Store's images by itse
 packaging/store-listing/<listing language>.json
 ```
 
-For example `en-us.json`, with the fields `description` (the Store's long description, up to 10,000 characters) and `shortDescription`
-(up to 1,000). A field in the file replaces the listing's own text; a field left out is left as the Store has it. The script sets
+For example `en-us.json`, with the fields `description` (the Store's long description, up to 10,000 characters), `shortDescription`
+(up to 1,000) and `features` (the bullet list: a JSON list of lines, at most 20, each at most 200 characters). A field in the file replaces the listing's own text; a field left out is left as the Store has it. The script sets
 `shortDescription` only when the draft's listing already has that field (the Store API takes it for some product types only) and
 says in the run's log when it skipped it. The text is sent the same way as the images and needs no new package.
 
