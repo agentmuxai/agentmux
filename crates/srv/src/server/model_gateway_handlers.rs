@@ -11,7 +11,7 @@
 
 use super::model_gateway_bedrock as bedrock_chat;
 use super::*;
-use crate::backend::model_gateway::{bedrock, cap, catalog, launch, request as gw, spend, token, usage::UsageTap};
+use crate::backend::model_gateway::{bedrock, cap, catalog, free_limit, launch, request as gw, spend, token, usage::UsageTap};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Request};
 use axum::http::{header, HeaderMap, HeaderName, StatusCode};
@@ -190,6 +190,13 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
             Ok(response) => relay(response, &grant, model, price_factor),
             Err(answer) => answer,
         },
+        // A free model that has used its requests: one sentence that names the limit, not the provider's bare 429.
+        Ok(response) if model.is_free() && response.status() == StatusCode::TOO_MANY_REQUESTS => {
+            let reset = response.headers().get("x-ratelimit-reset").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<i64>().ok());
+            let said = free_limit::refusal(model.label, reset, agentmux_common::time::now_ms());
+            tracing::info!(agent = %grant.agent, model = model.id, "model gateway: a free model's request limit is reached");
+            refuse(StatusCode::TOO_MANY_REQUESTS, said.kind, &said.message)
+        }
         Ok(response) => relay(response, &grant, model, price_factor),
         Err(e) => {
             tracing::warn!(agent = %grant.agent, route = route.id, error = %e.without_url(), "model gateway: upstream unreachable");

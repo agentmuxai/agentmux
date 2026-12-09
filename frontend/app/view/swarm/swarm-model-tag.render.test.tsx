@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The model tag on a Swarm row (docs/specs/SPEC_SWARM_MODEL_AND_SEAT_TAGS_2026_11_20.md §4, §6.3, §8): a line of its own
- * between the header and the summary for an agent whose model the runtime knows, in its family's colour, with the
- * words first and a hidden lead word for a screen reader; muted for a model only asked for; no line at all, and no
+ * The model tag on a Swarm row (#49688; docs/specs/SPEC_SWARM_MODEL_AND_SEAT_TAGS_2026_11_20.md §4, §6.3, §8): a chip
+ * on the row's own line after the seat chip, for an agent whose model the runtime knows, in its family's colour, with
+ * the words first and a hidden lead word for a screen reader; muted for a model only asked for; nothing at all, and no
  * placeholder, when the model is not known.
  */
 
@@ -89,17 +89,21 @@ function renderRow(blockId: string, meta: Record<string, unknown>, rows: Record<
     ));
 }
 
-const tagOf = (c: HTMLElement) => c.querySelector<HTMLElement>(".swarm-tags-line .swarm-model-tag");
+const tagOf = (c: HTMLElement) => c.querySelector<HTMLElement>(".swarm-agent-row .swarm-model-tag");
 
 describe("the model tag on a Swarm row", () => {
-    it("shows a known model on a line between the header and the summary, in its family's colour", () => {
+    it("shows a known model as a chip on the row's line, after the seat chip, in its family's colour", () => {
         const { container } = renderRow("b-m1", { agentId: "uid-1" }, [
             { agent_id: "uid-1", provider: "claude", model_label: "Sonnet 5.5", model_source: "effective", effort: "high" },
         ]);
         const card = container.querySelector(".swarm-agent-card")!;
         const parts = Array.from(card.children).map((c) => c.className.split(" ")[0]);
-        expect(parts.slice(0, 3)).toEqual(["swarm-agent-row", "swarm-tags-line", "swarm-activity-summary"]);
+        expect(parts.slice(0, 2)).toEqual(["swarm-agent-row", "swarm-activity-summary"]);
         const tag = tagOf(container)!;
+        // In the row's chip group, and the group is what wraps a chip to the next line when room runs out.
+        const group = tag.closest(".swarm-row-chips")!;
+        expect(group.parentElement!.classList.contains("swarm-agent-row")).toBe(true);
+        expect(group.querySelector(".swarm-agent-label")).not.toBeNull();
         expect(tag.classList.contains("ui-tag--model-sonnet")).toBe(true);
         expect(tag.classList.contains("ui-tag--muted")).toBe(false);
         // The hidden lead word, then the words; the glyph is decoration.
@@ -142,7 +146,7 @@ describe("the model tag on a Swarm row", () => {
         expect(tag.querySelector("i")!.className).toContain("fa-arrow-right");
     });
 
-    it("draws no line and no placeholder when the model is not known", () => {
+    it("draws no chip and no placeholder when the model is not known", () => {
         // A runtime row without the fields (a build that does not send them), one with a source and no label, a row of another
         // agent, and an agent with no id in its pane's meta.
         const cases: [Record<string, unknown>, Record<string, unknown>[]][] = [
@@ -153,13 +157,12 @@ describe("the model tag on a Swarm row", () => {
         ];
         for (const [i, [meta, rows]] of cases.entries()) {
             const { container, unmount } = renderRow(`b-u${i}`, meta, rows);
-            expect(container.querySelector(".swarm-tags-line"), `case ${i}`).toBeNull();
             expect(container.querySelector(".swarm-model-tag"), `case ${i}`).toBeNull();
             unmount();
         }
     });
 
-    it("follows the runtime: a model that arrives makes the line, and one that goes away takes it away", () => {
+    it("follows the runtime: a model that arrives adds the chip, and one that goes away takes it away", () => {
         const [rows, setRows] = createSignal<Record<string, unknown>[]>([]);
         runtime.read = rows;
         registerPane("b-live");
@@ -169,11 +172,11 @@ describe("the model tag on a Swarm row", () => {
                 <AgentRow node={() => node("b-live")} focusedBlockId={() => null} model={model} />
             </div>
         ));
-        expect(container.querySelector(".swarm-tags-line")).toBeNull();
+        expect(container.querySelector(".swarm-model-tag")).toBeNull();
         setRows([{ agent_id: "uid-live", model_label: "Opus 5.5", model_source: "effective" }]);
         expect(tagOf(container)!.textContent).toBe("Model Opus 5.5");
         setRows([{ agent_id: "uid-live", model_source: "unknown" }]);
-        expect(container.querySelector(".swarm-tags-line")).toBeNull();
+        expect(container.querySelector(".swarm-model-tag")).toBeNull();
     });
 
     // The runtime store's rows are keyed by the id `agent.open` takes: a pane bound to an agent instance names it in
@@ -197,21 +200,29 @@ describe("the model tag on a Swarm row", () => {
         plain.unmount();
         // An instance with no row of its own does not borrow the definition's.
         const none = renderRow("b-i4", { agentId: "tpl-1", agentInstanceId: "uid-other" }, rows);
-        expect(none.container.querySelector(".swarm-tags-line")).toBeNull();
+        expect(none.container.querySelector(".swarm-model-tag")).toBeNull();
         none.unmount();
         // An empty instance id falls back to the agent id.
         const empty = renderRow("b-i5", { agentId: "tpl-1", agentInstanceId: "" }, rows);
         expect(tagOf(empty.container)!.textContent).toBe("Model Haiku 5.5");
     });
 
-    it("sits with the seat tag, each in its own colour", () => {
+    it("sits with the seat tag in the row's chip group, each in its own colour", () => {
         const { container } = renderRow(
             "b-s1",
             { agentId: "uid-s1", "agent:seat": { role: "leader", qualifier: "product", lead: null, area: null } },
             [{ agent_id: "uid-s1", model_label: "Opus 5.5", model_source: "effective" }]
         );
-        const seat = container.querySelector(".swarm-agent-row .swarm-seat-badge")!;
+        const group = container.querySelector(".swarm-agent-row .swarm-row-chips")!;
+        const seat = group.querySelector(".swarm-seat-badge")!;
+        const modelTag = group.querySelector(".swarm-model-tag")!;
         expect(seat.classList.contains("ui-tag--seat-leader")).toBe(true);
-        expect(tagOf(container)!.classList.contains("ui-tag--model-opus")).toBe(true);
+        expect(modelTag.classList.contains("ui-tag--model-opus")).toBe(true);
+        // The name, then its seat, then the model, in that order, so they read as one line of facts.
+        expect([...group.children].map((c) => c.className.split(" ")[0])).toEqual([
+            "swarm-agent-label",
+            "swarm-seat-slot",
+            "ui-tag-anchor",
+        ]);
     });
 });

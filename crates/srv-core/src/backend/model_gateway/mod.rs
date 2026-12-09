@@ -13,6 +13,7 @@ pub mod bedrock;
 pub mod chat_adapter;
 pub mod cap;
 pub mod catalog;
+pub mod free_limit;
 pub mod launch;
 pub mod pending_route;
 pub mod request;

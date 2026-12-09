@@ -47,6 +47,7 @@ const HARNESS_NAMES: Record<string, string> = {
     grok: "Grok Build",
     dsh: "DeepSeek Harness",
     muse: "Muse Code",
+    hermes: "Hermes Agent",
 };
 
 const VENDOR_NAMES: Record<string, string> = {
