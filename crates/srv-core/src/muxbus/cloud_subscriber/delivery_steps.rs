@@ -269,6 +269,7 @@ pub(super) async fn verify(
         wan_source_channel: inj.wan_source_channel.clone(),
         wan_key_fp: inj.wan_key_fp.clone(),
         sender_same_account: inj.sender_same_account,
+        priority: inj.priority.clone(),
     };
     let wan_store = crate::backend::storage::wan_identity::global();
     let wan_verdict = match (&wan_store, &inj.wan_sig) {
