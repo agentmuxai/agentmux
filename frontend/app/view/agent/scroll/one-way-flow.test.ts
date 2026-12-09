@@ -753,6 +753,30 @@ describe("OneWayFlow", () => {
         expectV1(before, m.visible());
     });
 
+    it("typing in a pane already at its bottom reads no layout", () => {
+        const { m, flow, fire } = setup();
+        fire();
+        runFrames(5);
+        expect(m.top).toBe(m.max());
+        let reads = 0;
+        for (const r of m.rows) {
+            const read = r.el.getBoundingClientRect;
+            r.el.getBoundingClientRect = () => (reads++, read());
+        }
+        const writes = m.writes.length;
+        flow.jumpToBottom(false);
+        expect(reads).toBe(0);
+        expect(m.writes.length).toBe(writes);
+    });
+
+    it("typing in a pane that is not at its bottom still jumps there", () => {
+        const { m, flow, fire } = setup();
+        m.top = 100;
+        fire();
+        flow.jumpToBottom(false);
+        expect(m.top).toBe(m.max());
+    });
+
     it("reset forgets the rows it compared", () => {
         const { m, flow, fire } = setup();
         flow.reset();
