@@ -372,3 +372,51 @@ async fn an_agent_is_not_let_change_a_message_in_a_copy_and_the_window_goes_thro
     assert!(matches!(asked, Err(ChatError::Forbidden(_))));
     assert!(!state.mstore.chat_message("01-CY-1", &local_person()).unwrap().deleted);
 }
+
+fn members_op(conversation: &str, change: WireMembers) -> WireOp {
+    WireOp::Members { v: WIRE_VERSION, conversation: conversation.into(), change }
+}
+
+#[tokio::test]
+async fn the_home_changes_who_is_in_it_for_a_member_only_as_the_store_allows_and_says_who_is_out() {
+    let state = crate::server::tests::test_state();
+    let id = started_here(&state);
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    // A group's member takes out no one else, adds only a person this machine can seal to, and only people.
+    let take_cy = members_op(&id, WireMembers::Remove { person: "loc:cy".into() });
+    assert!(matches!(apply(&state, &bob, &ids, take_cy), Err(ChatError::Forbidden(_))));
+    let add_dee = members_op(&id, WireMembers::Add { person: "loc:dee".into(), name: "Dee".into() });
+    assert!(matches!(apply(&state, &bob, &ids, add_dee), Err(ChatError::Forbidden(why)) if why.contains("paired")));
+    let add_agent = members_op(&id, WireMembers::Add { person: "agent:jory".into(), name: String::new() });
+    assert!(matches!(apply(&state, &bob, &ids, add_agent), Err(ChatError::Invalid(_))));
+    // Someone who is not in it changes nothing.
+    let eve = peer("install-eve", "loc:eve", "Eve");
+    let leave_as_eve = members_op(&id, WireMembers::Remove { person: "loc:cy".into() });
+    assert!(matches!(apply(&state, &eve, &ids_of(ME, &eve), leave_as_eve), Err(ChatError::NotMember | ChatError::NotFound(_))));
+    assert_eq!(state.mstore.chat_conversation_for(&id, &local_person()).unwrap().members.len(), 3);
+    // Bob leaves: he is out, and the answer says so; Cy still sees a conversation.
+    let answer_before = members_answer(&state, &bob, &ids, &id);
+    assert!(answer_before.conversation.is_some() && !answer_before.gone);
+    apply(&state, &bob, &ids, members_op(&id, WireMembers::Remove { person: "loc:bob".into() })).unwrap();
+    let after = state.mstore.chat_conversation_for(&id, &local_person()).unwrap();
+    assert!(after.members.iter().all(|m| m.principal.key() != "person:loc_bob") && after.members.len() == 2);
+    let answer = members_answer(&state, &bob, &ids, &id);
+    assert!(answer.ok && answer.gone && answer.conversation.is_none());
+}
+
+#[tokio::test]
+async fn a_copy_takes_no_member_change_from_a_peer_and_the_window_goes_through_the_home() {
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-bob");
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let remove = members_op("COPY1", WireMembers::Remove { person: "loc:cy".into() });
+    assert!(matches!(apply(&state, &bob, &ids_of(ME, &bob), remove), Err(ChatError::Forbidden(_))));
+    let handle = crate::server::chat_handlers::ChatHandle::new(&state);
+    // Through the window with no pairing with the home: told so, and the copy is as it was.
+    let asked = members_in_copy(&state, &handle, "install-bob", "COPY1", MemberChange::Remove("person:loc_cy".into())).await;
+    assert!(matches!(asked, Err(ChatError::Forbidden(why)) if why.contains("not paired")));
+    assert_eq!(state.mstore.chat_conversation_for("COPY1", &local_person()).unwrap().members.len(), 3);
+    // A conversation the caller is not in is not asked about at all.
+    assert!(matches!(members_in_copy(&state, &handle, "install-bob", "NOPE", MemberChange::Remove("person:local".into())).await, Err(ChatError::NotMember | ChatError::NotFound(_))));
+}

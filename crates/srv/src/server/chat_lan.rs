@@ -23,7 +23,7 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Extension;
 
-use crate::backend::chat::wire::{role_of, Ids, WireAnswer, WireChange, WireConversation, WireMember, WireMessage, WireOp, MAX_WIRE_BYTES, MAX_WIRE_MEMBERS, SYNC_PAGE, WIRE_VERSION};
+use crate::backend::chat::wire::{role_of, Ids, WireAnswer, WireChange, WireConversation, WireMember, WireMembers, WireMessage, WireOp, MAX_WIRE_BYTES, MAX_WIRE_MEMBERS, SYNC_PAGE, WIRE_VERSION};
 use crate::backend::chat::{local_person, ChatPeopleResult, ChatPerson, ChatPresenceResult, ChatPresenceState, ChatConversation, ChatConversationKind, ChatError, ChatMessage, ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatRole};
 use crate::backend::lan::gate::Surface;
 use crate::backend::reactive::types::LanOrigin;
@@ -152,6 +152,93 @@ async fn fan_out_change(state: &AppState, me: &str, conversation: &str, by: &Cha
         let op = WireOp::Changed { v: WIRE_VERSION, conversation: conversation.to_string(), message: message.to_string(), by: by_wire, change: change.wire() };
         queue(state, &peer.install_id, &op, None);
         deliver(state, &peer.install_id).await;
+    }
+}
+
+// ---------------------------------------------------------------------- changing who is in it
+
+/// What a member does to who is in a conversation that another machine keeps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MemberChange {
+    Add(ChatPrincipal),
+    /// Take out the person with this key (the caller's own key is leaving).
+    Remove(String),
+}
+
+/// The window changes who is in a conversation this machine only holds a copy of: the machine that keeps it (`home`) is asked, as the local person, and
+/// its own rules say whether that is allowed; the copy is then made as the home says it is now. None when the caller is no longer in it.
+pub(crate) async fn members_in_copy(state: &AppState, handle: &crate::server::chat_handlers::ChatHandle, home: &str, conversation: &str, change: MemberChange) -> Result<Option<ChatConversation>, ChatError> {
+    let me = local_person();
+    state.mstore.chat_conversation_for(conversation, &me)?;
+    let peer = pairing_of(state, home).ok_or_else(|| ChatError::Forbidden("the machine that keeps this conversation is not paired with this one any more".to_string()))?;
+    let my_id = my_person(state).await.ok_or_else(|| ChatError::Forbidden("this machine has no person yet".to_string()))?;
+    let ids = ids_of(&my_id, &peer);
+    let named = |who: &ChatPrincipal| ids.to_wire(who).ok_or_else(|| ChatError::Forbidden("only people are in a conversation shared with other machines".to_string()));
+    let wire = match &change {
+        MemberChange::Add(member) => {
+            members_reachable(state, std::slice::from_ref(member))?;
+            WireMembers::Add { person: named(member)?, name: member.name.clone() }
+        }
+        MemberChange::Remove(key) => {
+            let id = key.strip_prefix("person:").ok_or_else(|| ChatError::Forbidden("only people are in a conversation shared with other machines".to_string()))?;
+            WireMembers::Remove { person: named(&ChatPrincipal { kind: ChatPrincipalKind::Person, id: id.to_string(), name: String::new() })? }
+        }
+    };
+    let op = WireOp::Members { v: WIRE_VERSION, conversation: conversation.to_string(), change: wire };
+    let answer = send(state, &peer, &op).await.map_err(|why| ChatError::Forbidden(format!("couldn't reach the machine that keeps this conversation: {why}")))?;
+    if !answer.ok {
+        return Err(ChatError::Forbidden(answer.why));
+    }
+    match answer.conversation {
+        Some(snapshot) => apply(state, &peer, &ids, WireOp::Conv { v: WIRE_VERSION, conversation: snapshot })?,
+        // The home says the caller is out of it: the copy goes.
+        None if answer.gone => {
+            if state.mstore.chat_copy_drop(conversation, &peer.install_id).unwrap_or(false) {
+                handle.changed(&me, conversation, None, true);
+            }
+        }
+        // Done at the home, but nothing came back to copy: the next sync does it.
+        None => {}
+    }
+    Ok(state.mstore.chat_conversation_for(conversation, &me).ok())
+}
+
+/// A member of a conversation this machine keeps asks to add or take out a person: as the person the pairing says, under the store's rules (a group's
+/// member adds, a channel's owner adds and removes, anyone leaves), and only a person this machine can seal to. Every machine that holds a copy is told.
+fn members_apply(state: &AppState, handle: &crate::server::chat_handlers::ChatHandle, peer: &Pairing, ids: &Ids, conversation: &str, change: WireMembers) -> Result<(), ChatError> {
+    if state.mstore.chat_home(conversation)?.is_some() {
+        return Err(ChatError::Forbidden("this machine does not keep that conversation".to_string()));
+    }
+    let author = ids.author(&peer.person_name).ok_or_else(|| ChatError::Invalid("that machine has no person".to_string()))?;
+    let person = |who: &str, name: &str| ids.to_local(who, name).ok_or_else(|| ChatError::Invalid("a member is a person of the LAN".to_string()));
+    // The machines of the people in it now, before one is taken out: they are all told who is left (the one taken out learns it is out).
+    let holders = state.mstore.chat_conversation_any(conversation).map(|c| copy_holders(state, &c)).unwrap_or_default();
+    match change {
+        WireMembers::Add { person: who, name } => {
+            let member = person(&who, &name)?;
+            members_reachable(state, std::slice::from_ref(&member))?;
+            state.mstore.chat_add_member(conversation, &author, &member, now_ms())?;
+        }
+        WireMembers::Remove { person: who } => {
+            state.mstore.chat_remove_member(conversation, &author, &person(&who, "")?.key())?;
+        }
+    }
+    handle.changed(&local_person(), conversation, None, true);
+    conversation_changed(state, conversation, holders);
+    Ok(())
+}
+
+/// What the home answers a member change: the conversation as the asker sees it now, or that the asker is out of it.
+fn members_answer(state: &AppState, peer: &Pairing, ids: &Ids, conversation: &str) -> WireAnswer {
+    let Some(author) = ids.author(&peer.person_name) else { return WireAnswer::yes() };
+    match state.mstore.chat_conversation_for(conversation, &author) {
+        Ok(conv) => match conversation_op(&conv, ids) {
+            WireOp::Conv { conversation: snapshot, .. } => WireAnswer { conversation: Some(snapshot), ..WireAnswer::yes() },
+            _ => WireAnswer::yes(),
+        },
+        Err(ChatError::NotFound(_) | ChatError::NotMember) => WireAnswer { gone: true, ..WireAnswer::yes() },
+        // The store failing says nothing about whether the asker is in: the copy is left as it is for the next sync.
+        Err(_) => WireAnswer::yes(),
     }
 }
 
@@ -502,12 +589,15 @@ pub(crate) async fn handle_chat_lan(State(state): State<AppState>, via: Option<E
     let ids = ids_of(&me, &peer);
     let answer = match &op {
         WireOp::Sync { conversation, after, .. } => serve_sync(&state, &peer, &ids, conversation, after.as_deref()),
-        _ => match apply(&state, &peer, &ids, op) {
-            Ok(()) => WireAnswer::yes(),
-            // The store failing is this machine's trouble and may pass; the rest is a refusal that asking again will not change.
-            Err(e @ ChatError::Store(_)) => WireAnswer::later(e.to_string()),
-            Err(e) => WireAnswer::no(e.to_string()),
-        },
+        _ => {
+            let asked = if let WireOp::Members { conversation, .. } = &op { Some(conversation.clone()) } else { None };
+            match apply(&state, &peer, &ids, op) {
+                Ok(()) => asked.map_or_else(WireAnswer::yes, |conversation| members_answer(&state, &peer, &ids, &conversation)),
+                // The store failing is this machine's trouble and may pass; the rest is a refusal that asking again will not change.
+                Err(e @ ChatError::Store(_)) => WireAnswer::later(e.to_string()),
+                Err(e) => WireAnswer::no(e.to_string()),
+            }
+        }
     };
     sealed_answer(&install, &answer)
 }
@@ -605,6 +695,7 @@ fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), 
             });
             Ok(())
         }
+        WireOp::Members { conversation, change, .. } => members_apply(state, &handle, peer, ids, &conversation, change),
         WireOp::Changed { conversation, message, by, change, .. } => {
             // Only the conversation's home tells a copy that a message was changed, and never in the local person's name.
             if state.mstore.chat_home(&conversation)?.as_deref() != Some(peer.install_id.as_str()) {

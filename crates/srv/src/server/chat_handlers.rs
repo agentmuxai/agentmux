@@ -355,7 +355,43 @@ fn register_drone_aware(engine: &Arc<WshRpcEngine>, handle: &ChatHandle, state: 
             let me = person(&ctx)?;
             // A drone must exist, and is known by its own name.
             cmd.member = super::chat_drones::checked_member(&st, cmd.member)?;
+            // In a conversation another machine keeps, that machine decides: it is asked, and the copy follows.
+            if let Some(home) = st.mstore.chat_home(&cmd.conversation).map_err(shown)? {
+                let asked = super::chat_lan::members_in_copy(&st, &h, &home, &cmd.conversation, super::chat_lan::MemberChange::Add(cmd.member)).await.map_err(shown)?;
+                return asked.ok_or_else(|| "that conversation is not there any more".to_string());
+            }
             h.add_member(&me, cmd).map_err(shown)
+        }
+    });
+}
+
+/// Edit, delete and react: in a conversation another machine keeps, that machine is asked first (`chat_lan::change`).
+fn register_message_changes(engine: &Arc<WshRpcEngine>, handle: &ChatHandle, state: &AppState) {
+    let h = handle.clone();
+    let st = state.clone();
+    engine.register_typed(COMMAND_CHAT_EDIT, move |cmd: CommandChatEditData, ctx| {
+        let (h, st) = (h.clone(), st.clone());
+        async move {
+            person(&ctx)?;
+            super::chat_lan::change(&st, &h, &cmd.message_id, super::chat_lan::Change::Edit(cmd.body)).await.map_err(shown)
+        }
+    });
+    let h = handle.clone();
+    let st = state.clone();
+    engine.register_typed(COMMAND_CHAT_DELETE, move |cmd: CommandChatDeleteData, ctx| {
+        let (h, st) = (h.clone(), st.clone());
+        async move {
+            person(&ctx)?;
+            super::chat_lan::change(&st, &h, &cmd.message_id, super::chat_lan::Change::Delete).await.map_err(shown)
+        }
+    });
+    let h = handle.clone();
+    let st = state.clone();
+    engine.register_typed(COMMAND_CHAT_REACT, move |cmd: CommandChatReactData, ctx| {
+        let (h, st) = (h.clone(), st.clone());
+        async move {
+            person(&ctx)?;
+            super::chat_lan::change(&st, &h, &cmd.message_id, super::chat_lan::Change::React { emoji: cmd.emoji, on: cmd.on }).await.map_err(shown)
         }
     });
 }
@@ -363,6 +399,7 @@ fn register_drone_aware(engine: &Arc<WshRpcEngine>, handle: &ChatHandle, state: 
 pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let handle = ChatHandle::new(state);
     register_drone_aware(engine, &handle, state);
+    register_message_changes(engine, &handle, state);
     let h = handle.clone();
     engine.register_typed(COMMAND_CHAT_LIST, move |_cmd: CommandChatListData, ctx| {
         let h = h.clone();
@@ -397,33 +434,6 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
         async move { h.mark_read(&person(&ctx)?, cmd).map_err(shown) }
     });
     let h = handle.clone();
-    let st = state.clone();
-    engine.register_typed(COMMAND_CHAT_EDIT, move |cmd: CommandChatEditData, ctx| {
-        let (h, st) = (h.clone(), st.clone());
-        async move {
-            person(&ctx)?;
-            super::chat_lan::change(&st, &h, &cmd.message_id, super::chat_lan::Change::Edit(cmd.body)).await.map_err(shown)
-        }
-    });
-    let h = handle.clone();
-    let st = state.clone();
-    engine.register_typed(COMMAND_CHAT_DELETE, move |cmd: CommandChatDeleteData, ctx| {
-        let (h, st) = (h.clone(), st.clone());
-        async move {
-            person(&ctx)?;
-            super::chat_lan::change(&st, &h, &cmd.message_id, super::chat_lan::Change::Delete).await.map_err(shown)
-        }
-    });
-    let h = handle.clone();
-    let st = state.clone();
-    engine.register_typed(COMMAND_CHAT_REACT, move |cmd: CommandChatReactData, ctx| {
-        let (h, st) = (h.clone(), st.clone());
-        async move {
-            person(&ctx)?;
-            super::chat_lan::change(&st, &h, &cmd.message_id, super::chat_lan::Change::React { emoji: cmd.emoji, on: cmd.on }).await.map_err(shown)
-        }
-    });
-    let h = handle.clone();
     engine.register_typed(COMMAND_CHAT_MUTE, move |cmd: CommandChatMuteData, ctx| {
         let h = h.clone();
         async move { h.mute(&person(&ctx)?, cmd).map_err(shown) }
@@ -454,9 +464,17 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
         }
     });
     let h = handle;
+    let st = state.clone();
     engine.register_typed(COMMAND_CHAT_REMOVEMEMBER, move |cmd: CommandChatRemoveMemberData, ctx| {
         let h = h.clone();
-        async move { h.remove_member(&person(&ctx)?, cmd).map_err(shown) }
+        let st = st.clone();
+        async move {
+            let me = person(&ctx)?;
+            if let Some(home) = st.mstore.chat_home(&cmd.conversation).map_err(shown)? {
+                return super::chat_lan::members_in_copy(&st, &h, &home, &cmd.conversation, super::chat_lan::MemberChange::Remove(cmd.principal)).await.map_err(shown);
+            }
+            h.remove_member(&me, cmd).map_err(shown)
+        }
     });
 }
 
