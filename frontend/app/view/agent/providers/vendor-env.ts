@@ -24,3 +24,24 @@ export function resolveVendorEnvOverride(
     }
     return [baseUrlEnvVar, modelVendorBaseUrl];
 }
+
+/** Anthropic's own API, the one place a Claude sign-in goes. Mirrors srv's `agent_env::is_anthropic_url`. */
+function isAnthropicUrl(url: string): boolean {
+    const rest = url.startsWith("https://") ? url.slice("https://".length) : null;
+    if (rest === null || /[@?#]/.test(rest)) return false;
+    const [host, port] = rest.split("/")[0].split(":", 2);
+    return host.toLowerCase() === "api.anthropic.com" && (port === undefined || port === "443");
+}
+
+/**
+ * Whether the pane's environment points Claude Code at a model server of its own (a local model, a LAN
+ * server, a proxy). Such an agent needs no Claude sign-in: srv takes the sign-in out of every spawn and
+ * gives the CLI a private folder and a placeholder key. Mirrors srv's `spawn_env::endpoint::requested`,
+ * so the launch asks for a sign-in exactly when the spawn would use one.
+ */
+export function usesOwnModelServer(baseUrlEnvVar: string | undefined, env: Record<string, string>): boolean {
+    if (baseUrlEnvVar !== "ANTHROPIC_BASE_URL") return false;
+    return Object.entries(env).some(
+        ([name, value]) => name.toUpperCase() === baseUrlEnvVar && !!value.trim() && !isAnthropicUrl(value.trim()),
+    );
+}

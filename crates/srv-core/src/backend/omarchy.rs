@@ -165,6 +165,9 @@ pub struct OmarchyDetectResult {
     /// Omarchy's version ("4.6.0"), when pacman's record of it could be read. Shown beside the group's name; nothing is
     /// decided by it.
     pub version: Option<String>,
+    /// The models Ollama and LM Studio serve on this computer now (`local_models`), for the picker's "On this computer" model
+    /// choices. Empty when neither answers.
+    pub local_models: Vec<super::local_models::LocalModel>,
 }
 
 /// The agents to list. `installed` says whether Omarchy's command of that name is on PATH; `runs_from_path` says whether
@@ -189,7 +192,7 @@ pub fn detect(roots: &Roots, installed: impl Fn(&str) -> bool, runs_from_path: i
             }
         })
         .collect();
-    OmarchyDetectResult { present: true, agents, default_agent: default, version: None }
+    OmarchyDetectResult { present: true, agents, default_agent: default, version: None, local_models: Vec::new() }
 }
 
 /// `~/.agents/AGENTS.md` as a startup-file section, for a host agent on Omarchy. `None` when this is not Omarchy, the file

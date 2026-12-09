@@ -104,6 +104,7 @@ pub mod mcp_seed;
 pub mod layout;
 pub mod project_instructions;
 /// Omarchy on this computer: its agents, shared instructions and skills (read-only, Linux only).
+pub mod local_models;
 pub mod omarchy;
 pub mod agent_runtime;
 /// The latest `agentruntime` event of each pane, readable without subscribing (the live facts).
