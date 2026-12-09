@@ -33,6 +33,13 @@ pub const COMPACT_BUDGET: u32 = 300_000;
 pub const CLI_DEFAULT_WINDOW: u32 = 200_000;
 
 impl Model {
+    /// Whether the route serves it at no price (OpenRouter's `:free` variants): the person pays nothing, and the provider
+    /// caps how many requests a day and a minute it takes ([`super::free_limit`]). Such a model is shown in the picker's
+    /// Free group.
+    pub fn is_free(&self) -> bool {
+        self.price_in == 0.0 && self.price_out == 0.0
+    }
+
     /// Where the harness should start compacting, or `None` for a model whose window is already within the budget and
     /// no smaller than the one the harness assumes. A window below that (DeepSeek V3.2's 164K) is told to it as it is.
     pub fn compact_budget(&self) -> Option<u32> {
@@ -132,6 +139,65 @@ const OPENROUTER_MODELS: &[Model] = &[
         price_in: 2.0,
         price_out: 10.0,
         price_cache_read: 0.2,
+    },
+    // The free group: OpenRouter's `:free` variants, read from its public models API on 2026-12-09, each run once through the
+    // harness (a read, an edit and a shell command) the same day. Each is counted at no price, so it never moves an agent's or
+    // the route's daily cap. The two Gemma 4 free models are listed upstream but answered `unrecognized_model` to that run, so
+    // they are not here.
+    Model {
+        id: "meta/muse-ember-1.1:free",
+        label: "Muse Ember 1.1 (free)",
+        context: 1_048_576,
+        tools: true,
+        thinking: true,
+        images: true,
+        price_in: 0.0,
+        price_out: 0.0,
+        price_cache_read: 0.0,
+    },
+    Model {
+        id: "nvidia/nemotron-3-ultra-550b-a55b:free",
+        label: "Nemotron 3 Ultra (free)",
+        context: 1_000_000,
+        tools: true,
+        thinking: true,
+        images: false,
+        price_in: 0.0,
+        price_out: 0.0,
+        price_cache_read: 0.0,
+    },
+    Model {
+        id: "nvidia/nemotron-3.5-super-vl:free",
+        label: "Nemotron 3.5 Super VL (free)",
+        context: 1_000_000,
+        tools: true,
+        thinking: true,
+        images: true,
+        price_in: 0.0,
+        price_out: 0.0,
+        price_cache_read: 0.0,
+    },
+    Model {
+        id: "recursive/flint-v1.1:free",
+        label: "Flint 1.1 (free)",
+        context: 262_144,
+        tools: true,
+        thinking: true,
+        images: false,
+        price_in: 0.0,
+        price_out: 0.0,
+        price_cache_read: 0.0,
+    },
+    Model {
+        id: "nvidia/nemotron-3.5-lightning:free",
+        label: "Nemotron 3.5 Lightning (free)",
+        context: 1_000_000,
+        tools: true,
+        thinking: true,
+        images: false,
+        price_in: 0.0,
+        price_out: 0.0,
+        price_cache_read: 0.0,
     },
 ];
 
@@ -321,10 +387,27 @@ mod tests {
             for (i, m) in r.models.iter().enumerate() {
                 assert!(r.models[i + 1..].iter().all(|o| o.id != m.id), "{} is listed twice", m.id);
                 assert!(m.tools, "{} cannot call tools, so no harness can use it", m.id);
-                assert!(m.price_in > 0.0 && m.price_out > 0.0 && m.price_cache_read > 0.0, "{}", m.id);
+                if m.is_free() {
+                    assert!(m.id.ends_with(":free") && m.price_cache_read == 0.0, "{} is counted at no price but is not a free variant", m.id);
+                } else {
+                    assert!(m.price_in > 0.0 && m.price_out > 0.0 && m.price_cache_read > 0.0, "{}", m.id);
+                }
                 assert!(m.price_cache_read <= m.price_in, "{} reads its cache above its input price", m.id);
             }
         }
+    }
+
+    #[test]
+    fn the_free_group_is_only_free_variants_and_is_counted_at_no_price() {
+        let free: Vec<&Model> = route("openrouter").unwrap().models.iter().filter(|m| m.is_free()).collect();
+        assert!(!free.is_empty());
+        assert!(route("openrouter").unwrap().models.iter().filter(|m| m.id.ends_with(":free")).all(|m| m.is_free()), "a :free id has a price");
+        let used = crate::agents::types::TokenCounts { input: 1_000_000, output: 1_000_000, cache_read: 1_000_000, cache_creation: 1_000_000, ..Default::default() };
+        for m in free {
+            assert_eq!(super::super::spend::cost(m, &used), 0.0, "{} costs nothing", m.id);
+            assert_eq!(cache_write_price(m), 0.0, "{}", m.id);
+        }
+        assert!(!route("openrouter").unwrap().model("deepseek/deepseek-v4.1-flash-1017").unwrap().is_free());
     }
 
     #[test]

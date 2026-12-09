@@ -53,6 +53,8 @@ pub struct AgentModelPanelModel {
     pub tools: bool,
     pub thinking: bool,
     pub images: bool,
+    /// The route serves it at no price, with the provider's own cap on requests: the picker lists it in the Free group.
+    pub free: bool,
     /// The route's default model.
     pub default: bool,
     /// The agent runs this now.
@@ -241,6 +243,7 @@ fn panel_model(route: &Route, model: &Model, current: Option<&Choice>, key_prese
         tools: model.tools,
         thinking: model.thinking,
         images: model.images,
+        free: model.is_free(),
         default: model.id == route.default_model,
         current: is_current,
         unavailable,
