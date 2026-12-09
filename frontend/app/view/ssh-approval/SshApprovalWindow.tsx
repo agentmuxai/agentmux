@@ -10,10 +10,9 @@
  * per SPEC_REMOTE_TERMINALS_AND_DURABLE_SESSIONS_2026_10_02.md §5.3, §7.6
  * and §8.2.
  *
- * A separate top-level window, never a modal, for the same reason as
- * `CredentialApprovalWindow` (see its doc comment): anything in the main
- * window outside a pane is reachable by every agent's `UIQuery`/`UIClick`,
- * and this is exactly the answer an agent must not give itself. This
+ * A separate top-level window, never a modal: anything in the main window
+ * outside a pane is reachable by every agent's `UIQuery`/`UIClick`, and this
+ * is exactly the answer an agent must not give itself. This
  * component must never render inside the pane tree and must never stamp a
  * `data-blockid` anywhere in its DOM. The message is shown as plain text.
  */

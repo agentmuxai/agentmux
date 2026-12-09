@@ -47,6 +47,32 @@ pub fn writable_binds(meta: &MetaMapType, memory: Option<&Path>) -> Vec<Writable
     binds
 }
 
+/// A host folder an agent's container is given, and the mode it is bound in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentFolder {
+    pub host: PathBuf,
+    pub writable: bool,
+}
+
+/// Every host folder the container of an agent with this working directory and volume list (the JSON list of
+/// `source:target[:ro]` an agent's definition holds) is given: its workspace, writable, and each volume that is
+/// a host folder, in the mode it is bound in. Read from the definition, so it holds while the agent is not running.
+pub fn agent_folders(working_dir: &str, volumes_json: &str) -> Vec<AgentFolder> {
+    let mut folders = Vec::new();
+    if !working_dir.trim().is_empty() {
+        folders.push(AgentFolder { host: crate::backend::base::expand_home_dir_safe(working_dir.trim()), writable: true });
+    }
+    let volumes: Vec<String> = serde_json::from_str(volumes_json).unwrap_or_default();
+    for spec in &volumes {
+        let Some((source, target, read_only)) = super::super::parse_volume_spec(spec) else { continue };
+        if target.is_empty() || !is_host_path(source) {
+            continue;
+        }
+        folders.push(AgentFolder { host: crate::backend::base::expand_home_dir_safe(source), writable: !read_only });
+    }
+    folders
+}
+
 /// Whether a volume's source names a host folder (a bind) and not a named volume: the rule a new
 /// container's mounts are made by.
 fn is_host_path(source: &str) -> bool {
@@ -86,5 +112,14 @@ mod tests {
     fn a_pane_whose_agent_runs_on_the_host_binds_nothing() {
         assert!(writable_binds(&pane("host", "/w/host", r#"["/data:/data"]"#), Some(Path::new("/m"))).is_empty());
         assert!(writable_binds(&pane("container", " ", "[]"), None).is_empty(), "no folder is bound");
+    }
+
+    #[test]
+    fn an_agents_folders_are_its_workspace_and_its_host_volumes_in_the_mode_each_is_bound() {
+        let volumes = r#"["/data/shared:/data","/data/docs:/docs:ro","cache:/cache","broken"]"#;
+        let got: Vec<(String, bool)> = agent_folders("/w/aria", volumes).iter().map(|f| (f.host.to_string_lossy().replace('\\', "/"), f.writable)).collect();
+        assert_eq!(got, vec![("/w/aria".to_string(), true), ("/data/shared".to_string(), true), ("/data/docs".to_string(), false)]);
+        assert!(agent_folders(" ", "[]").is_empty());
+        assert!(agent_folders("/w", "not json").len() == 1, "a list that is not read gives the workspace only");
     }
 }

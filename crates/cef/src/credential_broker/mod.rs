@@ -266,13 +266,13 @@ fn is_granted(lookup: &serde_json::Value) -> bool {
 }
 
 /// Whether the Vault's Lookup answer is the login that names no realm yet answering the first prompt it meets: the
-/// approval window then says whose box this is, and offers "Allow once" and "Deny" only.
+/// question then says whose box this is, and offers "Allow once" and "Deny" only.
 fn is_first_use(lookup: &serde_json::Value) -> bool {
     lookup.get("first_use").and_then(|v| v.as_bool()) == Some(true)
 }
 
 /// The person already chose "always" for this agent and profile: answer the prompt now, with no window. A request for a
-/// protection space whose approval window is already open rides that window instead of racing it.
+/// protection space whose question is already on screen rides it instead of racing it.
 async fn answer_granted(
     state: &Arc<AppState>,
     identity_id: &str,

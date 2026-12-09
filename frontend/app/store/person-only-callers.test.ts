@@ -234,7 +234,6 @@ const RELAYED_CONTROLS: Record<string, string> = {
     "app/store/rpc-util.ts": "proves the window's own connection; no prompt",
     "app/view/accounts/google-services.ts": OWN_VIEW,
     "app/view/agent/components/DesktopDrivingBar.tsx": "ends the agent's own desktop grants",
-    "app/view/credential-approval/CredentialApprovalWindow.tsx": OWN_VIEW,
     "app/view/settings/sections/widgets-section-parts.tsx": SETTING,
     "app/view/settings/sections/widgets-section.tsx": SETTING,
     "app/view/ssh-approval/SshApprovalWindow.tsx": OWN_VIEW,

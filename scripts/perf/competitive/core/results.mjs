@@ -135,6 +135,17 @@ function summarizeGrowth(runs) {
     };
 }
 
+/**
+ * A product's memory runs may only be pooled when they measured the same thing: the metric of the newest valid memory or growth run, and
+ * the runs without the ones that measured another. With no such run the metric is null.
+ */
+function oneMetric(runs) {
+    const measured = (r) => r.kind === "memory" || r.kind === "growth";
+    const newest = runs.filter((r) => measured(r) && r.valid).sort((a, b) => a.startedAt.localeCompare(b.startedAt)).at(-1);
+    const metric = newest?.metric ?? null;
+    return { metric, runs: runs.filter((r) => !measured(r) || r.metric === metric) };
+}
+
 /** The monthly summary of `runs`, which must all be from one host and one month. */
 export function summarizeRuns(runs, month) {
     if (runs.length === 0) throw new Error("no runs to summarize");
@@ -151,7 +162,9 @@ export function summarizeRuns(runs, month) {
     const products = {};
     for (const [id, of] of [...byProduct].sort(([a], [b]) => a.localeCompare(b))) {
         const versions = [...new Set(of.map((r) => r.product.version))].sort(compareVersions);
+        const pooled = oneMetric(of);
         products[id] = {
+            ...(pooled.metric ? { memoryMetric: pooled.metric } : {}),
             client: of[0].product.client,
             kind: of[0].product.kind,
             version: versions[versions.length - 1],
@@ -159,8 +172,8 @@ export function summarizeRuns(runs, month) {
             runs: of.length,
             validRuns: of.filter((r) => r.valid).length,
             markers: summarizeMarkers(of),
-            memory: summarizeMemory(of),
-            growth: summarizeGrowth(of),
+            memory: summarizeMemory(pooled.runs),
+            growth: summarizeGrowth(pooled.runs),
         };
     }
     const summary = { schemaVersion: SCHEMA_VERSION, month, host: { id: host.id, os: host.os, osBuild: host.osBuild }, products };

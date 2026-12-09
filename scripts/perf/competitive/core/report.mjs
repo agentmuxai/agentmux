@@ -143,7 +143,10 @@ function trendFor(s, prev, config, flag) {
             continue;
         }
         if (before.version !== p.version) flag("info", `${id} on ${s.host.id}: version ${before.version} last month, ${p.version} now`);
+        const sameMetric = before.memoryMetric === p.memoryMetric;
+        if (!sameMetric && p.memoryMetric) flag("info", `${id} on ${s.host.id}: memory is not compared with last month, which measured ${before.memoryMetric ?? "another number"} where this month measures ${p.memoryMetric}`);
         for (const h of HEADLINES) {
+            if (h.unit !== "ms" && !sameMetric) continue;
             const now = h.pick(p);
             const was = h.pick(before);
             if (!now?.n || !was?.n) continue;
@@ -185,7 +188,7 @@ function growthTable(rows) {
 /** The report as Markdown. */
 export function renderMarkdown(report) {
     const out = [`# Competitive benchmark: ${report.month}`, ""];
-    out.push("Memory is the platform's headline number summed over the product's whole process tree (private working set on Windows, physical footprint on macOS, proportional set size on Linux). Each cell is the median over the valid runs with the lowest and highest in brackets. A difference is written only when the ranges do not overlap and the medians differ by at least 10% of the smaller one.", "");
+    out.push("Memory is the platform's headline number summed over the product's whole process tree (private bytes on Windows, physical footprint on macOS, proportional set size on Linux). Each cell is the median over the valid runs with the lowest and highest in brackets. A difference is written only when the ranges do not overlap and the medians differ by at least 10% of the smaller one.", "");
     out.push("‡ measured on load and idle memory only (the product cannot be pointed at a mock model). † measured while the product talked to the mock model, not a real one.", "");
     if (report.flags.length) {
         out.push("## Flags", "");

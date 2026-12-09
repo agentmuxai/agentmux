@@ -30,7 +30,7 @@ pub const DISMISSED: &str = "dismissed a proposed change";
 
 /// The fields of a login that say where it is offered and that an agent may propose a change of. `profile` is not among
 /// them: a login usable in an agent's browser is a share, and a share asks.
-pub const FIELDS: [&str; 3] = [signins::SITE, signins::REALM, signins::PROXY];
+pub const FIELDS: [&str; 4] = [signins::SITE, signins::REALM, signins::PROXY, signins::ALSO];
 
 /// Records that `agent`, in `pane` (where its card is drawn), asks for `field` of the login `id` to become `value` (empty: removed), with its reason, and writes
 /// the line that says so. The login is unchanged.
@@ -89,6 +89,7 @@ pub fn accept_shown(store: &Store, id: &str, field: &str, shown_at: Option<i64>)
         v => fields.insert(field.to_string(), v.to_string()),
     };
     signins::normalize_site(&row.kind, &mut fields);
+    signins::normalize_also(&row.kind, &mut fields);
     // The same checks an edit passes: a value that was never valid for the field is not written.
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
     validate(kind, &row.label, &fields, &signins::tags_of(&row), &Parts::default())?;

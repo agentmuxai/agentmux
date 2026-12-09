@@ -59,6 +59,65 @@ fn page_origin<'a>(site: &str, origins: &'a [String]) -> Option<&'a String> {
     origins.iter().find(|o| same_site(site, o))
 }
 
+/// The field of a login that lists further origins it may also be used on, besides its `site`: exact `https` origins,
+/// separated by commas or spaces. Only the person puts one there: an agent proposes it, and the person accepts each
+/// change (`proposals`), also on a login the agent made. A sign-in saved for `signin.aws.amazon.com` that the site shows
+/// on `us-east-2.signin.aws.amazon.com` is offered there once that origin is listed, and nowhere else.
+pub const ALSO: &str = "also_sites";
+/// How many extra origins one login may list.
+pub const MAX_ALSO: usize = 8;
+
+/// The extra origins `value` lists, each an exact `https` origin in its canonical form (no path, query, user information
+/// or wildcard), without repeats, at most [`MAX_ALSO`].
+pub fn settle_also(value: &str) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in value.split(|c: char| c == ',' || c.is_whitespace()).filter(|w| !w.is_empty()) {
+        if word.contains('*') {
+            return Err(format!("{ALSO} lists exact origins, like https://signin.example.com: {word:?} has a wildcard"));
+        }
+        let origin = agentmux_common::allowed_origins::bare_origin(word)
+            .filter(|o| o.starts_with("https://"))
+            .ok_or_else(|| format!("{ALSO} lists exact https origins, like https://signin.example.com (no path, query or user information): {word:?} is not one"))?;
+        if !out.contains(&origin) {
+            out.push(origin);
+        }
+    }
+    if out.len() > MAX_ALSO {
+        return Err(format!("{ALSO} lists at most {MAX_ALSO} origins"));
+    }
+    Ok(out)
+}
+
+/// The extra origins a login's fields list; a value that isn't a valid list lists none (it is checked when it is written).
+pub fn also_of(fields: &BTreeMap<String, String>) -> Vec<String> {
+    fields.get(ALSO).and_then(|v| settle_also(v).ok()).unwrap_or_default()
+}
+
+/// A login's fields written the way they are stored: the extra origins in their canonical form, one list.
+pub(super) fn normalize_also(kind: &str, fields: &mut BTreeMap<String, String>) {
+    if kind != "login" {
+        return;
+    }
+    if let Some(list) = fields.get_mut(ALSO) {
+        if let Ok(origins) = settle_also(list) {
+            *list = origins.join(", ");
+        }
+    }
+}
+
+/// The origin in `origins` that a login with `fields` is saved for: its `site`, or one of its extra origins ([`ALSO`]),
+/// as the page showed it. Exact in both: no host of the same domain, no subdomain, no other scheme or port matches.
+fn placed_on<'a>(fields: &BTreeMap<String, String>, origins: &'a [String]) -> Option<&'a String> {
+    if let Some(site) = fields.get(SITE) {
+        if let Some(o) = page_origin(site, origins) {
+            return Some(o);
+        }
+        // Extra origins belong to a login that has a site: one without belongs to no profile.
+        return also_of(fields).iter().find_map(|extra| page_origin(extra, origins));
+    }
+    None
+}
+
 /// A login's site as it is stored: one written as just an origin (`HTTPS://Example.com:443/`) is kept as `https://example.com`;
 /// a site with a path, query or user information is a login page the person saved, and is kept as it was typed.
 /// Entries saved before this keep matching without a change ([`same_site`]).
@@ -171,7 +230,7 @@ pub fn offered_for(store: &Store, profile: &str, origins: &[String]) -> Result<V
             r.kind == "login"
                 && r.vault_id == vault
                 && f.get(PROFILE).map(String::as_str) == Some(profile)
-                && f.get(SITE).is_some_and(|s| page_origin(s, origins).is_some())
+                && placed_on(&f, origins).is_some()
                 && !f.contains_key(REALM)
                 && !f.contains_key(PROXY)
                 && offered(r)
@@ -186,7 +245,7 @@ pub fn offered_for(store: &Store, profile: &str, origins: &[String]) -> Result<V
 fn offered_row(r: VaultRow, origins: &[String]) -> (String, String, String) {
     let f = fields_of(&r);
     let site = f.get(SITE).cloned().unwrap_or_default();
-    let origin = page_origin(&site, origins).cloned().unwrap_or(site);
+    let origin = placed_on(&f, origins).cloned().unwrap_or(site);
     (r.id, origin, f.get(USERNAME).cloned().unwrap_or_default())
 }
 
@@ -199,7 +258,7 @@ fn shared_with(store: &Store, origins: &[String], uid: &str) -> Result<Vec<(Stri
         .into_iter()
         .filter(|r| {
             let f = fields_of(r);
-            r.kind == "login" && super::shares::names(&f, uid) && f.get(SITE).is_some_and(|s| page_origin(s, origins).is_some()) && !f.contains_key(REALM) && !f.contains_key(PROXY) && offered(r)
+            r.kind == "login" && super::shares::names(&f, uid) && placed_on(&f, origins).is_some() && !f.contains_key(REALM) && !f.contains_key(PROXY) && offered(r)
         })
         .collect();
     rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
@@ -229,12 +288,20 @@ pub fn offered_for_agent(store: &Store, profile: &str, origins: &[String], agent
     Ok(usable)
 }
 
+/// Whether the login `id` is saved for exactly `origin`: its site, or one of its extra origins ([`ALSO`]). What a login's
+/// user name is typed into a web form by `Browser` `fill` is checked with.
+pub fn saved_for(store: &Store, id: &str, origin: &str) -> bool {
+    let Ok(Some(row)) = store.vault_get(id) else { return false };
+    let f = fields_of(&row);
+    row.kind == "login" && !f.contains_key(REALM) && !f.contains_key(PROXY) && placed_on(&f, &[origin.to_string()]).is_some()
+}
+
 /// Whether the entry `id` is a login `agent` may use, saved for one of `origins` and not shared with the agent whose uid is
 /// `uid`: what the agent is told to ask for with `Vault` `share` (A8).
 pub fn unshared_for(store: &Store, id: &str, origins: &[String], agent: &str, uid: &str) -> bool {
     let Ok(Some(row)) = store.vault_get(id) else { return false };
     let f = fields_of(&row);
-    row.kind == "login" && f.get(SITE).is_some_and(|s| page_origin(s, origins).is_some()) && !super::shares::names(&f, uid) && super::vaults::entry_usable(store, id, Some(agent)).unwrap_or(false)
+    row.kind == "login" && placed_on(&f, origins).is_some() && !super::shares::names(&f, uid) && super::vaults::entry_usable(store, id, Some(agent)).unwrap_or(false)
 }
 
 /// What a fill of entry `id` types: `(origin, user name, password, label)`, if it

@@ -37,9 +37,12 @@ pub mod background_tasks;
 pub mod content;
 pub mod bulletins;
 pub mod chat;
+pub mod chat_block;
 pub mod chat_lan;
 #[cfg(test)]
 mod chat_tests;
+#[cfg(test)]
+mod chat_block_tests;
 #[cfg(test)]
 mod chat_lan_tests;
 pub mod coord_posts;

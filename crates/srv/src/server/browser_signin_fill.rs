@@ -29,7 +29,7 @@ use super::AppState;
 
 /// The block meta key the pane reads its saved sign-ins from.
 pub(crate) const SIGNINS_META_KEY: &str = "browser:signins";
-const HOST_WAIT: Duration = Duration::from_secs(20);
+const HOST_WAIT: Duration = Duration::from_secs(60);
 
 /// The frame origins each pane's page showed a sign-in form for.
 static FORMS: LazyLock<Mutex<HashMap<String, BTreeSet<String>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));

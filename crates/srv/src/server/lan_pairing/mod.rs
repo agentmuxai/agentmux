@@ -100,6 +100,11 @@ fn os_user() -> String {
 async fn local_person(state: &AppState, wan: &WanIdentityStore) -> (String, String, Option<String>) {
     let stored = wan.lan_person_get().ok().flatten();
     let name = stored.as_ref().map(|s| s.1.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(os_user);
+    // The route tests sign this machine in to an account without a keychain.
+    #[cfg(test)]
+    if let Some(sub) = tests::TEST_ACCOUNT.lock().unwrap().clone() {
+        return (crate::backend::lan::pairing::person::account_person_id(&sub), name, Some(sub));
+    }
     let store = state.mstore.clone();
     let sub = tokio::task::spawn_blocking(move || store.muxbus_load().ok().flatten().map(|c| c.user_sub).filter(|s| !s.is_empty())).await.ok().flatten();
     if let Some(sub) = sub {

@@ -193,6 +193,9 @@ pub(super) fn person_only_refusal(name: &str) -> String {
     if name == shares::SHARED {
         return format!("{name} decides where a saved sign-in is offered, and to whom: the person sets it in the Vault pane (an agent asks to be given a login with Vault share)");
     }
+    if name == signins::ALSO {
+        return format!("{name} lists further origins a login may be used on, and only the person accepts one: once the login exists, propose it with update (fields {name}), and the person decides");
+    }
     format!("{name} decides where a saved sign-in is offered: the person sets it in the Vault pane")
 }
 
@@ -203,7 +206,7 @@ fn person_only(field: &str) -> bool {
 
 /// Fields that say where a login is offered. An agent changes them on a login it made, and proposes the change on any other.
 fn is_place(field: &str) -> bool {
-    [signins::SITE, signins::REALM, signins::PROXY, signins::PROFILE].contains(&field)
+    [signins::SITE, signins::REALM, signins::PROXY, signins::PROFILE, signins::ALSO].contains(&field)
 }
 
 /// A site an agent gives: an exact origin (scheme, host, optional port; no path, query, user information or wildcard),
@@ -353,12 +356,16 @@ fn settle_place(
         }
         let settled = if value.is_empty() && field != signins::SITE {
             String::new()
+        } else if field == signins::ALSO {
+            signins::settle_also(value)?.join(", ")
         } else if field == signins::SITE {
             agent_origin(value)?
         } else {
             value.to_string()
         };
-        if placed {
+        // The extra origins a login may be used on are never set by an agent, whoever made the login: each change is a
+        // proposal the person accepts (spec: identifier-first sign-ins), so a place the person never saw never gets a login.
+        if placed && field != signins::ALSO {
             rest.insert(field.clone(), settled);
         } else if have.get(field.as_str()).map(String::as_str).unwrap_or("") != settled {
             proposals.push((field.clone(), settled));

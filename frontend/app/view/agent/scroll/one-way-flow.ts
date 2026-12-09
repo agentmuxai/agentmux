@@ -169,6 +169,10 @@ export class OneWayFlow {
     jumpToBottom(commit = false): void {
         const el = this.scroller;
         if (!el) return;
+        // A key typed in a pane that follows and already rests at its bottom: there is nowhere to jump, and the reads
+        // below (and every row's rect) forced a style and layout pass for each frame typed. Growth of the composer or
+        // the content comes through `onResize`, which lands at the bottom.
+        if (!commit && this.restsAtBottom()) return;
         this.follower.stop();
         if (commit) this.commit();
         const ch = el.clientHeight; // perf:allow-layout-read — user-initiated jump
@@ -179,6 +183,14 @@ export class OneWayFlow {
             this.host.wrote({ scrollTop: el.scrollTop, scrollHeight: sh, clientHeight: ch }); // perf:allow-layout-read — after a scrollTop write, which does not invalidate layout
         }
         this.baseline = this.readAllTops(el);
+    }
+
+    /** The pane follows, no frame step is under way, and its last observed geometry has it at the bottom (no layout read). */
+    private restsAtBottom(): boolean {
+        const { scrollHeight, clientHeight } = this.lastGeo;
+        return (
+            scrollHeight > 0 && this.active() && !this.follower.moving && this.follower.position >= scrollHeight - clientHeight - MOVE_EPSILON_PX
+        );
     }
 
     /**

@@ -28,6 +28,7 @@ pub const CARD_NAME: &str = "card-name";
 pub const BANK_ACCOUNT: &str = "bank-account";
 pub const BANK_ROUTING: &str = "bank-routing";
 pub const API_KEY: &str = "api-key";
+pub const USERNAME: &str = "username";
 
 fn texts(f: &DomFacts) -> [String; 5] {
     [f.attr("name"), f.attr("id"), f.attr("aria-label"), f.attr("placeholder"), f.label.as_str()].map(str::to_string)
@@ -46,6 +47,9 @@ pub fn slots(f: &DomFacts) -> Vec<&'static str> {
     let token = |s: &str| tokens.contains(&s);
 
     let mut out = Vec::new();
+    if token("username") || token("email") || f.attr("type").eq_ignore_ascii_case("email") {
+        out.push(USERNAME);
+    }
     if names_a_tax_id(&refs) {
         out.push(TAX_ID);
     }
@@ -159,6 +163,9 @@ mod tests {
         assert_eq!(slots(&field(&[("name", "routingNumber")], "")), [BANK_ROUTING]);
         assert_eq!(slots(&field(&[("name", "account_number")], "")), [BANK_ACCOUNT]);
         assert_eq!(slots(&field(&[("name", "api_key")], "")), [API_KEY]);
+        assert_eq!(slots(&field(&[("autocomplete", "username")], "")), [USERNAME]);
+        assert_eq!(slots(&field(&[("type", "email")], "")), [USERNAME]);
+        assert!(slots(&field(&[("name", "q")], "Search")).is_empty(), "a field nothing says is a user name is not one");
         assert_eq!(slots(&field(&[("placeholder", "Secret token")], "")), [API_KEY]);
     }
 

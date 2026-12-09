@@ -66,12 +66,6 @@ describe("the approval windows (the browser's HTTP sign-in card, ssh, credential
     it("keep their buttons unselectable", () => {
         expect(windowChrome).toMatch(/button,\s*\[role="button"\]\s*\{\s*user-select:\s*none/);
     });
-
-    it("the credential window does not opt out", () => {
-        const css = read("view/credential-approval/credential-approval-window.scss");
-        expect(css).toMatch(/approval-window\(credential-approval\)/);
-        expect(css).not.toMatch(/\$selectable:\s*false/);
-    });
 });
 
 describe("the agent pane's cards, panels and banners", () => {
