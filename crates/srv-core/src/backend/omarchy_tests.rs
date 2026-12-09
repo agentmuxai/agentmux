@@ -338,3 +338,18 @@ fn the_sign_in_stays_where_omarchy_keeps_it_for_exactly_the_three_harnesses_with
         assert!(!signs_in_where_omarchy_does(harness), "{harness}");
     }
 }
+
+#[test]
+fn an_agent_signs_in_at_home_only_on_omarchy_and_only_as_the_systems_copy() {
+    use crate::backend::storage::agent_cli_source::AgentCliSource;
+    let store = crate::backend::storage::store::Store::open_in_memory().unwrap();
+    let (_dir, omarchy) = computer(true, true);
+    assert!(!signs_in_at_home_on(&omarchy, &store, "a", "claude"), "AgentMux's own copy");
+    store.agent_cli_source_set("a", AgentCliSource::System).unwrap();
+    assert!(signs_in_at_home_on(&omarchy, &store, "a", "claude"));
+    assert!(!signs_in_at_home_on(&omarchy, &store, "a", "pi"), "no account switching for Pi");
+    for (with_omarchy, linux) in [(false, true), (true, false), (false, false)] {
+        let (_dir, other) = computer(with_omarchy, linux);
+        assert!(!signs_in_at_home_on(&other, &store, "a", "claude"), "omarchy={with_omarchy} linux={linux}");
+    }
+}

@@ -108,10 +108,18 @@ pub fn signs_in_where_omarchy_does(harness: &str) -> bool {
     ACCOUNT_DISPATCHED.contains(&harness)
 }
 
-/// Whether this agent was made to run Omarchy's own copy of such a harness. It then has no AgentMux account and no
-/// config folder of AgentMux's. The launch's folder, the spawn's sign-in gate and agent creation all ask this.
+/// Whether this agent was made to run Omarchy's own copy of such a harness, on an Omarchy computer. It then has no
+/// AgentMux account and no config folder of AgentMux's. The launch's folder, the spawn's sign-in gate and agent creation
+/// all ask this.
 pub fn agent_signs_in_at_home(mstore: &super::storage::store::Store, agent_id: &str, provider: &str) -> bool {
-    mstore.agent_cli_source_get(agent_id) == super::storage::agent_cli_source::AgentCliSource::System
+    signs_in_at_home_on(&Roots::here(), mstore, agent_id, provider)
+}
+
+/// [`agent_signs_in_at_home`] on a given computer. Off Omarchy it is never true: an agent set to the system's copy there
+/// (the request allows it, and a bundle can carry it) keeps AgentMux's config folder and account.
+fn signs_in_at_home_on(roots: &Roots, mstore: &super::storage::store::Store, agent_id: &str, provider: &str) -> bool {
+    roots.is_omarchy()
+        && mstore.agent_cli_source_get(agent_id) == super::storage::agent_cli_source::AgentCliSource::System
         && signs_in_where_omarchy_does(super::providers::resolve_provider_alias(provider))
 }
 

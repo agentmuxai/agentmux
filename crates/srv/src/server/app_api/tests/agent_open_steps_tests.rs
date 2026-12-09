@@ -56,7 +56,8 @@ fn only_omarchys_own_copy_of_claude_codex_and_grok_signs_in_at_home() {
     let store = store_with(&mut def);
     assert!(!signs_in_at_home(&store, &def, claude()), "AgentMux's own copy keeps its own config dir");
     store.agent_cli_source_set(&def.id, AgentCliSource::System).unwrap();
-    assert!(signs_in_at_home(&store, &def, claude()));
+    // True on an Omarchy computer and nowhere else (`omarchy_tests` covers both on a made-up one).
+    assert_eq!(signs_in_at_home(&store, &def, claude()), crate::backend::omarchy::Roots::here().is_omarchy());
     assert!(!signs_in_at_home(&store, &def, pi), "Pi has no account switching in Omarchy");
 }
 
