@@ -26,6 +26,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { getApi } from "@/util/app-api";
 import { installLabel, WidgetApprovalDetails } from "@/app/view/settings/sections/widget-approval-details";
 import { WidgetInstallCard } from "./widget-install-card";
+import { t } from "@/app/i18n/i18n";
 
 const [requests, setRequests] = createSignal<WidgetInstallRequest[]>([]);
 
@@ -54,14 +55,14 @@ function InstallRequestPrompt(props: { request: WidgetInstallRequest } & ModalCl
     return (
         <ConfirmModal
             open={true}
-            title={`${r.agent} wants to install ${r.name}`}
+            title={t("widgetInstall.title", { agent: r.agent, name: r.name })}
             attention
             operatorOnly
             // Not signed by the publisher's usual key: the risky choice isn't
             // the bright one, and focus starts on "Don't install".
             destructive={r.signature?.state === "key_changed"}
             confirmLabel={installLabel(r)}
-            cancelLabel="Don't install"
+            cancelLabel={t("widgetInstall.deny")}
             onConfirm={() => answer(true)}
             onCancel={() => void answer(false)}
         >

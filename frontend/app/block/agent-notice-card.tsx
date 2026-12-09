@@ -19,6 +19,7 @@ import { createSignal, onCleanup, Show, type JSX } from "solid-js";
 
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
+import { Rich } from "@/app/i18n/rich";
 import { Button, CloseButton } from "@/app/element/ui";
 import type { PaneRequestProps } from "@/app/store/pane-requests";
 import { openConnectors } from "@/app/store/section-panes";
@@ -50,14 +51,8 @@ function Quote(props: { text: string }): JSX.Element {
     );
 }
 
-/** The words of the card's two timed actions: a start says Start, anything else Allow. */
-function wording(kind: NoticeView["kind"]): { now: string; ahead: string } {
-    return kind === "spawn" ? { now: "Start now", ahead: "Starts in" } : { now: "Allow now", ahead: "Goes ahead in" };
-}
-
 export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: NoticeChoice) => Promise<void> } & PaneRequestProps): JSX.Element {
     const n = props.notice;
-    const words = wording(n.kind);
     const left = msLeft(n.deadline_ms);
     const total = Math.max(1, n.deadline_ms - n.opened_ms);
     const [error, setError] = createSignal<string | null>(null);
@@ -76,10 +71,12 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
         <section class="agent-notice-card" aria-label={n.headline}>
             <h3 class="agent-notice-title">{n.headline}</h3>
             <p class="agent-notice-deadline" role="timer">
-                <strong>
-                    {words.ahead} {mmss(Math.ceil(left() / 1000))}
-                </strong>{" "}
-                unless you stop it.
+                {/* The card's two timed actions: a start says Start, anything else Allow. */}
+                {n.kind === "spawn" ? (
+                    <Rich k="agentNotice.startsIn" params={{ time: mmss(Math.ceil(left() / 1000)) }} />
+                ) : (
+                    <Rich k="agentNotice.goesAheadIn" params={{ time: mmss(Math.ceil(left() / 1000)) }} />
+                )}
             </p>
             <div class="agent-notice-bar" aria-hidden="true">
                 <div class="agent-notice-bar-fill" style={{ width: `${Math.min(100, (left() * 100) / total)}%` }} />
@@ -95,7 +92,7 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
             </div>
             <div class="agent-notice-actions">
                 <Button tone="danger" disabled={busy()} onClick={() => answer("veto")}>
-                    Stop it
+                    {t("agentNotice.stopIt")}
                 </Button>
                 <Show when={n.always_label}>
                     <Button disabled={busy()} onClick={() => answer("always")}>
@@ -103,7 +100,7 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
                     </Button>
                 </Show>
                 <Button tone="accent" disabled={busy()} onClick={() => answer("now")}>
-                    {words.now}
+                    {n.kind === "spawn" ? t("agentNotice.startNow") : t("agentNotice.allowNow")}
                 </Button>
             </div>
         </section>
@@ -138,7 +135,7 @@ export function AgentNoticeLine(props: { notice: NoticeView } & PaneRequestProps
                     {t("agentNotice.openConnectors")}
                 </Button>
             </Show>
-            <CloseButton size="sm" label="Dismiss" tooltip={false} onClick={() => props.close()} />
+            <CloseButton size="sm" label={t("agentNotice.dismiss")} tooltip={false} onClick={() => props.close()} />
         </section>
     );
 }

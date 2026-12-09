@@ -32,6 +32,7 @@ import { createSignal, getOwner, onCleanup, runWithOwner, Show, untrack } from "
 import type { PaneTabHostContext, PaneTabInstance, PaneTabManifest } from "@/app/store/pane-tab-registry";
 
 import "./lazy-pane-tab.scss";
+import { t } from "@/app/i18n/i18n";
 
 /** An instance member besides `component` and `dispose`, which every stand-in has. */
 export type PaneTabMember = Exclude<keyof PaneTabInstance, "component" | "dispose">;
@@ -181,10 +182,10 @@ function createStandIn(
                         <Show when={failure()}>
                             <CenteredDiv>
                                 <div role="alert">
-                                    {manifest.label} failed to load: {failure()}
+                                    {t("lazyPane.failedToLoad", { view: manifest.label, message: failure() ?? "" })}
                                 </div>
                                 <Button density="compact" onClick={start}>
-                                    Try again
+                                    {t("lazyPane.tryAgain")}
                                 </Button>
                             </CenteredDiv>
                         </Show>
