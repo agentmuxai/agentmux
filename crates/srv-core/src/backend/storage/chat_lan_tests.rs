@@ -5,6 +5,7 @@
 //! ids and dates a message from another machine keeps, the outbox, and what is refused in a shared conversation.
 
 use super::chat::{NewConversation, NewMessage};
+use crate::backend::chat::{ChatAttachment, ChatAttachmentKind, ChatAttachmentRef};
 use super::chat_lan::{Mirror, MAX_OUTBOX_PER_INSTALL, OUTBOX_KEEP_MS};
 use super::store::Store;
 use crate::backend::chat::{ChatConversationKind, ChatError, ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatRole};
@@ -147,4 +148,30 @@ fn the_outbox_keeps_order_per_peer_drops_the_oldest_when_full_and_lets_go_of_wha
     // No longer paired: everything for it goes and its messages are named.
     assert_eq!(s.chat_outbox_forget("peer-c").unwrap().len() as i64, MAX_OUTBOX_PER_INSTALL);
     assert!(s.chat_outbox_installs().unwrap().is_empty() || s.chat_outbox_installs().unwrap() == vec!["peer-a".to_string()]);
+}
+
+#[test]
+fn a_file_is_read_only_by_someone_in_a_conversation_it_was_sent_to_and_from_when_they_joined() {
+    let s = store();
+    let (bob, eve) = (person("loc_bob"), person("loc_eve"));
+    let new = NewConversation { kind: ChatConversationKind::Group, name: None, topic: None, members: vec![bob.clone(), person("loc_cy")] };
+    let group = s.chat_conversation_create(&new, &me(), 100).unwrap().id;
+    let hash = "ab".repeat(32);
+    let sent = NewMessage {
+        body: "the plan".into(),
+        attachments: vec![ChatAttachmentRef { hash: hash.clone(), name: "plan.pdf".into() }],
+        details: vec![ChatAttachment { hash: hash.clone(), name: "plan.pdf".into(), mime: "application/pdf".into(), size: 10, kind: ChatAttachmentKind::File }],
+        ..Default::default()
+    };
+    let (message, _) = s.chat_post(&group, &me(), &sent, 200).unwrap();
+    assert!(s.chat_file_visible(&hash, &bob).unwrap(), "a member reads it");
+    assert!(s.chat_file_visible(&hash, &me()).unwrap());
+    assert!(!s.chat_file_visible(&hash, &eve).unwrap(), "someone who is not in it does not");
+    assert!(!s.chat_file_visible(&"cd".repeat(32), &bob).unwrap(), "nor a file that was never sent here");
+    // Someone added later reads nothing sent before they came.
+    s.chat_add_member(&group, &me(), &eve, 300).unwrap();
+    assert!(!s.chat_file_visible(&hash, &eve).unwrap());
+    // Deleted, the file is no one's to read through the chat.
+    s.chat_delete(&message.id, &me(), 400).unwrap();
+    assert!(!s.chat_file_visible(&hash, &bob).unwrap());
 }

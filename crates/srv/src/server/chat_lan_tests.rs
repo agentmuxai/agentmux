@@ -27,7 +27,7 @@ fn peer(install: &str, person: &str, name: &str) -> Pairing {
 }
 
 fn message(id: &str, conversation: &str, author: &str, body: &str) -> WireMessage {
-    WireMessage { id: id.into(), conversation: conversation.into(), author: author.into(), author_name: String::new(), body: body.into(), reply_to: None, created: 10, mentions: vec![] }
+    WireMessage { id: id.into(), conversation: conversation.into(), author: author.into(), author_name: String::new(), body: body.into(), reply_to: None, created: 10, mentions: vec![], files: vec![] }
 }
 
 fn principal(id: &str) -> ChatPrincipal {
@@ -155,13 +155,19 @@ async fn a_message_that_cannot_reach_its_home_at_all_fails_at_once_and_is_not_le
 }
 
 #[tokio::test]
-async fn files_are_refused_in_a_conversation_another_machine_has_a_part_in() {
+async fn files_over_the_lan_limits_are_refused_in_a_conversation_another_machine_has_a_part_in() {
     let state = crate::server::tests::test_state();
     copy_of(&state, "COPY1", "install-home");
     let handle = crate::server::chat_handlers::ChatHandle::new(&state);
-    let cmd = post_cmd("COPY1", "here is the file");
-    let files = vec![crate::backend::chat::ChatAttachmentRef { hash: "abc123".into(), name: "a.txt".into() }];
-    assert!(matches!(handle.post(&local_person(), crate::backend::chat::bridge::Sender::LocalPerson, cmd, (files, Vec::new())), Err(ChatError::Forbidden(why)) if why.contains("files")));
+    let hash = sha(7);
+    let refs = vec![crate::backend::chat::ChatAttachmentRef { hash: hash.clone(), name: "a.bin".into() }];
+    let details = |size: i64| vec![ChatAttachment { hash: hash.clone(), name: "a.bin".into(), mime: String::new(), size, kind: ChatAttachmentKind::File }];
+    // Over what the LAN carries: refused, with the limit in the sentence, and nothing is stored.
+    let big = handle.post(&local_person(), crate::backend::chat::bridge::Sender::LocalPerson, post_cmd("COPY1", "here is the file"), (refs.clone(), details(60 * 1024 * 1024)));
+    assert!(matches!(big, Err(ChatError::Invalid(why)) if why.contains("limit")));
+    // Within it: taken, and waits for the home like any message of this machine's in a copy.
+    let message = handle.post(&local_person(), crate::backend::chat::bridge::Sender::LocalPerson, post_cmd("COPY1", "here is the file"), (refs, details(1_000))).unwrap();
+    assert_eq!((message.attachments.len(), message.state), (1, ChatMessageState::Sending));
 }
 
 #[tokio::test]
@@ -487,4 +493,60 @@ async fn a_change_to_a_direct_message_is_by_the_person_the_pairing_says_and_only
     apply(&state, &bob, &ids, change("01-NEVER", WireChange::Delete)).unwrap();
     apply(&state, &bob, &ids, change("01-BOB-1", WireChange::Delete)).unwrap();
     assert!(state.mstore.chat_message("01-BOB-1", &local_person()).unwrap().deleted);
+}
+
+fn sha(n: u8) -> String {
+    format!("{n:02x}").repeat(32)
+}
+
+fn file(n: u8, name: &str, size: u64) -> JektFile {
+    JektFile { sha256: sha(n), name: name.into(), size }
+}
+
+#[tokio::test]
+async fn a_message_with_files_shows_them_at_once_as_files_and_refuses_files_over_the_lan_limits() {
+    let state = crate::server::tests::test_state();
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    let with = |id: &str, body: &str, files: Vec<JektFile>| WireOp::Dm { v: WIRE_VERSION, message: WireMessage { files, ..message(id, "x", "loc:bob", body) } };
+    // Only files, no words: kept, with each file's name and size, never as a picture shown inline.
+    apply(&state, &bob, &ids, with("01-BOB-1", "", vec![file(1, "plan.png", 2_000)])).unwrap();
+    let stored = state.mstore.chat_message("01-BOB-1", &local_person()).unwrap();
+    assert_eq!(stored.attachments.len(), 1);
+    assert_eq!((stored.attachments[0].name.as_str(), stored.attachments[0].size, stored.attachments[0].kind), ("plan.png", 2_000, ChatAttachmentKind::File));
+    // A file over the LAN's size, too many files, or a name that is a path: the whole message is refused and nothing is stored.
+    let big = with("01-BOB-2", "hi", vec![file(2, "big.bin", 51 * 1024 * 1024)]);
+    assert!(matches!(apply(&state, &bob, &ids, big), Err(ChatError::Invalid(_))));
+    let many = with("01-BOB-3", "hi", (0..11).map(|n| file(n, "f.txt", 1)).collect());
+    assert!(matches!(apply(&state, &bob, &ids, many), Err(ChatError::Invalid(_))));
+    assert!(state.mstore.chat_message("01-BOB-2", &local_person()).is_err() && state.mstore.chat_message("01-BOB-3", &local_person()).is_err());
+}
+
+#[test]
+fn a_file_chunk_is_taken_only_when_it_is_what_was_asked_for() {
+    use base64::Engine as _;
+    let answer = |bytes: &[u8], total: u64| WireAnswer { data: Some(base64::engine::general_purpose::STANDARD.encode(bytes)), total, ..WireAnswer::yes() };
+    assert_eq!(chunk_of(&answer(b"abc", 10), 4, 10).unwrap(), b"abc");
+    assert!(chunk_of(&answer(b"abc", 9), 4, 10).is_err(), "not the size it was sent as");
+    assert!(chunk_of(&answer(b"abcdef", 10), 6, 10).is_err(), "past the end of the file");
+    assert!(chunk_of(&answer(b"", 10), 0, 10).is_err(), "no progress is no answer");
+    assert!(chunk_of(&WireAnswer::yes(), 0, 10).is_err());
+    let bad = WireAnswer { data: Some("not base64 !!".into()), total: 10, ..WireAnswer::yes() };
+    assert!(chunk_of(&bad, 0, 10).is_err());
+    let long = vec![0u8; FILE_CHUNK + 1];
+    assert!(chunk_of(&answer(&long, (FILE_CHUNK as u64) * 2), 0, (FILE_CHUNK as u64) * 2).is_err(), "one chunk is at most so much");
+}
+
+#[tokio::test]
+async fn a_file_is_read_a_chunk_at_a_time_to_its_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("f.bin");
+    let bytes: Vec<u8> = (0..(FILE_CHUNK + 1_000)).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&path, &bytes).unwrap();
+    let (first, total) = read_chunk(&path, 0).await.unwrap();
+    assert_eq!((first.len(), total), (FILE_CHUNK, bytes.len() as u64));
+    let (rest, _) = read_chunk(&path, first.len() as u64).await.unwrap();
+    assert_eq!(rest.len(), 1_000);
+    assert_eq!([first, rest].concat(), bytes);
+    assert!(read_chunk(&path, total + 5).await.unwrap().0.is_empty());
 }
