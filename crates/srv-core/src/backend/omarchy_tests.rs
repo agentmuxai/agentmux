@@ -295,3 +295,46 @@ fn shared_skills_join_a_host_agents_own_without_replacing_one_of_the_same_name()
     let container = with_shared_skills(&roots, vec![own], "a", false);
     assert_eq!(container.len(), 1, "a container agent is given nothing from the host's home");
 }
+
+#[cfg(unix)]
+fn account_command(roots: &Roots, name: &str, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = roots.home.join(".local/state/omarchy/agent-accounts/bin").join(name);
+    write(&path, "#!/bin/sh\nexec claude \"$@\"\n");
+    fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn the_account_command_is_the_program_for_claude_codex_and_grok_when_omarchy_has_one() {
+    let (_dir, roots) = computer(true, true);
+    assert_eq!(account_dispatcher(&roots, "claude"), None, "no command yet: the CLI on PATH runs, the primary account");
+    account_command(&roots, "claude", 0o755);
+    account_command(&roots, "codex", 0o644);
+    account_command(&roots, "pi", 0o755);
+    assert_eq!(account_dispatcher(&roots, "claude"), Some(roots.home.join(".local/state/omarchy/agent-accounts/bin/claude")));
+    assert_eq!(account_dispatcher(&roots, "codex"), None, "a file that cannot be run is not a program to start");
+    assert_eq!(account_dispatcher(&roots, "pi"), None, "only the three harnesses Omarchy switches accounts for");
+    assert_eq!(account_dispatcher(&roots, "../claude"), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_account_command_is_never_used_off_omarchy() {
+    let (_dir, roots) = computer(false, true);
+    account_command(&roots, "claude", 0o755);
+    assert_eq!(account_dispatcher(&roots, "claude"), None, "a leftover folder without Omarchy is not Omarchy's switcher");
+    let (_dir, roots) = computer(true, false);
+    account_command(&roots, "claude", 0o755);
+    assert_eq!(account_dispatcher(&roots, "claude"), None);
+}
+
+#[test]
+fn the_sign_in_stays_where_omarchy_keeps_it_for_exactly_the_three_harnesses_with_account_switching() {
+    for harness in ["claude", "codex", "grok"] {
+        assert!(signs_in_where_omarchy_does(harness), "{harness}");
+    }
+    for harness in ["pi", "opencode", "copilot", "dsh", "muse", "gemini", ""] {
+        assert!(!signs_in_where_omarchy_does(harness), "{harness}");
+    }
+}

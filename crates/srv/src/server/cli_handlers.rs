@@ -1009,6 +1009,10 @@ pub(crate) fn locate_for_ambient(provider_id: &str) -> std::pin::Pin<Box<dyn std
 /// (`AgentCliSource::System`). Never AgentMux's own, whatever `cli:usepath` says. `None` for an unknown provider.
 pub(crate) async fn locate_system_cli(provider_id: &str) -> Option<LocatedCli> {
     let provider = crate::backend::providers::get_provider(provider_id)?;
+    // On Omarchy, Claude Code, Codex and Grok start through the command its agents panel keeps for the chosen account.
+    if let Some(dispatcher) = crate::backend::omarchy::account_dispatcher(&crate::backend::omarchy::Roots::here(), provider.cli_command) {
+        return Some(LocatedCli { path: dispatcher.to_string_lossy().into_owned(), source: CliSource::SystemPath });
+    }
     let path = resolve_provider_cli_on_path(provider.id, provider.cli_command).await?;
     Some(LocatedCli { path, source: CliSource::SystemPath })
 }

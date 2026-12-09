@@ -94,6 +94,47 @@ impl Roots {
     }
 }
 
+/// The harnesses whose account Omarchy's agents panel switches: it puts a command of the CLI's own name first on `PATH`
+/// (in [`ACCOUNT_BIN`]) that runs the real CLI with the config folder of the account the person chose.
+const ACCOUNT_DISPATCHED: &[&str] = &["claude", "codex", "grok"];
+
+/// Where those commands are, under the person's home.
+const ACCOUNT_BIN: &str = ".local/state/omarchy/agent-accounts/bin";
+
+/// Whether an agent of this harness, run as Omarchy's own copy, signs in where the CLI and Omarchy's panel keep the login
+/// (the person's home, or the account folder Omarchy's command names). AgentMux sets no config folder of its own for it,
+/// so the login Omarchy shows is the login the agent uses; the account is switched in Omarchy, not in AgentMux.
+pub fn signs_in_where_omarchy_does(harness: &str) -> bool {
+    ACCOUNT_DISPATCHED.contains(&harness)
+}
+
+/// Omarchy's account command for `harness` (`claude`, `codex` or `grok`), when it is there: the program to start so the
+/// account chosen in Omarchy's agents panel is the account that runs. `None` for any other harness, off Omarchy, and
+/// when the command is missing or not executable (the CLI on `PATH` is then the one to run, which is the primary account).
+pub fn account_dispatcher(roots: &Roots, harness: &str) -> Option<PathBuf> {
+    if !roots.is_omarchy() || !signs_in_where_omarchy_does(harness) {
+        return None;
+    }
+    let path = roots.home.join(ACCOUNT_BIN).join(harness);
+    is_executable_file(&path).then_some(path)
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else { return false };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 /// Omarchy's default agent: the one word in `~/.config/omarchy/defaults/agent`, which may be empty or missing.
 pub fn default_agent(roots: &Roots) -> Option<String> {
     let text = read_capped(&roots.home.join(".config/omarchy/defaults/agent"), 256)?;

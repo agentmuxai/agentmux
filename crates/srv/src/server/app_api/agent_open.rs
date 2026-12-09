@@ -401,7 +401,8 @@ pub(super) async fn open_agent_inner(
 
     let work_dir = steps::agent_work_dir(&agent);
     let routing_id = steps::routing_id(&agent);
-    let auth_dir = steps::prepare_auth_dir(provider)?;
+    // Omarchy's own copy of Claude Code, Codex or Grok signs in where Omarchy does: no config folder of AgentMux's (spec D1).
+    let auth_dir = if steps::signs_in_at_home(&mstore, &agent, provider) { String::new() } else { steps::prepare_auth_dir(provider)? };
     let env_vars = steps::launch_env(&mstore, &agent, provider, &auth_dir, &routing_id, controller_type)?;
 
     let resume_session_id = steps::resume_session_for(&mstore, &agent).await;
