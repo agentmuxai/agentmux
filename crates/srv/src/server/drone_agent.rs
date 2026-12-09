@@ -287,7 +287,8 @@ pub(crate) fn vault_refusal(state: &AppState, graph: &crate::drone::types::Drone
     let entries = tree_entries(state, graph);
     entries
         .iter()
-        .any(|entry| !matches!(crate::backend::vault::vaults::entry_usable(&state.identity_store, entry, Some(agent)), Ok(true)))
+        // A step may name a part (`entry.part`); the entry is what the agent must be able to use.
+        .any(|entry| !matches!(crate::backend::vault::vaults::entry_usable(&state.identity_store, crate::backend::vault::slots::split(entry).0, Some(agent)), Ok(true)))
         .then(|| "a Vault key this drone reads is not available to this agent".to_string())
 }
 

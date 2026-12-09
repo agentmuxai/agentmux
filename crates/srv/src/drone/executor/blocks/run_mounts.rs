@@ -15,14 +15,22 @@
 //!   agent's workspace, the system's folders, and the usual credential folders of a user). It is checked on the path
 //!   as the disk resolves it, so a link to a protected folder is refused as that folder.
 //!
+//! * [`inside_folders`] is for a drone a **container agent** saved: a container agent can't read or write the host
+//!   outside its own mounts, so a step it made may be given only folders inside its own, and a read-only one stays
+//!   read-only. It is checked when the agent saves the graph, and again each time the step runs, against the author's
+//!   mounts as they are then (a drone doesn't keep a folder its author lost).
+//!
 //! A mount is a bind of the host's folder: what the command writes in a writable one is on the host when it ends.
 
 use std::path::Path;
 
 use serde_json::Value;
 
+use crate::backend::container::mounts::writable::{agent_folders, AgentFolder};
 use crate::backend::container::oneshot::OneShotMount;
 use crate::backend::fs_ops::ProtectedPaths;
+use crate::drone::types::{DroneGraph, FlowNode};
+use crate::server::AppState;
 
 /// The most folders one step may be given.
 pub(crate) const MAX_MOUNTS: usize = 4;
@@ -153,6 +161,76 @@ fn credential_folder(source: &str, home: &str) -> Option<&'static str> {
 fn docker_path(path: &Path) -> String {
     let text = path.to_string_lossy().replace('\\', "/");
     text.strip_prefix("//?/").map(str::to_string).unwrap_or(text)
+}
+
+/// How a path is compared with an agent's folders: as the disk resolves it, and without case where the disk has none.
+fn compared(path: &Path) -> String {
+    let text = docker_path(&path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
+    if cfg!(any(windows, target_os = "macos")) { text.to_lowercase() } else { text }
+}
+
+/// `Ok` when every folder of `specs` is inside one of `folders` (an agent's own mounts), and a folder to write is inside
+/// one that is writable. The refusal says why and what to do instead.
+pub(crate) fn inside_folders(specs: &[MountSpec], folders: &[AgentFolder]) -> Result<(), String> {
+    let roots: Vec<(String, bool)> = folders.iter().map(|f| (compared(&f.host), f.writable)).collect();
+    for m in specs {
+        let here = compared(Path::new(&m.path));
+        let inside = |root: &str| here == root || here.starts_with(&format!("{}/", root.trim_end_matches('/')));
+        if !roots.iter().any(|(root, _)| inside(root)) {
+            return Err(format!(
+                "the folder `{}` is on the host, outside this agent's own mounts, and a container agent can't give a step a host folder it has no mount for; use a folder inside your workspace, or ask a native agent or the person to make the step",
+                m.path
+            ));
+        }
+        if m.write && !roots.iter().any(|(root, writable)| *writable && inside(root)) {
+            return Err(format!("the folder `{}` is mounted read-only for this agent, so a step can't be given it to write; use `write: false`, or a folder you can write", m.path));
+        }
+    }
+    Ok(())
+}
+
+/// What the agent `slug` may give a step: `Ok(None)` for an agent on the host (only `resolve`'s rules apply), the folders of
+/// its container for a container agent, and an error for an agent that is not here any more.
+fn folders_of_author(state: &AppState, slug: &str) -> Result<Option<Vec<AgentFolder>>, String> {
+    let defs = state.mstore.agent_def_list().map_err(|e| format!("the agent that saved this drone can't be read: {e}"))?;
+    let Some(def) = defs.into_iter().find(|d| d.slug == slug) else {
+        return Err(format!("the agent `{slug}` that saved this drone is not on this computer, so its folders can't be told; save the drone again from a person's editor"));
+    };
+    if !def.runtime().is_container() {
+        return Ok(None);
+    }
+    let dir = if def.working_directory.trim().is_empty() { crate::backend::storage::agents::default_agent_working_dir(&def.name) } else { def.working_directory.clone() };
+    Ok(Some(agent_folders(&dir, &def.container_volumes)))
+}
+
+/// A graph the agent `slug` saves: the folders of its Run steps must be ones that agent may give.
+pub(crate) fn check_graph_author(state: &AppState, slug: &str, graph: &DroneGraph) -> Result<(), String> {
+    for node in graph.nodes.iter().filter(|n| n.data.get("kind").and_then(Value::as_str) == Some("run")) {
+        // A step that is not set rightly is the graph check's to say.
+        let Ok(specs) = parse(node.data.get("mounts")) else { continue };
+        if specs.is_empty() {
+            continue;
+        }
+        if let Some(folders) = folders_of_author(state, slug)? {
+            inside_folders(&specs, &folders).map_err(|e| format!("node {}: {e}", node.id))?;
+        }
+    }
+    Ok(())
+}
+
+/// A step about to run: when the drone's newest version was saved by a container agent, its folders must still be that
+/// agent's now.
+pub(crate) fn check_run_author(state: &AppState, drone_id: &str, node: &FlowNode, specs: &[MountSpec]) -> Result<(), String> {
+    use crate::drone::versions::{DroneVersionStore, Pin};
+    if specs.is_empty() {
+        return Ok(());
+    }
+    let saved_by = state.id_store.version_resolve(drone_id, Pin::Latest).ok().flatten().map(|v| v.saved_by).unwrap_or_default();
+    let Some(slug) = saved_by.strip_prefix("agent:") else { return Ok(()) };
+    match folders_of_author(state, slug)? {
+        Some(folders) => inside_folders(specs, &folders).map_err(|e| format!("node {}: {e}", node.id)),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]

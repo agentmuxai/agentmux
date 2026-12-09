@@ -196,8 +196,10 @@ pub(crate) fn compose(node: &FlowNode, scope: &ExecutionScope) -> Result<(OneSho
 
 pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, String> {
     let (mut one, ok_codes) = compose(node, scope)?;
-    one.mounts = run_mounts::resolve(&parse(node)?.mounts)?;
     let state = crate::drone::host::state()?;
+    let mounts = parse(node)?.mounts;
+    run_mounts::check_run_author(state, &scope.drone_id, node, &mounts).map_err(|e| format!("run block: {e}"))?;
+    one.mounts = run_mounts::resolve(&mounts)?;
     // The values are read now, for this one run, after the person has said yes (or an "Always" covers it).
     let (secrets, scrubber) = secrets_for(&state, node, scope, &one.argv[0]).await?;
     one.env.extend(secrets);

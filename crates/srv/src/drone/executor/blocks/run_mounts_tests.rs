@@ -122,3 +122,44 @@ fn the_home_folder_and_a_drives_root_are_never_given() {
         assert!(err.contains("can't be given to a command"), "{err}");
     }
 }
+
+fn folder(host: &std::path::Path, writable: bool) -> AgentFolder {
+    AgentFolder { host: host.to_path_buf(), writable }
+}
+
+fn want(path: &std::path::Path, write: bool) -> Vec<MountSpec> {
+    vec![MountSpec { path: path.to_string_lossy().to_string(), to: "/work".into(), write }]
+}
+
+#[test]
+fn a_container_agents_step_may_be_given_only_folders_inside_its_own_mounts() {
+    let dir = tempfile::tempdir().unwrap();
+    let (own, other) = (dir.path().join("own"), dir.path().join("other"));
+    for d in [&own, &other, &own.join("repo")] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let mine = [folder(&own, true)];
+    assert!(inside_folders(&want(&own, true), &mine).is_ok(), "its own folder, to write");
+    assert!(inside_folders(&want(&own.join("repo"), false), &mine).is_ok(), "inside it");
+    let outside = inside_folders(&want(&other, false), &mine).unwrap_err();
+    assert!(outside.contains("no mount for") && outside.contains("ask a native agent or the person"), "{outside}");
+    // A name that only starts like its folder is another folder.
+    std::fs::create_dir_all(dir.path().join("own2")).unwrap();
+    assert!(inside_folders(&want(&dir.path().join("own2"), false), &mine).is_err());
+    // A way up out of its folder is the folder it leads to.
+    assert!(inside_folders(&want(&dir.path().join("own/../other"), false), &mine).is_err());
+}
+
+#[test]
+fn a_read_only_folder_of_the_agent_stays_read_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (docs, work) = (dir.path().join("docs"), dir.path().join("work"));
+    for d in [&docs, &work] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let mine = [folder(&docs, false), folder(&work, true)];
+    assert!(inside_folders(&want(&docs, false), &mine).is_ok());
+    let err = inside_folders(&want(&docs, true), &mine).unwrap_err();
+    assert!(err.contains("read-only"), "{err}");
+    assert!(inside_folders(&want(&work, true), &mine).is_ok());
+}
