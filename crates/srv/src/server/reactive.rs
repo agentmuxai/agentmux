@@ -591,9 +591,7 @@ async fn admit(
         return Err(super::jekt_files::refused(req, error));
     }
     // What the sending agent asked of the message (kind, reply, times) is settled, and refused when the Jekt v2 draft does not allow it.
-    if let Some(refused) = super::jekt_terms::settle_terms(auth_via, req) {
-        return Err(refused);
-    }
+    if let Some(refused) = super::jekt_terms::settle_terms(auth_via, req) { return Err(refused); }
     // A reply that says nothing starts a turn for nothing (SPEC_CHEAPER_FLEET_MESSAGING_2026_10_30.md §6).
     if let Some(refused) = super::jekt_ack::refuse_empty_reply(state, auth_via, req) {
         return Err(refused);
