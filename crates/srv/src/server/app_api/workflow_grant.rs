@@ -7,7 +7,11 @@
 //! token has it only where the person listed the agent for it. A container agent could therefore not push such a branch at
 //! all, and handed a patch to an agent that could. This is the way to ask for that one push, like `gh-agent sudo`: a
 //! repository and a reason, answered with ten minutes (`identity::workflow_grants`) in which that agent's `git` push tokens for
-//! that repository carry workflows write. The request is recorded as the agent, with the reason. It widens nothing else: no
+//! that repository carry workflows write. The request is recorded as the agent, with the reason.
+//!
+//! It does take the person out of one decision: until now only an agent the person listed (`workflows_agents`) could
+//! change workflows, and a push whose workflow runs on `push` runs with the repository's CI access. So the person can turn
+//! the ask off for the account (`workflows_self_service`: anything but `true` is off). It widens nothing else: no
 //! other repository, no `gh` token, not the publish guard, not the repository's own rules for `main`.
 //!
 //! Who is asking is the agent its `X-Agent-Token` was minted for.
@@ -20,6 +24,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::AppState;
+use crate::identity::github_connect;
 use crate::identity::workflow_grants;
 use crate::server::caller::Caller;
 
@@ -48,17 +53,28 @@ pub(crate) async fn handle_workflow_grant(State(state): State<AppState>, caller:
         Ok(Ok(None)) => return refuse(StatusCode::UNAUTHORIZED, "the agent token names no agent on this machine".to_string()),
         _ => return refuse(StatusCode::INTERNAL_SERVER_ERROR, "couldn't read the agent".to_string()),
     };
+    // The person can turn the self-service ask off for the account (`workflows_self_service`); then only the agents they
+    // listed (`workflows_agents`) change workflows.
+    let accounts = state.id_store.clone();
+    let account = tokio::task::spawn_blocking(move || accounts.identity_list(Some(github_connect::PROVIDER)).unwrap_or_default().into_iter().find(github_connect::is_brokered))
+        .await
+        .ok()
+        .flatten();
+    if !req.revoke && !github_connect::workflows_self_service_allowed(account.as_ref()) {
+        tracing::info!(target: "identity", agent = %slug, owner = %req.owner, repo = %req.repo, "identity.github: a workflow push ask was refused: the person turned it off");
+        return refuse(StatusCode::FORBIDDEN, "the person turned off asking for a workflow push on this AgentMux account: ask your leader to push the workflow change, or to list you for workflows".to_string());
+    }
     if req.revoke {
         let ended = workflow_grants::revoke(&slug, &req.owner, &req.repo);
         tracing::info!(target: "identity", agent = %slug, owner = %req.owner, repo = %req.repo, ended, "identity.github: an agent ended its workflow push grant");
-        let message = if ended { "workflow push ended" } else { "there was no workflow push to end" };
+        let message = if ended { "workflow push ended: no new workflow token is issued for it (one already issued works until GitHub expires it, about an hour)" } else { "there was no workflow push to end" };
         return Json(json!({ "ok": true, "message": message })).into_response();
     }
     match workflow_grants::grant(&slug, &req.owner, &req.repo, &req.reason) {
         Ok(reason) => {
             tracing::info!(target: "identity", agent = %slug, owner = %req.owner, repo = %req.repo, reason = %reason, "identity.github: an agent was granted a workflow push");
             let minutes = workflow_grants::TTL.as_secs() / 60;
-            let message = format!("{}/{}: git push can change .github/workflows for the next {minutes} minutes (this repository only; recorded with your reason). Push the branch now, then open the pull request as usual.", req.owner, req.repo);
+            let message = format!("{}/{}: new git push tokens for it can change .github/workflows for the next {minutes} minutes (this repository only; recorded with your reason; a token issued in that time works until GitHub expires it, about an hour). Push the branch now, then open the pull request as usual.", req.owner, req.repo);
             Json(json!({ "ok": true, "message": message })).into_response()
         }
         Err(why) => refuse(StatusCode::BAD_REQUEST, why.to_string()),

@@ -8,8 +8,9 @@
 //! is refused by GitHub, and a container agent had no way to say "I need this one push": it handed a patch to another agent.
 //!
 //! This is that way, shaped like `gh-agent sudo`: the agent states a reason, for one repository, and for the next
-//! [`TTL`] its `git` push tokens for that repository (and only those) carry workflows write. The call is recorded as the
-//! agent, with its reason. Nothing else widens: the token is still one repository's, `gh` calls never get it, the publish guard
+//! [`TTL`] the `git` push tokens it is newly given for that repository (and only those) carry workflows write. The call is recorded as the
+//! agent, with its reason. The grant limits when workflows-write tokens are *issued*: one issued in that time works until GitHub
+//! expires it (about an hour), and ending a grant does not recall it. Nothing else widens: the token is still one repository's, `gh` calls never get it, the publish guard
 //! still scans the push, and the repository's own rules (a protected `main`, a review) still decide what merges.
 
 use std::collections::HashMap;

@@ -52,6 +52,16 @@ fn retry_without_workflows(workflows: bool, scope: crate::identity::gh_agent_tok
     workflows && scope == Scope::Push && failure.is_some_and(|e| !is_too_old(e) && !is_took_too_long(e))
 }
 
+/// Whether `slug`'s token for the requested repository carries workflows write: an agent the person listed, or for ten minutes
+/// one that asked for this repository with a reason (`workflow_grants`), unless the person turned that off. Only git's own ask
+/// gets a grant's workflows write: a `gh` call never carries it.
+fn workflows_for(account: Option<&crate::backend::storage::store::IdentityAccount>, slug: &str, req: &GithubTokenRequest) -> bool {
+    account.is_some_and(|a| github_connect::workflows_allowed(a, slug))
+        || (req.purpose.as_deref() == Some("git")
+            && github_connect::workflows_self_service_allowed(account)
+            && crate::identity::workflow_grants::active(slug, &req.owner, &req.repo))
+}
+
 /// What an agent is told when the person isn't signed in to AgentMux Cloud (the Connect with GitHub design).
 const NEEDS_SIGN_IN_FOR_AGENT: &str = "GitHub needs the person to sign in to AgentMux Cloud (Connectors → Accounts)";
 
@@ -91,10 +101,7 @@ pub(crate) async fn handle_github_token(
     .ok()
     .flatten();
     let owner = account.as_ref().and_then(github_connect::owner_of);
-    // Workflows write goes to an agent the person listed, or for ten minutes to one that asked for this repository with a reason
-    // (`workflow_grants`), and only on git's own ask: a `gh` call never carries it.
-    let workflows = account.as_ref().is_some_and(|a| github_connect::workflows_allowed(a, &slug))
-        || (req.purpose.as_deref() == Some("git") && crate::identity::workflow_grants::active(&slug, &req.owner, &req.repo));
+    let workflows = workflows_for(account.as_ref(), &slug, &req);
     // A container agent is given a token only where its git setup was switched on (the hooks mounted,
     // `github_tokens::container_git_hooks`), and from the host's `gh-agent` first.
     let mut host_error = None;
