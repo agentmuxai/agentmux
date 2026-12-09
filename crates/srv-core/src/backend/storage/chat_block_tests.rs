@@ -102,8 +102,8 @@ fn search_and_the_callers_own_actions_answer_a_blocked_authors_message_folded() 
     let theirs = say(&s, &c, &ana, "needle", 10);
     s.chat_block(&me, "person:ana", 20).unwrap();
     assert!(s.chat_search(&c, &me, "needle", None, None).unwrap().messages[0].collapsed);
+    assert!(!s.chat_search(&c, &ana, "needle", None, None).unwrap().messages[0].collapsed);
     // A reaction, and the owner's delete, answer the message as the caller reads it, so a pane does not unfold it.
     assert!(s.chat_react(&theirs, &me, "+1", true, 30).unwrap().collapsed);
     assert!(s.chat_delete(&theirs, &me, 40).unwrap().collapsed);
-    assert!(!s.chat_search(&c, &ana, "needle", None, None).unwrap().messages.iter().any(|m| m.collapsed));
 }

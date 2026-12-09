@@ -97,6 +97,7 @@ import type { BundleImportCommitResponse } from "@/types/rpc/BundleImportCommitR
 import type { BundleImportPreviewResponse } from "@/types/rpc/BundleImportPreviewResponse";
 import type { CancelProviderAuthReq } from "@/types/rpc/CancelProviderAuthReq";
 import type { CaptureMaskReportResult } from "@/types/rpc/CaptureMaskReportResult";
+import type { ChatBlocksResult } from "@/types/rpc/ChatBlocksResult";
 import type { ChatConversation } from "@/types/rpc/ChatConversation";
 import type { ChatListResult } from "@/types/rpc/ChatListResult";
 import type { ChatMessage } from "@/types/rpc/ChatMessage";
@@ -184,6 +185,8 @@ import type { CommandBundleImportCommitData } from "@/types/rpc/CommandBundleImp
 import type { CommandBundleImportPreviewData } from "@/types/rpc/CommandBundleImportPreviewData";
 import type { CommandCaptureMaskReportData } from "@/types/rpc/CommandCaptureMaskReportData";
 import type { CommandChatAddMemberData } from "@/types/rpc/CommandChatAddMemberData";
+import type { CommandChatBlockData } from "@/types/rpc/CommandChatBlockData";
+import type { CommandChatBlocksData } from "@/types/rpc/CommandChatBlocksData";
 import type { CommandChatCreateData } from "@/types/rpc/CommandChatCreateData";
 import type { CommandChatDeleteData } from "@/types/rpc/CommandChatDeleteData";
 import type { CommandChatEditData } from "@/types/rpc/CommandChatEditData";
@@ -1123,6 +1126,18 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<ChatConversation | null> {
     return client.rpcCall("chat.removemember", data, opts);
+  },
+  // command "chat.block"
+  ChatBlockCommand(client: RpcClient, data: CommandChatBlockData, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("chat.block", data, opts);
+  },
+  // command "chat.unblock"
+  ChatUnblockCommand(client: RpcClient, data: CommandChatBlockData, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("chat.unblock", data, opts);
+  },
+  // command "chat.blocks"
+  ChatBlocksCommand(client: RpcClient, data: CommandChatBlocksData, opts?: RpcOpts): Promise<ChatBlocksResult> {
+    return client.rpcCall("chat.blocks", data, opts);
   },
   // command "chat.typing"
   ChatTypingCommand(client: RpcClient, data: CommandChatTypingData, opts?: RpcOpts): Promise<void> {

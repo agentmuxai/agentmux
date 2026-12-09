@@ -29,4 +29,9 @@ mentions: Array<string>,
  * What brought it in when it was not typed in the pane: `chat` for a message that came through jekt, a drone's id
  * for a drone's post. None for a person's or agent's own.
  */
-via: string | null, };
+via: string | null, 
+/**
+ * The reader has blocked the author: the pane folds the message. Set per reader when it is read, never stored; the
+ * author is not told, and the message stays in the conversation for everyone else.
+ */
+collapsed: boolean, };
