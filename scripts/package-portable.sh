@@ -276,7 +276,18 @@ bundle_tool() {
         # ZIP: extract specific file
         local tmpdir
         tmpdir=$(mktemp -d)
-        unzip -q "$cache_key" "$archive_path" -d "$tmpdir"
+        # The hosted Windows image dropped `unzip` between 20261129 and 20261207, so the release's
+        # Windows build failed with "unzip: command not found" (exit 127). Use it when it is there,
+        # else 7z, else .NET's own zip reader (always on a Windows runner; no extension needed,
+        # unlike Expand-Archive).
+        if command -v unzip > /dev/null 2>&1; then
+            unzip -q "$cache_key" "$archive_path" -d "$tmpdir"
+        elif command -v 7z > /dev/null 2>&1; then
+            7z x -y -o"$tmpdir" "$cache_key" "$archive_path" > /dev/null
+        else
+            powershell -NoProfile -NonInteractive -Command \
+                "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('$(cygpath -w "$cache_key")', '$(cygpath -w "$tmpdir")')"
+        fi
         cp "$tmpdir/$archive_path" "$dest"
         rm -rf "$tmpdir"
     fi
