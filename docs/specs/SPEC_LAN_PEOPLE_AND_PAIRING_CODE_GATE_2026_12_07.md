@@ -212,7 +212,7 @@ At the first start of the new version every pin that exists is classified once:
 
 1. The stored states, the classification, `lan_gate::admit`, the origin resolution (envelope, certificate, pin binding), the directory cache, the marker and `origin` record, with the gate applied to every route of 5.2. No pairing yet: everything not `account` or `legacy` is unpaired.
 2. The pairing protocol and its routes, the code, the limits, the stored records, the typed event.
-3. The Swarm and Settings panels: the list with states, Pair, the incoming request, the code entry, the relation and sharing, Unpair, the "tried to reach you" counter, the legacy notice.
+3. The pairing panels, in the status bar's network panel and in Settings (they started in the Swarm and moved): the list with states, Pair, the incoming request, the code entry, the relation and sharing, Unpair, the "tried to reach you" counter, the legacy notice.
 4. The Chat contract (`lan.people.list`, `lan.peers.list`, the gate call), the Operator Config line for the marker, and the docs page.
 
 Each is its own PR with a changeset. The build starts only after the operator's approval of this spec.

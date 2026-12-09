@@ -15,7 +15,7 @@ import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 import type { LanInstance } from "@/types/rpc/LanInstance";
 import { createActor, type PairingActor } from "./lan-pairing-actor";
 import { LegacyPanel } from "./lan-pairing-legacy";
-import { activeSessions, askable, failedSessions, incomingRequests, refusalLines } from "./lan-pairing-model";
+import { activeSessions, askable, failedSessions, incomingRequests, peerDetail, refusalLines, withPeerHost } from "./lan-pairing-model";
 import { PairedRow } from "./lan-pairing-row";
 import { FailedLine, RequestPanel, SessionPanel } from "./lan-pairing-session";
 import { createPairingState, pairingAvailable, type PairingState } from "./lan-pairing-state";
@@ -35,7 +35,7 @@ function AskList(props: { state: PairingState; actor: PairingActor; peers: () =>
                         {(peer) => (
                             <div class="lan-pair-line" data-testid="lan-pair-askable">
                                 <span class="lan-pair-who">{peer.hostname || peer.address}</span>
-                                <span class="lan-pair-note">{peer.os}</span>
+                                <span class="lan-pair-note">{peerDetail(peer)}</span>
                                 <span class="lan-pair-spacer" />
                                 <Button
                                     tone="accent"
@@ -84,9 +84,9 @@ export function LanPairingPanel(props: {
     if (!state) return <></>;
     const actor = createActor(state);
     const list = state.list;
-    const requests = createMemo(() => incomingRequests(list()));
-    const active = createMemo(() => activeSessions(list()));
-    const failed = createMemo(() => failedSessions(list()));
+    const requests = createMemo(() => incomingRequests(list()).map((s) => withPeerHost(s, peers())));
+    const active = createMemo(() => activeSessions(list()).map((s) => withPeerHost(s, peers())));
+    const failed = createMemo(() => failedSessions(list()).map((s) => withPeerHost(s, peers())));
     const onNetwork = (installId: string) => peers().some((p) => p.install_id === installId);
     const anything = createMemo(
         () =>
