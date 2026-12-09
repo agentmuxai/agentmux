@@ -6,6 +6,7 @@
  * in the background (`preparing.ts`). Not a working turn: it shares the Working row's spinner but
  * has no timer or turn phase, and it does not queue what the user types.
  */
+import { t } from "@/app/i18n/i18n";
 import { Show, createEffect, createMemo, createSignal, onCleanup, type Accessor, type JSX } from "solid-js";
 import { AsciiSpinner } from "@/app/element/AsciiSpinner";
 import { PREPARING_RECHECK_MS, preparingNow } from "../preparing";
@@ -28,7 +29,7 @@ export function AgentPreparingRow(props: { nodes: Accessor<readonly DocumentNode
             {(p) => (
                 <div class="agent-preparing-row" role="status" data-testid="agent-preparing-row">
                     <AsciiSpinner class="agent-preparing-spinner" />
-                    <span class="agent-preparing-title">Preparing…</span>
+                    <span class="agent-preparing-title">{t("agentPreparing.title")}</span>
                     <span class="agent-preparing-phase">{p().phase}</span>
                 </div>
             )}

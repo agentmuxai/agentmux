@@ -7,21 +7,34 @@
 import { createSignal, For, Show, type JSX } from "solid-js";
 
 import { Button, CloseButton, TextInput } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 
 import { parseAfter } from "./kanban-columns";
 import type { KanbanModel } from "./kanban-model";
 import type { KanbanAfter, KanbanTask } from "./kanban-types";
 
-const STATE_WORDS: Record<string, string> = {
-    open: "waiting",
-    held: "on hold",
-    claimed: "in progress",
-    blocked: "needs you",
-    review: "in review",
-    done: "done",
-    failed: "failed",
-    cancelled: "cancelled",
-};
+function stateWords(state: string): string {
+    switch (state) {
+        case "open":
+            return t("kanbanBoard.state.open");
+        case "held":
+            return t("kanbanBoard.state.held");
+        case "claimed":
+            return t("kanbanBoard.state.claimed");
+        case "blocked":
+            return t("kanbanBoard.state.blocked");
+        case "review":
+            return t("kanbanBoard.state.review");
+        case "done":
+            return t("kanbanBoard.state.done");
+        case "failed":
+            return t("kanbanBoard.state.failed");
+        case "cancelled":
+            return t("kanbanBoard.state.cancelled");
+        default:
+            return state;
+    }
+}
 
 function finished(a: KanbanAfter): boolean {
     return a.state === "done" || a.state === "cancelled";
@@ -47,10 +60,10 @@ export function KanbanAfterSection(props: {
     return (
         <Show when={after().length > 0 || open()}>
             <section class="kanban-drawer__section">
-                <h4>Starts after</h4>
+                <h4>{t("kanbanBoard.after.title")}</h4>
                 <Show
                     when={after().length > 0}
-                    fallback={<p class="warden-manager-dim">Nothing: it can start as soon as it's taken.</p>}
+                    fallback={<p class="warden-manager-dim">{t("kanbanBoard.after.nothing")}</p>}
                 >
                     <ul class="kanban-after">
                         <For each={after()}>
@@ -59,10 +72,10 @@ export function KanbanAfterSection(props: {
                                     <Button density="compact" tone="quiet" onClick={() => props.onOpen(a.id)}>
                                         #{a.num} {a.title}
                                     </Button>
-                                    <span class="warden-manager-dim">{STATE_WORDS[a.state] ?? a.state}</span>
+                                    <span class="warden-manager-dim">{stateWords(a.state)}</span>
                                     <Show when={open()}>
                                         <CloseButton
-                                            label={`Don't wait for #${a.num}`}
+                                            label={t("kanbanBoard.after.dontWait", { num: String(a.num) })}
                                             disabled={busy()}
                                             onClick={() =>
                                                 save(
@@ -90,7 +103,7 @@ export function KanbanAfterSection(props: {
                         <TextInput
                             density="compact"
                             placeholder="#12"
-                            aria-label="Task numbers it starts after"
+                            aria-label={t("kanbanBoard.after.numbersLabel")}
                             value={adding()}
                             onInput={(e) => setAdding(e.currentTarget.value)}
                         />
@@ -101,7 +114,7 @@ export function KanbanAfterSection(props: {
                             busy={busy()}
                             disabled={!parseAfter(adding()).length}
                         >
-                            Wait for it
+                            {t("kanbanBoard.after.waitForIt")}
                         </Button>
                     </form>
                 </Show>

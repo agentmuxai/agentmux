@@ -15,6 +15,7 @@ import { takePaneOpenTiming } from "@/app/store/pane-open-marks";
 import type { BrowserViewModel } from "./browser-model";
 import { afterDiscard } from "./hibernation";
 import { paneRectBatcher } from "./pane-rect-batcher";
+import { visibleRect } from "./pane-visible-rect";
 import { observePaneElement } from "./pane-resize-observer";
 
 /** How long a hidden pane parked at its real size settles before a discard:
@@ -261,7 +262,7 @@ export function usePaneRectSync(params: PaneRectSyncParams): PaneRectSync {
     // would be mispositioned/missized without this.
     const dragHold = createDragHold(() => model.splitterDragging?.() ?? false, dragRefreshTick);
     const paneRect = (): PaneRect => {
-        const r = placeholderRef()!.getBoundingClientRect();
+        const r = visibleRect(placeholderRef()!, placeholderRef()!.getBoundingClientRect()).rect;
         const dpr = window.devicePixelRatio || 1;
         let x = Math.round(r.x * dpr);
         const y = Math.round(r.y * dpr);
@@ -273,7 +274,7 @@ export function usePaneRectSync(params: PaneRectSyncParams): PaneRectSync {
         // band depth on the three window-edge sides (left/right/bottom; the top
         // edge is over the 33px header, already frontend) to expose the band.
         // SPEC_FLOATING_PANE_EDGE_RESIZE.
-        if (windowLabel.startsWith("floating-")) {
+        if (windowLabel.startsWith("floating-") && width > 0 && height > 0) { // an empty box stays hidden, not a 1x1 page
             const b = Math.round(FLOATER_BROWSER_EDGE_INSET * dpr);
             x += b;
             width = Math.max(1, width - 2 * b);
@@ -288,7 +289,7 @@ export function usePaneRectSync(params: PaneRectSyncParams): PaneRectSync {
      *  on overlay elements). Stored in `pane-rect-registry` so
      *  `sendClip` can short-circuit when no overlay intersects a pane. */
     const paneRectCss = () => {
-        const r = placeholderRef()!.getBoundingClientRect();
+        const r = visibleRect(placeholderRef()!, placeholderRef()!.getBoundingClientRect()).rect;
         const { w, h } = dragHold.sizeCss(r, window.devicePixelRatio || 1);
         return {
             x: Math.round(r.x),

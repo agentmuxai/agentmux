@@ -7,14 +7,15 @@ import { Index, Show, type JSX } from "solid-js";
 import { tip } from "@/app/element/tip";
 import { cpuColor, loadColor } from "./cpu-color";
 import type { CpuCoresState } from "./CpuCoresPopoverState";
+import { t } from "@/app/i18n/i18n";
 
 /** The title and the average across all cores. */
 export function CpuHeader(props: { s: CpuCoresState }): JSX.Element {
     return (
         <div class="cpu-cores-header">
-            <span class="cpu-cores-title">CPU Usage</span>
+            <span class="cpu-cores-title">{t("cpuCores.title")}</span>
             <span class="cpu-cores-aggregate" style={{ color: cpuColor(props.s.aggregate()) }}>
-                avg {Math.round(props.s.aggregate())}%
+                {t("cpuCores.avg", { pct: Math.round(props.s.aggregate()) })}
             </span>
         </div>
     );
@@ -27,7 +28,7 @@ export function CpuSubtitle(props: { s: CpuCoresState }): JSX.Element {
             <span>{props.s.readout()}</span>
             <Show when={props.s.tier() === "heat"}>
                 <span class="cpu-cores-legend" aria-hidden="true">
-                    idle<span class="cpu-cores-legend-ramp" />busy
+                    {t("cpuCores.idle")}<span class="cpu-cores-legend-ramp" />{t("cpuCores.busy")}
                 </span>
             </Show>
         </div>
@@ -48,7 +49,7 @@ export function CoreList(props: { s: CpuCoresState }): JSX.Element {
                             onMouseLeave={() => s.setActiveIdx(null)}
                         >
                             <span class="cpu-core-label">
-                                {s.tier() === "rows" ? `Core ${c().idx}` : `C${c().idx}`}
+                                {s.tier() === "rows" ? t("cpuCores.coreRow", { n: c().idx }) : t("cpuCores.coreCell", { n: c().idx })}
                             </span>
                             <span class="cpu-core-bar" aria-hidden="true">
                                 <span
@@ -79,7 +80,7 @@ export function CoreHeatmap(props: { s: CpuCoresState }): JSX.Element {
                 ref={s.setHeatGridRef}
                 class="cpu-cores-heatmap"
                 role="group"
-                aria-label="Per-core CPU heatmap, arrow keys to navigate"
+                aria-label={t("cpuCores.heatmapAria")}
                 onKeyDown={s.onHeatKeyDown}
                 style={{
                     "--cols": String(s.heat().cols),
@@ -92,8 +93,8 @@ export function CoreHeatmap(props: { s: CpuCoresState }): JSX.Element {
                             class="cpu-core-square"
                             data-core-idx={c().idx}
                             tabindex={c().idx === s.rovingIdx() ? 0 : -1}
-                            {...tip(`Core ${c().idx} — ${Math.round(c().pct)}%`)}
-                            aria-label={`Core ${c().idx}, ${Math.round(c().pct)}%`}
+                            {...tip(t("cpuCores.coreTip", { n: c().idx, pct: Math.round(c().pct) }))}
+                            aria-label={t("cpuCores.coreAria", { n: c().idx, pct: Math.round(c().pct) })}
                             style={{ "background-color": loadColor(c().pct) }}
                             onMouseEnter={() => s.setActiveIdx(c().idx)}
                             onMouseLeave={() => s.setActiveIdx(null)}

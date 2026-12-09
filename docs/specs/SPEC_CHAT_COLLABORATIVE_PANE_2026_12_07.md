@@ -55,6 +55,15 @@ How it sits next to what exists (recommendation: bridge, one path per thing):
 | **Swarm broadcasts, bulletins** | Shown in a read-only "System" feed in the list (bulletins never wake anyone, and still do not). |
 | **Third-party messaging bridges** (Discord, Teams, ...) | Out of scope; a later bridge can appear as a channel kind (section 8). |
 
+#### 3.1.1 Repository channels as built (PR 9)
+
+Each repository with a post in the last 7 days is a system conversation `#owner/repo` in the list. Reading it reads the channel's own posts
+(not copied: the channel's 7 days and 500 posts are what Chat shows); an agent's post with `Message post` shows there at once. A person's
+post from the pane is a post to the channel, with the channel's cleaning and its guard against credentials and destructive words (the
+sentence says which word); it takes words only (no files, no reply), and an agent posts with `Message post`, not `chat.post`. The channel has no
+read cursor, so it shows no unread count. The System feed is the bulletins posted for the whole fleet (a bulletin for named agents is theirs and is not shown), read the same way from the
+bulletins' own table, read-only, and listed while one is live; no one posts, edits, deletes or reacts to it from Chat. All of it stays on this computer.
+
 ### 3.2 The conversations
 
 - **Channel:** named, public to its members, has an owner; members join by invitation (a person may also make a channel
@@ -173,9 +182,52 @@ What the first LAN build guarantees, and what it leaves for 10b and 10c.
   `delivered` when the home has it.
 - **People only.** An agent's or a drone's words, and an agent or drone as a member, stay on the machine they are on. A
   message from another machine never reaches an agent's context: no jekt is made for it.
-- **Not yet (10b, 10c):** editing, deleting and reacting to a message in a conversation another machine has a part in; a
-  member changing who is in a copy (only the home does); catching up after a gap; a direct message without a home (a direct
-  message has its starter as home for now); attachments over the LAN (they are not sent); proposing a new home.
+- **Catching up (10b).** A copy asks its home, soon after start and every five minutes, what it missed: the conversation as it is now
+  and the messages after the newest it has, as that member may see them (from when they joined). A home that has no such
+  conversation, or in which the asker is no longer a member, answers "gone" and the copy is dropped; only a copy's own home can say
+  so. A pairing that ends stops delivery both ways (what waited fails, nothing is accepted), and the history stays.
+- **Who can be added (10b).** `chat.people` lists the people of other machines this machine is paired with, whether one of their
+  machines is on the network, and whether the pairing can carry a private conversation (made with a code). A person whose
+  machine is not on the network reads as offline in the member list (the pane shows it as unreachable).
+- **Changing a message (10c).** A person edits their own message, deletes it (or, as a channel's owner, any), or reacts to one, in a
+  shared conversation. At the home it is done and the machines that hold a copy are told by whom. In a copy, the home is asked
+  first and the change is made here only when it took it, so the two never differ; a home that does not answer is an error to
+  read, not a change that waits. A copy never takes a change in the local person's name from its home.
+- **Changing who is in it (10c).** A member of a copy adds a person, takes one out, or leaves, as at the home: the home is asked, under its
+  own rules (a group's member adds and leaves; a channel's owner adds and removes), and only for a person it can seal to (a code
+  pairing). It answers with the conversation as it is then, which the copy takes; the machines that hold a copy are told who is in it, and
+  a person taken out learns they are out. Only people are in a shared conversation, so nothing else is named.
+- **A direct message has no home (10c).** Each person's machine keeps its own direct message with the other, under its own conversation id.
+  A message goes to the other person's machine with the id and date it was written with; that machine finds or makes its direct message
+  with the sender, stores it once (a retry stores nothing twice), and takes the author from the pairing, never from what was sent. An edit,
+  a delete or a reaction goes the same way, by message id, and is made there under the store's rules. Nothing tells a copy of a direct
+  message (there are none), so the direct message appears on the other machine with the first message. A message waits `sending` until a
+  machine of that person takes it (then it stays delivered), is `held` while none answers, and fails after a day, or at once when no machine of that person is paired with this one. A direct message made while it still had a home keeps working as it did.
+- **Files over the LAN (10c).** A message names its files (hash, name, size) and nothing else; each file is held to the LAN limits of a message
+  with files (at most ten, 50 MB each, 100 MB together), on the sender before the post and on the receiver before anything is stored. The
+  receiver shows the message at once, with each file as a file (name and size, never a picture shown inline, nothing decoded from it), and
+  fetches the bytes from the machine that sent the message, in the background, a chunk at a time over the same sealed route (no other
+  transport). Each chunk is only given to a person who is in a conversation the file was sent to (and was there when it was sent); the
+  assembled file is kept only if its bytes match the hash and size in the message. A machine that does not have the file yet is asked again
+  for about ten minutes; a file that does not arrive stays a name that does not open, and fetching starts again when the message is told again.
+  A machine of the conversation that did not get the message from its poster fetches from the home, which has fetched it first. An agent's files
+  are not sent.
+- **Not yet (10c, later parts):** proposing a new home (after beta).
+
+#### 3.4.5 The cloud tier, the part that needs no route (PR 12a)
+
+A teammate on another network is reached on the cloud tier. What this PR builds is what holds whichever route carries the message; the
+route itself, and the person-id mapping with People, come with the next parts. It guarantees:
+
+- **Only an active pair.** A message is sealed for, or taken from, a person only while they are an active pair in People (both accepted,
+  neither blocked, both accounts enabled), at the install pinned for them. It is checked at send and again on arrival.
+- **Keys are pinned, and change only through People.** A key is pinned when a pair first appears. A different key in a later list is not
+  taken: the conversation says once that the key changed, and only People's verified re-pin replaces it.
+- **Chat's own seal.** A message is sealed to the teammate's install under a domain of its own, so a message sealed for another use
+  (the LAN's, a file's) does not open here. The sealed bytes carry the message id and the body padded to a size bucket.
+- **Replays.** A message id seen within ten minutes is refused; older ones are covered by the store's own message ids.
+- **Size.** A message over what the relay carries is refused with the limit stated. No files are sent over the cloud.
+- **When a pair ends,** the cloud tier with that person ends at once, and nothing held to go to them is delivered afterwards.
 
 ### 3.5 Agents in chat (cost and loops)
 

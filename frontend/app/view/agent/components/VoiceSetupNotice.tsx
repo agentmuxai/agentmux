@@ -80,7 +80,7 @@ export function VoiceSetupNotice(props: { blockId: string }): JSX.Element {
                                 tone="accent"
                                 onClick={() => void openDestination(g().missing === "off" ? SWITCH : ENGINE, { source: { kind: "person", via: "notice" } })}
                             >
-                                Open Recording settings
+                                {t("voiceSetupNotice.openSettings")}
                             </Button>
                         </Show>
                     }

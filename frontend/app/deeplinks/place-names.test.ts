@@ -23,6 +23,8 @@ const MARKUP = /<place\s+to="[^"]*"\s*(?:\/>|>[^<]*<\/place>)/g;
 /** English strings that name a place in words on purpose, and why. */
 const ALLOWED: Record<string, string> = {
     "lanPeer.review": "the label of a button that opens the place itself",
+    "agentBundlesTab.memoryBundles": "the label of a button that opens the place itself",
+    "missingWidget.openSettings": "the label of a button that opens the place itself",
 };
 
 /** Code that names a place by a path in a string literal today, by file: the count may come down, never go up. */
@@ -30,8 +32,6 @@ const LITERALS_TODAY: Record<string, number> = {
     "app/store/launch-phase-state/reducer.ts": 1,
     "app/view/accounts/oauth-catalog.ts": 1,
     "app/view/agent/failure/failure-accessory.ts": 2,
-    "app/view/bundle/BundleSkillsSection.tsx": 1,
-    "app/view/bundle-summary.tsx": 2,
     "app/view/agent/flows/register-seeded-account.ts": 2,
 };
 

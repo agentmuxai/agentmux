@@ -115,6 +115,21 @@ describe("the delegated tooltip", () => {
         expect(panel()).toBeNull();
     });
 
+    it("draws a title, a blank line and an explanation as two parts, and a plain title as one text", async () => {
+        const el = add('<button title="Pin to window&#10;&#10;Keep this pane on screen">x</button>');
+        const plain = add('<button title="Close">y</button>');
+        over(el);
+        await settle(100);
+        expect(body().querySelector(".tip-title")?.textContent).toBe("Pin to window");
+        expect(body().querySelector(".tip-body")?.textContent).toBe("Keep this pane on screen");
+        // The accessible label keeps the whole text.
+        expect(el.getAttribute("aria-description")).toBe("Pin to window\n\nKeep this pane on screen");
+        over(plain);
+        await settle(100);
+        expect(body().querySelector(".tip-title")).toBeNull();
+        expect(body().textContent).toBe("Close");
+    });
+
     it("closes when the application removes the title while the pointer is on it, and does not bring it back", async () => {
         const el = add('<button title="Cancel sign-in">x</button>');
         const plain = add('<span class="plain">y</span>');

@@ -115,7 +115,11 @@ fn launch_env_edits() -> Vec<(String, Option<String>)> {
     for root in ["APPDIR", "AGENTMUX_EXTRACTED_RUN"] {
         own_bin.extend(std::env::var_os(root).filter(|r| !r.is_empty()).map(|r| std::path::PathBuf::from(r).join("usr/bin")));
     }
-    launch_env_edits_for(&|k| std::env::var(k).ok(), &own_bin)
+    let mut edits = launch_env_edits_for(&|k| std::env::var(k).ok(), &own_bin);
+    // What a read of the login shell's PATH found after start (a tool the person installed since): what every program srv
+    // starts gets, so an agent CLI installs and runs without a restart. A pane that set its own PATH keeps it.
+    edits.extend(agentmux_common::refreshed_path().map(|path| ("PATH".to_string(), Some(path))));
+    edits
 }
 
 /// The nesting sentinel. Presence tells a launcher started from a pane to
@@ -559,8 +563,8 @@ mod spawn_site_coverage {
          "sanitized: a container agent's drawer shell, `docker exec` on a PTY, sanitize_pty_command here, then only the shell's own identity env and DOCKER_HOST added"),
         ("src/backend/blockcontroller/shell/tests.rs", "\"sleep\"", 1,
          "test: disposable `sleep 30` made its own process-group leader, to prove a group-kill reaches an isolated group"),
-        ("src/bootstrap/watchers.rs", "\"sleep\"", 1,
-         "test: disposable `sleep 60` the launcher-watcher test waits on through a pidfd, to prove a signal doesn't end the wait"),
+        ("src/bootstrap/watchers.rs", "\"sleep\"", 2,
+         "test: disposable `sleep 60` the launcher-watcher tests wait on (a pidfd on Linux, a kqueue on macOS), to prove a signal doesn't end the wait"),
         ("src/backend/claude_layout.rs", "\"git\"", 1,
          "test: builds a throwaway repository with a linked worktree in a temp dir, to check the CLI's memory-folder rule"),
         ("src/backend/gh_guard.rs", "\"git\"", 1,

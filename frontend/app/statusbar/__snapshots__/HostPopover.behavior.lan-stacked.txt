@@ -59,14 +59,10 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
         "Set up"
     <div class="status-bar-popover-row" data-testid="lan-undiscoverable" style="padding-left:12px;font-size:0.85em;color:var(--warning-text-color)">
       <span>
-        "⚠ Other machines can't see this one, even though it may see them. Another program may be using the mDNS port (UDP 5353). AgentMux keeps retrying on its own ("
-        "2"
-        "so far); turning LAN off and on retries at once."
+        "⚠ Other machines can't see this one, even though it may see them. Another program may be using the mDNS port (UDP 5353). AgentMux keeps retrying on its own (2 so far); turning LAN off and on retries at once."
     <div class="status-bar-popover-row">
       <span>
-        "2"
-        "peer"
-        "s"
+        "2 peers"
     <div class="host-popover-peers" data-testid="lan-peers-scroll">
       <ul data-peers="[\"alpha\",\"beta\"]" data-self="narko">
     <div data-pair-device="" data-lan="true">

@@ -72,7 +72,7 @@ export function KeyboardToolbar(p: {
                 }}
                 onBlur={() => setConfirming(false)}
             >
-                {confirming() ? "Click again to reset all" : "Reset all"}
+                {confirming() ? t("settingsKeyboard.resetAllConfirm") : t("settingsKeyboard.resetAll")}
             </Button>
             <KeyboardTransfer edit={p.edit} />
         </div>

@@ -2,6 +2,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { assertDriver } from "./driver.mjs";
 import { createWindowsDriver } from "./windows.mjs";
@@ -92,6 +93,7 @@ describe("the Windows driver", () => {
         const load = (samples) => ({ script }) => (/PerformanceCounter/.test(script) ? JSON.stringify(samples) : procs([[1, 0, "explorer.exe", 1]]));
         const busy = setup(load([30, 40, 35]));
         expect((await busy.driver.quiesce({ seconds: 3 })).reason).toMatch(/averaged 35\.0% busy over 3 s \(peak 40%\)/);
+        expect((await busy.driver.quiesce({ seconds: 3 })).retry).toBe(true);
         const calm = setup(load([2, 15, 3, 2]));
         expect(await calm.driver.quiesce({ seconds: 4 })).toEqual({ ok: true, reason: null });
         const loads = calm.state.calls.filter((c) => /PerformanceCounter/.test(c.script ?? ""));
@@ -195,5 +197,19 @@ describe("the Windows driver", () => {
         const { driver } = setup(() => "");
         expect(await driver.firstContent({ timeoutMs: 1000 })).toBeNull();
         expect(await driver.firstEcho({ timeoutMs: 1000 })).toBeNull();
+    });
+});
+
+describe("the screen helper's script", () => {
+    // The C# source sits in a double-quoted here-string, where PowerShell reads a backtick as an escape (`a is a bell, `n a newline) and a
+    // dollar sign as a variable: either one breaks the compile on a Windows host, and nothing else here compiles it.
+    it("has no backtick or dollar sign inside its C# here-string", () => {
+        const text = readFileSync(new URL("./windows/probe.ps1", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+        const start = text.indexOf('-TypeDefinition @"\n');
+        const end = text.indexOf('\n"@', start);
+        expect(start).toBeGreaterThan(0);
+        expect(end).toBeGreaterThan(start);
+        const body = text.slice(start, end);
+        expect(body).not.toMatch(/[`$]/);
     });
 });

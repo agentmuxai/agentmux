@@ -169,7 +169,8 @@ fn fall_through_noticed(state: &Arc<AppState>, block_id: &str, request_id: &str,
 /// wrong (CEF gives no "auth succeeded" signal to hook — this is the only observable proxy). In a pane the person uses,
 /// delete it and fall through rather than looping the same bad credential forever. In a pane an agent drives, the entry is
 /// the person's and nobody is there to retype it: it is NOT deleted on one refusal; the agent is told the site refused it
-/// (a stale password), and the site's own 401 shows.
+/// (a stale password), and the site's own 401 shows. In both, srv marks the sign-in refused (it stays in the Vault, not
+/// offered again), so the question does not come back for the same bad password.
 async fn refused_again(
     state: &Arc<AppState>,
     request_id: &str,

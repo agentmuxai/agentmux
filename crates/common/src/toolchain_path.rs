@@ -363,6 +363,18 @@ fn parse_sentinel(buf: &str) -> Option<String> {
     }
 }
 
+/// The login shell's PATH entries now, then the well-known tool folders, for [`crate::fresh_path`] (a "Check again" after
+/// the person installed a tool). The shell is bounded by the same 2 s limit as at start; when it times out or fails, the
+/// known folders still answer. (Windows reads its registry instead.)
+#[cfg(unix)]
+pub(crate) fn login_and_known_dirs() -> Vec<String> {
+    let mut dirs: Vec<String> = capture_login_shell_path(&resolve_user_shell(), None)
+        .map(|p| p.split(':').filter(|e| !e.is_empty()).map(str::to_string).collect())
+        .unwrap_or_default();
+    dirs.extend(wellknown_dirs());
+    dirs
+}
+
 /// The well-known toolchain directories of this user that exist (`nvm`'s current Node, Homebrew,
 /// `~/.local/bin`, `~/.cargo/bin`, ...), for a PATH that is written down rather than inherited, such
 /// as a service file's. Empty off Unix.
@@ -395,6 +407,12 @@ fn wellknown_dirs() -> Vec<String> {
     if !home.is_empty() {
         candidates.push(format!("{home}/.local/bin"));
         candidates.push(format!("{home}/.cargo/bin"));
+        // Version managers: volta, fnm (its default alias), asdf and mise shims.
+        candidates.push(format!("{home}/.volta/bin"));
+        candidates.push(format!("{home}/.local/share/fnm/aliases/default/bin"));
+        candidates.push(format!("{home}/Library/Application Support/fnm/aliases/default/bin"));
+        candidates.push(format!("{home}/.asdf/shims"));
+        candidates.push(format!("{home}/.local/share/mise/shims"));
     }
     candidates.push("/opt/local/bin".to_string());
 
@@ -610,6 +628,22 @@ mod tests {
         // On any unix dev/CI box /bin/sh exists and $PATH is non-empty.
         assert!(got.is_some(), "expected a captured PATH from /bin/sh");
         assert!(!got.unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_login_shell_that_hangs_is_given_up_on_and_the_known_folders_still_answer() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let shell = dir.path().join("slow-shell");
+        std::fs::write(&shell, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(capture_login_shell_path(shell.to_str().unwrap(), None), None);
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "the 2 s limit holds");
+        // With no shell PATH, the merge is the known folders on the inherited PATH.
+        let got = build_enriched("/usr/bin:/bin", None, &["/opt/homebrew/bin".to_string()]);
+        assert_eq!(got.path, "/opt/homebrew/bin:/usr/bin:/bin");
     }
 
     #[cfg(unix)]

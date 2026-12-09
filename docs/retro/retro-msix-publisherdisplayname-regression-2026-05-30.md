@@ -82,4 +82,7 @@ Two compounding causes:
   were applied to it — the deletion doesn't carry the lessons forward.
 - The two values to keep straight, permanently:
   - **Legal entity** (copyright, LICENSE, NOTICE, source headers): `AgentMux Corp.`
-  - **Store publisher display name** (`PublisherDisplayName`): `AgentMux`
+  - **Store publisher display name** (`PublisherDisplayName`): `AgentMux Corp` (no period) since 2026-12-08, when the app moved to the company
+    account; it was `AgentMux` before. The Store refused the commit of 0.60.64 until the manifest said so (Rafe@narko, #49515).
+    Whenever the Partner Center name changes, change the manifest template, `EXPECTED_PUBLISHER_DISPLAY_NAME` in
+    `scripts/package-msix.ps1` and `scripts/msix-publisher-display-name.test.mjs` together.

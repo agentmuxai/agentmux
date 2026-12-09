@@ -65,7 +65,7 @@ fn aad(device_id: &str, kind: &str) -> Vec<u8> {
     format!("{SEAL_INFO}|{device_id}|{kind}").into_bytes()
 }
 
-fn pad(plaintext: &[u8]) -> Result<Vec<u8>, SealError> {
+pub(crate) fn pad(plaintext: &[u8]) -> Result<Vec<u8>, SealError> {
     if plaintext.len() > MAX_PLAINTEXT {
         return Err(SealError::TooLong);
     }
@@ -77,7 +77,7 @@ fn pad(plaintext: &[u8]) -> Result<Vec<u8>, SealError> {
     Ok(out)
 }
 
-fn unpad(padded: &[u8]) -> Result<Vec<u8>, SealError> {
+pub(crate) fn unpad(padded: &[u8]) -> Result<Vec<u8>, SealError> {
     if padded.len() < 2 || padded.len() % PAD_TO != 0 {
         return Err(SealError::Open);
     }

@@ -491,14 +491,6 @@ export const CLOSE_CONTROLS_ALLOWLIST = {
         max: 1,
         reason: "the glyph of the reload button's stop state (Stop loading): it stops a load, it closes nothing",
     },
-    "frontend/app/window/window-controls.darwin.tsx": {
-        max: 1,
-        reason: "the macOS traffic-light Close: the OS's own control, red at rest; its look is the platform's",
-    },
-    "frontend/app/window/window-controls.win32.tsx": {
-        max: 1,
-        reason: "the caption Close: the OS-style control, already red on hover through --window-close-hover-bg",
-    },
 };
 
 /** Per rule: the hard-zero allowlist (file → { max, reason }). Anything not allowlisted must be 0. */

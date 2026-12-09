@@ -18,8 +18,8 @@ param(
     [int]$Cols = 96,
     [int]$Rows = 54,
     [double]$ContentFraction = 0.02,
-    [double]$EchoRegionTop = 0.7,
-    [int]$TypeEveryMs = 50,
+    [int]$QuietMs = 500,
+    [double]$QuietFraction = 0.003,
     [string]$EvidenceDir = "",
     [ValidateSet("content", "echo")][string]$StopAfter = "echo"
 )
@@ -66,7 +66,7 @@ public static class Probe {
         if (GetForegroundWindow() != h) { keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero); SetForegroundWindow(h); }
         return GetForegroundWindow() == h;
     }
-    // A picture of the window's client area, at most `maxWidth` wide, saved as a PNG; false when the window is gone.
+    // A picture of the window's client area, at most maxWidth wide, saved as a PNG; false when the window is gone.
     public static bool SavePng(long hwnd, string path, int maxWidth) {
         var h = new IntPtr(hwnd);
         RECT r; if (!GetClientRect(h, out r)) return false;
@@ -105,6 +105,22 @@ public static class Probe {
         var grid = new byte[cols * rows];
         for (int i = 0; i < grid.Length; i++) grid[i] = counts[i] == 0 ? (byte)0 : (byte)(sums[i] / counts[i]);
         return grid;
+    }
+    // One step of the settle test: how many cells changed since the last frame, and how many cells have been changing lately
+    // (activity fades by decay at each frame and a change adds one; above noisy a cell counts as changing lately).
+    public static int[] Activity(byte[] a, byte[] b, float[] activity, int minDelta, float noisy, float decay) {
+        int changed = 0, lately = 0;
+        for (int i = 0; i < a.Length; i++) {
+            bool did = Math.Abs(a[i] - b[i]) >= minDelta;
+            if (did) changed++;
+            activity[i] = activity[i] * decay + (did ? 1f : 0f);
+            if (activity[i] > noisy) lately++;
+        }
+        return new int[] { changed, lately };
+    }
+    // The cells that changed between two frames: they are what a window changes by itself (a clock, a graph), and are left out of the typing test.
+    public static void Mark(byte[] a, byte[] b, bool[] mask, int minDelta) {
+        for (int i = 0; i < a.Length; i++) if (Math.Abs(a[i] - b[i]) >= minDelta) mask[i] = true;
     }
     public static int Changed(byte[] a, byte[] b, bool[] mask, int fromRow, int cols, int minDelta) {
         if (a == null || b == null || a.Length != b.Length) return 0;
@@ -172,24 +188,50 @@ Shot "content"
 if ($null -eq $content) { Say "echo" $null $null; exit 0 }
 if ($StopAfter -eq "content") { exit 0 }
 
-# 3. Typing: learn which cells change by themselves (a blinking caret), then type and wait for any other cell of the input region to change.
-if (-not [Probe]::Foreground($hwnd)) { Say "echo" $null @{ error = "the window could not be brought to the front, so nothing was typed" }; exit 0 }
+# 3. Interactive. The window is settled when it has not changed for QuietMs: not one change in more than a few cells, and no cell that has
+# been changing lately (a progress panel that ticks, a splash that animates). A clock or a graph that changes once a second leaves quiet
+# gaps between its ticks, so it does not stop the window settling. The marker is the moment the last change ended. Then the cells that
+# change by themselves are learned for a moment, a marker character is typed, and the window must answer it in a cell that does not.
+$cells = $Cols * $Rows
+$limitCells = [Math]::Max(3, [int]($cells * $QuietFraction))
+$activity = New-Object single[] $cells
+$prev = [Probe]::Grid($hwnd, $Cols, $Rows)
+$quietFrom = $null; $settled = $null
+$until = (Now-Ms) + $EchoTimeoutMs
+$nextShot = (Now-Ms) + 10000
+while ((Now-Ms) -lt $until -and $null -eq $settled) {
+    if ((Now-Ms) -ge $nextShot) { Shot "settling"; $nextShot += 10000 }
+    $g = [Probe]::Grid($hwnd, $Cols, $Rows)
+    $t = Now-Ms
+    if ($null -eq $g -or $null -eq $prev) { $prev = $g; $quietFrom = $null; continue }
+    $r = [Probe]::Activity($prev, $g, $activity, 12, 0.3, 0.8)
+    $prev = $g
+    if ($r[0] -le $limitCells -and $r[1] -le $limitCells) {
+        if ($null -eq $quietFrom) { $quietFrom = $t } elseif (($t - $quietFrom) -ge $QuietMs) { $settled = $quietFrom }
+    } else { $quietFrom = $null }
+}
+if ($null -eq $settled) { Say "echo" $null @{ error = "the window never settled: it kept changing until the wait ended" }; exit 0 }
+Shot "settled"
+if (-not [Probe]::Foreground($hwnd)) { Say "echo" $null @{ error = "the window could not be brought to the front, so nothing was typed"; settledAt = $settled }; exit 0 }
 Add-Type -AssemblyName System.Windows.Forms
-$mask = New-Object bool[] ($Cols * $Rows)
-$base = [Probe]::Grid($hwnd, $Cols, $Rows)
-$learn = (Now-Ms) + 700
+$mask = New-Object bool[] $cells
+$prev = [Probe]::Grid($hwnd, $Cols, $Rows)
+$learn = (Now-Ms) + 1200
 while ((Now-Ms) -lt $learn) {
     $g = [Probe]::Grid($hwnd, $Cols, $Rows)
-    if ($null -eq $g -or $null -eq $base) { continue }
-    for ($i = 0; $i -lt $mask.Length; $i++) { if ([Math]::Abs($g[$i] - $base[$i]) -ge 12) { $mask[$i] = $true } }
+    if ($null -eq $g -or $null -eq $prev) { $prev = $g; continue }
+    [Probe]::Mark($prev, $g, $mask, 12)
+    $prev = $g
 }
-$fromRow = [int]($Rows * $EchoRegionTop)
-$sent = 0; $nextKey = Now-Ms; $echo = $null
-$until = (Now-Ms) + $EchoTimeoutMs
-while ((Now-Ms) -lt $until -and $null -eq $echo) {
-    if ((Now-Ms) -ge $nextKey) { [System.Windows.Forms.SendKeys]::SendWait("x"); $sent++; $nextKey += $TypeEveryMs }
-    $g = [Probe]::Grid($hwnd, $Cols, $Rows)
-    if ($sent -gt 0 -and [Probe]::Changed($base, $g, $mask, $fromRow, $Cols, 20) -gt 0) { $echo = Now-Ms }
+$echo = $null
+for ($try = 0; $try -lt 3 -and $null -eq $echo; $try++) {
+    $before = [Probe]::Grid($hwnd, $Cols, $Rows)
+    [System.Windows.Forms.SendKeys]::SendWait("x")
+    $answerBy = (Now-Ms) + 1500
+    while ((Now-Ms) -lt $answerBy -and $null -eq $echo) {
+        $g = [Probe]::Grid($hwnd, $Cols, $Rows)
+        if ($null -ne $g -and [Probe]::Changed($before, $g, $mask, 0, $Cols, 20) -ge 2) { $echo = $settled }
+    }
 }
 Shot "echo"
-Say "echo" $echo $null
+if ($null -eq $echo) { Say "echo" $null @{ error = "the window settled but did not answer the typed character"; settledAt = $settled } } else { Say "echo" $echo $null }

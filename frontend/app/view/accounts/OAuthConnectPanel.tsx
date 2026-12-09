@@ -23,13 +23,14 @@ import { isNeedsCloudSignInError } from "./github-cloud-gate";
 import { createOAuthConnect, type OAuthConnectPanelProps } from "./oauth-connect-state";
 import { FlowError, FlowStatusView, IdleRow } from "./oauth-connect-parts";
 import "./oauth-connect.scss";
+import { t } from "@/app/i18n/i18n";
 
 export type { OAuthConnectResult } from "./oauth-connect-state";
 
 export function OAuthConnectPanel(props: OAuthConnectPanelProps): JSX.Element {
     const info = oauthInfo(props.provider);
     // Defensive: the parent only renders this for OAuth-capable providers.
-    if (!info) return <div class="identity-form-error">OAuth is not available for this provider.</div>;
+    if (!info) return <div class="identity-form-error">{t("oauthConnectPanel.notAvailable")}</div>;
 
     const c = createOAuthConnect(props, info);
 

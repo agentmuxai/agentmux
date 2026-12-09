@@ -4,6 +4,7 @@
 //! What a peer may do to the conversations here (`chat_lan.rs`): who speaks, to what, and from which machine.
 
 use super::*;
+use crate::backend::chat::wire::WireChange;
 use crate::backend::storage::chat::NewConversation;
 use crate::backend::storage::wan_identity::pairings::Made;
 
@@ -26,7 +27,7 @@ fn peer(install: &str, person: &str, name: &str) -> Pairing {
 }
 
 fn message(id: &str, conversation: &str, author: &str, body: &str) -> WireMessage {
-    WireMessage { id: id.into(), conversation: conversation.into(), author: author.into(), author_name: String::new(), body: body.into(), reply_to: None, created: 10, mentions: vec![] }
+    WireMessage { id: id.into(), conversation: conversation.into(), author: author.into(), author_name: String::new(), body: body.into(), reply_to: None, created: 10, mentions: vec![], files: vec![] }
 }
 
 fn principal(id: &str) -> ChatPrincipal {
@@ -154,13 +155,19 @@ async fn a_message_that_cannot_reach_its_home_at_all_fails_at_once_and_is_not_le
 }
 
 #[tokio::test]
-async fn files_are_refused_in_a_conversation_another_machine_has_a_part_in() {
+async fn files_over_the_lan_limits_are_refused_in_a_conversation_another_machine_has_a_part_in() {
     let state = crate::server::tests::test_state();
     copy_of(&state, "COPY1", "install-home");
     let handle = crate::server::chat_handlers::ChatHandle::new(&state);
-    let cmd = post_cmd("COPY1", "here is the file");
-    let files = vec![crate::backend::chat::ChatAttachmentRef { hash: "abc123".into(), name: "a.txt".into() }];
-    assert!(matches!(handle.post(&local_person(), crate::backend::chat::bridge::Sender::LocalPerson, cmd, (files, Vec::new())), Err(ChatError::Forbidden(why)) if why.contains("files")));
+    let hash = sha(7);
+    let refs = vec![crate::backend::chat::ChatAttachmentRef { hash: hash.clone(), name: "a.bin".into() }];
+    let details = |size: i64| vec![ChatAttachment { hash: hash.clone(), name: "a.bin".into(), mime: String::new(), size, kind: ChatAttachmentKind::File }];
+    // Over what the LAN carries: refused, with the limit in the sentence, and nothing is stored.
+    let big = handle.post(&local_person(), crate::backend::chat::bridge::Sender::LocalPerson, post_cmd("COPY1", "here is the file"), (refs.clone(), details(60 * 1024 * 1024)));
+    assert!(matches!(big, Err(ChatError::Invalid(why)) if why.contains("limit")));
+    // Within it: taken, and waits for the home like any message of this machine's in a copy.
+    let message = handle.post(&local_person(), crate::backend::chat::bridge::Sender::LocalPerson, post_cmd("COPY1", "here is the file"), (refs, details(1_000))).unwrap();
+    assert_eq!((message.attachments.len(), message.state), (1, ChatMessageState::Sending));
 }
 
 #[tokio::test]
@@ -189,4 +196,357 @@ async fn the_others_can_be_told_who_is_in_a_conversation_after_the_local_person_
     assert!(state.mstore.chat_conversation_for(&id, &local_person()).is_err());
     let seen = state.mstore.chat_conversation_any(&id).unwrap();
     assert!(seen.members.iter().all(|m| m.principal.key() != "person:local") && seen.members.len() == 2);
+}
+
+fn say(state: &AppState, conversation: &str, id: &str, body: &str, at: i64) {
+    let new = NewMessage { body: body.into(), id: Some(id.into()), ..Default::default() };
+    state.mstore.chat_post(conversation, &local_person(), &new, at).unwrap();
+}
+
+#[tokio::test]
+async fn a_member_asks_the_home_what_it_missed_and_is_answered_as_the_member_only() {
+    let state = crate::server::tests::test_state();
+    let id = started_here(&state);
+    say(&state, &id, "01-A", "one", 10);
+    say(&state, &id, "01-B", "two", 20);
+    say(&state, &id, "01-C", "three", 30);
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    let all = serve_sync(&state, &bob, &ids, &id, None);
+    assert!(all.ok);
+    assert_eq!(all.messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), vec!["one", "two", "three"]);
+    assert_eq!(all.messages[0].author, ME, "to Bob, the local person is named by the id he knows it by");
+    let snapshot = all.conversation.expect("the conversation as it is now");
+    assert!(snapshot.members.iter().any(|m| m.person == "loc:cy"));
+    // After the newest it has, only what came later.
+    let later = serve_sync(&state, &bob, &ids, &id, Some("01-B"));
+    assert_eq!(later.messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), vec!["three"]);
+    // Someone who is not in it is told it is gone, and so is a conversation that does not exist; a copy is not asked here.
+    let eve = peer("install-eve", "loc:eve", "Eve");
+    assert!(serve_sync(&state, &eve, &ids_of(ME, &eve), &id, None).gone);
+    assert!(serve_sync(&state, &bob, &ids, "NOPE", None).gone);
+    copy_of(&state, "COPY1", "install-home");
+    assert!(!serve_sync(&state, &bob, &ids, "COPY1", None).ok);
+}
+
+#[tokio::test]
+async fn a_copy_takes_what_its_home_answers_a_sync_and_goes_when_the_home_says_it_is_gone() {
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-bob");
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    let members = ["loc:bob", ME, "loc:cy", "loc:dee"].iter().map(|p| WireMember { person: (*p).into(), name: (*p).into(), owner: false }).collect();
+    let answer = WireAnswer {
+        conversation: Some(WireConversation { id: "COPY1".into(), kind: ChatConversationKind::Group, name: "Crew".into(), topic: String::new(), created: 5, members }),
+        messages: vec![message("01-X", "COPY1", "loc:cy", "you missed this"), message("01-Y", "COPY1", "loc:dee", "and this")],
+        ..WireAnswer::yes()
+    };
+    apply_sync_answer(&state, &bob, &ids, "COPY1", answer);
+    let page = state.mstore.chat_read("COPY1", &local_person(), None, None, None).unwrap();
+    assert_eq!(page.messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), vec!["you missed this", "and this"]);
+    assert!(state.mstore.chat_conversation_for("COPY1", &local_person()).unwrap().members.iter().any(|m| m.principal.key() == "person:loc_dee"));
+    // Only its own home can tell a copy it is gone.
+    let eve = peer("install-eve", "loc:eve", "Eve");
+    apply_sync_answer(&state, &eve, &ids_of(ME, &eve), "COPY1", WireAnswer::gone());
+    assert!(state.mstore.chat_conversation_for("COPY1", &local_person()).is_ok());
+    apply_sync_answer(&state, &bob, &ids, "COPY1", WireAnswer::gone());
+    assert!(state.mstore.chat_conversation_for("COPY1", &local_person()).is_err());
+    // A conversation of this machine's own is never dropped that way.
+    let mine = started_here(&state);
+    apply_sync_answer(&state, &bob, &ids, &mine, WireAnswer::gone());
+    assert!(state.mstore.chat_conversation_for(&mine, &local_person()).is_ok());
+}
+
+#[tokio::test]
+async fn the_picker_lists_people_of_other_machines_and_says_which_can_be_chatted_with() {
+    let state = crate::server::tests::test_state();
+    assert!(people(&state).people.is_empty());
+    crate::server::lan_gate::test_support::peer_id(&state); // gives this machine an identity store, with one machine of its own paired
+    let wan = wan(&state).unwrap();
+    wan.lan_pairing_put(&peer("install-bobby", "loc:bobby", "Bobby")).unwrap();
+    let listed = people(&state).people;
+    assert_eq!(listed.len(), 1, "my own machine is the local person, not someone to add");
+    assert_eq!(listed[0].principal.key(), "person:loc_bobby");
+    assert_eq!(listed[0].principal.name, "Bobby");
+    assert!(!listed[0].can_chat, "a pairing with no sealing key cannot carry a private conversation");
+    assert!(!listed[0].reachable, "and nothing announces that machine on the network");
+    // The member list read as presence: such a person is offline (unreachable), the local person is left as it was.
+    let mut result = ChatPresenceResult {
+        members: vec![
+            crate::backend::chat::ChatPresenceEntry { principal: principal("loc_bobby"), state: ChatPresenceState::Online },
+            crate::backend::chat::ChatPresenceEntry { principal: local_person(), state: ChatPresenceState::Online },
+        ],
+        typing: vec![],
+    };
+    remote_presence(&state, &mut result);
+    assert_eq!(result.members[0].state, ChatPresenceState::Offline);
+    assert_eq!(result.members[1].state, ChatPresenceState::Online);
+}
+
+#[tokio::test]
+async fn a_sync_with_a_cursor_the_home_does_not_know_brings_everything_and_the_copy_asks_from_what_the_home_has() {
+    let state = crate::server::tests::test_state();
+    let id = started_here(&state);
+    say(&state, &id, "01-A", "one", 10);
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let unknown = serve_sync(&state, &bob, &ids_of(ME, &bob), &id, Some("01-NEVER-THERE"));
+    assert!(unknown.ok, "an unknown cursor is not a failure: {}", unknown.why);
+    assert_eq!(unknown.messages.len(), 1);
+    // In a copy, a message of mine that the home never took is not where the next sync starts from.
+    copy_of(&state, "COPY1", "install-bob");
+    apply(&state, &bob, &ids_of(ME, &bob), WireOp::Msg { v: WIRE_VERSION, message: message("01-HOME-1", "COPY1", "loc:cy", "from the home") }).unwrap();
+    let own = NewMessage { body: "never arrived".into(), id: Some("01-ME-9".into()), sending: true, ..Default::default() };
+    let (mine, _) = state.mstore.chat_post("COPY1", &local_person(), &own, 50).unwrap();
+    state.mstore.chat_message_state_set(&mine.id, ChatMessageState::Failed).unwrap();
+    assert_eq!(state.mstore.chat_last_message_id("COPY1").unwrap().as_deref(), Some("01-HOME-1"));
+}
+
+fn change_op(conversation: &str, message: &str, change: WireChange) -> WireOp {
+    WireOp::Change { v: WIRE_VERSION, conversation: conversation.into(), message: message.into(), change }
+}
+
+fn changed_op(conversation: &str, message: &str, by: &str, change: WireChange) -> WireOp {
+    WireOp::Changed { v: WIRE_VERSION, conversation: conversation.into(), message: message.into(), by: by.into(), change }
+}
+
+#[tokio::test]
+async fn the_home_changes_a_message_for_a_member_only_as_that_member() {
+    let state = crate::server::tests::test_state();
+    let id = started_here(&state);
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    apply(&state, &bob, &ids, WireOp::Post { v: WIRE_VERSION, message: message("01-BOB-1", &id, "loc:bob", "first draft") }).unwrap();
+    say(&state, &id, "01-ME-1", "mine", 10);
+    // Bob edits his own message, reacts to mine, and deletes his own.
+    apply(&state, &bob, &ids, change_op(&id, "01-BOB-1", WireChange::Edit { body: "final".into() })).unwrap();
+    assert_eq!(state.mstore.chat_message("01-BOB-1", &local_person()).unwrap().body, "final");
+    apply(&state, &bob, &ids, change_op(&id, "01-ME-1", WireChange::React { emoji: "ok".into(), on: true })).unwrap();
+    assert_eq!(state.mstore.chat_message("01-ME-1", &local_person()).unwrap().reactions[0].by, vec!["person:loc_bob".to_string()]);
+    // He cannot edit or delete mine, nor name a message of another conversation as this one's.
+    assert!(matches!(apply(&state, &bob, &ids, change_op(&id, "01-ME-1", WireChange::Edit { body: "no".into() })), Err(ChatError::Forbidden(_))));
+    assert!(matches!(apply(&state, &bob, &ids, change_op(&id, "01-ME-1", WireChange::Delete)), Err(ChatError::Forbidden(_))));
+    assert!(matches!(apply(&state, &bob, &ids, change_op("OTHER", "01-ME-1", WireChange::Delete)), Err(ChatError::NotFound(_) | ChatError::Invalid(_) | ChatError::NotMember)));
+    apply(&state, &bob, &ids, change_op(&id, "01-BOB-1", WireChange::Delete)).unwrap();
+    assert!(state.mstore.chat_message("01-BOB-1", &local_person()).unwrap().deleted);
+    // Not a member: nothing. A copy of another machine's conversation is not changed through this machine.
+    let eve = peer("install-eve", "loc:eve", "Eve");
+    assert_eq!(apply(&state, &eve, &ids_of(ME, &eve), change_op(&id, "01-ME-1", WireChange::Delete)).unwrap_err(), ChatError::NotMember);
+    copy_of(&state, "COPY1", "install-home");
+    assert!(matches!(apply(&state, &bob, &ids, change_op("COPY1", "01-X", WireChange::Delete)), Err(ChatError::Forbidden(_))));
+    // A system conversation is nothing a peer changes, though any principal may see it.
+    let system = state.mstore.chat_system_ensure("feed:system", "System", 0, 1).unwrap();
+    state.mstore.chat_post(&system, &local_person(), &NewMessage { body: "bulletin".into(), id: Some("01-SYS-1".into()), ..Default::default() }, 5).unwrap();
+    let react = change_op(&system, "01-SYS-1", WireChange::React { emoji: "ok".into(), on: true });
+    assert!(matches!(apply(&state, &bob, &ids, react), Err(ChatError::Forbidden(_))));
+    assert!(state.mstore.chat_message("01-SYS-1", &local_person()).unwrap().reactions.is_empty());
+}
+
+#[tokio::test]
+async fn a_copy_takes_a_change_only_from_its_home_and_never_as_the_local_person() {
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-bob");
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    apply(&state, &bob, &ids, WireOp::Msg { v: WIRE_VERSION, message: message("01-CY-1", "COPY1", "loc:cy", "draft") }).unwrap();
+    apply(&state, &bob, &ids, changed_op("COPY1", "01-CY-1", "loc:cy", WireChange::Edit { body: "final".into() })).unwrap();
+    apply(&state, &bob, &ids, changed_op("COPY1", "01-CY-1", "loc:bob", WireChange::React { emoji: "ok".into(), on: true })).unwrap();
+    let stored = state.mstore.chat_message("01-CY-1", &local_person()).unwrap();
+    assert_eq!((stored.body.as_str(), stored.reactions.len()), ("final", 1));
+    // Cy's own message is not edited in Bob's name, however the home words it.
+    assert!(matches!(apply(&state, &bob, &ids, changed_op("COPY1", "01-CY-1", "loc:bob", WireChange::Edit { body: "x".into() })), Err(ChatError::Forbidden(_))));
+    // The home cannot change anything as the local person, and another machine cannot change this copy at all.
+    assert!(matches!(apply(&state, &bob, &ids, changed_op("COPY1", "01-CY-1", ME, WireChange::Delete)), Err(ChatError::Forbidden(_))));
+    let eve = peer("install-eve", "loc:eve", "Eve");
+    assert!(matches!(apply(&state, &eve, &ids_of(ME, &eve), changed_op("COPY1", "01-CY-1", "loc:cy", WireChange::Delete)), Err(ChatError::Forbidden(_))));
+    // A message the copy never had is nothing to change; and Cy deletes hers.
+    apply(&state, &bob, &ids, changed_op("COPY1", "01-NEVER", "loc:cy", WireChange::Delete)).unwrap();
+    apply(&state, &bob, &ids, changed_op("COPY1", "01-CY-1", "loc:cy", WireChange::Delete)).unwrap();
+    assert!(state.mstore.chat_message("01-CY-1", &local_person()).unwrap().deleted);
+}
+
+#[tokio::test]
+async fn an_agent_is_not_let_change_a_message_in_a_copy_and_the_window_goes_through_the_home() {
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-bob");
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    apply(&state, &bob, &ids_of(ME, &bob), WireOp::Msg { v: WIRE_VERSION, message: message("01-CY-1", "COPY1", "loc:cy", "hi") }).unwrap();
+    let handle = crate::server::chat_handlers::ChatHandle::new(&state);
+    let edit = crate::backend::chat::CommandChatEditData { message_id: "01-CY-1".into(), body: "x".into() };
+    assert!(matches!(handle.edit(&local_person(), edit), Err(ChatError::Forbidden(why)) if why.contains("another machine")));
+    // Through the window, with no pairing with the home: told so, and nothing changes here.
+    let asked = change(&state, &handle, "01-CY-1", Change::Delete).await;
+    assert!(matches!(asked, Err(ChatError::Forbidden(_))));
+    assert!(!state.mstore.chat_message("01-CY-1", &local_person()).unwrap().deleted);
+}
+
+fn members_op(conversation: &str, change: WireMembers) -> WireOp {
+    WireOp::Members { v: WIRE_VERSION, conversation: conversation.into(), change }
+}
+
+#[tokio::test]
+async fn the_home_changes_who_is_in_it_for_a_member_only_as_the_store_allows_and_says_who_is_out() {
+    let state = crate::server::tests::test_state();
+    let id = started_here(&state);
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    // A group's member takes out no one else, adds only a person this machine can seal to, and only people.
+    let take_cy = members_op(&id, WireMembers::Remove { person: "loc:cy".into() });
+    assert!(matches!(apply(&state, &bob, &ids, take_cy), Err(ChatError::Forbidden(_))));
+    let add_dee = members_op(&id, WireMembers::Add { person: "loc:dee".into(), name: "Dee".into() });
+    assert!(matches!(apply(&state, &bob, &ids, add_dee), Err(ChatError::Forbidden(why)) if why.contains("paired")));
+    let add_agent = members_op(&id, WireMembers::Add { person: "agent:jory".into(), name: String::new() });
+    assert!(matches!(apply(&state, &bob, &ids, add_agent), Err(ChatError::Invalid(_))));
+    // Someone who is not in it changes nothing.
+    let eve = peer("install-eve", "loc:eve", "Eve");
+    let leave_as_eve = members_op(&id, WireMembers::Remove { person: "loc:cy".into() });
+    assert!(matches!(apply(&state, &eve, &ids_of(ME, &eve), leave_as_eve), Err(ChatError::NotMember | ChatError::NotFound(_))));
+    assert_eq!(state.mstore.chat_conversation_for(&id, &local_person()).unwrap().members.len(), 3);
+    // Bob leaves: he is out, and the answer says so; Cy still sees a conversation.
+    let answer_before = members_answer(&state, &bob, &ids, &id);
+    assert!(answer_before.conversation.is_some() && !answer_before.gone);
+    apply(&state, &bob, &ids, members_op(&id, WireMembers::Remove { person: "loc:bob".into() })).unwrap();
+    let after = state.mstore.chat_conversation_for(&id, &local_person()).unwrap();
+    assert!(after.members.iter().all(|m| m.principal.key() != "person:loc_bob") && after.members.len() == 2);
+    let answer = members_answer(&state, &bob, &ids, &id);
+    assert!(answer.ok && answer.gone && answer.conversation.is_none());
+}
+
+#[tokio::test]
+async fn a_copy_takes_no_member_change_from_a_peer_and_the_window_goes_through_the_home() {
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-bob");
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let remove = members_op("COPY1", WireMembers::Remove { person: "loc:cy".into() });
+    assert!(matches!(apply(&state, &bob, &ids_of(ME, &bob), remove), Err(ChatError::Forbidden(_))));
+    let handle = crate::server::chat_handlers::ChatHandle::new(&state);
+    // Through the window with no pairing with the home: told so, and the copy is as it was.
+    let asked = members_in_copy(&state, &handle, "install-bob", "COPY1", MemberChange::Remove("person:loc_cy".into())).await;
+    assert!(matches!(asked, Err(ChatError::Forbidden(why)) if why.contains("not paired")));
+    assert_eq!(state.mstore.chat_conversation_for("COPY1", &local_person()).unwrap().members.len(), 3);
+    // A conversation the caller is not in is not asked about at all.
+    assert!(matches!(members_in_copy(&state, &handle, "install-bob", "NOPE", MemberChange::Remove("person:local".into())).await, Err(ChatError::NotMember | ChatError::NotFound(_))));
+}
+
+fn dm_of(state: &AppState) -> ChatConversation {
+    let dms: Vec<ChatConversation> = state.mstore.chat_conversations(&local_person()).unwrap().into_iter().filter(|c| c.kind == ChatConversationKind::Dm).collect();
+    assert_eq!(dms.len(), 1, "one direct message with the person, however many messages");
+    dms.into_iter().next().unwrap()
+}
+
+#[tokio::test]
+async fn a_direct_message_has_no_home_each_side_keeps_its_own_and_the_author_is_the_pairings() {
+    let state = crate::server::tests::test_state();
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    let first = WireOp::Dm { v: WIRE_VERSION, message: message("01-BOB-1", "bobs-own-id", "loc:cy", "hi") };
+    apply(&state, &bob, &ids, first.clone()).unwrap();
+    let dm = dm_of(&state);
+    assert_ne!(dm.id, "bobs-own-id", "this machine's direct message has its own id");
+    assert_eq!(state.mstore.chat_home(&dm.id).unwrap(), None);
+    let stored = state.mstore.chat_message("01-BOB-1", &local_person()).unwrap();
+    assert_eq!((stored.author.key().as_str(), stored.conversation.as_str()), ("person:loc_bob", dm.id.as_str()), "the payload named Cy; the pairing says Bob");
+    // A retry stores nothing twice, and the next message goes to the same direct message.
+    apply(&state, &bob, &ids, first).unwrap();
+    apply(&state, &bob, &ids, WireOp::Dm { v: WIRE_VERSION, message: message("01-BOB-2", "x", "loc:bob", "again") }).unwrap();
+    assert_eq!(state.mstore.chat_read(&dm.id, &local_person(), None, None, None).unwrap().messages.len(), 2);
+    // A machine of my own person is not another person to talk to.
+    let own = Pairing { relation: Relation::Own, ..peer("install-mine", "loc:mine", "Me") };
+    let op = WireOp::Dm { v: WIRE_VERSION, message: message("01-ME-1", "x", ME, "to myself") };
+    assert!(matches!(apply(&state, &own, &ids_of(ME, &own), op), Err(ChatError::Forbidden(_))));
+}
+
+#[tokio::test]
+async fn a_direct_message_to_a_person_with_no_machine_to_tell_fails_at_once() {
+    let state = crate::server::tests::test_state();
+    let new = NewConversation { kind: ChatConversationKind::Dm, name: None, topic: None, members: vec![principal("loc_bob")] };
+    let dm = state.mstore.chat_conversation_create(&new, &local_person(), 1).unwrap();
+    let mine = NewMessage { body: "hello".into(), id: Some("01-ME-1".into()), sending: true, ..Default::default() };
+    let (stored, _) = state.mstore.chat_post(&dm.id, &local_person(), &mine, 2).unwrap();
+    assert_eq!(stored.state, ChatMessageState::Sending);
+    // No paired machine of his is known: there is nothing to queue, so it does not wait for ever.
+    fan_out(&state, ME, &stored, None).await;
+    assert_eq!(state.mstore.chat_message("01-ME-1", &local_person()).unwrap().state, ChatMessageState::Failed);
+}
+
+#[tokio::test]
+async fn a_change_to_a_direct_message_is_by_the_person_the_pairing_says_and_only_in_a_direct_message() {
+    let state = crate::server::tests::test_state();
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    apply(&state, &bob, &ids, WireOp::Dm { v: WIRE_VERSION, message: message("01-BOB-1", "x", "loc:bob", "hi") }).unwrap();
+    let dm = dm_of(&state);
+    let mine = NewMessage { body: "hello".into(), id: Some("01-ME-1".into()), ..Default::default() };
+    state.mstore.chat_post(&dm.id, &local_person(), &mine, 20).unwrap();
+    let change = |message: &str, change: WireChange| WireOp::DmChange { v: WIRE_VERSION, message: message.into(), change };
+    apply(&state, &bob, &ids, change("01-BOB-1", WireChange::Edit { body: "hi there".into() })).unwrap();
+    assert_eq!(state.mstore.chat_message("01-BOB-1", &local_person()).unwrap().body, "hi there");
+    // He reacts to mine, but edits or deletes it he cannot.
+    apply(&state, &bob, &ids, change("01-ME-1", WireChange::React { emoji: "ok".into(), on: true })).unwrap();
+    assert_eq!(state.mstore.chat_message("01-ME-1", &local_person()).unwrap().reactions.len(), 1);
+    assert!(matches!(apply(&state, &bob, &ids, change("01-ME-1", WireChange::Edit { body: "x".into() })), Err(ChatError::Forbidden(_))));
+    assert!(matches!(apply(&state, &bob, &ids, change("01-ME-1", WireChange::Delete)), Err(ChatError::Forbidden(_))));
+    // A message that is in a group is not changed through this: a group has a home.
+    let group = started_here(&state);
+    let (note, _) = state.mstore.chat_post(&group, &local_person(), &NewMessage { body: "x".into(), id: Some("01-ME-2".into()), ..Default::default() }, 30).unwrap();
+    assert!(matches!(apply(&state, &bob, &ids, change(&note.id, WireChange::React { emoji: "ok".into(), on: true })), Err(ChatError::Forbidden(_))));
+    // One I never had is nothing; his own goes when he deletes it.
+    apply(&state, &bob, &ids, change("01-NEVER", WireChange::Delete)).unwrap();
+    apply(&state, &bob, &ids, change("01-BOB-1", WireChange::Delete)).unwrap();
+    assert!(state.mstore.chat_message("01-BOB-1", &local_person()).unwrap().deleted);
+}
+
+fn sha(n: u8) -> String {
+    format!("{n:02x}").repeat(32)
+}
+
+fn file(n: u8, name: &str, size: u64) -> JektFile {
+    JektFile { sha256: sha(n), name: name.into(), size }
+}
+
+#[tokio::test]
+async fn a_message_with_files_shows_them_at_once_as_files_and_refuses_files_over_the_lan_limits() {
+    let state = crate::server::tests::test_state();
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    let with = |id: &str, body: &str, files: Vec<JektFile>| WireOp::Dm { v: WIRE_VERSION, message: WireMessage { files, ..message(id, "x", "loc:bob", body) } };
+    // Only files, no words: kept, with each file's name and size, never as a picture shown inline.
+    apply(&state, &bob, &ids, with("01-BOB-1", "", vec![file(1, "plan.png", 2_000)])).unwrap();
+    let stored = state.mstore.chat_message("01-BOB-1", &local_person()).unwrap();
+    assert_eq!(stored.attachments.len(), 1);
+    assert_eq!((stored.attachments[0].name.as_str(), stored.attachments[0].size, stored.attachments[0].kind), ("plan.png", 2_000, ChatAttachmentKind::File));
+    // A file over the LAN's size, too many files, or a name that is a path: the whole message is refused and nothing is stored.
+    let big = with("01-BOB-2", "hi", vec![file(2, "big.bin", 51 * 1024 * 1024)]);
+    assert!(matches!(apply(&state, &bob, &ids, big), Err(ChatError::Invalid(_))));
+    let many = with("01-BOB-3", "hi", (0..11).map(|n| file(n, "f.txt", 1)).collect());
+    assert!(matches!(apply(&state, &bob, &ids, many), Err(ChatError::Invalid(_))));
+    assert!(state.mstore.chat_message("01-BOB-2", &local_person()).is_err() && state.mstore.chat_message("01-BOB-3", &local_person()).is_err());
+}
+
+#[test]
+fn a_file_chunk_is_taken_only_when_it_is_what_was_asked_for() {
+    use base64::Engine as _;
+    let answer = |bytes: &[u8], total: u64| WireAnswer { data: Some(base64::engine::general_purpose::STANDARD.encode(bytes)), total, ..WireAnswer::yes() };
+    assert_eq!(chunk_of(&answer(b"abc", 10), 4, 10).unwrap(), b"abc");
+    assert!(chunk_of(&answer(b"abc", 9), 4, 10).is_err(), "not the size it was sent as");
+    assert!(chunk_of(&answer(b"abcdef", 10), 6, 10).is_err(), "past the end of the file");
+    assert!(chunk_of(&answer(b"", 10), 0, 10).is_err(), "no progress is no answer");
+    assert!(chunk_of(&WireAnswer::yes(), 0, 10).is_err());
+    let bad = WireAnswer { data: Some("not base64 !!".into()), total: 10, ..WireAnswer::yes() };
+    assert!(chunk_of(&bad, 0, 10).is_err());
+    let long = vec![0u8; FILE_CHUNK + 1];
+    assert!(chunk_of(&answer(&long, (FILE_CHUNK as u64) * 2), 0, (FILE_CHUNK as u64) * 2).is_err(), "one chunk is at most so much");
+}
+
+#[tokio::test]
+async fn a_file_is_read_a_chunk_at_a_time_to_its_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("f.bin");
+    let bytes: Vec<u8> = (0..(FILE_CHUNK + 1_000)).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&path, &bytes).unwrap();
+    let (first, total) = read_chunk(&path, 0).await.unwrap();
+    assert_eq!((first.len(), total), (FILE_CHUNK, bytes.len() as u64));
+    let (rest, _) = read_chunk(&path, first.len() as u64).await.unwrap();
+    assert_eq!(rest.len(), 1_000);
+    assert_eq!([first, rest].concat(), bytes);
+    assert!(read_chunk(&path, total + 5).await.unwrap().0.is_empty());
 }

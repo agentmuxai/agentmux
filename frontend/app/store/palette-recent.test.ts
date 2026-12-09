@@ -4,13 +4,18 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@/app/store/ui-pref", async () => (await import("@/app/store/ui-pref-test-utils")).fakeUiPref());
+
+import * as prefs from "@/app/store/ui-pref";
+const fake = prefs as unknown as ReturnType<typeof import("@/app/store/ui-pref-test-utils").fakeUiPref>;
+
 async function load() {
-    vi.resetModules();
     return import("./palette-recent");
 }
 
 beforeEach(() => {
     localStorage.clear();
+    fake.resetSettingPrefsForTests();
 });
 
 describe("the recently used commands", () => {
@@ -30,20 +35,31 @@ describe("the recently used commands", () => {
         expect(r.recentCommandIds()).not.toContain("c4");
     });
 
-    it("survives a restart: it is read from local storage", async () => {
-        const first = await load();
-        first.rememberCommand("x");
-        const second = await load();
-        expect(second.recentCommandIds()).toEqual(["x"]);
+    it("keeps the list in the palette:recent setting, not in the browser", async () => {
+        const r = await load();
+        r.rememberCommand("x");
+        expect(fake.fakeSettings()["palette:recent"]).toEqual(["x"]);
+        expect(localStorage.getItem("palette:recent")).toBeNull();
     });
 
-    it("ignores storage that is not a list of ids", async () => {
+    it("reads what an older version kept in the browser until the setting has a list", async () => {
+        localStorage.setItem("palette:recent", '["old1","old2"]');
+        const r = await load();
+        expect(r.recentCommandIds()).toEqual(["old1", "old2"]);
+        r.rememberCommand("new");
+        expect(r.recentCommandIds()).toEqual(["new", "old1", "old2"]);
+    });
+
+    it("ignores a value that is not a list of ids", async () => {
+        const r = await load();
         localStorage.setItem("palette:recent", '{"not":"a list"}');
-        expect((await load()).recentCommandIds()).toEqual([]);
+        expect(r.recentCommandIds()).toEqual([]);
+        fake.resetSettingPrefsForTests();
         localStorage.setItem("palette:recent", "not json");
-        expect((await load()).recentCommandIds()).toEqual([]);
+        expect(r.recentCommandIds()).toEqual([]);
+        fake.resetSettingPrefsForTests();
         localStorage.setItem("palette:recent", '["ok", 3, null, "fine"]');
-        expect((await load()).recentCommandIds()).toEqual(["ok", "fine"]);
+        expect(r.recentCommandIds()).toEqual(["ok", "fine"]);
     });
 
     it("is emptied by Clear Recently Used Commands, which shows only while there is something to clear", async () => {
@@ -53,13 +69,13 @@ describe("the recently used commands", () => {
         expect(r.clearRecentEntry.when?.()).toBe(true);
         await r.clearRecentEntry.execute();
         expect(r.recentCommandIds()).toEqual([]);
-        expect(localStorage.getItem("palette:recent")).toBe("[]");
+        expect(fake.fakeSettings()["palette:recent"]).toEqual([]);
     });
 
-    it("follows another window: a change to the stored list is read", async () => {
+    it("stays empty after a clear even though the browser still holds the old list", async () => {
+        localStorage.setItem("palette:recent", '["old"]');
         const r = await load();
-        localStorage.setItem("palette:recent", '["from-elsewhere"]');
-        window.dispatchEvent(new StorageEvent("storage", { key: "palette:recent" }));
-        expect(r.recentCommandIds()).toEqual(["from-elsewhere"]);
+        await r.clearRecentEntry.execute();
+        expect(r.recentCommandIds()).toEqual([]);
     });
 });

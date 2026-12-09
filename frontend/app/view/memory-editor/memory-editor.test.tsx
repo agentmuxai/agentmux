@@ -12,11 +12,22 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { handleMemoryEditorKeyDown } from "./editor-keys";
 import { lineDiff } from "./line-diff";
 import { MemoryDraftModel } from "./memory-draft-model";
-import { loadStoredSplit, PinnedEditorLayout, splitStorageKey } from "./PinnedEditorLayout";
+import * as uiPrefs from "@/app/store/ui-pref";
+import { loadStoredSplit, PinnedEditorLayout } from "./PinnedEditorLayout";
+
+vi.mock("@/app/store/ui-pref", async () => (await import("@/app/store/ui-pref-test-utils")).fakeUiPref());
+const fakePrefs = uiPrefs as unknown as ReturnType<typeof import("@/app/store/ui-pref-test-utils").fakeUiPref>;
+const splitOf = (surface: string) => (fakePrefs.fakeSettings()["memoryeditor:split"] as Record<string, number> | undefined)?.[surface];
+const seed = (surface: string, fraction: number) => {
+    fakePrefs.setSettingPref("memoryeditor:split", { ...(fakePrefs.fakeSettings()["memoryeditor:split"] as object), [surface]: fraction });
+};
 import { MemoryContent } from "./MemoryContent";
 
 afterEach(() => cleanup());
-beforeEach(() => localStorage.clear());
+beforeEach(() => {
+    localStorage.clear();
+    fakePrefs.resetSettingPrefsForTests();
+});
 
 describe("PinnedEditorLayout", () => {
     const mount = (surface: string) =>
@@ -46,12 +57,12 @@ describe("PinnedEditorLayout", () => {
         fireEvent.pointerUp(window);
 
         expect(screen.getByTestId("memory-pinned-top").style.height).toBe("50%");
-        expect(localStorage.getItem(splitStorageKey("s-drag"))).toBe("0.5");
+        expect(splitOf("s-drag")).toBe(0.5);
         expect(loadStoredSplit("some-other-surface")).toBeNull();
     });
 
     test("a remembered split is restored on the next mount of the same surface only", () => {
-        localStorage.setItem(splitStorageKey("s-a"), "0.3");
+        seed("s-a", 0.3);
         mount("s-a");
         expect(screen.getByTestId("memory-pinned-top").style.height).toBe("30%");
         cleanup();
@@ -60,23 +71,30 @@ describe("PinnedEditorLayout", () => {
     });
 
     test("arrow keys on the handle resize it; double-click resets to content-sized", () => {
-        localStorage.setItem(splitStorageKey("s-k"), "0.5");
+        seed("s-k", 0.5);
         mount("s-k");
         const handle = screen.getByRole("separator");
         fireEvent.keyDown(handle, { key: "ArrowUp" });
         expect(screen.getByTestId("memory-pinned-top").style.height).toBe("45%");
-        expect(localStorage.getItem(splitStorageKey("s-k"))).toBe("0.45");
+        expect(splitOf("s-k")).toBe(0.45);
 
         fireEvent.dblClick(handle);
         expect(screen.getByTestId("memory-pinned-top").style.height).toBe("");
-        expect(localStorage.getItem(splitStorageKey("s-k"))).toBeNull();
+        expect(splitOf("s-k")).toBeUndefined();
     });
 
     test("ignores a corrupt or out-of-range stored split", () => {
-        localStorage.setItem(splitStorageKey("bad"), "7");
+        seed("bad", 7);
         expect(loadStoredSplit("bad")).toBeNull();
-        localStorage.setItem(splitStorageKey("bad"), "nope");
+        seed("bad", Number("nope"));
         expect(loadStoredSplit("bad")).toBeNull();
+    });
+
+    test("reads the splits an older version kept in the browser until the setting has any", () => {
+        fakePrefs.resetSettingPrefsForTests();
+        localStorage.setItem("memoryEditor:split:old-surface", "0.4");
+        expect(loadStoredSplit("old-surface")).toBe(0.4);
+        localStorage.clear();
     });
 });
 

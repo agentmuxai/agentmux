@@ -16,6 +16,66 @@ use super::layout_helpers::{
 use super::redock_origin::{self, Resolution};
 use super::reducer_helpers::{dispatch_to_reducer, publish_events};
 
+/// The arguments of `TearOffBlock`, in the order the renderer sends them.
+struct TearOffArgs {
+    block_id: String,
+    source_tab_id: String,
+    source_ws_id: String,
+    auto_close: bool,
+    /// Optional: the pane's whole tab stack, in order, `block_id` being its
+    /// visible tab. Absent (a single block, or one pane tab's pill) → just
+    /// `block_id`. Dragging a pane by its header sends it, so no tab is left
+    /// behind (RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19.md).
+    members: Vec<String>,
+}
+
+fn tear_off_args(args: &[serde_json::Value]) -> Result<TearOffArgs, String> {
+    Ok(TearOffArgs {
+        block_id: service::get_arg(args, 0)?,
+        source_tab_id: service::get_arg(args, 1)?,
+        source_ws_id: service::get_arg(args, 2)?,
+        auto_close: service::get_arg(args, 3).unwrap_or(true),
+        members: service::get_optional_arg(args, 4).unwrap_or(None).unwrap_or_default(),
+    })
+}
+
+/// Auto-close an empty source tab. Route through the reducer
+/// (DeleteTab cascade is built in; the tab has no blocks
+/// at this point — we just moved the only one out). Skip
+/// when source workspace would become empty.
+async fn close_source_tab_if_empty(state: &AppState, source_tab_id: &str, source_ws_id: &str) {
+    let store = &state.mstore;
+    let should_close = match store.must_get::<Tab>(source_tab_id) {
+        Ok(t) => t.blockids.is_empty(),
+        Err(_) => false,
+    };
+    if !should_close {
+        return;
+    }
+    let total_tabs = match store.must_get::<Workspace>(source_ws_id) {
+        Ok(ws) => ws.tabids.len() + ws.pinnedtabids.len(),
+        Err(_) => 0,
+    };
+    if total_tabs > 1 {
+        tracing::info!(source_tab = %source_tab_id, "[dnd:svc] auto-closing empty source tab after TearOffBlock");
+        let close_events = dispatch_to_reducer(
+            state,
+            agentmux_common::ipc::Command::DeleteTab {
+                workspace_id: source_ws_id.to_string(),
+                tab_id: source_tab_id.to_string(),
+                // Auto-close already gated on
+                // total_tabs > 1.
+                force: false,
+            },
+        )
+        .await;
+        for ev in &close_events {
+            let _ = crate::persist_subscriber::apply_event_to_mstore(ev, store);
+        }
+        publish_events(state, &close_events);
+    }
+}
+
 // Phase E.5.5 — TearOffBlock migrated to saga (reducer-state
 // portion: CreateWorkspace + CreateTab + MoveBlock). Layout
 // tree setup on the new tab + queueing the source tab's
@@ -28,26 +88,10 @@ use super::reducer_helpers::{dispatch_to_reducer, publish_events};
 // gap (see saga-coordinator-location-analysis-2026-04-30.md
 // §4.2).
 pub(crate) async fn handle_tear_off_block(state: &AppState, call: &WebCallType) -> WebReturnType {
-    let store = &state.mstore;
-    let args = &call.args;
-    let block_id: String = match service::get_arg(args, 0) {
-        Ok(v) => v,
+    let TearOffArgs { block_id, source_tab_id, source_ws_id, auto_close, members } = match tear_off_args(&call.args) {
+        Ok(a) => a,
         Err(e) => return WebReturnType::error(e),
     };
-    let source_tab_id: String = match service::get_arg(args, 1) {
-        Ok(v) => v,
-        Err(e) => return WebReturnType::error(e),
-    };
-    let source_ws_id: String = match service::get_arg(args, 2) {
-        Ok(v) => v,
-        Err(e) => return WebReturnType::error(e),
-    };
-    let auto_close: bool = service::get_arg(args, 3).unwrap_or(true);
-    // Optional: the pane's whole tab stack, in order, `block_id` being its
-    // visible tab. Absent (a single block, or one pane tab's pill) → just
-    // `block_id`. Dragging a pane by its header sends it, so no tab is left
-    // behind (RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19.md).
-    let members: Vec<String> = service::get_optional_arg(args, 4).unwrap_or(None).unwrap_or_default();
     let order = crate::sagas::tear_off_block::tear_off_order(&block_id, &members);
     tracing::info!(block_id = %block_id, members = order.len(), source_tab = %source_tab_id, source_ws = %source_ws_id, "[dnd:svc] TearOffBlock via saga");
     // Read before the leaf leaves the tree: where a redock by the button puts the pane back.
@@ -62,17 +106,8 @@ pub(crate) async fn handle_tear_off_block(state: &AppState, call: &WebCallType) 
     .await;
     let (new_ws_oid, new_tab_oid) = match saga_result {
         Ok(value) => {
-            let new_ws_oid = value
-                .get("new_workspace_id")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string();
-            let new_tab_oid = value
-                .get("new_tab_id")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string();
-            (new_ws_oid, new_tab_oid)
+            let id_of = |key: &str| value.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+            (id_of("new_workspace_id"), id_of("new_tab_id"))
         }
         Err(reason) => return WebReturnType::error(reason),
     };
@@ -96,40 +131,8 @@ pub(crate) async fn handle_tear_off_block(state: &AppState, call: &WebCallType) 
             tracing::warn!(source_tab = %source_tab_id, block = %member, "TearOffBlock: source layout delete-action enqueue failed: {}", e);
         }
     }
-
-    // Auto-close empty source tab. Route through the reducer
-    // (DeleteTab cascade is built in; the tab has no blocks
-    // at this point — we just moved the only one out). Skip
-    // when source workspace would become empty.
     if auto_close {
-        let should_close = match store.must_get::<Tab>(&source_tab_id) {
-            Ok(t) => t.blockids.is_empty(),
-            Err(_) => false,
-        };
-        if should_close {
-            let total_tabs = match store.must_get::<Workspace>(&source_ws_id) {
-                Ok(ws) => ws.tabids.len() + ws.pinnedtabids.len(),
-                Err(_) => 0,
-            };
-            if total_tabs > 1 {
-                tracing::info!(source_tab = %source_tab_id, "[dnd:svc] auto-closing empty source tab after TearOffBlock");
-                let close_events = dispatch_to_reducer(
-                    state,
-                    agentmux_common::ipc::Command::DeleteTab {
-                        workspace_id: source_ws_id.clone(),
-                        tab_id: source_tab_id.clone(),
-                        // Auto-close already gated on
-                        // total_tabs > 1.
-                        force: false,
-                    },
-                )
-                .await;
-                for ev in &close_events {
-                    let _ = crate::persist_subscriber::apply_event_to_mstore(ev, store);
-                }
-                publish_events(state, &close_events);
-            }
-        }
+        close_source_tab_if_empty(state, &source_tab_id, &source_ws_id).await;
     }
 
     let updates = torn_off_updates(state, &source_tab_id, &source_ws_id, &new_ws_oid);
@@ -1279,5 +1282,44 @@ mod tests {
             assert!(updates.iter().any(|u| u.otype == OTYPE_TAB && &u.oid == tab), "a tab update for {tab}");
             assert!(updates.iter().any(|u| u.otype == OTYPE_LAYOUT), "layout updates come with them");
         }
+    }
+
+    /// A tab with one block, in workspace `ws_id`.
+    async fn lone_block_tab(state: &AppState, ws_id: &str) -> (String, String) {
+        let tab = new_tab(state, ws_id).await;
+        let block = dispatch_apply(state, Command::CreateBlock { tab_id: tab.clone(), meta: serde_json::Value::Null })
+            .await
+            .iter()
+            .find_map(|e| match e {
+                Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
+                _ => None,
+            })
+            .unwrap();
+        (tab, block)
+    }
+
+    // Tearing off the only block of a tab closes that tab when its workspace keeps another one, and leaves it when
+    // it would be the workspace's last.
+    #[tokio::test]
+    async fn tearing_off_the_only_block_of_a_tab_closes_that_tab_unless_it_is_the_last() {
+        let state = test_state();
+        let (ws_id, kept_tab, ..) = two_tab_pane_and_a_neighbour(&state).await;
+        let (lone_tab, lone_block) = lone_block_tab(&state, &ws_id).await;
+        tear_off(&state, &lone_block, &lone_tab, &ws_id).await;
+        let tabs = state.srv_state.lock().await.workspaces[&ws_id].tab_ids.clone();
+        assert!(tabs.contains(&kept_tab) && !tabs.contains(&lone_tab), "the emptied tab was closed: {tabs:?}");
+
+        let only_ws = dispatch_apply(&state, Command::CreateWorkspace { name: "only".into() })
+            .await
+            .iter()
+            .find_map(|e| match e {
+                Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let (last_tab, last_block) = lone_block_tab(&state, &only_ws).await;
+        tear_off(&state, &last_block, &last_tab, &only_ws).await;
+        let tabs = state.srv_state.lock().await.workspaces[&only_ws].tab_ids.clone();
+        assert!(tabs.contains(&last_tab), "the workspace's last tab stays: {tabs:?}");
     }
 }

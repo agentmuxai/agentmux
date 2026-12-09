@@ -59,6 +59,31 @@ impl Store {
         conversation_of(&conn, conversation, &ChatPrincipal { kind, id, name: String::new() })
     }
 
+    /// The id of the newest message of a conversation that the home has (one that is `delivered`: not one of this machine's own still waiting for the
+    /// home, or that failed), for a copy that asks its home for what came after it.
+    pub fn chat_last_message_id(&self, conversation: &str) -> Result<Option<String>, ChatError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn
+            .query_row("SELECT id FROM chat_message WHERE conversation = ?1 AND state = 'delivered' ORDER BY seq DESC LIMIT 1", params![conversation], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// The copies this machine keeps: each conversation and the install that is its home.
+    pub fn chat_copies(&self) -> Result<Vec<(String, String)>, ChatError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare("SELECT id, home_instance FROM chat_conversation WHERE home_instance <> '' ORDER BY id ASC")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Let go of a copy whose home says it is not kept for this machine any more. Only the copy of that home: a conversation of this machine's own
+    /// is never dropped this way.
+    pub fn chat_copy_drop(&self, conversation: &str, home: &str) -> Result<bool, ChatError> {
+        let conn = self.conn().lock().unwrap();
+        let gone = conn.execute("DELETE FROM chat_conversation WHERE id = ?1 AND home_instance = ?2 AND home_instance <> ''", params![conversation, home])?;
+        Ok(gone > 0)
+    }
+
     /// Whether another machine has a part in a conversation: it is a copy of one, or a person of another machine is in it.
     pub fn chat_is_shared(&self, conversation: &str) -> Result<bool, ChatError> {
         let conn = self.conn().lock().unwrap();
@@ -129,10 +154,24 @@ impl Store {
         Ok(Some(conversation_of(&conn, &mirror.id, me)?))
     }
 
+    /// Whether `who` may read the file `hash`: it is attached to a message of a conversation they are in, after the point they joined at (the rule reads and syncs use), and not deleted.
+    pub fn chat_file_visible(&self, hash: &str, who: &ChatPrincipal) -> Result<bool, ChatError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM chat_attachment a
+                              JOIN chat_message m ON m.id = a.message
+                              JOIN chat_member cm ON cm.conversation = m.conversation
+                             WHERE a.hash = ?1 AND cm.kind = ?2 AND cm.id = ?3 AND m.seq > cm.join_seq)",
+            params![hash, who.kind.as_str(), who.id],
+            |r| r.get::<_, bool>(0),
+        )?)
+    }
+
     /// Where a message is now, for one of this machine's own messages waiting on its home.
     pub fn chat_message_state_set(&self, message_id: &str, state: ChatMessageState) -> Result<ChatMessage, ChatError> {
         let conn = self.conn().lock().unwrap();
-        conn.execute("UPDATE chat_message SET state = ?2 WHERE id = ?1", params![message_id, state.as_str()])?;
+        // Once one machine took a message it is delivered: another machine of the same person that does not answer (a direct message goes to each) does not undo that.
+        conn.execute("UPDATE chat_message SET state = ?2 WHERE id = ?1 AND (state != 'delivered' OR ?2 = 'delivered')", params![message_id, state.as_str()])?;
         message_by_id(&conn, message_id)
     }
 

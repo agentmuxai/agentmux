@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/app/store/ui-pref", async () => (await import("@/app/store/ui-pref-test-utils")).fakeUiPref());
+
+import * as prefs from "@/app/store/ui-pref";
 import { loadLastRuntime, storeLastRuntime } from "./runtime-choice";
+
+const fake = prefs as unknown as ReturnType<typeof import("@/app/store/ui-pref-test-utils").fakeUiPref>;
 
 function stubStorage(initial: Record<string, string> = {}) {
     const data = { ...initial };
@@ -13,7 +19,10 @@ function stubStorage(initial: Record<string, string> = {}) {
     return data;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+    vi.unstubAllGlobals();
+    fake.resetSettingPrefsForTests();
+});
 
 describe("the remembered runtime", () => {
     it("is none until the person has chosen", () => {
@@ -27,6 +36,15 @@ describe("the remembered runtime", () => {
         expect(loadLastRuntime()).toBe("host");
         storeLastRuntime("container");
         expect(loadLastRuntime()).toBe("container");
+    });
+
+    it("keeps it in the agentcreate:lastruntime setting, and reads what an older version kept in the browser", () => {
+        const data = stubStorage({ "agentCreate:lastRuntime": "container" });
+        expect(loadLastRuntime()).toBe("container");
+        storeLastRuntime("host");
+        expect(fake.fakeSettings()["agentcreate:lastruntime"]).toBe("host");
+        expect(data["agentCreate:lastRuntime"]).toBe("container");
+        expect(loadLastRuntime()).toBe("host");
     });
 
     it("ignores a stored value that is not a runtime", () => {

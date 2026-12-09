@@ -13,6 +13,7 @@
  * spawn" so the operator can give it a real one.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { Show, type JSX } from "solid-js";
 
 import { CloseButton } from "@/app/element/ui";
@@ -43,7 +44,7 @@ export const AgentSeatPanel = (props: AgentSeatPanelProps): JSX.Element => {
                 <Show when={props.onClose}>
                     {(close) => (
                         <div class="agent-primitive-modal-actions">
-                            <CloseButton text="Close" onClick={() => close()()} />
+                            <CloseButton text={t("agentSeatPanel.close")} onClick={() => close()()} />
                         </div>
                     )}
                 </Show>

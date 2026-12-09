@@ -102,6 +102,35 @@ pub struct MuxBusStatusResp {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub login_error: Option<String>,
+    /// Which AgentMux Cloud gateway this srv uses and what is pending (`cloud:gateway`). Always present from this srv.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub gateway: Option<MuxBusGatewayStatus>,
+}
+
+/// The AgentMux Cloud gateway in use (`cloud:gateway`, `muxbus::gateway`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+#[serde(rename_all = "camelCase")]
+pub struct MuxBusGatewayStatus {
+    /// `production`, `staging` or the gateway's host name.
+    pub label: String,
+    /// The relay REST base in use.
+    pub base: String,
+    /// Where the gateway came from: `environment variable`, `setting` or `default`.
+    pub source: String,
+    /// The setting names another gateway than the one in use; it applies when AgentMux starts again.
+    pub pending_restart: bool,
+    /// Why the setting's text is not a gateway (production is used).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refused: Option<String>,
+}
+
+/// The gateway as `muxbus.status` reports it.
+fn gateway_status() -> Option<MuxBusGatewayStatus> {
+    let s = crate::muxbus::gateway::status();
+    Some(MuxBusGatewayStatus { label: s.label, base: s.base, source: s.source.as_str().to_string(), pending_restart: s.pending_restart, refused: s.refused })
 }
 
 /// Empty request shapes for `muxbus.login.cancel`, `muxbus.status` and
@@ -191,7 +220,7 @@ fn cloud_config(discovered: Option<crate::muxbus::discovery::CloudSettings>, res
         None => MuxBusCloudConfigResp {
             source: MuxBusCloudConfigSource::Default,
             api: rest_base,
-            ws: crate::muxbus::cloud_subscriber::MUXBUS_WS_URL.to_string(),
+            ws: crate::muxbus::discovery::fallback_ws_url(),
             console: String::new(),
             cognito_domain: String::new(),
             client_id: String::new(),
@@ -423,6 +452,7 @@ async fn credential_status(state: &AppState) -> Result<MuxBusStatusResp, String>
             delivery: Some(crate::muxbus::delivery_status::status()),
             login_state: String::new(),
             login_error: None,
+            gateway: gateway_status(),
         };
         return Ok(resp);
     }
@@ -446,6 +476,7 @@ async fn credential_status(state: &AppState) -> Result<MuxBusStatusResp, String>
                 delivery: Some(crate::muxbus::delivery_status::status()),
                 login_state: String::new(),
                 login_error: None,
+                gateway: gateway_status(),
             };
             Ok(resp)
         }
@@ -460,6 +491,7 @@ async fn credential_status(state: &AppState) -> Result<MuxBusStatusResp, String>
                 delivery: Some(crate::muxbus::delivery_status::status()),
                 login_state: String::new(),
                 login_error: None,
+                gateway: gateway_status(),
             };
             Ok(resp)
         }
@@ -478,6 +510,7 @@ async fn credential_status(state: &AppState) -> Result<MuxBusStatusResp, String>
                 delivery: Some(crate::muxbus::delivery_status::status()),
                 login_state: String::new(),
                 login_error: None,
+                gateway: gateway_status(),
             })
         }
     }

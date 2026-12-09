@@ -18,6 +18,7 @@
 
 import { Show, createEffect, createMemo, createSignal, untrack, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui/Button";
+import { t } from "@/app/i18n/i18n";
 import { Tag } from "@/app/element/ui/Tag";
 import type { MessageOrigin } from "@/types/rpc/MessageOrigin";
 import { AttachmentStrip } from "../attachments/AttachmentStrip";
@@ -143,7 +144,7 @@ function NoteVariant(props: { node: SystemNoteNode }): JSX.Element {
             <span class="agent-origin__text">{props.node.text}</span>
             <Show when={long()}>
                 <Button variant="link" class="agent-origin__more" onClick={() => setOpen(!open())}>
-                    {open() ? "Show less" : "Show more"}
+                    {open() ? t("originContainer.showLess") : t("originContainer.showMore")}
                 </Button>
             </Show>
         </div>
@@ -194,7 +195,7 @@ function JektVariant(props: {
                 <>
                     <span class="agent-origin__label agent-origin__peer">
                         <i class={`fa-solid fa-${incoming() ? "arrow-down-long" : "arrow-up-long"}`} aria-hidden="true" />{" "}
-                        {incoming() ? `Jekt from ${jektSenderLabel(props.node.from)}` : `Jekt to ${props.node.to}`}
+                        {incoming() ? t("originContainer.jektFrom", { sender: jektSenderLabel(props.node.from) }) : t("originContainer.jektTo", { to: props.node.to })}
                     </span>
                     <JektTags node={props.node} />
                 </>
@@ -211,7 +212,7 @@ function JektVariant(props: {
                     </div>
                     <JektMeta node={props.node} />
                     <details class="agent-origin-raw">
-                        <summary>Raw payload</summary>
+                        <summary>{t("messagesPanel.raw")}</summary>
                         <div class="agent-origin-raw-body" ref={handoff}>
                             <PreviewLines doc={rawPayload()} />
                         </div>

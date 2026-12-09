@@ -76,6 +76,7 @@ if (import.meta.env.DEV) checkSeparatorParity();
 // tailwindsetup.css should come *after* app.scss (don't remove the newline above otherwise prettier will reorder these imports)
 import "../tailwindsetup.css";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 
 const dlog = debugLog("wave:app");
 const focusLog = debugLog("wave:focus");
@@ -444,7 +445,7 @@ const AppInner = () => {
                 <div class="flex flex-col w-full h-full">
                     <AppBackground />
                     <Show when={shellState() === "invalid"}>
-                        <CenteredDiv>invalid configuration, client or window was not loaded</CenteredDiv>
+                        <CenteredDiv>{t("appShell.invalidConfig")}</CenteredDiv>
                     </Show>
                 </div>
             }

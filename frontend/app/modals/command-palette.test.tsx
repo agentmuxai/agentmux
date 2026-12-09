@@ -40,6 +40,7 @@ vi.mock("@/app/store/command-registry", () => ({
     commandRegistry: { all: () => h.commands },
     isCommandAvailable: (c: { requires?: string }) => c.requires == null || h.caps[c.requires] === true,
 }));
+vi.mock("@/app/store/ui-pref", async () => (await import("@/app/store/ui-pref-test-utils")).fakeUiPref());
 vi.mock("./palette-agents", () => ({ usePaletteAgents: () => () => h.agents }));
 vi.mock("@/app/store/keymodel", () => ({ disableGlobalKeybindings: () => {}, enableGlobalKeybindings: () => {} }));
 vi.mock("@/app/keybindings", () => ({

@@ -12,6 +12,7 @@
 // Any other tab only gets the status bar's offer to reload.
 
 import { createSignal, untrack } from "solid-js";
+import { probeServerVersion, type Probe } from "./headless-upgrade-probe";
 import { freshSrvVersion, srvInfo, srvLinkDown, UI_VERSION } from "./srv-info";
 
 const KEY = "amx-upgrade-started";
@@ -102,25 +103,61 @@ function underwayState(state: string | undefined): boolean {
     return state === "waiting" || state === "restarting";
 }
 
+/** How long the new version may answer the health route while this page's own connection still has not said so, before the page says
+ *  it was signed out by the upgrade (a session that survives reconnects within a few seconds). */
+export const SIGNED_OUT_AFTER_MS = 8_000;
+/** How long the cover waits for the new version before it says what it knows and offers Reload. */
+export const GIVE_UP_AFTER_MS = 120_000;
+/** How often the health route is asked while the cover is up. */
+const PROBE_EVERY_MS = 2_000;
+
 /** What the overlay shows; `hidden` when this tab has no upgrade to show. */
 export type View =
     | { kind: "hidden" }
-    | { kind: "upgrading"; to: string; step: "waiting" | "stopping" | "starting" }
+    | { kind: "upgrading"; to: string; step: "waiting" | "stopping" | "starting" | "answering"; platform: string }
+    /** The new version answers but this page is not signed in to it: sign in again. */
+    | { kind: "signed-out"; to: string }
+    /** The new version has not taken this page over in the time allowed: what is known, and Reload. */
+    | { kind: "stalled"; to: string; answering: string | null }
     | { kind: "rolled-back"; from: string; to: string; reason: string | null };
 
+/** Where the wait stands: how long the cover has been up, and how long the new version has answered the health route
+ *  without this page's own connection saying so (0 when it has not). */
+export type Waited = { coverMs: number; answeringMs: number; answering: string | null };
+
+const [probe, setProbe] = createSignal<Probe | null>(null);
+const [coverSince, setCoverSince] = createSignal<number | null>(null);
+const [answeringSince, setAnsweringSince] = createSignal<number | null>(null);
+const [nowMs, setNowMs] = createSignal(Date.now());
+
 /** The overlay's one line about where the upgrade is, as a key of the dictionary (`headlessUpgrade.step.<this>`). */
-export function stepOf(state: string | undefined, linkDown: boolean): "waiting" | "stopping" | "starting" {
+export function stepOf(state: string | undefined, linkDown: boolean, newAnswering = false): "waiting" | "stopping" | "starting" | "answering" {
     if (state === "waiting") return "waiting";
+    if (newAnswering) return "answering";
     if (state === "restarting" && !linkDown) return "stopping";
     return "starting";
 }
 
-export function viewOf(s: Started | null, outcome: Outcome | null, state: string | undefined, linkDown: boolean, reason: string | null): View {
+export function viewOf(
+    s: Started | null,
+    outcome: Outcome | null,
+    state: string | undefined,
+    linkDown: boolean,
+    reason: string | null,
+    waited: Waited = { coverMs: 0, answeringMs: 0, answering: null },
+    platform = "",
+): View {
     if (!s) return { kind: "hidden" };
     if (outcome?.kind === "rolled-back") return { kind: "rolled-back", from: outcome.from, to: outcome.to, reason };
     // While the server still waits for agents the status bar's panel (with its Cancel) is the place; the page is covered
     // from the moment the server is restarting until the new connection's answer decides (a reload, or the rollback note).
-    if (state === "restarting" || s.phase === "down" || (linkDown && s.phase === "restarting")) return { kind: "upgrading", to: s.to, step: stepOf(state, linkDown) };
+    if (state === "restarting" || s.phase === "down" || (linkDown && s.phase === "restarting")) {
+        // The new version answers the public route, yet this page's own connection has not joined it: the sign-in did not survive.
+        if (waited.answeringMs >= SIGNED_OUT_AFTER_MS) return { kind: "signed-out", to: s.to };
+        // Never waits for ever: after the time allowed it says what it knows.
+        if (waited.coverMs >= GIVE_UP_AFTER_MS) return { kind: "stalled", to: s.to, answering: waited.answering };
+        return { kind: "upgrading", to: s.to, step: stepOf(state, linkDown, waited.answering === s.to), platform };
+    }
     return { kind: "hidden" };
 }
 
@@ -129,7 +166,62 @@ export function viewOf(s: Started | null, outcome: Outcome | null, state: string
 export function upgradeView(state: string | undefined, reason: string | null): View {
     const s = started();
     const outcome = s ? outcomeOf(s, freshSrvVersion(), underwayState(state)) : null;
-    return viewOf(s, outcome, state, srvLinkDown(), reason);
+    const now = nowMs();
+    const answering = probe()?.version ?? null;
+    const waited: Waited = {
+        coverMs: coverSince() === null ? 0 : now - (coverSince() as number),
+        answeringMs: answeringSince() === null ? 0 : now - (answeringSince() as number),
+        answering,
+    };
+    return viewOf(s, outcome, state, srvLinkDown(), reason, waited, srvInfo()?.platform ?? "");
+}
+
+/** What one health answer changes: when the new version was first seen answering while this page's own connection has not said
+ *  so (`answeringSince`), and what it said. Pure in what it is given, for the tests. */
+export function noteProbe(p: Probe, now: number): void {
+    setProbe(p);
+    const to = untrack(started)?.to;
+    const connected = untrack(freshSrvVersion) === to;
+    if (to !== undefined && p.version === to && !connected) {
+        if (untrack(answeringSince) === null) setAnsweringSince(now);
+    } else {
+        setAnsweringSince(null);
+    }
+    setNowMs(now);
+}
+
+/**
+ * While the cover is up: asks the server's public health route every couple of seconds (the sign-in is not needed for it) and
+ * keeps the clock the overlay judges its waiting by. Returns the function that stops it. The cover's start is when this is called.
+ */
+export function startWatching(doProbe: () => Promise<Probe> = () => probeServerVersion(), every = PROBE_EVERY_MS): () => void {
+    setCoverSince(Date.now());
+    let stopped = false;
+    // One request at a time: a probe still pending when the next tick comes is not asked again.
+    let inFlight = false;
+    const tick = () => {
+        if (stopped) return;
+        // The clock the waiting is judged by moves with every tick, whether or not a probe has answered.
+        setNowMs(Date.now());
+        if (inFlight) return;
+        inFlight = true;
+        void doProbe()
+            .then((p) => {
+                if (!stopped) noteProbe(p, Date.now());
+            })
+            .finally(() => {
+                inFlight = false;
+            });
+    };
+    tick();
+    const id = setInterval(tick, every);
+    return () => {
+        stopped = true;
+        clearInterval(id);
+        setCoverSince(null);
+        setAnsweringSince(null);
+        setProbe(null);
+    };
 }
 
 /**

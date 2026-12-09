@@ -8,6 +8,14 @@
 //! One row per locally-registered agent_id — distinct from the single
 //! account-level db_muxbus_credentials singleton (muxbus.rs), which stores
 //! the human's PKCE login used only to provision these.
+//!
+//! The Cognito app client behind those rows is ACCOUNT-scoped, not per
+//! agent: `/agents/provision` returns the same client_id/client_secret for
+//! every agent of an account. Cognito bills every `client_credentials`
+//! request, so the access token is cached against that client, not against
+//! an agent: a lookup reads whichever of the client's rows holds it, and a
+//! fetch is written to all of them. One token per account per token
+//! lifetime.
 
 use rusqlite::params;
 
@@ -19,8 +27,9 @@ pub struct AgentCredential {
     pub client_id: String,
     pub client_secret: String,
     pub token_endpoint: String,
-    /// Cached client_credentials access token — separate from client_secret
-    /// so a fresh token fetch doesn't require re-provisioning.
+    /// The account client's cached client_credentials access token — shared
+    /// by every agent of the account, and separate from client_secret so a
+    /// fresh token fetch doesn't require re-provisioning.
     pub access_token: String,
     pub expires_at: i64,
 }
@@ -42,35 +51,71 @@ fn scoped_key(agent_id: &str) -> String {
     format!("{}{}", super::muxbus::current_agent_credential_prefix(), agent_id.to_lowercase())
 }
 
+/// The cached token of one account client, from whichever of its agent rows
+/// holds it: every agent of the account shares the client, so any of them may
+/// be the one that fetched it. The freshest copy wins.
+fn cached_client_token(conn: &rusqlite::Connection, client_id: &str) -> Result<Option<(String, i64)>, StoreError> {
+    if client_id.is_empty() {
+        return Ok(None);
+    }
+    let mut stmt = conn.prepare(
+        "SELECT access_token, expires_at FROM db_agent_credentials
+         WHERE client_id = ?1 AND access_token <> ''
+         ORDER BY expires_at DESC LIMIT 1",
+    )?;
+    match stmt.query_row(params![client_id], |row| Ok((row.get(0)?, row.get(1)?))) {
+        Ok(token) => Ok(Some(token)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
 impl Store {
+    /// The credential provisioned for `agent_id`, carrying its account
+    /// client's cached access token when one has been fetched (by this agent
+    /// or by any other agent of the same account).
     pub fn agent_credential_load(&self, agent_id: &str) -> Result<Option<AgentCredential>, StoreError> {
         let key = scoped_key(agent_id);
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT client_id, client_secret, token_endpoint, access_token, expires_at
+            "SELECT client_id, client_secret, token_endpoint
              FROM db_agent_credentials WHERE agent_id = ?1",
         )?;
-        match stmt.query_row(params![key], |row| {
+        let mut cred = match stmt.query_row(params![key], |row| {
             Ok(AgentCredential {
                 client_id: row.get(0)?,
                 client_secret: row.get(1)?,
                 token_endpoint: row.get(2)?,
-                access_token: row.get(3)?,
-                expires_at: row.get(4)?,
+                ..Default::default()
             })
         }) {
-            Ok(c) => {
-                crate::backend::transcript::withhold_sources::agent_relay_credential(agent_id, &c.client_secret, &c.access_token, c.expires_at);
-                Ok(Some(c))
-            }
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-            Err(e) => Err(e.into()),
+            Ok(c) => c,
+            Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        // The token belongs to the account client, not to this agent's row:
+        // read it through client_id, so an agent provisioned after the fetch
+        // reuses it instead of minting another (billed) Cognito token.
+        if let Some((access_token, expires_at)) = cached_client_token(&conn, &cred.client_id)? {
+            cred.access_token = access_token;
+            cred.expires_at = expires_at;
         }
+        crate::backend::transcript::withhold_sources::agent_relay_credential(
+            agent_id,
+            &cred.client_secret,
+            &cred.access_token,
+            cred.expires_at,
+        );
+        Ok(Some(cred))
     }
 
-    /// Save a newly-provisioned client_id/client_secret (access_token/expires_at
-    /// left at their defaults — the caller fetches a token separately via
-    /// agent_credential_save_token).
+    /// Save a newly-provisioned client_id/client_secret (access_token/
+    /// expires_at left at their defaults — the caller fetches a token
+    /// separately via agent_credential_save_token). A token this row held is
+    /// cleared when the (re)provisioning names a DIFFERENT client, so a token
+    /// minted from the old client cannot be served under the new one; the
+    /// same client again keeps it. Another agent's row of the account client
+    /// keeps its copy either way.
     pub fn agent_credential_save(
         &self,
         agent_id: &str,
@@ -88,15 +133,18 @@ impl Store {
              ON CONFLICT(agent_id) DO UPDATE SET
                  client_id = excluded.client_id,
                  client_secret = excluded.client_secret,
-                 token_endpoint = excluded.token_endpoint",
+                 token_endpoint = excluded.token_endpoint,
+                 access_token = CASE WHEN client_id <> excluded.client_id THEN '' ELSE access_token END,
+                 expires_at = CASE WHEN client_id <> excluded.client_id THEN 0 ELSE expires_at END",
             params![key, client_id, client_secret, token_endpoint, agentmux_common::time::now_secs()],
         )?;
         Ok(())
     }
 
-    /// Cache a freshly-fetched client_credentials access token against an
-    /// already-provisioned agent. No-op if the agent has no row yet (the
-    /// caller should provision first).
+    /// Cache a freshly-fetched client_credentials access token against the
+    /// agent's ACCOUNT CLIENT — every agent row sharing that client_id gets
+    /// it, so the next agent to ask is served from this one fetch. No-op if
+    /// the agent has no row yet (the caller should provision first).
     pub fn agent_credential_save_token(
         &self,
         agent_id: &str,
@@ -107,33 +155,50 @@ impl Store {
         let key = scoped_key(agent_id);
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "UPDATE db_agent_credentials SET access_token = ?2, expires_at = ?3 WHERE agent_id = ?1",
+            "UPDATE db_agent_credentials SET access_token = ?2, expires_at = ?3
+             WHERE client_id <> ''
+               AND client_id = (SELECT client_id FROM db_agent_credentials WHERE agent_id = ?1)",
             params![key, access_token, expires_at],
         )?;
         Ok(())
     }
 
-    /// Clear a per-agent credential's cached access token (client_id/secret
-    /// are left intact — only the token is suspect). Used when the server
-    /// rejects a request with 401 despite our cached expires_at still
-    /// looking valid (revoked/rotated out-of-band): forces the next
-    /// ensure_agent_credential call to re-fetch via fetch_m2m_token instead
-    /// of retrying the exact same rejected token. No-op if the agent has no
-    /// row. reagentx P1 on PR #2342.
+    /// Clear the account client's cached access token (client_id/secret are
+    /// left intact — only the token is suspect), for every agent row sharing
+    /// it. Used when the server rejects a request with 401 despite our cached
+    /// expires_at still looking valid (revoked/rotated out-of-band): forces
+    /// the next ensure_agent_credential call to re-fetch via fetch_m2m_token
+    /// instead of retrying the exact same rejected token. No-op if the agent
+    /// has no row.
     pub fn agent_credential_invalidate_token(&self, agent_id: &str) -> Result<(), StoreError> {
         let key = scoped_key(agent_id);
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "UPDATE db_agent_credentials SET access_token = '', expires_at = 0 WHERE agent_id = ?1",
+            "UPDATE db_agent_credentials SET access_token = '', expires_at = 0
+             WHERE client_id <> ''
+               AND client_id = (SELECT client_id FROM db_agent_credentials WHERE agent_id = ?1)",
             params![key],
         )?;
         Ok(())
     }
 
-    /// Delete one agent's credential row outright — for a client the cloud
-    /// no longer recognizes (`invalid_client`), where keeping the
-    /// client_id/secret would only fail again. The next
-    /// `ensure_agent_credential` re-provisions it. No-op if there is no row.
+    /// Delete every agent row for one account client — for a client the cloud
+    /// no longer recognizes (`invalid_client`), which is dead for the whole
+    /// account, not just the agent whose fetch found out. One recovery
+    /// re-provisions every agent instead of one failing round trip each.
+    pub fn agent_credentials_delete_client(&self, client_id: &str) -> Result<usize, StoreError> {
+        if client_id.is_empty() {
+            return Ok(0);
+        }
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute("DELETE FROM db_agent_credentials WHERE client_id = ?1", params![client_id])?)
+    }
+
+    /// Delete one agent's credential row outright. Used when provisioning
+    /// itself was rejected, so this row is the only thing to drop; when a
+    /// stored client is dead, `agent_credentials_delete_client` removes every
+    /// row that names it. The next `ensure_agent_credential` re-provisions.
+    /// No-op if there is no row.
     /// docs/specs/SPEC_CLOUD_SETTINGS_DISCOVERY_2026_09_27.md §3.4.
     pub fn agent_credential_delete(&self, agent_id: &str) -> Result<(), StoreError> {
         let key = scoped_key(agent_id);
@@ -386,5 +451,113 @@ mod tests {
             ..Default::default()
         };
         assert!(!cred.is_valid());
+    }
+
+    // ── The token is cached against the ACCOUNT client, not the agent ──────
+    // `/agents/provision` returns one client for every agent of an account,
+    // and Cognito bills every token request, so all of its agents share one
+    // cached token instead of one fetch each.
+
+    #[test]
+    fn one_account_clients_token_is_shared_by_every_agent_of_the_account() {
+        let store = shared_store();
+        store.agent_credential_save("agentx", "client-1", "secret-1", "endpoint-1").unwrap();
+        let future = agentmux_common::time::now_secs() + 86_400;
+        store.agent_credential_save_token("agentx", "tok-shared", future).unwrap();
+
+        // A row provisioned after the fetch reads the client's token.
+        store.agent_credential_save("agenty", "client-1", "secret-1", "endpoint-1").unwrap();
+        let y = store.agent_credential_load("agenty").unwrap().unwrap();
+        assert_eq!(y.access_token, "tok-shared");
+        assert_eq!(y.expires_at, future);
+
+        // A refresh on either agent is the client's token for both.
+        let later = future + 60;
+        store.agent_credential_save_token("agenty", "tok-newer", later).unwrap();
+        assert_eq!(store.agent_credential_load("agentx").unwrap().unwrap().access_token, "tok-newer");
+    }
+
+    #[test]
+    fn saving_a_new_client_clears_that_rows_cached_token() {
+        let store = shared_store();
+        store.agent_credential_save("agentx", "client-1", "secret-1", "endpoint-1").unwrap();
+        store.agent_credential_save_token("agentx", "tok", agentmux_common::time::now_secs() + 3600).unwrap();
+
+        // Re-provisioned against a different client: the old client's token
+        // must not be served under the new one.
+        store.agent_credential_save("agentx", "client-2", "secret-2", "endpoint-2").unwrap();
+
+        let loaded = store.agent_credential_load("agentx").unwrap().unwrap();
+        assert_eq!(loaded.access_token, "");
+        assert_eq!(loaded.expires_at, 0);
+        assert_eq!(loaded.client_id, "client-2");
+    }
+
+    #[test]
+    fn saving_the_same_client_again_keeps_its_cached_token() {
+        let store = shared_store();
+        store.agent_credential_save("agentx", "client-1", "secret-1", "endpoint-1").unwrap();
+        let future = agentmux_common::time::now_secs() + 3600;
+        store.agent_credential_save_token("agentx", "tok", future).unwrap();
+
+        // The idempotent provisioning path names the same client again: the
+        // valid cached token must survive, not force a billed refetch.
+        store.agent_credential_save("agentx", "client-1", "secret-1", "endpoint-1").unwrap();
+
+        let loaded = store.agent_credential_load("agentx").unwrap().unwrap();
+        assert_eq!(loaded.access_token, "tok");
+        assert_eq!(loaded.expires_at, future);
+    }
+
+    #[test]
+    fn different_account_clients_do_not_share_a_token() {
+        let store = shared_store();
+        store.agent_credential_save("agentx", "client-1", "secret-1", "endpoint-1").unwrap();
+        store.agent_credential_save("agenty", "client-2", "secret-2", "endpoint-2").unwrap();
+        store.agent_credential_save_token("agentx", "tok-x", agentmux_common::time::now_secs() + 3600).unwrap();
+
+        assert_eq!(store.agent_credential_load("agenty").unwrap().unwrap().access_token, "");
+    }
+
+    #[test]
+    fn invalidating_a_token_clears_it_for_every_agent_of_the_client() {
+        let store = shared_store();
+        store.agent_credential_save("agentx", "client-1", "secret-1", "endpoint-1").unwrap();
+        store.agent_credential_save("agenty", "client-1", "secret-1", "endpoint-1").unwrap();
+        store.agent_credential_save_token("agentx", "tok", agentmux_common::time::now_secs() + 3600).unwrap();
+
+        store.agent_credential_invalidate_token("agenty").unwrap();
+
+        for agent in ["agentx", "agenty"] {
+            let loaded = store.agent_credential_load(agent).unwrap().unwrap();
+            assert_eq!(loaded.access_token, "", "{agent}");
+            assert_eq!(loaded.expires_at, 0, "{agent}");
+            // The provisioned identity survives: only the token was suspect.
+            assert_eq!(loaded.client_id, "client-1", "{agent}");
+        }
+    }
+
+    #[test]
+    fn deleting_a_client_removes_its_rows_in_every_channel_and_no_other_clients() {
+        let store = shared_store();
+        store.agent_credential_save("agentx", "client-1", "s", "e").unwrap();
+        store.agent_credential_save("agenty", "client-1", "s", "e").unwrap();
+        store.agent_credential_save("agentz", "client-2", "s", "e").unwrap();
+        {
+            let conn = store.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO db_agent_credentials (agent_id, client_id) VALUES ('local-main-x/agentx', 'client-1')",
+                [],
+            )
+            .unwrap();
+        }
+
+        assert_eq!(store.agent_credentials_delete_client("client-1").unwrap(), 3);
+
+        assert!(store.agent_credential_load("agentx").unwrap().is_none());
+        assert!(store.agent_credential_load("agenty").unwrap().is_none());
+        assert!(store.agent_credential_load("agentz").unwrap().is_some());
+        // An empty client id names nothing to drop.
+        assert_eq!(store.agent_credentials_delete_client("").unwrap(), 0);
     }
 }

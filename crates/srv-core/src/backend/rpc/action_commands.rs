@@ -427,6 +427,7 @@ pub const READ_ONLY: &[&str] = &[
     "bundle.validate",
     "chat.list",
     "chat.message",
+    "chat.people",
     "chat.presence",
     "chat.read",
     "chat.search",

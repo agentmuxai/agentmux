@@ -327,6 +327,7 @@ impl MspController {
         cmd.args(&cli_args);
         core::apply_working_dir(&mut cmd, &self.block_id, &working_dir, &env_vars);
         crate::backend::identity_spawn::record_process_spawn(&self.block_id, crate::backend::identity_spawn::SpawnPath::Acp, &env_vars);
+        super::launch_note::note(&self.block_id, &self.mstore, &env_vars, &working_dir);
         #[cfg(windows)]
         {
             cmd.no_window();

@@ -18,7 +18,6 @@ no-description	window:maxtabcachesize	nothing reads this setting, so there is no
 no-description	window:nativetitlebar	nothing reads this setting, so there is nothing to describe (see its schema-not-read entry)
 no-description	window:savelastwindow	nothing reads this setting, so there is nothing to describe (see its schema-not-read entry)
 no-description	window:showmenubar	nothing reads this setting, so there is nothing to describe (see its schema-not-read entry)
-no-description	window:zoom	nothing reads this setting, so there is nothing to describe (see its schema-not-read entry)
 schema-not-read	app:dismissarchitecturewarning	nothing reads it: only the schema, the template or the typed settings declare it. Wire it up or remove it (which settings exist is the owner's call)
 schema-not-read	conn:askbeforewshinstall	nothing reads it: only the schema, the template or the typed settings declare it. Wire it up or remove it (which settings exist is the owner's call)
 schema-not-read	conn:wshenabled	nothing reads it: only the schema, the template or the typed settings declare it. Wire it up or remove it (which settings exist is the owner's call)
@@ -34,4 +33,3 @@ schema-not-read	window:nativetitlebar	nothing reads it: only the schema, the tem
 schema-not-read	window:reducedmotion	nothing reads it: only the schema, the template or the typed settings declare it. Wire it up or remove it (which settings exist is the owner's call)
 schema-not-read	window:savelastwindow	nothing reads it: only the schema, the template or the typed settings declare it. Wire it up or remove it (which settings exist is the owner's call)
 schema-not-read	window:showmenubar	nothing reads it: only the schema, the template or the typed settings declare it. Wire it up or remove it (which settings exist is the owner's call)
-schema-not-read	window:zoom	nothing reads it: only the schema, the template or the typed settings declare it. Wire it up or remove it (which settings exist is the owner's call)

@@ -81,6 +81,9 @@ ViewerCanSendCommand {"device_id":"d1","can_send":false}
       "MuxBus sign-in"
     <div data-stand="MuxBusSignIn">
     <h3 data-stand="SectionHeader">
+      "AgentMux Cloud gateway"
+    <div data-stand="CloudGateway">
+    <h3 data-stand="SectionHeader">
       "Cloud presence"
     <div data-stand="CloudPresence">
     <h3 data-stand="SectionHeader">
@@ -173,6 +176,9 @@ store.set [{"device_id":"d1","device_name":"Pixel 9","created_ms":1799992800000,
     <h3 data-stand="SectionHeader">
       "MuxBus sign-in"
     <div data-stand="MuxBusSignIn">
+    <h3 data-stand="SectionHeader">
+      "AgentMux Cloud gateway"
+    <div data-stand="CloudGateway">
     <h3 data-stand="SectionHeader">
       "Cloud presence"
     <div data-stand="CloudPresence">
@@ -269,6 +275,9 @@ ViewerCanSendCommand {"device_id":"d1","can_send":true}
       "MuxBus sign-in"
     <div data-stand="MuxBusSignIn">
     <h3 data-stand="SectionHeader">
+      "AgentMux Cloud gateway"
+    <div data-stand="CloudGateway">
+    <h3 data-stand="SectionHeader">
       "Cloud presence"
     <div data-stand="CloudPresence">
     <h3 data-stand="SectionHeader">
@@ -364,6 +373,9 @@ ViewerCanSendCommand {"device_id":"d1","can_send":true}
       "MuxBus sign-in"
     <div data-stand="MuxBusSignIn">
     <h3 data-stand="SectionHeader">
+      "AgentMux Cloud gateway"
+    <div data-stand="CloudGateway">
+    <h3 data-stand="SectionHeader">
       "Cloud presence"
     <div data-stand="CloudPresence">
     <h3 data-stand="SectionHeader">
@@ -457,6 +469,9 @@ store.set [{"device_id":"d1","device_name":"Pixel 9","created_ms":1799992800000,
     <h3 data-stand="SectionHeader">
       "MuxBus sign-in"
     <div data-stand="MuxBusSignIn">
+    <h3 data-stand="SectionHeader">
+      "AgentMux Cloud gateway"
+    <div data-stand="CloudGateway">
     <h3 data-stand="SectionHeader">
       "Cloud presence"
     <div data-stand="CloudPresence">

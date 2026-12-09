@@ -8,6 +8,7 @@
  */
 
 import { createSignal, onMount, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 
 export function SaveAsInput(props: { onConfirm: (path: string) => void; onCancel: () => void }): JSX.Element {
     let inputRef: HTMLInputElement | undefined;
@@ -37,7 +38,7 @@ export function SaveAsInput(props: { onConfirm: (path: string) => void; onCancel
             ref={inputRef}
             class="editor-tab-saveas-input"
             data-raw-text-field="the Save As path box in the editor tab: it replaces the tab's name in place and ends on Enter, Escape or blur, not a form field"
-            aria-label="Save as path"
+            aria-label={t("editorSaveAs.aria")}
             type="text"
             value={value()}
             onInput={(e) => setValue(e.currentTarget.value)}
@@ -50,8 +51,8 @@ export function SaveAsInput(props: { onConfirm: (path: string) => void; onCancel
             }}
             onClick={(e) => e.stopPropagation()}
             onBlur={cancel}
-            placeholder="~/path/to/file.md"
-            title="Type a path and press Enter to save (Esc to cancel)"
+            placeholder={t("editorSaveAs.placeholder")}
+            title={t("editorSaveAs.tip")}
         />
     );
 }

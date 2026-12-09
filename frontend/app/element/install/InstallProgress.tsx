@@ -12,6 +12,7 @@
  * error line.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { createEffect, createSignal, on, Show, type JSX } from "solid-js";
 
 import { ErrorBanner } from "@/app/errors/ErrorBanner";
@@ -85,7 +86,7 @@ export const InstallProgress = (props: InstallProgressProps): JSX.Element => {
                     detailsOpenByKind.set(props.kind, isOpen);
                 }}
             >
-                <summary>Details</summary>
+                <summary>{t("installProgress.details")}</summary>
                 <div class="install-details-toolbar">
                     <Button
                         tone="quiet"
@@ -98,7 +99,7 @@ export const InstallProgress = (props: InstallProgressProps): JSX.Element => {
                             )
                         }
                     >
-                        Copy all
+                        {t("installProgress.copyAll")}
                     </Button>
                 </div>
                 <LogView

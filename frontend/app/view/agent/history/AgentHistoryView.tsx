@@ -44,6 +44,7 @@ import { useHistoryPaging } from "./history-paging";
 import { useHistoryPublishing } from "./history-publishing";
 import { createHistoryReader, type AgentHistoryViewProps } from "./history-reader-state";
 import { HistoryNavigator } from "./HistoryNavigator";
+import { t } from "@/app/i18n/i18n";
 
 export { HISTORY_PAGE, HISTORY_PUBLISH_MIN_INTERVAL_MS, type AgentHistoryViewProps } from "./history-reader-state";
 
@@ -64,7 +65,7 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
     return (
         <div class="agent-history-view" ref={(el) => (s.rootEl = el)}>
             <div class="agent-history-header">
-                <div class="agent-history-title">Agent History</div>
+                <div class="agent-history-title">{t("agentHistory.title")}</div>
                 <HistoryNavigator
                     agentId={props.agentId}
                     readBlockId={s.readBlockId}
@@ -80,7 +81,7 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
                 />
                 <Show when={s.stale()}>
                     <Button class="agent-history-jump-latest" onClick={() => void s.act.jumpToLatest()}>
-                        Newer turns — jump to latest
+                        {t("agentHistory.jumpLatest")}
                     </Button>
                 </Show>
                 <div class="agent-history-meta">

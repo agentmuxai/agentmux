@@ -143,6 +143,7 @@ pub(crate) fn fill_first(state: &AppState, space: &Space) -> Result<Option<(Stri
     let agent_actor = o.and_then(|o| o.names.first().cloned()).unwrap_or_default();
     let Some(filled) = prompt_match::fill_first(store, space, o, &found.row.id, &agent_actor)? else { return Ok(None) };
     let (st, sp, id, actor) = (state.clone(), space.clone(), filled.id.clone(), filled.actor.clone());
+    super::prompt_realm::note_filled(space, &filled.id);
     super::prompt_realm::arm(space, super::prompt_realm::commit_after(), move || record_realm(&st, &sp, &id, &actor));
     Ok(Some((filled.username, filled.password)))
 }
@@ -176,6 +177,15 @@ pub(crate) fn why_not(state: &AppState, block_id: &str, origin: &str, realm: &st
 pub(crate) fn refused(state: &AppState, space: &Space) -> Result<(), String> {
     let Some((owner, _)) = owner_of(state, &space.profile) else { return Ok(()) };
     signins::refused_shared(&state.identity_store, space, &owner)
+}
+
+/// The site refused the first-use login it was just given for `space` (a login that names no realm yet, which neither
+/// the profile's own nor a shared lookup by realm finds): it is marked like any refused login, and not offered again.
+pub(crate) fn refused_first(state: &AppState, space: &Space) -> Result<(), String> {
+    match super::prompt_realm::take_filled(space) {
+        Some(id) => signins::refused_by_id(&state.identity_store, &id, &space.origin),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]

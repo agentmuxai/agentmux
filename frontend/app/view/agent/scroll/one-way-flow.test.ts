@@ -605,6 +605,112 @@ describe("OneWayFlow", () => {
         }
     });
 
+    // `window:lighttabshow`: a pane that is already at its bottom reads layout only after the shown frame.
+    describe("shown again with its reads deferred", () => {
+        /** Count rect reads on every row: each is a layout read that forces the tab's style and layout. */
+        function countRects(m: Model): { n: () => number } {
+            let n = 0;
+            for (const r of m.rows) {
+                const read = r.el.getBoundingClientRect;
+                r.el.getBoundingClientRect = () => (n++, read());
+            }
+            return { n: () => n };
+        }
+        /** The shown frame has been drawn: the frame callbacks ran, then the timer after them. */
+        function afterShownFrame(): void {
+            runFrames(2);
+            vi.advanceTimersByTime(0);
+        }
+        beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+        afterEach(() => vi.useRealTimers());
+
+        it("reads no layout in the call, and takes its baseline after the shown frame", () => {
+            const { m, flow, fire } = setup();
+            flow.setHidden(true);
+            flow.setHidden(false);
+            const rects = countRects(m);
+            const scroller = m.scroller;
+            const before = m.writes.length;
+            flow.settleOnShow({ deferReads: true });
+            expect(rects.n()).toBe(0);
+            expect(m.writes.length).toBe(before);
+            afterShownFrame();
+            expect(rects.n()).toBe(m.rows.length); // the baseline, once
+            expect(m.top).toBe(m.max());
+            expect(scroller.isConnected).toBe(true);
+            // The baseline is the one the next growth is compared with.
+            const seen = m.visible();
+            m.rows[2].h += 30;
+            const spy = vi.spyOn(performance, "now").mockReturnValue(1e9); // past the settle window
+            try {
+                fire();
+                expectV1(seen, m.visible());
+            } finally {
+                spy.mockRestore();
+            }
+        });
+
+        it("a size change in the first frame still lands at the bottom before paint", () => {
+            let t = 1000;
+            const spy = vi.spyOn(performance, "now").mockImplementation(() => t);
+            try {
+                const { m, flow, fire } = setup();
+                flow.setHidden(true);
+                flow.setHidden(false);
+                flow.settleOnShow({ deferReads: true });
+                m.rows[7].h += 200;
+                fire(); // the observer's callback in the first frame, with no baseline yet
+                expect(m.top).toBe(m.max());
+                afterShownFrame();
+                expect(m.top).toBe(m.max());
+            } finally {
+                spy.mockRestore();
+            }
+        });
+
+        it("does nothing when the pane was hidden again before the shown frame was drawn", () => {
+            const { m, flow } = setup();
+            flow.setHidden(true);
+            flow.setHidden(false);
+            const rects = countRects(m);
+            flow.settleOnShow({ deferReads: true });
+            flow.setHidden(true);
+            afterShownFrame();
+            expect(rects.n()).toBe(0);
+        });
+
+        it("leaves the pane alone when the user touches it before the shown frame was drawn", () => {
+            const { m, flow, setUser } = setup();
+            flow.setHidden(true);
+            flow.setHidden(false);
+            const rects = countRects(m);
+            const before = m.writes.length;
+            flow.settleOnShow({ deferReads: true });
+            setUser(true);
+            afterShownFrame();
+            expect(rects.n()).toBe(0);
+            expect(m.writes.length).toBe(before);
+        });
+
+        it("a pane that does not follow does not schedule anything", () => {
+            const { m, flow, setFollowing } = setup();
+            setFollowing(false);
+            const rects = countRects(m);
+            flow.settleOnShow({ deferReads: true });
+            afterShownFrame();
+            expect(rects.n()).toBe(0);
+        });
+
+        it("a disposed pane is not read", () => {
+            const { m, flow } = setup();
+            const rects = countRects(m);
+            flow.settleOnShow({ deferReads: true });
+            flow.dispose();
+            afterShownFrame();
+            expect(rects.n()).toBe(0);
+        });
+    });
+
     it("shown again while not following, it notes so and moves nothing", () => {
         const notes: string[] = [];
         const { m, flow, setFollowing } = setup({ note: (l) => notes.push(l) });

@@ -297,6 +297,8 @@ mod channel_v2;
 pub use channel_v2::{sign_channel_jekt_v2, verify_channel_jekt_v2};
 mod lan_v2;
 pub use lan_v2::{sign_lan_jekt_v2, verify_lan_jekt_v2};
+mod wan_v2;
+pub use wan_v2::{sign_wan_jekt_v2, verify_wan_jekt_v2, WAN_V2_FEATURE};
 #[cfg(test)]
 mod newer_domain_tests;
 
@@ -719,6 +721,9 @@ pub struct WanCarried<'a> {
     pub source_host: &'a str,
     pub source_channel: &'a str,
     pub key_fp: &'a str,
+    /// The row's `priority` and the `reply` the relay carried (none today): what a v2 signature covers beyond v1's.
+    pub priority: &'a str,
+    pub reply: &'a str,
 }
 
 /// Why a carried signature did not verify. Each maps to the §2.3 verdict the
@@ -795,17 +800,7 @@ pub fn verify_wan_against_record(
     {
         return Err(WanCheckFailure::RecordMismatch);
     }
-    if !verify_wan_jekt(
-        &agent_public_key,
-        carried.msg_id,
-        carried.source_agent,
-        carried.source_host,
-        carried.source_channel,
-        carried.target_agent,
-        carried.ts_secs,
-        message,
-        carried.sig,
-    ) {
+    if !wan_v2::verify_carried(&agent_public_key, carried, message) {
         return Err(WanCheckFailure::BadSignature);
     }
     Ok(())
@@ -1233,6 +1228,8 @@ mod tests {
             source_host: V_INSTANCE_ID,
             source_channel: "stable",
             key_fp: V_KEY_FP,
+            priority: "normal",
+            reply: "",
         }
     }
 

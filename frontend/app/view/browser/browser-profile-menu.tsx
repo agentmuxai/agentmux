@@ -30,6 +30,7 @@ import { followBrowserProfiles, loadBrowserProfiles, profileById, profileInitial
 import { profileMarkColor } from "./browser-tab-badge";
 import { NewProfileModal } from "./new-profile-modal";
 import "./browser-profiles.scss";
+import { t } from "@/app/i18n/i18n";
 
 /** Open a new browser tab in the same pane as `blockId`, browsing as
  *  `identity` (absent: Personal), at `url`. */
@@ -81,7 +82,7 @@ export function ProfileBadge(props: { name: string; color: string }): JSX.Elemen
 }
 
 /** The mark on the row of the tab's own identity. */
-const currentMark = () => <i class="fa-solid fa-check browser-profile-current" aria-label="this tab" />;
+const currentMark = () => <i class="fa-solid fa-check browser-profile-current" aria-label={t("browserProfileMenu.thisTab")} />;
 
 /** A profile's badge, in the menu's icon slot (the badge is wider than the slot, browser-view.scss). */
 const badgeIcon = (name: string, color: string) => (
@@ -129,7 +130,7 @@ export function BrowserProfileButton(props: {
                 class: "browser-profile-header",
                 detail: (
                     <span class="browser-profile-sub">
-                        {id.kind === "incognito" ? "Nothing is saved, and it's gone when the tab closes" : "Your saved sign-ins"}
+                        {id.kind === "incognito" ? t("browserProfileMenu.incognitoSub") : t("browserProfileMenu.savedSub")}
                     </span>
                 ),
             },
@@ -184,7 +185,7 @@ export function BrowserProfileButton(props: {
                         })}
                         style={profile() ? { color: profileMarkColor(profile()!.color) } : undefined}
                         icon={identity().kind === "incognito" ? INCOGNITO_ICON : "circle-user"}
-                        label={`Profile: browsing as ${name()}`}
+                        label={t("browserProfileMenu.browsingAs", { name: name() })}
                         // The hover card (browser-profile-card.tsx) is its tooltip, and opens at once.
                         tooltip={false}
                     />

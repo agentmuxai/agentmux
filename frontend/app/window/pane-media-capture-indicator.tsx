@@ -36,6 +36,7 @@ import { Button } from "@/element/ui";
 import { revealBlock } from "@/app/util/reveal-block";
 import { getApi } from "@/util/app-api";
 import { Z_CAPTURE_INDICATOR } from "@/app/zindex";
+import { t } from "@/app/i18n/i18n";
 
 interface CaptureChange {
     blockId: string;
@@ -63,12 +64,12 @@ function StopCaptureConfirm(props: { onStop: () => void; onCancel: () => void } 
         <ConfirmModal
             open={true}
             scope="pane"
-            title="Stop camera and microphone access?"
+            title={t("paneMedia.stopCapture.title")}
             // The reload is not an implementation detail to hide.
             // CEF cannot terminate a live capture any other way
             // (§3.7), so stopping it genuinely costs the page's
             // state, and the user should know before clicking.
-            description="The page will be reloaded to stop any capture already in progress. Anything unsaved on that page will be lost."
+            description={t("paneMedia.stopCapture.description")}
             confirmLabel="Stop and reload"
             destructive={true}
             onConfirm={props.onStop}
@@ -174,7 +175,7 @@ export function PaneMediaCaptureIndicator(): JSX.Element {
                                         "font-size": "12px",
                                     }}
                                 >
-                                    Stop
+                                    {t("paneMedia.indicator.stop")}
                                 </Button>
                             </div>
                         )}

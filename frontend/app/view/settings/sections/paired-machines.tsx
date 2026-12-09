@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Machines paired by code (docs/specs/SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md section 8): whose each one is, what is shared with it
-// and Unpair as a panel inside its row. Pairing itself is done in the Swarm, where the machines are listed.
+// and Unpair as a panel inside its row. Pairing itself is done in the status bar's network panel (the pill with the host's name), where the machines are listed.
 
 import { Button } from "@/app/element/ui";
 import { TextInput } from "@/app/element/ui/inputs";

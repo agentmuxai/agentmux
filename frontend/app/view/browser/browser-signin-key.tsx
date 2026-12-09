@@ -17,6 +17,7 @@ import { Button, Menu } from "@/app/element/ui";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { readSavedSignins, readSignupOffer, savedSigninLabel, STRONG_PASSWORD_LABEL } from "./browser-signin-offer-model";
+import { t } from "@/app/i18n/i18n";
 
 export function BrowserSigninKey(props: { blockId: string; meta: () => Record<string, unknown> | undefined }): JSX.Element {
     const signins = createMemo(() => readSavedSignins(props.meta()));
@@ -61,7 +62,7 @@ export function BrowserSigninKey(props: { blockId: string; meta: () => Record<st
                         anchor={a()}
                         placement="bottom-start"
                         testId="browser-signin-key-menu"
-                        aria-label="Saved sign-ins and passwords for this page"
+                        aria-label={t("browserSigninKey.menuAria")}
                         operatorOnly
                         items={items()}
                         onClose={() => setAnchor(null)}

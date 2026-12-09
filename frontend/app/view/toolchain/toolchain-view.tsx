@@ -38,16 +38,21 @@ import { Button, Card, CardGrid, EmptyState, FilterInput, IconButton, Pill, Sect
 import { matchesEveryWord } from "@/app/util/fuzzysearch";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
+import { getSettingPref, setSettingPref } from "@/app/store/ui-pref";
 
 // ── Port/localStorage helpers (unchanged from modal) ─────────────────────────
 
+// The port chosen for each widget is the `toolchain:widgetports` setting (widget id to port): the same in every
+// browser and kept across an upgrade. An older version kept it in the browser under `agentmux:widget-ports`; that is
+// read once if the setting has none.
+function legacyWidgetPorts(): Record<string, number> | undefined {
+    const raw = localStorage.getItem("agentmux:widget-ports");
+    return raw ? (JSON.parse(raw) as Record<string, number>) : undefined;
+}
+
 function loadWidgetPorts(): Record<string, number> {
-    try {
-        const raw = localStorage.getItem("agentmux:widget-ports");
-        return raw ? (JSON.parse(raw) as Record<string, number>) : {};
-    } catch {
-        return {};
-    }
+    const stored: unknown = getSettingPref("toolchain:widgetports", legacyWidgetPorts);
+    return stored && typeof stored === "object" && !Array.isArray(stored) ? { ...(stored as Record<string, number>) } : {};
 }
 
 function saveWidgetPort(widgetId: string, port: number | undefined): void {
@@ -57,7 +62,7 @@ function saveWidgetPort(widgetId: string, port: number | undefined): void {
     } else {
         saved[widgetId] = port;
     }
-    localStorage.setItem("agentmux:widget-ports", JSON.stringify(saved));
+    setSettingPref("toolchain:widgetports", saved);
 }
 
 // ── Types (unchanged from modal) ─────────────────────────────────────────────

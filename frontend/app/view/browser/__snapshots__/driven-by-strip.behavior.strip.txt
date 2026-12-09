@@ -4,42 +4,36 @@
     <i class="fa-solid fa-list" aria-hidden="true">
     <div class="browser-driven-by-message">
       <span>
-        <b>
+        <strong>
           "The agent"
         "'s actions here"
     <div class="browser-driven-by-actions">
       <button title="What The agent did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
-        "Log ("
-        "0"
-        ")"
+        "Log (0)"
 -- two entries
 <div>
   <div class="browser-driven-by browser-driven-by--ended" role="status">
     <i class="fa-solid fa-list" aria-hidden="true">
     <div class="browser-driven-by-message">
       <span>
-        <b>
+        <strong>
           "Posa"
         "'s actions here"
     <div class="browser-driven-by-actions">
       <button title="What Posa did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
-        "Log ("
-        "2"
-        ")"
+        "Log (2)"
 -- open
 <div>
   <div class="browser-driven-by browser-driven-by--ended" role="status">
     <i class="fa-solid fa-list" aria-hidden="true">
     <div class="browser-driven-by-message">
       <span>
-        <b>
+        <strong>
           "Posa"
         "'s actions here"
     <div class="browser-driven-by-actions">
       <button title="What Posa did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="true">
-        "Log ("
-        "2"
-        ")"
+        "Log (2)"
   <div class="browser-action-log" role="log" aria-label="What Posa did in this pane">
     <div class="browser-action-log-head">
       <span>
@@ -78,14 +72,12 @@
     <i class="fa-solid fa-list" aria-hidden="true">
     <div class="browser-driven-by-message">
       <span>
-        <b>
+        <strong>
           "The agent"
         "'s actions here"
     <div class="browser-driven-by-actions">
       <button title="What The agent did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="true">
-        "Log ("
-        "2"
-        ")"
+        "Log (2)"
   <div class="browser-action-log" role="log" aria-label="What The agent did in this pane">
     <div class="browser-action-log-head">
       <span>
@@ -124,11 +116,9 @@
     <i class="fa-solid fa-list" aria-hidden="true">
     <div class="browser-driven-by-message">
       <span>
-        <b>
+        <strong>
           "The agent"
         "'s actions here"
     <div class="browser-driven-by-actions">
       <button title="What The agent did in this pane" type="button" class="ui-button ui-tone-neutral ui-density-compact browser-actions-log-button" aria-pressed="false">
-        "Log ("
-        "2"
-        ")"
+        "Log (2)"

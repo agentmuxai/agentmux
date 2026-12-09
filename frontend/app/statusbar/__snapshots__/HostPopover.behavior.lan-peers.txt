@@ -129,8 +129,7 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
           <span class="ui-switch-thumb">
     <div class="status-bar-popover-row">
       <span>
-        "1"
-        "peer"
+        "1 peer"
     <div class="host-popover-peers" data-testid="lan-peers-scroll">
       <ul data-peers="[\"one\"]" data-self="narko">
     <div data-pair-device="" data-lan="true">
@@ -214,9 +213,7 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
           <span class="ui-switch-thumb">
     <div class="status-bar-popover-row">
       <span>
-        "2"
-        "peer"
-        "s"
+        "2 peers"
     <div class="host-popover-peers" data-testid="lan-peers-scroll">
       <ul data-peers="[\"one\",\"two\"]" data-self="narko">
     <div data-pair-device="" data-lan="true">

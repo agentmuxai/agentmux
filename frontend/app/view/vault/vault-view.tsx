@@ -45,16 +45,16 @@ import { markPlace } from "@/app/deeplinks/place-mark";
 /** What may ask the person while they use the Vault, said before it does. */
 function VaultPromptsNote(props: { onClose: () => void }): JSX.Element {
     return (
-        <div class="vault-prompts" role="note" aria-label="What the Vault may ask you">
+        <div class="vault-prompts" role="note" aria-label={t("vaultView.promptsLabel")}>
             <div class="vault-prompts-text">
-                <strong>What the Vault may ask you</strong>
+                <strong>{t("vaultView.promptsLabel")}</strong>
                 <ul>
                     <For each={vaultPromptNotes(getPlatform())}>{(line) => <li>{line}</li>}</For>
                 </ul>
                 <VaultPassphraseRow />
             </div>
             <Button tone="accent" density="compact" onClick={props.onClose}>
-                Got it
+                {t("vaultView.gotIt")}
             </Button>
         </div>
     );
@@ -200,7 +200,7 @@ export function VaultView(props: { model: VaultViewModel }): JSX.Element {
                 </div>
                 <Show
                     when={vaultAvailable()}
-                    fallback={<div class="warden-section-stub vault-unavailable">The Vault needs the AgentMux desktop app.</div>}
+                    fallback={<div class="warden-section-stub vault-unavailable">{t("vaultView.needsDesktop")}</div>}
                 >
                     <Show when={model.promptsOpen()}>
                         <VaultPromptsNote onClose={() => model.setMeta({ "vault:prompts-read": true })} />

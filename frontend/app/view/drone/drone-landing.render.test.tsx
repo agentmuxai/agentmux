@@ -164,6 +164,15 @@ describe("the template cards", () => {
         expect(container.querySelector('[data-testid="drone-landing-blank"]')).toBeTruthy();
     });
 
+    it("tell the person at the top that an agent can make a drone, and that it appears here", async () => {
+        const { container } = render(() => <DroneView model={model!} />);
+        const line = container.querySelector('[data-testid="drone-landing-ask"]');
+        expect(line?.textContent).toBe("Ask any of your agents to make a drone, and it appears here.");
+        expect(line?.querySelector("strong")?.textContent).toBe("make a drone");
+        // The first thing in the view's own text, above the lists.
+        expect(line?.compareDocumentPosition(container.querySelector('[data-testid="drone-landing-mine"]')!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+
     it("open the settings under the card, and making the copy opens it on the canvas without running anything", async () => {
         const { container } = render(() => <DroneView model={model!} />);
         await waitFor(() => expect(cardOf(container, briefing.id)).toBeTruthy());
@@ -171,7 +180,7 @@ describe("the template cards", () => {
         await waitFor(() => expect(button(container, "Make the drone")).toBeTruthy());
         fireEvent.click(button(container, "Make the drone"));
         await waitFor(() => expect(rpc.makeDrone).toHaveBeenCalled());
-        expect(rpc.makeDrone).toHaveBeenCalledWith(expect.objectContaining({ id: briefing.id, name: "Daily briefing" }));
+        expect(rpc.makeDrone).toHaveBeenCalledWith({ id: briefing.id, version: briefing.manifest!.version, params: {} });
         await waitFor(() => expect(container.querySelector(".drone-bar")).toBeTruthy());
         expect(rpc.getDrone).toHaveBeenCalledWith({ id: "d-new" });
     });

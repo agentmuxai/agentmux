@@ -1,0 +1,162 @@
+name: Publish AUR package
+
+# After a release publishes: bring the Arch User Repository package `agentmux-bin` to that release (task #49177). Arch and Omarchy users
+# install it with `yay -S agentmux-bin` or Omarchy's Install menu. The package installs the release's portable Linux x64 archive as it is
+# (nothing is built from source); scripts/aur-pkgbuild.mjs writes the PKGBUILD, pinning every source by sha256.
+#
+# What it does, in order:
+#   1. The tag's signed manifest is checked against the keys the app pins (release-manifest.mjs), as release-channels.yml does.
+#   2. The PKGBUILD is generated from that manifest, and in an archlinux container (no key in it) its sources are fetched and checked
+#      against the pinned sums and the .SRCINFO the AUR wants is written.
+#   3. Only then the key is written, the AUR host is checked against the fingerprint the AUR publishes, and the two files are pushed.
+#      A release the AUR already has is not pushed again.
+#
+# Called from release-core.yml after `publish`, or by hand on main with a published version:
+#   gh workflow run publish-aur.yml --ref main -f version=0.60.57
+# It does nothing until the repository variable AUR_PUBLISH_ENABLED is 'true' and the secret AUR_SSH_PRIVATE_KEY (the private half of the
+# key the AgentMux Corp AUR account holds) is set. A failure here never stops a release: release-core.yml lists the AUR as an advisory channel.
+# Only main's scripts run, never the tag's: this job holds the key.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'A published release, like 0.60.57 (no leading v)'
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      version:
+        description: 'The release to publish, like 0.60.57 (no leading v)'
+        required: true
+        type: string
+    secrets:
+      AUR_SSH_PRIVATE_KEY:
+        description: 'The private SSH key of the AgentMux Corp AUR account'
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Bring agentmux-bin to the release
+    if: ${{ vars.AUR_PUBLISH_ENABLED == 'true' && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Two pushes at once would race on the AUR's one branch.
+    concurrency:
+      group: aur-publish
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+      # The container the package files are checked in, pinned by digest (the same one build-arch-package.yml uses): bump it on purpose.
+      ARCH_IMAGE: archlinux@sha256:7ce4d7b3fadf988721f261c0905557907eaa30f6edc3ada279b0515cdfe567bc
+      AUR_REPO: ssh://aur@aur.archlinux.org/agentmux-bin.git
+      # The fingerprint of the AUR's Ed25519 host key, as aur.archlinux.org shows it. A server whose key differs is not pushed to.
+      AUR_HOST_FINGERPRINT: SHA256:RFzBCUItH9LZS0cKB5UE6ceAYhBD5C8GeOBip8Z11+4
+    steps:
+      - name: The version is a release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$VERSION' is not a release version like 0.60.57"; exit 1; }
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/aur-pkgbuild.mjs
+            scripts/release-manifest.mjs
+            crates/common/update-keys.json
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: The signed manifest checks out against the keys the app pins
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION}"
+          mkdir manifest
+          for f in "AgentMux-${VERSION}-manifest.json" "AgentMux-${VERSION}-envelope.json" "AgentMux-${VERSION}-envelope.json.sig" "AgentMux-${VERSION}-envelope.json.sshsig"; do
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$f" --dir manifest || echo "not in the release: $f"
+          done
+          KEY_ID=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("crates/common/update-keys.json","utf8")).keys[0].id)')
+          node scripts/release-manifest.mjs verify --dir manifest --tag "$TAG" --id "$KEY_ID" --keys-file crates/common/update-keys.json
+
+      - name: Write the PKGBUILD for the release
+        run: |
+          set -euo pipefail
+          node scripts/aur-pkgbuild.mjs --tag "v${VERSION}" --repo "$GITHUB_REPOSITORY" --out aur
+          grep -q "^pkgver=${VERSION}$" aur/PKGBUILD
+
+      # No key and no token reach the container: it fetches the sources, checks every one against its pinned sum, and writes .SRCINFO.
+      - name: Check the sources and write .SRCINFO, in an archlinux container
+        run: |
+          set -euo pipefail
+          chmod -R a+rwX aur
+          docker run --rm -v "$PWD/aur:/pkg" "$ARCH_IMAGE" bash -euc '
+            pacman -Syu --noconfirm --needed base-devel >/dev/null
+            useradd -m builder
+            su builder -c "cd /pkg && makepkg --verifysource --nodeps && makepkg --printsrcinfo > .SRCINFO"
+          '
+          grep -qE "^[[:space:]]+pkgver = ${VERSION}$" aur/.SRCINFO
+
+      - name: Say whether the AUR already has this release
+        id: have
+        run: |
+          set -euo pipefail
+          served="$(curl -fsS 'https://aur.archlinux.org/rpc/v5/info?arg[]=agentmux-bin' | jq -r '.results[0].Version // ""')"
+          echo "The AUR serves: ${served:-nothing}"
+          if [ "${served%-*}" = "$VERSION" ]; then echo "current=true" >> "$GITHUB_OUTPUT"; else echo "current=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Push the PKGBUILD and .SRCINFO to the AUR
+        if: ${{ steps.have.outputs.current != 'true' }}
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "::error::the repository has no secret AUR_SSH_PRIVATE_KEY"; exit 1
+          fi
+          ssh_dir="$RUNNER_TEMP/aur-ssh"
+          install -d -m 700 "$ssh_dir"
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > "$ssh_dir/id"
+          chmod 600 "$ssh_dir/id"
+          ssh-keyscan -t ed25519 aur.archlinux.org > "$ssh_dir/known_hosts" 2> /dev/null
+          got="$(ssh-keygen -lf "$ssh_dir/known_hosts" | awk '{print $2}')"
+          if [ "$got" != "$AUR_HOST_FINGERPRINT" ]; then
+            echo "::error::aur.archlinux.org showed the host key $got, not the one pinned: not pushing"; exit 1
+          fi
+          export GIT_SSH_COMMAND="ssh -i $ssh_dir/id -o IdentitiesOnly=yes -o UserKnownHostsFile=$ssh_dir/known_hosts -o StrictHostKeyChecking=yes"
+          git clone --quiet "$AUR_REPO" repo
+          cp aur/PKGBUILD aur/.SRCINFO repo/
+          cd repo
+          git config user.name "AgentMux Corp"
+          git config user.email "noreply@agentmux.ai"
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then
+            echo "The AUR repository already holds these files."
+          else
+            git commit --quiet -m "Update to ${VERSION}"
+            git push origin HEAD:master
+          fi
+          rm -rf "$ssh_dir"
+
+      - name: Summary
+        if: ${{ always() }}
+        env:
+          CURRENT: ${{ steps.have.outputs.current }}
+        run: |
+          {
+            echo "### AUR agentmux-bin"
+            echo
+            if [ "$CURRENT" = true ]; then echo "The AUR already served ${VERSION}: nothing pushed."
+            else echo "Pushed ${VERSION} (if the steps above are green): https://aur.archlinux.org/packages/agentmux-bin"; fi
+          } >> "$GITHUB_STEP_SUMMARY"

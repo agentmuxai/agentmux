@@ -11,17 +11,20 @@ import {
     settingsAtom,
 } from "@/store/global";
 import { createEffect, createSignal, onCleanup, Show, untrack, type JSX } from "solid-js";
-import { resolveLanIndicator } from "./lan-indicator";
+import { onHostPopoverRequest } from "./host-popover-request";
+import { currentLanIndicator } from "./lan-indicator-current";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { useMuxBusStatus } from "@/app/view/accounts/AgentMuxConnectPanel";
-import { isMuxBusSessionOk, muxbusNeedsSignInAgain } from "@/app/view/accounts/muxbus-session";
+import { LanDiamond, MuxBusDot } from "./ConnectIndicators";
 import { PairDevicePanel } from "./PairDevicePanel";
+import { PairingBadge, PairingRows, usePillPairing } from "./host-popover-pairing";
 import { sameMachine } from "./same-machine";
 import { StatusChip } from "./StatusChip";
 import { HostFacts, HostIdentity, LanRows, MuxBusCloud, PortRows, ProcessRows } from "./host-popover-parts";
 import { NetworkSettingsLink, PublishPresenceRow, ThisComputerRows } from "./host-popover-network";
 import { serverCapIs } from "@/app/store/server-caps";
 import { createHostPanel, setNetworkSetting, type HostInfo, type HostPopoverPanelProps } from "./host-popover-state";
+import { t as tr } from "@/app/i18n/i18n";
 
 export { sameMachine };
 
@@ -46,7 +49,7 @@ const HostPopoverPanel = (props: HostPopoverPanelProps): JSX.Element => {
             class="status-bar-popover host-popover"
             fitHeight
             role="dialog"
-            aria-label="Host info"
+            aria-label={tr("hostInfo.aria")}
             style={{ width: `${POPOVER_WIDTH}px` }}
         >
             <HostIdentity p={props} />
@@ -61,6 +64,7 @@ const HostPopoverPanel = (props: HostPopoverPanelProps): JSX.Element => {
             <ThisComputerRows p={props} />
             <Show when={!serverCapIs("lan.discovery", "never")}>
                 <LanRows p={props} />
+                <PairingRows p={props} />
             </Show>
 
             {/* Pairing a device with this computer's viewer: a QR with a
@@ -87,11 +91,16 @@ const HostPopoverPanel = (props: HostPopoverPanelProps): JSX.Element => {
 
 HostPopoverPanel.displayName = "HostPopoverPanel";
 
+/** Whether the pill is shown: it has a host name to show. A request to open the panel is ignored while it is not. */
+const hostKnown = (): boolean => !!getHostName() && getHostName() !== "unknown";
+
 const HostPopover = (): JSX.Element => {
     const [popoverOpen, setPopoverOpen] = createSignal(false);
     const [hostInfo, setHostInfo] = createSignal<HostInfo | null>(null);
     let triggerRef: HTMLButtonElement | undefined;
     const muxbus = useMuxBusStatus();
+    // Read here, not in the panel: a pairing request that arrives while the panel is closed shows on the pill.
+    const { state: pairing, waiting: pairingWaiting } = usePillPairing();
 
     // `statusbar:showmuxbuscloud`: only an explicit false hides MuxBus Cloud (the
     // dot and the popover's sign-in block). LAN is separate and never hidden.
@@ -110,29 +119,13 @@ const HostPopover = (): JSX.Element => {
         const timer = window.setInterval(() => void muxbus.refresh(), 60_000);
         onCleanup(() => window.clearInterval(timer));
     });
-    const muxbusOk = () => isMuxBusSessionOk(muxbus.status());
-    const muxbusTip = () =>
-        muxbusOk()
-            ? "MuxBus connected"
-            : muxbusNeedsSignInAgain(muxbus.status())
-              ? "MuxBus sign-in no longer works — click to sign in again"
-              : "MuxBus not connected — click for details and sign in";
+
 
     const lanInstances = lanInstancesAtom;
     const lanCount = () => lanInstances().length;
     const lanDiscoveryEnabled = () => !!settingsAtom()?.["network:lan_discovery"];
     const lanDiscoveryError = lanDiscoveryErrorAtom;
-
-    // Glyph + label + state in one place (`lan-indicator.ts`), so the tooltip
-    // a user reads can never disagree with the glyph they see.
-    const lanIndicator = () =>
-        resolveLanIndicator({
-            enabled: lanDiscoveryEnabled(),
-            peerCount: lanCount(),
-            error: lanDiscoveryError(),
-            discoverability: lanDiscoverabilityAtom()?.state,
-            firewall: lanFirewallAtom()?.status,
-        });
+    const lanIndicator = () => currentLanIndicator(lanDiscoveryEnabled(), lanCount(), lanDiscoveryError());
 
     // `cloud:publishpresence` (default on): whether this computer's presence reaches the person's other devices.
     const publishPresence = () => settingsAtom()?.["cloud:publishpresence"] !== false;
@@ -155,13 +148,14 @@ const HostPopover = (): JSX.Element => {
         if (showMuxbusCloud()) void muxbus.refresh();
         setPopoverOpen(true);
     };
+    onHostPopoverRequest(() => { if (hostKnown() && !popoverOpen()) void handleClick(); });
 
     return (
-        <Show when={getHostName() && getHostName() !== "unknown"}>
+        <Show when={hostKnown()}>
             <StatusChip
                 ref={(el) => { triggerRef = el; }}
-                data-tip="Host info, click for details"
-                aria-label="Host info"
+                data-tip={tr("hostInfo.tip")}
+                aria-label={tr("hostInfo.aria")}
                 aria-haspopup="dialog"
                 aria-expanded={popoverOpen()}
                 onClick={handleClick}
@@ -169,29 +163,11 @@ const HostPopover = (): JSX.Element => {
                 <span class="status-hostname">
                     {getHostName()}
                 </span>
-                {/* Three states, always one of them rendered — see
-                    docs/retro/retro-lan-diamond-vanished-after-self-peer-fix-2026-09-06.md.
-                    Peer-count alone used to drive this, so the indicator
-                    disappeared entirely once #3025 stopped an instance
-                    discovering ITSELF as a phantom peer: a lone instance with
-                    discovery genuinely on then looked identical to one with it
-                    off. Enabled-but-idle and off are distinct facts and each
-                    now has its own glyph. */}
-                <span
-                    class="status-lan-diamond"
-                    classList={{ [`status-lan-diamond--${lanIndicator().state}`]: true }}
-                    data-tip={lanIndicator().label}
-                    aria-label={lanIndicator().label}
-                >
-                    {lanIndicator().glyph}
-                </span>
+                {/* Always one of several states (ConnectIndicators.tsx). */}
+                <LanDiamond indicator={lanIndicator()} />
+                <PairingBadge count={pairingWaiting} />
                 <Show when={showMuxbusCloud() && muxbus.isConfigured() && muxbus.status() !== null}>
-                    <span
-                        class="status-muxbus-dot"
-                        classList={{ "status-muxbus-dot--ok": muxbusOk() }}
-                        data-tip={muxbusTip()}
-                        aria-label={muxbusOk() ? "MuxBus connected" : "MuxBus not connected"}
-                    />
+                    <MuxBusDot muxbus={muxbus} />
                 </Show>
             </StatusChip>
             <Show when={popoverOpen()}>
@@ -210,6 +186,7 @@ const HostPopover = (): JSX.Element => {
                     publishPresence={publishPresence}
                     onPublishToggle={(enabled) => void setNetworkSetting("cloud:publishpresence", enabled)}
                     muxbus={muxbus}
+                    pairing={pairing}
                     showMuxbusCloud={showMuxbusCloud}
                 />
             </Show>

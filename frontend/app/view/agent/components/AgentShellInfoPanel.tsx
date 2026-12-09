@@ -20,6 +20,7 @@
  * shell half still works, since it comes from `controllerstatus`.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { createEffect, createMemo, createSignal, onCleanup, Show, type JSX } from "solid-js";
 
 import * as MOS from "@/app/store/mos";
@@ -147,16 +148,16 @@ export const AgentShellInfoPanel = (props: AgentShellInfoPanelProps): JSX.Elemen
                 />
                 <span class="agent-shell-info-name">{shellName()}</span>
                 <Show when={pid() != null}>
-                    <span class="agent-shell-info-pid">pid {pid()}</span>
+                    <span class="agent-shell-info-pid">{t("agentShellInfo.pid", { pid: String(pid()) })}</span>
                 </Show>
                 <Show when={failed()}>
-                    <span class="agent-shell-info-exit">exited {exitCode()}</span>
+                    <span class="agent-shell-info-exit">{t("agentShellInfo.exited", { code: String(exitCode()) })}</span>
                 </Show>
                 <Show when={uptime()}>
                     <span class="agent-shell-info-uptime">{uptime()}</span>
                 </Show>
                 <Show when={props.cwd}>
-                    <span class="agent-shell-info-cwd" {...tip(`Started in ${props.cwd}`)}>
+                    <span class="agent-shell-info-cwd" {...tip(t("agentShellInfo.startedIn", { cwd: props.cwd! }))}>
                         {shortenPath(props.cwd!)}
                     </span>
                 </Show>
@@ -166,8 +167,8 @@ export const AgentShellInfoPanel = (props: AgentShellInfoPanelProps): JSX.Elemen
                 <Show
                     when={agentProcs.confidence() !== "none"}
                     fallback={
-                        <span class="agent-shell-info-muted" {...tip("This agent's processes aren't tracked.")}>
-                            process tracking unavailable
+                        <span class="agent-shell-info-muted" {...tip(t("agentShellInfo.untrackedTip"))}>
+                            {t("agentShellInfo.untracked")}
                         </span>
                     }
                 >
@@ -176,12 +177,12 @@ export const AgentShellInfoPanel = (props: AgentShellInfoPanelProps): JSX.Elemen
                             class="agent-shell-info-count"
                             {...tip(
                                 (agentProcs.confidence() === "best_effort"
-                                    ? "Best effort: found by scanning for processes this agent started; one that clears its environment can be missed.\n"
+                                    ? `${t("agentShellInfo.bestEffortTip")}\n`
                                     : "") + procTitle(agentProcs.list())
                             )}
                         >
                             {agentProcs.confidence() === "best_effort" ? "≈" : ""}
-                            {agentProcs.list().length} started by the agent
+                            {t("agentShellInfo.startedByAgent", { count: agentProcs.list().length })}
                         </span>
                         <Show when={totalRss() > 0}>
                             <span class="agent-shell-info-rss">{formatRss(totalRss())}</span>
@@ -193,7 +194,7 @@ export const AgentShellInfoPanel = (props: AgentShellInfoPanelProps): JSX.Elemen
                         the terminal and gets forgotten. */}
                     <Show when={shellProcs.list().length > 0}>
                         <span class="agent-shell-info-count" {...tip(procTitle(shellProcs.list()))}>
-                            {shellProcs.list().length} from this shell
+                            {t("agentShellInfo.fromShell", { count: shellProcs.list().length })}
                         </span>
                     </Show>
                 </Show>

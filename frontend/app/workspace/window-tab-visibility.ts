@@ -14,7 +14,7 @@
  * `useWindowTabDisplayed` below in both modes.
  */
 import { getSettingsKeyAtom } from "@/store/global";
-import { createContext, useContext, type Accessor } from "solid-js";
+import { createContext, createEffect, useContext, type Accessor } from "solid-js";
 
 /**
  * `window:keepinactivetabslaidout`: on unless set to `false`. The default
@@ -23,6 +23,23 @@ import { createContext, useContext, type Accessor } from "solid-js";
  */
 export function keepInactiveTabsLaidOut(): boolean {
     return getSettingsKeyAtom("window:keepinactivetabslaidout")() !== false;
+}
+
+/**
+ * `window:lighttabshow`: on unless set to `false`. Showing a window tab does less in the click's own task: an agent
+ * pane's layout reads wait until the shown frame is drawn (`OneWayFlow.settleOnShow`), and the rows of its
+ * live tail skip drawing while off screen (`content-visibility: auto`, set on the root by `workspace.tsx`).
+ */
+export function lightTabShow(): boolean {
+    return getSettingsKeyAtom("window:lighttabshow")() !== false;
+}
+
+/**
+ * Mark the document while `window:lighttabshow` is on, for the style rules that belong to it
+ * (`_document.scss`: the live tail's rows skip drawing off screen). Call once, from the workspace.
+ */
+export function trackLightTabShow(): void {
+    createEffect(() => document.documentElement.toggleAttribute("data-light-tab-show", lightTabShow()));
 }
 
 const WindowTabDisplayedContext = createContext<Accessor<boolean>>(() => true);

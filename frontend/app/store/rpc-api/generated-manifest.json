@@ -210,6 +210,10 @@
             "method": "ChatSearchCommand"
         },
         {
+            "command": "chat.people",
+            "method": "ChatPeopleCommand"
+        },
+        {
             "command": "chat.post",
             "method": "ChatPostCommand"
         },

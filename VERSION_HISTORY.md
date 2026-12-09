@@ -1,5 +1,152 @@
 # AgentMux Version History
 
+## 0.60.66 — 2026-12-09
+
+- Shrink the muxspect find handler in srv by splitting it into a host tier and a cross-channel tier
+- giveBlockFocus's doc comment sits on the function again
+- competitive benchmark: the Grok Build CLI adapter (built from its documentation, never run)
+- A message sent with files that AgentMux Cloud refuses for a limit gets the same plain explanation as one without files, and says nothing was sent
+- A message to an agent on another computer carries its priority inside what is signed
+- tmux mirror: a pane whose block was made in a sync that then failed is painted and laid out at the next change instead of staying blank
+- One AgentMux per computer: a desktop app opened beside a running AgentMux Headless does not start its own server and says where to use the Headless; a Headless started beside a running desktop app does not start and says so in one sentence
+- The macOS AgentMux Headless package carries a signed and notarized AgentMux Headless app, built and checked in the release, which the service names as its responsible app so a Local Network permission survives an upgrade
+- Chat: edit, delete and react to a message in a conversation shared with people on other machines
+- A message to an agent on a LAN peer that is not answering goes to the cloud relay at once and is also held for 24 hours; the Headless upgrade screen warns of a UAC prompt only where Headless runs as a Windows service
+- The status bar's network panel is where a computer is paired: pair another computer, answer a request, and unpair, with a count on the pill while a pairing waits; the Swarm no longer hosts it.
+- A signed message that was delivered is not delivered again after AgentMux restarts, and a message that was signed before a restart and not yet delivered still arrives
+- Chat: a member of a conversation shared with other machines can add people, take them out or leave from a machine that only holds a copy
+- Chat: a direct message with a person on another machine is kept by each machine on its own, so two people who can reach each other can always talk
+- competitive benchmark: the Hermes Desktop adapter, the campaign command, a record of the process tree at each memory state, and an interactive marker on Windows that waits for the window to settle
+- A saved sign-in the site refuses at its HTTP sign-in prompt is marked refused and is not offered again, so the approval card no longer comes back after Allow once
+- Text in cards, panels and popovers (the browser's HTTP sign-in card, status-bar popovers, the agent pane's cards and banners) can be selected and copied with Ctrl+C (Cmd+C on macOS)
+- Chat: files in a conversation shared with other machines are sent over the LAN, sealed and under the LAN limits
+- A Vault request first looks for an entry the agent may already use and answers with it, asking the person only when nothing fits (Spec: docs/specs/SPEC_VAULT_AGENTS_FIND_CREDENTIALS_SAVE_WITHOUT_CARDS_TIDY_AND_IN_PANE_CARDS_2026_12_09.md)
+- Chat: start a message, group or channel, and manage a conversation's members (add, remove, leave, mute) from the People pane
+- AgentMux Cloud gateway setting (cloud:gateway): production by default, staging or your own https gateway; each gateway has its own sign-in, and a change applies when AgentMux starts again
+- muxbus: one Cognito M2M token per account client, not one fetch per agent
+- Competitive benchmark: the Windows screen helper compiles again (a comment in its C# source held backticks, which PowerShell reads as escapes), with a test that keeps backticks and dollar signs out of that source
+- Pairing: machines of one name are told apart by version in the list to pair with, a waiting pairing names the machine instead of its id, a cancel says cancelled, and a paired machine shows its host.
+- Sign-in: the host log records each attempt to open the sign-in link and how the opener ended, and the link's hint no longer claims the browser opened
+- Store listing: the 300x300 icon is the current app icon (the listing still showed the old one)
+- Shrink the viewer input handler in srv by splitting it into authorize, parse, find, admit and send steps
+- Chat: a repository's channel is listed as a conversation, shows what agents post to it, and takes a person's post
+- Removed Reload Window from the logo menu; it stays in the command palette
+- AgentMux Cloud gateway: Settings row to choose production, staging or your own gateway, with where it came from; the status bar names a gateway that is not production
+- Linux AppImage: an upgrade removes the older version's launcher entry, so AgentMux is listed once
+- Competitive benchmark: the campaign command writes a profile the run schema accepts (monthly by default, or --profile), with tests
+- LAN messages reach an agent on a machine that runs two copies of AgentMux, and one for a stopped agent of another machine is kept there
+- The app's own and its packages' short descriptions follow the new positioning: AgentMux is a software factory for people and agents (Windows app description, Linux and Arch packages, npm description, Swarm hover text)
+- Store listing: the release's Store job can set the listing description from packaging/store-listing/<language>.json
+- Shrink the Global Memory write in srv by splitting its input check and its new and edited entries into steps
+- Chat: the System feed shows the bulletins posted for the whole fleet, read-only
+- README: AgentMux is a software factory (and a knowledge factory) for people and agents; The Problem reframed around the factory
+- i18n batch: block frame, request cards, error boundary, app errors and notices read their text from the language files
+- i18n batch: status bar and its popovers read their text from the language files
+- i18n batch: shared elements, modals, tabs and workspace read their text from the language files
+- A new agent's first reply says it is an AgentMux agent and gives four pointers
+- i18n batch: Settings pages read their text from the language files
+- A Browser pane's page is cut to what its pane shows, is read back after every move on Windows, and a pane that only moves follows at once on macOS
+- i18n batch: Kanban and Drone views read their text from the language files
+- Store listing: the release's Store job can also set the listing's feature bullets
+- i18n batch: agent pane parts read their text from the language files
+- Publish the AgentMux package to the Arch User Repository (agentmux-bin) after each release, switched off until AUR_PUBLISH_ENABLED is set
+- i18n batch: agent pane parts read their text from the language files
+- i18n batch: agent pane parts read their text from the language files
+- A sign-in a page sent is saved to the Vault as its strip shows, with Undo, instead of asking first
+- A container agent's startup instructions follow Global Memory even when its pane is parked, and running agents are told when it changes
+- Windows setup removes the earlier versions' frontend bundles when it upgrades an install, so the install no longer grows by a few MB with every version
+- The Headless packages no longer carry the web UI's source maps (about 58 MB unpacked); each release publishes them as a maps archive per platform instead
+- Split handle_ui_browser_request_bypass into smaller functions (no behaviour change)
+- Split session_other_builds restore into smaller functions (no behaviour change)
+- Chat: the group and channel name field shows its label, and a system conversation's members panel offers only mute
+- Browser panes: the connection and path pickers now cut the page away under them, a floating Browser pane with nothing showing is hidden instead of a 1x1 page, and guard tests pin the page inside its pane for each event that moves it
+- Split the DeleteTab saga run into smaller functions (no behaviour change)
+- ci: give the srv http clients tree check a 30 s timeout so a busy runner does not fail it
+- i18n batch: accounts, Vault and related views read their text from the language files
+- Split handle_widgets_install into smaller functions (no behaviour change)
+- tests: the Store step's PowerShell tests get a 60 s timeout, so a cold pwsh on a busy runner no longer fails the merge queue
+- Chat: a replaced bulletin leaves the open System feed, quota-mode notices reach Chat, and the feed is hidden once no bulletin for the whole fleet is live
+- A leftover subwindow no longer stops the session restoring after an upgrade restart, and a workspace with tabs and no window is listed as a closed window to reopen: no tabs are lost
+- A pane's loading cover shows the AgentMux mark solid and still instead of the turning blocks
+
+## 0.60.65 — 2026-12-08
+
+- The status bar panels show the addresses and port this computer announces on the LAN, when this version was installed, and who shares the data folder
+- Shrink the work-claim handler in srv by splitting out lease recovery, named claim and next claim
+- Vault on Linux: Reveal and Copy confirm it is you with a Vault passphrase asked inside the card; srv gives a value only against a fresh single-use pass
+- Chat: attach files to a message (a picture shows inline, any other file is a chip you can save, nothing opens by itself)
+- LAN: pair with another machine by a six-digit code, as your own machine or another person's: the pairing is made on both screens, ends with a signed record on each side, and gives Chat sealed messages between the two installs
+- Swarm and Settings: pair a machine by a six-digit code from the Swarm, say whose it is, share agents with another person's machine, unpair from a panel in its row, and answer for machines trusted before pairing existed
+- Competitive benchmark: the macOS platform driver (process list, physical footprint and window watcher through one Swift helper) and the shared screen-watcher module
+- Competitive benchmark: the monthly report generator (tables, the claims the rule allows, the trend against last month, flags)
+- A pane whose overlay changes on every write no longer blocks the main window's memory recycle
+- feat(agent-picker): on Omarchy, an On this computer (Omarchy) group lists the agents Omarchy installed that AgentMux can run and starts them on this computer's own copy; their shared instructions and skills are read, read-only
+- Settings lists each profile's remembered browser sign-ins, with Forget
+- Small review follow-ups: a dead doc path, the Claude Code pin spec, the Atlas publish timer and the benchmark harness
+- Chat: while a long list of search results scrolls, the search box stays in view; a result is read to a screen reader with its text
+- Linux: the Arch package depends on hicolor-icon-theme and passes namcap
+- Release: the Microsoft Store listing gets its first images: the backdrop, box art, poster and seven screenshots
+- Separate the remembered sign-in account from the site line
+- Release: a Store-listing-only run (the variable MSSTORE_LISTING_ONLY names a release tag; the Store job runs alone for it, with the images from main)
+- A pane opened beside another is sized the same in the window as on the server, even when the request carried an absolute size
+- People: the Atlas bar has a Share button with the faces of the people who see the map
+- tmux control mode: a mirrored pane's keys go to the attached session's pane (the tmux block controller)
+- Status bar: keep the last-sound line short instead of showing a whole command
+- Competitive benchmark: the Linux platform driver (PSS from /proc, X11 window watcher in Python) and the helpers the drivers share
+- A model warning is no longer shown when the harness already runs the model the pane asked for
+- ci(nightly): one rustc at a time on the Windows workspace test build
+- An agent made from the Omarchy group keeps its choice of running the copy already on the computer when it is exported, imported or moved; on a computer that is not Omarchy it runs AgentMux's own copy and says so once.
+- Chat search: a failed read while jumping to a result says so, instead of nothing
+- History compact form and the provider-session sweep are on by default; the idle-limit retention seed applies only after a pass has proved every zone
+- tmux control mode: attach and detach a session and its windows become tabs, behind tmux:control
+- After an app upgrade the LAN list shows one entry per install, so a host-targeted call reaches the machine at once; two look-alike instances are offered as name:port
+- Agent pane: a turn the harness cancelled is read as cancelled, and still counts as a turn you missed
+- Benchmark: the config checks growthMinutes and a missing products array, naming the profile or file
+- LAN: a host that has not upgraded keeps working for 7 days if this machine trusted it before the gate; a refused remote operation says why (and the sender shows the reason, not 403)
+- Settings: a Mirror tmux sessions as tabs switch (tmux:control), off by default
+- Swarm: the seat-role chip is the same solid chip as the LAN and OS chips
+- Voice input says when Groq refused the key (or is busy or unreachable) and where to fix it, and moves a plain key out of settings
+- Competitive benchmark: launch markers for command-line products read from a pseudo-terminal, and the Claude Code adapter
+- Competitive benchmark: the screen helper's last output line is read before it is reported ended, and the launched process reaches the helper at once, so the first-window time is not stamped late (#49537)
+- Move: a container agent can be exported, imported and moved, with the runtime argument to change where it runs
+- Answering a browser pane's request hides it at once with a fade and the bar's progress mark, then does the work; a refused answer brings it back with the reason
+- Status bar: the last-sound tooltip keeps the whole tool description
+- People: the share panel stays inside a narrow Kanban or Atlas pane instead of hanging over its neighbour
+- Voice input: audio goes to Groq in chunks while you talk, the last words are sent when you stop, a quiet TV is not transcribed, and each dictation logs one timing line
+- History migration no longer rebuilds a zone whose appends are whole lines (every harness but Claude); per-harness round-trip and sweep-scope tests
+- tasks: claiming a task says in one line whether your clone of its repository is behind GitHub, so you fetch before starting
+- Chat: a conversation can include people on other machines you have paired with a code, kept sealed, with each message showing sending, held or delivered
+- First-run check: Check again sees Node/npm installed after AgentMux started, by reading the login shell's PATH (Windows: the registry's) again, with no restart
+- Headless: after a switch from the desktop app, the agents the desktop had running start (no pane needed), and an agent's auto-start setting now starts it when AgentMux starts (#49563)
+- tmux control mode: attach a session from the palette; its windows are tabs with a chip, a link-down line, and a Hide or Kill panel on close
+- Move: a container agent's exported file is named by its container path when its working folder is spelled another way (fixes the Windows test failure)
+- A popover kept inside a pane stays inside it at any pane height: in a very short pane it slides up over its button, or takes the pane's height and scrolls
+- A warm window-tab switch focuses the composer after that tab has painted
+- Round-trip tests for every harness's tool calls (large, binary-looking, unicode, failed outputs, compaction summary)
+- Voice dictation: ending a dictation with "send it" sends the message hands-free in the agent composer
+- competitive benchmark: the Codex CLI adapter, and a submit key sent after the text
+- History migration: the fragment-free scan of a long gap checks the stop flag and pauses between chunks
+- When AgentMux Cloud refuses a message for a limit (a free allowance spent, free capacity paused, too many starts), the sender is told what ran out, when it returns and what to do, in plain words, with no retry loop
+- Browser: stopping auto-approve holds off the person's standing grant too, so a committing click after it asks; answers name the grant that applies and Browser list shows each pane's auto-approve
+- Browser click: a label span slotted into the target, or named by its aria-labelledby, counts as the target instead of covering it
+- Browser wait: an idle wait also holds while a progress bar or spinner with no value is showing, and says when it gave up on one that stayed
+- History compact form joins the streamed text chunks of ACP harnesses, losslessly and only for what was appended since the last pass
+- Make the history proof's mark test independent of other tests running in the same process
+- A message to an agent on another computer is sealed so that only that agent's AgentMux can read it
+- competitive benchmark: the Hermes Agent CLI adapter
+- Chat: a conversation shared over the LAN catches up what it missed, and the member picker lists the people of paired machines
+- A test runs gh behind timeout, env, xargs and a script, as a container agent's tool calls do, and checks each gets the per-call token
+- Every harness other than Claude records its sessions as segments of its agent's conversation, the record the provider-file proof starts from
+- Added window:lighttabshow (off by default): switching to a window tab does less work in the click, so a large agent transcript no longer holds the switch up
+- A signed message made before this AgentMux started is not counted as verified in the first minutes after the start
+- fix(store): the MSIX manifest's publisher display name is AgentMux Corp, which the Store account now requires (the Store refused the commit of 0.60.64)
+- Files attached in older versions open again: every start brings the older versions' attachments into the running version's store
+- The Headless upgrade screen no longer waits for ever: it asks the server's public route whether the new version answers, says when the upgrade signed this page out, offers Reload after two minutes, and warns which system prompt may appear and why
+- The chrome zoom (title bar, status bar, pane headers) is saved and comes back after an upgrade, a restart or a new tab, on the desktop and in Headless
+- The status bar's LAN diamond and cloud dot show a blue highlight running along their border while LAN is searching or AgentMux Cloud is connecting
+- Choices AgentMux remembers (command palette recents, sort orders, last runtime, Files pins and recents, editor split, Swarm dismissed rows, widget ports) are kept in settings, so they follow you to another browser and survive an upgrade
+- Closing a tmux pane no longer hangs on macOS when its output is still unread: the pane's pty is released before waiting for the tmux client to exit.
+
 ## 0.60.64 — 2026-12-08
 
 - Chat: a person's message in a Chat pane reaches the agent it addresses, agents get a Chat tool, and an agent's own posts wake no one

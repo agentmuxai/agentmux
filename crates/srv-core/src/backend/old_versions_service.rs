@@ -77,6 +77,20 @@ fn start_is_confirmed(layout: &ov::Layout) -> bool {
     }
 }
 
+/// How long after start the attachments of older versions are brought forward: after the boot work, before the first purge.
+const ADOPT_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
+
+fn adopt_pass() {
+    let Some(layout) = ov::layout_from_env() else { return };
+    let adopted = ov::adopt_attachments(&layout);
+    if adopted.folders > 0 {
+        tracing::info!(folders = adopted.folders, bytes = adopted.bytes, "old versions: attachments of older versions are in this version's store");
+    }
+    for (version, why) in &adopted.failed {
+        tracing::warn!(version = %version, why = %why, "old versions: attachments of an older version were not all carried; that folder is kept");
+    }
+}
+
 fn pass(config: &ConfigState, hosted: bool) {
     let Some(layout) = ov::layout_from_env() else {
         tracing::debug!("old versions: this srv has no per-version folders");
@@ -118,6 +132,11 @@ fn pass(config: &ConfigState, hosted: bool) {
 
 /// Starts the schedule. Safe to call once at boot.
 pub fn install(config: Arc<ConfigState>, hosted: bool) {
+    // Every srv with per-version folders brings the older versions' attachments forward, whether or not it cleans.
+    tokio::spawn(async move {
+        tokio::time::sleep(ADOPT_AFTER).await;
+        let _ = tokio::task::spawn_blocking(adopt_pass).await;
+    });
     // A hosted srv is headless, which `this_srv_may_clean` refuses: it has its own home, the person's volume.
     if !hosted && !crate::backend::build_cache_service::this_srv_may_clean() {
         tracing::debug!("old versions: not an srv that cleans");

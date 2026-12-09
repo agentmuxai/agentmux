@@ -80,6 +80,7 @@ pub fn spawn_background_subsystems(
     spawn_sampling_loops(mstore, filestore, work_store, &event_bus, &broker, &config_watcher);
 
     let (reactive_handler, poller) = set_up_reactive_handler(mstore);
+    crate::server::reactive::replay::attach_store(Arc::clone(mstore));
 
     start_cloud_services(mstore, id_store, &event_bus, &broker, &config_watcher);
 
@@ -215,6 +216,8 @@ fn start_config_watchers(
 
     // Load user's settings.json from disk (merges with defaults)
     backend::config_watcher_fs::load_settings_from_disk(&config_watcher);
+    // The AgentMux Cloud gateway (`cloud:gateway`) for this run, before anything talks to the cloud.
+    crate::muxbus::gateway::init(config_watcher.extra_str(crate::muxbus::gateway::SETTING_KEY).as_deref());
 
     // Watch settings.json for changes and broadcast to WebSocket clients
     backend::config_watcher_fs::spawn_settings_watcher(

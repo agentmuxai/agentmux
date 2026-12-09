@@ -24,6 +24,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { followSrvList } from "@/app/store/srv-list-feed";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { UpgradeRequest } from "@/types/rpc/UpgradeRequest";
+import { t } from "@/app/i18n/i18n";
 
 const [requests, setRequests] = createSignal<UpgradeRequest[]>([]);
 
@@ -49,18 +50,17 @@ function UpgradeRequestPrompt(props: { request: UpgradeRequest } & ModalClosePro
     return (
         <ConfirmModal
             open={true}
-            title={`${r.agent} asks to upgrade AgentMux to ${r.version}`}
+            title={t("upgradeRequest.title", { agent: r.agent, version: r.version })}
             attention
             operatorOnly
-            confirmLabel="Upgrade now"
-            cancelLabel="Later"
+            confirmLabel={t("upgradeRequest.confirm")}
+            cancelLabel={t("upgradeRequest.later")}
             onConfirm={() => decide(true)}
             onCancel={() => void decide(false)}
         >
             <p class="upgrade-request-reason">{r.reason}</p>
             <p class="upgrade-request-note">
-                AgentMux downloads it, then restarts once every agent has finished its turn, after you confirm once
-                more. Agents resume their conversations afterwards.
+                {t("upgradeRequest.note")}
             </p>
             {error() && (
                 <div class="settings-config-error" role="alert">

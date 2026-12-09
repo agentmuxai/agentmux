@@ -16,6 +16,7 @@
 
 import { createEffect, createRoot, on, Show, type JSX } from "solid-js";
 
+import { t } from "@/app/i18n/i18n";
 import { tip } from "@/app/element/tip";
 import { Button } from "@/app/element/ui";
 import { openPaneModal, paneRequests, type PaneRequestHandle, type PaneRequestProps } from "@/app/store/pane-requests";
@@ -26,6 +27,7 @@ import { CLIP, clip } from "@/app/view/vault/vault-clip";
 import { Clipped, createUseAnswer, promptTitle, UseQuestion } from "@/app/view/vault/vault-use-question";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import type { VaultRequest } from "@/types/rpc/VaultRequest";
+import { Slotted } from "./slotted";
 import { startVaultProposalCards } from "./vault-proposal-cards";
 import "./vault-request-card.scss";
 
@@ -42,7 +44,7 @@ function DenyAll(props: { agent: string }): JSX.Element {
     return (
         <Show when={pendingFrom(props.agent) > 1}>
             <Button tone="danger" density="compact" class="vault-request-card-deny-all" onClick={() => denyAllFrom(props.agent)}>
-                Deny all {pendingFrom(props.agent)} from <Clipped text={props.agent} max={CLIP.name} />
+                <Slotted k="vaultRequestCards.denyAll" params={{ n: pendingFrom(props.agent) }} slots={{ agent: () => <Clipped text={props.agent} max={CLIP.name} /> }} />
             </Button>
         </Show>
     );
@@ -77,32 +79,38 @@ export function VaultRequestCard(props: { request: VaultRequest } & PaneRequestP
     const r = props.request;
     const kind = vaultKind(r.kind);
     return (
-        <section class="vault-request-card" aria-label={`${r.agent} asks you to add ${r.label}`}>
+        <section class="vault-request-card" aria-label={t("vaultRequestCards.askAria", { agent: r.agent, label: r.label })}>
             <h3 class="vault-request-card-title">
-                <Clipped text={r.agent} max={CLIP.name} /> asks you to add{" "}
-                <strong>
-                    <Clipped text={r.label} max={CLIP.label} />
-                </strong>{" "}
-                ({kind?.label ?? r.kind})
+                <Slotted
+                    k="vaultRequestCards.askTitle"
+                    params={{ kind: kind?.label ?? r.kind }}
+                    slots={{
+                        agent: () => <Clipped text={r.agent} max={CLIP.name} />,
+                        label: () => (
+                            <strong>
+                                <Clipped text={r.label} max={CLIP.label} />
+                            </strong>
+                        ),
+                    }}
+                />
             </h3>
             <div class="vault-request-card-body">
                 {r.why && (
                     <p>
-                        <Clipped text={r.agent} max={CLIP.name} />
-                        's reason:{" "}
+                        <Slotted k="vaultRequestCards.reason" slots={{ agent: () => <Clipped text={r.agent} max={CLIP.name} /> }} />{" "}
                         <q class="vault-request-card-why">
                             <Clipped text={r.why} max={CLIP.reason} />
                         </q>
                     </p>
                 )}
-                <p class="warden-manager-dim">{"The agent gets the entry's name to use, never its value."}</p>
+                <p class="warden-manager-dim">{t("vault.requestCard.newEntry")}</p>
             </div>
             <div class="vault-request-card-actions">
                 <Button tone="quiet" onClick={() => declineRequest(r.id).catch(() => {})}>
-                    Not now
+                    {t("vaultRequestCards.notNow")}
                 </Button>
                 <Button tone="accent" onClick={() => openPaneModal(r.block_id || r.pane, RequestForm, { request: r }, { source: "vault-request-form", waits: false, operatorOnly: true })}>
-                    Add it
+                    {t("vaultRequestCards.addIt")}
                 </Button>
             </div>
             <DenyAll agent={r.agent} />

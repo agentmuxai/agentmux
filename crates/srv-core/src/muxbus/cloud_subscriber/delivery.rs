@@ -152,6 +152,7 @@ pub(super) async fn claim_and_deliver(
     if body.injections.is_empty() {
         return nothing_pulled(agent_id, &body, mstore, handler).await;
     }
+    if open_or_leave(agent_id, &mut body) { return AgentSyncOutcome::Ok; }
     let Some(hooks) = crate::muxbus::server_hooks::installed() else { return AgentSyncOutcome::Ok }; // see `installed`
 
     // A name the subscription holds through the pane's agent is delivered to the pane.
@@ -235,6 +236,16 @@ pub(super) async fn claim_and_deliver(
         delivery_status::can_work_again(agent_id);
     }
     AgentSyncOutcome::Ok
+}
+
+/// Opens the sealed bodies of a pull first, so the checks and the delivery after it read the text as it was sent (a body
+/// that does not open stays at the relay: see [`steps::open_bodies`]). Whether nothing is left to claim.
+fn open_or_leave(agent_id: &str, body: &mut PendingResp) -> bool {
+    let left = steps::open_bodies(agent_id, &mut body.injections, steps::wan_keys);
+    if left > 0 && body.injections.is_empty() {
+        delivery_status::fetched(agent_id, 0, &body.expired);
+    }
+    left > 0 && body.injections.is_empty()
 }
 
 /// A claimed message checked and made into the request it is delivered as. `None` when it is not delivered: a second

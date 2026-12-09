@@ -11,6 +11,7 @@ import { Button } from "@/app/element/ui/Button";
 import type { RowMetrics } from "./working-row-metrics";
 import type { RowState } from "./working-row-state";
 import { WorkingRowOperation } from "./working-row-operation";
+import { t } from "@/app/i18n/i18n";
 
 interface SummaryParts {
     workedSummary: Accessor<string | null>;
@@ -44,7 +45,7 @@ function CompactionProgress(props: { bar: Accessor<Bar> }): JSX.Element {
             class="agent-working-row-progress"
             classList={{ "is-over": bar().over }}
             role="progressbar"
-            aria-label="Estimated compaction progress"
+            aria-label={t("workingRow.compactionAria")}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={bar().over ? undefined : Math.round(bar().fraction * 100)}
@@ -90,7 +91,7 @@ export function LiveLine(props: {
                         class="agent-working-row-cancel-login"
                         onClick={() => row.onCancelLogin?.()}
                     >
-                        Cancel
+                        {t("workingRow.cancel")}
                     </Button>
                 </Show>
             </Tooltip>

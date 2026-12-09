@@ -1,9 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Swarm's pairing section (docs/specs/SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md sections 4, 8 and 10): requests to answer, a pairing
+// The pairing section of the status bar's network panel (docs/specs/SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md sections 4, 8 and 10): requests to answer, a pairing
 // in progress, machines that can be asked, the machines this one is paired with, who tried to reach it and was refused, and the first-start
-// panel for what was trusted before pairing existed. It takes its place at the top of the list and covers nothing; with nothing to say it is
+// panel for what was trusted before pairing existed. It sits in the panel's flow and covers nothing; with nothing to say it is
 // not there.
 
 import "./lan-pairing.scss";
@@ -15,7 +15,7 @@ import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 import type { LanInstance } from "@/types/rpc/LanInstance";
 import { createActor, type PairingActor } from "./lan-pairing-actor";
 import { LegacyPanel } from "./lan-pairing-legacy";
-import { activeSessions, askable, failedSessions, incomingRequests, refusalLines } from "./lan-pairing-model";
+import { activeSessions, askable, failedSessions, incomingRequests, peerDetail, refusalLines, withPeerHost } from "./lan-pairing-model";
 import { PairedRow } from "./lan-pairing-row";
 import { FailedLine, RequestPanel, SessionPanel } from "./lan-pairing-session";
 import { createPairingState, pairingAvailable, type PairingState } from "./lan-pairing-state";
@@ -35,7 +35,7 @@ function AskList(props: { state: PairingState; actor: PairingActor; peers: () =>
                         {(peer) => (
                             <div class="lan-pair-line" data-testid="lan-pair-askable">
                                 <span class="lan-pair-who">{peer.hostname || peer.address}</span>
-                                <span class="lan-pair-note">{peer.os}</span>
+                                <span class="lan-pair-note">{peerDetail(peer)}</span>
                                 <span class="lan-pair-spacer" />
                                 <Button
                                     tone="accent"
@@ -84,9 +84,9 @@ export function LanPairingPanel(props: {
     if (!state) return <></>;
     const actor = createActor(state);
     const list = state.list;
-    const requests = createMemo(() => incomingRequests(list()));
-    const active = createMemo(() => activeSessions(list()));
-    const failed = createMemo(() => failedSessions(list()));
+    const requests = createMemo(() => incomingRequests(list()).map((s) => withPeerHost(s, peers())));
+    const active = createMemo(() => activeSessions(list()).map((s) => withPeerHost(s, peers())));
+    const failed = createMemo(() => failedSessions(list()).map((s) => withPeerHost(s, peers())));
     const onNetwork = (installId: string) => peers().some((p) => p.install_id === installId);
     const anything = createMemo(
         () =>

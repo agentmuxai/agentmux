@@ -16,8 +16,6 @@ press 9 DevTools
 toggleDevtools
 press 10 Online Docs
 openExternal https://docs.agentmux.ai
-press 11 Reload Window
-reloadWindow
-press 13 Exit
+press 12 Exit
 fireAndForget
 requestCloseWindow

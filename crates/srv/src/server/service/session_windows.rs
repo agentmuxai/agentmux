@@ -340,14 +340,27 @@ pub(crate) fn forget_windows_left_by_quit(store: &Store) -> usize {
     let Some(mut client) = store.get_all::<Client>().ok().and_then(|cs| cs.into_iter().next()) else {
         return 0;
     };
-    let (left, kept): (Vec<String>, Vec<String>) = client.windowids.iter().cloned().partition(|id| saved.contains(id));
+    // A subwindow of a saved window is left behind with it: the record never lists a subwindow (it
+    // belongs to its parent's window), and its parent's close already removed the parent's row. One
+    // that stays holds `Client.windowids` non-empty, so the first window takes it as its own
+    // instead of restoring the session, and the saved windows come back in no window.
+    let orphaned_subwindow = |id: &String| {
+        store
+            .get::<Window>(id)
+            .ok()
+            .flatten()
+            .is_some_and(|w| w.kind.as_deref() == Some("subwindow") && w.parent_window_id.as_ref().is_some_and(|p| saved.contains(p)))
+    };
+    let (left, kept): (Vec<String>, Vec<String>) = client.windowids.iter().cloned().partition(|id| saved.contains(id) || orphaned_subwindow(id));
     if left.is_empty() {
         return 0;
     }
     client.windowids = kept;
     for id in &left {
         if let Some(w) = store.get::<Window>(id).ok().flatten() {
-            if !named.contains(&w.workspaceid) && store.get::<Workspace>(&w.workspaceid).ok().flatten().is_some() {
+            // A subwindow's workspace is in no record: it stays (a few tabs nobody can reach beat tabs lost).
+            let is_subwindow = w.kind.as_deref() == Some("subwindow");
+            if !is_subwindow && !named.contains(&w.workspaceid) && store.get::<Workspace>(&w.workspaceid).ok().flatten().is_some() {
                 let _ = crate::backend::wcore::delete_workspace(store, &w.workspaceid);
             }
             let _ = store.delete::<Window>(id);

@@ -36,6 +36,13 @@ describe("PaneLoadingCover", () => {
         expect(overlays()[0].classList.contains("is-fading")).toBe(false);
     });
 
+    it("shows the mark solid and still, never the turning one", () => {
+        render(() => <PaneLoadingCover phase={() => "assembling" as PaneReadinessPhase} />);
+        const marks = document.querySelectorAll(".agent-pane-loading-overlay .brain-spinner");
+        expect(marks.length).toBe(1);
+        expect(marks[0].classList.contains("is-still")).toBe(true);
+    });
+
     it("keeps the cover mounted but fading while revealing", () => {
         render(() => <PaneLoadingCover phase={() => "revealing" as PaneReadinessPhase} />);
         expect(overlays().length).toBe(1);

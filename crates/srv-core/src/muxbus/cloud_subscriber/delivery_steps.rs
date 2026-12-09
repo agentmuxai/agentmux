@@ -178,6 +178,62 @@ fn invalidate_rejected_credential(agent_id: &str, status: reqwest::StatusCode, m
     );
 }
 
+/// `agent_id`'s WAN keypair on this install, as (public key, seed): what opens a body sealed to it.
+pub(super) fn wan_keys(agent_id: &str) -> Option<([u8; 32], [u8; 32])> {
+    let wan = crate::backend::storage::wan_identity::global()?;
+    let key = wan.agent_key_load(agent_id).ok().flatten()?;
+    let seed: [u8; 32] = agentmux_common::jekt_sign::decode_key(&key.private_key)?.try_into().ok()?;
+    Some((key.public_key_bytes()?, seed))
+}
+
+/// Opens the sealed bodies among `injections`, in place, so that the signature check and everything after it read
+/// the text as it was sent. A sealed body that does not open here (no key for the agent on this install, sealed to
+/// another install's copy of it, or changed) is taken out before the claim, and stays at the relay. How many were
+/// taken out.
+pub(super) fn open_bodies(
+    agent_id: &str,
+    injections: &mut Vec<PendingInj>,
+    keys: impl Fn(&str) -> Option<([u8; 32], [u8; 32])>,
+) -> usize {
+    use crate::muxbus::body_seal::{self, OpenError};
+    let before = injections.len();
+    injections.retain_mut(|inj| {
+        if !body_seal::is_sealed(&inj.message) {
+            return true;
+        }
+        let opened = match keys(agent_id) {
+            None => Err("no WAN key for this agent on this install"),
+            Some((public, seed)) => body_seal::open(&inj.message, &public, &seed, agent_id).map_err(|e| match e {
+                OpenError::OtherKey => "sealed to another install's copy of this agent",
+                OpenError::Failed => "did not open",
+            }),
+        };
+        match opened {
+            Ok(text) => {
+                inj.message = text;
+                true
+            }
+            Err(why) => {
+                if first_time_seen(&inj.id) {
+                    tracing::warn!(injection_id = %inj.id, agent_id = %agent_id, why, "cloud_subscriber: a sealed message did not open; left at the relay");
+                }
+                false
+            }
+        }
+    });
+    before - injections.len()
+}
+
+/// Whether `id` is new to this process: a message left at the relay is offered on every pull, and says why once.
+fn first_time_seen(id: &str) -> bool {
+    static SEEN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.len() >= 512 {
+        seen.clear();
+    }
+    seen.insert(id.to_string())
+}
+
 /// Check one claimed message: a reagent signature, and the WAN signature of a same-account agent.
 pub(super) async fn verify(
     inj: &PendingInj,
@@ -213,6 +269,7 @@ pub(super) async fn verify(
         wan_source_channel: inj.wan_source_channel.clone(),
         wan_key_fp: inj.wan_key_fp.clone(),
         sender_same_account: inj.sender_same_account,
+        priority: inj.priority.clone(),
     };
     let wan_store = crate::backend::storage::wan_identity::global();
     let wan_verdict = match (&wan_store, &inj.wan_sig) {

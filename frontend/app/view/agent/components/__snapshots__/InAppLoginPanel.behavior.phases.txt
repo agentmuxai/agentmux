@@ -2,8 +2,7 @@
 <div>
   <div class="in-app-login-waiting">
     <div class="in-app-login-waiting-title">
-      "🔐 Sign in to"
-      "Claude"
+      "🔐 Sign in to Claude"
     <div class="in-app-login-hint">
       "Starting Claude sign-in — requesting a sign-in link…"
     <div class="in-app-login-actions">
@@ -15,15 +14,14 @@
 <div>
   <div class="in-app-login-waiting">
     <div class="in-app-login-waiting-title">
-      "🔐 Sign in to"
-      "Claude"
+      "🔐 Sign in to Claude"
     <div class="in-app-login-hint">
       "Starting Claude sign-in — requesting a sign-in link…"
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "1 · Authorize in your browser"
       <div class="in-app-login-hint">
-        "Your browser should have opened automatically. If it didn't, copy this backup link and open it manually:"
+        "No browser opened? Open the sign-in page with the button below, or copy this link and open it yourself:"
       <div class="in-app-login-url-row">
         <code class="in-app-login-url-text" data-hover-tip="https://claude.com/cai/oauth/authorize?code=true&state=abc" aria-description="https://claude.com/cai/oauth/authorize?code=true&state=abc">
           "https://claude.com/cai/oauth/authorize?code=true&state=abc"
@@ -52,15 +50,14 @@
 <div>
   <div class="in-app-login-waiting">
     <div class="in-app-login-waiting-title">
-      "🔐 Sign in to"
-      "Claude"
+      "🔐 Sign in to Claude"
     <div class="in-app-login-hint">
       "Waiting for you to authorize in the browser — we'll detect it automatically."
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "1 · Authorize in your browser"
       <div class="in-app-login-hint">
-        "Your browser should have opened automatically. If it didn't, copy this backup link and open it manually:"
+        "No browser opened? Open the sign-in page with the button below, or copy this link and open it yourself:"
       <div class="in-app-login-url-row">
         <code class="in-app-login-url-text" data-hover-tip="https://claude.com/cai/oauth/authorize?code=true&state=abc" aria-description="https://claude.com/cai/oauth/authorize?code=true&state=abc">
           "https://claude.com/cai/oauth/authorize?code=true&state=abc"
@@ -89,8 +86,7 @@
 <div>
   <div class="in-app-login-waiting">
     <div class="in-app-login-waiting-title">
-      "🔐 Sign in to"
-      "Claude"
+      "🔐 Sign in to Claude"
     <div class="in-app-login-hint">
       "No sign-in link appeared — trying your existing login, then a terminal…"
     <div class="in-app-login-actions">
@@ -100,8 +96,7 @@
 <div>
   <div class="in-app-login-waiting">
     <div class="in-app-login-waiting-title">
-      "🔐 Sign in to"
-      "Codex"
+      "🔐 Sign in to Codex"
     <div class="in-app-login-hint">
       "A terminal window opened — finish the login there."
     <div class="in-app-login-actions">
@@ -111,8 +106,7 @@
 <div>
   <div class="in-app-login-waiting">
     <div class="in-app-login-waiting-title">
-      "🔐 Sign in to"
-      "Codex"
+      "🔐 Sign in to Codex"
     <div class="in-app-login-hint">
       "Waiting for you to authorize in the browser — we'll detect it automatically."
     <div class="in-app-login-actions">

@@ -297,6 +297,69 @@
           "x-section": "Panes and tabs",
           "default": {}
         },
+        "palette:recent": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The commands you ran from the command palette, newest first (the last 20), by command id. Kept by AgentMux; clear them with the palette command Clear Recently Used Commands.",
+          "x-section": "Remembered choices",
+          "default": []
+        },
+        "agentpicker:sortby": {
+          "type": "string",
+          "enum": ["recent", "name", "type"],
+          "description": "The order you last chose in the agent picker. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "x-nodefault": "unset until you choose one"
+        },
+        "agentcreate:lastruntime": {
+          "type": "string",
+          "enum": ["host", "container"],
+          "description": "The runtime you last chose yourself in the new-agent form, which the form preselects next time. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "x-nodefault": "unset until you choose one"
+        },
+        "nativememory:sortby": {
+          "type": "string",
+          "enum": ["tokens", "name", "count", "provider"],
+          "description": "The order you last chose in the Memory pane's agent list. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "x-nodefault": "unset until you choose one"
+        },
+        "files:pinnedplaces": {
+          "type": "array",
+          "items": { "type": "object", "properties": { "path": { "type": "string" }, "connection": { "type": "string" } }, "required": ["path"] },
+          "description": "The folders pinned in the Files sidebar, in the order they were pinned: a path, and the SSH connection it is on when it is not on this computer. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "default": []
+        },
+        "files:recentplaces": {
+          "type": "array",
+          "items": { "type": "object", "properties": { "path": { "type": "string" }, "connection": { "type": "string" } }, "required": ["path"] },
+          "description": "The folders most recently opened in Files, newest first, in the same form as files:pinnedplaces. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "default": []
+        },
+        "memoryeditor:split": {
+          "type": "object",
+          "additionalProperties": { "type": "number" },
+          "description": "Where you dragged the divider in each memory editor surface, as a fraction of its width, by surface name. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "default": {}
+        },
+        "swarm:retiredrows": {
+          "type": "array",
+          "items": { "type": "array", "minItems": 2, "maxItems": 2 },
+          "description": "The finished rows you dismissed in the Swarm view, each a row key and the time of its last event, so they stay dismissed. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "default": []
+        },
+        "toolchain:widgetports": {
+          "type": "object",
+          "additionalProperties": { "type": "number" },
+          "description": "The port you chose for each widget in the Toolchain view, by widget id. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "default": {}
+        },
         "blockheader:*": {
           "type": "boolean",
           "x-section": "Panes and tabs"
@@ -394,6 +457,12 @@
           "type": "boolean",
           "default": true,
           "description": "Publish this computer to my devices: while signed in to MuxBus Cloud, tell the cloud this computer is online so your signed-in devices can list it from anywhere. Default true; set false to stop, which also tells the cloud this computer went offline. Dev builds, headless installs, isolated homes and test harnesses never publish, whatever this says.",
+          "x-section": "Cloud and sharing"
+        },
+        "cloud:gateway": {
+          "type": "string",
+          "default": "production",
+          "description": "Which AgentMux Cloud gateway this install talks to: production (AgentMux's own, the default), staging, or the https address of a gateway someone runs (a bare host name, no port or path), which has to serve /.well-known/agentmux-cloud.json. A sign-in belongs to one gateway: switching signs this install out of the old one and in to the new one's, never sends one gateway's tokens to another, and switching back finds the old sign-in. The environment variable AGENTMUX_MUXBUS_REST_URL (tests, a local relay) wins over this. Read when AgentMux starts: a change applies the next time it starts.",
           "x-section": "Cloud and sharing"
         },
         "swarm:sharesummaries": {
@@ -569,6 +638,12 @@
           "description": "Draw the agent transcripts of window tabs you have not opened yet while the window is idle, one pane at a time, so the first visit shows the whole tab at once. Uses more memory; pauses under memory pressure.",
           "x-section": "Window"
         },
+        "window:lighttabshow": {
+          "type": "boolean",
+          "default": true,
+          "description": "Switch to a window tab with less work up front: an agent pane waits until the tab is drawn before it measures its transcript, and the live end of a transcript skips drawing the rows that are off screen.",
+          "x-section": "Window"
+        },
         "window:drawtabonhover": {
           "type": "boolean",
           "default": true,
@@ -582,6 +657,7 @@
         },
         "window:zoom": {
           "type": "number",
+          "description": "The zoom of the window's title bar, status bar and pane headers (1 is 100%), as you last set it. AgentMux saves it when you zoom them, and a new window, a new tab or a restart starts at it.",
           "x-section": "Window",
           "default": 1
         },

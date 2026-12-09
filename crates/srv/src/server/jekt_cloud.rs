@@ -90,35 +90,43 @@ pub(crate) async fn relay(state: &super::AppState, req: &InjectionRequest, calle
     let refused = |why: &str| format!("files refused: {} {why}; nothing was sent", req.target_agent);
     let held_by = takes_cloud_files(&holder).map_err(refused)?;
     let seal_to = match &held_by.seal {
-        Some(offer) => Some(recipient(state, &base, &req.target_agent, &held_by.channel, offer).await.map_err(|why| refused(&why))?),
+        Some(offer) => Some(recipient(state, &base, &req.target_agent, &held_by.channel, offer, "files").await.map_err(|why| refused(&why))?),
         None => None,
     };
     let cloud_req = upload(&base, &state.http_client, &credential.token, source, req, seal_to.as_ref()).await?;
-    Ok(super::reactive::try_cloud_relay(state, &cloud_req, caller_uid).await)
+    match super::reactive::cloud_relay_verdict(state, &cloud_req, caller_uid).await {
+        super::reactive::CloudVerdict::Accepted(answer) => Ok(Some(answer)),
+        // Refused for a limit (a free allowance spent, free capacity paused): the same plain wording as for a message with no files.
+        super::reactive::CloudVerdict::Limited(plain) => Err(crate::muxbus::cloud_limits::files_not_sent(&plain)),
+        // The files could not be put into the form they are relayed in: the sentence says so, and nothing was sent.
+        super::reactive::CloudVerdict::Refused(why) => Err(why),
+        super::reactive::CloudVerdict::Skipped => Ok(None),
+    }
 }
 
 /// The key to seal `target`'s files to, from its lease's offer, checked
 /// against the agent's record in the account's key directory. `Err` says
 /// why not, after the target's name: a holder that offers a key gets sealed
-/// keys or nothing, never plain ones.
-async fn recipient(
+/// keys or nothing, never plain ones. `what` is what is sealed to it, for the words.
+pub(crate) async fn recipient(
     state: &super::AppState,
     base: &str,
     target: &str,
     channel: &str,
     offer: &jekt_seal::SealOffer,
+    what: &str,
 ) -> Result<Recipient, String> {
-    const NO_IDENTITY: &str = "can't be sent sealed files: this AgentMux has no WAN identity";
-    const SIGNED_OUT: &str = "can't be sent sealed files: this AgentMux isn't signed in to the cloud";
-    let wan = crate::backend::storage::wan_identity::global().ok_or(NO_IDENTITY)?;
+    let no_identity = format!("can't be sent sealed {what}: this AgentMux has no WAN identity");
+    let signed_out = format!("can't be sent sealed {what}: this AgentMux isn't signed in to the cloud");
+    let wan = crate::backend::storage::wan_identity::global().ok_or_else(|| no_identity.clone())?;
     let own = wan
         .instance_ensure(&crate::backend::reactive::registry::local_host_label())
-        .map_err(|_| NO_IDENTITY)?;
+        .map_err(|_| no_identity.clone())?;
     // The directory answers the account's own token, not an agent's.
-    let scheduler = crate::broker::get_global().ok_or(SIGNED_OUT)?;
+    let scheduler = crate::broker::get_global().ok_or_else(|| signed_out.clone())?;
     let token = crate::muxbus::cloud_subscriber::load_valid_token(&state.id_store, &scheduler)
         .await
-        .ok_or(SIGNED_OUT)?;
+        .ok_or(signed_out)?;
     let dir = crate::muxbus::wan_verify::Directory {
         base_url: base,
         http: &state.http_client,
@@ -141,6 +149,15 @@ fn takes_cloud_files(holder: &crate::muxbus::wan_lease::Holder) -> Result<&crate
         Holder::Other(_) => Err("runs on an AgentMux too old to receive files through the cloud relay"),
         Holder::Free | Holder::Yours => Err("isn't running on another computer right now, and files through the cloud relay go only to a running agent"),
         Holder::Unknown | Holder::Unsupported | Holder::Unreachable => Err("can't be confirmed to receive files: the cloud relay didn't say who runs it"),
+    }
+}
+
+/// Why the relay would not issue a blob URL: a limit (a free allowance of files spent) in plain words and that nothing was sent; any
+/// other refusal with its status.
+fn blob_refusal(status: u16, body: &str) -> String {
+    match crate::muxbus::cloud_limits::plain_refusal(status, body) {
+        Some(plain) => crate::muxbus::cloud_limits::files_not_sent(&plain),
+        None => format!("files refused: the cloud relay refused a file: HTTP {status}"),
     }
 }
 
@@ -170,16 +187,21 @@ async fn upload(
             .ok()
             .flatten()
             .ok_or("files refused: couldn't encrypt a file")?;
-        let issued: serde_json::Value = http
+        let reply = http
             .post(format!("{}/reactive/blob", base.trim_end_matches('/')))
             .header("Authorization", format!("Bearer {token}"))
             .header("X-Agent-ID", source)
             .json(&serde_json::json!({ "target_agent": req.target_agent, "size": blob.len() }))
             .send()
             .await
-            .map_err(|e| format!("files refused: the cloud relay is unreachable: {e}"))?
-            .error_for_status()
-            .map_err(|e| format!("files refused: the cloud relay refused a file: {e}"))?
+            .map_err(|e| format!("files refused: the cloud relay is unreachable: {e}"))?;
+        let status = reply.status();
+        if !status.is_success() {
+            // A limit (a free allowance of files spent) reads as plain words; any other refusal keeps its status.
+            let body = reply.text().await.unwrap_or_default();
+            return Err(blob_refusal(status.as_u16(), &body));
+        }
+        let issued: serde_json::Value = reply
             .json()
             .await
             .map_err(|e| format!("files refused: the cloud relay's answer is unreadable: {e}"))?;
@@ -384,6 +406,17 @@ mod tests {
             key: "A".repeat(43) + "=",
             blob_id: "blob-0123abcd-0000-4000-8000-0123456789ab".into(),
         }]
+    }
+
+    #[test]
+    fn a_limit_on_files_reads_in_plain_words_and_says_nothing_was_sent() {
+        let body = r#"{"error":"quota_exceeded","service":"files","resource":"jekt_files","unit":"files","used":50,"limit":50,"period":"2026-12","next_reset":"2027-01-01T00:00:00.000Z","message":"You have used your 50 free files for December. They come back on January 1.","add_credit_url":null,"retryable":false,"request_id":null}"#;
+        let t = blob_refusal(402, body);
+        assert!(t.starts_with("files refused: You have used your 50 free files for December."), "{t}");
+        assert!(t.contains("do not retry until then") && t.ends_with("Nothing was sent: neither the message nor its files."), "{t}");
+        assert!(!t.contains('{') && !t.contains("quota_exceeded"), "no raw body: {t}");
+        // Any other refusal keeps its status and says nothing else.
+        assert_eq!(blob_refusal(500, "oops"), "files refused: the cloud relay refused a file: HTTP 500");
     }
 
     #[test]

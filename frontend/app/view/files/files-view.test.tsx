@@ -75,6 +75,8 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: h.rpc }));
+vi.mock("@/app/store/ui-pref", async () => (await import("@/app/store/ui-pref-test-utils")).fakeUiPref());
+
 const tabs = vi.hoisted(() => ({ opened: [] as string[][], closeResult: true, closeError: "" }));
 vi.mock("./files-open", async (orig) => ({
     ...(await orig<typeof import("./files-open")>()),

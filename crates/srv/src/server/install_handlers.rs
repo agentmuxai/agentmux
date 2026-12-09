@@ -306,10 +306,31 @@ pub(crate) async fn resolve_tool_path(tool: &str) -> Option<String> {
     // Linux without `which`, node/npm read as absent and launches were
     // blocked (Codex P2 on #3891). No console window to suppress either.
     let tool = tool.to_string();
-    tokio::task::spawn_blocking(move || find_on_path(&tool, std::env::var_os("PATH").as_deref()))
-        .await
-        .ok()
-        .flatten()
+    tokio::task::spawn_blocking(move || find_on_fresh_path(&tool)).await.ok().flatten()
+}
+
+/// Read the login shell's PATH again (blocks for up to 2 s). Not in this crate's own tests: they set PATH to what they need, and
+/// a host's real PATH must not leak into them.
+pub(crate) fn read_path_again() -> Option<agentmux_common::Refreshed> {
+    if cfg!(test) {
+        return None;
+    }
+    agentmux_common::refresh_path()
+}
+
+/// `tool` on the PATH as it is now: the one kept from the last read (or this process's), and, when it is not there, on the
+/// login shell's and the usual folders read again, because the person may have installed it after AgentMux started. A tool
+/// found only that way is logged, and its folder is on every program srv starts from then on.
+pub(crate) fn find_on_fresh_path(tool: &str) -> Option<String> {
+    let on_effective = || find_on_path(tool, Some(std::ffi::OsStr::new(&agentmux_common::effective_path())));
+    if let Some(found) = on_effective() {
+        return Some(found);
+    }
+    let read = read_path_again();
+    // A read that was too recent to repeat has still left its answer in the effective PATH.
+    let found = on_effective()?;
+    tracing::info!(tool, path = %found, added = ?read.map(|r| r.added), "found only after reading the PATH again");
+    Some(found)
 }
 
 /// Version of the prereq binary at `path` (already resolved on PATH), via

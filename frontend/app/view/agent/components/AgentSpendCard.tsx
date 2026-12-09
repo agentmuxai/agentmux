@@ -6,6 +6,7 @@
  * single line says so. At the cap the gateway refuses the agent's requests, and the card says that and offers Raise,
  * Reset today and Dismiss. A route's own cap is raised in Settings, so a stop for it offers only Dismiss.
  */
+import { t } from "@/app/i18n/i18n";
 import { Show, createSignal, type Accessor, type JSX } from "solid-js";
 import { Button } from "../../../element/ui/Button";
 import { CloseButton } from "../../../element/ui/CloseButton";
@@ -52,13 +53,13 @@ export function AgentSpendCard(props: AgentSpendCardProps): JSX.Element {
                         <div class="agent-spend-card-actions">
                             <Show when={card().scope === "agent"}>
                                 <Button disabled={busy()} onClick={() => run(() => props.onRaise(raisedCap(card().cap)))}>
-                                    Raise to ${raisedCap(card().cap)}
+                                    {t("agentSpendCard.raise", { cap: raisedCap(card().cap) })}
                                 </Button>
                                 <Button disabled={busy()} onClick={() => run(props.onReset)}>
-                                    Reset today
+                                    {t("agentSpendCard.reset")}
                                 </Button>
                             </Show>
-                            <CloseButton text="Dismiss" disabled={busy()} onClick={() => props.onDismiss(card())} />
+                            <CloseButton text={t("agentSpendCard.dismiss")} disabled={busy()} onClick={() => props.onDismiss(card())} />
                         </div>
                     </div>
                 )}

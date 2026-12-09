@@ -13,9 +13,11 @@
  *          read-only content, filling to the pane's bottom edge.
  *
  * The split is remembered per surface as a FRACTION of the column (so it
- * survives a pane resize), in localStorage under `memoryEditor:split:<key>`,
- * the same best-effort try/catch pattern as the Personal Memory grid's
- * persisted sort (native-memory-manager.tsx). The column must have a
+ * survives a pane resize), in the `memoryeditor:split` setting (surface name to
+ * fraction), like the Personal Memory grid's sort (native-memory-manager.tsx):
+ * the same in every window and browser, and across an upgrade. An older
+ * version kept each one in the browser under `memoryEditor:split:<key>`; those
+ * are read once if the setting has none. The column must have a
  * definite height (the pane) for the 50% floor to resolve; the floor is what
  * keeps a 128px pane usable.
  */
@@ -23,35 +25,38 @@
 import { createSignal, onCleanup, type JSX } from "solid-js";
 import "./memory-editor.scss";
 import { tip } from "@/app/element/tip";
+import { getSettingPref, setSettingPref } from "@/app/store/ui-pref";
 
 const STORAGE_PREFIX = "memoryEditor:split:";
 const MIN_FRACTION = 0.05;
 const MAX_FRACTION = 0.9;
 const KEY_STEP = 0.05;
 
-export function splitStorageKey(surface: string): string {
-    return `${STORAGE_PREFIX}${surface}`;
+/** What an older version kept in the browser: every surface's split, by surface name. */
+function legacySplits(): Record<string, number> | undefined {
+    const out: Record<string, number> = {};
+    for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key?.startsWith(STORAGE_PREFIX)) out[key.slice(STORAGE_PREFIX.length)] = Number(localStorage.getItem(key));
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function splits(): Record<string, number> {
+    const stored: unknown = getSettingPref("memoryeditor:split", legacySplits);
+    return stored && typeof stored === "object" && !Array.isArray(stored) ? (stored as Record<string, number>) : {};
 }
 
 export function loadStoredSplit(surface: string): number | null {
-    try {
-        const raw = localStorage.getItem(splitStorageKey(surface));
-        if (raw === null) return null;
-        const n = Number(raw);
-        if (Number.isFinite(n) && n >= MIN_FRACTION && n <= MAX_FRACTION) return n;
-    } catch {
-        // ignore — fall through to content-sized
-    }
-    return null;
+    const n = splits()[surface];
+    return typeof n === "number" && Number.isFinite(n) && n >= MIN_FRACTION && n <= MAX_FRACTION ? n : null;
 }
 
 function storeSplit(surface: string, fraction: number | null): void {
-    try {
-        if (fraction === null) localStorage.removeItem(splitStorageKey(surface));
-        else localStorage.setItem(splitStorageKey(surface), String(fraction));
-    } catch {
-        // best-effort only — the split just won't survive to the next open
-    }
+    const next = { ...splits() };
+    if (fraction === null) delete next[surface];
+    else next[surface] = fraction;
+    setSettingPref("memoryeditor:split", next);
 }
 
 const clamp = (f: number) => Math.min(MAX_FRACTION, Math.max(MIN_FRACTION, f));

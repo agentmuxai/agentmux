@@ -31,9 +31,36 @@ export function activeSessions(list: PairingList): PairSession[] {
     return list.sessions.filter((s) => isOpen(s) && !(s.role === "asked" && s.phase === "hello"));
 }
 
-/** Sessions that ended without a pairing: each is a line, so a failed attempt is never silent. */
+/**
+ * Sessions that ended without a pairing: each is a line, so a failed attempt is never silent. One line per machine (the latest), and none for a
+ * machine the person is already pairing with again: the old line would sit above the new step and say what is no longer true.
+ */
 export function failedSessions(list: PairingList): PairSession[] {
-    return list.sessions.filter((s) => s.phase === "failed");
+    const latest = new Map<string, PairSession>();
+    for (const s of list.sessions) {
+        if (s.phase !== "failed" || openSessionWith(list, s.install_id)) continue;
+        const seen = latest.get(s.install_id);
+        if (!seen || s.expires_at >= seen.expires_at) latest.set(s.install_id, s);
+    }
+    return [...latest.values()];
+}
+
+/** A session with the host the network shows for its machine, when the session itself has no name or host yet (the asking side, before the other answers). */
+export function withPeerHost(s: PairSession, peers: readonly LanInstance[]): PairSession {
+    if (s.name || s.host) return s;
+    return { ...s, host: peers.find((p) => !!s.install_id && p.install_id === s.install_id)?.hostname ?? "" };
+}
+
+/** Whether a failed pairing ended because a person cancelled it (here or there), which is not a mismatch. */
+export function endedByCancel(s: Pick<PairSession, "failed">): boolean {
+    return /cancel/i.test(s.failed ?? "");
+}
+
+/** What tells two machines of one name apart in the list of machines to pair with: its system, its version and, off the stable channel, its channel. */
+export function peerDetail(peer: Pick<LanInstance, "os" | "version" | "channel">): string {
+    const parts = [peer.os, peer.version ? `v${peer.version}` : ""];
+    if (peer.channel && peer.channel !== "stable") parts.push(peer.channel);
+    return parts.filter(Boolean).join(" · ");
 }
 
 /** The session with `installId` that is open, if any. */
@@ -88,7 +115,7 @@ export function legacyWaiting(list: PairingList): LegacyPeer[] {
     return list.legacy;
 }
 
-/** How many things in the Swarm need the person now: requests, open sessions and machines waiting to be confirmed. The tab shows it. */
+/** How many things need the person now: requests, open sessions and machines waiting to be confirmed. The status bar's pill shows it. */
 export function attentionCount(list: PairingList): number {
     return incomingRequests(list).length + activeSessions(list).length + list.legacy.length;
 }

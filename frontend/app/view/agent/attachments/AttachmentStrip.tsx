@@ -18,7 +18,7 @@ import clsx from "clsx";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { AttachmentLightbox, type LightboxItem } from "./AttachmentLightbox";
 import { AttachmentTile, type TileModel } from "./AttachmentTile";
-import { attachmentNoun, fileKind } from "./file-kind";
+import { fileKind } from "./file-kind";
 import { trayLayout } from "./tray-layout";
 
 export interface StripAttachment {
@@ -86,17 +86,14 @@ export function AttachmentStrip(props: { attachments: StripAttachment[] }) {
                 name: a.name,
                 id: a.id,
                 status: a.id ? "ready" : "error",
-                error: a.id ? undefined : "No longer available",
+                error: a.id ? undefined : t("attachmentStrip.unavailable"),
                 kind: fileKind(info?.kind, a.name),
                 pageCount: info?.page_count,
             };
         })
     );
-    const noun = (n: number) =>
-        attachmentNoun(
-            n,
-            tiles().map((t) => t.kind)
-        );
+    // "image(s)" when every attachment is an image, else "attachment(s)" (what attachmentNoun says).
+    const allImages = () => tiles().length > 0 && tiles().every((tile) => tile.kind === "image");
     // By value: a width change that fits the same number of tiles leaves `shown` and the "+N" tile alone.
     const layout = createMemo(() => trayLayout(tiles().length, width()), undefined, {
         equals: (a, b) => a.visible === b.visible && a.overflow === b.overflow,
@@ -117,7 +114,7 @@ export function AttachmentStrip(props: { attachments: StripAttachment[] }) {
         <div class={clsx("agent-attachment-strip", { "is-expanded": expanded() })}>
             <ul
                 class="agent-attachment-tray__tiles"
-                aria-label={`${tiles().length} attached ${noun(tiles().length)}`}
+                aria-label={t(allImages() ? "attachmentStrip.attachedImages" : "attachmentStrip.attachedFiles", { count: tiles().length })}
                 ref={(el) => {
                     if (typeof ResizeObserver === "undefined") return;
                     ro?.disconnect();
@@ -142,7 +139,7 @@ export function AttachmentStrip(props: { attachments: StripAttachment[] }) {
                     <MoreTile
                         expanded={expanded()}
                         overflow={layout().overflow}
-                        label={`Show all ${tiles().length} ${noun(tiles().length)}`}
+                        label={t(allImages() ? "attachmentStrip.showAllImages" : "attachmentStrip.showAllFiles", { count: tiles().length })}
                         onToggle={() => setExpanded(!expanded())}
                     />
                 </Show>

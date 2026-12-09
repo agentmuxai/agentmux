@@ -46,10 +46,10 @@ export function EntryGrants(props: { entry: VaultEntryInfo; revoke: (grant: stri
         <>
             <GrantList
                 grants={props.entry.grants.filter(isSiteGrant)}
-                label={`Sites ${label()} may be filled into without asking`}
-                lead="Agents may fill it on "
+                label={t("vaultGrants.site.label", { entry: label() })}
+                lead={t("vaultGrants.site.lead")}
                 name={siteOf}
-                stop={(g) => `Stop filling ${label()} on ${siteOf(g)} without asking`}
+                stop={(g) => t("vaultGrants.site.stop", { entry: label(), site: siteOf(g) })}
                 revoke={props.revoke}
             />
             <GrantList
@@ -70,26 +70,26 @@ export function EntryGrants(props: { entry: VaultEntryInfo; revoke: (grant: stri
             />
             <GrantList
                 grants={starting(COMMAND_GRANT)}
-                label={`Agents that may run commands with ${label()} without asking`}
-                lead="Agents may run commands with it: "
+                label={t("vault.grants.agentCommand.label", { entry: label() })}
+                lead={t("vault.grants.agentCommand.lead")}
                 name={commandGrantLabel}
-                stop={(g) => `Stop ${commandGrantLabel(g)} running commands with ${label()} without asking`}
+                stop={(g) => t("vault.grants.agentCommand.stop", { agent: commandGrantLabel(g), entry: label() })}
                 revoke={props.revoke}
             />
             <GrantList
                 grants={starting(SIGNIN_GRANT)}
-                label={`Agents that may sign in with ${label()} without asking`}
-                lead="Agents may sign in with it: "
+                label={t("vaultGrants.signin.label", { entry: label() })}
+                lead={t("vaultGrants.signin.lead")}
                 name={signin}
-                stop={(g) => `Stop signing in with ${label()} without asking for ${signin(g)}`}
+                stop={(g) => t("vaultGrants.signin.stop", { entry: label(), agent: signin(g) })}
                 revoke={props.revoke}
             />
             <GrantList
                 grants={starting(SETTING_GRANT)}
-                label={`Settings that may read ${label()}`}
-                lead="Read by a setting: "
+                label={t("vaultGrants.setting.label", { entry: label() })}
+                lead={t("vaultGrants.setting.lead")}
                 name={settingGrantLabel}
-                stop={(g) => `Stop ${settingGrantLabel(g)} reading ${label()}`}
+                stop={(g) => t("vaultGrants.setting.stop", { setting: settingGrantLabel(g), entry: label() })}
                 revoke={props.revoke}
             />
             <EntryShares entry={props.entry} />

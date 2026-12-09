@@ -9,6 +9,7 @@
 
 import { Show, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui/Button";
+import { t } from "@/app/i18n/i18n";
 import type { HiddenRunNode, ToolSeries } from "../../../agent-model/types";
 import { hiddenRunLabel } from "../virtualization/verbosity";
 import "./HiddenRunBlock.scss";
@@ -37,9 +38,9 @@ const HiddenRows = (props: HiddenRunBlockProps): JSX.Element => (
         >
             {hiddenRunLabel(props.node.counts)}
             <Show when={props.node.failed > 0}>
-                <span class="hidden-run-failed">{`, ${props.node.failed} failed`}</span>
+                <span class="hidden-run-failed">{t("hiddenRun.failed", { n: String(props.node.failed) })}</span>
             </Show>
-            {props.node.open ? "" : " hidden"}
+            {props.node.open ? "" : ` ${t("hiddenRun.hidden")}`}
         </Button>
     </div>
 );

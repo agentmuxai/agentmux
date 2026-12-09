@@ -15,6 +15,9 @@ const rpc = vi.hoisted(() => ({
 const openExternal = vi.hoisted(() => vi.fn());
 const createBlock = vi.hoisted(() => vi.fn());
 
+vi.mock("@/app/store/ui-pref", async () => (await import("@/app/store/ui-pref-test-utils")).fakeUiPref());
+import * as uiPrefs from "@/app/store/ui-pref";
+const fakePrefs = uiPrefs as unknown as ReturnType<typeof import("@/app/store/ui-pref-test-utils").fakeUiPref>;
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/store/global", () => ({ getApi: () => ({ openExternal }), createBlock }));
@@ -37,6 +40,7 @@ import { ToolchainView } from "./toolchain-view";
 
 beforeEach(() => {
     localStorage.clear();
+    fakePrefs.resetSettingPrefsForTests();
     Object.values(rpc).forEach((f) => f.mockReset());
     // git and node are found; everything else is not.
     rpc.ResolveCliCommand.mockImplementation((_c: unknown, data: { provider_id: string }) =>
@@ -141,14 +145,14 @@ describe("ToolchainView", () => {
                 expect.anything()
             )
         );
-        expect(Object.values(JSON.parse(localStorage.getItem("agentmux:widget-ports") ?? "{}"))).toEqual([9123]);
+        expect(Object.values(fakePrefs.fakeSettings()["toolchain:widgetports"] ?? {})).toEqual([9123]);
         // A value that isn't a port is refused, with the port in use named.
         fireEvent.input(port, { target: { value: "70000" } });
         fireEvent.blur(port);
         expect(await screen.findByText(/Still using 9123/)).toBeInTheDocument();
         // The reset button puts the default back.
         fireEvent.click(await screen.findByRole("button", { name: "Reset to the default port" }));
-        await waitFor(() => expect(localStorage.getItem("agentmux:widget-ports")).toBe("{}"));
+        await waitFor(() => expect(fakePrefs.fakeSettings()["toolchain:widgetports"]).toEqual({}));
     });
 
     it("zooms the whole view with the pane's shared zoom", () => {

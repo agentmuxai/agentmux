@@ -44,6 +44,7 @@ import { InAppLoginPanel } from "./InAppLoginPanel";
 import { PROVIDERS } from "../providers/catalog";
 import type { LaunchPhase } from "../../../agent-model/launch-phase";
 import { toInAppLoginPhase } from "./to-in-app-login-phase";
+import { t } from "@/app/i18n/i18n";
 
 interface AgentDocumentViewProps {
     /** Reactive accessor for the nodes to render (`model.document`, or a derived read of it). */
@@ -304,7 +305,7 @@ export function AgentAuthPanel(props: AgentAuthPanelProps): JSX.Element {
                 {(notice) => (
                     <div class="agent-auth-notice" role="alert">
                         <span class="agent-auth-notice-text">{notice()}</span>
-                        <CloseButton size="sm" label="Dismiss" onClick={() => props.onDismissAuthNotice?.()} />
+                        <CloseButton size="sm" label={t("agentDocView.dismiss")} onClick={() => props.onDismissAuthNotice?.()} />
                     </div>
                 )}
             </Show>

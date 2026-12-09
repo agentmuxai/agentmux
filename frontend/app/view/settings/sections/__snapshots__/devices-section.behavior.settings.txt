@@ -25,6 +25,9 @@ store.follow
       "MuxBus sign-in"
     <div data-stand="MuxBusSignIn">
     <h3 data-stand="SectionHeader">
+      "AgentMux Cloud gateway"
+    <div data-stand="CloudGateway">
+    <h3 data-stand="SectionHeader">
       "Cloud presence"
     <div data-stand="CloudPresence">
     <h3 data-stand="SectionHeader">
@@ -69,6 +72,9 @@ set statusbar:showmuxbuscloud false
     <h3 data-stand="SectionHeader">
       "MuxBus sign-in"
     <div data-stand="MuxBusSignIn">
+    <h3 data-stand="SectionHeader">
+      "AgentMux Cloud gateway"
+    <div data-stand="CloudGateway">
     <h3 data-stand="SectionHeader">
       "Cloud presence"
     <div data-stand="CloudPresence">

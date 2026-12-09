@@ -173,13 +173,22 @@
     // memory; pauses under memory pressure.
     // "window:prewarmagenttabs": false,
 
+    // Switch to a window tab with less work up front: an agent pane waits until the tab is
+    // drawn before it measures its transcript, and the live end of a transcript skips drawing
+    // the rows that are off screen.
+    // "window:lighttabshow": true,
+
     // While the pointer rests on a window tab, draw the agent transcripts in it that changed
     // since you last saw it, one pane at a time, so the tab shows every pane at once when you
     // click it. Pauses while you type and under memory pressure.
     // "window:drawtabonhover": true,
 
     // "window:dimensions": "",
+    // The zoom of the window's title bar, status bar and pane headers (1 is 100%), as you last
+    // set it. AgentMux saves it when you zoom them, and a new window, a new tab or a restart
+    // starts at it.
     // "window:zoom": 1,
+
     // UI color theme: one of the 24 Omarchy palettes, shown in the order Omarchy lists them.
     // The first, omarchy-anduril-bluechip, is the default; an earlier theme name (default,
     // midnight, dracula and the rest, listed last) is still accepted when settings are read and
@@ -1136,6 +1145,15 @@
     // headless installs, isolated homes and test harnesses never publish, whatever this says.
     // "cloud:publishpresence": true,
 
+    // Which AgentMux Cloud gateway this install talks to: production (AgentMux's own, the
+    // default), staging, or the https address of a gateway someone runs (a bare host name, no
+    // port or path), which has to serve /.well-known/agentmux-cloud.json. A sign-in belongs to
+    // one gateway: switching signs this install out of the old one and in to the new one's,
+    // never sends one gateway's tokens to another, and switching back finds the old sign-in.
+    // The environment variable AGENTMUX_MUXBUS_REST_URL (tests, a local relay) wins over this.
+    // Read when AgentMux starts: a change applies the next time it starts.
+    // "cloud:gateway": "production",
+
     // Share what my agents are working on: other AgentMux instances on this computer and on the
     // local network show each agent's summary line in their Swarm, from GET
     // /agentmux/reactive/agent-names (readable with the LAN key). Default true (absent means
@@ -1219,6 +1237,31 @@
     // the callback URL to register with Meta. AgentMux does not start the tunnel.
     // "messaging:whatsapp:tunnel_domain": "",
 
+    // -- Remembered choices --
+
+    // The commands you ran from the command palette, newest first (the last 20), by command id.
+    // Kept by AgentMux; clear them with the palette command Clear Recently Used Commands.
+    // "palette:recent": [],
+
+    // The folders pinned in the Files sidebar, in the order they were pinned: a path, and the
+    // SSH connection it is on when it is not on this computer. Kept by AgentMux.
+    // "files:pinnedplaces": [],
+
+    // The folders most recently opened in Files, newest first, in the same form as
+    // files:pinnedplaces. Kept by AgentMux.
+    // "files:recentplaces": [],
+
+    // Where you dragged the divider in each memory editor surface, as a fraction of its width,
+    // by surface name. Kept by AgentMux.
+    // "memoryeditor:split": {},
+
+    // The finished rows you dismissed in the Swarm view, each a row key and the time of its
+    // last event, so they stay dismissed. Kept by AgentMux.
+    // "swarm:retiredrows": [],
+
+    // The port you chose for each widget in the Toolchain view, by widget id. Kept by AgentMux.
+    // "toolchain:widgetports": {},
+
     // -- Without a default --
     // These settings have no value to show: unset means the app decides.
 
@@ -1274,4 +1317,9 @@
     // logged, not forwarded.
     // messaging:whatsapp:fallback_template: Template name for sends outside the 24 hour
     // customer service window. Unset: such a send fails at once.
+    // agentpicker:sortby: The order you last chose in the agent picker. Kept by AgentMux.
+    // agentcreate:lastruntime: The runtime you last chose yourself in the new-agent form, which
+    // the form preselects next time. Kept by AgentMux.
+    // nativememory:sortby: The order you last chose in the Memory pane's agent list. Kept by
+    // AgentMux.
 }

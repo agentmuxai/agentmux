@@ -2,15 +2,14 @@
 <div>
   <div class="in-app-login-waiting">
     <div class="in-app-login-waiting-title">
-      "🔐 Sign in to"
-      "Claude"
+      "🔐 Sign in to Claude"
     <div class="in-app-login-hint">
       "Waiting for you to authorize in the browser — we'll detect it automatically."
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "1 · Authorize in your browser"
       <div class="in-app-login-hint">
-        "Your browser should have opened automatically. If it didn't, copy this backup link and open it manually:"
+        "No browser opened? Open the sign-in page with the button below, or copy this link and open it yourself:"
       <div class="in-app-login-url-row">
         <code class="in-app-login-url-text" data-hover-tip="https://claude.com/cai/oauth/authorize?code=true&state=abc" aria-description="https://claude.com/cai/oauth/authorize?code=true&state=abc">
           "https://claude.com/cai/oauth/authorize?code=true&state=abc"
@@ -41,15 +40,14 @@ submitCode claude "abc-123"
 <div>
   <div class="in-app-login-waiting">
     <div class="in-app-login-waiting-title">
-      "🔐 Sign in to"
-      "Claude"
+      "🔐 Sign in to Claude"
     <div class="in-app-login-hint">
       "Waiting for you to authorize in the browser — we'll detect it automatically."
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "1 · Authorize in your browser"
       <div class="in-app-login-hint">
-        "Your browser should have opened automatically. If it didn't, copy this backup link and open it manually:"
+        "No browser opened? Open the sign-in page with the button below, or copy this link and open it yourself:"
       <div class="in-app-login-url-row">
         <code class="in-app-login-url-text" data-hover-tip="https://claude.com/cai/oauth/authorize?code=true&state=abc" aria-description="https://claude.com/cai/oauth/authorize?code=true&state=abc">
           "https://claude.com/cai/oauth/authorize?code=true&state=abc"
@@ -78,15 +76,14 @@ submitCode claude "abc-123"
 <div>
   <div class="in-app-login-waiting">
     <div class="in-app-login-waiting-title">
-      "🔐 Sign in to"
-      "Claude"
+      "🔐 Sign in to Claude"
     <div class="in-app-login-hint">
       "Waiting for you to authorize in the browser — we'll detect it automatically."
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "1 · Authorize in your browser"
       <div class="in-app-login-hint">
-        "Your browser should have opened automatically. If it didn't, copy this backup link and open it manually:"
+        "No browser opened? Open the sign-in page with the button below, or copy this link and open it yourself:"
       <div class="in-app-login-url-row">
         <code class="in-app-login-url-text" data-hover-tip="https://claude.com/cai/oauth/authorize?code=true&state=abc" aria-description="https://claude.com/cai/oauth/authorize?code=true&state=abc">
           "https://claude.com/cai/oauth/authorize?code=true&state=abc"
@@ -118,15 +115,14 @@ submitCode claude "second"
 <div>
   <div class="in-app-login-waiting">
     <div class="in-app-login-waiting-title">
-      "🔐 Sign in to"
-      "Claude"
+      "🔐 Sign in to Claude"
     <div class="in-app-login-hint">
       "Waiting for you to authorize in the browser — we'll detect it automatically."
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "1 · Authorize in your browser"
       <div class="in-app-login-hint">
-        "Your browser should have opened automatically. If it didn't, copy this backup link and open it manually:"
+        "No browser opened? Open the sign-in page with the button below, or copy this link and open it yourself:"
       <div class="in-app-login-url-row">
         <code class="in-app-login-url-text" data-hover-tip="https://claude.com/cai/oauth/authorize?code=true&state=abc" aria-description="https://claude.com/cai/oauth/authorize?code=true&state=abc">
           "https://claude.com/cai/oauth/authorize?code=true&state=abc"
@@ -160,15 +156,14 @@ submitCode claude "third"
 <div>
   <div class="in-app-login-waiting">
     <div class="in-app-login-waiting-title">
-      "🔐 Sign in to"
-      "Claude"
+      "🔐 Sign in to Claude"
     <div class="in-app-login-hint">
       "Waiting for you to authorize in the browser — we'll detect it automatically."
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "1 · Authorize in your browser"
       <div class="in-app-login-hint">
-        "Your browser should have opened automatically. If it didn't, copy this backup link and open it manually:"
+        "No browser opened? Open the sign-in page with the button below, or copy this link and open it yourself:"
       <div class="in-app-login-url-row">
         <code class="in-app-login-url-text" data-hover-tip="https://claude.com/cai/oauth/authorize?code=true&state=abc" aria-description="https://claude.com/cai/oauth/authorize?code=true&state=abc">
           "https://claude.com/cai/oauth/authorize?code=true&state=abc"
@@ -197,15 +192,14 @@ submitCode claude "third"
 <div>
   <div class="in-app-login-waiting">
     <div class="in-app-login-waiting-title">
-      "🔐 Sign in to"
-      "Claude"
+      "🔐 Sign in to Claude"
     <div class="in-app-login-hint">
       "Waiting for you to authorize in the browser — we'll detect it automatically."
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "1 · Authorize in your browser"
       <div class="in-app-login-hint">
-        "Your browser should have opened automatically. If it didn't, copy this backup link and open it manually:"
+        "No browser opened? Open the sign-in page with the button below, or copy this link and open it yourself:"
       <div class="in-app-login-url-row">
         <code class="in-app-login-url-text" data-hover-tip="https://claude.com/cai/oauth/authorize?code=true&state=abc" aria-description="https://claude.com/cai/oauth/authorize?code=true&state=abc">
           "https://claude.com/cai/oauth/authorize?code=true&state=abc"

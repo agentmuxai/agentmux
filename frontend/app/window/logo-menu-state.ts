@@ -141,7 +141,6 @@ function buildMenuItems(openWorkspaceItems: () => MenuItem[]): MenuItem[] {
     const newTab = commandMenuParts("tab:new");
     const newWindow = commandMenuParts("window:new");
     const palette = commandMenuParts("view:command-palette");
-    const reload = commandMenuParts("window:reload");
 
     return [
         // Name, key and action come from the command registry by id (command-menu-parts.ts), so a
@@ -190,9 +189,6 @@ function buildMenuItems(openWorkspaceItems: () => MenuItem[]): MenuItem[] {
             icon: "book",
             onClick: () => getApi().openExternal("https://docs.agentmux.ai"),
         },
-        // A way out when the window shows nothing or stops following its tabs
-        // (the stuck-window offer in workspace.tsx is not always there).
-        { label: reload.label, icon: "rotate-right", onClick: reload.run },
         { label: "", divider: true },
         {
             label: "Exit",

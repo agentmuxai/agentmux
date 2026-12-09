@@ -14,6 +14,87 @@ fn signed(source: &str, target: &str, msgid: &str) -> InjectionRequest {
     }
 }
 
+fn store() -> Arc<Store> {
+    Arc::new(Store::open_in_memory().unwrap())
+}
+
+/// A process with an empty memory and the store of the one before it.
+fn after_restart(store: &Arc<Store>) -> Seen {
+    Seen { store: Some(Arc::clone(store)), ..Default::default() }
+}
+
+/// A message delivered here by a process that then restarted: its key is in the store only.
+fn delivered_before_restart(store: &Arc<Store>, source: &str, target: &str, msgid: &str, at: i64) {
+    let mut before = after_restart(store);
+    let claim = before.reserve(&mut signed(source, target, msgid), at).unwrap();
+    before.taken_at(&claim, at);
+}
+
+#[test]
+fn a_message_delivered_before_a_restart_fails_after_it() {
+    let store = store();
+    delivered_before_restart(&store, "agentx", "agenty", "m-1", 1_000);
+    let mut seen = after_restart(&store);
+    let mut copy = signed("AgentX", "AgentY", "m-1");
+    assert!(!seen.reserve(&mut copy, 1_300).unwrap().first);
+    assert_eq!(copy.sig_verified, Some(false));
+    // Every kind of verified verdict fails, not only the host's.
+    let mut lan = InjectionRequest { sig_verified: None, lan_verified: Some(true), ..signed("agentx", "agenty", "m-1") };
+    seen.reserve(&mut lan, 1_301);
+    assert_eq!(lan.lan_verified, Some(false));
+}
+
+#[test]
+fn a_message_made_before_a_restart_and_not_delivered_before_it_is_delivered_after_it() {
+    // A message the relay held, or one in flight while AgentMux restarted, was signed before the start and is still fresh.
+    let store = store();
+    delivered_before_restart(&store, "agentx", "agenty", "other", 1_000);
+    let mut seen = after_restart(&store);
+    let mut held = InjectionRequest { ts_secs: Some(900), ..signed("agentx", "agenty", "m-1") };
+    assert!(seen.reserve(&mut held, 1_300).unwrap().first);
+    assert_eq!(held.sig_verified, Some(true));
+}
+
+#[test]
+fn a_message_that_was_released_before_a_restart_is_not_remembered() {
+    let store = store();
+    let mut before = after_restart(&store);
+    let claim = before.reserve(&mut signed("agentx", "agenty", "m-1"), 1_000).unwrap();
+    before.release(&claim);
+    let mut copy = signed("agentx", "agenty", "m-1");
+    assert!(after_restart(&store).reserve(&mut copy, 1_001).unwrap().first);
+    assert_eq!(copy.sig_verified, Some(true));
+}
+
+#[test]
+fn the_stored_entry_ends_after_the_window() {
+    let store = store();
+    delivered_before_restart(&store, "agentx", "agenty", "m-1", 1_000);
+    let mut copy = signed("agentx", "agenty", "m-1");
+    assert!(after_restart(&store).reserve(&mut copy, 1_000 + WINDOW_SECS + 1).unwrap().first);
+    assert_eq!(copy.sig_verified, Some(true));
+}
+
+#[test]
+fn another_message_id_sender_or_target_is_a_different_message_after_a_restart() {
+    let store = store();
+    delivered_before_restart(&store, "agentx", "agenty", "m-1", 1_000);
+    let mut seen = after_restart(&store);
+    for mut other in [signed("agentx", "agenty", "m-2"), signed("korp", "agenty", "m-1"), signed("agentx", "korp", "m-1")] {
+        assert!(seen.reserve(&mut other, 1_001).unwrap().first);
+        assert_eq!(other.sig_verified, Some(true));
+    }
+}
+
+#[test]
+fn an_unsigned_message_is_not_looked_up_after_a_restart() {
+    let store = store();
+    delivered_before_restart(&store, "agentx", "agenty", "m-1", 1_000);
+    let mut unsigned = InjectionRequest { sig_verified: None, ..signed("agentx", "agenty", "m-1") };
+    assert!(after_restart(&store).reserve(&mut unsigned, 1_001).is_none());
+    assert_eq!(unsigned.sig_verified, None);
+}
+
 #[test]
 fn a_signed_message_counts_once_and_fails_the_second_time() {
     let mut seen = Seen::default();

@@ -222,3 +222,23 @@ describe("the chat store", () => {
         expect(messagesOf("gen").map((m) => m.body)).toEqual(["later", "mine"]);
     });
 });
+
+describe("the System feed", () => {
+    it("is read again when srv says it changed, so a replaced bulletin leaves it", async () => {
+        release();
+        resetChatStore();
+        fake = createFakeChat([conversation({ id: "sys", name: "System", kind: "system", system_ref: "feed:system" })]);
+        setChatClient(fake);
+        release = retainChat();
+        await settle();
+        const old = fake.arrive({ conversation: "sys", author: ann, body: "old notice" });
+        await loadMessages("sys");
+        expect(messagesOf("sys").map((m) => m.body)).toEqual(["old notice"]);
+        // The same key replaced it: srv stores the new one and the old one is gone; the event names only the new one.
+        fake.messages.set("sys", fake.messages.get("sys")!.filter((m) => m.id !== old.id));
+        const fresh = fake.arrive({ conversation: "sys", author: ann, body: "new notice" });
+        fake.emit({ conversation: "sys", message: fresh, unread: 1, mentions: 0, conversation_changed: true });
+        await settle();
+        expect(messagesOf("sys").map((m) => m.body)).toEqual(["new notice"]);
+    });
+});

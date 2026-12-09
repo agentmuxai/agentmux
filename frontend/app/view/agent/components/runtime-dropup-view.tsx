@@ -12,6 +12,7 @@ import type { DropupAgreement } from "./runtime-dropup-agreement";
 import { PERMISSION_COLORS, type Row } from "./runtime-dropup-options";
 import type { DropupActions } from "./runtime-dropup-rows";
 import type { DropupState } from "./runtime-dropup-state";
+import { t } from "@/app/i18n/i18n";
 
 interface DropupViewProps {
     s: DropupState;
@@ -22,16 +23,16 @@ interface DropupViewProps {
 function triggerTitle(s: DropupState, a: DropupAgreement): string {
     const kind = s.shownAgreement().kind;
     return s.applyError() != null
-        ? `Couldn't apply that change — the agent may still be running the previous settings. ${s.applyError()}`
+        ? t("runtimeDropup.title.applyFailed", { error: String(s.applyError()) })
         : kind === "differs"
-          ? `The agent is not running what is selected. ${a.driftSummary()}. Open this menu to restart it with your selection.`
+          ? t("runtimeDropup.title.differs", { drift: a.driftSummary() })
           : kind === "pending"
-            ? `Applies after the current turn. ${a.driftSummary()}.`
+            ? t("runtimeDropup.title.pending", { drift: a.driftSummary() })
             : s.replyMismatchId() != null
-              ? `The last reply came from ${s.replyMismatchId()}, not the model selected here.`
+              ? t("runtimeDropup.title.mismatch", { model: String(s.replyMismatchId()) })
               : s.isHarness()
-                ? "Model / Effort — applies to the running session"
-                : "Mode / Model / Effort — applies on the next turn";
+                ? t("runtimeDropup.title.harness")
+                : t("runtimeDropup.title.default");
 }
 
 function triggerAriaLabel(s: DropupState): string {
@@ -107,7 +108,7 @@ function DropupStatus(props: DropupViewProps): JSX.Element {
                 disabled={!a.differs()}
                 onClick={a.restartToApply}
             >
-                Restart to apply
+                {t("runtimeDropup.restartToApply")}
             </Button>
         </div>
     );
@@ -234,7 +235,7 @@ function DropupPanel(props: DropupViewProps): JSX.Element {
                 onClick={() => s.setOpen(false)}
             />
             <DropupStatus {...props} />
-            <div role="listbox" aria-label="Runtime settings">
+            <div role="listbox" aria-label={t("runtimeDropup.listAria")}>
                 <For each={props.act.build().rows}>{(row) => <DropupRow {...props} row={row} />}</For>
             </div>
         </AnchoredPopover>

@@ -347,6 +347,46 @@ pub fn save(store: &Store, s: &Space, username: &str, password: &str) -> Result<
     save_as(store, s, username, password, None)
 }
 
+/// What a save from a page did, so the person's Undo can reverse it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Saved {
+    pub id: String,
+    /// The save made the entry (Undo removes it); otherwise it changed an entry that was there.
+    pub created: bool,
+    /// The version that holds the password a save replaced (Undo puts it back); `None` when nothing was replaced.
+    pub replaced_seq: Option<i64>,
+}
+
+fn newest_version(store: &Store, id: &str) -> Option<i64> {
+    super::versions::list(store, id).ok()?.iter().map(|v| v.seq).max()
+}
+
+/// [`save`], remembering what it did for [`undo_saved`].
+pub fn save_undoable(store: &Store, s: &Space, username: &str, password: &str) -> Result<Saved, String> {
+    let before = held(store, s)?.into_iter().find(|r| fields_of(r).get(USERNAME).map(String::as_str).unwrap_or("") == username);
+    let newest_before = before.as_ref().and_then(|r| newest_version(store, &r.id));
+    let id = save(store, s, username, password)?;
+    if before.is_none() {
+        return Ok(Saved { id, created: true, replaced_seq: None });
+    }
+    let newest = newest_version(store, &id);
+    Ok(Saved { replaced_seq: newest.filter(|n| Some(*n) != newest_before), id, created: false })
+}
+
+/// Reverses [`save_undoable`]: an entry the save made goes (it is gone already when it was), and a password the save replaced comes back.
+pub fn undo_saved(store: &Store, saved: &Saved) -> Result<(), String> {
+    if saved.created {
+        return match store.vault_get(&saved.id).map_err(|e| e.to_string())? {
+            Some(_) => super::delete(store, &saved.id),
+            None => Ok(()),
+        };
+    }
+    match saved.replaced_seq {
+        Some(seq) => super::versions::restore(store, &saved.id, seq),
+        None => Ok(()),
+    }
+}
+
 fn save_as(store: &Store, s: &Space, username: &str, password: &str, tag: Option<&str>) -> Result<String, String> {
     let same_user = held(store, s)?.into_iter().find(|r| fields_of(r).get(USERNAME).map(String::as_str).unwrap_or("") == username);
     if let Some(row) = same_user {
@@ -414,6 +454,14 @@ pub fn refused(store: &Store, s: &Space) -> Result<(), String> {
 pub fn refused_shared(store: &Store, s: &Space, owner: &ProfileOwner) -> Result<(), String> {
     let Some((row, _)) = find_shared(store, s, owner)? else { return Ok(()) };
     refused_row(store, &row, &s.origin)
+}
+
+/// [`refused`] for the login `id` that was just given as a first use, which names no realm yet.
+pub fn refused_by_id(store: &Store, id: &str, origin: &str) -> Result<(), String> {
+    match store.vault_get(id).map_err(|e| e.to_string())? {
+        Some(row) if row.kind == "login" => refused_row(store, &row, origin),
+        _ => Ok(()),
+    }
 }
 
 fn refused_row(store: &Store, row: &VaultRow, origin: &str) -> Result<(), String> {

@@ -31,6 +31,7 @@ import type { JSX } from "solid-js";
 import { ConfirmModal } from "@/element/confirm-modal";
 import { openPaneModal, type PaneRequestHandle, type PaneRequestProps } from "@/app/store/pane-requests";
 import { getApi } from "@/util/app-api";
+import { t } from "@/app/i18n/i18n";
 
 /** Mirrors `cef_media_access_permission_types_t`. */
 const DEVICE_AUDIO_CAPTURE = 1 << 0;
@@ -99,7 +100,7 @@ function MediaPermissionAsk(props: { req: PermissionRequest; onAnswer: (allow: b
             // deciding about the page, and a prompt that reads like an
             // app prompt trains people to accept them.
             title={question(props.req)}
-            description="This page is running in a browser pane. While it is capturing, an indicator appears with a Stop button."
+            description={t("paneMedia.prompt.description")}
             confirmLabel="Allow"
             cancelLabel="Don't allow"
             destructive={true}

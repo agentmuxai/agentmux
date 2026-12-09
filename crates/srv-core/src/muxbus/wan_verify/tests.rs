@@ -139,6 +139,7 @@ impl World {
             wan_source_channel: Some("stable".into()),
             wan_key_fp: Some(self.record.key_fp.clone()),
             sender_same_account: Some(true),
+            ..Default::default()
         }
     }
 
@@ -190,10 +191,41 @@ async fn this_installs_own_instance_is_approved() {
         wan_source_channel: Some("stable".into()),
         wan_key_fp: Some(record.key_fp.clone()),
         sender_same_account: Some(true),
+        ..Default::default()
     };
     let s = stub(Serve::Record(record), false).await;
     let v = w.verify(&s, &row, "agent2", "hi", NOW).await;
     assert_eq!(v.instance.map(|i| i.status), Some(WanInstanceStatus::Approved));
+}
+
+#[tokio::test]
+async fn a_signature_that_covers_the_priority_verifies_only_for_the_priority_the_row_carries() {
+    let w = world();
+    let own = w.receiver.instance_ensure("area54").unwrap();
+    let key = w.receiver.agent_key_ensure("camper", None).unwrap();
+    let record = crate::muxbus::wan_publish::certify(&own, "camper", "stable", &key).unwrap();
+    let private = base64::engine::general_purpose::STANDARD.decode(&key.private_key).unwrap();
+    let sig = jekt_sign::sign_wan_jekt_v2(&private, "m", "camper", &own.instance_id, "stable", "agent2", NOW, "normal", "", "hi").unwrap();
+    let key_fp = record.key_fp.clone();
+    let row = |priority: Option<&str>| CarriedRow {
+        wan_sig: Some(sig.clone()),
+        wan_msg_id: Some("m".into()),
+        wan_ts_secs: Some(NOW),
+        wan_source_agent: Some("camper".into()),
+        wan_target_agent: Some("agent2".into()),
+        wan_source_host: Some(own.instance_id.clone()),
+        wan_source_channel: Some("stable".into()),
+        wan_key_fp: Some(key_fp.clone()),
+        sender_same_account: Some(true),
+        priority: priority.map(str::to_string),
+    };
+    let s = stub(Serve::Record(record), false).await;
+    // As sent: named, or left out (the relay's default is `normal`).
+    assert_eq!(w.verify(&s, &row(Some("normal")), "agent2", "hi", NOW).await.verified, Some(true));
+    assert_eq!(w.verify(&s, &row(None), "agent2", "hi", NOW).await.verified, Some(true));
+    // Changed on the way.
+    let raised = w.verify(&s, &row(Some("urgent")), "agent2", "hi", NOW).await;
+    assert_eq!(raised.verified, Some(false), "{raised:?}");
 }
 
 #[tokio::test]
@@ -481,6 +513,7 @@ async fn this_installs_own_agents_are_never_pinned() {
         wan_source_channel: Some("stable".into()),
         wan_key_fp: Some(record.key_fp.clone()),
         sender_same_account: Some(true),
+        ..Default::default()
     };
     let s = stub_full(Serve::Record(record), "{\"revoked\":false}".into(), Some(listing(&[&own.instance_id]))).await;
     let v = w.verify(&s, &row, "agent2", "hi", NOW).await;

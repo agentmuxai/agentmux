@@ -21,8 +21,9 @@ vi.mock("@/app/util/menu-position", () => ({
         style: { position: "fixed", left: "0px", top: "0px" },
     })),
 }));
+const hostName = vi.hoisted(() => ({ value: "narko" }));
 vi.mock("@/store/global", () => ({
-    getHostName: () => "narko",
+    getHostName: () => hostName.value,
     getApi: () => ({
         getAuthKey: () => "k",
         // The real CEF mapping, over the IPC mock below.
@@ -49,6 +50,20 @@ vi.mock("@/app/view/accounts/AgentMuxConnectPanel", () => ({
     useMuxBusStatus: vi.fn(),
 }));
 vi.mock("qrcode", () => ({ default: { toCanvas: vi.fn() } }));
+// The pairing list the pill reads: `list` is what srv answers, or null where this window cannot pair.
+const pairingMock = vi.hoisted(() => ({ list: null as unknown }));
+vi.mock("@/app/lan-pairing/lan-pairing-state", async (orig) => {
+    const real = await orig<typeof import("@/app/lan-pairing/lan-pairing-state")>();
+    return {
+        ...real,
+        pairingAvailable: () => pairingMock.list !== null,
+        createPairingState: () => real.createPairingState(async () => pairingMock.list, false),
+    };
+});
+vi.mock("@/app/store/agent-names", () => ({
+    followAgentNames: vi.fn(),
+    agentRoster: () => [{ id: "clare", slug: "clare", name: "Clare" }],
+}));
 
 const invokeCommandMock = vi.fn(async (_cmd: string, _args?: Record<string, unknown>): Promise<unknown> => null);
 vi.mock("@/app/platform/ipc", () => ({
@@ -82,6 +97,7 @@ const hostInfo = {
 const muxbus = {
     status: () => null,
     loading: () => false,
+    signingIn: () => false,
     error: () => null,
     refresh: async () => {},
     connect: async () => {},
@@ -313,6 +329,116 @@ describe("MuxBus Cloud visibility setting", () => {
         expect(container.querySelector(".status-muxbus-dot")).toBeNull();
         expect(container.querySelector(".status-lan-diamond")).not.toBeNull();
         expect(screen.getByText("narko")).toBeInTheDocument();
+    });
+
+    it("trigger: a highlight runs along the LAN diamond while LAN is on and searching, and not when it is off", () => {
+        settingsMock.mockReturnValue({ "network:lan_discovery": true });
+        const on = renderTrigger(signedIn);
+        const diamond = on.container.querySelector(".status-lan-diamond") as HTMLElement;
+        expect(diamond.querySelector(".status-connecting-ring")).not.toBeNull();
+        expect(diamond.getAttribute("aria-label")).toBe("LAN discovery on — searching for other computers");
+        cleanup();
+        settingsMock.mockReturnValue({ "network:lan_discovery": false });
+        const off = renderTrigger(signedIn);
+        expect(off.container.querySelector(".status-lan-diamond .status-connecting-ring")).toBeNull();
+    });
+
+    it("trigger: a highlight runs around the cloud dot while it signs in or reconnects, and not when connected or signed out", () => {
+        const dot = (c: HTMLElement) => c.querySelector(".status-muxbus-dot") as HTMLElement;
+        const signingIn = renderTrigger({ ...signedIn, signingIn: () => true, status: () => ({ connected: false, valid: false, needsReauth: false, email: "" }) });
+        expect(dot(signingIn.container).querySelector(".status-connecting-ring")).not.toBeNull();
+        expect(dot(signingIn.container).getAttribute("aria-label")).toBe("Connecting to AgentMux Cloud");
+        cleanup();
+        // A sign-out in flight sets `loading` too, but it is not a connection attempt.
+        const signingOut = renderTrigger({ ...signedIn, loading: () => true, status: () => ({ connected: false, valid: false, needsReauth: false, email: "" }) });
+        expect(dot(signingOut.container).querySelector(".status-connecting-ring")).toBeNull();
+        cleanup();
+        const linkDown = renderTrigger({ ...signedIn, status: () => ({ connected: false, valid: true, needsReauth: false, email: "me@example.com" }) });
+        expect(dot(linkDown.container).querySelector(".status-connecting-ring")).not.toBeNull();
+        cleanup();
+        const connected = renderTrigger(signedIn);
+        expect(dot(connected.container).querySelector(".status-connecting-ring")).toBeNull();
+        cleanup();
+        const signedOut = renderTrigger({ ...signedIn, status: () => ({ connected: false, valid: false, needsReauth: false, email: "" }) });
+        expect(dot(signedOut.container).querySelector(".status-connecting-ring")).toBeNull();
+    });
+
+    const request = {
+        sid: "s1",
+        role: "asked",
+        phase: "hello",
+        install_id: "amx-pat",
+        person_id: "loc:2",
+        name: "Pat",
+        host: "pats-laptop",
+        mode: "type",
+        code: null,
+        tries_left: 3,
+        my_relation: null,
+        their_relation: null,
+        failed: null,
+        expires_at: Math.floor(Date.now() / 1000) + 90,
+    };
+    const pairingList = (sessions: unknown[]) => ({ me: { install_id: "amx-me", person_id: "loc:1", name: "Sam" }, sessions, pairings: [], refusals: [], legacy: [] });
+
+    it("trigger: a pairing request waiting shows its count on the pill, and no count when nothing waits", async () => {
+        pairingMock.list = pairingList([request]);
+        const waiting = renderTrigger(signedIn);
+        const badge = await waiting.findByTestId("status-pairing-badge");
+        expect(badge.textContent).toBe("1");
+        expect(badge.getAttribute("aria-label")).toBe("1 pairing waiting for you in the network panel");
+        cleanup();
+        pairingMock.list = pairingList([]);
+        const quiet = renderTrigger(signedIn);
+        await waitFor(() => expect(quiet.container.querySelector(".status-lan-diamond")).not.toBeNull());
+        expect(quiet.container.querySelector(".status-pairing-badge")).toBeNull();
+        cleanup();
+        pairingMock.list = null;
+        expect(renderTrigger(signedIn).container.querySelector(".status-pairing-badge")).toBeNull();
+    });
+
+    it("panel: the request is answered in the network panel, as a panel inside it", async () => {
+        pairingMock.list = pairingList([request]);
+        const { createPairingState } = await import("@/app/lan-pairing/lan-pairing-state");
+        const state = createPairingState();
+        renderPanel(muxbus, { pairing: state, lanDiscoveryEnabled: () => true });
+        const panel = await screen.findByTestId("lan-pair-request");
+        expect(panel.textContent).toContain("Pat (claimed) on pats-laptop wants to pair");
+        expect(screen.getByRole("button", { name: "Pair" })).toBeInTheDocument();
+        pairingMock.list = null;
+    });
+
+    it("trigger: a request from the Swarm opens the network panel, and a second one does not close it", async () => {
+        const { requestHostPopover } = await import("./host-popover-request");
+        const { queryByRole } = renderTrigger(signedIn);
+        expect(queryByRole("dialog")).toBeNull();
+        requestHostPopover();
+        await waitFor(() => expect(screen.getByRole("dialog", { name: "Host info" })).toBeInTheDocument());
+        requestHostPopover();
+        await new Promise((r) => setTimeout(r, 20));
+        expect(screen.getByRole("dialog", { name: "Host info" })).toBeInTheDocument();
+    });
+
+    it("trigger: a request while the pill is hidden (no host name yet) opens nothing, now or when the name arrives", async () => {
+        const { requestHostPopover } = await import("./host-popover-request");
+        hostName.value = "unknown";
+        try {
+            renderTrigger(signedIn);
+            invokeCommandMock.mockClear();
+            requestHostPopover();
+            await new Promise((r) => setTimeout(r, 20));
+            expect(screen.queryByRole("dialog")).toBeNull();
+            // The open path was never taken, so nothing is left open for when the name arrives.
+            expect(invokeCommandMock).not.toHaveBeenCalledWith("get_host_info", expect.anything());
+        } finally {
+            hostName.value = "narko";
+        }
+    });
+
+    it("panel: no pairing block where this window cannot pair", () => {
+        pairingMock.list = null;
+        renderPanel(muxbus, { lanDiscoveryEnabled: () => true });
+        expect(screen.queryByTestId("lan-pair-section")).toBeNull();
     });
 
     it("trigger: does not poll the cloud status while hidden", () => {

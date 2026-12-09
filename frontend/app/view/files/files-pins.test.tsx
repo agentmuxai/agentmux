@@ -24,9 +24,15 @@ import {
     unpinPlace,
 } from "./files-pins";
 
+vi.mock("@/app/store/ui-pref", async () => (await import("@/app/store/ui-pref-test-utils")).fakeUiPref());
+import * as uiPrefs from "@/app/store/ui-pref";
+const fakePrefs = uiPrefs as unknown as ReturnType<typeof import("@/app/store/ui-pref-test-utils").fakeUiPref>;
 vi.mock("@/app/view/remotes/open-remotes", () => ({ openRemotesInPane: vi.fn() }));
 
-beforeEach(() => resetPlacesForTests());
+beforeEach(() => {
+    fakePrefs.resetSettingPrefsForTests();
+    resetPlacesForTests();
+});
 afterEach(() => cleanup());
 
 describe("the pins store", () => {
@@ -35,7 +41,7 @@ describe("the pins store", () => {
         pinPlace({ path: "c:/work/" }); // the same folder as Windows spells it
         pinPlace({ path: "/srv/app", connection: "user@box" });
         expect(pinnedPlaces().map((p) => p.path)).toEqual(["C:/Work", "/srv/app"]);
-        expect(JSON.parse(localStorage.getItem("files:places:pinned") ?? "[]")).toHaveLength(2);
+        expect(fakePrefs.fakeSettings()["files:pinnedplaces"]).toHaveLength(2);
     });
 
     it("keeps a folder on a host apart from the same path on this computer", () => {
@@ -62,7 +68,7 @@ describe("the pins store", () => {
         expect(shown[0]).toBe("/r/5");
         expect(new Set(shown).size).toBe(shown.length);
         expect(shown).toHaveLength(SHOWN_RECENTS);
-        expect(JSON.parse(localStorage.getItem("files:places:recent") ?? "[]")).toHaveLength(MAX_RECENTS);
+        expect(fakePrefs.fakeSettings()["files:recentplaces"]).toHaveLength(MAX_RECENTS);
     });
 
     it("leaves a pinned folder out of the recents, and clears them", () => {
@@ -160,5 +166,17 @@ describe("the menus", () => {
     it("pins the folder shown from the empty-space menu", () => {
         label(buildFolderMenu(menuModel(), actions), /Pin to Places/)!.onSelect();
         expect(isPinned({ path: "/home/a" })).toBe(true);
+    });
+});
+
+describe("the lists an older version kept in the browser", () => {
+    it("are read until the settings hold a list, then left behind", () => {
+        localStorage.setItem("files:places:pinned", JSON.stringify([{ path: "/old" }, { path: "/srv", connection: "u@h" }, { path: "" }]));
+        fakePrefs.resetSettingPrefsForTests();
+        expect(pinnedPlaces()).toEqual([{ path: "/old" }, { path: "/srv", connection: "u@h" }]);
+        pinPlace({ path: "/new" });
+        expect(pinnedPlaces().map((p) => p.path)).toEqual(["/old", "/srv", "/new"]);
+        localStorage.clear();
+        expect(pinnedPlaces()).toHaveLength(3);
     });
 });

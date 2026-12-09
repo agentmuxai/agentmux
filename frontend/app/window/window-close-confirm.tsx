@@ -7,6 +7,7 @@
 import { createSignal, type JSX } from "solid-js";
 import { ConfirmModal } from "@/app/element/confirm-modal";
 import type { ModalCloseProps } from "@/app/store/modalmodel";
+import { t } from "@/app/i18n/i18n";
 
 interface ConfirmText {
     title: string;
@@ -45,7 +46,7 @@ export function WindowCloseConfirm(
                     checked={dontAskAgain()}
                     onChange={(e) => setDontAskAgain(e.currentTarget.checked)}
                 />
-                Don't ask again
+                {t("windowClose.dontAskAgain")}
             </label>
         </ConfirmModal>
     );

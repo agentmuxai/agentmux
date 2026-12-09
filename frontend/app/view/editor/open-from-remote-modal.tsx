@@ -11,6 +11,7 @@ import { refreshRemotes, remotesList } from "@/app/store/remotes-store";
 import * as keyutil from "@/util/keyutil";
 import { createMemo, createSignal, onMount, Show, type JSX } from "solid-js";
 import { editorHostScopes } from "./open-from-remote";
+import { t } from "@/app/i18n/i18n";
 
 export interface OpenFromRemoteModalProps {
     blockRef: { current: HTMLDivElement };
@@ -93,7 +94,7 @@ export function OpenFromRemoteModal(props: OpenFromRemoteModalProps): JSX.Elemen
                     onChange={setTyped}
                     onSelect={choose}
                     onKeyDown={(e) => keyutil.keydownWrapper(onKeyDown)(e)}
-                    label="Open a file on (host or user@host)..."
+                    label={t("editorRemote.hostLabel")}
                     autoFocus
                     onClickBackdrop={props.onClose}
                 />
@@ -106,7 +107,7 @@ export function OpenFromRemoteModal(props: OpenFromRemoteModalProps): JSX.Elemen
                     value={path()}
                     onChange={setPath}
                     onKeyDown={(e) => keyutil.keydownWrapper(onKeyDown)(e)}
-                    label={`Path of a file on ${h()}, then Enter`}
+                    label={t("editorRemote.pathLabel", { host: h() })}
                     autoFocus
                     onClickBackdrop={props.onClose}
                 />

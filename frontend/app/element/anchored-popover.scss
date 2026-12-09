@@ -23,6 +23,19 @@
     border-color: var(--menu-edge-color, var(--border-color));
 }
 
+// A tip written as a title, a blank line and an explanation (tip-text.ts): two sizes, the title bold and the explanation
+// a step smaller in the secondary colour. In the shared tooltip and in the status bar's own balloon.
+.tip-title {
+    font-size: var(--text-sm);
+    font-weight: 600;
+}
+
+.tip-body {
+    margin-top: var(--space-1);
+    color: var(--secondary-text-color);
+    line-height: 1.4;
+}
+
 // A tooltip that only reports a status never takes the pointer (Tooltip's `passive`).
 .anchored-popover.anchored-popover--passive {
     pointer-events: none;

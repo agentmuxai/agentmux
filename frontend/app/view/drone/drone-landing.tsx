@@ -30,6 +30,7 @@ import {
     startsOn,
     templateMatches,
     templateStatus,
+    touchClass,
     touches,
     type DroneSort,
 } from "./drone-landing-cards";
@@ -71,7 +72,7 @@ const MyDrones = (p: { model: DroneViewModel; query: () => string; sort: () => D
                 when={m.listAtom().length > 0}
                 fallback={
                     <p class="drone-landing-explain" data-testid="drone-landing-empty">
-                        {t("drone.landing.empty")}
+                        <Rich k="drone.landing.empty" />
                     </p>
                 }
             >
@@ -121,7 +122,10 @@ const TemplateCardView = (p: { card: TemplateCard; open: boolean; onSelect: () =
                     title={i().manifest?.name ?? i().id}
                     subtitle={i().manifest?.description ?? i().error ?? ""}
                     status={templateStatus(i())}
-                    meta={[<span>{startsOn(i())}</span>, <For each={touches(i())}>{(x) => <span>{x}</span>}</For>]}
+                    meta={[
+                        <span class="drone-meta-trigger">{startsOn(i())}</span>,
+                        <For each={touches(i())}>{(x) => <span class={touchClass(x)}>{x}</span>}</For>,
+                    ]}
                     selected={p.open}
                     onSelect={p.onSelect}
                     data-testid={`drone-landing-template-${i().id}`}
@@ -177,11 +181,9 @@ const Templates = (p: { model: DroneViewModel; query: () => string }): JSX.Eleme
                     <Show when={picker.chosen()?.id === card.key}>
                         <TemplateForm
                             info={info()}
-                            name={picker.name()}
                             values={picker.values()}
                             errors={picker.errors()}
                             busy={picker.busy()}
-                            onName={picker.setName}
                             onChange={(key, value) => picker.setValues({ ...picker.values(), [key]: value })}
                             onMake={() => void picker.make()}
                             onBack={close}
@@ -225,7 +227,9 @@ const Templates = (p: { model: DroneViewModel; query: () => string }): JSX.Eleme
                     <Show when={showDev()}>{grid(development, t("drone.landing.dev"))}</Show>
                 </Show>
             </Show>
-            <p class="drone-landing-note">{t("drone.landing.note")}</p>
+            <p class="drone-landing-note">
+                <Rich k="drone.landing.note" />
+            </p>
         </section>
     );
 };
@@ -248,6 +252,9 @@ export const DroneLanding = (p: { model: DroneViewModel }): JSX.Element => {
                     ]}
                 />
             </div>
+            <p class="drone-landing-ask" data-testid="drone-landing-ask">
+                <Rich k="drone.landing.askAgent" />
+            </p>
             <Show when={p.model.errorAtom()}>
                 <div class="drone-error" role="alert">
                     {p.model.errorAtom()}

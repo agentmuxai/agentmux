@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { ErrorBoundary } from "@/app/element/errorboundary";
 import { CenteredDiv } from "@/app/element/quickelems";
 import { ModalsRenderer } from "@/app/modals/modalsrenderer";
@@ -19,6 +20,7 @@ import {
     WindowTabIdProvider,
     keepInactiveTabsLaidOut,
     resolveDisplayedTabId,
+    trackLightTabShow,
     tabContainerVisibility,
 } from "./window-tab-visibility";
 import {
@@ -206,6 +208,7 @@ function WorkspaceElem(): JSX.Element {
     // and only while inactive tabs are kept laid out. Changing the setting
     // forgets them all: a tab shown under the other mode wasn't kept laid out.
     createEffect(on(keepInactiveTabsLaidOut, () => clearShownTabs(), { defer: true }));
+    trackLightTabShow();
     createEffect(() => {
         const id = displayTabId();
         if (id && keepInactiveTabsLaidOut() && !gateHides(id)) markTabShown(id);
@@ -353,7 +356,7 @@ function WorkspaceElem(): JSX.Element {
                 />
                 <ErrorBoundary>
                     <div data-pin-area style={{ flex: "1 1 0", position: "relative", "min-width": 0, "min-height": 0 }}>
-                    <Show when={allTabIds().length > 0} fallback={<CenteredDiv>No Active Tab</CenteredDiv>}>
+                    <Show when={allTabIds().length > 0} fallback={<CenteredDiv>{t("workspaceShell.noActiveTab")}</CenteredDiv>}>
                         <For each={allTabIds()}>
                             {(tid) => {
                                 onCleanup(() => {

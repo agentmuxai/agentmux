@@ -38,6 +38,9 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+vi.mock("@/app/store/ui-pref", async () => (await import("@/app/store/ui-pref-test-utils")).fakeUiPref());
+import * as uiPrefs from "@/app/store/ui-pref";
+const fakePrefs = uiPrefs as unknown as ReturnType<typeof import("@/app/store/ui-pref-test-utils").fakeUiPref>;
 vi.mock("@/app/view/identity/identity-model", () => ({
     refreshAccountCache: vi.fn(),
 }));
@@ -79,6 +82,7 @@ const createResponse = { definition_id: "def-1", identity_id: "id-work", memory_
 beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    fakePrefs.resetSettingPrefsForTests();
     // toolchain-capabilities is a module-level singleton shared across every
     // test in this file (and every real consumer in the app) — reset it so
     // one test's mocked ContainerRuntimeAvailableCommand result can't leak
@@ -296,7 +300,7 @@ describe("AgentCreateForm", () => {
             renderForm({ tpl: containerTemplate });
             const select = screen.getByTestId("create-from-template-runtime-select") as HTMLSelectElement;
             await waitFor(() => expect(select.value).toBe("container"));
-            expect(localStorage.getItem("agentCreate:lastRuntime")).toBeNull();
+            expect(fakePrefs.fakeSettings()["agentcreate:lastruntime"]).toBeUndefined();
         });
 
         it("explains Container and Native in the runtime row", () => {

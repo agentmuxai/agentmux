@@ -12,7 +12,7 @@
  * protected macOS folder is never listed by Places (§9.1.4).
  */
 
-import { createSignal } from "solid-js";
+import { getSettingPref, setSettingPref } from "@/app/store/ui-pref";
 import { baseName, samePath } from "./files-path";
 
 /** A folder on this computer (no `connection`) or on an SSH host. */
@@ -21,8 +21,9 @@ export interface PlaceRef {
     connection?: string;
 }
 
-const PINNED_KEY = "files:places:pinned";
-const RECENT_KEY = "files:places:recent";
+/** Where an older version kept the lists, in the browser; each is read once if its setting has none. */
+const LEGACY_PINNED_KEY = "files:places:pinned";
+const LEGACY_RECENT_KEY = "files:places:recent";
 /** How many recent folders are kept; the sidebar shows fewer. */
 export const MAX_RECENTS = 8;
 export const SHOWN_RECENTS = 5;
@@ -41,40 +42,27 @@ export function placeTitle(p: PlaceRef): string {
     return p.connection ? `${p.path} on ${p.connection}` : p.path;
 }
 
-function read(key: string): PlaceRef[] {
-    try {
-        const raw = JSON.parse(localStorage.getItem(key) ?? "[]") as unknown;
-        if (!Array.isArray(raw)) return [];
-        const out: PlaceRef[] = [];
-        for (const v of raw) {
-            const r = v as Partial<PlaceRef> | null;
-            if (!r || typeof r.path !== "string" || r.path === "") continue;
-            out.push(typeof r.connection === "string" && r.connection !== "" ? { path: r.path, connection: r.connection } : { path: r.path });
-        }
-        return out;
-    } catch {
-        return [];
+/** The places in a stored list: the ones with a path, each with its connection when it has one. */
+function places(raw: unknown): PlaceRef[] {
+    if (!Array.isArray(raw)) return [];
+    const out: PlaceRef[] = [];
+    for (const v of raw) {
+        const r = v as Partial<PlaceRef> | null;
+        if (!r || typeof r.path !== "string" || r.path === "") continue;
+        out.push(typeof r.connection === "string" && r.connection !== "" ? { path: r.path, connection: r.connection } : { path: r.path });
     }
+    return out;
 }
 
-function write(key: string, list: PlaceRef[]): void {
-    try {
-        localStorage.setItem(key, JSON.stringify(list));
-    } catch {
-        // Storage full or unavailable: the lists last until the window closes.
-    }
-}
+const legacy = (key: string) => (): PlaceRef[] | undefined => {
+    const raw = localStorage.getItem(key);
+    return raw === null ? undefined : (JSON.parse(raw) as PlaceRef[]);
+};
 
-const [pinnedSignal, setPinned] = createSignal<PlaceRef[]>(read(PINNED_KEY));
-const [recentSignal, setRecent] = createSignal<PlaceRef[]>(read(RECENT_KEY));
-
-// Another window of the app changed a list.
-if (typeof window !== "undefined") {
-    window.addEventListener("storage", (e) => {
-        if (e.key === PINNED_KEY) setPinned(read(PINNED_KEY));
-        else if (e.key === RECENT_KEY) setRecent(read(RECENT_KEY));
-    });
-}
+// The lists are the `files:pinnedplaces` and `files:recentplaces` settings: the same in every window and browser, and kept
+// across an upgrade.
+const pinnedSignal = (): PlaceRef[] => places(getSettingPref("files:pinnedplaces", legacy(LEGACY_PINNED_KEY)));
+const recentSignal = (): PlaceRef[] => places(getSettingPref("files:recentplaces", legacy(LEGACY_RECENT_KEY)));
 
 /** The pinned folders, in the order they were pinned. */
 export const pinnedPlaces = (): PlaceRef[] => pinnedSignal();
@@ -91,15 +79,11 @@ export const isPinned = (p: PlaceRef): boolean => pinnedSignal().some((x) => sam
 
 export function pinPlace(p: PlaceRef): void {
     if (isPinned(p)) return;
-    const next = [...pinnedSignal(), p];
-    setPinned(next);
-    write(PINNED_KEY, next);
+    setSettingPref("files:pinnedplaces", [...pinnedSignal(), p]);
 }
 
 export function unpinPlace(p: PlaceRef): void {
-    const next = pinnedSignal().filter((x) => !samePlace(x, p));
-    setPinned(next);
-    write(PINNED_KEY, next);
+    setSettingPref("files:pinnedplaces", pinnedSignal().filter((x) => !samePlace(x, p)));
 }
 
 export function togglePin(p: PlaceRef): void {
@@ -109,24 +93,15 @@ export function togglePin(p: PlaceRef): void {
 
 /** A folder the person opened: first in the recents, once. */
 export function addRecent(p: PlaceRef): void {
-    const next = [p, ...recentSignal().filter((x) => !samePlace(x, p))].slice(0, MAX_RECENTS);
-    setRecent(next);
-    write(RECENT_KEY, next);
+    setSettingPref("files:recentplaces", [p, ...recentSignal().filter((x) => !samePlace(x, p))].slice(0, MAX_RECENTS));
 }
 
 export function clearRecents(): void {
-    setRecent([]);
-    write(RECENT_KEY, []);
+    setSettingPref("files:recentplaces", []);
 }
 
 /** For the tests: forget what was read, and what was kept. */
 export function resetPlacesForTests(): void {
-    try {
-        localStorage.removeItem(PINNED_KEY);
-        localStorage.removeItem(RECENT_KEY);
-    } catch {
-        // Nothing kept.
-    }
-    setPinned([]);
-    setRecent([]);
+    setSettingPref("files:pinnedplaces", []);
+    setSettingPref("files:recentplaces", []);
 }
