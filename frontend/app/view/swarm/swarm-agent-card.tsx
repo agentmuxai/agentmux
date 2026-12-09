@@ -66,6 +66,59 @@ export type AgentCardHeadProps = {
     selectBox: JSX.Element;
 };
 
+/** Who an agent is, and the chips for what it is: its seat and the model it runs, flowing on the row's own line
+ *  (#49688). One group, so a chip moves to the next line only when the row runs out of room. */
+function AgentCardChips(props: {
+    name: string;
+    words: readonly string[];
+    meta: Block["meta"] | undefined;
+    modelFacts?: Accessor<ModelFacts | null>;
+}): JSX.Element {
+    return (
+        <span class="swarm-row-chips">
+            <span class="swarm-agent-label">
+                <Highlight text={props.name} words={props.words} />
+            </span>
+            <SwarmSeatBadge meta={props.meta} />
+            <Show when={props.modelFacts?.()}>{(facts) => <SwarmModelTag facts={facts} />}</Show>
+        </span>
+    );
+}
+
+/** The agent's state at the row's end: its status chip, or why it can't start a turn, with the button that
+ *  checks a lifted limit. */
+function AgentCardState(props: {
+    unavailable: AgentUnavailable | null;
+    displayStatus: AgentDisplayStatus;
+    meta: Block["meta"] | undefined;
+    agentStatus: AgentTreeNode["agentStatus"];
+    blockId: string | null;
+    now: () => number;
+}): JSX.Element {
+    return (
+        <Show
+            when={props.unavailable}
+            fallback={
+                <AgentStatusChip
+                    status={props.displayStatus}
+                    awaitingUser={isAwaitingUser(props.meta, props.agentStatus)}
+                    browserRequest={awaitsBrowserAnswer(props.meta, props.agentStatus)}
+                    blockId={props.blockId}
+                />
+            }
+        >
+            {(u) => (
+                <>
+                    <UnavailableChip unavailable={u()} now={props.now} />
+                    <Show when={u().reason === "limited" && !u().routeCredits && props.blockId}>
+                        {(blockId) => <CheckNowButton blockId={blockId()} />}
+                    </Show>
+                </>
+            )}
+        </Show>
+    );
+}
+
 /** The header row of the card. */
 export function AgentCardHead(props: AgentCardHeadProps): JSX.Element {
     const { node, model, blockMeta, collapsed, hasChildren, totalRows, isParked, lastActive, lastActiveText, longRunningRows, rowNow } = props;
@@ -101,16 +154,12 @@ export function AgentCardHead(props: AgentCardHeadProps): JSX.Element {
             <span class="swarm-agent-icon">
                 <SwarmProviderIcon provider={node().agentProvider} meta={blockMeta()} unknownTitle={localProviderUnknown()} />
             </span>
-            {/* Who the agent is, and the chips for what it is: its seat and the model it runs. One group, so the
-                chips flow after the name on the row's line and a chip moves to the next line only when the row
-                runs out of room (#49688). The row's other parts stay at its end. */}
-            <span class="swarm-row-chips">
-                <span class="swarm-agent-label">
-                    <Highlight text={node().agentName} words={highlightWords(model, "name")} />
-                </span>
-                <SwarmSeatBadge meta={blockMeta()} />
-                <Show when={props.modelFacts?.()}>{(facts) => <SwarmModelTag facts={facts} />}</Show>
-            </span>
+            <AgentCardChips
+                name={node().agentName}
+                words={highlightWords(model, "name")}
+                meta={blockMeta()}
+                modelFacts={props.modelFacts}
+            />
             {/* Running with no pane (closing its pane, tab or window parked it): the same
                 mark My Agents puts on its row; a click on the row opens its pane. */}
             <Show when={isParked()}>
@@ -140,26 +189,14 @@ export function AgentCardHead(props: AgentCardHeadProps): JSX.Element {
             <BuildSlotNote blockId={node().blockId} now={rowNow} />
             <RowStateNotes meta={blockMeta()} />
             <RegistrationBadge flag={props.registrationFlag} />
-            <Show
-                when={props.unavailable()}
-                fallback={
-                    <AgentStatusChip
-                        status={props.displayStatus()}
-                        awaitingUser={isAwaitingUser(blockMeta(), node().agentStatus)}
-                        browserRequest={awaitsBrowserAnswer(blockMeta(), node().agentStatus)}
-                        blockId={node().blockId}
-                    />
-                }
-            >
-                {(u) => (
-                    <>
-                        <UnavailableChip unavailable={u()} now={rowNow} />
-                        <Show when={u().reason === "limited" && !u().routeCredits && node().blockId}>
-                            {(blockId) => <CheckNowButton blockId={blockId()} />}
-                        </Show>
-                    </>
-                )}
-            </Show>
+            <AgentCardState
+                unavailable={props.unavailable()}
+                displayStatus={props.displayStatus()}
+                meta={blockMeta()}
+                agentStatus={node().agentStatus}
+                blockId={node().blockId}
+                now={rowNow}
+            />
             <QuietNote meta={blockMeta()} now={rowNow} />
             <Show when={node().blockId}>
                 {(blockId) => (
