@@ -99,6 +99,7 @@ const muxbus = {
     loading: () => false,
     signingIn: () => false,
     error: () => null,
+    signInUrl: () => null,
     refresh: async () => {},
     connect: async () => {},
     cancel: () => {},

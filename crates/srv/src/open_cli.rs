@@ -445,21 +445,25 @@ impl Terminal for Stdio {
     async fn open_browser(&mut self, url: &str) -> bool {
         use agentmux_common::win32::NoWindow;
         use std::process::{Command, Stdio};
+        if !cfg!(any(target_os = "macos", windows)) {
+            // A server reached over ssh has no screen: a launcher would try a text browser inside this terminal, or fail late.
+            if !linux_has_screen(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty())) {
+                return false;
+            }
+            // Omarchy's own launcher, `xdg-open`, then `gio open`, each given a moment to fail (agentmux_common::open_url).
+            let url = url.to_string();
+            let opened = tokio::task::spawn_blocking(move || {
+                agentmux_common::open_url::open_url(&url, Duration::from_secs(2), crate::backend::pane_env::sanitize_external_std_command).is_ok()
+            });
+            return opened.await.unwrap_or(false);
+        }
         let mut cmd = if cfg!(target_os = "macos") {
             let mut c = Command::new("open");
             c.arg(url);
             c
-        } else if cfg!(windows) {
+        } else {
             let mut c = Command::new("rundll32");
             c.args(["url.dll,FileProtocolHandler", url]);
-            c
-        } else {
-            // A server reached over ssh has no screen: xdg-open would try a text browser inside this terminal, or fail late.
-            if !linux_has_screen(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty())) {
-                return false;
-            }
-            let mut c = Command::new("xdg-open");
-            c.arg(url);
             c
         };
         // The browser needs nothing of this instance's identity or key.

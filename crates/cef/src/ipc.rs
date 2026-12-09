@@ -343,7 +343,13 @@ async fn route_command(
         "get_instance_number" => Ok(commands::window::get_instance_number(state, args)),
         "register_backend_window" => Ok(commands::window::register_backend_window(state, args)),
         "get_env" => Ok(commands::platform::get_env(args)),
-        "open_external" => commands::platform::open_external(args),
+        "open_external" => {
+            // spawn_blocking: on Linux a launcher is given a few seconds to fail, and the answer says how it ended.
+            let args_clone = args.clone();
+            tokio::task::spawn_blocking(move || commands::platform::open_external(&args_clone))
+                .await
+                .map_err(|e| format!("open_external join error: {}", e))?
+        }
         "reveal_in_file_explorer" => commands::platform::reveal_in_file_explorer(args),
         "show_open_file_dialog" => commands::platform::show_open_file_dialog(args).await,
         "show_open_bundle_dialog" => commands::platform::show_open_bundle_dialog(args).await,

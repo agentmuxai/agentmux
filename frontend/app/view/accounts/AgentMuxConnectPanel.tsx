@@ -33,7 +33,9 @@ import type { MuxBusGatewayStatus } from "@/types/rpc/MuxBusGatewayStatus";
 import { acceptMuxbusDelivery, type MuxBusDeliveryStatus } from "@/store/muxbus-delivery";
 import { MuxBusSignInChoices, type MuxBusIdentityProvider } from "./muxbus-sign-in-choices";
 import { MuxBusSignOutButton } from "./muxbus-sign-out";
-import { signInThroughThePage, signsInThroughThePage } from "./muxbus-page-sign-in";
+import { signInThroughThePage, signsInThroughTheAddress, signsInThroughThePage } from "./muxbus-page-sign-in";
+import { CopyButton } from "@/app/element/copybutton";
+import { getApi } from "@/util/app-api";
 
 // The build's fallback sign-in pair (.env.production), used together or not at all: a build without a client id has
 // no domain of its own either, and signs in with what AgentMux Cloud publishes.
@@ -126,6 +128,8 @@ function refreshOthers(self: () => Promise<void>): void {
 interface PageSignInEffects {
     signedIn: () => Promise<void>;
     fail: (message: string) => void;
+    /** Why the system browser did not open the address (shown with the address), or null once it is not an issue. */
+    reason: (message: string | null) => void;
     address: (url: string | null) => void;
 }
 
@@ -141,7 +145,18 @@ async function connectThroughThePage(request: Parameters<typeof RpcApi.MuxBusLog
                         throw e;
                     }),
                 status: () => RpcApi.MuxBusStatusCommand(TabRpcClient),
-                open: (url) => {
+                open: async (url) => {
+                    if (!signsInThroughThePage()) {
+                        // The desktop: through the host, which says how the launcher ended. A failure leaves the address on
+                        // screen, with the reason, for the person to open or copy.
+                        try {
+                            await getApi().openExternalChecked(url);
+                            return true;
+                        } catch (e) {
+                            effects.reason(String((e as Error)?.message ?? e));
+                            return false;
+                        }
+                    }
                     const opened = window.open(url, "_blank");
                     if (opened) opened.opener = null;
                     return opened !== null;
@@ -211,7 +226,7 @@ export function useMuxBusStatus(): MuxBusController {
         setSigningIn(true);
         const request = identityProvider ? { ...signIn, identityProvider } : signIn;
         try {
-            if (signsInThroughThePage()) return await connectThroughThePage(request, { signedIn: async () => { await refresh(); refreshOthers(refresh); }, fail: setError, address: setSignInUrl });
+            if (signsInThroughTheAddress()) return await connectThroughThePage(request, { signedIn: async () => { setError(null); await refresh(); refreshOthers(refresh); }, fail: setError, reason: setError, address: setSignInUrl });
             const result = await RpcApi.MuxBusLoginCommand(TabRpcClient, request);
             if (result.success) {
                 await refresh();
@@ -332,6 +347,12 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
                                         <a href={url()} target="_blank" rel="noopener noreferrer">
                                             {t("signin.openPage")}
                                         </a>
+                                        <CopyButton
+                                            title={t("signin.copyLink")}
+                                            onClick={async () => {
+                                                await getApi().writeClipboardText(url());
+                                            }}
+                                        />
                                     </div>
                                 )}
                             </Show>

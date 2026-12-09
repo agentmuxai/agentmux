@@ -17,6 +17,8 @@ import { LanPeerList } from "./LanPeerRow";
 import { MuxBusSignOutButton } from "@/app/view/accounts/muxbus-sign-out";
 import { isLinux, isMacOS } from "@/util/platformutil";
 import { Button, Switch } from "@/app/element/ui";
+import { CopyButton } from "@/app/element/copybutton";
+import { getApi } from "@/util/app-api";
 import type { HostInfo, HostPanelState, HostPopoverPanelProps } from "./host-popover-state";
 
 type Props = { p: HostPopoverPanelProps };
@@ -281,6 +283,22 @@ export function MuxBusCloud(props: StateProps): JSX.Element {
                 <div class="status-bar-popover-row" style={{ "font-size": "0.85em", color: "var(--warning-text-color)" }}>
                     <span>⚠ {muxbus.error()}</span>
                 </div>
+            </Show>
+            {/* The sign-in page's address, while the person is signing in: to open again, or to copy when no browser opened. */}
+            <Show when={muxbus.signInUrl()}>
+                {(url) => (
+                    <div class="status-bar-popover-row" style={{ "font-size": "0.85em" }}>
+                        <a href={url()} target="_blank" rel="noopener noreferrer">
+                            {tr("signin.openPage")}
+                        </a>
+                        <CopyButton
+                            title={tr("signin.copyLink")}
+                            onClick={async () => {
+                                await getApi().writeClipboardText(url());
+                            }}
+                        />
+                    </div>
+                )}
             </Show>
         </Show>
     );

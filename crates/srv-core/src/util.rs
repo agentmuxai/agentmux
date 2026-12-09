@@ -46,9 +46,9 @@ pub fn open_browser(url: &str) {
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
-        let mut cmd = std::process::Command::new("xdg-open");
-        crate::backend::pane_env::sanitize_external_std_command(&mut cmd);
-        let _ = cmd.arg(url).spawn();
+        // Omarchy's own launcher, `xdg-open`, then `gio open`, each looked at for how it ended, with this module's sanitizer
+        // for the environment: agentmux_common::open_url (the log says why a link did not open).
+        agentmux_common::open_url::open_url_in_background(url, crate::backend::pane_env::sanitize_external_std_command);
     }
 }
 
