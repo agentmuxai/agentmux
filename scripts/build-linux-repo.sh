@@ -152,7 +152,7 @@ if [ "${#archs[@]}" -gt 0 ]; then
     # A copy of a file is a copy of its signature too: pacman fetches `agentmux.db` and `agentmux.db.sig`.
     gpg "${GPG_ARGS[@]}" --detach-sign --output "$ARCHDIR/agentmux.db.tar.zst.sig" "$ARCHDIR/agentmux.db.tar.zst"
     cp "$ARCHDIR/agentmux.db.tar.zst.sig" "$ARCHDIR/agentmux.db.sig"
-    cmp -s "$ARCHDIR/agentmux.db.tar.zst" "$ARCHDIR/agentmux.db" || { echo "ERROR: agentmux.db is not a copy of agentmux.db.tar.zst" >&2; exit 1; }
+    [ "$(sha256sum <"$ARCHDIR/agentmux.db.tar.zst")" = "$(sha256sum <"$ARCHDIR/agentmux.db")" ] || { echo "ERROR: agentmux.db is not a copy of agentmux.db.tar.zst" >&2; exit 1; }
     for f in "${archs[@]}" "$ARCHDIR/agentmux.db.tar.zst"; do
         gpg --batch --quiet --verify "$f.sig" "$f" 2>/dev/null || { echo "ERROR: the signature of $(basename "$f") does not verify" >&2; exit 1; }
     done

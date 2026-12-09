@@ -43,7 +43,7 @@ bash /w/build-arch-repo-db.sh /w/repo/arch/x86_64
 [ "$(bsdtar -xOf /w/repo/arch/x86_64/agentmux.db.tar.zst --include "agentmux-*/desc" | grep -c "^1.1.0-1$")" = 1 ]
 ! bsdtar -tf /w/repo/arch/x86_64/agentmux.db.tar.zst | grep -q "agentmux-1.0.0-1"
 [ ! -L /w/repo/arch/x86_64/agentmux.db ] && [ ! -L /w/repo/arch/x86_64/agentmux.files ]
-cmp /w/repo/arch/x86_64/agentmux.db /w/repo/arch/x86_64/agentmux.db.tar.zst
+[ "$(sha256sum </w/repo/arch/x86_64/agentmux.db)" = "$(sha256sum </w/repo/arch/x86_64/agentmux.db.tar.zst)" ]
 '
 
 echo "== build the repository (Ubuntu 24.04) =="
@@ -93,7 +93,7 @@ done
 for f in /w/repo/arch/x86_64/agentmux-*.pkg.tar.zst /w/repo/arch/x86_64/agentmux.db.tar.zst; do
     gpg --batch --yes --verify $f.sig $f 2>/dev/null || { echo "BAD SIGNATURE $f"; exit 1; }
 done
-cmp /w/repo/arch/x86_64/agentmux.db.sig /w/repo/arch/x86_64/agentmux.db.tar.zst.sig
+[ "$(sha256sum </w/repo/arch/x86_64/agentmux.db.sig)" = "$(sha256sum </w/repo/arch/x86_64/agentmux.db.tar.zst.sig)" ]
 grep -q "^SigLevel = Required DatabaseOptional" /w/repo/agentmux.pacman.conf
 echo "$KEY" >/w/key.fpr
 '
