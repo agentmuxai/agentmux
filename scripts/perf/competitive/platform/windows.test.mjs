@@ -58,9 +58,10 @@ describe("the Windows driver", () => {
     });
 
     it("reads the private bytes and the working set with the process list in one call when asked", async () => {
-        const { driver, state } = setup(() => JSON.stringify([{ pid: 100, ppid: 1, name: "app.exe", exe: "C:/x/app.exe", startedAt: 5, privateBytes: 1234 }, { pid: 4, ppid: 0, name: "System", exe: null, startedAt: 1, privateBytes: null }]));
+        const { driver, state } = setup(() => JSON.stringify([{ pid: 100, ppid: 1, name: "app.exe", exe: "C:/x/app.exe", startedAt: 5, privateBytes: 1234, workingSetBytes: 77 }, { pid: 4, ppid: 0, name: "System", exe: null, startedAt: 1, privateBytes: null }]));
         const list = await driver.processSnapshot({ memory: true });
         expect(list.map((p) => p.privateBytes)).toEqual([1234, null]);
+        expect(list.map((p) => p.workingSetBytes)).toEqual([77, null]);
         expect(state.calls).toHaveLength(1);
         expect(state.calls[0].script).toMatch(/Win32_PerfFormattedData_PerfProc_Process/);
         expect((await driver.processSnapshot())[0]).not.toHaveProperty("privateBytes");
