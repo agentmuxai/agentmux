@@ -425,6 +425,19 @@ mod kqueue_tests {
 
     extern "C" fn ignore_signal(_: libc::c_int) {}
 
+    /// A process that lives until the test ends it.
+    fn spawn_sleeper() -> std::process::Child {
+        Command::new("sleep").arg("60").spawn().expect("spawn sleep")
+    }
+
+    /// The pid of a process that has exited and been waited for.
+    fn exited_pid() -> u32 {
+        let mut child = spawn_sleeper();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        child.id()
+    }
+
     /// The same failure as on Linux (2026-10-14): a signal srv catches lands
     /// on the watcher thread and interrupts the wait while the parent is
     /// alive. Only the process exiting may end the wait.
@@ -441,7 +454,7 @@ mod kqueue_tests {
             );
         }
 
-        let mut parent = Command::new("sleep").arg("60").spawn().expect("spawn sleep");
+        let mut parent = spawn_sleeper();
         let kq = open_parent_kqueue(parent.id()).expect("register on a live process");
 
         let (thread_tx, thread_rx) = mpsc::channel();
@@ -477,18 +490,15 @@ mod kqueue_tests {
     /// failure that falls back to polling.
     #[test]
     fn registering_on_an_exited_process_says_the_parent_is_gone() {
-        let mut child = Command::new("true").spawn().expect("spawn true");
-        let pid = child.id();
-        child.wait().unwrap();
-        assert_eq!(open_parent_kqueue(pid), Err(KqueueSetupError::ParentGone));
+        assert_eq!(
+            open_parent_kqueue(exited_pid()),
+            Err(KqueueSetupError::ParentGone)
+        );
     }
 
     #[test]
     fn process_is_gone_tells_a_live_process_from_an_exited_one() {
         assert!(!process_is_gone(std::process::id()));
-        let mut child = Command::new("true").spawn().expect("spawn true");
-        let pid = child.id();
-        child.wait().unwrap();
-        assert!(process_is_gone(pid));
+        assert!(process_is_gone(exited_pid()));
     }
 }

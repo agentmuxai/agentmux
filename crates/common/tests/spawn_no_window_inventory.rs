@@ -306,8 +306,6 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "test: unit-test or fixture code, never on a user machine"),
     ("crates/srv/src/bootstrap/watchers.rs", "\"sleep\"", 2,
      "test: unit-test or fixture code, never on a user machine"),
-    ("crates/srv/src/bootstrap/watchers.rs", "\"true\"", 2,
-     "test: unit-test or fixture code, never on a user machine"),
     ("crates/srv-core/src/backend/process_tracker/cgroup_linux.rs", "&argv[0]", 1,
      "test: unit-test or fixture code, never on a user machine"),
     ("crates/srv-core/src/backend/process_tracker/scan.rs", "\"sh\"", 1,
