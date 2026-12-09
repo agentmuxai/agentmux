@@ -71,6 +71,8 @@ export interface TabContainerVisibility {
     /** `"0"` for a tab kept laid out and not shown — see below. */
     opacity: "0" | null;
     "pointer-events": "auto" | "none";
+    /** Clips a tab kept laid out and not shown to nothing, so it takes no clicks (a property that is not inherited). */
+    "clip-path": "inset(100%)" | null;
     /** `"1"` for the displayed tab, so it is on top of a tab still leaving. */
     "z-index": "1" | null;
     /** The tab is kept laid out and not shown; its agents pause rendering. */
@@ -122,6 +124,7 @@ export function tabContainerVisibility(
             visibility: null,
             opacity: "0",
             "pointer-events": "auto",
+            "clip-path": "inset(100%)",
             "z-index": null,
             hiddenLaidOut,
             ariaHidden: true,
@@ -138,6 +141,9 @@ export function tabContainerVisibility(
         opacity: hiddenLaidOut ? "0" : null,
         // A tab kept laid out stays `auto`: the displayed tab (z-index) is above it and takes the clicks.
         "pointer-events": displayed || hiddenLaidOut ? "auto" : "none",
+        // Not `pointer-events: none` (inherited): with the reveal gate up the displayed tab does not hit-test, and a click
+        // would reach the controls of the tab under it.
+        "clip-path": hiddenLaidOut ? "inset(100%)" : null,
         "z-index": displayed ? "1" : null,
         hiddenLaidOut,
         ariaHidden: hiddenLaidOut,

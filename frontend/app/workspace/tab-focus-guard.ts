@@ -12,11 +12,20 @@
 const TABBABLE =
     'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
 
-/** Tabbable elements in the document that are not inside a hidden window tab, in document order. */
+/** Tabbable elements on screen (not in a hidden window tab, nor in a dormant pane tab), in document order. */
 function tabbableOutsideHiddenTabs(): HTMLElement[] {
     return [...document.querySelectorAll<HTMLElement>(TABBABLE)].filter(
-        (el) => el.closest("[data-window-tab-hidden]") == null && el.getAttribute("tabindex") !== "-1"
+        (el) =>
+            el.closest("[data-window-tab-hidden]") == null &&
+            el.getAttribute("tabindex") !== "-1" &&
+            (typeof el.checkVisibility !== "function" || el.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true } as CheckVisibilityOptions))
     );
+}
+
+/** A window tab was just hidden: take focus out of it, as its `visibility: hidden` used to. */
+export function blurFocusInHiddenTab(): void {
+    const active = document.activeElement as HTMLElement | null;
+    if (active && active !== document.body && active.closest("[data-window-tab-hidden]") != null) active.blur();
 }
 
 /**

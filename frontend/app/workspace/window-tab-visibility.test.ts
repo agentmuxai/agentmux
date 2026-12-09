@@ -12,6 +12,7 @@ describe("tabContainerVisibility", () => {
             opacity: null,
             "pointer-events": "none",
             "z-index": null,
+            "clip-path": null,
             hiddenLaidOut: false,
             ariaHidden: false,
         });
@@ -27,6 +28,7 @@ describe("tabContainerVisibility", () => {
             opacity: "0",
             "pointer-events": "auto",
             "z-index": null,
+            "clip-path": "inset(100%)",
             hiddenLaidOut: true,
             // No focus, no clicks, out of the accessibility tree.
             ariaHidden: true,
@@ -41,6 +43,7 @@ describe("tabContainerVisibility", () => {
             expect(hidden.ariaHidden).toBe(true);
         }
         expect(shown.ariaHidden).toBe(false);
+        expect(shown["clip-path"]).toBeNull();
     });
 
     it("shows the displayed tab the same way in both modes", () => {
@@ -51,6 +54,7 @@ describe("tabContainerVisibility", () => {
                 opacity: null,
                 "pointer-events": "auto",
                 "z-index": "1",
+                "clip-path": null,
                 hiddenLaidOut: false,
                 ariaHidden: false,
             });
@@ -67,6 +71,7 @@ describe("tabContainerVisibility", () => {
             opacity: "0",
             "pointer-events": "auto",
             "z-index": null,
+            "clip-path": "inset(100%)",
             hiddenLaidOut: true,
             ariaHidden: true,
         });

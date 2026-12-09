@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { keepFocusOutOfHiddenTab } from "./tab-focus-guard";
+import { blurFocusInHiddenTab, keepFocusOutOfHiddenTab } from "./tab-focus-guard";
 
 /** Three tabs in a row, the middle one hidden: first = a button in tab A (shown), hidden = a button in tab B, last = a button in tab C (shown). */
 function build() {
@@ -55,6 +55,26 @@ describe("keepFocusOutOfHiddenTab", () => {
     it("leaves focus in a shown tab alone", () => {
         el("first").focus();
         el("last").focus();
+        expect(document.activeElement).toBe(el("last"));
+    });
+
+    it("blurFocusInHiddenTab takes focus out of a tab that has just been hidden, and leaves the shown tab's alone", () => {
+        document.body.removeEventListener("focusin", keepFocusOutOfHiddenTab);
+        el("hidden").focus();
+        expect(document.activeElement).toBe(el("hidden"));
+        blurFocusInHiddenTab();
+        expect(document.activeElement).toBe(document.body);
+        el("first").focus();
+        blurFocusInHiddenTab();
+        expect(document.activeElement).toBe(el("first"));
+    });
+
+    it("skips a control a dormant pane tab hides when going on from a shown one", () => {
+        document.getElementById("c")!.insertAdjacentHTML("afterbegin", `<div style="visibility:hidden"><button id="dormant">d</button></div>`);
+        const dormant = el("dormant");
+        dormant.checkVisibility = () => false;
+        el("first").focus();
+        el("hidden").focus();
         expect(document.activeElement).toBe(el("last"));
     });
 });

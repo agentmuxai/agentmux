@@ -43,7 +43,7 @@ import { mountedPaneIds } from "./mounted-panes";
 import { chosenReloadOffer, WindowReloadOffer } from "./window-reload-offer";
 import { peekLayoutModelForTab } from "@/layout/index";
 import { onWindowErrorBurst } from "@/app/util/window-error-burst";
-import { keepFocusOutOfHiddenTab } from "./tab-focus-guard";
+import { blurFocusInHiddenTab, keepFocusOutOfHiddenTab } from "./tab-focus-guard";
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
 import type { JSX } from "solid-js";
 
@@ -184,6 +184,7 @@ function WorkspaceElem(): JSX.Element {
         const el = tabEls.get(id);
         // Only while a gate waits on this layout: a forced layout here is time before the first frame.
         if (el && untrack(tabSwitching)) void el.getBoundingClientRect();
+        blurFocusInHiddenTab();
         if (focusWhenShown === id) {
             focusWhenShown = null;
             // After the frame that shows the tab is drawn: focus() on a tab just shown reads layout.
@@ -440,22 +441,14 @@ function WorkspaceElem(): JSX.Element {
                                         // stays `visible` here and inactive ones hide with
                                         // `visibility` below instead.
                                         "content-visibility": shown()["content-visibility"],
-                                        // content-visibility:hidden skips rendering, but does
-                                        // NOT imply pointer-events:none — an inactive tab's div
-                                        // is still a real, absolutely-positioned box stacked on
-                                        // top of the active one, and un-painted boxes still
-                                        // hit-test. Without this, whichever tab is LAST in DOM
-                                        // order (i.e. the most-recently-opened one) sat on top
-                                        // in stacking order and silently swallowed every click
-                                        // meant for whatever tab was actually showing beneath
-                                        // it — the exact "tabs 1-3 stopped being clickable, tab
-                                        // 4 still worked" report from adding position:absolute
-                                        // above. Only the active tab may receive pointer events;
-                                        // every inactive one lets clicks pass through to it.
+                                        // content-visibility:hidden skips rendering but not hit-testing: a hidden tab's box
+                                        // would swallow the clicks meant for the one showing beneath it (tabs 1-3 stopped
+                                        // being clickable, tab 4 still worked). Only the active tab takes pointer events.
                                         "pointer-events": shown()["pointer-events"],
                                         // A tab kept laid out but not shown: opacity 0; the shown tab above takes
                                         // the clicks, tab-focus-guard.ts the focus.
                                         opacity: shown().opacity ?? undefined,
+                                        "clip-path": shown()["clip-path"] ?? undefined,
                                         // The displayed tab sits above one still leaving
                                         // (content-visibility: hidden, not yet pointer-events: none).
                                         "z-index": shown()["z-index"] ?? undefined,
@@ -488,8 +481,7 @@ function WorkspaceElem(): JSX.Element {
                                     // Overlays in a hidden tab cut no hole through the
                                     // shown tab's browser panes (pane-overlay.ts HIDDEN_TAB_ATTR).
                                     data-window-tab-hidden={tid === displayTabId() ? undefined : ""}
-                                    aria-hidden={shown().ariaHidden ? "true" : undefined}
-                                    onFocusIn={keepFocusOutOfHiddenTab}
+                                    aria-hidden={shown().ariaHidden ? "true" : undefined} onFocusIn={keepFocusOutOfHiddenTab}
                                 >
                                     <WindowTabDisplayedProvider value={() => tid === displayTabId()}>
                                         <WindowTabIdProvider value={tid}>
