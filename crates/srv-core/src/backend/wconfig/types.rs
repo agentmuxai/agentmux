@@ -394,7 +394,7 @@ pub struct SettingsType {
     pub window_prewarm_agent_tabs: Option<bool>,
 
     /// Show a window tab with less work in the click's own task: an agent pane's layout reads wait until
-    /// the shown frame is drawn, and the rows of its live tail skip drawing while off screen. Off unless `true`.
+    /// the shown frame is drawn, and the rows of its live tail skip drawing while off screen. On unless `false`.
     #[serde(rename = "window:lighttabshow", default, skip_serializing_if = "Option::is_none")]
     pub window_light_tab_show: Option<bool>,
 
