@@ -26,6 +26,7 @@ pub mod follower;
 pub mod from_template;
 pub mod incidents;
 pub mod paused;
+pub mod peer_presence;
 pub mod policy;
 pub mod poll;
 pub mod remote;
