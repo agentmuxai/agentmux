@@ -100,11 +100,21 @@ pub struct Blocked {
     /// The version that was refused.
     pub version: String,
     pub since_unix: u64,
+    /// The refusal is that the AgentMux desktop app (`owner`) runs on this computer: one AgentMux per machine. Notes written before
+    /// this field existed are about the shared folder.
+    #[serde(default)]
+    pub desktop: bool,
 }
 
 impl Blocked {
     /// One sentence: what happened, and what to do about it.
     pub fn sentence(&self) -> String {
+        if self.desktop {
+            return format!(
+                "AgentMux Headless did not start: the AgentMux desktop app ({}) is running on this computer, and there is one AgentMux per computer. Quit the desktop app, then run `agentmux start`.",
+                self.owner
+            );
+        }
         format!(
             "AgentMux Headless did not start: {} is using the shared folder (your agents, accounts and history), and this version's data needs preparing first. Close {} and run `agentmux start`, or update one of the two so both are the same version.",
             self.owner, self.owner
@@ -236,7 +246,7 @@ mod tests {
     fn a_refusal_is_remembered_said_in_one_sentence_and_cleared() {
         let dir = tempfile::tempdir().unwrap();
         assert!(read_blocked(dir.path()).is_none());
-        let b = Blocked { owner: "AgentMux 0.60.27 (stable)".into(), reason: "29 migration(s) pending".into(), version: "0.60.28".into(), since_unix: 1_794_600_000 };
+        let b = Blocked { owner: "AgentMux 0.60.27 (stable)".into(), reason: "29 migration(s) pending".into(), version: "0.60.28".into(), since_unix: 1_794_600_000, desktop: false };
         write_blocked(dir.path(), &b).unwrap();
         assert_eq!(read_blocked(dir.path()).unwrap(), b);
         let said = b.sentence();
@@ -244,6 +254,16 @@ mod tests {
         assert!(!said.contains('\n'), "one line");
         clear_blocked(dir.path());
         assert!(read_blocked(dir.path()).is_none());
+    }
+
+    #[test]
+    fn a_desktop_that_runs_is_said_in_one_sentence_and_an_old_note_still_reads() {
+        let b = Blocked { owner: "AgentMux 0.60.65 (stable)".into(), reason: String::new(), version: "0.60.65".into(), since_unix: 1, desktop: true };
+        let said = b.sentence();
+        assert!(said.contains("AgentMux 0.60.65 (stable)") && said.contains("desktop app") && said.contains("Quit") && said.contains("agentmux start"), "{said}");
+        assert!(!said.contains('\n'), "one line");
+        let old: Blocked = serde_json::from_str(r#"{"owner":"AgentMux 0.60.27 (stable)","reason":"x","version":"0.60.28","since_unix":1}"#).unwrap();
+        assert!(!old.desktop, "a note written before the field is about the shared folder");
     }
 
     #[test]

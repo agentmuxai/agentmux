@@ -263,12 +263,19 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
     if let Some(b) = f.blocked.as_ref().filter(|_| f.running.is_none()) {
         // A warning, not a failure: this is the note of an earlier start, which may have cleared since (the other AgentMux
         // closed). `setup` stops on a failure before it starts the server, and the start is what finds out and clears it.
-        out.push(check(
-            "shared folder",
-            Level::Warn,
-            format!("the last start was refused: {} is using it, and this version's data needs preparing first", b.owner),
-            Some(&format!("close {} and run `agentmux start`, or update one of the two so both are the same version", b.owner)),
-        ));
+        // The desktop app running is its own refusal (one AgentMux per computer): nothing about versions or data.
+        let (what, hint) = if b.desktop {
+            (
+                format!("the last start was refused: the AgentMux desktop app ({}) is running on this computer, and there is one AgentMux per computer", b.owner),
+                "quit the desktop app, then run `agentmux start`".to_string(),
+            )
+        } else {
+            (
+                format!("the last start was refused: {} is using it, and this version's data needs preparing first", b.owner),
+                format!("close {} and run `agentmux start`, or update one of the two so both are the same version", b.owner),
+            )
+        };
+        out.push(check("shared folder", Level::Warn, what, Some(&hint)));
     }
     if let Some(s) = &f.running {
         if s.version != f.installed_version {
@@ -631,7 +638,7 @@ mod tests {
 
     #[test]
     fn a_start_refused_beside_another_version_is_a_warning_that_says_what_to_do_and_never_stops_setup() {
-        let blocked = crate::state::Blocked { owner: "AgentMux 0.60.27 (stable)".into(), reason: "29 migration(s) pending".into(), version: "0.60.28".into(), since_unix: 1 };
+        let blocked = crate::state::Blocked { owner: "AgentMux 0.60.27 (stable)".into(), reason: "29 migration(s) pending".into(), version: "0.60.28".into(), since_unix: 1, desktop: false };
         let facts = Facts { blocked: Some(blocked.clone()), ..good() };
         let checks = evaluate(&facts);
         assert_eq!(level_of(&checks, "shared folder"), vec![Level::Warn]);
@@ -642,6 +649,17 @@ mod tests {
         // A server that is running again has no refusal to report.
         let up = Facts { blocked: Some(blocked), running: Some(running("0.60.26")), answering: true, ..good() };
         assert!(level_of(&evaluate(&up), "shared folder").is_empty());
+    }
+
+    #[test]
+    fn a_start_refused_beside_the_desktop_app_says_so_and_not_that_data_needs_preparing() {
+        let blocked = crate::state::Blocked { owner: "AgentMux 0.60.65 (stable)".into(), reason: String::new(), version: "0.60.65".into(), since_unix: 1, desktop: true };
+        let checks = evaluate(&Facts { blocked: Some(blocked), ..good() });
+        assert_eq!(level_of(&checks, "shared folder"), vec![Level::Warn]);
+        assert!(!failed(&checks), "a remembered refusal must not stop setup from retrying");
+        let text = lines(&checks).join("\n");
+        assert!(text.contains("the AgentMux desktop app (AgentMux 0.60.65 (stable)) is running on this computer") && text.contains("-> quit the desktop app, then run `agentmux start`"), "{text}");
+        assert!(!text.contains("needs preparing") && !text.contains("same version"), "{text}");
     }
 
     #[test]
