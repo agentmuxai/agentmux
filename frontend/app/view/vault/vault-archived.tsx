@@ -57,7 +57,7 @@ function ArchivedRow(props: { entry: ArchivedEntry }): JSX.Element {
                             density="compact"
                             disabled={action.busy()}
                             aria-label={t("vault.archived.restoreLabel", { label: e().label })}
-                            onClick={() => void action.run(() => restoreArchived(e().id))}
+                            onClick={() => action.run(() => restoreArchived(e().id))}
                         >
                             {t("vault.archived.restore")}
                         </Button>
