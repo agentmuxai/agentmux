@@ -121,6 +121,7 @@ mod tests {
             "upgrade_request",
             "app_update",
             "ssh_approval_decide",
+            "ssh_approval_pending",
             "widget_approval",
             "browser_bypass",
             "get_ipc_token",

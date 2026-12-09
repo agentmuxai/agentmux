@@ -347,6 +347,7 @@ impl AcpStdoutReader {
             let loaded = self.advance_handshake(&json, &mut state);
             self.on_session(&json, loaded);
             self.on_prompt_resolved(&json, &mut state);
+            self.note_provider_limit(&json, &state);
             // What the harness can do is not history: its commands count while it replays a session it loads.
             self.watch_commands(&json);
             if !state.replaying && !state.recovered_error {
@@ -1096,6 +1097,9 @@ fn model_fallback_warning(choice: &serde_json::Value, options: &harness_options:
         name_of(&select.current)
     ))
 }
+
+#[path = "acp_quota.rs"]
+mod quota;
 
 #[cfg(test)]
 #[path = "acp_spawn_tests.rs"]
