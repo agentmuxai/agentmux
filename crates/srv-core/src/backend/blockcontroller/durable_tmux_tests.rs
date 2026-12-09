@@ -490,12 +490,16 @@ os.execvp(argv[0], argv)
         let session = "amx-e2e-quit";
         let env = fake_env(dir.path(), &socket_dir, None);
         let client = e2e_client(&state, block, conn, session, ssh, env, (bin_text, found.version()));
-        let (_input_tx, input_rx) = mpsc::unbounded_channel();
+        let (input_tx, input_rx) = mpsc::unbounded_channel();
         let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
         let run = tokio::spawn(async move { client.run(input_rx, leave_rx, Box::new(|_| {})).await });
 
         until_term(&state, block, "Keeping this session in tmux on amx-e2e-quit-host").await;
         until_sessions(&socket_dir, &bin, session).await;
+        // A person quits a pane whose shell is up: the detach comes after the shell has answered, not while it is still starting
+        // (on a loaded macOS runner the shell is slow, and a client that goes at that moment is not the case this test is about).
+        input_tx.send(Frame::Input(b"printf 'LIVE-%s\\n' SHELL\r".to_vec())).unwrap();
+        until_term(&state, block, "LIVE-SHELL").await;
         let _ = leave_tx.send(Leave::Detach);
         let ended = tokio::time::timeout(Duration::from_secs(20), run)
             .await
