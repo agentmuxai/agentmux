@@ -313,10 +313,12 @@ function FormFields({ s }: { s: FormState }) {
  * A login's realm, kept out of the form's main rows: AgentMux records it itself the first time a site's sign-in box
  * accepts the login, so a person has no reason to type one. It is here for the two cases that can't be decided for
  * them: several logins for one site that name no realm, and a login that is also used on the site's forms.
- * A realm that is already set starts open, so it is not hidden from the person who has to change it.
+ * A realm that is already set starts open, so it is not hidden from the person who has to change it. So do the extra
+ * origins the login may also be used on: exact https origins the person lists, or accepts from an agent's proposal;
+ * emptied here, the login is used on its site alone again.
  */
 function AdvancedLoginFields({ s }: { s: FormState }) {
-    const [open, setOpen] = createSignal(!!s.fields.realm?.trim());
+    const [open, setOpen] = createSignal(!!s.fields.realm?.trim() || !!s.fields.also_sites?.trim());
     return (
         <>
             <div class="vault-advanced-toggle">
@@ -339,6 +341,16 @@ function AdvancedLoginFields({ s }: { s: FormState }) {
                             autocomplete="off"
                             maxLength={200}
                             onInput={(e) => s.setFields("realm", e.currentTarget.value)}
+                        />
+                    </Field>
+                    <Field label={t("vault.form.alsoSites")} layout="compact" description={t("vault.form.alsoSitesHelp")}>
+                        <TextInput
+                            value={s.fields.also_sites ?? ""}
+                            spellcheck={false}
+                            autocomplete="off"
+                            placeholder="https://us-east-2.signin.example.com"
+                            maxLength={800}
+                            onInput={(e) => s.setFields("also_sites", e.currentTarget.value)}
                         />
                     </Field>
                 </div>

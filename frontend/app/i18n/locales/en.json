@@ -1976,6 +1976,8 @@
     "vault.form.deletedProfile": "A deleted profile",
     "vault.form.advanced": "Advanced",
     "vault.form.realm": "Realm",
+    "vault.form.alsoSites": "Also used on",
+    "vault.form.alsoSitesHelp": "Other exact https origins this login may be typed into, separated by commas (at most 8, no wildcards): for example a regional sign-in address of the same site. A login is used only on its site and the origins listed here. Empty it to use the login on its site alone.",
     "vault.form.realmHelp": "The name a site gives its sign-in box. AgentMux fills it in the first time the site accepts this login at a prompt; set it only when that cannot happen (several logins for one site, or a login the site's own forms also use).",
     "vault.form.personal": "Personal",
     "vault.form.chooseExpiry": "Choose the expiry month and the year.",

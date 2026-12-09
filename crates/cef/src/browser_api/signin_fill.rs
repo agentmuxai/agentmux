@@ -252,33 +252,49 @@ enum Step {
     Password(SigninFillData),
     /// A page with only a user name field: it was typed and sent, and the password page is still to come.
     Identifier,
+    /// The password page was found and the typing refused it (the field changed, was covered, or the page left the
+    /// origin): the sign-in ends there, with this said.
+    Refused(String),
 }
 
 async fn fill(root: &mut CdpSession, req: &SigninFillReq, typed: &mut bool) -> Result<SigninFillData, String> {
     match pass(root, req, typed, true).await? {
         Some(Step::Password(done)) => return Ok(done),
         Some(Step::Identifier) => {}
+        Some(Step::Refused(why)) => return Err(why),
         None => return Err(format!("no sign-in form for {} is on the page now, so nothing was typed", req.origin)),
     }
     // The user name was sent. The password goes into the password page of the same origin, in the page's own frame,
     // and nowhere else: a page on another origin, or none, ends it with nothing more typed.
     let deadline = Instant::now() + NEXT_STEP;
+    // The page is navigating while this looks: a look that fails (a frame or context gone mid-swap) is "not yet", and the
+    // next look is made, until the deadline. Only a refusal of the typing itself, or another origin, ends it earlier.
+    let mut last_look: Option<String> = None;
     loop {
         tokio::time::sleep(POLL).await;
-        let (_, top_origin) = top_frame(root).await?;
-        if moved_elsewhere(&top_origin, &req.origin) {
-            return Err(format!(
-                "after the user name was sent, the page went to {top_origin}, which this sign-in is not saved for ({}), so no password was typed. If {top_origin} is the same site, propose it with Vault update (field also_sites, an exact https origin) and the person decides",
-                req.origin
-            ));
+        match top_frame(root).await {
+            Ok((_, top_origin)) if moved_elsewhere(&top_origin, &req.origin) => {
+                return Err(format!(
+                    "after the user name was sent, the page went to {top_origin}, which this sign-in is not saved for ({}), so no password was typed. If {top_origin} is the same site, propose it with Vault update (field also_sites, an exact https origin) and the person decides",
+                    req.origin
+                ));
+            }
+            Ok(_) => {}
+            Err(e) => last_look = Some(e),
         }
-        if let Some(Step::Password(mut done)) = pass(root, req, typed, false).await? {
-            done.username_filled = true;
-            return Ok(done);
+        match pass(root, req, typed, false).await {
+            Ok(Some(Step::Password(mut done))) => {
+                done.username_filled = true;
+                return Ok(done);
+            }
+            Ok(Some(Step::Refused(why))) => return Err(why),
+            Ok(_) => {}
+            Err(e) => last_look = Some(e),
         }
         if Instant::now() >= deadline {
+            let seen = last_look.map(|e| format!(" (the last look at the page failed: {e})")).unwrap_or_default();
             return Err(format!(
-                "the user name was typed and sent on {}, but no password page for it showed within {} seconds, so no password was typed: a captcha, a passkey, a code or another step may be waiting for the person",
+                "the user name was typed and sent on {}, but no password page for it showed within {} seconds, so no password was typed: a captcha, a passkey, a code or another step may be waiting for the person{seen}",
                 req.origin,
                 NEXT_STEP.as_secs()
             ));
@@ -406,8 +422,8 @@ async fn fill_frame(cdp: &mut CdpSession, frame: &str, req: &SigninFillReq, type
     // The password after a user name page goes only into a field of the page's own frame.
     if first_in.is_some() {
         type_into(cdp, &password, &req.password, &req.origin, "password", typed).await?;
-    } else {
-        type_into_top(cdp, &password, &req.password, &req.origin, "password", typed).await?;
+    } else if let Err(why) = type_into_top(cdp, &password, &req.password, &req.origin, "password", typed).await {
+        return Ok(Some(Step::Refused(why)));
     }
     if let Some(focused) = focused {
         give_back_focus(cdp, &focused).await;
