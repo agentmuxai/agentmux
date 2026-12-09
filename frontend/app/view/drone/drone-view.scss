@@ -714,6 +714,43 @@
     line-height: 1.5;
 }
 
+// Two sizes, as in the stats popover: the explanation a step smaller in the secondary colour, its key words bold in the
+// main colour. The line at the top is the one a person reads first, so it is the base size.
+.drone-landing-hint strong,
+.drone-landing-note strong,
+.drone-landing-explain strong,
+.drone-landing-ask strong {
+    font-weight: 600;
+    color: var(--main-text-color);
+}
+
+.drone-landing-ask {
+    margin: 0;
+    max-width: 72ch;
+    font-size: var(--text-sm);
+    color: var(--secondary-text-color);
+    line-height: 1.5;
+}
+
+// A card's facts: what starts it in the accent, what it tells or files in the main colour, what reaches outside or reads a
+// credential in the warning colour, which is also what a person should look at before turning it on.
+.drone-landing .ui-card-meta {
+    .drone-meta-trigger {
+        color: var(--accent-color);
+        font-weight: 600;
+    }
+
+    .drone-meta-tells {
+        color: var(--main-text-color);
+        font-weight: 600;
+    }
+
+    .drone-meta-careful {
+        color: var(--warning-text-color);
+        font-weight: 600;
+    }
+}
+
 .drone-landing-explain {
     padding: var(--space-3);
     border: 1px dashed var(--border-color);
