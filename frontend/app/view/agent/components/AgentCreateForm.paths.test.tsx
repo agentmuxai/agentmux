@@ -220,6 +220,7 @@ describe("what Create sends and hands on", () => {
             agentType: "host",
             model: "sonnet",
             slug: "slug-9",
+            modelVendorBaseUrl: "",
         });
     });
 

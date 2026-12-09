@@ -88,6 +88,7 @@ const claude = {
     authLoginCommand: ["auth", "login"],
     authType: "oauth",
     authConfigDirEnvVar: "CLAUDE_CONFIG_DIR",
+    baseUrlEnvVar: "ANTHROPIC_BASE_URL",
     requiresLoginTty: true,
     // No headlessLoginUrlUnsupported: mirrors the real catalog since
     // SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.2 dropped it for Claude
@@ -97,6 +98,7 @@ const claude = {
 } as any;
 
 beforeEach(() => {
+    hub.getObjectValue.mockReset();
     hub.resolveCli.mockReset().mockResolvedValue({ cli_path: "x", source: "found", version: "1.0" });
     hub.setMeta.mockReset().mockResolvedValue(undefined);
     hub.checkCliAuth.mockReset().mockResolvedValue({ authenticated: false });
@@ -171,6 +173,40 @@ describe("runLaunchFlow — no auto-login on Phase 2", () => {
             log: vi.fn(),
         });
 
+        expect(result).toBe("auth_failed");
+    });
+});
+
+describe("runLaunchFlow, an agent with its own model server", () => {
+    // srv takes the Claude sign-in out of such a spawn (spawn_env/endpoint.rs), so asking for one would
+    // stop a local-model agent for a login it never uses.
+    const pointedAt = (url: string, name = "ANTHROPIC_BASE_URL") =>
+        hub.getObjectValue.mockReturnValue({ meta: { "cmd:env": { [name]: url } } });
+    const run = () => runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn(), authEnv: {} });
+
+    it("starts a host agent without checking or asking for a sign-in", async () => {
+        pointedAt("http://127.0.0.1:11434");
+        expect(await run()).toBe("success");
+        expect(hub.checkCliAuth).not.toHaveBeenCalled();
+    });
+
+    it("starts a container agent with no account bound", async () => {
+        hub.getMuxObjectAtom.mockReturnValue(() => ({ meta: { agentMode: "container", agentId: "agent-1" } }));
+        pointedAt("http://models.lan:1234", "anthropic_base_url");
+        expect(await run()).toBe("success");
+    });
+
+    it.each(["https://api.anthropic.com", "https://API.anthropic.com:443/v1", "  "])(
+        "still asks for a sign-in when the address is %j",
+        async (url) => {
+            pointedAt(url);
+            expect(await run()).toBe("auth_failed");
+        },
+    );
+
+    it("still asks for a sign-in of a provider that takes no server address", async () => {
+        pointedAt("http://127.0.0.1:11434");
+        const result = await runLaunchFlow({ blockId: "block-1", provider: { ...claude, baseUrlEnvVar: undefined }, log: vi.fn() });
         expect(result).toBe("auth_failed");
     });
 });
@@ -309,7 +345,7 @@ describe("runLaunchFlow — mount-time auth check resolves the linked account's 
         hub.checkCliAuth.mockResolvedValue({ authenticated: true, email: "user@example.com" });
         // What the launch put in cmd:env (agent-model.ts): kept, not replaced
         // (REPORT_FORK_AGENT_ISOLATION_2026_10_12.md F2).
-        hub.getObjectValue.mockReturnValueOnce({
+        hub.getObjectValue.mockReturnValue({
             meta: { "cmd:env": { AGENTMUX_AGENT_ID: "loap-loap-2-loap-3", CLAUDE_CONFIG_DIR: "/stale" } },
         });
 

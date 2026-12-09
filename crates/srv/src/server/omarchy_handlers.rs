@@ -42,6 +42,7 @@ pub(crate) async fn omarchy_detect(roots: &Roots) -> OmarchyDetectResult {
     }
     let mut found = omarchy::detect(roots, |id| installed.contains(id), |provider| runs_from_path.contains(provider));
     found.version = omarchy::version_in(std::path::Path::new(omarchy::PACMAN_LOCAL));
+    found.local_models = crate::backend::local_models::discover().await;
     found
 }
 

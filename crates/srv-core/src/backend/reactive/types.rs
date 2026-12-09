@@ -176,6 +176,10 @@ pub struct InjectionRequest {
     /// The MSGID this message answers; a reply to a `reply: none` message is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_reply_to: Option<String>,
+    /// What the sender asked of the message beyond its words (kind, reply-by, lifetime, task, thread), settled by the sender's
+    /// srv (`jekt_v2::settle`). Boxed: it is mostly absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms: Option<Box<agentmux_common::message_terms::MessageTerms>>,
     /// Sensitivity tier declared by the sender. When absent, defaults to `Coord`.
     /// The handler may escalate to `Sensitive` based on keyword scanning.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_tier")]
