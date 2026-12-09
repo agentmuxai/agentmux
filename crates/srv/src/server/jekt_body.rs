@@ -55,7 +55,7 @@ fn envelope_text(req: &InjectionRequest, (signer, now, msgid): EnvelopeSend<'_>)
         created: now,
         text: &req.message,
         priority: req.priority.as_deref(),
-        reply_none: req.reply.as_deref() == Some("none"),
+        terms: crate::backend::jekt_v2::Terms::of(req),
         in_reply_to: req.in_reply_to.as_deref(),
     };
     jekt_v2::wrap(&out, &signer.seed)

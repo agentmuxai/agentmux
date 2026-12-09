@@ -42,6 +42,75 @@ pub struct Delivery {
     pub expires: Option<i64>,
 }
 
+/// The longest an envelope may be asked to live (draft 7.1): seven days.
+pub const MAX_LIFETIME_SECS: u64 = jekt_core::MAX_EXPIRY_SECS as u64;
+
+/// What the sending agent asked of a message, as the `Message` arguments name it (draft 7.5).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Terms<'a> {
+    pub kind: Option<&'a str>,
+    pub reply: Option<&'a str>,
+    /// Seconds from sending by which a reply is wanted.
+    pub reply_within: Option<u64>,
+    /// Seconds from sending after which the message is not delivered.
+    pub expires_in: Option<u64>,
+    pub task: Option<&'a str>,
+    pub thread: Option<&'a str>,
+}
+
+impl<'a> Terms<'a> {
+    pub fn of(req: &'a crate::backend::reactive::types::InjectionRequest) -> Terms<'a> {
+        let asked = req.terms.as_deref();
+        Terms {
+            kind: asked.and_then(|t| t.kind.as_deref()),
+            reply: req.reply.as_deref(),
+            reply_within: asked.and_then(|t| t.reply_within),
+            expires_in: asked.and_then(|t| t.expires_in),
+            task: asked.and_then(|t| t.task.as_deref()),
+            thread: asked.and_then(|t| t.thread.as_deref()),
+        }
+    }
+}
+
+/// The kind and reply a message is sent with, or why the sender's machine refuses it (draft 7.2 and 7.3 items 3 and 4).
+/// A kind left out is `info` when the agent asked for no reply and `work` otherwise; a reply left out is the kind's default.
+pub fn settle(terms: &Terms<'_>) -> Result<(Kind, Reply), String> {
+    let asked = match terms.reply {
+        None | Some("ok") => None,
+        Some("none") => Some(Reply::Never),
+        Some("optional") => Some(Reply::Optional),
+        Some("required") => Some(Reply::Required),
+        Some(_) => return Err("`reply` is one of none, optional or required".to_string()),
+    };
+    let kind = match terms.kind {
+        None if asked == Some(Reply::Never) => Kind::Info,
+        None => Kind::Work,
+        Some("work") => Kind::Work,
+        Some("question") => Kind::Question,
+        Some("info") => Kind::Info,
+        Some("status") => Kind::Status,
+        Some("result") => Kind::Result,
+        Some(_) => return Err("`kind` is one of work, question, info, status or result".to_string()),
+    };
+    let reply = asked.unwrap_or_else(|| kind.default_reply());
+    if terms.reply_within.is_some() && reply != Reply::Required {
+        return Err("`reply_within` only goes with `reply: required`".to_string());
+    }
+    if terms.reply_within == Some(0) || terms.expires_in == Some(0) {
+        return Err("`reply_within` and `expires_in` are at least one second".to_string());
+    }
+    if terms.expires_in.is_some_and(|s| s > MAX_LIFETIME_SECS) {
+        return Err("`expires_in` is at most seven days (604800 seconds)".to_string());
+    }
+    if terms.task.is_some_and(|t| t.is_empty() || t.chars().count() > envelope::MAX_TASK_CHARS || t.chars().any(char::is_control)) {
+        return Err(format!("`task` is 1 to {} characters", envelope::MAX_TASK_CHARS));
+    }
+    if terms.thread.is_some_and(|t| !(8..=64).contains(&t.len()) || !t.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))) {
+        return Err("`thread` is a message id: 8 to 64 letters, digits, dots, dashes or underscores".to_string());
+    }
+    Ok((kind, reply))
+}
+
 /// A message about to leave this machine.
 pub struct Outgoing<'a> {
     pub msgid: &'a str,
@@ -52,7 +121,7 @@ pub struct Outgoing<'a> {
     pub created: i64,
     pub text: &'a str,
     pub priority: Option<&'a str>,
-    pub reply_none: bool,
+    pub terms: Terms<'a>,
     pub in_reply_to: Option<&'a str>,
 }
 
@@ -63,10 +132,14 @@ pub fn wrap(out: &Outgoing<'_>, seed: &[u8]) -> Option<String> {
     let key = SigningKey::from_bytes(&seed);
     let from = Sender { agent: out.source.to_string(), key: keys::key_id(&key.verifying_key().to_bytes()), instance: out.instance_id.to_string() };
     let to = Recipient { agent: out.target.to_string(), instance: None };
-    // Until the sender can name a kind (Message arguments), a message that asks for no reply is `info` and any other is `work`.
-    let kind = if out.reply_none { Kind::Info } else { Kind::Work };
+    let (kind, reply) = settle(&out.terms).ok()?;
     let mut env = Envelope::new(out.msgid, from, to, out.created, kind, out.text);
-    env.reply = if out.reply_none { Reply::Never } else { Reply::Optional };
+    env.reply = reply;
+    let after = |secs: u64| out.created.checked_add(i64::try_from(secs).ok()?);
+    env.expires = out.terms.expires_in.and_then(after);
+    env.reply_by = out.terms.reply_within.and_then(after);
+    env.task = out.terms.task.map(str::to_string);
+    env.thread = out.terms.thread.map(str::to_string);
     env.priority = Priority::normalise(out.priority.unwrap_or("normal"));
     env.in_reply_to = out.in_reply_to.map(str::to_string);
     let signed = envelope::sign(&env, &key).ok()?;
@@ -147,7 +220,7 @@ mod tests {
     }
 
     fn out<'a>(text: &'a str) -> Outgoing<'a> {
-        Outgoing { msgid: "1796000000000-42-0", source: "beeb", target: "parlo", instance_id: INSTANCE, created: NOW, text, priority: None, reply_none: false, in_reply_to: None }
+        Outgoing { msgid: "1796000000000-42-0", source: "beeb", target: "parlo", instance_id: INSTANCE, created: NOW, text, priority: None, terms: Terms::default(), in_reply_to: None }
     }
 
     fn expect<'a>(key: Option<&'a [u8]>) -> Expect<'a> {
@@ -158,7 +231,7 @@ mod tests {
     fn a_wrapped_message_opens_to_its_words_and_what_the_signature_proves() {
         let mut o = out("the words,\nas written");
         o.priority = Some("urgent");
-        o.reply_none = true;
+        o.terms.reply = Some("none");
         let wire = wrap(&o, &seed()).unwrap();
         assert!(wire.starts_with(PREFIX) && !wire.contains('\n'));
         let pk = public();
@@ -231,6 +304,66 @@ mod tests {
         assert!(wrap(&out("bell\u{7}"), &seed()).is_none(), "a control character in the body");
         let huge = "x".repeat(jekt_core::MAX_WIRE_BYTES);
         assert!(wrap(&out(&huge), &seed()).is_none(), "over the wire limit");
+    }
+
+    #[test]
+    fn what_the_sender_leaves_out_of_kind_and_reply_is_filled_from_the_draft() {
+        let t = |kind, reply| settle(&Terms { kind, reply, ..Default::default() });
+        assert_eq!(t(None, None), Ok((Kind::Work, Reply::Optional)), "no arguments: work, reply optional");
+        assert_eq!(t(None, Some("none")), Ok((Kind::Info, Reply::Never)), "no reply wanted: info");
+        assert_eq!(t(None, Some("ok")), Ok((Kind::Work, Reply::Optional)), "`ok` (the Drone Message block's) says nothing");
+        assert_eq!(t(None, Some("required")), Ok((Kind::Work, Reply::Required)));
+        assert_eq!(t(Some("question"), None), Ok((Kind::Question, Reply::Required)));
+        for (kind, parsed) in [("info", Kind::Info), ("status", Kind::Status), ("result", Kind::Result)] {
+            assert_eq!(t(Some(kind), None), Ok((parsed, Reply::Never)), "{kind} wants no reply unless it says so");
+        }
+        assert_eq!(t(Some("status"), Some("optional")), Ok((Kind::Status, Reply::Optional)));
+        assert!(t(Some("alert"), None).unwrap_err().contains("kind"));
+        assert!(t(None, Some("maybe")).unwrap_err().contains("reply"));
+    }
+
+    #[test]
+    fn times_task_and_thread_are_bounded_where_the_message_is_made() {
+        let with = |terms: Terms<'_>| settle(&terms);
+        let required = Terms { reply: Some("required"), ..Default::default() };
+        assert!(with(Terms { reply_within: Some(60), ..required }).is_ok());
+        assert!(with(Terms { reply_within: Some(60), reply: Some("optional"), ..Default::default() }).unwrap_err().contains("reply_within"), "only where a reply is required");
+        assert!(with(Terms { reply_within: Some(60), kind: Some("info"), ..Default::default() }).is_err(), "info wants no reply");
+        assert!(with(Terms { reply_within: Some(0), ..required }).is_err());
+        assert!(with(Terms { expires_in: Some(1), ..Default::default() }).is_ok(), "one second is the least");
+        assert!(with(Terms { expires_in: Some(0), ..Default::default() }).is_err());
+        assert!(with(Terms { expires_in: Some(MAX_LIFETIME_SECS), ..Default::default() }).is_ok());
+        assert!(with(Terms { expires_in: Some(MAX_LIFETIME_SECS + 1), ..Default::default() }).is_err(), "seven days at most");
+        assert!(with(Terms { task: Some(""), ..Default::default() }).is_err());
+        assert!(with(Terms { task: Some(&"t".repeat(65)), ..Default::default() }).is_err());
+        assert!(with(Terms { task: Some("#49653"), ..Default::default() }).is_ok());
+        assert!(with(Terms { thread: Some("short"), ..Default::default() }).is_err(), "a thread is a message id");
+        assert!(with(Terms { thread: Some("1796000000000-42-0"), ..Default::default() }).is_ok());
+    }
+
+    #[test]
+    fn a_message_carries_its_kind_reply_times_task_and_thread_in_the_envelope() {
+        let mut o = out("did the build pass?");
+        o.terms = Terms {
+            kind: Some("question"),
+            reply_within: Some(300),
+            expires_in: Some(3600),
+            task: Some("#49653"),
+            thread: Some("1796000000000-42-0"),
+            ..Default::default()
+        };
+        let wire = wrap(&o, &seed()).unwrap();
+        let envelope = envelope::parse_wire(wire.strip_prefix(PREFIX).unwrap().as_bytes()).unwrap();
+        assert_eq!(envelope["envelope"]["reply_by"], NOW + 300);
+        assert_eq!(envelope["envelope"]["task"], "#49653");
+        assert_eq!(envelope["envelope"]["thread"], "1796000000000-42-0");
+        let pk = public();
+        match open(&wire, &expect(Some(&pk))) {
+            Inbound::V2 { delivery, .. } => assert_eq!(delivery, Delivery { kind: "question", reply: "required", priority: "normal", expires: Some(NOW + 3600) }),
+            other => panic!("{other:?}"),
+        }
+        o.terms.expires_in = Some(MAX_LIFETIME_SECS + 1);
+        assert!(wrap(&o, &seed()).is_none(), "a lifetime the draft does not allow is not wrapped");
     }
 
     #[test]

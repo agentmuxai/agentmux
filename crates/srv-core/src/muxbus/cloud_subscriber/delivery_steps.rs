@@ -751,7 +751,7 @@ mod tests {
             created: now_unix_secs(),
             text,
             priority: Some("urgent"),
-            reply_none: true,
+            terms: crate::backend::jekt_v2::Terms { reply: Some("none"), ..Default::default() },
             in_reply_to: None,
         };
         let wire = crate::backend::jekt_v2::wrap(&out, &SENDER_SEED).unwrap();
