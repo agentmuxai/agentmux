@@ -8,7 +8,7 @@ import type { PairingList, PairSession } from "./lan-pairing-state";
 
 const list = (over: Partial<PairingList> = {}): PairingList => ({ me: { install_id: "amx-me", person_id: "loc:1", name: "Sam" }, sessions: [], pairings: [], refusals: [], legacy: [], ...over });
 const peer = (install_id: string): LanInstance => ({ install_id, hostname: install_id } as unknown as LanInstance);
-const session = (over: Partial<PairSession>): PairSession => ({ sid: "s", role: "asked", phase: "hello", install_id: "amx-a", person_id: "", name: "", host: "", mode: "type", code: null, tries_left: 3, my_relation: null, their_relation: null, failed: null, expires_at: 0, ...over });
+const session = (over: Partial<PairSession>): PairSession => ({ sid: "s", role: "asked", phase: "hello", install_id: "amx-a", person_id: "", name: "", host: "", same_account: false, mode: "type", code: null, tries_left: 3, my_relation: null, their_relation: null, failed: null, expires_at: 0, ...over });
 
 describe("the pairing model", () => {
     it("names a machine by the person's nickname, then the name it shows, then its host", () => {

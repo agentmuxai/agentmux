@@ -31,10 +31,10 @@ export type PairChooserProps = {
     lanDiscoveryEnabled: Accessor<boolean>;
 };
 
-/** A link-style line that opens the other kind. */
+/** A link-style line that opens the other kind. The one that leads to pairing a computer is in the accent colour, like the entry itself. */
 function OtherKind(props: { kind: PairKind; label: string }): JSX.Element {
     return (
-        <Button variant="link" density="compact" data-testid={`pair-other-${props.kind}`} onClick={() => setPairKind(props.kind)}>
+        <Button variant="link" density="compact" tone={props.kind === "computer" ? "accent" : undefined} data-testid={`pair-other-${props.kind}`} onClick={() => setPairKind(props.kind)}>
             {props.label}
         </Button>
     );
@@ -60,7 +60,8 @@ export function PairChooser(props: PairChooserProps): JSX.Element {
     // A closed panel opens on the choice again, not on the kind the person last had open.
     onCleanup(() => setPairKind(null));
     const toggle = (kind: PairKind) => setPairKind(pairKind() === kind ? null : kind);
-    // A computer that can be asked and is not paired is what the person came to do: the entry draws the eye while there is one.
+    // Pairing a computer is what the person came to do, and nothing else in the panel asks for it: its entry is always in the accent colour
+    // (the operator's words: it was not clear at first; the colour gets the person's attention). The count says when one is waiting.
     const waiting = () => askableNow(props.pairing, props.lanInstances).length;
     return (
         <Show when={props.pairing || props.canPairMobile()}>
@@ -72,7 +73,7 @@ export function PairChooser(props: PairChooserProps): JSX.Element {
                             <div class="status-bar-pair-choice-head">
                                 <Button
                                     icon="laptop"
-                                    tone={waiting() > 0 ? "accent" : undefined}
+                                    tone="accent"
                                     pressed={pairKind() === "computer"}
                                     data-testid="pair-choice-computer"
                                     data-waiting={waiting() > 0 ? "" : undefined}

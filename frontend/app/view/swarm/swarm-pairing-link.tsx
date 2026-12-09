@@ -18,6 +18,7 @@ export function SwarmPairingLink(): JSX.Element {
             <div class="swarm-pairing-link" data-testid="swarm-pairing-link">
                 <Button
                     variant="link"
+                    tone="accent"
                     onClick={() => {
                         // The link says "Pair a computer": the panel opens on that.
                         setPairKind("computer");

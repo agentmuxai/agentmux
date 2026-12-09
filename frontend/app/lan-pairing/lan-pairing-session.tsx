@@ -85,6 +85,9 @@ function CompareTheCode(props: { s: PairSession; actor: PairingActor }): JSX.Ele
 
 /** "My own machine" or "another person's", with what the other person said when they already did. */
 function WhoseMachine(props: { s: PairSession; actor: PairingActor }): JSX.Element {
+    // The other computer proved it holds this computer's account (the server checked a proof; the person id it announces is public and proves
+    // nothing): "my own computer" is the answer to lead with, and the screen says why. Otherwise neither leads.
+    const same = () => props.s.same_account;
     const answer = (relation: Relation) => props.actor.run({ action: "answer", sid: props.s.sid, relation });
     return (
         <div class="lan-pair-step">
@@ -96,9 +99,12 @@ function WhoseMachine(props: { s: PairSession; actor: PairingActor }): JSX.Eleme
             </Show>
             <div class="lan-pair-choices">
                 <div class="lan-pair-choice">
-                    <Button tone="accent" disabled={props.actor.busy()} onClick={() => answer("own")}>
+                    <Button tone={same() ? "accent" : undefined} disabled={props.actor.busy()} data-recommended={same() ? "" : undefined} onClick={() => answer("own")}>
                         {t("lanPairing.myOwn")}
                     </Button>
+                    <Show when={same()}>
+                        <div class="lan-pair-note" data-testid="lan-pair-recommended">{t("lanPairing.sameAccount")}</div>
+                    </Show>
                     <div class="lan-pair-note" data-testid="lan-pair-own-line">{t("lanPairing.myOwnLine")}</div>
                 </div>
                 <div class="lan-pair-choice">

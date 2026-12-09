@@ -74,6 +74,8 @@ Every install seen on the LAN is in exactly one state, shown by that name:
 
 Each person answers on their own screen at the end of pairing. The pairing records **the lower answer**: if one side says "my own" and the other says "another person's", it is `paired-person` on both, and each is told which side said what. This stops a machine from putting itself in the fleet by its own word.
 
+When both installs are signed in to one account, the screen leads with "my own computer" (the accent button) and says "Recommended: both computers are signed in to the same account". The person id (3.1) is announced to the whole network, so two equal ids prove nothing: a machine that copies one would be recommended. The match is a proof instead: a signed-in install puts SHA-256 of a domain string, the account's id, the session id, its own install id and the other's in its hello or accept, and the other side recomputes it from its own account id. The proof is bound to one session and one direction, shows no account id or email, and a machine that is signed out, signed in to another account, or only copying the id sends none that holds. It only decides what the screen leads with: the answer is still the person's, and the lower of the two is the one recorded.
+
 ## 4. The pairing
 
 Pairing is done by a person on each machine, in the app. Nothing in it can be started or answered by an agent: the routes below accept only the person's own session (the host's token on the desktop; the cookie and tab token of a Headless page, as in `SPEC_HEADLESS_UPGRADES_ITSELF` section 7), and MuxAPI has no action for it.
