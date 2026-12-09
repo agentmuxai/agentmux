@@ -230,6 +230,25 @@ fn the_refusal_names_who_holds_the_folder_and_what_to_do() {
     assert!(text.contains("update it to 0.60.56 too, or close it, then try again"), "{text}");
 }
 
+#[test]
+fn the_hint_about_a_desktop_beside_matches_the_direction_and_the_versions() {
+    // An upgrade to 0.60.66 from 0.60.65, a desktop that is behind it: updating the desktop first is the right thing to say.
+    let behind = desktop_hint(&[writer(1, 100, "0.60.64")], "0.60.66", "0.60.65").unwrap();
+    assert!(behind.contains("updated first"), "{behind}");
+    // Only Headless servers beside: no desktop to talk about.
+    assert_eq!(desktop_hint(&[Writer { headless: true, ..writer(2, 100, "0.60.64") }], "0.60.66", "0.60.65"), None);
+    // Going back to 0.60.65 from 0.60.66: a newer desktop would bring the Headless forward again, so both must match.
+    let back = desktop_hint(&[writer(1, 100, "0.60.66")], "0.60.65", "0.60.66").unwrap();
+    assert!(back.contains("going back to 0.60.65 needs every AgentMux on 0.60.65"), "{back}");
+    assert!(!back.contains("updated first"), "{back}");
+    // An upgrade to 0.60.66 while the desktop is already on 0.60.70: nothing to update there, and it says which side is newer.
+    let ahead = desktop_hint(&[writer(1, 100, "0.60.70")], "0.60.66", "0.60.65").unwrap();
+    assert!(ahead.contains("0.60.70") && ahead.contains("newer than 0.60.66"), "{ahead}");
+    assert!(!ahead.contains("updated first"), "{ahead}");
+    // A version that cannot be read keeps the old words.
+    assert!(desktop_hint(&[writer(1, 100, "dev")], "0.60.66", "0.60.65").unwrap().contains("updated first"));
+}
+
 fn headless_writer(pid: u32, version: &str) -> Writer {
     Writer { headless: true, ..writer(pid, 100, version) }
 }

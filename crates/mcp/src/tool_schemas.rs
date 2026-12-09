@@ -747,6 +747,7 @@ pub(crate) const DRONE_TOOL: &str = r#"{
       "action":   { "type": "string", "enum": ["list", "get", "fire", "runs", "run", "schema", "validate", "versions", "templates", "create", "update", "delete", "cancel", "resume", "skip", "rerun_step", "replay"], "description": "What to do" },
       "drone_id": { "type": "string", "description": "get, fire, runs, validate, versions: the drone's id or its exact name, from list" },
       "input":    { "type": "object", "description": "fire: the run's payload, read by its nodes as {{trigger.name}} (at most 64 KB)" },
+      "host":     { "type": "string", "description": "fire: another machine, by the name Agents list shows, to start one of ITS drones (drone_id is its id or exact name there). It runs there as you (agent@machine), never as the operator: its owner is asked first, as for a drone that is not yours, and that machine's own check and caps apply; the payload is outside text. The machine must be a LAN peer that has pinned your key and trusts your install. Absent means this machine; the other actions refuse a host." },
       "limit":    { "type": "integer", "description": "runs: how many runs (default 10, at most 50)" },
       "status":   { "type": "string", "description": "runs: only runs with this status (running, done, failed, cancelled, waiting, needs_attention)" },
       "run_id":   { "type": "string", "description": "run, cancel, resume, skip, rerun_step, replay: the run's id, from runs or fire" },
