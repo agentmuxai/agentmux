@@ -364,6 +364,7 @@
 /api/v1/ui/zoom/x	everyone	open
 /api/v1/vault	everyone	open
 /api/v1/vault/	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
+/api/v1/vault/archive	everyone	open
 /api/v1/vault/check	everyone	open
 /api/v1/vault/generate	everyone	open
 /api/v1/vault/health	everyone	open
@@ -371,6 +372,7 @@
 /api/v1/vault/import	everyone	open
 /api/v1/vault/import_batch	everyone	open
 /api/v1/vault/list	everyone	open
+/api/v1/vault/merge	everyone	open
 /api/v1/vault/more	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
 /api/v1/vault/on_screen	everyone	open
 /api/v1/vault/request	everyone	open

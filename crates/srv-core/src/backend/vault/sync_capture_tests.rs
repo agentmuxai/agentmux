@@ -262,6 +262,19 @@ fn a_site_grant_is_written_once_sealed_and_ended_when_it_is_revoked() {
 }
 
 #[test]
+fn archiving_an_entry_here_ends_nothing_for_the_other_machines() {
+    let mut a = machine("a", 1);
+    a.store.vault_insert(&row("entry-1", "Invoice provider key", VAULT, "{}")).unwrap();
+    a.store.vault_grant_add("entry-1", "https://billing.example.com", NOW, 1).unwrap();
+    assert_eq!(a.capture(VAULT, NOW), Captured { written: 1, grants: 1, ..Captured::default() });
+    assert!(a.store.vault_archive("entry-1", NOW + 5, "builder", "tidying test entries for task 31020").unwrap());
+    assert_eq!(a.capture(VAULT, NOW + 10), Captured::default(), "neither the entry's record nor its grant is ended");
+    assert!(!grant_record(&a, VAULT, "entry-1", "https://billing.example.com").unwrap().header.tombstone);
+    a.store.vault_unarchive("entry-1").unwrap();
+    assert_eq!(a.capture(VAULT, NOW + 20), Captured::default(), "and restoring it writes nothing new");
+}
+
+#[test]
 fn a_grant_follows_its_entry_out_of_a_vault_and_one_of_an_entry_that_stays_here_is_kept() {
     let mut a = machine("a", 1);
     a.store.vault_insert(&row("entry-1", "Invoice provider key", VAULT, "{}")).unwrap();

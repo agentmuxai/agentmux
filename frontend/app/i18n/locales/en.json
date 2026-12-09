@@ -2551,6 +2551,7 @@
     "vault.changes.newValue": "{{agent}} put a new value in {{label}}.",
     "vault.changes.replacedYours": "{{agent}} replaced the value of {{label}}, an entry you made.",
     "vault.changes.changed": "{{agent}} changed {{label}}: {{what}}.",
+    "vault.changes.archived": "{{agent}} archived {{label}}. It is kept 30 days; Undo puts it back.",
     "vault.changes.proposal": "{{agent}} wants to change the {{field}} of {{label}} to \"{{value}}\". It keeps working at \"{{current}}\" until you accept.",
     "vault.proposalCard.title": "{{agent}} asks to change the {{field}} of {{label}}",
     "vault.proposalCard.now": "Now",
