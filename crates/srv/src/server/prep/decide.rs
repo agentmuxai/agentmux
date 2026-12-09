@@ -45,9 +45,10 @@ fn decide_from(i: &Inputs) -> Decision {
     if i.api_offline {
         return Decision::Skip("api_offline");
     }
-    if i.account_unavailable {
-        // An idle agent on a full account looks able to answer, but its first turn fails with the plan's
-        // limit and marks it limited, which is the state the switch was meant to leave.
+    if i.account_unavailable && !i.states.iter().any(|s| in_a_turn(*s)) {
+        // An idle agent on a full account looks able to answer, but the turn the note starts fails with the
+        // plan's limit and marks it limited, which is the state the switch was meant to leave. One already
+        // in a turn is not started anew, and if that turn fails the agent is limited and not asked at all.
         return Decision::Skip("account_unavailable");
     }
     if i.states.iter().any(|s| in_a_turn(*s)) || i.lost.is_some() {
@@ -168,8 +169,9 @@ mod tests {
         // and leave it limited, so the move runs at once.
         let i = Inputs { states: vec![Some(AgentState::Idle)], api_offline: false, account_unavailable: true, lost: Some("holds a claimed task") };
         assert_eq!(decide_from(&i), Decision::Skip("account_unavailable"));
+        // A turn already running is not started by the note: it may still answer.
         let working = Inputs { states: vec![Some(AgentState::Working)], ..i };
-        assert_eq!(decide_from(&working), Decision::Skip("account_unavailable"));
+        assert_eq!(decide_from(&working), Decision::Ask);
     }
 
     fn pane_on(state: &AppState, agent: &str, run_account: &str, failure: Option<serde_json::Value>) -> String {
