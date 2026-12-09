@@ -14,7 +14,7 @@ set -euo pipefail
 usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; }
 die() { echo "package-server: $*" >&2; exit 1; }
 
-OS="" ARCH="" BIN_DIR="" WEB_DIR="" OUT="" VERSION="" APP_DIR=""
+OS="" ARCH="" BIN_DIR="" WEB_DIR="" OUT="" VERSION="" APP_DIR="" STRIP_MAPS=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --os) OS="${2:?--os needs a value}"; shift 2 ;;
@@ -24,6 +24,7 @@ while [ $# -gt 0 ]; do
         --out) OUT="${2:?--out needs a value}"; shift 2 ;;
         --version) VERSION="${2:?--version needs a value}"; shift 2 ;;
         --app-dir) APP_DIR="${2:?--app-dir needs a value}"; shift 2 ;;
+        --strip-maps) STRIP_MAPS=1; shift ;;
         --help | -h) usage; exit 0 ;;
         *) die "unknown option: $1" ;;
     esac
@@ -68,6 +69,12 @@ if [ "$OS" = windows ] && [ -f "$BIN_DIR/agentmuxw.exe" ]; then
     install -m 0755 "$BIN_DIR/agentmuxw.exe" "$STAGE/$TOP/bin/agentmuxw.exe"
 fi
 cp -R "$WEB_DIR" "$STAGE/$TOP/web"
+# --strip-maps: the web UI's source maps stay out of the package (about 58 MB unpacked, as the desktop portables leave theirs out).
+# Only the packed copy loses them; --web-dir keeps them, and the release packs them into the platform's maps archive from there
+# (scripts/pack-frontend-maps.sh, in build-server-package.yml) before this runs.
+if [ "$STRIP_MAPS" = 1 ]; then
+    find "$STAGE/$TOP/web" -name '*.map' -delete
+fi
 printf '%s\n' "$VERSION" > "$STAGE/$TOP/VERSION"
 
 # Fixed owner, fixed order and a fixed time, so the same inputs make the same bytes.
