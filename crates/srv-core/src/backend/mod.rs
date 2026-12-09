@@ -144,6 +144,7 @@ pub mod media_file_watcher;
 pub mod ijson;
 pub mod docsite;
 pub mod eventbus;
+pub mod agent_intro;
 pub mod agent_seed;
 pub mod operator_config_seed;
 pub mod history;
