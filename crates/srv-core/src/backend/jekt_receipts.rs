@@ -1,0 +1,204 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The sending side of Jekt v2 receipts (draft part 1, section 7.4, and part 3): this machine remembers each v2 message it
+//! sent, takes a receipt that comes back as text, checks it, and keeps the latest state of the message.
+//!
+//! A receipt is carried as `amx-jekt-v2-receipt:` and the signed receipt on one line. It is never delivered to an agent:
+//! whatever its result, [`take`] says it was taken. What is kept is in memory and bounded (seven days, and a fixed number of
+//! messages); a restart forgets it, and a receipt that arrives after is dropped without effect.
+
+use ed25519_dalek::VerifyingKey;
+use jekt_core::receipt::{self, State};
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
+/// What starts a message that is a receipt.
+pub const PREFIX: &str = "amx-jekt-v2-receipt:";
+
+/// Messages remembered at most.
+const MAX_SENT: usize = 10_000;
+/// How long a sent message is remembered: as long as an envelope may live.
+const KEEP_SECS: i64 = jekt_core::MAX_EXPIRY_SECS;
+
+/// What this machine remembers of a message it sent.
+#[derive(Debug, Clone)]
+struct Sent {
+    /// The hash of the signed bytes (`jekt_core::envelope::envelope_hash`).
+    hash: String,
+    /// The agent it was sent to, lower case.
+    agent: String,
+    /// The install it was sent to, when the route names one (a LAN peer).
+    install: Option<String>,
+    at: i64,
+}
+
+/// The latest state of a message, from the receipts that checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kept {
+    pub state: State,
+    /// The refusal code, with `State::Refused`.
+    pub reason: Option<String>,
+    /// When the receiving machine says it made the receipt.
+    pub at: i64,
+}
+
+/// What [`take`] did with a text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Taken {
+    /// Not a receipt: the text goes on as any message does.
+    NotAReceipt,
+    /// A receipt that was dropped without effect, and why (for the log). Not delivered.
+    Dropped(&'static str),
+    /// A receipt that checked and changed what is kept. Not delivered.
+    Kept(Kept),
+}
+
+#[derive(Default)]
+struct Ledger {
+    sent: HashMap<String, Sent>,
+    kept: HashMap<String, Kept>,
+}
+
+static LEDGER: LazyLock<Mutex<Ledger>> = LazyLock::new(Default::default);
+
+fn ledger() -> std::sync::MutexGuard<'static, Ledger> {
+    LEDGER.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Remember a v2 message that was sent to `agent` (and to `install`, when the route names one), whose signed bytes hash to `hash`.
+pub fn record(msg: &str, hash: &str, agent: &str, install: Option<&str>, now: i64) {
+    let mut l = ledger();
+    if l.sent.len() >= MAX_SENT {
+        let cutoff = now - KEEP_SECS;
+        l.sent.retain(|_, s| s.at > cutoff);
+        if l.sent.len() >= MAX_SENT {
+            if let Some(oldest) = l.sent.iter().min_by_key(|(_, s)| s.at).map(|(k, _)| k.clone()) {
+                l.sent.remove(&oldest);
+                l.kept.remove(&oldest);
+            }
+        }
+    }
+    l.sent.insert(msg.to_string(), Sent { hash: hash.to_string(), agent: agent.to_lowercase(), install: install.map(str::to_string), at: now });
+}
+
+/// The latest state a checked receipt gave a message sent from here, if any.
+pub fn state_of(msg: &str) -> Option<Kept> {
+    ledger().kept.get(msg).cloned()
+}
+
+/// Who proved they sent a text: the agent the transport proves, and the key it proves for that agent's install.
+pub struct Proof<'a> {
+    pub agent: &'a str,
+    /// The install the transport proves the message came from, when the route names one.
+    pub install: Option<&'a str>,
+    /// The public key of that install, when the transport proves one.
+    pub key: Option<[u8; 32]>,
+}
+
+/// Take `text` if it is a receipt (draft part 3, section 2). Always says it was taken when it has the prefix, so the caller
+/// never delivers it; whether it counted is in the result.
+pub fn take(text: &str, proof: &Proof<'_>) -> Taken {
+    let Some(rest) = text.strip_prefix(PREFIX) else { return Taken::NotAReceipt };
+    let Some(key) = proof.key.and_then(|k| VerifyingKey::from_bytes(&k).ok()) else {
+        return Taken::Dropped("the transport proved no key for the sender");
+    };
+    let Ok(wire) = jekt_core::envelope::parse_wire(rest.as_bytes()) else { return Taken::Dropped("not a receipt object") };
+    let Some(msg) = wire.get("receipt").and_then(|r| r.get("msg")).and_then(|m| m.as_str()) else {
+        return Taken::Dropped("names no message");
+    };
+    let sent = match ledger().sent.get(msg).cloned() {
+        Some(sent) => sent,
+        None => return Taken::Dropped("not a message sent from here"),
+    };
+    if !proof.agent.eq_ignore_ascii_case(&sent.agent) {
+        return Taken::Dropped("not from the agent the message went to");
+    }
+    if let (Some(expected), Some(got)) = (&sent.install, proof.install) {
+        if expected != got {
+            return Taken::Dropped("not from the install the message went to");
+        }
+    }
+    let receipt = match receipt::verify(&wire, &key, msg, &sent.hash) {
+        Ok(receipt) => receipt,
+        Err(_) => return Taken::Dropped("does not check"),
+    };
+    let mut l = ledger();
+    if let Some(have) = l.kept.get(msg) {
+        if have.state.is_terminal() || receipt.state == State::Accepted {
+            return Taken::Dropped("the message already has a receipt that settles it, or this one is not newer");
+        }
+    }
+    let kept = Kept { state: receipt.state, reason: receipt.reason, at: receipt.at };
+    l.kept.insert(msg.to_string(), kept.clone());
+    Taken::Kept(kept)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::SigningKey;
+    use jekt_core::{keys, receipt::Receipt, Refusal};
+
+    const NOW: i64 = 1_796_000_000;
+
+    fn instance() -> SigningKey {
+        SigningKey::from_bytes(&[9; 32])
+    }
+
+    fn hash() -> String {
+        keys::sha256_b64url(b"the signed bytes")
+    }
+
+    fn line(msg: &str, state: State, refusal: Option<Refusal>, signer: &SigningKey) -> String {
+        let by = keys::instance_id(&signer.verifying_key().to_bytes());
+        let signed = receipt::sign(&Receipt::new(msg, &hash(), state, refusal, NOW + 5, &by), signer).unwrap();
+        format!("{PREFIX}{}", serde_json::to_string(&signed.to_value()).unwrap())
+    }
+
+    fn proof<'a>(agent: &'a str, key: &SigningKey) -> Proof<'a> {
+        Proof { agent, install: None, key: Some(key.verifying_key().to_bytes()) }
+    }
+
+    #[test]
+    fn a_text_without_the_prefix_is_not_a_receipt() {
+        assert_eq!(take("hello", &proof("a", &instance())), Taken::NotAReceipt);
+    }
+
+    #[test]
+    fn a_receipt_for_a_message_sent_from_here_is_kept_and_a_later_one_is_not_newer_than_the_final() {
+        record("ledger-msg-1", &hash(), "Parlo", None, NOW);
+        let p = proof("parlo", &instance());
+        let accepted = take(&line("ledger-msg-1", State::Accepted, None, &instance()), &p);
+        assert_eq!(accepted, Taken::Kept(Kept { state: State::Accepted, reason: None, at: NOW + 5 }));
+        let delivered = take(&line("ledger-msg-1", State::Delivered, None, &instance()), &p);
+        assert!(matches!(delivered, Taken::Kept(Kept { state: State::Delivered, .. })));
+        assert_eq!(state_of("ledger-msg-1").unwrap().state, State::Delivered);
+        let again = take(&line("ledger-msg-1", State::Refused, Some(Refusal::Expired), &instance()), &p);
+        assert!(matches!(again, Taken::Dropped(_)), "a second final receipt is dropped");
+        let late_accepted = take(&line("ledger-msg-1", State::Accepted, None, &instance()), &p);
+        assert!(matches!(late_accepted, Taken::Dropped(_)), "an accepted never replaces a final state");
+    }
+
+    #[test]
+    fn a_receipt_that_does_not_belong_is_dropped_and_still_taken() {
+        record("ledger-msg-2", &hash(), "parlo", Some("install-a"), NOW);
+        let text = line("ledger-msg-2", State::Delivered, None, &instance());
+        let other = SigningKey::from_bytes(&[3; 32]);
+        assert!(matches!(take(&text, &proof("parlo", &other)), Taken::Dropped(_)), "signed by another key than the transport proved");
+        assert!(matches!(take(&text, &proof("someone-else", &instance())), Taken::Dropped(_)), "from an agent the message did not go to");
+        let wrong_install = Proof { agent: "parlo", install: Some("install-b"), key: Some(instance().verifying_key().to_bytes()) };
+        assert!(matches!(take(&text, &wrong_install), Taken::Dropped(_)), "from another install than the peer it went to");
+        assert!(matches!(take(&text, &Proof { agent: "parlo", install: None, key: None }), Taken::Dropped(_)), "the transport proved no key");
+        assert!(matches!(take(&line("never-sent-1", State::Delivered, None, &instance()), &proof("parlo", &instance())), Taken::Dropped(_)));
+        assert!(matches!(take(&format!("{PREFIX}not json"), &proof("parlo", &instance())), Taken::Dropped(_)));
+        assert_eq!(state_of("ledger-msg-2"), None, "nothing of it was kept");
+    }
+
+    #[test]
+    fn a_receipt_for_another_message_hash_does_not_check() {
+        record("ledger-msg-3", &keys::sha256_b64url(b"another message"), "parlo", None, NOW);
+        let text = line("ledger-msg-3", State::Delivered, None, &instance());
+        assert!(matches!(take(&text, &proof("parlo", &instance())), Taken::Dropped(_)));
+    }
+}

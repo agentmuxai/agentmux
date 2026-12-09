@@ -278,7 +278,7 @@ mod registration_flags;
 pub(crate) mod former_slug;
 mod lan_v2;
 mod lan_v2_open;
-use lan_v2_open::open_envelope;
+use lan_v2_open::{open_envelope, take_receipt};
 pub(crate) mod lan_continuity; pub(crate) mod lan_handover;
 pub(crate) mod lan_refusals;
 pub(crate) mod replay;
@@ -577,6 +577,7 @@ async fn admit(
     super::lan_gate::jekt::late(state, auth_via, req).await?; // which install it came from, and whether this machine takes this of it
     verify_cross_channel_signature(state, req);
     lan_v2::log_receipt(req);
+    take_receipt(req)?; // a Jekt v2 receipt is taken and never delivered
     open_envelope(req)?; // a Jekt v2 envelope in the text is checked and unwrapped before anything else reads the text
     let mut replay = replay::reserve(req, now_unix_secs());
     if let Some(answer) = super::quiet_remote::intercept(state, req, &mut replay).await { return Err(answer); } // a quiet note is answered, never delivered
