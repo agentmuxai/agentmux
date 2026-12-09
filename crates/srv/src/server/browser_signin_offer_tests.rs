@@ -134,6 +134,49 @@ async fn a_new_sign_in_in_the_pane_takes_the_bar_of_the_one_it_replaces_down() {
 }
 
 #[tokio::test]
+async fn a_right_password_right_after_a_wrong_one_the_strip_kept_puts_the_earlier_one_back() {
+    let s = state();
+    let site = site();
+    let p = pane(&s, None);
+    signins::save(&s.identity_store, &personal(&site), "alex", "correct horse").unwrap();
+    sign_in(&s, &p, &site, "alex", "a wrong password");
+    settled(&s, &p);
+    assert_eq!(signins::saved_as(&s.identity_store, &personal(&site), "alex", "a wrong password").unwrap(), Some(true), "kept as the strip showed");
+    // The person signs in again with the saved password within the site's one-strip window: what the strip kept goes.
+    sign_in(&s, &p, &site, "alex", "correct horse");
+    assert_eq!(shown(&s, &p), Value::Null, "the strip of the wrong one is down");
+    assert_eq!(signins::saved_as(&s.identity_store, &personal(&site), "alex", "correct horse").unwrap(), Some(true), "the good password is the saved one again");
+    settled(&s, &p);
+    assert_eq!(shown(&s, &p), Value::Null, "nothing to offer: the Vault holds it");
+}
+
+#[tokio::test]
+async fn a_wrong_first_password_is_replaced_by_the_right_one_and_its_strip_is_not_held_back() {
+    let s = state();
+    let site = site();
+    let p = pane(&s, None);
+    sign_in(&s, &p, &site, "alex", "a wrong password");
+    settled(&s, &p);
+    sign_in(&s, &p, &site, "alex", "correct horse");
+    assert_eq!(signins::saved_as(&s.identity_store, &personal(&site), "alex", "a wrong password").unwrap(), None, "the wrong one the strip made is gone");
+    // Within the 15 seconds a site's strip normally waits, this one shows and keeps the right one.
+    settled(&s, &p);
+    assert_eq!(shown(&s, &p)["saved"], json!(true));
+    assert_eq!(signins::saved_as(&s.identity_store, &personal(&site), "alex", "correct horse").unwrap(), Some(true));
+}
+
+#[tokio::test]
+async fn another_user_signing_in_does_not_undo_the_first_ones_save() {
+    let s = state();
+    let site = site();
+    let p = pane(&s, None);
+    sign_in(&s, &p, &site, "alex", "correct horse");
+    settled(&s, &p);
+    sign_in(&s, &p, &site, "sam", "battery staple");
+    assert_eq!(signins::saved_as(&s.identity_store, &personal(&site), "alex", "correct horse").unwrap(), Some(true), "a different user is not a retry");
+}
+
+#[tokio::test]
 async fn incognito_never_offers() {
     let s = state();
     let site = site();

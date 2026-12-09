@@ -458,7 +458,7 @@ pub struct CommandBrowserProfileUpdateData {
 }
 
 /// `browser.signin_offer_answer`: the person's answer to pane `block_id`'s
-/// "Save to Vault?" offer `id`: `save`, `never` (for this site) or `not_now`.
+/// strip `id` for a sign-in a page sent: `save`, `never` (for this site), `not_now` or `undo`.
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct CommandBrowserSigninOfferAnswerData {

@@ -50,6 +50,9 @@ struct Held {
     shown_at: Option<Instant>,
     /// Set once the sign-in was saved when its strip showed: what to undo. The password is then gone from this struct.
     saved: Option<signins::Saved>,
+    /// This sign-in follows one just kept for the same user with another password (the first was probably wrong): its strip
+    /// is not held back by the one-strip-per-site limit.
+    retry: bool,
 }
 
 struct Identifier {
@@ -123,11 +126,22 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
     // earlier wrong password's "Update" must not outlive the right one.
     let replaced = offers.held.remove(block_id);
     let space = Space { profile: profile.clone(), origin: origin.to_string(), realm: String::new(), proxy: false };
+    // The same user signing in again with another password right after one was kept: the kept one was probably the wrong
+    // password (the person's Undo is gone with the strip), so what that save did is put back before this one is looked at.
+    let mut retry = false;
+    if let Some(saved) = replaced.as_ref().filter(|h| h.origin == origin && *h.username == *joined).and_then(|h| h.saved.as_ref()) {
+        if signins::saved_as(&state.identity_store, &space, &joined, &password) == Ok(Some(false)) {
+            match undo(state, block_id, saved) {
+                Ok(()) => retry = true,
+                Err(e) => tracing::warn!(error = %e, "[signin-offer] couldn't put back the sign-in a retry follows"),
+            }
+        }
+    }
     if let Some(update) = decide(state, &space, &joined, &password) {
         let id = uuid::Uuid::new_v4().to_string();
         offers.held.insert(
             block_id.to_string(),
-            Held { id: id.clone(), profile, origin: origin.to_string(), username: joined, password, update, at: now, shown_at: None, saved: None },
+            Held { id: id.clone(), profile, origin: origin.to_string(), username: joined, password, update, at: now, shown_at: None, saved: None, retry },
         );
         // Dropped after HOLD whether or not its offer ever shows (a failed sign-in
         // leaves the field up, a tab closes): the password isn't kept past that.
@@ -186,7 +200,7 @@ pub(crate) fn settled(state: &AppState, block_id: &str) {
             None => {
                 let site = (held.profile.clone(), held.origin.clone());
                 o.shown.retain(|_, at| at.elapsed() < PER_SITE);
-                if o.shown.contains_key(&site) {
+                if o.shown.contains_key(&site) && !held.retry {
                     Then::Drop
                 } else {
                     held.shown_at = Some(Instant::now());
@@ -403,7 +417,7 @@ pub(crate) fn register(engine: &std::sync::Arc<crate::backend::rpc::engine::WshR
         let state = st.clone();
         async move {
             ctx.operator_only("only the person answers an offer to save their sign-in")?;
-            let answer = Answer::parse(&req.answer).ok_or_else(|| format!("answer is save, never or not_now, not {:?}", req.answer))?;
+            let answer = Answer::parse(&req.answer).ok_or_else(|| format!("answer is save, never, not_now or undo, not {:?}", req.answer))?;
             let st = state.clone();
             tokio::task::spawn_blocking(move || self::answer(&st, &req.block_id, &req.id, answer)).await.map_err(|e| e.to_string())?
         }

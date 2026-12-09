@@ -2,6 +2,6 @@
 
 /**
  * `browser.signin_offer_answer`: the person's answer to pane `block_id`'s
- * "Save to Vault?" offer `id`: `save`, `never` (for this site) or `not_now`.
+ * strip `id` for a sign-in a page sent: `save`, `never` (for this site), `not_now` or `undo`.
  */
 export type CommandBrowserSigninOfferAnswerData = { block_id: string, id: string, answer: string, };
