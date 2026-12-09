@@ -59,23 +59,41 @@ pub(crate) fn is_safe_provider_component(p: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
-/// `<shared_dir>/cli/<provider>/<pinned_version>/`, or None when either
-/// component isn't safe to use as a path segment.
+/// The folder name of a shared install: the pin, plus the companion packages
+/// installed beside it, so a changed companion pin is a different folder.
+/// pi-acp's `pi` is its own package; raising it while pi-acp stayed at 0.0.35
+/// left every finished `0.0.35` folder (marked complete, so never reinstalled)
+/// on the old `pi`. An empty pin stays empty (an unpinned provider has no
+/// shared folder).
+pub fn install_key(provider_id: &str, pinned_version: &str) -> String {
+    let companions = crate::backend::providers::get_provider(provider_id)
+        .map(|p| p.companion_npm_packages())
+        .unwrap_or(&[]);
+    if pinned_version.is_empty() || companions.is_empty() {
+        return pinned_version.to_string();
+    }
+    let mut key = pinned_version.to_string();
+    for (name, version) in companions {
+        key.push('+');
+        key.push_str(&name.trim_start_matches('@').replace('/', "-"));
+        key.push('-');
+        key.push_str(version);
+    }
+    key
+}
+
+/// `<shared_dir>/cli/<provider>/<install_key>/` (the pin, plus any companion
+/// pins), or None when either component isn't safe to use as a path segment.
 pub fn shared_cli_dir(
     paths: &DataPaths,
     provider_id: &str,
     pinned_version: &str,
 ) -> Option<PathBuf> {
-    if !is_safe_provider_component(provider_id) || !is_safe_version_component(pinned_version) {
+    let key = install_key(provider_id, pinned_version);
+    if !is_safe_provider_component(provider_id) || !is_safe_version_component(&key) {
         return None;
     }
-    Some(
-        paths
-            .shared_dir
-            .join("cli")
-            .join(provider_id)
-            .join(pinned_version),
-    )
+    Some(paths.shared_dir.join("cli").join(provider_id).join(key))
 }
 
 /// The pre-2026-09-27 per-AgentMux-version location, kept for read-only
@@ -759,6 +777,37 @@ mod tests {
         assert!(shared_cli_dir(&p, "../claude", "1.0.0").is_none());
         assert!(is_safe_version_component("2.1.280"));
         assert!(is_safe_version_component("1.0.0-beta.1+build_7"));
+    }
+
+    /// pi-acp stays at 0.0.35 while `pi` moves: the folder name has to change
+    /// with the companion pin, or an install marked complete under the old pin
+    /// is reused for ever. A provider with no companion keeps the bare pin.
+    #[test]
+    fn a_companion_pin_is_part_of_the_install_folder_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths_in(tmp.path());
+        let pi = crate::backend::providers::get_provider("pi").unwrap();
+        let (name, version) = pi.companion_npm_packages()[0];
+        assert_eq!(name, "@earendil-works/pi-coding-agent");
+        assert_eq!(install_key("pi", pi.pinned_version), format!("{}+earendil-works-pi-coding-agent-{version}", pi.pinned_version));
+        assert_eq!(
+            shared_cli_dir(&p, "pi", pi.pinned_version).unwrap(),
+            tmp.path().join("shared").join("cli").join("pi").join(install_key("pi", pi.pinned_version))
+        );
+        assert!(is_safe_version_component(&install_key("pi", pi.pinned_version)));
+        assert_eq!(install_key("claude", "2.1.280"), "2.1.280");
+        assert_eq!(install_key("pi", ""), "", "an unpinned provider has no shared folder");
+    }
+
+    /// The pin the build ships has to be one with the Gemini 4 rule
+    /// (`usesGoogleThinkingLevel`): before pi 1.8.0 it sent a thinking budget to
+    /// gemini-4-* models, which Vertex refuses with a 400.
+    #[test]
+    fn the_pinned_pi_is_new_enough_for_gemini_4() {
+        let pi = crate::backend::providers::get_provider("pi").unwrap();
+        let (_, version) = pi.companion_npm_packages()[0];
+        let parts: Vec<u32> = version.split('.').map(|n| n.parse().unwrap()).collect();
+        assert!(parts[0] > 1 || (parts[0] == 1 && parts[1] >= 8), "pi {version} predates the Gemini 4 thinking-level rule (1.8.0)");
     }
 
     fn touch_bin(dir: &Path, cli: &str) -> PathBuf {

@@ -277,7 +277,7 @@ impl ProviderConfig {
     /// `@mariozechner/...` name stops at 0.73.1).
     pub fn companion_npm_packages(&self) -> &'static [(&'static str, &'static str)] {
         match self.id {
-            "pi" => &[("@earendil-works/pi-coding-agent", "1.0.4")],
+            "pi" => &[("@earendil-works/pi-coding-agent", "1.8.0")],
             _ => &[],
         }
     }
