@@ -13,7 +13,7 @@
 //!
 //! The setting is `agent:jobmemorylimitgb`, a number of GB. `0` turns the
 //! limit off. When it is not set the limit is a share of what the machine can
-//! commit (RAM plus page file on Windows, RAM plus swap on Linux), at least 16 GB
+//! commit (RAM plus page file on Windows, RAM plus swap on Linux), at least 24 GB
 //! and at most three quarters of it, so a normal build is not cut off but one agent
 //! cannot take the whole machine.
 //!
@@ -27,10 +27,12 @@ const GB: u64 = 1024 * 1024 * 1024;
 /// The share of the machine's commit limit an agent may use when the setting is not set.
 const DEFAULT_SHARE_PERCENT: u64 = 30;
 
-/// The smallest default limit, so a normal Rust build of our own repo fits: one rustc compiling
-/// `agentmux-srv-core` for its tests passes 10 GB, and the 30% share (11 GB on a 36.7 GB commit
-/// limit) ended it. 18 GB held it; 16 GB is the floor.
-const DEFAULT_FLOOR: u64 = 16 * GB;
+/// The smallest default limit, so a normal Rust build of our own repo fits. Measured on a 36.7 GB
+/// commit limit: a warm test build of `agentmux-srv-core` passed under 18 GB and was ended under 11 GB;
+/// a cold one (the srv-core incremental cache empty) ran out of memory under 18 GB too, with the
+/// rustc and cargo tree at 16.6 GB of commit just before it failed, and the job's other processes
+/// about 1.5 GB more. 24 GB is the floor.
+const DEFAULT_FLOOR: u64 = 24 * GB;
 
 /// The most the default may be of what the machine can commit, as a fraction (three quarters), so the
 /// floor on a small machine is never a limit the machine itself would hit first (and take AgentMux's own
@@ -118,8 +120,8 @@ mod tests {
     #[test]
     fn a_machine_whose_share_is_small_is_given_the_floor() {
         // 30% of 36.7 GB is 11 GB: the limit that ended a srv-core test build.
-        assert_eq!(limit_bytes(None, Some(37 * GB)), Some(16 * GB));
-        assert_eq!(limit_bytes(None, Some(48 * GB)), Some(16 * GB));
+        assert_eq!(limit_bytes(None, Some(37 * GB)), Some(24 * GB));
+        assert_eq!(limit_bytes(None, Some(64 * GB)), Some(24 * GB));
     }
 
     #[test]
