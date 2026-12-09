@@ -165,9 +165,12 @@ pub(crate) async fn gate(State(state): State<AppState>, req: Request<Body>, next
     }
     if route.fleet {
         match super::fleet::view_for(&state, &origin, &classified, peer_ip, &parts.headers) {
-            Ok(view) => parts.extensions.insert(view),
+            Ok(view) => {
+                parts.extensions.insert(view);
+                parts.extensions.insert(super::fleet::Recheck::of(&origin, peer_ip, &parts.headers));
+            }
             Err(refused) => return refused,
-        };
+        }
     }
     // A body that is not read here is bound by the hash the envelope signed; the handler that reads its first part checks it.
     if !route.buffered && proven.is_some() {

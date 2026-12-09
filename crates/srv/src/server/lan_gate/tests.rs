@@ -905,12 +905,8 @@ fn end_the_grace(wan: &WanIdentityStore) {
 fn paired_phone(state: &AppState) -> String {
     use crate::backend::viewer::pairing;
     let token = pairing::new_token();
-    state.mstore.viewer_device_insert(&format!("dev-{}", &token[token.len() - 8..]), &pairing::token_hash(&token), "a phone", "a2V5", now_ms()).unwrap();
+    state.mstore.viewer_device_insert(&format!("dev-{}", &token[token.len() - 8..]), &pairing::token_hash(&token), "a phone", "a2V5", agentmux_common::time::now_ms()).unwrap();
     token
-}
-
-fn now_ms() -> i64 {
-    agentmux_common::time::now_ms()
 }
 
 #[tokio::test]
@@ -991,4 +987,53 @@ async fn another_persons_install_is_never_given_the_fleet_feed_until_sharing_fil
         assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
         assert!(answer["error"].as_str().unwrap().contains("nothing is shared"), "{answer}");
     }
+}
+
+// ── An open fleet stream asks again ──────────────────────────────────────────────────────────────
+
+/// The `Recheck` of a request with this origin and `Authorization` value.
+fn recheck_of(origin: LanOrigin, authorization: Option<&str>) -> super::fleet::Recheck {
+    let mut headers = axum::http::HeaderMap::new();
+    if let Some(v) = authorization {
+        headers.insert(axum::http::header::AUTHORIZATION, v.parse().unwrap());
+    }
+    super::fleet::Recheck::of(&origin, None, &headers)
+}
+
+/// Whether a stream that never ends by itself is ended by the guard within a second.
+async fn guard_ends(state: &AppState, recheck: &super::fleet::Recheck) -> bool {
+    use futures_util::StreamExt;
+    let mut guarded = Box::pin(super::fleet::while_admitted(futures_util::stream::pending::<u8>(), state.clone(), recheck.clone(), std::time::Duration::from_millis(30)));
+    tokio::time::timeout(std::time::Duration::from_secs(1), guarded.next()).await.is_ok_and(|end| end.is_none())
+}
+
+#[tokio::test]
+async fn an_open_fleet_stream_ends_when_the_grace_ends_for_a_caller_it_excused() {
+    let (state, _d, wan, _me) = machine();
+    let unsigned = recheck_of(LanOrigin::NoEnvelope, None);
+    assert!(super::fleet::admitted(&state, &unsigned).await, "inside the grace an unsigned caller is let through");
+    assert!(!guard_ends(&state, &unsigned).await, "and its stream stays open");
+    end_the_grace(&wan);
+    assert!(!super::fleet::admitted(&state, &unsigned).await);
+    assert!(guard_ends(&state, &unsigned).await, "after the grace the stream it opened ends");
+}
+
+#[tokio::test]
+async fn an_open_fleet_stream_ends_when_its_device_is_unpaired_and_when_its_install_is_unpaired() {
+    let (state, _d, wan, _me) = machine();
+    let (_, own) = peer(114);
+    wan.lan_pairing_put(&pairing(&own, Relation::Own, "loc:a")).unwrap();
+    let phone = paired_phone(&state);
+    let device = recheck_of(LanOrigin::NoEnvelope, Some(&format!("Bearer {phone}")));
+    let install = recheck_of(LanOrigin::Install(own.clone()), None);
+    // Make sure the gate has started, then end the grace so only a pairing or a device keeps a caller in.
+    assert!(super::fleet::admitted(&state, &device).await && super::fleet::admitted(&state, &install).await);
+    end_the_grace(&wan);
+    assert!(super::fleet::admitted(&state, &device).await && super::fleet::admitted(&state, &install).await);
+    assert!(!guard_ends(&state, &device).await && !guard_ends(&state, &install).await, "both streams stay open while their callers are paired");
+    let id = state.mstore.viewer_device_token_hashes().unwrap().remove(0).0;
+    state.mstore.viewer_device_delete(&id).unwrap();
+    assert!(guard_ends(&state, &device).await, "the device was unpaired");
+    wan.lan_pairing_end(&own, now(), "this machine").unwrap();
+    assert!(guard_ends(&state, &install).await, "the install was unpaired");
 }

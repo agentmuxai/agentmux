@@ -76,9 +76,12 @@ pub(crate) fn caller_of(classified: &Classified, trusted_origin: bool, device: b
 
 /// Whether the request carries the viewer token of a device paired with this machine that has not been stopped.
 pub(crate) fn paired_device(state: &AppState, headers: &HeaderMap) -> bool {
-    let Some(token) = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
+    paired_token(state, headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()))
+}
+
+/// [`paired_device`] for the value of the `Authorization` header.
+fn paired_token(state: &AppState, authorization: Option<&str>) -> bool {
+    let Some(token) = authorization
         .and_then(|v| v.strip_prefix("Bearer "))
         .map(str::trim)
         .filter(|t| t.starts_with(crate::backend::viewer::pairing::TOKEN_PREFIX))
@@ -115,6 +118,72 @@ pub(crate) fn view_for(state: &AppState, origin: &LanOrigin, classified: &Classi
             Ok(FleetView { minimal: true })
         }
         Answer::Refuse(why) => Err(forbidden(install, &why)),
+    }
+}
+
+/// What a request that opened the event stream carried, so the stream can ask again whether its caller would still be answered: the stream
+/// outlives the request, and the grace ends, a device is unpaired and an install is unpaired while it runs.
+#[derive(Clone, Debug)]
+pub(crate) struct Recheck {
+    origin: LanOrigin,
+    peer_ip: Option<std::net::IpAddr>,
+    authorization: Option<String>,
+}
+
+impl Recheck {
+    pub(crate) fn of(origin: &LanOrigin, peer_ip: Option<std::net::IpAddr>, headers: &HeaderMap) -> Self {
+        Self { origin: origin.clone(), peer_ip, authorization: headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).map(str::to_string) }
+    }
+}
+
+/// Whether the caller of `recheck` would be answered now: the same rule as when its request came, over what is true now.
+pub(crate) async fn admitted(state: &AppState, recheck: &Recheck) -> bool {
+    let now = agentmux_common::time::now_secs();
+    let grace = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global).is_some_and(|w| grace_open(&w, now));
+    // A host from before envelopes is excused only while the grace runs.
+    if recheck.origin == LanOrigin::OldHost && !grace {
+        return false;
+    }
+    let classified = match &recheck.origin {
+        LanOrigin::Install(id) => super::classify::classify_from(state, id, recheck.peer_ip).await,
+        LanOrigin::OldHost => Classified { state: PeerState::Legacy, why: String::new(), pairing: None },
+        _ => Classified { state: PeerState::Unpaired, why: String::new(), pairing: None },
+    };
+    let trusted_origin = matches!(recheck.origin, LanOrigin::Install(_) | LanOrigin::OldHost);
+    let mut caller = caller_of(&classified, trusted_origin, false);
+    if matches!(caller, Caller::Unproven(_)) && paired_token(state, recheck.authorization.as_deref()) {
+        caller = Caller::PairedDevice;
+    }
+    !matches!(decide(&caller, grace), Answer::Refuse(_))
+}
+
+/// How often an open event stream asks again whether its caller would still be answered.
+pub(crate) const RECHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// `stream`, ended as soon as a look every `every` finds that its caller would no longer be answered. The caller reconnects and is told why.
+pub(crate) fn while_admitted<S>(stream: S, state: AppState, recheck: Recheck, every: std::time::Duration) -> impl futures_util::Stream<Item = S::Item> + Send + 'static
+where
+    S: futures_util::Stream + Send + 'static,
+    S::Item: Send + 'static,
+{
+    use futures_util::StreamExt;
+    async_stream::stream! {
+        let mut stream = Box::pin(stream);
+        let mut look = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+        look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                item = stream.next() => match item {
+                    Some(item) => yield item,
+                    None => break,
+                },
+                _ = look.tick() => {
+                    if !admitted(&state, &recheck).await {
+                        break;
+                    }
+                }
+            }
+        }
     }
 }
 

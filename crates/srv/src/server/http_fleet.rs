@@ -61,6 +61,7 @@ pub(super) async fn handle_fleet(
 pub(super) async fn handle_fleet_events(
     State(state): State<AppState>,
     view: Option<axum::extract::Extension<super::lan_gate::layer::FleetView>>,
+    recheck: Option<axum::extract::Extension<super::lan_gate::fleet::Recheck>>,
     headers: axum::http::HeaderMap,
 ) -> Response {
     let last_event_id = headers
@@ -79,7 +80,12 @@ pub(super) async fn handle_fleet_events(
             (header::CONTENT_TYPE, "text/event-stream"),
             (header::CACHE_CONTROL, "no-cache"),
         ],
-        Body::from_stream(stream),
+        // A stream outlives the request that opened it: it ends when its caller would no longer be answered (the grace ended, the device or
+        // install was unpaired), and the caller reconnects and is told why.
+        match recheck {
+            Some(r) => Body::from_stream(super::lan_gate::fleet::while_admitted(stream, state, r.0, super::lan_gate::fleet::RECHECK_EVERY)),
+            None => Body::from_stream(stream),
+        },
     )
         .into_response()
 }
