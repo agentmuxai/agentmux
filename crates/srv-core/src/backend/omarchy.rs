@@ -129,6 +129,9 @@ pub struct OmarchyDetectResult {
     pub present: bool,
     /// The agents Omarchy installed that AgentMux can run, in [`OMARCHY_AGENTS`] order. Empty when not present.
     pub agents: Vec<OmarchyAgent>,
+    /// Omarchy's default agent as Omarchy names it ("claude", "amp"), whether or not AgentMux can run it; `None` when the
+    /// person has not chosen one (Omarchy ships with none). The picker preselects it, or says how to choose one.
+    pub default_agent: Option<String>,
 }
 
 /// The agents to list. `installed` says whether Omarchy's command of that name is on PATH; `runs_from_path` says whether
@@ -153,7 +156,7 @@ pub fn detect(roots: &Roots, installed: impl Fn(&str) -> bool, runs_from_path: i
             }
         })
         .collect();
-    OmarchyDetectResult { present: true, agents }
+    OmarchyDetectResult { present: true, agents, default_agent: default }
 }
 
 /// `~/.agents/AGENTS.md` as a startup-file section, for a host agent on Omarchy. `None` when this is not Omarchy, the file

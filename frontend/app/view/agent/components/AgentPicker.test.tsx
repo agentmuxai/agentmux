@@ -1043,8 +1043,8 @@ describe("AgentPicker — On this computer (Omarchy)", () => {
         runsFromPath: true,
         ...over,
     });
-    const detect = (agents: Array<Record<string, unknown>>) =>
-        vi.mocked(RpcApi.OmarchyDetectCommand).mockResolvedValue({ present: true, agents } as any);
+    const detect = (agents: Array<Record<string, unknown>>, defaultAgent: string | null = null) =>
+        vi.mocked(RpcApi.OmarchyDetectCommand).mockResolvedValue({ present: true, agents, defaultAgent } as any);
     const group = () => screen.getByTestId("agent-omarchy-list");
     const theirs = () => group().querySelector("[data-testid='agent-card-tpl-claude']")!;
     const ours = () => screen.getByTestId("agent-templates-list").querySelector("[data-testid='agent-card-tpl-claude']")!;
@@ -1066,6 +1066,29 @@ describe("AgentPicker — On this computer (Omarchy)", () => {
         expect(theirs().getAttribute("data-title-suffix")).toBe("(Omarchy)");
         expect(theirs().getAttribute("data-extra-tags")).toBe("omarchy-default,omarchy-signed-in");
         expect(ours().getAttribute("data-title-suffix")).toBe("(AgentMux)");
+    });
+
+    it("gives the keyboard to the person's Omarchy default, not to the first New Agent card", async () => {
+        detect([omarchyAgent("claude", { isDefault: true })], "claude");
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        await waitFor(() => expect(screen.queryByTestId("agent-omarchy-header")).not.toBeNull());
+        expect(theirs().getAttribute("data-default-focus")).toBe("true");
+        expect(screen.queryByTestId("agent-omarchy-default-note")).toBeNull();
+    });
+
+    it("says how to choose a default when there is none, and names one AgentMux can't run", async () => {
+        detect([omarchyAgent("claude")], null);
+        const model = makeMockModel();
+        const first = render(() => <AgentPicker model={model as any} />);
+        await waitFor(() => expect(screen.queryByTestId("agent-omarchy-default-note")).not.toBeNull());
+        expect(theirs().getAttribute("data-default-focus")).toBe("false");
+        expect(screen.getByTestId("agent-omarchy-default-note").textContent).toContain("omarchy default agent");
+        first.unmount();
+        detect([omarchyAgent("claude")], "amp");
+        render(() => <AgentPicker model={model as any} />);
+        await waitFor(() => expect(screen.queryByTestId("agent-omarchy-default-note")).not.toBeNull());
+        expect(screen.getByTestId("agent-omarchy-default-note").textContent).toContain("amp");
     });
 
     it("lists only the agents Omarchy has that the picker has a harness for", async () => {
