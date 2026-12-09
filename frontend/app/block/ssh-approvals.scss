@@ -17,6 +17,11 @@
     padding: var(--space-1);
 }
 
+// It lies over the pane's own text, so its background is solid: the panel's usual one lets that text show through.
+.ui-confirm-panel.ssh-approval-panel {
+    background: var(--modal-bg-color);
+}
+
 // ssh's prompt and the agent's command, exactly as given: plain text, line breaks kept.
 .ssh-approval-panel__message {
     white-space: pre-wrap;
