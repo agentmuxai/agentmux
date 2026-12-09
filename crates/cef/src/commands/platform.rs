@@ -402,6 +402,12 @@ pub fn open_external(args: &serde_json::Value) -> Result<serde_json::Value, Stri
     Ok(serde_json::Value::Null)
 }
 
+/// [`open_external`] on a blocking task: on Linux a launcher is given a few seconds to fail, and the answer says how it ended.
+pub async fn open_external_blocking(args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let args = args.clone();
+    tokio::task::spawn_blocking(move || open_external(&args)).await.map_err(|e| format!("open_external join error: {}", e))?
+}
+
 /// [`open_url_in_default_browser`] that says how the launcher ended, so the page can show the person the link and the reason
 /// when no browser opened. Linux: the IPC handler runs this on a blocking task (a launcher is given a few seconds to fail).
 #[cfg(target_os = "linux")]
