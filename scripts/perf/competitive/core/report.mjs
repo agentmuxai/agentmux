@@ -143,7 +143,10 @@ function trendFor(s, prev, config, flag) {
             continue;
         }
         if (before.version !== p.version) flag("info", `${id} on ${s.host.id}: version ${before.version} last month, ${p.version} now`);
+        const sameMetric = before.memoryMetric === p.memoryMetric;
+        if (!sameMetric && p.memoryMetric) flag("info", `${id} on ${s.host.id}: memory is not compared with last month, which measured ${before.memoryMetric ?? "another number"} where this month measures ${p.memoryMetric}`);
         for (const h of HEADLINES) {
+            if (h.unit !== "ms" && !sameMetric) continue;
             const now = h.pick(p);
             const was = h.pick(before);
             if (!now?.n || !was?.n) continue;

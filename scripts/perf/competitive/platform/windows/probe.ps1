@@ -7,6 +7,7 @@
 # Each answer is one JSON line on standard output: {"event": "ready" | "window" | "content" | "echo", "t": <epoch ms or null>, ...}.
 # With -EvidenceDir it also saves a small picture of the window at each step, so a person can check the markers by eye.
 # With -StopAfter content it stops once content is seen and never types (a memory run must not type into the product).
+# The echo limit is shorter than the driver's own wait for the marker, so the reason for a missing echo reaches the run's notes.
 # The processes that count are read from a file the driver keeps current, so the tree can grow while the helper watches.
 # Times are the system clock in epoch milliseconds, the same clock the driver reads process start times on.
 # Spec: docs/specs/SPEC_COMPETITIVE_BENCHMARK_MEMORY_AND_LOAD_TIME_2026_12_07.md section 4.1.
@@ -14,7 +15,7 @@ param(
     [Parameter(Mandatory = $true)][string]$PidsFile,
     [int]$TimeoutMs = 600000,
     [int]$ContentTimeoutMs = 120000,
-    [int]$EchoTimeoutMs = 120000,
+    [int]$EchoTimeoutMs = 90000,
     [int]$Cols = 96,
     [int]$Rows = 54,
     [double]$ContentFraction = 0.02,

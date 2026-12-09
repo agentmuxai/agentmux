@@ -20,6 +20,7 @@
           "validRuns": { "type": "integer", "minimum": 0 },
           "markers": { "type": "object" },
           "memory": { "type": "object" },
+          "memoryMetric": { "type": "string" },
           "growth": { "type": ["object", "null"] }
         }
       }
