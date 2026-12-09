@@ -58,7 +58,7 @@ export function LanPairingPanel(props: {
         <Show when={state.loaded() && !state.error() && anything()}>
             <section class="lan-pair-section" aria-label={t("lanPairing.sectionAria")} data-testid="lan-pair-section" data-operator-only="">
                 <For each={requests()}>{(s) => <RequestPanel s={s} actor={actor} />}</For>
-                <For each={active()}>{(s) => <SessionPanel s={s} actor={actor} myPersonId={list().me.person_id} />}</For>
+                <For each={active()}>{(s) => <SessionPanel s={s} actor={actor} />}</For>
                 <For each={failed()}>{(s) => <FailedLine s={s} />}</For>
                 <LegacyPanel peers={list().legacy} actor={actor} onNetwork={onNetwork} />
                 <Show when={list().pairings.length > 0}>

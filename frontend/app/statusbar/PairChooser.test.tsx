@@ -68,7 +68,7 @@ describe("the Pair block", () => {
         expect(text).toContain("A phone or tablet with the AgentMux app.");
     });
 
-    it("draws the eye to Pair a computer while a computer on the network is not paired, and not otherwise", async () => {
+    it("keeps Pair a computer in the accent colour always, and says how many are waiting only while one is", async () => {
         chooser({ peers: [NEW_BOX] });
         const button = await screen.findByTestId("pair-choice-computer");
         await waitFor(() => expect(button.hasAttribute("data-waiting")).toBe(true));
@@ -79,7 +79,7 @@ describe("the Pair block", () => {
         const calm = await screen.findByTestId("pair-choice-computer");
         expect(calm.hasAttribute("data-waiting")).toBe(false);
         expect(screen.queryByTestId("pair-choice-count")).toBeNull();
-        expect(calm.className).not.toContain("ui-tone-accent");
+        expect(calm.className).toContain("ui-tone-accent");
     });
 
     it("lists the computers that can be asked and asks the one the person presses", async () => {
@@ -137,6 +137,7 @@ describe("the Pair block", () => {
         expect(screen.queryByTestId("pair-flow-computer")).toBeNull();
         expect(screen.getByTestId("pair-device")).toBeTruthy();
         expect(screen.getByTestId("pair-choice").textContent).toContain("Pairing a mobile device:");
+        expect(screen.getByTestId("pair-other-computer").className).toContain("ui-tone-accent");
         fireEvent.click(screen.getByTestId("pair-other-computer"));
         expect(screen.getByTestId("pair-flow-computer")).toBeTruthy();
         expect(screen.queryByTestId("pair-device")).toBeNull();

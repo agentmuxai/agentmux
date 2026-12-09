@@ -13,7 +13,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use tower::ServiceExt;
 
 use super::person::Action;
-use super::{ops, registry};
+use super::{ops, registry, Me};
 use crate::backend::lan::gate::Surface;
 use crate::backend::lan::pairing::code;
 use crate::backend::lan::pairing::record::{self, peer_of, Mine};
@@ -52,7 +52,7 @@ fn remote(n: u8) -> ([u8; 32], [u8; 32], String) {
 fn hello(seed: &[u8; 32], from: &str, to: &str, sid: &str, person: &str) -> Signed {
     let (seal_pub, seal_sig) = lan_seal::offer(seed).unwrap();
     let head = wire::Head { sid: sid.into(), from: from.into(), to: to.into(), ts: now() };
-    wire::sign(seed, wire::HELLO, &head, &HelloData { person_id: person.into(), name: "Pat".into(), host: "pats-laptop".into(), commit: code::commitment(&code::fresh_nonce()), seal_pub, seal_sig })
+    wire::sign(seed, wire::HELLO, &head, &HelloData { person_id: person.into(), name: "Pat".into(), host: "pats-laptop".into(), commit: code::commitment(&code::fresh_nonce()), seal_pub, seal_sig, account_proof: String::new() })
 }
 
 fn sid(n: u8) -> String {
@@ -132,6 +132,42 @@ async fn a_hello_only_waits_to_be_shown_and_nothing_else_happens_until_pair_is_p
     assert_eq!(status, StatusCode::CONFLICT);
     // Ignoring it removes it, and counts against no one.
     assert!(registry().ignore(&sid(1)));
+}
+
+#[tokio::test]
+async fn a_machine_that_copies_an_announced_person_id_is_not_the_same_account() {
+    let _turn = TURN.lock().await;
+    *registry() = Default::default();
+    let (state, _d, _wan, me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let (seed, _key, id) = remote(22);
+    // This machine is signed out, so no id is the same account; a hello that carries an id (and even a made-up proof) is not either.
+    let theirs = crate::backend::lan::pairing::person::account_person_id("sub-victim");
+    let (status, answer) = post(&app, &state, "/agentmux/lan/pair/hello", "192.0.2.22", &hello(&seed, &id, &me, &sid(2), &theirs)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(!registry().peer(&sid(2)).unwrap().same_account);
+}
+
+#[test]
+fn the_same_account_needs_the_proof_not_the_announced_id() {
+    use crate::backend::lan::pairing::person::{account_person_id, account_proof};
+    let mine = |sub: &str| Me { id: "amx-me".into(), seed: [1; 32], key: [2; 32], host: "h".into(), person_id: account_person_id(sub), name: "Me".into(), account: Some(sub.into()) };
+    let (me, theirs) = (mine("sub-1"), account_person_id("sub-1"));
+    // A machine of the same account proves it, for this session and this receiver.
+    assert!(me.same_account_as(&theirs, "s1", "amx-b", &account_proof("sub-1", "s1", "amx-b", "amx-me")));
+    // Copying the id that is announced to the whole network is not a proof, and neither is another account's proof, session or receiver.
+    assert!(!me.same_account_as(&theirs, "s1", "amx-b", ""));
+    assert!(!me.same_account_as(&theirs, "s1", "amx-b", &theirs));
+    assert!(!me.same_account_as(&theirs, "s1", "amx-b", &account_proof("sub-2", "s1", "amx-b", "amx-me")));
+    assert!(!me.same_account_as(&theirs, "s2", "amx-b", &account_proof("sub-1", "s1", "amx-b", "amx-me")));
+    assert!(!me.same_account_as(&theirs, "s1", "amx-b", &account_proof("sub-1", "s1", "amx-b", "amx-other")));
+    // A proof of the right account under another person id is not it either, and a signed-out machine has no account to match.
+    assert!(!me.same_account_as(&account_person_id("sub-2"), "s1", "amx-b", &account_proof("sub-1", "s1", "amx-b", "amx-me")));
+    let out = Me { account: None, person_id: "loc:aa".into(), ..me.clone() };
+    assert!(!out.same_account_as("loc:aa", "s1", "amx-b", &account_proof("sub-1", "s1", "amx-b", "amx-me")));
+    // The machine's own proof for a peer is what that peer checks.
+    assert!(me.account_proof("s1", "amx-b") == account_proof("sub-1", "s1", "amx-me", "amx-b"));
+    assert!(out.account_proof("s1", "amx-b").is_empty());
 }
 
 #[tokio::test]

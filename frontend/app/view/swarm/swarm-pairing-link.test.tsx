@@ -27,6 +27,11 @@ describe("SwarmPairingLink", () => {
         expect(pairKind()).toBe("computer");
     });
 
+    it("is in the accent colour, so it draws the eye", () => {
+        render(() => <SwarmPairingLink />);
+        expect(screen.getByRole("button", { name: "Pair a computer: open the network panel" }).className).toContain("ui-tone-accent");
+    });
+
     it("is not there where the window cannot pair, or with no other computer on the network", () => {
         world.canPair = false;
         render(() => <SwarmPairingLink />);

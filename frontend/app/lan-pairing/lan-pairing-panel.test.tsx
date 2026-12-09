@@ -22,6 +22,7 @@ function session(over: Partial<PairSession> = {}): PairSession {
         person_id: "loc:2",
         name: "Pat",
         host: "pats-laptop",
+        same_account: false,
         mode: "type",
         code: null,
         tries_left: 3,
@@ -132,21 +133,23 @@ describe("the pairing section", () => {
         await waitFor(() => expect(calls.filter((c) => c.action === "answer").pop()).toMatchObject({ relation: "other" }));
     });
 
-    it("leads with my own computer, and says why, only when both computers are signed in to the same account", async () => {
-        const acct = "acct:0123456789abcdef";
-        machine({ me: { ...ME, person_id: acct }, sessions: [session({ role: "asking", phase: "relation", person_id: acct })] });
+    it("leads with my own computer, and says why, only when the other computer proved it holds this computer's account", async () => {
+        machine({ sessions: [session({ role: "asking", phase: "relation", same_account: true })] });
         expect((await screen.findByTestId("lan-pair-recommended")).textContent).toBe("Recommended: both computers are signed in to the same account.");
         expect(screen.getByRole("button", { name: "My own computer" }).className).toContain("ui-tone-accent");
         expect(screen.getByRole("button", { name: "Another person's computer" }).className).not.toContain("ui-tone-accent");
     });
 
-    it("recommends nothing for another account, for a computer that is signed out, or when only one side has an account id", async () => {
+    it("recommends nothing for a computer that only announces the same account id, for another account, or for a signed-out one", async () => {
+        // The server sets the flag only after checking a proof; an announced id that matches is not one, so the id is not what decides.
+        const acct = "acct:0123456789abcdef";
         for (const [mine, theirs] of [
-            ["acct:0123456789abcdef", "acct:fedcba9876543210"],
+            [acct, acct],
+            [acct, "acct:fedcba9876543210"],
             ["loc:1", "loc:1"],
-            ["acct:0123456789abcdef", "loc:2"],
+            [acct, "loc:2"],
         ]) {
-            machine({ me: { ...ME, person_id: mine }, sessions: [session({ role: "asking", phase: "relation", person_id: theirs })] });
+            machine({ me: { ...ME, person_id: mine }, sessions: [session({ role: "asking", phase: "relation", person_id: theirs, same_account: false })] });
             await screen.findByTestId("lan-pair-own-line");
             expect(screen.queryByTestId("lan-pair-recommended")).toBeNull();
             expect(screen.getByRole("button", { name: "My own computer" }).className).not.toContain("ui-tone-accent");

@@ -131,7 +131,7 @@ async fn ask(state: &AppState, me: &Me, install_id: &str) -> Response {
     if let Err(why) = registry().ask(now(), sid.clone(), install_id, ip_of(&peer), nonce) {
         return refused(&why);
     }
-    let hello = wire::sign(&me.seed, wire::HELLO, &me.head(&sid, install_id), &HelloData { person_id: me.person_id.clone(), name: me.name.clone(), host: me.host.clone(), commit: code::commitment(&nonce), seal_pub, seal_sig });
+    let hello = wire::sign(&me.seed, wire::HELLO, &me.head(&sid, install_id), &HelloData { person_id: me.person_id.clone(), name: me.name.clone(), host: me.host.clone(), commit: code::commitment(&nonce), seal_pub, seal_sig, account_proof: me.account_proof(&sid, install_id) });
     if let Err(why) = post(state, &peer, "hello", &hello).await {
         registry().cancel(&sid, &why, now());
         return no(StatusCode::BAD_GATEWAY, &why);
@@ -149,7 +149,7 @@ async fn accept(state: &AppState, me: &Me, sid: &str) -> Response {
     if let Err(why) = registry().accept(sid, nonce, now()) {
         return refused(&why);
     }
-    let msg = wire::sign(&me.seed, wire::ACCEPT, &me.head(sid, &peer.install_id), &AcceptData { person_id: me.person_id.clone(), name: me.name.clone(), host: me.host.clone(), nonce: hex::encode(nonce), seal_pub, seal_sig });
+    let msg = wire::sign(&me.seed, wire::ACCEPT, &me.head(sid, &peer.install_id), &AcceptData { person_id: me.person_id.clone(), name: me.name.clone(), host: me.host.clone(), nonce: hex::encode(nonce), seal_pub, seal_sig, account_proof: me.account_proof(sid, &peer.install_id) });
     if let Err(why) = post(state, &on_net, "accept", &msg).await {
         registry().cancel(sid, &why, now());
         return no(StatusCode::BAD_GATEWAY, &why);

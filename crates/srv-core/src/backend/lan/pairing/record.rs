@@ -34,6 +34,7 @@ pub fn peer_of(from: &str, key: [u8; 32], person_id: &str, name: &str, host: &st
         seal_pub: seal,
         seal_pub_b64: seal_pub.to_string(),
         seal_sig_b64: seal_sig.to_string(),
+        same_account: false,
     })
 }
 
