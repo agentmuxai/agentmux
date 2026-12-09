@@ -287,7 +287,7 @@ impl Taker<'_> {
 
     /// Whether the entry has a rotation waiting to be confirmed (spec 6.3).
     fn rotation_waits(&self, entry_id: &str) -> Result<bool, String> {
-        let Some(row) = self.store.vault_get(entry_id).map_err(|e| e.to_string())? else { return Ok(false) };
+        let Some(row) = self.store.vault_get_any(entry_id).map_err(|e| e.to_string())? else { return Ok(false) };
         Ok(self.store.vault_versions(&row.id, row.created_at).map_err(|e| e.to_string())?.iter().any(|v| v.state == versions::PENDING))
     }
 
@@ -332,7 +332,7 @@ impl Taker<'_> {
         ids.extend(body.link_ids.iter().filter(|i| **i != h.record).cloned());
         let existing = match self.find(&ids)? {
             Found::None => None,
-            Found::One(id) => store.vault_get(&id).map_err(|e| e.to_string())?,
+            Found::One(id) => store.vault_get_any(&id).map_err(|e| e.to_string())?,
             Found::Two => return Ok(Some(Effect::Deferred("its ids belong to two entries here".to_string()))),
         };
         // The entry is in another Vault here, and that Vault's record of it is live and later than this one: this record is the
@@ -452,7 +452,7 @@ impl Taker<'_> {
     fn delete(&self, rec: &Record, lost: Option<&str>, settled: bool, now_ms: i64) -> Result<Effect, String> {
         let h = &rec.header;
         let Some(id) = self.store.vault_entry_of_link(&h.record).map_err(|e| e.to_string())? else { return Ok(Effect::None) };
-        let Some(row) = self.store.vault_get(&id).map_err(|e| e.to_string())? else { return Ok(Effect::None) };
+        let Some(row) = self.store.vault_get_any(&id).map_err(|e| e.to_string())? else { return Ok(Effect::None) };
         // An entry that moved to another Vault is not deleted by its old Vault's tombstone.
         if row.vault_id != h.collection {
             return Ok(Effect::None);
@@ -506,7 +506,7 @@ impl Taker<'_> {
             (seal::seal(self.key, &id, &Parts(body.parts.clone()))?, Some(body.tags.clone()))
         };
         // One try, as in `current`: an entry changed here since it was read is not written over.
-        let Some(row) = self.store.vault_get(&id).map_err(|e| e.to_string())? else { return Ok(Effect::KeptInLog(label)) };
+        let Some(row) = self.store.vault_get_any(&id).map_err(|e| e.to_string())? else { return Ok(Effect::KeptInLog(label)) };
         let mut next = row.clone();
         if let Some(theirs) = &theirs {
             next.tags = tags_json(&sync_merge::union_tags(&tags_of(&row), theirs));

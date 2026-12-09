@@ -41,7 +41,7 @@ impl Taker<'_> {
         let store = self.store;
         let entry = store.vault_entry_of_link(&body.entry_id).map_err(|e| e.to_string())?;
         let row = match entry {
-            Some(id) => store.vault_get(&id).map_err(|e| e.to_string())?,
+            Some(id) => store.vault_get_any(&id).map_err(|e| e.to_string())?,
             None => None,
         };
         // An entry that is not here, or is in another Vault here, may yet arrive (or move) here.
@@ -71,7 +71,7 @@ impl Taker<'_> {
             if !kinds::is_site(&origin) {
                 continue;
             }
-            let in_vault = self.store.vault_get(&entry).map_err(|e| e.to_string())?.is_some_and(|r| r.vault_id == h.collection);
+            let in_vault = self.store.vault_get_any(&entry).map_err(|e| e.to_string())?.is_some_and(|r| r.vault_id == h.collection);
             if in_vault && links_of(self.store, &entry)?.ids().iter().any(|id| sync_grant::record_id(id, &origin) == h.record) {
                 self.store.vault_grant_revoke(&entry, &origin).map_err(|e| e.to_string())?;
                 ended = Some(entry);

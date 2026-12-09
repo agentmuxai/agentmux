@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use agentmux_common::time::now_ms;
 
-use super::{agent_set, expiry, history, inspect, proposals, record_line, versions, Line, PERSON};
+use super::{agent_set, expiry, history, inspect, proposals, record_line, tidy, versions, Line, PERSON};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::{VaultActivityRow, VaultRow};
 use crate::backend::storage::vault_changes::DetailsKept;
@@ -30,7 +30,7 @@ const NEAR_MS: i64 = 5_000;
 pub const RESTORED_DETAILS: &str = "restored earlier details";
 
 /// The lines of an agent that are changes to look at.
-const ACTIONS: [&str; 5] = ["generated", "imported", "captured", inspect::CHANGED_DETAILS, proposals::PROPOSED];
+const ACTIONS: [&str; 6] = ["generated", "imported", "captured", inspect::CHANGED_DETAILS, proposals::PROPOSED, tidy::ARCHIVED];
 
 /// A pending proposal's field, what is proposed and what the login has now.
 #[derive(Debug, Clone, Serialize, PartialEq, ts_rs::TS)]
@@ -67,7 +67,7 @@ pub struct AgentChange {
     /// The agent's reason, as it wrote it: text, never markup.
     pub reason: String,
     pub seen: bool,
-    /// What *Undo* does: `remove` (an entry the agent added), `restore value`, `restore details`, or empty.
+    /// What *Undo* does: `remove` (an entry the agent added), `restore value`, `restore details`, `restore archived`, or empty.
     pub undo: String,
     /// A new value on an entry the person made.
     pub replaces_yours: bool,
@@ -125,6 +125,9 @@ fn earlier_details(store: &Store, entry: &VaultRow, row: &VaultActivityRow, rows
 
 /// `row` as a change the person can look at, or none when it is not one now (the entry is gone, the proposal is settled).
 fn change_of(store: &Store, rows: &[VaultActivityRow], row: &VaultActivityRow, seen: bool) -> Option<AgentChange> {
+    if row.action == tidy::ARCHIVED {
+        return archived_change(store, row, seen);
+    }
     let entry = store.vault_get(&row.entry_id).ok()??;
     let first = store.vault_activity_first(&entry.id, entry.created_at).ok()?;
     // Only a creation line makes an entry "added": one with no local creation line (from sync or a bulk import) has an edit
@@ -175,6 +178,31 @@ fn change_of(store: &Store, rows: &[VaultActivityRow], row: &VaultActivityRow, s
     Some(change)
 }
 
+/// An archive by an agent, while the entry is still archived by that very action: the person can put it back.
+fn archived_change(store: &Store, row: &VaultActivityRow, seen: bool) -> Option<AgentChange> {
+    let info = store.vault_archived_info(&row.entry_id).ok()??;
+    // A line of an earlier archive of the same entry is not this one's.
+    if (info.archived_at - row.at).abs() > NEAR_MS {
+        return None;
+    }
+    let entry = store.vault_get_any(&row.entry_id).ok()??;
+    Some(AgentChange {
+        seq: row.seq,
+        at: row.at,
+        agent: agent_of(&row.actor),
+        entry_id: entry.id,
+        entry_label: entry.label,
+        kind: "archived".into(),
+        action: row.action.clone(),
+        target: row.target.clone(),
+        reason: row.reason.clone(),
+        seen,
+        undo: "restore archived".into(),
+        replaces_yours: false,
+        proposal: None,
+    })
+}
+
 fn signins_field(entry: &VaultRow, field: &str) -> String {
     super::signins::fields_of(entry).get(field).cloned().unwrap_or_default()
 }
@@ -183,6 +211,7 @@ fn signins_field(entry: &VaultRow, field: &str) -> String {
 /// unless `include_seen`. A proposal, and a new value on an entry the person made, come first.
 pub fn list(store: &Store, entry: Option<&str>, include_seen: bool) -> Result<Vec<AgentChange>, String> {
     versions::prune(store);
+    tidy::purge(store);
     let since = now_ms() - LOOK_BACK_MS;
     let rows = store.vault_activity_agent_changes(since, &ACTIONS, entry, include_seen, MOST).map_err(|e| e.to_string())?;
     let (through, marked) = store.vault_changes_seen().map_err(|e| e.to_string())?;
@@ -256,6 +285,11 @@ pub fn undo(store: &Store, seq: i64) -> Result<(), String> {
     let row = store.vault_activity_get(seq).map_err(|e| e.to_string())?.filter(|r| r.actor_kind == "agent").ok_or("no such change by an agent")?;
     let rows = store.vault_activity_agent_changes(now_ms() - LOOK_BACK_MS, &ACTIONS, Some(&row.entry_id), true, -1).map_err(|e| e.to_string())?;
     let change = change_of(store, &rows, &row, false).ok_or("that change is not there any more")?;
+    if change.undo == "restore archived" {
+        tidy::restore(store, &change.entry_id)?;
+        store.vault_change_seen(seq).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     let entry = store.vault_get(&change.entry_id).map_err(|e| e.to_string())?.ok_or("that entry is gone")?;
     match change.undo.as_str() {
         "remove" => super::delete(store, &entry.id)?,

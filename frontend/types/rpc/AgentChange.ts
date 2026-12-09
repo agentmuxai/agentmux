@@ -26,7 +26,7 @@ action: string, target: string,
  */
 reason: string, seen: boolean, 
 /**
- * What *Undo* does: `remove` (an entry the agent added), `restore value`, `restore details`, or empty.
+ * What *Undo* does: `remove` (an entry the agent added), `restore value`, `restore details`, `restore archived`, or empty.
  */
 undo: string, 
 /**

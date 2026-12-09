@@ -364,6 +364,7 @@
 /api/v1/ui/zoom/x	open
 /api/v1/vault	open
 /api/v1/vault/	open
+/api/v1/vault/archive	open
 /api/v1/vault/check	open
 /api/v1/vault/generate	open
 /api/v1/vault/health	open
@@ -371,6 +372,7 @@
 /api/v1/vault/import	open
 /api/v1/vault/import_batch	open
 /api/v1/vault/list	open
+/api/v1/vault/merge	open
 /api/v1/vault/more	open
 /api/v1/vault/on_screen	open
 /api/v1/vault/request	open
