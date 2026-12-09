@@ -515,10 +515,10 @@ os.execvp(argv[0], argv)
             let mut logs = String::new();
             for entry in std::fs::read_dir(dir.path()).unwrap().flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with("tmux-") && name.ends_with(".log") {
+                if name.starts_with("tmux-") && name.ends_with(".log") && !name.contains("-out-") {
                     let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
-                    let lines: Vec<&str> = text.lines().collect();
-                    let from = lines.len().saturating_sub(70);
+                    let lines: Vec<&str> = text.lines().filter(|l| !l.contains("notify_add") && !l.contains("_ref:") && !l.contains("cmd_pack_argv") && !l.contains("sending message 105")).collect();
+                    let from = lines.len().saturating_sub(if name.contains("server") { 160 } else { 40 });
                     logs.push_str(&format!("---- {name} ({} lines, last {})\n{}\n", lines.len(), lines.len() - from, lines[from..].join("\n")));
                 }
             }
