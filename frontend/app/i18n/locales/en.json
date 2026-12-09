@@ -230,7 +230,7 @@
     "access.local.untested": "Documented by the CLI, not tested by AgentMux.",
     "login.authorize": "1 · Authorize in your browser",
     "login.authorizeOnly": "Authorize in your browser",
-    "login.authorizeHint": "Your browser should have opened automatically. If it didn't, copy this backup link and open it manually:",
+    "login.authorizeHint": "No browser opened? Open the sign-in page with the button below, or copy this link and open it yourself:",
     "login.openLink": "Open link",
     "login.copyLink": "Copy link",
     "login.paste": "2 · Paste the authorization code",
