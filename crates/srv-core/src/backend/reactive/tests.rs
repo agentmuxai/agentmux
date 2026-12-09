@@ -4137,6 +4137,26 @@ fn test_the_marker_says_reply_none_when_the_sender_asked_for_no_reply_and_option
     assert!(tag_line(&wrap(false)).contains(" REPLY=optional MSGID=m1 "), "got: {}", wrap(false));
 }
 
+#[test]
+fn test_a_checked_v2_envelope_makes_a_v2_marker_with_what_its_signature_proved() {
+    let delivery = crate::backend::jekt_v2::Delivery { kind: "question", reply: "required", priority: "urgent", expires: Some(1_796_000_900) };
+    let wrap = |v2: Option<&crate::backend::jekt_v2::Delivery>| {
+        crate::backend::reactive::sanitize::wrap_jekt_message_v2_full(
+            "which one?", Some("agentx"), "agent1", "coord", "lan", None, None, false, Some(true), None, None, false, false,
+            "m2", "normal", None, None, false, None, false, None, None, v2,
+        )
+    };
+    let v2 = wrap(Some(&delivery));
+    assert!(tag_line(&v2).starts_with("[JEKT:V=2 FROM=agentx "), "got: {v2}");
+    assert!(tag_line(&v2).contains(" KIND=question REPLY=required EXPIRES=1796000900 MSGID=m2 PRIORITY=urgent "), "got: {v2}");
+    let v1 = wrap(None);
+    assert!(tag_line(&v1).starts_with("[JEKT:V=1 "), "got: {v1}");
+    assert!(!tag_line(&v1).contains("KIND=") && !tag_line(&v1).contains("EXPIRES="), "got: {v1}");
+    assert!(tag_line(&v1).contains(" REPLY=optional MSGID=m2 PRIORITY=normal "), "got: {v1}");
+    let no_expiry = crate::backend::jekt_v2::Delivery { expires: None, ..delivery };
+    assert!(!tag_line(&wrap(Some(&no_expiry))).contains("EXPIRES="));
+}
+
 /// A file's name, and its stored copy's path that carries it, go inside srv's
 /// own list, so they are quoted like the body (#4965).
 #[test]

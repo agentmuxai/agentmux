@@ -493,3 +493,84 @@ mod refetch {
         assert_eq!(req.lan_verified, Some(false), "the pin holds the first key");
     }
 }
+
+// Jekt v2 (draft part 2, section 1): an envelope in the text is checked with the key the LAN signature was proved with.
+
+/// A LAN jekt from `korp` whose text is an envelope signed with `envelope_seed`, and whose LAN signature (made over that text) is
+/// signed with `name_private`.
+fn enveloped(name_private: &[u8; 32], envelope_seed: &[u8; 32]) -> InjectionRequest {
+    let ts = now();
+    let outgoing = crate::backend::jekt_v2::Outgoing {
+        msgid: "req-lan-v2",
+        source: "korp",
+        target: "lark",
+        instance_id: "abcdefghijklmnopqrstuvwxyz",
+        created: ts,
+        text: "the words",
+        priority: Some("urgent"),
+        reply_none: true,
+        in_reply_to: None,
+    };
+    let text = crate::backend::jekt_v2::wrap(&outgoing, envelope_seed).unwrap();
+    let mut req = InjectionRequest {
+        target_agent: "lark".into(),
+        message: text.clone(),
+        source_agent: Some("korp".into()),
+        delivery_tier: Some("lan".into()),
+        request_id: Some("req-lan-v2".into()),
+        ts_secs: Some(ts),
+        ..Default::default()
+    };
+    req.lan_sig = sign_lan_jekt(name_private, "req-lan-v2", "korp", "lark", ts, &text);
+    req
+}
+
+#[tokio::test]
+async fn an_envelope_signed_by_the_key_the_lan_signature_proved_is_opened_and_marks_the_message_v2() {
+    let state = test_state();
+    let (name_public, name_private) = generate_lan_keypair([1u8; 32]);
+    seed_pinned(&state, "korp", name_public.to_vec(), None);
+    let mut req = enveloped(&name_private, &name_private);
+    verify_lan_signature(&state, &mut req).await;
+    assert_eq!(req.lan_verified, Some(true));
+    super::super::open_envelope(&mut req).unwrap();
+    assert_eq!(req.message, "the words");
+    assert_eq!(req.priority.as_deref(), Some("urgent"));
+    assert_eq!(req.reply.as_deref(), Some("none"));
+    let delivery = req.v2.as_ref().expect("a checked envelope");
+    assert_eq!((delivery.kind, delivery.reply, delivery.priority), ("info", "none", "urgent"));
+}
+
+#[tokio::test]
+async fn an_envelope_signed_by_another_key_than_the_peers_is_refused() {
+    let state = test_state();
+    let (name_public, name_private) = generate_lan_keypair([1u8; 32]);
+    let (_, other_private) = generate_lan_keypair([2u8; 32]);
+    seed_pinned(&state, "korp", name_public.to_vec(), None);
+    let mut req = enveloped(&name_private, &other_private);
+    verify_lan_signature(&state, &mut req).await;
+    assert_eq!(req.lan_verified, Some(true), "the transport's own signature is fine");
+    let refusal = super::super::open_envelope(&mut req).unwrap_err();
+    assert_eq!(refusal["refused_reason"], "jekt_v2_signature_invalid");
+    assert!(req.v2.is_none());
+}
+
+#[tokio::test]
+async fn an_envelope_with_no_key_to_check_is_unwrapped_to_its_words_and_stays_version_one() {
+    let state = test_state();
+    let (_, name_private) = generate_lan_keypair([1u8; 32]);
+    let mut req = enveloped(&name_private, &name_private); // no peer key seeded: nothing proves the sender
+    verify_lan_signature(&state, &mut req).await;
+    assert_ne!(req.lan_verified, Some(true));
+    super::super::open_envelope(&mut req).unwrap();
+    assert_eq!(req.message, "the words");
+    assert!(req.v2.is_none(), "nothing of the envelope but the words is taken");
+    assert_eq!(req.priority, None);
+}
+
+#[test]
+fn a_message_that_is_not_an_envelope_is_left_alone() {
+    let mut req = InjectionRequest { target_agent: "lark".into(), message: "plain".into(), ..Default::default() };
+    super::super::open_envelope(&mut req).unwrap();
+    assert_eq!((req.message.as_str(), req.v2.is_none()), ("plain", true));
+}

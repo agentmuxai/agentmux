@@ -263,6 +263,9 @@ pub(super) async fn verify_lan_signature(state: &AppState, req: &mut InjectionRe
         );
     if !verified { tracing::warn!(agent_id = %claimed, fresh = within_freshness_window, "LAN jekt signature did not verify"); }
     req.lan_verified = Some(verified);
+    if verified {
+        req.lan_signer_key = Some(observed_key.clone()); // the key a Jekt v2 envelope in the message is checked with
+    }
     lan_v2::claim_uid(state, req, &claimed, &observed_key).await;
 }
 
@@ -274,6 +277,8 @@ pub(crate) mod lan_signer;
 mod registration_flags;
 pub(crate) mod former_slug;
 mod lan_v2;
+mod lan_v2_open;
+use lan_v2_open::open_envelope;
 pub(crate) mod lan_continuity; pub(crate) mod lan_handover;
 pub(crate) mod lan_refusals;
 pub(crate) mod replay;
@@ -572,6 +577,7 @@ async fn admit(
     super::lan_gate::jekt::late(state, auth_via, req).await?; // which install it came from, and whether this machine takes this of it
     verify_cross_channel_signature(state, req);
     lan_v2::log_receipt(req);
+    open_envelope(req)?; // a Jekt v2 envelope in the text is checked and unwrapped before anything else reads the text
     let mut replay = replay::reserve(req, now_unix_secs());
     if let Some(answer) = super::quiet_remote::intercept(state, req, &mut replay).await { return Err(answer); } // a quiet note is answered, never delivered
     req.route_unsigned_target();
@@ -773,6 +779,7 @@ pub(super) async fn handle_reactive_agent(
             let mut value = serde_json::to_value(&agent).unwrap_or_default();
             if let Some(obj) = value.as_object_mut() {
                 obj.insert("jekt_features".into(), json!([agentmux_common::jekt_files::FEATURE]));
+                obj.insert("jekt_versions".into(), json!(crate::backend::jekt_v2::VERSIONS));
             }
             if let Ok(Some(pubkey)) = state.mstore.agent_lan_public_key_load(id) {
                 if let Some(obj) = value.as_object_mut() {
@@ -797,7 +804,7 @@ pub(super) async fn handle_reactive_agent(
             let mstore = state.mstore.clone();
             let name = id.to_string();
             if tokio::task::spawn_blocking(move || defined_here(&mstore, &name)).await.ok().flatten().is_some() {
-                return Json(json!({ "agent_id": id, "stopped": true, "jekt_features": [agentmux_common::jekt_files::FEATURE] })).into_response();
+                return Json(json!({ "agent_id": id, "stopped": true, "jekt_features": [agentmux_common::jekt_files::FEATURE], "jekt_versions": crate::backend::jekt_v2::VERSIONS })).into_response();
             }
             (StatusCode::NOT_FOUND, Json(json!({"error": "agent not found"}))).into_response()
         }
