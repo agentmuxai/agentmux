@@ -48,6 +48,8 @@ struct Held {
     update: bool,
     at: Instant,
     shown_at: Option<Instant>,
+    /// Set once the sign-in was saved when its strip showed: what to undo. The password is then gone from this struct.
+    saved: Option<signins::Saved>,
 }
 
 struct Identifier {
@@ -74,6 +76,8 @@ pub(crate) enum Answer {
     Save,
     Never,
     NotNow,
+    /// Put back what the save at the strip did.
+    Undo,
 }
 
 impl Answer {
@@ -82,6 +86,7 @@ impl Answer {
             "save" => Some(Self::Save),
             "never" => Some(Self::Never),
             "not_now" => Some(Self::NotNow),
+            "undo" => Some(Self::Undo),
             _ => None,
         }
     }
@@ -122,7 +127,7 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
         let id = uuid::Uuid::new_v4().to_string();
         offers.held.insert(
             block_id.to_string(),
-            Held { id: id.clone(), profile, origin: origin.to_string(), username: joined, password, update, at: now, shown_at: None },
+            Held { id: id.clone(), profile, origin: origin.to_string(), username: joined, password, update, at: now, shown_at: None, saved: None },
         );
         // Dropped after HOLD whether or not its offer ever shows (a failed sign-in
         // leaves the field up, a tab closes): the password isn't kept past that.
@@ -167,7 +172,8 @@ pub(crate) fn settled(state: &AppState, block_id: &str) {
         /// Dropped before it showed (a site that just showed one).
         Drop,
         Clear,
-        Show(Value),
+        /// The strip: whether the sign-in was saved as it showed.
+        Show(Value, bool),
     }
     let then = {
         let mut guard = OFFERS.lock();
@@ -185,7 +191,8 @@ pub(crate) fn settled(state: &AppState, block_id: &str) {
                 } else {
                     held.shown_at = Some(Instant::now());
                     o.shown.insert(site, Instant::now());
-                    Then::Show(banner(held))
+                    save_now(state, held);
+                    Then::Show(banner(held), held.saved.is_some())
                 }
             }
         };
@@ -197,7 +204,28 @@ pub(crate) fn settled(state: &AppState, block_id: &str) {
     match then {
         Then::Nothing | Then::Drop => {}
         Then::Clear => clear(state, block_id),
-        Then::Show(banner) => show(state, block_id, banner),
+        Then::Show(banner, saved) => {
+            if saved {
+                super::vault_handlers::publish(state);
+                // The page's key button now has it.
+                super::browser_signin_fill::publish(state, block_id);
+            }
+            show(state, block_id, banner);
+        }
+    }
+}
+
+/// Keep the sign-in `held` offers, as the strip shows: nobody is asked first (the strip's Undo is the person's way back).
+/// A failure leaves it unsaved, and the strip then asks as it did before.
+fn save_now(state: &AppState, held: &mut Held) {
+    let space = Space { profile: held.profile.clone(), origin: held.origin.clone(), realm: String::new(), proxy: false };
+    match signins::save_undoable(&state.identity_store, &space, &held.username, &held.password) {
+        Ok(saved) => {
+            held.saved = Some(saved);
+            // Kept sealed in the Vault now: the pane's copy is not needed, and Undo needs none.
+            held.password = Zeroizing::new(String::new());
+        }
+        Err(e) => tracing::warn!(error = %e, "[signin-offer] couldn't save the sign-in at once: the strip asks"),
     }
 }
 
@@ -209,6 +237,7 @@ fn banner(held: &Held) -> Value {
         "origin": held.origin,
         "user": if held.username.is_empty() { String::new() } else { signins::mask(&held.username) },
         "update": held.update,
+        "saved": held.saved.is_some(),
     })
 }
 
@@ -308,8 +337,13 @@ pub(crate) fn answer(state: &AppState, block_id: &str, id: &str, answer: Answer)
         return Err("that offer has gone: the sign-in wasn't kept".to_string());
     };
     let store = &state.identity_store;
-    let done = match answer {
-        Answer::Save => {
+    let done = match (answer, held.saved.as_ref()) {
+        // The strip showed a sign-in already kept: keeping it is nothing to do, and the other answers put it back.
+        (Answer::Save | Answer::NotNow, Some(_)) => Ok(()),
+        (Answer::Undo, Some(saved)) => undo(state, block_id, saved),
+        (Answer::Never, Some(saved)) => undo(state, block_id, saved).and_then(|()| never(state, &held)),
+        (Answer::Undo, None) => Err("nothing was saved, so there is nothing to undo".to_string()),
+        (Answer::Save, None) => {
             let space = Space { profile: held.profile.clone(), origin: held.origin.clone(), realm: String::new(), proxy: false };
             signins::save(store, &space, &held.username, &held.password).map(|_| {
                 super::vault_handlers::publish(state);
@@ -317,8 +351,8 @@ pub(crate) fn answer(state: &AppState, block_id: &str, id: &str, answer: Answer)
                 super::browser_signin_fill::publish(state, block_id);
             })
         }
-        Answer::Never => store.browser_signin_never_add(&held.profile, &held.origin, agentmux_common::time::now_ms()).map_err(|e| e.to_string()),
-        Answer::NotNow => Ok(()),
+        (Answer::Never, None) => never(state, &held),
+        (Answer::NotNow, None) => Ok(()),
     };
     match done {
         Ok(()) => {
@@ -330,6 +364,19 @@ pub(crate) fn answer(state: &AppState, block_id: &str, id: &str, answer: Answer)
             Err(e)
         }
     }
+}
+
+/// Put back what the save at the strip did, and tell the Vault pane and the page's key button.
+fn undo(state: &AppState, block_id: &str, saved: &signins::Saved) -> Result<(), String> {
+    signins::undo_saved(&state.identity_store, saved)?;
+    super::vault_handlers::publish(state);
+    super::browser_signin_fill::publish(state, block_id);
+    Ok(())
+}
+
+/// Never offer to save for this site again.
+fn never(state: &AppState, held: &Held) -> Result<(), String> {
+    state.identity_store.browser_signin_never_add(&held.profile, &held.origin, agentmux_common::time::now_ms()).map_err(|e| e.to_string())
 }
 
 /// An answer to `held` failed. The pair and its bar stay, so the person sees why
