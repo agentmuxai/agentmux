@@ -37,6 +37,8 @@ jobs:
     outputs:
       # yes when the repository has Arch packages after this run: the live check for pacman only runs then.
       arch: ${{ steps.collect.outputs.arch }}
+      # The newest version of the Arch package in the repository: the database lists that one, which is not always this run's (a manual republish of an older release).
+      arch_version: ${{ steps.collect.outputs.arch_version }}
     # Two publishes at once would each write an index that lists only its own additions.
     concurrency:
       group: linux-repo
@@ -203,7 +205,14 @@ jobs:
           else
             echo "::warning::release v${VERSION} has no Arch package ($name): the pacman repository is left as it is"
           fi
-          if compgen -G "$ARCHD/agentmux-*-1-x86_64.pkg.tar.zst" > /dev/null; then echo "arch=yes" >> "$GITHUB_OUTPUT"; else echo "arch=no" >> "$GITHUB_OUTPUT"; fi
+          if compgen -G "$ARCHD/agentmux-*-1-x86_64.pkg.tar.zst" > /dev/null; then
+            echo "arch=yes" >> "$GITHUB_OUTPUT"
+            # sort -V: 0.60.10 is newer than 0.60.9
+            newest="$(ls "$ARCHD" | sed -n 's/^agentmux-\(.*\)-1-x86_64\.pkg\.tar\.zst$/\1/p' | sort -V | tail -n 1)"
+            echo "arch_version=$newest" >> "$GITHUB_OUTPUT"
+          else
+            echo "arch=no" >> "$GITHUB_OUTPUT"
+          fi
           echo "dir=$REPO_DIR" >> "$GITHUB_OUTPUT"
 
       # The pacman database, in an archlinux container: it needs `repo-add`, which only Arch has, and no key. The signing
@@ -375,6 +384,7 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
           ARCH: ${{ needs.publish.outputs.arch }}
+          ARCH_V: ${{ needs.publish.outputs.arch_version }}
         run: |
           set -euo pipefail
           if [ "$IMAGE" = "archlinux:base" ] && [ "$ARCH" != "yes" ]; then echo "no pacman repository in this run: nothing to check"; exit 0; fi
@@ -396,14 +406,15 @@ jobs:
             archlinux:*)
               # pacman with the signature checks on, as a user sets it up (docs/specs/SPEC_PACMAN_REPOSITORY_FOR_ARCH_AND_OMARCHY_2026_12_08.md §5): the
               # key is added and signed locally, the section is the one the repository serves, and the package is downloaded and
-              # checked (-Sw) without installing 400 MB into the container. A version number the database does not list fails.
+              # checked (-Sw) without installing 400 MB into the container. The database lists the newest version in the repository
+              # (ARCH_V), which is this run's release unless an older one was republished by hand.
               script='pacman-key --init >/dev/null 2>&1 && pacman-key --populate archlinux >/dev/null 2>&1
                 curl -fsSL "$REPO_URL/agentmux.asc" -o /tmp/agentmux.asc
                 pacman-key --add /tmp/agentmux.asc
                 pacman-key --lsign-key "$(gpg --show-keys --with-colons /tmp/agentmux.asc | awk -F: "/^fpr/ {print \$10; exit}")"
                 curl -fsSL "$REPO_URL/agentmux.pacman.conf" >> /etc/pacman.conf
                 pacman -Sy --noconfirm
-                pacman -Si agentmux | grep -E "^Version +: $V-1$"
+                pacman -Si agentmux | grep -E "^Version +: $ARCH_V-1$"
                 pacman -Sw --noconfirm agentmux' ;;
             *)
               script='zypper --non-interactive addrepo "$REPO_URL/agentmux.repo" >/dev/null
@@ -412,7 +423,7 @@ jobs:
           esac
           # The CDN may serve the old index for a minute after the invalidation is made.
           for attempt in 1 2 3 4 5 6; do
-            if docker run --rm -e REPO_URL -e V="$V" "$IMAGE" sh -euc "$script"; then
+            if docker run --rm -e REPO_URL -e V="$V" -e ARCH_V="$ARCH_V" "$IMAGE" sh -euc "$script"; then
               echo "$IMAGE sees agentmux $V in the live repository"; exit 0
             fi
             echo "attempt $attempt: not there yet"; sleep 30

@@ -30,18 +30,18 @@ trap cleanup EXIT
 # anonymous pulls per address and CI runners share addresses); the runs below then find them on this machine.
 bash "$HERE/ci-docker-pull.sh" ubuntu:24.04 fedora:42 opensuse/tumbleweed archlinux:base
 
-echo "== two stand-in pacman packages and the database (Arch) =="
+echo "== three stand-in pacman packages and the database (Arch) =="
 docker run --rm -v "$MOUNT:/w" archlinux:base bash -euc '
 mkdir -p /w/repo/arch/x86_64
-for v in 1.0.0 1.1.0; do
+for v in 1.0.0 1.9.0 1.10.0; do
     d=/tmp/pkg-$v; mkdir -p $d/opt/agentmux; echo $v >$d/opt/agentmux/version
     printf "pkgname = agentmux\npkgbase = agentmux\npkgver = $v-1\npkgdesc = stand-in\nurl = https://example.invalid\nbuilddate = 1790000000\npackager = t <t@example.invalid>\nsize = 8\narch = x86_64\n" >$d/.PKGINFO
     (cd $d && bsdtar --zstd -cf /w/repo/arch/x86_64/agentmux-$v-1-x86_64.pkg.tar.zst .PKGINFO opt)
 done
 bash /w/build-arch-repo-db.sh /w/repo/arch/x86_64
-# the database lists the newest version only, and its names are files, not links
-[ "$(bsdtar -xOf /w/repo/arch/x86_64/agentmux.db.tar.zst --include "agentmux-*/desc" | grep -c "^1.1.0-1$")" = 1 ]
-! bsdtar -tf /w/repo/arch/x86_64/agentmux.db.tar.zst | grep -q "agentmux-1.0.0-1"
+# the database lists the newest version only (1.10.0 is newer than 1.9.0, though it sorts before it as text), and its names are files, not links
+[ "$(bsdtar -xOf /w/repo/arch/x86_64/agentmux.db.tar.zst --include "agentmux-*/desc" | grep -c "^1.10.0-1$")" = 1 ]
+! bsdtar -tf /w/repo/arch/x86_64/agentmux.db.tar.zst | grep -q "agentmux-1.0.0-1\|agentmux-1.9.0-1"
 [ ! -L /w/repo/arch/x86_64/agentmux.db ] && [ ! -L /w/repo/arch/x86_64/agentmux.files ]
 [ "$(sha256sum </w/repo/arch/x86_64/agentmux.db)" = "$(sha256sum </w/repo/arch/x86_64/agentmux.db.tar.zst)" ]
 '
@@ -151,7 +151,7 @@ pacman-key --lsign-key "$(cat /w/key.fpr)" >/dev/null 2>&1
 P="pacman --config /tmp/pacman.conf --noconfirm"
 A=/srv/repo/arch/x86_64
 $P -U $A/agentmux-1.0.0-1-x86_64.pkg.tar.zst >/dev/null; [ "$(cat /opt/agentmux/version)" = 1.0.0 ]
-$P -Sy agentmux >/dev/null; [ "$(cat /opt/agentmux/version)" = 1.1.0 ]
+$P -Sy agentmux >/dev/null; [ "$(cat /opt/agentmux/version)" = 1.10.0 ]
 echo "pacman installs from the signed package and upgrades from the signed database"
 $P -R agentmux >/dev/null
 # a package changed after it was signed
