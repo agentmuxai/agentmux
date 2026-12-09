@@ -507,11 +507,11 @@ describe("the route rows' words", () => {
     });
 
     it("lists the free models last, after the paid ones, and says what a free model gives up instead of a price", () => {
-        const free = model("google/gemma-4-31b-it:free", "Gemma 4 31B (free)", { free: true, price_in: 0, price_out: 0, context: 262_144, reread_cost_usd: 0.5 });
+        const free = model("nvidia/nemotron-3.5-lightning:free", "Nemotron 3.5 Lightning (free)", { free: true, price_in: 0, price_out: 0, context: 1_000_000, images: false, reread_cost_usd: 0.5 });
         const [{ rows, firstFree }] = routeRows(panelOf({}, [free, model(FLASH, "DeepSeek V4.1 Flash"), model(PRO, "DeepSeek V4 Pro")]), 200_000);
-        expect(rows.map((r) => r.label)).toEqual(["DeepSeek V4.1 Flash", "DeepSeek V4 Pro", "Gemma 4 31B (free)"]);
+        expect(rows.map((r) => r.label)).toEqual(["DeepSeek V4.1 Flash", "DeepSeek V4 Pro", "Nemotron 3.5 Lightning (free)"]);
         expect(firstFree).toBe(2);
-        expect(rows[2].description).toBe("262K context · free: limited requests per day · tools, thinking, images");
+        expect(rows[2].description).toBe("1M context · free: limited requests per day · tools, thinking");
         expect(routeModelNote(free, 200_000)).not.toContain("re-read");
         expect(routeRows(panelOf(), null)[0].firstFree).toBe(-1);
     });

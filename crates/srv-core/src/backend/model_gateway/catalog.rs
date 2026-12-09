@@ -140,8 +140,10 @@ const OPENROUTER_MODELS: &[Model] = &[
         price_out: 10.0,
         price_cache_read: 0.2,
     },
-    // The free group: OpenRouter's `:free` variants, read from its public models API on 2026-12-09. Each is counted at no
-    // price, so it never moves an agent's or the route's daily cap.
+    // The free group: OpenRouter's `:free` variants, read from its public models API on 2026-12-09, each run once through the
+    // harness (a read, an edit and a shell command) the same day. Each is counted at no price, so it never moves an agent's or
+    // the route's daily cap. The two Gemma 4 free models are listed upstream but answered `unrecognized_model` to that run, so
+    // they are not here.
     Model {
         id: "meta/muse-ember-1.1:free",
         label: "Muse Ember 1.1 (free)",
@@ -176,17 +178,6 @@ const OPENROUTER_MODELS: &[Model] = &[
         price_cache_read: 0.0,
     },
     Model {
-        id: "google/gemma-4-31b-it:free",
-        label: "Gemma 4 31B (free)",
-        context: 262_144,
-        tools: true,
-        thinking: true,
-        images: true,
-        price_in: 0.0,
-        price_out: 0.0,
-        price_cache_read: 0.0,
-    },
-    Model {
         id: "recursive/flint-v1.1:free",
         label: "Flint 1.1 (free)",
         context: 262_144,
@@ -204,17 +195,6 @@ const OPENROUTER_MODELS: &[Model] = &[
         tools: true,
         thinking: true,
         images: false,
-        price_in: 0.0,
-        price_out: 0.0,
-        price_cache_read: 0.0,
-    },
-    Model {
-        id: "google/gemma-4-26b-a4b-it:free",
-        label: "Gemma 4 26B A4B (free)",
-        context: 262_144,
-        tools: true,
-        thinking: true,
-        images: true,
         price_in: 0.0,
         price_out: 0.0,
         price_cache_read: 0.0,
