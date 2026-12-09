@@ -1,6 +1,6 @@
 # Spec: A new agent's first reply says it is an AgentMux agent and gives three or four pointers (task #49636)
 
-**Status:** draft for the operator's wording approval. No code. Author: Beeb@narko, 2026-12-09, against `origin/main` 8c81587b7e.
+**Status:** active — approved by the operator 2026-12-09; built in PR #9582 (section 11 says what was built). Author: Beeb@narko, against `origin/main` 8c81587b7e.
 **Builds on:** `SPEC_LAUNCH_CONTEXT_WORKSPACE_RULE_AND_STARTUP_FILES_2026_09_30.md` (what a new session receives), `SPEC_GLOBAL_MEMORY_DELIVERY_2026_09_27.md`, `SPEC_DURABLE_CONVERSATION_MEMORY_2026_09_23.md` (the first-message prefix).
 
 ## 0. The ask and the decisions
