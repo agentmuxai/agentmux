@@ -1,6 +1,6 @@
 # Spec: Hermes Agent (Nous Research) as an agent harness over ACP
 
-**Status:** proposed — approved by the operator ("looks good", 2026-12-09, via AgentY); the build is #49676. **Corrected 2026-12-09 while building (marked [CORR]):** the pin is the PyPI wheel 0.19.0, not a GitHub archive, and the uv installer is restored from the code deleted in #8940 (section 2).
+**Status:** active — approved by the operator ("looks good", 2026-12-09, via AgentY); the build is #49676. PR 1 of 3 shipped in #9651 (the restored uv installer, the Hermes lock, the registry entry, card and seed); PR 2 (the model-menu fallback, the `config.yaml` merge) and PR 3 (the container route, the docs page, the live checks) remain. **Corrected 2026-12-09 while building (marked [CORR]):** the pin is the PyPI wheel 0.19.0, not a GitHub archive, and the uv installer is restored from the code deleted in #8940 (section 2).
 **Author:** Jory@narko, 2026-12-09. Read at `origin/main` `b55c5816` (0.60.66).
 **The ask (operator, 2026-12-09, as relayed):** "ah, so hermes is a harness we can add. it gets a lot of love, I think we should add it". A new feature during the freeze.
 **Builds on:** `SPEC_ISOLATED_INSTALL_FOR_NON_NPM_CLIS_2026_11_05.md` (pinned uv, hashed venv), `SPEC_ACP_INTELLIGENT_COMPACTION_2026_12_03.md`, `SPEC_NINE_NEW_HARNESSES_2026_10_14.md` section 6 (the per-harness checklist), `SPEC_COMPETITIVE_BENCHMARK_MEMORY_AND_LOAD_TIME_2026_12_07.md` (Hollis's facts and his mock model).
