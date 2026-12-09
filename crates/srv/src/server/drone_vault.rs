@@ -242,6 +242,24 @@ pub(crate) async fn resolve_for_command(state: &AppState, drone_id: &str, entry:
     resolve_for(state, drone_id, entry, &purpose, asking).await
 }
 
+/// The card that asks the person for a first use. Only Allow once is offered for a key saved for another site.
+fn use_request(who: &str, target: &FillTarget, purpose: &Purpose<'_>, mismatch: Option<&str>) -> UseRequest {
+    UseRequest {
+        id: uuid::Uuid::new_v4().to_string(),
+        agent: who.to_string(),
+        entry_id: target.id.clone(),
+        entry_label: target.label.clone(),
+        what: target.what.clone(),
+        origin: purpose.origin.to_string(),
+        field: purpose.field.into(),
+        offer_always: mismatch.is_none(),
+        reason: mismatch.map(str::to_string).unwrap_or_else(|| purpose.first_use.clone()),
+        kind: target.kind.to_string(),
+        requested_ms: agentmux_common::time::now_ms_u64(),
+        ..Default::default()
+    }
+}
+
 async fn resolve_for(state: &AppState, drone_id: &str, entry: &str, purpose: &Purpose<'_>, asking: Asking) -> Result<Resolved, String> {
     let origin = purpose.origin;
     let entry = entry_text_ok(entry)?.to_string();
@@ -278,21 +296,7 @@ async fn resolve_for(state: &AppState, drone_id: &str, entry: &str, purpose: &Pu
         return Err(poll_cannot_ask(mismatch.as_deref(), drone_id, &target.label, origin));
     }
     if !granted {
-        let request = UseRequest {
-            id: uuid::Uuid::new_v4().to_string(),
-            agent: who.clone(),
-            entry_id: target.id.clone(),
-            entry_label: target.label.clone(),
-            what: target.what.clone(),
-            origin: origin.to_string(),
-            field: purpose.field.into(),
-            // Only Allow once for a key saved for another site.
-            offer_always: mismatch.is_none(),
-            reason: mismatch.clone().unwrap_or_else(|| purpose.first_use.clone()),
-            kind: target.kind.to_string(),
-            requested_ms: agentmux_common::time::now_ms_u64(),
-            ..Default::default()
-        };
+        let request = use_request(&who, &target, purpose, mismatch.as_deref());
         let headline = format!("{}{}", purpose.headline, target.what);
         // No pane of its own to answer in: asked in every window.
         let (ended, _) = super::vault_ask::ask(state, "", request, ANSWER_WAIT, &headline).await;
