@@ -273,6 +273,10 @@ fn new_target(store: &Store, req: &ImportRequest, agent: &str) -> Result<(Target
     })?;
     let label = req.label.trim().to_string();
     let fields: BTreeMap<String, String> = req.fields.iter().map(|(k, v)| (k.clone(), v.trim().to_string())).filter(|(_, v)| !v.is_empty()).collect();
+    // The origins a login may also be used on are the person's to accept, never given when an agent makes the login.
+    if fields.contains_key(super::signins::ALSO) {
+        return Err(super::inspect::person_only_refusal(super::signins::ALSO));
+    }
     validate(kind, &label, &fields, &[], &Parts::default())?;
     let vault_id = match req.vault.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
         Some(which) => vaults::resolve(store, which, Some(Some(agent)))?.id,
