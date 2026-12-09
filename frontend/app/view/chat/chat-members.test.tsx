@@ -36,8 +36,9 @@ const group = (over: Partial<ChatConversation> = {}): ChatConversation =>
         ...over,
     });
 
-/** The conversation as the store holds it (the panel reads a conversation it is handed). */
-const shown = () => chatConversations().find((c) => c.id === "g1")!;
+/** The conversation as the store holds it, kept once it is gone: the screen above the panel closes it then. */
+let lastShown: ChatConversation;
+const shown = () => (lastShown = chatConversations().find((c) => c.id === "g1") ?? lastShown);
 
 async function open(c: ChatConversation) {
     fake = createFakeChat([c]);
