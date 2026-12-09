@@ -6,7 +6,7 @@
 // What srv refuses (only the owner may remove) is shown as it said it. A conversation a system makes (a repository's channel) has
 // its members from that system: only mute is offered.
 
-import { createMemo, createSignal, For, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onMount, Show, type JSX } from "solid-js";
 import { Button, CloseButton, ConfirmPanel, Field, Notice, Switch, Tag } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { followAgentNames } from "@/app/store/agent-names";
@@ -30,13 +30,22 @@ interface MemberRowProps {
     onUnblock: (member: ChatMember) => Promise<void>;
 }
 
+/** Brings a question that has just opened into view: the panel scrolls, so a row near its bottom would otherwise ask out of sight. */
+function showWhen(open: () => boolean, element: () => HTMLElement | undefined): void {
+    createEffect(() => {
+        if (open()) queueMicrotask(() => element()?.scrollIntoView?.({ block: "nearest" }));
+    });
+}
+
 /** One member: the name, who owns, a Remove for the owner to use, a Block (or Unblock) for anyone but you, and the panels that ask before either. */
 function MemberRow(props: MemberRowProps): JSX.Element {
     const [asking, setAsking] = createSignal(false);
     const [askingBlock, setAskingBlock] = createSignal(false);
     const name = () => props.member.principal.name;
+    let item: HTMLLIElement | undefined;
+    showWhen(() => asking() || askingBlock(), () => item);
     return (
-        <li class="chat-members-item">
+        <li class="chat-members-item" ref={item}>
             <div class="chat-members-row">
                 <span class="chat-members-name">{props.isSelf ? t("chat.timeline.you") : name()}</span>
                 <Show when={props.member.role === "owner"}>
@@ -98,8 +107,10 @@ function MemberRow(props: MemberRowProps): JSX.Element {
 /** Leave, and the panel that asks first. */
 function LeaveSection(props: { name: string; onLeave: () => Promise<void> }): JSX.Element {
     const [asking, setAsking] = createSignal(false);
+    let section: HTMLDivElement | undefined;
+    showWhen(asking, () => section);
     return (
-        <div class="chat-members-leave">
+        <div class="chat-members-leave" ref={section}>
             <Button tone="danger" icon="right-from-bracket" onClick={() => setAsking(true)}>
                 {t("chat.members.leave")}
             </Button>

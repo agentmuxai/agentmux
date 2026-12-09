@@ -152,6 +152,19 @@ describe("the members of a conversation", () => {
         expect(fake.blockedKeys.size).toBe(0);
     });
 
+    it("brings a question into view when it opens, because the panel scrolls", async () => {
+        const scrollIntoView = vi.fn();
+        (Element.prototype as unknown as { scrollIntoView: unknown }).scrollIntoView = scrollIntoView;
+        await open(group());
+        fireEvent.click(screen.getByRole("button", { name: "Block" }));
+        await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" }));
+        scrollIntoView.mockClear();
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+        await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+        delete (Element.prototype as unknown as { scrollIntoView?: unknown }).scrollIntoView;
+    });
+
     it("mutes with the switch", async () => {
         await open(group());
         fireEvent.click(screen.getByRole("switch"));
