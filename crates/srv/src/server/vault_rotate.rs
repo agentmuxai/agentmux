@@ -125,59 +125,77 @@ fn host_pane(state: &AppState, caller: Option<&super::caller::Caller>, auth: &Ui
     Ok(pane)
 }
 
-/// `POST /api/v1/vault/rotate`.
-pub(crate) async fn handle_vault_rotate(State(state): State<AppState>, caller: Option<axum::Extension<super::caller::Caller>>, Json(body): Json<RotateBody>) -> Response {
+/// A rotation request that passed every check made before the person is asked.
+struct Checked {
+    auth: UiAutomationAuth,
+    block_id: String,
+    agent: String,
+    reason: String,
+    set: String,
+    verify: String,
+    row: crate::backend::storage::vault::VaultRow,
+    rules: generate::Rules,
+}
+
+/// The checks before the person is asked: who asks, why, what to set, and the entry. `Err` is the answer to send.
+fn check_rotation(state: &AppState, caller: Option<&super::caller::Caller>, body: &RotateBody) -> Result<Checked, Response> {
     let Some(auth) = body.auth.clone() else {
-        return error(StatusCode::FORBIDDEN, "rotate needs to know which agent asks (its token or its signed identity)");
+        return Err(error(StatusCode::FORBIDDEN, "rotate needs to know which agent asks (its token or its signed identity)"));
     };
-    let block_id = match host_pane(&state, caller.as_deref(), &auth) {
-        Ok(b) => b,
-        Err(refused) => return refused,
-    };
+    let block_id = host_pane(state, caller, &auth)?;
     let agent: String = auth.agent_id.chars().take(64).collect();
-    let reason = match vault::history::require_reason(body.reason.as_deref()) {
-        Ok(r) => r,
-        Err(e) => return error(StatusCode::BAD_REQUEST, e),
-    };
+    let reason = vault::history::require_reason(body.reason.as_deref()).map_err(|e| error(StatusCode::BAD_REQUEST, e))?;
     let (set, verify) = (body.set.trim().to_string(), body.verify.as_deref().unwrap_or("").trim().to_string());
     if set.is_empty() {
-        return error(StatusCode::BAD_REQUEST, "rotate needs set: the command that gives the service the new value (NEW_SECRET)");
+        return Err(error(StatusCode::BAD_REQUEST, "rotate needs set: the command that gives the service the new value (NEW_SECRET)"));
     }
-    let row = match rotatable_entry(&state, &body.id, &agent) {
-        Ok(r) => r,
-        Err(refused) => return refused,
-    };
+    let row = rotatable_entry(state, &body.id, &agent)?;
     if !GENERATED_KINDS.iter().any(|(k, _)| *k == row.kind) {
-        return error(StatusCode::BAD_REQUEST, format!("{} is a {}: only an API key, a login's password or a note can be rotated", row.label, row.kind));
+        return Err(error(StatusCode::BAD_REQUEST, format!("{} is a {}: only an API key, a login's password or a note can be rotated", row.label, row.kind)));
     }
-    let rules = match generate::rules(&body.rules) {
-        Ok(r) => r,
-        Err(e) => return error(StatusCode::BAD_REQUEST, e),
-    };
+    let rules = generate::rules(&body.rules).map_err(|e| error(StatusCode::BAD_REQUEST, e))?;
+    Ok(Checked { auth, block_id, agent, reason, set, verify, row, rules })
+}
 
-    // The person approves the rotation once: both commands, and that the value changes.
-    let key = grant_key(&agent, &set, &verify);
-    let (store, id) = (state.identity_store.clone(), row.id.clone());
+/// The person approves the rotation once: both commands, and that the value changes. `Ok` is whether the person
+/// let it go ahead without a prompt of its own; `Err` is the refusal to send, which is recorded.
+async fn approve_rotation(state: &AppState, c: &Checked, cwd: Option<&str>) -> Result<bool, Response> {
+    let key = grant_key(&c.agent, &c.set, &c.verify);
+    let (store, id) = (state.identity_store.clone(), c.row.id.clone());
     let k = key.clone();
     let granted = tokio::task::spawn_blocking(move || store.vault_grant_check(&id, &k).unwrap_or(false)).await.unwrap_or(false);
-    let mut went_ahead = false;
-    if !granted {
-        let request = rotation_request(&agent, &row, shown_commands(&set, &verify), body.cwd.clone().unwrap_or_default(), &reason);
-        match super::shell_secrets::ask(&state, &block_id, request, &format!("{agent} wants to rotate {}", row.label)).await {
-            Ended::Once => {}
-            Ended::WentAhead => went_ahead = true,
-            Ended::Always => {
-                let (store, id, created) = (state.identity_store.clone(), row.id.clone(), row.created_at);
-                let _ = tokio::task::spawn_blocking(move || store.vault_grant_add(&id, &key, agentmux_common::time::now_ms(), created)).await;
-            }
-            ended => {
-                let outcome = ended.outcome();
-                vault::record_line(&state.identity_store, vault::Line { entry_id: &row.id, label: &row.label, actor: &agent, action: ROTATED, target: &clip(&set), outcome, reason: &reason });
-                super::vault_handlers::publish(&state);
-                return error(StatusCode::FORBIDDEN, format!("the person didn't allow it ({outcome}): nothing was changed"));
-            }
+    if granted {
+        return Ok(false);
+    }
+    let request = rotation_request(&c.agent, &c.row, shown_commands(&c.set, &c.verify), cwd.unwrap_or_default().to_string(), &c.reason);
+    match super::shell_secrets::ask(state, &c.block_id, request, &format!("{} wants to rotate {}", c.agent, c.row.label)).await {
+        Ended::Once => Ok(false),
+        Ended::WentAhead => Ok(true),
+        Ended::Always => {
+            let (store, id, created) = (state.identity_store.clone(), c.row.id.clone(), c.row.created_at);
+            let _ = tokio::task::spawn_blocking(move || store.vault_grant_add(&id, &key, agentmux_common::time::now_ms(), created)).await;
+            Ok(false)
+        }
+        ended => {
+            let outcome = ended.outcome();
+            vault::record_line(&state.identity_store, vault::Line { entry_id: &c.row.id, label: &c.row.label, actor: &c.agent, action: ROTATED, target: &clip(&c.set), outcome, reason: &c.reason });
+            super::vault_handlers::publish(state);
+            Err(error(StatusCode::FORBIDDEN, format!("the person didn't allow it ({outcome}): nothing was changed")))
         }
     }
+}
+
+/// `POST /api/v1/vault/rotate`.
+pub(crate) async fn handle_vault_rotate(State(state): State<AppState>, caller: Option<axum::Extension<super::caller::Caller>>, Json(body): Json<RotateBody>) -> Response {
+    let checked = match check_rotation(&state, caller.as_deref(), &body) {
+        Ok(c) => c,
+        Err(refused) => return refused,
+    };
+    let went_ahead = match approve_rotation(&state, &checked, body.cwd.as_deref()).await {
+        Ok(w) => w,
+        Err(refused) => return refused,
+    };
+    let Checked { auth, block_id, agent, reason, set, verify, row, rules } = checked;
 
     // 1. The new value, pending.
     let value = match generate::generate(&rules) {
