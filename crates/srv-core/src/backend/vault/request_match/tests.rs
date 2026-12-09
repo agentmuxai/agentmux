@@ -1,0 +1,102 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use crate::backend::vault::vaults::VaultAgents;
+use crate::backend::vault::{create_in, seal, NewEntry};
+
+const VALUE: &str = "request-match-sentinel-7731";
+
+fn store() -> Store {
+    seal::use_test_key();
+    let s = Store::open_in_memory().unwrap();
+    s.apply_identity_schema_for_tests().unwrap();
+    s
+}
+
+fn login(s: &Store, label: &str, site: &str, user: &str, vault: &str) -> String {
+    let fields: BTreeMap<String, String> = [("site", site), ("username", user)].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    create_in(s, NewEntry { kind: "login".into(), label: label.into(), fields, tags: vec![], parts: seal::Parts([("password".to_string(), VALUE.to_string())].into()) }, vault).unwrap()
+}
+
+fn key(s: &Store, label: &str, tags: &[&str], vault: &str) -> String {
+    create_in(s, NewEntry { kind: "api-key".into(), label: label.into(), fields: Default::default(), tags: tags.iter().map(|t| t.to_string()).collect(), parts: seal::Parts([("value".to_string(), VALUE.to_string())].into()) }, vault).unwrap()
+}
+
+fn ask(site: &str, user: &str) -> Option<BTreeMap<String, String>> {
+    let mut f = BTreeMap::new();
+    f.insert("site".to_string(), site.to_string());
+    if !user.is_empty() {
+        f.insert("username".to_string(), user.to_string());
+    }
+    Some(f)
+}
+
+fn ids(m: &[Match]) -> Vec<&str> {
+    m.iter().map(|m| m.id.as_str()).collect()
+}
+
+#[test]
+fn a_login_for_the_site_answers_a_request_for_one_and_the_user_name_is_masked() {
+    let s = store();
+    let id = login(&s, "Staging admin", "https://staging.example.com", "alexander", "personal");
+    let found = find(&s, Some("builder"), None, "login", "Staging", &ask("https://staging.example.com:443/login", "")).unwrap();
+    assert_eq!(ids(&found), [id.as_str()]);
+    assert_eq!(found[0].site.as_deref(), Some("https://staging.example.com"));
+    assert!(found[0].username.as_deref().is_some_and(|u| u != "alexander" && u.contains('*')), "{:?}", found[0].username);
+    assert!(!serde_json::to_string(&found).unwrap().contains(VALUE), "no value in an answer");
+}
+
+#[test]
+fn another_site_or_another_user_name_is_a_new_account() {
+    let s = store();
+    login(&s, "Staging admin", "https://staging.example.com", "alexander", "personal");
+    assert!(find(&s, Some("builder"), None, "login", "Other", &ask("https://other.example.com", "")).unwrap().is_empty());
+    assert!(find(&s, Some("builder"), None, "login", "Staging", &ask("http://staging.example.com", "")).unwrap().is_empty(), "another scheme");
+    assert!(find(&s, Some("builder"), None, "login", "Staging", &ask("https://staging.example.com", "someone-else")).unwrap().is_empty(), "the request names a user name this login does not have");
+    assert_eq!(find(&s, Some("builder"), None, "login", "Staging", &ask("https://staging.example.com", "ALEXANDER")).unwrap().len(), 1, "a user name in any case");
+}
+
+#[test]
+fn without_a_site_the_words_of_the_label_must_all_be_in_the_entry() {
+    let s = store();
+    let id = key(&s, "Stripe test key", &["payments"], "personal");
+    key(&s, "Mail provider key", &[], "personal");
+    assert_eq!(ids(&find(&s, None, None, "api-key", "Stripe key", &None).unwrap()), [id.as_str()]);
+    assert_eq!(ids(&find(&s, None, None, "api-key", "payments", &None).unwrap()), [id.as_str()], "a tag counts");
+    assert!(find(&s, None, None, "api-key", "Stripe live key", &None).unwrap().is_empty(), "a word the entry lacks");
+    assert!(find(&s, None, None, "login", "Stripe key", &None).unwrap().is_empty(), "another kind");
+    assert!(find(&s, None, None, "api-key", "the of", &None).unwrap().is_empty(), "filler words say nothing");
+}
+
+#[test]
+fn only_what_the_agent_may_use_fits_and_a_refused_or_unsent_login_does_not() {
+    let s = store();
+    let closed = vaults::create(&s, "Closed", VaultAgents::None).unwrap();
+    let fleet = vaults::create(&s, "Fleet", VaultAgents::Named(vec!["builder".into()])).unwrap();
+    let hidden = login(&s, "Hidden", "https://staging.example.com", "a-user", &closed.id);
+    let named = login(&s, "Fleet login", "https://staging.example.com", "b-user", &fleet.id);
+    let ask_site = ask("https://staging.example.com", "");
+    assert_eq!(ids(&find(&s, Some("builder"), None, "login", "Staging", &ask_site).unwrap()), [named.as_str()]);
+    assert!(find(&s, Some("someone-else"), None, "login", "Staging", &ask_site).unwrap().is_empty(), "a Vault the agent is not let into is as if it were not there");
+    assert!(find(&s, None, None, "login", "Staging", &ask_site).unwrap().is_empty(), "an agent that proves nothing sees only Vaults open to all");
+    assert!(!ids(&find(&s, Some("builder"), None, "login", "Staging", &ask_site).unwrap()).contains(&hidden.as_str()));
+
+    let site = |user: &str| -> BTreeMap<String, String> { [("site", "https://refused.example.com"), ("username", user)].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+    let marked = |tag: &str| NewEntry { kind: "login".into(), label: "Marked".into(), fields: site("c-user"), tags: vec![tag.to_string()], parts: seal::Parts([("password".to_string(), VALUE.to_string())].into()) };
+    for tag in [crate::backend::vault::signins::REFUSED, crate::backend::vault::signups::UNCONFIRMED] {
+        create_in(&s, marked(tag), "personal").unwrap();
+    }
+    assert!(find(&s, Some("builder"), None, "login", "Marked", &ask("https://refused.example.com", "")).unwrap().is_empty(), "refused by the site, or made on a sign-up and never sent: asking is asking for a new password");
+}
+
+#[test]
+fn a_login_shared_with_the_agent_comes_first() {
+    let s = store();
+    let older = login(&s, "Staging older", "https://staging.example.com", "a-user", "personal");
+    let shared = login(&s, "Staging shared", "https://staging.example.com", "b-user", "personal");
+    assert!(crate::backend::vault::shares::add(&s, &shared, "uid-builder").unwrap());
+    let found = find(&s, Some("builder"), Some("uid-builder"), "login", "Staging", &ask("https://staging.example.com", "")).unwrap();
+    assert_eq!(ids(&found), [shared.as_str(), older.as_str()]);
+    assert!(found[0].shared_with_you && !found[1].shared_with_you);
+}

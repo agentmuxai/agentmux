@@ -48,6 +48,9 @@ pub struct VaultRequest {
 }
 
 /// The plain details a request may start an entry with: where it is used and who it is for, never a value.
+/// What an agent is told when its request found entries it may already use, and nobody was asked.
+pub const FOUND_MESSAGE: &str = "The Vault already holds what you asked for, so nobody was asked. Use one: Browser signin (a login with shared_with_you true), Browser fill with vault, or a Terminal secrets rule. A login that is not shared with your browser profile needs Vault share (the person is asked once). To ask for a new account instead, give the user name the new login is for in fields.username";
+
 const REQUEST_FIELDS: [&str; 4] = ["site", "username", "realm", "proxy"];
 /// Longest one detail an agent gives a request.
 const MAX_FIELD_CHARS: usize = 300;

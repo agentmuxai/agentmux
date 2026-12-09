@@ -16,6 +16,7 @@
 
 import { createEffect, createRoot, on, Show, type JSX } from "solid-js";
 
+import { t } from "@/app/i18n/i18n";
 import { tip } from "@/app/element/tip";
 import { Button } from "@/app/element/ui";
 import { openPaneModal, paneRequests, type PaneRequestHandle, type PaneRequestProps } from "@/app/store/pane-requests";
@@ -95,7 +96,7 @@ export function VaultRequestCard(props: { request: VaultRequest } & PaneRequestP
                         </q>
                     </p>
                 )}
-                <p class="warden-manager-dim">{"The agent gets the entry's name to use, never its value."}</p>
+                <p class="warden-manager-dim">{t("vault.requestCard.newEntry")}</p>
             </div>
             <div class="vault-request-card-actions">
                 <Button tone="quiet" onClick={() => declineRequest(r.id).catch(() => {})}>

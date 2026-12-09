@@ -151,6 +151,27 @@ async fn an_agents_request_is_answered_with_the_new_entrys_id_only() {
 }
 
 #[tokio::test]
+async fn a_request_for_what_the_vault_holds_is_answered_with_the_match_and_asks_nobody() {
+    let app = app().await;
+    let login = json!({ "op": "create", "kind": "login", "label": "Staging admin", "fields": { "site": "https://staging.example.com", "username": "alexander" }, "parts": { "password": "request-sentinel-6620" } });
+    let (s, made) = send(&app, post("/api/v1/host/vault", &[HOST], login)).await;
+    assert_eq!(s, StatusCode::OK, "{made}");
+    let id = made["data"]["id"].as_str().unwrap().to_string();
+
+    let ask = |fields: Value| post("/api/v1/vault/request", &[], json!({ "kind": "login", "label": "Staging login", "why": "sign in to the staging site", "fields": fields, "wait_secs": 1 }));
+    let (s, answer) = send(&app, ask(json!({ "site": "https://staging.example.com" }))).await;
+    assert_eq!(s, StatusCode::OK, "{answer}");
+    assert_eq!(answer["status"], "found", "{answer}");
+    assert_eq!(answer["matches"][0]["id"], id.as_str());
+    assert!(!answer.to_string().contains("request-sentinel"), "no value in the answer: {answer}");
+    assert!(requests::requests().list().iter().all(|r| r.label != "Staging login"), "no form was opened for the person");
+
+    // Another site fits nothing: a form opens (and times out unanswered here).
+    let (_, answer) = send(&app, ask(json!({ "site": "https://other.example.com" }))).await;
+    assert_eq!(answer["status"], "pending", "{answer}");
+}
+
+#[tokio::test]
 async fn a_declined_request_says_so() {
     let app = app().await;
     let ask = {

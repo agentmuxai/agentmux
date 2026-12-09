@@ -754,6 +754,21 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
             }
         }
     };
+    // Nothing is asked of the person when the Vault already holds what the agent asks for: it is told which entries fit.
+    let found = {
+        let store = state.identity_store.clone();
+        let proven = pane.is_some();
+        let uid = proven.then(|| state.reactive_handler.get_agent(&agent).and_then(|a| a.uid)).flatten();
+        let (who, kind, label, asked) = (agent.clone(), body.kind.clone(), label.clone(), fields.clone());
+        match tokio::task::spawn_blocking(move || vault::request_match::find(&store, proven.then_some(who.as_str()), uid.as_deref(), &kind, &label, &asked)).await {
+            Ok(Ok(found)) => found,
+            Ok(Err(e)) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
+            Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        }
+    };
+    if !found.is_empty() {
+        return Json(json!({ "status": "found", "matches": found, "message": requests::FOUND_MESSAGE })).into_response();
+    }
     let req = requests::VaultRequest {
         vault: vault_id,
         id: uuid::Uuid::new_v4().to_string(),
