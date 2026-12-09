@@ -520,6 +520,9 @@ pub(crate) async fn deliver(
     if let Some(answer) = super::jekt_hold::hold_for_refusal_here(state, auth_via, &req, &resp, &mut replay).await {
         return flow_notes::noted(state, &req, answer);
     }
+    if let Some(answer) = super::jekt_hold::hold_for_stopped_here(state, auth_via, &req, &resp, &mut replay).await {
+        return flow_notes::noted(state, &req, answer);
+    }
 
     // 2. On "agent not found", check cross-instance file registry and forward.
     let is_not_found = resp
@@ -791,11 +794,16 @@ pub(super) async fn handle_reactive_agent(
             former_slug::renamed_lookup(&state, id, &mut value);
             Json(value).into_response()
         }
-        None => (
-            StatusCode::NOT_FOUND,
-            Json(json!({"error": "agent not found"})),
-        )
-            .into_response(),
+        None => {
+            // An agent defined here that is not running: this instance holds its messages, so a sender on another
+            // machine is told it is here (and the message is kept for it) rather than that it is nowhere.
+            let mstore = state.mstore.clone();
+            let name = id.to_string();
+            if tokio::task::spawn_blocking(move || defined_here(&mstore, &name)).await.ok().flatten().is_some() {
+                return Json(json!({ "agent_id": id, "stopped": true, "jekt_features": [agentmux_common::jekt_files::FEATURE] })).into_response();
+            }
+            (StatusCode::NOT_FOUND, Json(json!({"error": "agent not found"}))).into_response()
+        }
     }
 }
 

@@ -803,3 +803,18 @@ async fn audit_query_needs_an_approved_install_and_the_owner_sharing_it() {
     let log = serde_json::to_string(&state.reactive_handler.get_audit_log(usize::MAX)).unwrap();
     assert!(!log.contains("audit.query"), "a read of the Audit wrote a row: {log}");
 }
+
+/// Two copies of one install on a host that look alike in everything a name can say are still addressable: by the id the install
+/// keeps (what `Agents list` shows), which no other instance has (#49632).
+#[test]
+fn an_install_id_names_one_instance_whatever_else_it_looks_like() {
+    let mut one = install_peer("charlie", "linux-appimage", "key-1", 29700, &["Parlo"]);
+    one.install_id = "inst-one".into();
+    let mut two = install_peer("charlie", "linux-appimage", "key-2", 29701, &[]);
+    two.install_id = "inst-two".into();
+    let peers = vec![one, two];
+    assert!(resolve_peer(&peers, "charlie/stable/linux-appimage").unwrap_err().contains("fits more than one instance"));
+    assert_eq!(resolve_peer(&peers, "inst-two").unwrap().port, 29701);
+    assert_eq!(resolve_peer(&peers, "INST-ONE").unwrap().agents, vec!["Parlo"], "case does not matter");
+    assert!(resolve_peer(&peers, "inst-three").unwrap_err().contains("no machine"));
+}
