@@ -712,7 +712,7 @@ jobs:
           foreach ($exe in @("node.exe", "cargo.exe", "rustc.exe", "link.exe")) {
             try { Add-MpPreference -ExclusionProcess $exe -ErrorAction Stop } catch { Write-Warning "Defender exclusion failed ($exe): $_" }
           }
-          foreach ($path in @("C:\Program Files\Microsoft Visual Studio", "C:\Program Files (x86)\Microsoft Visual Studio", $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup")) {
+          foreach ($path in @("C:\Program Files\Microsoft Visual Studio", "C:\Program Files (x86)\Microsoft Visual Studio", $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:TEMP, $env:TMP, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup")) {
             try { Add-MpPreference -ExclusionPath $path -ErrorAction Stop } catch { Write-Warning "Defender exclusion failed ($path): $_" }
           }
       - uses: Swatinem/rust-cache@v2
@@ -738,8 +738,17 @@ jobs:
         run: |
           set -euo pipefail
           pkgs=(-p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats)
-          cargo test --no-run "${pkgs[@]}" --lib
-          cargo test --no-run "${pkgs[@]}" --bin agentmux-srv
+          # Every call below names the same small binaries. Which crates and features a build is made with depends on the
+          # targets it asks for: the server's test targets turn on the core's `test-support` feature and the test clock of
+          # tokio, and the small programs turn on the HTTP client of the common crate. The first two calls used to ask for
+          # only the libraries, then only the server, so the core's unit tests were built once without those features and
+          # again, 8 to 10 minutes, with them in the archive (recorded runs, 2026-12-09). With the same small targets in
+          # each call every call builds with the features of the archive, and the archive builds what is left: the server
+          # program itself and the integration tests.
+          small=(--bin agentmux --bin agentmux-mcp --bin agentmux-bashwrap --bin agentmux-launcher)
+          cargo test --no-run "${pkgs[@]}" "${small[@]}"
+          cargo test --no-run "${pkgs[@]}" "${small[@]}" --lib
+          cargo test --no-run "${pkgs[@]}" "${small[@]}" --bin agentmux-srv
       # The same crate list as the `rust` job's.
       - name: cargo nextest archive (CEF-free crates)
         run: cargo nextest archive -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats --archive-file "$env:RUNNER_TEMP\nextest-windows.tar.zst"
@@ -780,7 +789,7 @@ jobs:
           foreach ($exe in @("node.exe", "cargo.exe", "rustc.exe", "link.exe")) {
             try { Add-MpPreference -ExclusionProcess $exe -ErrorAction Stop } catch { Write-Warning "Defender exclusion failed ($exe): $_" }
           }
-          foreach ($path in @("C:\Program Files\Microsoft Visual Studio", "C:\Program Files (x86)\Microsoft Visual Studio", $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup")) {
+          foreach ($path in @("C:\Program Files\Microsoft Visual Studio", "C:\Program Files (x86)\Microsoft Visual Studio", $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:TEMP, $env:TMP, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup")) {
             try { Add-MpPreference -ExclusionPath $path -ErrorAction Stop } catch { Write-Warning "Defender exclusion failed ($path): $_" }
           }
       - name: Install cargo-nextest
@@ -833,7 +842,7 @@ jobs:
           foreach ($exe in @("node.exe", "cargo.exe", "rustc.exe", "link.exe")) {
             try { Add-MpPreference -ExclusionProcess $exe -ErrorAction Stop } catch { Write-Warning "Defender exclusion failed ($exe): $_" }
           }
-          foreach ($path in @("C:\Program Files\Microsoft Visual Studio", "C:\Program Files (x86)\Microsoft Visual Studio", $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup")) {
+          foreach ($path in @("C:\Program Files\Microsoft Visual Studio", "C:\Program Files (x86)\Microsoft Visual Studio", $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:TEMP, $env:TMP, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup")) {
             try { Add-MpPreference -ExclusionPath $path -ErrorAction Stop } catch { Write-Warning "Defender exclusion failed ($path): $_" }
           }
       - uses: Swatinem/rust-cache@v2
