@@ -2860,6 +2860,42 @@
     }
   },
   {
+    "command": "chat.block",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatBlockData",
+    "requestName": "CommandChatBlockData",
+    "requestTs": {
+      "imports": [
+        "CommandChatBlockData"
+      ],
+      "name": "CommandChatBlockData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
+    "command": "chat.blocks",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatBlocksData",
+    "requestName": "CommandChatBlocksData",
+    "requestTs": {
+      "imports": [
+        "CommandChatBlocksData"
+      ],
+      "name": "CommandChatBlocksData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatBlocksResult",
+    "responseName": "ChatBlocksResult",
+    "responseTs": {
+      "imports": [
+        "ChatBlocksResult"
+      ],
+      "name": "ChatBlocksResult"
+    }
+  },
+  {
     "command": "chat.create",
     "request": "agentmux_srv_core::backend::chat::types::CommandChatCreateData",
     "requestName": "CommandChatCreateData",
@@ -3151,6 +3187,23 @@
         "CommandChatTypingData"
       ],
       "name": "CommandChatTypingData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
+    "command": "chat.unblock",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatBlockData",
+    "requestName": "CommandChatBlockData",
+    "requestTs": {
+      "imports": [
+        "CommandChatBlockData"
+      ],
+      "name": "CommandChatBlockData"
     },
     "response": "()",
     "responseName": "()",
