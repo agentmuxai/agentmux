@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
     list: vi.fn(),
+    create: vi.fn(),
     read: vi.fn(),
     post: vi.fn(),
     markRead: vi.fn(),
@@ -14,7 +15,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
-    RpcApi: { ChatListCommand: h.list, ChatReadCommand: h.read, ChatPostCommand: h.post, ChatMarkReadCommand: h.markRead, ChatMessageCommand: h.message, ChatSearchCommand: h.search },
+    RpcApi: { ChatListCommand: h.list, ChatCreateCommand: h.create, ChatReadCommand: h.read, ChatPostCommand: h.post, ChatMarkReadCommand: h.markRead, ChatMessageCommand: h.message, ChatSearchCommand: h.search },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: h.onEvent }));
@@ -66,6 +67,45 @@ beforeEach(() => {
     h.message.mockReset();
     h.search.mockReset();
     h.onEvent.mockReset();
+});
+
+describe("the title of a direct message", () => {
+    const dm = (over: Record<string, unknown> = {}) => ({
+        ...wireConversation,
+        id: "d1",
+        kind: "dm",
+        name: "",
+        members: [
+            { principal: me, role: "owner", joined: 1 },
+            { principal: jory, role: "member", joined: 1 },
+        ],
+        ...over,
+    });
+
+    it("is the other member's name, since a direct message is stored without one", async () => {
+        h.list.mockResolvedValue({ me, conversations: [dm()] });
+        expect((await createRpcChatClient().list())[0].name).toBe("Jory");
+    });
+
+    it("falls back to the other member's id when they have no name, and keeps a name it was given", async () => {
+        h.list.mockResolvedValue({
+            me,
+            conversations: [
+                dm({ members: [{ principal: me, role: "owner", joined: 1 }, { principal: { ...jory, name: "" }, role: "member", joined: 1 }] }),
+                dm({ id: "d2", name: "Ops" }),
+                { ...wireConversation, id: "g1", kind: "group", name: "" },
+            ],
+        });
+        const names = (await createRpcChatClient().list()).map((c) => c.name);
+        expect(names).toEqual(["jory", "Ops", ""]);
+    });
+
+    it("titles a direct message the pane has just started, from who the list said you are", async () => {
+        const client = createRpcChatClient();
+        await client.list();
+        h.create.mockResolvedValue(dm());
+        expect((await client.create({ kind: "dm", members: [jory] })).name).toBe("Jory");
+    });
 });
 
 describe("the RPC chat client", () => {
