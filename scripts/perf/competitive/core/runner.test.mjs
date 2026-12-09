@@ -24,6 +24,14 @@ describe("runLaunch", () => {
         expect(() => assertRun(run)).not.toThrow();
         expect(adapter.calls).toEqual(["settings", "launch", "ready", "stop"]);
     });
+    it("is valid without T4 when the adapter says it has no agent-ready marker", async () => {
+        const driver = fakeDriver();
+        const adapter = fakeAdapter(driver, { describe: () => ({ id: "demo", kind: "desktop", agentReadyMarker: false }), ready: async () => null });
+        const { run } = await runLaunch({ ...common(driver, adapter), kind: "warm" });
+        expect(run.markers.t4Ms).toBeNull();
+        expect(run.invalidReasons).toEqual([]);
+        expect(run.valid).toBe(true);
+    });
     it("empties the cache for a cold launch only", async () => {
         const driver = fakeDriver();
         await runLaunch({ ...common(driver, fakeAdapter(driver)), kind: "cold" });
