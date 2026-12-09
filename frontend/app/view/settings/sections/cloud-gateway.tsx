@@ -1,0 +1,100 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The AgentMux Cloud gateway (`cloud:gateway`): production (the default), staging, or an https address of your own.
+// One line says which gateway is in use and where that came from (the setting, the AGENTMUX_MUXBUS_REST_URL environment
+// variable, or the default); a change applies the next time AgentMux starts, and the line says so while it waits. A sign-in
+// belongs to one gateway: switching signs this install in to the new gateway's own sign-in, and switching back finds the old
+// one. The gateway's side is crates/srv-core/src/muxbus/gateway.rs.
+
+import { Button, SegmentedControl, TextInput } from "@/app/element/ui";
+import { createSignal, onMount, Show, type JSX } from "solid-js";
+
+import { t } from "@/app/i18n/i18n";
+import { settingsAtom } from "@/app/store/global";
+import { useMuxBusStatus } from "@/app/view/accounts/AgentMuxConnectPanel";
+import { gatewayLine, gatewaySettingValue, gatewayTextProblem } from "@/app/view/accounts/muxbus-gateway";
+import { set } from "../settings-controls";
+import { settingEntry } from "../settings-model";
+
+export const CLOUD_GATEWAY_SETTING = settingEntry({
+    id: "devices.cloud_gateway",
+    labelKey: "settings.devices.cloudGateway.label",
+    descriptionKey: "settings.devices.cloudGateway.description",
+    section: "devices",
+    keywords: ["cloud", "gateway", "staging", "production", "muxbus", "relay", "self-hosted", "own gateway", "cloud:gateway"],
+});
+
+type Choice = "production" | "staging" | "own";
+
+/** Which choice a saved setting text is. */
+export function choiceOf(text: string): Choice {
+    const value = text.trim().toLowerCase();
+    if (value === "" || value === "production") return "production";
+    return value === "staging" ? "staging" : "own";
+}
+
+export function CloudGateway(): JSX.Element {
+    const muxbus = useMuxBusStatus();
+    onMount(() => void muxbus.refresh());
+    const saved = () => settingsAtom()?.["cloud:gateway"] ?? "production";
+    const [choice, setChoice] = createSignal<Choice>(choiceOf(saved()));
+    const [draft, setDraft] = createSignal(choiceOf(saved()) === "own" ? saved() : "");
+    const problem = () => (choice() === "own" ? (draft().trim() === "" ? "Type the gateway's https address." : gatewayTextProblem(draft())) : null);
+
+    const save = (text: string) => {
+        set("cloud:gateway", gatewaySettingValue(text));
+        // The status line reads the setting back from srv a moment after the write lands.
+        window.setTimeout(() => void muxbus.refresh(), 600);
+    };
+    const choose = (next: Choice) => {
+        setChoice(next);
+        if (next !== "own") save(next === "staging" ? "staging" : "");
+    };
+
+    return (
+        <div id={`setting-${CLOUD_GATEWAY_SETTING.id}`} class="setting-row">
+            <div class="setting-devices-description">{CLOUD_GATEWAY_SETTING.description}</div>
+            <div class="setting-presence">
+                <SegmentedControl<Choice>
+                    ariaLabel={CLOUD_GATEWAY_SETTING.label}
+                    value={choice()}
+                    onChange={choose}
+                    options={[
+                        { value: "production", label: t("settings.devices.cloudGateway.production") },
+                        { value: "staging", label: t("settings.devices.cloudGateway.staging") },
+                        { value: "own", label: t("settings.devices.cloudGateway.own") },
+                    ]}
+                />
+            </div>
+            <Show when={choice() === "own"}>
+                <div class="setting-presence">
+                    <TextInput
+                        class="setting-text"
+                        aria-label={t("settings.devices.cloudGateway.addressLabel")}
+                        placeholder={t("settings.devices.cloudGateway.addressExample")}
+                        spellcheck={false}
+                        autocomplete="off"
+                        value={draft()}
+                        invalid={problem() !== null && draft().trim() !== ""}
+                        onInput={(e) => setDraft(e.currentTarget.value)}
+                        onKeyDown={(e) => {
+                            if (e.key === "Enter" && !problem()) save(draft());
+                        }}
+                    />
+                    <Button tone="accent" disabled={problem() !== null} onClick={() => save(draft())}>
+                        {t("settings.devices.cloudGateway.save")}
+                    </Button>
+                </div>
+                <Show when={problem() && draft().trim() !== ""}>
+                    <div class="settings-config-error" role="alert">
+                        {problem()}
+                    </div>
+                </Show>
+            </Show>
+            <div class="setting-presence-note" role="status">
+                {gatewayLine(muxbus.status()?.gateway)}
+            </div>
+        </div>
+    );
+}

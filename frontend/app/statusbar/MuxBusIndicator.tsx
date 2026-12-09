@@ -7,11 +7,14 @@
  * the Offline indicator already says so), red
  * "MuxBus: sign in" when the sign-in stopped working (click to sign in).
  * Nothing for a channel that isn't signed in. State: `@/store/muxbus-delivery`.
+ * A gateway other than production is always named ("Cloud: staging"), and so is a change of gateway that waits for a
+ * restart (`@/app/view/accounts/muxbus-gateway`).
  */
 
 import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 
 import { useMuxBusStatus } from "@/app/view/accounts/AgentMuxConnectPanel";
+import { gatewayNotice } from "@/app/view/accounts/muxbus-gateway";
 import { connectivity, connectivityCoversMuxbus } from "@/store/connectivity";
 import { muxbusDelivery, muxbusIndicator } from "@/store/muxbus-delivery";
 
@@ -27,13 +30,25 @@ export function MuxBusIndicator(): JSX.Element {
         onCleanup(() => window.clearInterval(timer));
     });
     const indicator = () => muxbusIndicator(muxbusDelivery(), now(), connectivityCoversMuxbus(connectivity(), now()));
+    // What the item says: the delivery state's words when it has some, and always the gateway when it is not production.
+    const item = () => {
+        const ind = indicator();
+        const gateway = gatewayNotice(muxbus.status()?.gateway);
+        if (!ind && !gateway) return null;
+        return {
+            label: ind?.label ?? gateway?.label ?? "",
+            tip: [ind?.tip, gateway?.tip].filter(Boolean).join(" "),
+            tone: ind?.tone ?? (gateway?.warn ? "warn" : undefined),
+            signIn: ind?.signIn ?? false,
+        };
+    };
     const signIn = () => {
-        if (!indicator()?.signIn || muxbus.loading()) return;
+        if (!item()?.signIn || muxbus.loading()) return;
         void muxbus.connect();
     };
 
     return (
-        <Show when={indicator()}>
+        <Show when={item()}>
             {(ind) => (
                 <div
                     class="status-bar-item status-muxbus"
