@@ -17,6 +17,9 @@
 //! (agentmux's SPEC_SWARM_OTHER_HOSTS_AND_CHANNELS_2026_10_02 §3.4 Phase 4),
 //! signed as a fourth agent field. The desktop publishes v4 when it has
 //! lines to share; a goodbye stays v3.
+//! Version 5 is v4 plus the install's `seal_key`: the X25519 public key a body
+//! can be sealed to for this install (`backend::jekt_seal::box_public` of the
+//! instance key), signed as a last field. A goodbye stays v3.
 //!
 //! Signed with the install's WAN instance key (the W3-S identity in
 //! [`agentmux_common::jekt_sign`]), so the record names the key that signed it and
@@ -46,6 +49,10 @@ pub const PRESENCE_VERSION_V1: u32 = 1;
 pub const PRESENCE_VERSION_GOODBYE: u32 = 3;
 /// v3 plus each agent's optional `line`.
 pub const PRESENCE_VERSION_LINES: u32 = 4;
+/// v4 plus the install's `seal_key`.
+pub const PRESENCE_VERSION_SEAL: u32 = 5;
+/// Bytes in a `seal_key` once decoded.
+pub const SEAL_KEY_BYTES: usize = 32;
 /// Longest agent `line`, in characters (`agent_line::MAX_LINE_CHARS` in srv).
 pub const MAX_PRESENCE_LINE_CHARS: usize = 200;
 /// Most bytes of lines one signed record carries, so a record stays small
@@ -93,11 +100,27 @@ pub struct InstallPresence {
     /// record without it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub gone: bool,
+    /// v5 only: the install's X25519 public key for sealed bodies, standard
+    /// base64 of [`SEAL_KEY_BYTES`] bytes. The instance key signs it with the
+    /// rest of the record, so whoever checks the record has the key the
+    /// install itself published.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seal_key: Option<String>,
     pub sig: String,
 }
 
 fn is_false(b: &bool) -> bool {
     !*b
+}
+
+/// The install's seal key for a record signed with `seed`: standard base64 of its X25519 public key.
+fn seal_key_of(seed: &[u8; 32]) -> Option<String> {
+    crate::backend::jekt_seal::box_public(seed).map(|key| BASE64.encode(key))
+}
+
+/// A seal key is the standard base64 of exactly [`SEAL_KEY_BYTES`] bytes, written the one canonical way.
+fn seal_key_in_bounds(key: &str) -> bool {
+    BASE64.decode(key).is_ok_and(|bytes| bytes.len() == SEAL_KEY_BYTES && BASE64.encode(&bytes) == key)
 }
 
 fn has_control_char(s: &str) -> bool {
@@ -182,10 +205,11 @@ impl InstallPresence {
         )
     }
 
-    /// [`Self::sign`] for record version `v` (1 to 4). A v1 record carries
+    /// [`Self::sign`] for record version `v` (1 to 5). A v1 record carries
     /// no states: any given are dropped. A v3 record is the goodbye: `gone`
     /// is set and the states are dropped too. Lines are dropped below v4,
-    /// and in v4 any that don't fit [`MAX_PRESENCE_LINE_BYTES`], in order.
+    /// and in v4 and later any that don't fit [`MAX_PRESENCE_LINE_BYTES`], in order.
+    /// A v5 record carries the install's seal key, derived from `instance_private_key`; below v5 there is none.
     #[allow(clippy::too_many_arguments)]
     pub fn sign_version(
         v: u32,
@@ -222,6 +246,7 @@ impl InstallPresence {
             agents: fit_lines(canonical_agents(agents)),
             published_at_ms,
             gone,
+            seal_key: (v >= PRESENCE_VERSION_SEAL).then(|| seal_key_of(&seed)).flatten(),
             sig: String::new(),
         };
         if !record.in_bounds() {
@@ -245,7 +270,7 @@ impl InstallPresence {
                 let state = a.state.as_deref().unwrap_or("");
                 match self.v {
                     PRESENCE_VERSION_V1 => format!("{}{AGENT_FIELD_SEP}{}", a.name, a.kind),
-                    PRESENCE_VERSION_LINES => {
+                    PRESENCE_VERSION_LINES | PRESENCE_VERSION_SEAL => {
                         let line = a.line.as_deref().unwrap_or("");
                         format!("{}{AGENT_FIELD_SEP}{}{AGENT_FIELD_SEP}{state}{AGENT_FIELD_SEP}{line}", a.name, a.kind)
                     }
@@ -259,9 +284,10 @@ impl InstallPresence {
             (true, false) => FIELD_SEP.to_string(),
             (false, _) => String::new(),
         };
+        let seal = if self.v >= PRESENCE_VERSION_SEAL { format!("{FIELD_SEP}{}", self.seal_key.as_deref().unwrap_or("")) } else { String::new() };
         format!(
             "{PRESENCE_DOMAIN}{FIELD_SEP}{}{FIELD_SEP}{}{FIELD_SEP}{}{FIELD_SEP}{}{FIELD_SEP}{}{FIELD_SEP}\
-             {}{FIELD_SEP}{}{FIELD_SEP}{agents}{FIELD_SEP}{}{gone}",
+             {}{FIELD_SEP}{}{FIELD_SEP}{agents}{FIELD_SEP}{}{gone}{seal}",
             self.v,
             self.instance_id,
             self.hostname,
@@ -286,9 +312,15 @@ impl InstallPresence {
             PRESENCE_VERSION => !self.gone && lineless(),
             PRESENCE_VERSION_GOODBYE => lineless() && (!self.gone || stateless()),
             PRESENCE_VERSION_LINES => !self.gone || (stateless() && lineless()),
+            PRESENCE_VERSION_SEAL => !self.gone,
             _ => false,
         };
+        let seal_ok = match &self.seal_key {
+            Some(key) => self.v >= PRESENCE_VERSION_SEAL && seal_key_in_bounds(key),
+            None => self.v < PRESENCE_VERSION_SEAL,
+        };
         version_ok
+            && seal_ok
             && text_in_bounds(&self.hostname, MAX_PRESENCE_NAME_CHARS)
             && text_in_bounds(&self.channel, MAX_PRESENCE_NAME_CHARS)
             && text_in_bounds(&self.version, MAX_PRESENCE_VERSION_CHARS)
@@ -758,6 +790,98 @@ mod tests {
         let back: InstallPresence = serde_json::from_str(&serde_json::to_string(&record).unwrap()).unwrap();
         assert_eq!(back, record);
         assert!(back.verify());
+    }
+
+    // The v5 vector: the v4 vector's install and agents, plus the install's seal key (the X25519 public key derived from the
+    // instance seed, `jekt_seal::box_public`) as a last signed field. Shared with the relay's suite like the others.
+    const MATERIAL_V5_HEX: &str = "\
+        616d782d696e7374616c6c2d70726573656e63652d76310135016d7733616d3436773577656578346134667172633361766e\
+        7561016e61726b6f01737461626c650177696e646f777301302e35392e31310133016167656e747802636f6e7461696e6572\
+        02776f726b696e6702466978696e6720746865206c6f67696e2072616365034167656e745902686f737402020343616d7065\
+        7202686f73740269646c6502526576696577696e672074686520636166c3a9206d656e750131373931333532343933333838\
+        0101794f30514b684b6f427549496d61776e766d665a50304a6d2b2f73486c3661584a317865473445644c51343d";
+    const SIG_V5: &str = "ezvf3wNvHpoo6yDn/AswwXmq8xiz7GiW7AVuuC9SlzCLD1rQFs+LkFkdDrKq8drLPm2JGz8K4DFJVs7+xnyQBw==";
+    const SEAL_KEY_V5: &str = "yO0QKhKoBuIImawnvmfZP0Jm+/sHl6aXJ1xeG4EdLQ4=";
+
+    fn vector_v5_record() -> InstallPresence {
+        InstallPresence::sign_version(
+            PRESENCE_VERSION_SEAL,
+            &seed(),
+            "narko",
+            "stable",
+            "windows",
+            "0.59.11",
+            3,
+            [
+                with_line(agent_in("Camper", "host", "idle"), "Reviewing the café menu"),
+                with_line(agent_in("agentx", "container", "working"), "Fixing the login race"),
+                agent("AgentY", "host"),
+            ],
+            1_791_352_493_388,
+        )
+        .expect("the vector is in bounds")
+    }
+
+    #[test]
+    fn the_v5_vector_signs_byte_for_byte() {
+        let record = vector_v5_record();
+        assert_eq!(record.seal_key.as_deref(), Some(SEAL_KEY_V5), "the install's box key, derived from its seed");
+        assert_eq!(hex(record.signed_material().as_bytes()), MATERIAL_V5_HEX);
+        assert_eq!(record.sig, SIG_V5);
+        assert_eq!(
+            serde_json::to_value(&record).unwrap(),
+            serde_json::json!({
+                "v": 5,
+                "instance_id": "mw3am46w5weex4a4fqrc3avnua",
+                "instance_public_key": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+                "hostname": "narko",
+                "channel": "stable",
+                "os": "windows",
+                "version": "0.59.11",
+                "channels_running": 3,
+                "agents": [
+                    {"name": "agentx", "kind": "container", "state": "working", "line": "Fixing the login race"},
+                    {"name": "AgentY", "kind": "host"},
+                    {"name": "Camper", "kind": "host", "state": "idle", "line": "Reviewing the café menu"},
+                ],
+                "published_at_ms": 1_791_352_493_388u64,
+                "seal_key": SEAL_KEY_V5,
+                "sig": SIG_V5,
+            })
+        );
+        assert!(record.verify());
+        let back: InstallPresence = serde_json::from_str(&serde_json::to_string(&record).unwrap()).unwrap();
+        assert_eq!(back, record);
+        assert!(back.verify());
+        // v4's layout plus one field: 12.
+        assert_eq!(record.signed_material().split(FIELD_SEP).count(), 12);
+    }
+
+    #[test]
+    fn the_seal_key_is_signed_and_only_a_v5_record_has_one() {
+        let record = vector_v5_record();
+        let mut swapped = record.clone();
+        swapped.seal_key = Some(BASE64.encode([7u8; SEAL_KEY_BYTES]));
+        assert!(swapped.in_bounds() && !swapped.verify(), "a key the instance did not sign");
+        let mut removed = record.clone();
+        removed.seal_key = None;
+        assert!(!removed.in_bounds(), "a v5 record has its seal key");
+        let (short, long) = (BASE64.encode([1u8; 31]), BASE64.encode([1u8; 33]));
+        for bad in ["", "not base64!", short.as_str(), long.as_str()] {
+            let mut r = record.clone();
+            r.seal_key = Some(bad.to_string());
+            assert!(!r.in_bounds(), "{bad:?}");
+        }
+        for v in [PRESENCE_VERSION_V1, PRESENCE_VERSION, PRESENCE_VERSION_GOODBYE, PRESENCE_VERSION_LINES] {
+            let r = InstallPresence::sign_version(v, &seed(), "narko", "stable", "", "1", 1, [agent("AgentY", "host")], 1).unwrap();
+            assert_eq!(r.seal_key, None, "v{v} has no seal key");
+            let mut forged = r.clone();
+            forged.seal_key = Some(SEAL_KEY_V5.to_string());
+            assert!(!forged.in_bounds(), "v{v} can't carry a key its signature doesn't cover");
+        }
+        let mut goodbye = record.clone();
+        goodbye.gone = true;
+        assert!(!goodbye.in_bounds(), "the goodbye is v3");
     }
 
     #[test]
