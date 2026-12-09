@@ -355,6 +355,11 @@ fn register_drone_aware(engine: &Arc<WshRpcEngine>, handle: &ChatHandle, state: 
             let me = person(&ctx)?;
             // A drone must exist, and is known by its own name.
             cmd.member = super::chat_drones::checked_member(&st, cmd.member)?;
+            // In a conversation another machine keeps, that machine decides: it is asked, and the copy follows.
+            if let Some(home) = st.mstore.chat_home(&cmd.conversation).map_err(shown)? {
+                let asked = super::chat_lan::members_in_copy(&st, &h, &home, &cmd.conversation, super::chat_lan::MemberChange::Add(cmd.member)).await.map_err(shown)?;
+                return asked.ok_or_else(|| "that conversation is not there any more".to_string());
+            }
             h.add_member(&me, cmd).map_err(shown)
         }
     });
@@ -454,9 +459,17 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
         }
     });
     let h = handle;
+    let st = state.clone();
     engine.register_typed(COMMAND_CHAT_REMOVEMEMBER, move |cmd: CommandChatRemoveMemberData, ctx| {
         let h = h.clone();
-        async move { h.remove_member(&person(&ctx)?, cmd).map_err(shown) }
+        let st = st.clone();
+        async move {
+            let me = person(&ctx)?;
+            if let Some(home) = st.mstore.chat_home(&cmd.conversation).map_err(shown)? {
+                return super::chat_lan::members_in_copy(&st, &h, &home, &cmd.conversation, super::chat_lan::MemberChange::Remove(cmd.principal)).await.map_err(shown);
+            }
+            h.remove_member(&me, cmd).map_err(shown)
+        }
     });
 }
 

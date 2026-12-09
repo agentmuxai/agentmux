@@ -74,6 +74,16 @@ pub enum WireChange {
     React { emoji: String, on: bool },
 }
 
+/// Who is in a conversation, changed by one of its members from a machine that only holds a copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WireMembers {
+    /// Add this person (named by LAN person id).
+    Add { person: String, #[serde(default)] name: String },
+    /// Take this person out; the asker's own id is leaving.
+    Remove { person: String },
+}
+
 /// What one install sends another: sealed, in the body of `POST /agentmux/chat/lan`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -91,12 +101,15 @@ pub enum WireOp {
     Change { v: u32, conversation: String, message: String, change: WireChange },
     /// From a home: `by` changed this message. `by` is read as the person the home says; a copy never takes it for the local person.
     Changed { v: u32, conversation: String, message: String, by: String, change: WireChange },
+    /// From a member's install to the home: add a person to the conversation, or take one out (or leave), as me. The home's own rules say
+    /// whether I may; its answer carries the conversation as it is then.
+    Members { v: u32, conversation: String, change: WireMembers },
 }
 
 impl WireOp {
     pub fn version(&self) -> u32 {
         match self {
-            Self::Conv { v, .. } | Self::Msg { v, .. } | Self::Post { v, .. } | Self::Sync { v, .. } | Self::Change { v, .. } | Self::Changed { v, .. } => *v,
+            Self::Conv { v, .. } | Self::Msg { v, .. } | Self::Post { v, .. } | Self::Sync { v, .. } | Self::Change { v, .. } | Self::Changed { v, .. } | Self::Members { v, .. } => *v,
         }
     }
 }
@@ -225,6 +238,16 @@ mod tests {
         assert!(other.to_local("", "").is_none());
         assert!(other.to_wire(&ChatPrincipal { kind: ChatPrincipalKind::Agent, id: "jory".into(), name: String::new() }).is_none());
         assert!(other.to_wire(&ChatPrincipal { kind: ChatPrincipalKind::Person, id: "someone".into(), name: String::new() }).is_none());
+    }
+
+    #[test]
+    fn a_member_change_round_trips_and_names_what_it_does() {
+        let op = WireOp::Members { v: WIRE_VERSION, conversation: "c".into(), change: WireMembers::Add { person: "loc:cccc".into(), name: "Cy".into() } };
+        let text = serde_json::to_string(&op).unwrap();
+        assert!(text.contains("\"op\":\"members\"") && text.contains("\"kind\":\"add\""));
+        assert_eq!(serde_json::from_str::<WireOp>(&text).unwrap(), op);
+        assert_eq!(op.version(), WIRE_VERSION);
+        assert!(serde_json::from_str::<WireOp>("{\"op\":\"members\",\"v\":1,\"conversation\":\"c\",\"change\":{\"kind\":\"promote\",\"person\":\"x\"}}").is_err());
     }
 
     #[test]

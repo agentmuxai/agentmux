@@ -184,7 +184,11 @@ What the first LAN build guarantees, and what it leaves for 10b and 10c.
   shared conversation. At the home it is done and the machines that hold a copy are told by whom. In a copy, the home is asked
   first and the change is made here only when it took it, so the two never differ; a home that does not answer is an error to
   read, not a change that waits. A copy never takes a change in the local person's name from its home.
-- **Not yet (10c, later parts):** a member changing who is in a copy (only the home does); a direct message without a home (a direct message has its starter as home
+- **Changing who is in it (10c).** A member of a copy adds a person, takes one out, or leaves, as at the home: the home is asked, under its
+  own rules (a group's member adds and leaves; a channel's owner adds and removes), and only for a person it can seal to (a code
+  pairing). It answers with the conversation as it is then, which the copy takes; the machines that hold a copy are told who is in it, and
+  a person taken out learns they are out. Only people are in a shared conversation, so nothing else is named.
+- **Not yet (10c, later parts):** a direct message without a home (a direct message has its starter as home
   for now); attachments over the LAN (they are not sent); proposing a new home.
 
 ### 3.5 Agents in chat (cost and loops)
