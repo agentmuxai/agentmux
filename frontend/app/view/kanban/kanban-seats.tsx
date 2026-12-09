@@ -9,6 +9,7 @@
 import { createMemo, createSignal, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
 
 import { Select, type SelectOption } from "@/app/element/ui";
+import { t as tr } from "@/app/i18n/i18n";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { leadName, seatsByAgent } from "@/app/agent-model/seat-format";
 import { watchAgentList } from "@/app/view/agent/use-agent-list";
@@ -98,11 +99,11 @@ export function reportsToOptions(index: KanbanSeatIndex): SelectOption[] {
     const seats = [...index.byUid.values()];
     const leads = new Map<string, string>();
     for (const s of seats) if (s.lead) leads.set(s.lead.id, leadName(s.lead));
-    const options: SelectOption[] = [{ value: "", label: "Reports to anyone" }];
+    const options: SelectOption[] = [{ value: "", label: tr("kanbanBoard.seats.anyone") }];
     if (seats.some((s) => s.lead == null))
-        options.push({ value: REPORTS_TO_OPERATOR, label: "Reports to the operator" });
+        options.push({ value: REPORTS_TO_OPERATOR, label: tr("kanbanBoard.seats.operator") });
     const byName = [...leads.entries()].sort((a, b) => a[1].localeCompare(b[1], undefined, { sensitivity: "base" }));
-    for (const [id, name] of byName) options.push({ value: `lead:${id}`, label: `Reports to ${name}` });
+    for (const [id, name] of byName) options.push({ value: `lead:${id}`, label: tr("kanbanBoard.seats.lead", { name }) });
     return options;
 }
 
@@ -113,7 +114,7 @@ export function ReportsToSelect(props: { value: string; onChange: (v: string) =>
         const list = reportsToOptions(index());
         // A lead no one reports to any more stays listed while it is chosen.
         if (props.value && !list.some((o) => o.value === props.value)) {
-            list.push({ value: props.value, label: "Reports to an agent no longer leading" });
+            list.push({ value: props.value, label: tr("kanbanBoard.seats.formerLead") });
         }
         return list;
     });
@@ -121,7 +122,7 @@ export function ReportsToSelect(props: { value: string; onChange: (v: string) =>
         <Show when={index().byUid.size > 0 || props.value}>
             <Select
                 density="compact"
-                ariaLabel="Reports to"
+                ariaLabel={tr("kanbanBoard.seats.label")}
                 class="kanban-toolbar__reports"
                 value={props.value}
                 onChange={props.onChange}
