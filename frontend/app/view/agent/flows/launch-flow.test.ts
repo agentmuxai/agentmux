@@ -78,7 +78,7 @@ vi.mock("@/app/store/global", () => ({
 }));
 
 import { beginAgentOpen, finishAgentOpen, openTraceEnv, resetAgentOpenTracesForTests } from "../open-trace";
-import { runLaunchFlow } from "./launch-flow";
+import { RUNTIME_CHECK_ATTEMPTS, RUNTIME_CHECK_RETRY_MS, runLaunchFlow } from "./launch-flow";
 
 const claude = {
     id: "claude",
@@ -596,6 +596,54 @@ describe("runLaunchFlow — a container agent has no host CLI", () => {
         const result = await runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn() });
         expect(result).toBe("fatal");
         expect(hub.resolveCli).not.toHaveBeenCalled();
+    });
+
+    // The pane that read "Working…" for ever: a restart re-created the containers, the daemon answered the
+    // availability probe after its timeout, and the launch took that silence for "no runtime" and ended fatal,
+    // which leaves the pane not ready for good.
+    describe("a runtime check that gets no answer", () => {
+        const noAnswer = { status: "unavailable", probeFailed: true };
+
+        beforeEach(() => {
+            vi.useFakeTimers();
+        });
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        it("is not taken for a missing runtime: the launch goes on and starts the container", async () => {
+            hub.getCapability.mockReturnValue(noAnswer);
+            const log = vi.fn();
+            const run = runLaunchFlow({ blockId: "block-1", provider: claude, log, authEnv: {} });
+            await vi.advanceTimersByTimeAsync(RUNTIME_CHECK_RETRY_MS * RUNTIME_CHECK_ATTEMPTS);
+            const result = await run;
+
+            expect(result).toBe("success");
+            expect(hub.ensureCapability).toHaveBeenCalledTimes(RUNTIME_CHECK_ATTEMPTS);
+            expect(hub.agentInput).toHaveBeenCalledTimes(1);
+            expect(log).toHaveBeenCalledWith("docker", expect.stringContaining("could not confirm"), "warn");
+            expect(log).not.toHaveBeenCalledWith("docker", "Container runtime not found", "error");
+        });
+
+        it("is asked again, and the answer of the second ask decides", async () => {
+            hub.getCapability.mockReturnValueOnce(noAnswer).mockReturnValue({ status: "available" });
+            const log = vi.fn();
+            const run = runLaunchFlow({ blockId: "block-1", provider: claude, log, authEnv: {} });
+            await vi.advanceTimersByTimeAsync(RUNTIME_CHECK_RETRY_MS);
+
+            expect(await run).toBe("success");
+            expect(hub.ensureCapability).toHaveBeenCalledTimes(2);
+            expect(log).toHaveBeenCalledWith("docker", "container runtime available");
+        });
+
+        it("a second ask that is answered with a no is still fatal", async () => {
+            hub.getCapability.mockReturnValueOnce(noAnswer).mockReturnValue({ status: "unavailable", probeFailed: false });
+            const run = runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn() });
+            await vi.advanceTimersByTimeAsync(RUNTIME_CHECK_RETRY_MS);
+
+            expect(await run).toBe("fatal");
+            expect(hub.agentInput).not.toHaveBeenCalled();
+        });
     });
 });
 

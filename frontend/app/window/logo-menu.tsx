@@ -16,6 +16,7 @@ import { FlyoutMenu } from "@/app/element/flyoutmenu";
 import type { JSX } from "solid-js";
 import { closeLogoMenu, createLogoMenu, type LogoMenuProps } from "./logo-menu-state";
 import "./logo-menu.scss";
+import { t } from "@/app/i18n/i18n";
 
 export { closeLogoMenu };
 
@@ -32,7 +33,7 @@ export function LogoMenu(props: LogoMenuProps): JSX.Element {
         >
             <button
                 class="logo-menu-btn"
-                title="Menu"
+                title={t("logoMenu.title")}
                 data-drag-region="false"
             >
                 {/*

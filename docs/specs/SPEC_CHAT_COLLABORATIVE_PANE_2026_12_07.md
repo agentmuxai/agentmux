@@ -214,6 +214,21 @@ What the first LAN build guarantees, and what it leaves for 10b and 10c.
   are not sent.
 - **Not yet (10c, later parts):** proposing a new home (after beta).
 
+#### 3.4.5 The cloud tier, the part that needs no route (PR 12a)
+
+A teammate on another network is reached on the cloud tier. What this PR builds is what holds whichever route carries the message; the
+route itself, and the person-id mapping with People, come with the next parts. It guarantees:
+
+- **Only an active pair.** A message is sealed for, or taken from, a person only while they are an active pair in People (both accepted,
+  neither blocked, both accounts enabled), at the install pinned for them. It is checked at send and again on arrival.
+- **Keys are pinned, and change only through People.** A key is pinned when a pair first appears. A different key in a later list is not
+  taken: the conversation says once that the key changed, and only People's verified re-pin replaces it.
+- **Chat's own seal.** A message is sealed to the teammate's install under a domain of its own, so a message sealed for another use
+  (the LAN's, a file's) does not open here. The sealed bytes carry the message id and the body padded to a size bucket.
+- **Replays.** A message id seen within ten minutes is refused; older ones are covered by the store's own message ids.
+- **Size.** A message over what the relay carries is refused with the limit stated. No files are sent over the cloud.
+- **When a pair ends,** the cloud tier with that person ends at once, and nothing held to go to them is delivered afterwards.
+
 ### 3.5 Agents in chat (cost and loops)
 
 - An agent sees a conversation only through an explicit read (`Chat read`) or because a message **addressed** it (a

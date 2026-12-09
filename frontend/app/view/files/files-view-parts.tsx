@@ -189,7 +189,7 @@ function FilesList({ v }: { v: FilesViewParts }): JSX.Element {
             class="files-list"
             style={fv.columns.vars()}
             role="grid"
-            aria-label="Files"
+            aria-label={t("filesView.listAria")}
             aria-multiselectable="true"
             aria-rowcount={win.entries().length + 1}
             aria-activedescendant={win.focusIndex() >= 0 ? `files-${model.blockId}-row-${win.focusIndex()}` : undefined}
@@ -281,11 +281,10 @@ function FilesNotices({ v }: { v: FilesViewParts }): JSX.Element {
             <Match when={model.phase() === "gated"}>
                 <div class="files-notice" role="status">
                     <p>
-                        macOS will ask to let AgentMux open your {placeLabel(model.path())} folder. That's so it can show
-                        what's inside. It asks again after each AgentMux update.
+                        {t("filesView.gated", { place: placeLabel(model.path()) })}
                     </p>
                     <Button class="files-button" onClick={() => void model.navigate(model.path(), { push: false, consented: true })}>
-                        Open {placeLabel(model.path())}
+                        {t("filesView.openPlace", { place: placeLabel(model.path()) })}
                     </Button>
                 </div>
             </Match>
@@ -293,8 +292,8 @@ function FilesNotices({ v }: { v: FilesViewParts }): JSX.Element {
                 <Show when={model.slow()}>
                     <div class="files-notice" role="status">
                         {model.protectedPlace(model.path())
-                            ? "Waiting for you to answer macOS's prompt…"
-                            : "Loading…"}
+                            ? t("filesView.waitingMac")
+                            : t("filesView.loading")}
                     </div>
                 </Show>
             </Match>
@@ -302,7 +301,7 @@ function FilesNotices({ v }: { v: FilesViewParts }): JSX.Element {
                 <div class="files-notice files-notice-error" role="alert">
                     <p>{errorMessage(model.error()?.kind, model.error()?.message, placeLabel(model.path()))}</p>
                     <Button class="files-button" onClick={() => model.refresh()}>
-                        Try again
+                        {t("hexViewer.retry")}
                     </Button>
                 </div>
             </Match>
@@ -329,15 +328,15 @@ function FilesNotices({ v }: { v: FilesViewParts }): JSX.Element {
 export function errorMessage(kind: string | undefined, message: string | undefined, place: string): string {
     switch (kind) {
         case "not_found":
-            return "This folder doesn't exist any more.";
+            return t("filesView.err.notFound");
         case "not_a_directory":
-            return "This is a file, not a folder.";
+            return t("filesView.err.notDir");
         case "permission_denied":
-            return "You don't have permission to open this folder.";
+            return t("filesView.err.denied");
         case "os_blocked":
-            return `macOS blocked AgentMux from reading ${place}. Open System Settings → Privacy & Security → Files & Folders, turn AgentMux on, then try again.`;
+            return t("filesView.err.osBlocked", { place });
         default:
-            return `Couldn't open this folder: ${message ?? "unknown error"}`;
+            return t("filesView.err.generic", { message: message ?? t("filesView.err.unknown") });
     }
 }
 

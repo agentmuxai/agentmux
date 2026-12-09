@@ -144,6 +144,46 @@ async function boundAccountDir(agentDefinitionId: string, providerId: string): P
     return { accountId };
 }
 
+/** How many times a container agent's launch asks whether the container runtime is up, and the wait between asks. */
+export const RUNTIME_CHECK_ATTEMPTS = 2;
+export const RUNTIME_CHECK_RETRY_MS = 2000;
+
+/**
+ * Whether the container runtime is up, for a container agent's launch (`containerRuntimeMissing` acts on it). A probe that got no answer is not a "no": a
+ * restart that re-creates the containers keeps the daemon busy for longer than the probe's timeout, and a "no" there
+ * ended the launch as fatal, which leaves the pane on a "Working…" row that never clears. So an unanswered probe is
+ * asked again, and after the last attempt it is `unknown`, which the launch goes on from (the backend starts the
+ * container with the first message and says so if it cannot). Only the daemon's own "not available" is `missing`.
+ */
+async function probeContainerRuntime(log: LogFn): Promise<"available" | "missing" | "unknown"> {
+    for (let attempt = 1; attempt <= RUNTIME_CHECK_ATTEMPTS; attempt++) {
+        await ensureCapability("docker", { force: true });
+        const docker = getCapability("docker");
+        if (docker.status === "available") return "available";
+        if (!docker.probeFailed) return "missing";
+        log("docker", `container runtime check ${attempt} of ${RUNTIME_CHECK_ATTEMPTS} got no answer`, "warn");
+        if (attempt < RUNTIME_CHECK_ATTEMPTS) await new Promise((resolve) => setTimeout(resolve, RUNTIME_CHECK_RETRY_MS));
+    }
+    return "unknown";
+}
+
+/** Phase 0 for a container agent: true when the launch must stop (the runtime is missing), after saying so. */
+async function containerRuntimeMissing(log: LogFn, setPhase: (phase: LaunchPhase | null) => void): Promise<boolean> {
+    const docker = await probeContainerRuntime(log);
+    if (docker === "available") {
+        log("docker", "container runtime available");
+        return false;
+    }
+    if (docker === "unknown") {
+        log("docker", "could not confirm the container runtime in time; continuing, the first message will start the container", "warn");
+        return false;
+    }
+    log("docker", "Container runtime not found", "error");
+    log("docker", "Container agents require a compatible container runtime (e.g. Docker) to run.", "error");
+    setPhase({ kind: "failed", reason: "container runtime not found" });
+    return true;
+}
+
 /** Phase 1's request: say what is about to happen, listen for install progress, and send ResolveCli. */
 function beginCliResolve(
     blockId: string,
@@ -247,15 +287,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
 
     if (isContainerAgentMode(agentMode)) {
         log("docker", "container agent — checking for container runtime...");
-        await ensureCapability("docker", { force: true });
-        const docker = getCapability("docker");
-        if (docker.status !== "available") {
-            log("docker", "Container runtime not found", "error");
-            log("docker", "Container agents require a compatible container runtime (e.g. Docker) to run.", "error");
-            setPhase({ kind: "failed", reason: "container runtime not found" });
-            return "fatal";
-        }
-        log("docker", "container runtime available");
+        if (await containerRuntimeMissing(log, setPhase)) return "fatal";
     }
 
     // A container agent's CLI is installed inside its container on the first

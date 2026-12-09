@@ -21,6 +21,7 @@ import { createFileBytes } from "../file-bytes";
 import { ViewerBar, type ViewerBarProps } from "../viewer-bar";
 import { formatRate } from "./av-controls";
 import { createAvPlayback } from "./av-playback";
+import { t } from "@/app/i18n/i18n";
 
 export interface AvViewerProps {
     path: string;
@@ -69,17 +70,17 @@ export function AvViewer(props: AvViewerProps): JSX.Element {
                             icon="repeat"
                             density="compact"
                             pressed={loop()}
-                            label={loop() ? "Looping (L to stop)" : "Loop (L)"}
+                            label={loop() ? t("editorAv.looping") : t("editorAv.loop")}
                             onClick={() => act("loop")}
                         />
-                        <IconButton icon="backward" density="compact" label="Slower (<)" onClick={() => act("slower")} />
-                        <Button density="compact" title="Normal speed" pressed={rate() === 1} onClick={() => setRate(1)}>
+                        <IconButton icon="backward" density="compact" label={t("editorAv.slower")} onClick={() => act("slower")} />
+                        <Button density="compact" title={t("editorAv.normal")} pressed={rate() === 1} onClick={() => setRate(1)}>
                             {formatRate(rate())}
                         </Button>
-                        <IconButton icon="forward" density="compact" label="Faster (>)" onClick={() => act("faster")} />
+                        <IconButton icon="forward" density="compact" label={t("editorAv.faster")} onClick={() => act("faster")} />
                         <Show when={!isAudio()}>
-                            <IconButton icon="angle-left" density="compact" label="Back one frame (,)" onClick={() => act("frame-back")} />
-                            <IconButton icon="angle-right" density="compact" label="Forward one frame (.)" onClick={() => act("frame-forward")} />
+                            <IconButton icon="angle-left" density="compact" label={t("editorAv.frameBack")} onClick={() => act("frame-back")} />
+                            <IconButton icon="angle-right" density="compact" label={t("editorAv.frameForward")} onClick={() => act("frame-forward")} />
                         </Show>
                     </>
                 }
@@ -91,7 +92,7 @@ export function AvViewer(props: AvViewerProps): JSX.Element {
                     </div>
                 </Show>
                 <Show when={!bytes.error() && !bytes.url()}>
-                    <div class="editor-viewer-message">Loading…</div>
+                    <div class="editor-viewer-message">{t("editorAv.loading")}</div>
                 </Show>
                 <Show when={!bytes.error() && bytes.url()}>
                     <Show
@@ -106,7 +107,7 @@ export function AvViewer(props: AvViewerProps): JSX.Element {
                                 controlslist={NATIVE_PLAYER_CONTROLS_LIST}
                                 preload="metadata"
                                 onLoadedData={(e) => loaded(e.currentTarget)}
-                                onError={(e) => bytes.setError(`Couldn't play the video: ${describeMediaError(e.currentTarget)}`)}
+                                onError={(e) => bytes.setError(t("editorAv.videoFailed", { reason: describeMediaError(e.currentTarget) }))}
                             />
                         }
                     >
@@ -119,7 +120,7 @@ export function AvViewer(props: AvViewerProps): JSX.Element {
                             controlslist={NATIVE_PLAYER_CONTROLS_LIST}
                             preload="metadata"
                             onLoadedData={(e) => loaded(e.currentTarget)}
-                            onError={(e) => bytes.setError(`Couldn't play the audio: ${describeMediaError(e.currentTarget)}`)}
+                            onError={(e) => bytes.setError(t("editorAv.audioFailed", { reason: describeMediaError(e.currentTarget) }))}
                         />
                     </Show>
                 </Show>

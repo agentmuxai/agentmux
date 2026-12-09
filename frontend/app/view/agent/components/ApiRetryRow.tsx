@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { Button } from "@/app/element/ui";
 import { Show, createSignal, onCleanup, type JSX } from "solid-js";
 import type { ApiRetryView } from "../hooks/useApiRetryState";
@@ -39,7 +40,7 @@ export function ApiRetryRow(props: { retry: ApiRetryView | null; onStop: () => v
                     <div class="agent-api-retry" role="status">
                         <span class="agent-api-retry-text">{apiRetryText(retry(), now())}</span>
                         <Button density="compact" icon="stop" onClick={() => props.onStop()}>
-                            Stop
+                            {t("apiRetry.stop")}
                         </Button>
                     </div>
                 );

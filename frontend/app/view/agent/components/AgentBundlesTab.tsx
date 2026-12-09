@@ -14,6 +14,7 @@
 
 import { createResource, createSignal, Show, type JSX } from "solid-js";
 import { Button, CloseButton } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { openMemory } from "@/app/store/section-panes";
@@ -58,15 +59,15 @@ export const AgentBundlesTab = (props: AgentBundlesTabProps): JSX.Element => {
         }
     };
 
+    // One sentence with the link inside it: a translator can move the link, the text on either side stays whole.
+    const editedIn = () => t("agentBundlesTab.editedIn", { link: "\u0000" }).split("\u0000");
+
     return (
         <div class="agent-primitive-modal-detail">
             <div class="agent-primitive-modal-readonly">
-                <span class="agent-primitive-modal-field-label">Bundles</span>
+                <span class="agent-primitive-modal-field-label">{t("agentBundlesTab.title")}</span>
                 <p class="agent-primitive-modal-global-note">
-                    What this agent starts with, in order. Each bundle's instructions go into its startup file
-                    after Global Memory, and its skills are added. When two bundles name the same skill, the first
-                    wins. MCP servers aren't part of a bundle: bind them in Connectors. Changes apply from the next
-                    launch.
+                    {t("agentBundlesTab.intro")}
                 </p>
                 <Show when={error()}>
                     <div class="agent-primitive-modal-error">{error()}</div>
@@ -79,7 +80,7 @@ export const AgentBundlesTab = (props: AgentBundlesTabProps): JSX.Element => {
                     testId="agent-bundles-tab-list"
                 />
                 <p class="agent-primitive-modal-global-note">
-                    Bundles are edited in{" "}
+                    {editedIn()[0]}
                     <Button
                         tone="quiet"
                         density="compact"
@@ -88,14 +89,14 @@ export const AgentBundlesTab = (props: AgentBundlesTabProps): JSX.Element => {
                             void openMemory("bundles");
                         }}
                     >
-                        Memory → Bundles
+                        {t("agentBundlesTab.memoryBundles")}
                     </Button>
-                    . A change there reaches every agent using the bundle.
+                    {editedIn()[1]}
                 </p>
                 <Show when={props.onClose}>
                     {(close) => (
                         <div class="agent-primitive-modal-actions">
-                            <CloseButton text="Close" onClick={() => close()()} />
+                            <CloseButton text={t("agentBundlesTab.close")} onClick={() => close()()} />
                         </div>
                     )}
                 </Show>

@@ -31,6 +31,19 @@
         }
     }
 
+    // A pane's loading cover shows the mark solid and still: its normal colours, no turn, no pulse, no ghost opacity.
+    // The longer selector beats the mixin's per-rect `:nth-of-type` rules whatever the order.
+    &.is-still svg {
+        opacity: 1;
+        overflow: hidden;
+
+        rect,
+        rect:nth-of-type(n) {
+            animation: none;
+            will-change: auto;
+        }
+    }
+
     &.is-fading {
         opacity: 0;
         transition: opacity var(--duration-base) var(--ease-out);

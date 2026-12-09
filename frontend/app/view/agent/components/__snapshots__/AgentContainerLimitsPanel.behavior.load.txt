@@ -4,9 +4,7 @@ GetContainerLimitsCommand {"agent_id":"agent-1"}
   <div class="agent-primitive-modal-detail agent-container-limits-panel" data-testid="agent-container-limits-panel">
     <div class="agent-primitive-modal-readonly">
       <p class="agent-primitive-modal-global-note">
-        "How much of Docker's memory and CPU"
-        "Claude"
-        "'s container may use. A change reaches the running container at once; nothing restarts."
+        "How much of Docker's memory and CPU Claude's container may use. A change reaches the running container at once; nothing restarts."
       <div data-stand="Field" data-label="Memory" data-layout="stacked">
         <div class="agent-container-limits-row">
           <select data-stand="Select" data-value="auto" disabled="" data-testid="container-limits-memory-mode">
@@ -34,9 +32,7 @@ GetContainerLimitsCommand {"agent_id":"agent-1"}
   <div class="agent-primitive-modal-detail agent-container-limits-panel" data-testid="agent-container-limits-panel">
     <div class="agent-primitive-modal-readonly">
       <p class="agent-primitive-modal-global-note">
-        "How much of Docker's memory and CPU"
-        "Claude"
-        "'s container may use. A change reaches the running container at once; nothing restarts."
+        "How much of Docker's memory and CPU Claude's container may use. A change reaches the running container at once; nothing restarts."
       <div data-stand="Field" data-label="Memory" data-layout="stacked">
         <div class="agent-container-limits-row">
           <select data-stand="Select" data-value="custom" data-testid="container-limits-memory-mode">
@@ -75,9 +71,7 @@ GetContainerLimitsCommand {"agent_id":"agent-1"}
   <div class="agent-primitive-modal-detail agent-container-limits-panel" data-testid="agent-container-limits-panel">
     <div class="agent-primitive-modal-readonly">
       <p class="agent-primitive-modal-global-note">
-        "How much of Docker's memory and CPU"
-        "Claude"
-        "'s container may use. A change reaches the running container at once; nothing restarts."
+        "How much of Docker's memory and CPU Claude's container may use. A change reaches the running container at once; nothing restarts."
       <div data-stand="Field" data-label="Memory" data-layout="stacked">
         <div class="agent-container-limits-row">
           <select data-stand="Select" data-value="none" data-testid="container-limits-memory-mode">
@@ -110,9 +104,7 @@ GetContainerLimitsCommand {"agent_id":"agent-1"}
   <div class="agent-primitive-modal-detail agent-container-limits-panel" data-testid="agent-container-limits-panel">
     <div class="agent-primitive-modal-readonly">
       <p class="agent-primitive-modal-global-note">
-        "How much of Docker's memory and CPU"
-        "Claude"
-        "'s container may use. A change reaches the running container at once; nothing restarts."
+        "How much of Docker's memory and CPU Claude's container may use. A change reaches the running container at once; nothing restarts."
       <div data-stand="Field" data-label="Memory" data-layout="stacked">
         <div class="agent-container-limits-row">
           <select data-stand="Select" data-value="auto" data-testid="container-limits-memory-mode">

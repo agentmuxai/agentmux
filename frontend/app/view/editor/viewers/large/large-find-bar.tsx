@@ -12,7 +12,7 @@ import type { LargeFind } from "./large-find-state";
 
 export function LargeFindBar(props: { find: LargeFind }): JSX.Element {
     const f = props.find;
-    const closeButton = () => <CloseButton label="Close find" onClick={f.close} />;
+    const closeButton = () => <CloseButton label={t("editorFind.close")} onClick={f.close} />;
     const idle = () => f.canSearch() && !f.error() && !f.status();
     const onKeyDown = (e: KeyboardEvent) => {
         if (e.key === "Enter") {
@@ -26,13 +26,13 @@ export function LargeFindBar(props: { find: LargeFind }): JSX.Element {
         }
     };
     return (
-        <div class="large-text-find" role="search" aria-label="Find in the file">
+        <div class="large-text-find" role="search" aria-label={t("editorFind.aria")}>
             <FilterInput
                 class="large-text-find-input"
                 value={f.text()}
                 onInput={f.edit}
-                placeholder="Find text"
-                ariaLabel="Find in the file"
+                placeholder={t("editorFind.placeholderText")}
+                ariaLabel={t("editorFind.aria")}
                 inputRef={f.bindInput}
                 onKeyDown={onKeyDown}
                 testId="large-text-find"
@@ -58,8 +58,8 @@ export function LargeFindBar(props: { find: LargeFind }): JSX.Element {
                 >
                     {t("editor.find.regexShort")}
                 </Button>
-                <IconButton icon="chevron-up" density="compact" label={`Previous match (${keyLabel("shift+Enter")})`} disabled={!f.canSearch()} onClick={f.previous} />
-                <IconButton icon="chevron-down" density="compact" label={`Next match (${keyLabel("Enter")})`} disabled={!f.canSearch()} onClick={f.next} />
+                <IconButton icon="chevron-up" density="compact" label={t("editorFind.previous", { key: keyLabel("shift+Enter") })} disabled={!f.canSearch()} onClick={f.previous} />
+                <IconButton icon="chevron-down" density="compact" label={t("editorFind.next", { key: keyLabel("Enter") })} disabled={!f.canSearch()} onClick={f.next} />
                 {/* Nothing to say yet: the close button travels with the arrows, so a narrow strip never leaves it alone. */}
                 <Show when={idle()}>{closeButton()}</Show>
             </div>
@@ -69,9 +69,9 @@ export function LargeFindBar(props: { find: LargeFind }): JSX.Element {
                         class="large-text-find-status"
                         role="status"
                         classList={{ "large-text-find-error": !!f.error() }}
-                        {...tip(`Find (${keyLabel("mod+f")})`)}
+                        {...tip(t("editorFind.tip", { key: keyLabel("mod+f") }))}
                     >
-                        <Show when={f.canSearch()} fallback="A file dropped in has no path on disk to search">
+                        <Show when={f.canSearch()} fallback={t("editorFind.noPath")}>
                             {f.error() || f.status()}
                         </Show>
                     </span>

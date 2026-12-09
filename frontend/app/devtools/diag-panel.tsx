@@ -34,6 +34,7 @@ import { shortcutFor } from "@/app/keybindings";
 import { Z_DEV_DIAGNOSTICS } from "@/app/zindex";
 import { TextInput } from "@/app/element/ui";
 import { ageMs, createDiagPanel, type DiagPanelState } from "./diag-panel-state";
+import { t } from "@/app/i18n/i18n";
 
 /** The title and the count of dispatches recorded. */
 function DiagHeader(props: { s: DiagPanelState }): JSX.Element {
@@ -48,10 +49,10 @@ function DiagHeader(props: { s: DiagPanelState }): JSX.Element {
             }}
         >
             <div style={{ "font-weight": "bold", color: "#7af" }}>
-                🔬 Reducer Dispatch Ring
+                {t("devDiag.title")}
             </div>
             <span style={{ color: "#777" }}>
-                ({s.totalDispatches()} total — {shortcutFor("dev:diagnostics")})
+                {t("devDiag.total", { total: String(s.totalDispatches()), shortcut: shortcutFor("dev:diagnostics") })}
             </span>
         </div>
     );
@@ -82,14 +83,14 @@ function DiagFilters(props: { s: DiagPanelState }): JSX.Element {
                     "font-size": "inherit",
                 }}
             >
-                <option value="">all slices</option>
+                <option value="">{t("devDiag.allSlices")}</option>
                 <For each={s.availableSlices()}>
                     {(s) => <option value={s}>{s}</option>}
                 </For>
             </select>
             <TextInput
                 variant="plain"
-                placeholder="filter by key…"
+                placeholder={t("devDiag.filterPlaceholder")}
                 value={s.keyFilter()}
                 onInput={(e) => s.setKeyFilter(e.currentTarget.value)}
                 style={{
@@ -103,8 +104,8 @@ function DiagFilters(props: { s: DiagPanelState }): JSX.Element {
                     "font-size": "inherit",
                 }}
             />
-            <Button density="compact" onClick={() => __resetDispatchLog()} title="Wipe the dispatch ring (dev only)">
-                clear
+            <Button density="compact" onClick={() => __resetDispatchLog()} title={t("devDiag.clearTitle")}>
+                {t("devDiag.clear")}
             </Button>
         </div>
     );
@@ -127,8 +128,8 @@ function DiagRows(props: { s: DiagPanelState }): JSX.Element {
                 fallback={
                     <div style={{ color: "#888", "padding": "8px" }}>
                         {s.totalDispatches() === 0
-                            ? "No dispatches recorded yet."
-                            : "No matches for the current filter."}
+                            ? t("devDiag.empty")
+                            : t("devDiag.noMatches")}
                     </div>
                 }
             >
@@ -140,12 +141,12 @@ function DiagRows(props: { s: DiagPanelState }): JSX.Element {
                 >
                     <thead>
                         <tr style={{ color: "#888" }}>
-                            <th style={hdrStyle}>age</th>
-                            <th style={hdrStyle}>slice</th>
-                            <th style={hdrStyle}>key</th>
-                            <th style={hdrStyle}>command</th>
-                            <th style={hdrStyle}>source</th>
-                            <th style={hdrStyle}>events</th>
+                            <th style={hdrStyle}>{t("devDiag.col.age")}</th>
+                            <th style={hdrStyle}>{t("devDiag.col.slice")}</th>
+                            <th style={hdrStyle}>{t("devDiag.col.key")}</th>
+                            <th style={hdrStyle}>{t("devDiag.col.command")}</th>
+                            <th style={hdrStyle}>{t("devDiag.col.source")}</th>
+                            <th style={hdrStyle}>{t("devDiag.col.events")}</th>
                         </tr>
                     </thead>
                     <tbody>

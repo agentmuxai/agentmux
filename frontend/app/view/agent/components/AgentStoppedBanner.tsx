@@ -9,6 +9,7 @@
  * so the banner goes away when the start lands.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { createSignal, Show, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -58,7 +59,7 @@ export const AgentStoppedBanner = (props: AgentStoppedBannerProps): JSX.Element 
         <Show when={isAgentStopped(props.block) && props.agentId}>
             <div class="agent-stopped-banner" role="status">
                 <span class="agent-stopped-label">
-                    This agent is stopped. Its conversation is kept; Start runs it again from where it left off.
+                    {t("agentStopped.label")}
                 </span>
                 <Show when={refused()}>
                     <span class="agent-stopped-refused" role="alert">
@@ -70,9 +71,9 @@ export const AgentStoppedBanner = (props: AgentStoppedBannerProps): JSX.Element 
                     density="compact"
                     busy={busy()}
                     onClick={() => onStart()}
-                    title="Start this agent and resume its session"
+                    title={t("agentStopped.startTip")}
                 >
-                    Start
+                    {t("agentStopped.start")}
                 </Button>
             </div>
         </Show>

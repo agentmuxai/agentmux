@@ -7,31 +7,33 @@ import { For, Show, type JSX } from "solid-js";
 import { Button, CloseButton } from "@/app/element/ui";
 import { tip } from "@/app/element/tip";
 import type { BrowserViewModel } from "./browser-model";
+import { t } from "@/app/i18n/i18n";
+import { Rich } from "@/app/i18n/rich";
 
 export function BrowserPopupNotes(props: { model: BrowserViewModel }): JSX.Element {
     const model = props.model;
     return (
         <>
             <Show when={model.popupWindowsAtom().length > 0}>
-                <div class="browser-popup-windows" role="list" aria-label="Popup windows">
+                <div class="browser-popup-windows" role="list" aria-label={t("browserPopups.listAria")}>
                     <For each={model.popupWindowsAtom()}>
                         {(w) => (
                             <div class="browser-popup-window" role="listitem">
                                 <i class="fa-solid fa-window-restore" aria-hidden="true" />
                                 <span class="browser-popup-window-url" {...tip(w.url)}>
-                                    Popup window: {w.url}
+                                    {t("browserPopups.popup", { url: w.url })}
                                 </span>
                                 <Button
                                     density="compact"
-                                    title="Bring this popup window to the front"
+                                    title={t("browserPopups.showTip")}
                                     onClick={() => model.showPopup(w.id).catch(() => {})}
                                 >
-                                    Show
+                                    {t("browserPopups.show")}
                                 </Button>
                                 <CloseButton
                                     size="sm"
-                                    text="Close"
-                                    title="Close this popup window"
+                                    text={t("browserPopups.close")}
+                                    title={t("browserPopups.closeTip")}
                                     onClick={() => model.closePopup(w.id).catch(() => {})}
                                 />
                             </div>
@@ -44,7 +46,7 @@ export function BrowserPopupNotes(props: { model: BrowserViewModel }): JSX.Eleme
                     <div class="browser-popup-from" role="note">
                         <i class="fa-solid fa-window-restore" aria-hidden="true" />
                         <span>
-                            Popup from <b>{from()}</b>
+                            <Rich k="browserPopups.from" params={{ origin: from() }} />
                         </span>
                     </div>
                 )}

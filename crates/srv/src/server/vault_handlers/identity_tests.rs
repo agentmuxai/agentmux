@@ -186,3 +186,26 @@ async fn c1_a_container_agents_rotation_is_refused_before_the_person_is_asked() 
     assert!(vault::uses::uses().list().iter().all(|u| u.entry_id != id), "nobody was asked");
     assert!(history_of(&state, &id).iter().all(|l| l.actor != "agent:vid-box"));
 }
+
+// A rotation that is missing a part is refused before the person is asked, and nothing is recorded: no identity, no
+// reason, nothing to set, and an entry that isn't there.
+#[tokio::test]
+async fn a_rotation_missing_a_part_is_refused_before_the_person_is_asked() {
+    let (app, state) = setup().await;
+    let token = agent(&state, "vid-rot");
+    let id = login(&app).await;
+    let reason = "rotate the dashboard login";
+    let cases = [
+        (json!({ "id": id, "set": "echo set", "reason": reason }), StatusCode::FORBIDDEN, "needs to know which agent asks"),
+        (json!({ "id": id, "set": "echo set", "auth": keyless("vid-rot") }), StatusCode::BAD_REQUEST, "reason"),
+        (json!({ "id": id, "set": "  ", "reason": reason, "auth": keyless("vid-rot") }), StatusCode::BAD_REQUEST, "rotate needs set"),
+        (json!({ "id": "no-such-entry", "set": "echo set", "reason": reason, "auth": keyless("vid-rot") }), StatusCode::BAD_REQUEST, "no Vault entry"),
+    ];
+    for (body, want_status, want_text) in cases {
+        let (s, out) = call(&app, Some(&token), "/api/v1/vault/rotate", body.clone()).await;
+        assert_eq!(s, want_status, "{body}: {out}");
+        assert!(out["error"].as_str().unwrap_or_default().contains(want_text), "{body}: {out}");
+    }
+    assert!(vault::uses::uses().list().iter().all(|u| u.entry_id != id), "nobody was asked");
+    assert!(history_of(&state, &id).iter().all(|l| l.actor != "agent:vid-rot"));
+}

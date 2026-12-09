@@ -63,6 +63,7 @@ import { useWidgetBarResponsive } from "./use-widget-bar-responsive";
 import { useWidgetDragReorder } from "./use-widget-drag-reorder";
 import { KanbanNeedsBadge, opensKanban } from "@/app/view/kanban/kanban-needs-badge";
 import "./action-widgets.scss";
+import { t } from "@/app/i18n/i18n";
 
 // ── ActionWidget ──────────────────────────────────────────────────────────────
 
@@ -606,7 +607,7 @@ function renderMoreButton(s: BarState, responsive: Responsive): JSX.Element {
             >
                 <i class="fa-solid fa-ellipsis" />
                 <Show when={responsive.showWidgetLabels()}>
-                    <span class="action-widget-more-label">more</span>
+                    <span class="action-widget-more-label">{t("actionWidgets.more")}</span>
                 </Show>
                 <i
                     class={`fa-solid ${s.moreOpen() ? "fa-chevron-up" : "fa-chevron-down"} action-widget-more-chevron`}
@@ -631,7 +632,7 @@ function renderMeasureMirrors(s: BarState, responsive: Responsive): JSX.Element 
                 <Show when={s.moreWidgets().length > 0}>
                     <div class="action-widget-more-btn">
                         <i class="fa-solid fa-ellipsis" />
-                        <span class="action-widget-more-label">more</span>
+                        <span class="action-widget-more-label">{t("actionWidgets.more")}</span>
                         <i class="fa-solid fa-chevron-down action-widget-more-chevron" />
                     </div>
                 </Show>

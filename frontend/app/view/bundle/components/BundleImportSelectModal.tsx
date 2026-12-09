@@ -15,6 +15,8 @@
 import { createSignal, onMount, Show, type JSX } from "solid-js";
 
 import { Button } from "@/element/button";
+import { t } from "@/app/i18n/i18n";
+import { Rich } from "@/app/i18n/rich";
 import { getApi } from "@/util/app-api";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -63,27 +65,27 @@ export const BundleImportSelectModalPanel = (
     return (
         <>
             <header class="modal-panel-header">
-                <h2 class="modal-panel-title">Import Bundle</h2>
+                <h2 class="modal-panel-title">{t("bundleImport.select.title")}</h2>
                 <p class="modal-panel-description">
-                    Pick an Agent Bundle Format (<code>.abf</code>) file to see what's inside before importing.
+                    <Rich k="bundleImport.select.pick" />
                 </p>
             </header>
             <div class="modal-panel-body bundle-import-select-body">
                 <Show when={busy()}>
-                    <div class="bundle-import-select-status">Reading bundle…</div>
+                    <div class="bundle-import-select-status">{t("bundleImport.select.reading")}</div>
                 </Show>
                 <Show when={error()}>
                     <div class="bundle-import-select-error">{error()}</div>
                 </Show>
                 <Show when={!busy() && !awaitingPick()}>
                     <Button onClick={() => void pickAndPreview()} className="green">
-                        Choose a different file
+                        {t("bundleImport.select.another")}
                     </Button>
                 </Show>
             </div>
             <footer class="modal-panel-footer">
                 <Button onClick={() => props.onCancel()} disabled={busy()} data-modal-dismiss>
-                    Cancel
+                    {t("bundleImport.select.cancel")}
                 </Button>
             </footer>
         </>

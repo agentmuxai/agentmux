@@ -15,6 +15,7 @@ import { detectLanguage } from "../agent/components/detectLanguage";
 import { HighlightedCode } from "../agent/components/HighlightedCode";
 import { Button } from "@/app/element/ui";
 import { PREVIEW_TEXT_BYTES, previewFacts, type Preview } from "./files-preview-state";
+import { t } from "@/app/i18n/i18n";
 
 type Kind<K extends Preview["kind"]> = Accessor<Extract<Preview, { kind: K }>>;
 type Open = { onOpen: (entry: FsEntry) => void };
@@ -28,7 +29,7 @@ function FolderCard(props: { p: Kind<"folder"> } & Open): JSX.Element {
             <div class="files-preview-name">{p().entry.name}</div>
             <div class="files-preview-facts">{previewFacts(p().entry)}</div>
             <Button class="files-button" onClick={() => props.onOpen(p().entry)}>
-                Open folder
+                {t("filesPreview.openFolder")}
             </Button>
         </div>
     );
@@ -66,9 +67,9 @@ function TextPreview(props: { p: Kind<"text"> } & Open): JSX.Element {
             </Show>
             <Show when={p().truncated}>
                 <div class="files-preview-more">
-                    Showing the first {formatBytes(PREVIEW_TEXT_BYTES)}.{" "}
+                    {t("filesPreview.showingFirst", { size: formatBytes(PREVIEW_TEXT_BYTES) })}{" "}
                     <Button variant="link" tone="accent" onClick={() => props.onOpen(p().entry)}>
-                        Open the whole file
+                        {t("filesPreview.openWhole")}
                     </Button>
                 </div>
             </Show>
@@ -85,7 +86,7 @@ function AvCard(props: { p: Kind<"av"> } & Open): JSX.Element {
             <div class="files-preview-name">{p().entry.name}</div>
             <div class="files-preview-facts">{previewFacts(p().entry)}</div>
             <Button class="files-button" onClick={() => props.onOpen(p().entry)}>
-                Play in a Media pane
+                {t("filesPreview.playMedia")}
             </Button>
         </div>
     );
@@ -100,10 +101,10 @@ function NoPreviewCard(props: { p: Kind<"binary" | "other"> } & { onOpenWithOs: 
             <div class="files-preview-name">{p().entry.name}</div>
             <div class="files-preview-facts">{previewFacts(p().entry)}</div>
             <div class="files-preview-facts">
-                {p().kind === "binary" ? "No preview: not a text file." : ((p() as { reason?: string }).reason ?? "No preview.")}
+                {p().kind === "binary" ? t("filesPreview.notText") : ((p() as { reason?: string }).reason ?? t("filesPreview.none"))}
             </div>
             <Button class="files-button" onClick={() => props.onOpenWithOs(p().entry)}>
-                Open with default app
+                {t("filesPreview.openDefault")}
             </Button>
         </div>
     );
@@ -115,10 +116,10 @@ export function PreviewBody(props: { preview: Accessor<Preview> } & Open & { onO
     return (
         <Switch>
             <Match when={preview().kind === "none"}>
-                <div class="files-preview-empty">Select a file to preview it.</div>
+                <div class="files-preview-empty">{t("filesPreview.select")}</div>
             </Match>
             <Match when={preview().kind === "loading"}>
-                <div class="files-preview-empty">Loading…</div>
+                <div class="files-preview-empty">{t("filesPreview.loading")}</div>
             </Match>
             <Match when={preview().kind === "folder" && (preview() as Extract<Preview, { kind: "folder" }>)}>
                 {(p) => <FolderCard p={p} onOpen={props.onOpen} />}

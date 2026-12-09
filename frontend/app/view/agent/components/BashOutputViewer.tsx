@@ -13,6 +13,7 @@
  * did while streaming.
  */
 
+import { t } from "@/app/i18n/i18n";
 import clsx from "clsx";
 import { Show, createMemo, type JSX } from "solid-js";
 import { commandDoc } from "../preview-text/docs";
@@ -60,7 +61,7 @@ export const BashOutputViewer = (props: BashOutputViewerProps): JSX.Element => {
 
     return (
         <div class="agent-bash">
-            <Show when={view().hasOutput} fallback={<div class="agent-bash-no-output">No output</div>}>
+            <Show when={view().hasOutput} fallback={<div class="agent-bash-no-output">{t("bashOutput.none")}</div>}>
                 <PreviewLines doc={view().doc} class={clsx("agent-bash-output", { "has-error": view().hasError })} />
             </Show>
             <Show when={view().exitCode !== undefined}>
@@ -70,7 +71,7 @@ export const BashOutputViewer = (props: BashOutputViewerProps): JSX.Element => {
                         "exit-error": view().exitCode !== 0,
                     })}
                 >
-                    Exit code: {view().exitCode}
+                    {t("bashOutput.exitCode", { code: String(view().exitCode) })}
                 </div>
             </Show>
         </div>

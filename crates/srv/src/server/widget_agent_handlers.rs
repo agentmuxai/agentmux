@@ -143,103 +143,94 @@ pub(super) struct InstallBody {
     wait_secs: Option<u64>,
 }
 
-/// `POST /api/v1/widgets/install`: copy the package in and, for a verified agent, file a
-/// sensitive request to install it (answered at once with the request's id; the agent is told as
-/// it goes). Without a verified agent, ask the user and answer when they do (or when the wait
-/// runs out, with the request left for them to answer later in Settings → Widgets).
-pub(super) async fn handle_widgets_install(
-    State(state): State<AppState>,
+/// Copy the package at `path` into the widgets folder and answer its id.
+async fn copy_package_in(
+    state: &AppState,
+    widgets_dir: std::path::PathBuf,
     grant: Option<axum::Extension<crate::backend::container::credential::ContainerGrant>>,
-    Json(mut body): Json<InstallBody>,
-) -> Response {
-    let Some(svc) = packages::service() else {
-        return error(StatusCode::SERVICE_UNAVAILABLE, "widget packages aren't available on this AgentMux");
-    };
+    mut path: String,
+    replace: bool,
+) -> Result<String, Response> {
     // A container agent builds the widget under its `/workspace`, a folder of the host's; nothing else of the host's is read,
     // and the copy checks every file it opens against that folder (`install_within`).
     let mut workspace = None;
     if let Some(axum::Extension(grant)) = grant {
-        let host_path = super::container_workspace::workspace_of(&state, &grant.block_id)
+        let host_path = super::container_workspace::workspace_of(state, &grant.block_id)
             .ok_or_else(|| "this container agent has no workspace folder to install from".to_string())
-            .and_then(|w| super::container_workspace::inside(&w, &body.path).map(|p| (w, p)));
+            .and_then(|w| super::container_workspace::inside(&w, &path).map(|p| (w, p)));
         match host_path {
-            Ok((w, p)) => (workspace, body.path) = (Some(w), p),
-            Err(e) => return error(StatusCode::FORBIDDEN, format!("{e} Build the widget under /workspace and install it from there.")),
+            Ok((w, p)) => (workspace, path) = (Some(w), p),
+            Err(e) => return Err(error(StatusCode::FORBIDDEN, format!("{e} Build the widget under /workspace and install it from there."))),
         }
     }
-    let (dir, source) = (svc.widgets_dir.clone(), std::path::PathBuf::from(&body.path));
+    let source = std::path::PathBuf::from(&path);
     let installed = tokio::task::spawn_blocking(move || match workspace {
-        Some(root) => packages::install_within(&dir, &source, body.replace, &root),
-        None => packages::install(&dir, &source, body.replace),
+        Some(root) => packages::install_within(&widgets_dir, &source, replace, &root),
+        None => packages::install(&widgets_dir, &source, replace),
     })
     .await;
-    let id = match installed {
-        Ok(Ok(id)) => id,
-        Ok(Err(e)) => return error(StatusCode::BAD_REQUEST, e),
-        Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    };
-    let packages = packages::refresh_off_thread(&state.config_watcher, &state.event_bus, &state.broker).await;
-    let Some(pkg) = packages.into_iter().find(|p| p.id == id) else {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, format!("{id} was copied in but isn't listed"));
-    };
-    let views: Vec<String> = pkg.panes.iter().map(|p| p.view.clone()).collect();
-    // Who signed it, so the agent can tell the user what the prompt says
-    // (SPEC_WIDGET_SHARING_2026_10_10.md §2.3).
-    let signature = pkg.signature.clone();
-    match pkg.state {
-        WidgetState::Approved => return Json(json!({ "status": "installed", "id": id, "views": views, "signature": signature })).into_response(),
-        WidgetState::Invalid => return error(StatusCode::BAD_REQUEST, pkg.error.unwrap_or_else(|| "the package isn't valid".into())),
-        WidgetState::Disabled => {
-            return Json(json!({ "status": "disabled", "id": id, "views": views, "signature": signature, "message": "the user turned this widget off; it stays off" }))
-                .into_response()
-        }
-        _ => {}
+    match installed {
+        Ok(Ok(id)) => Ok(id),
+        Ok(Err(e)) => Err(error(StatusCode::BAD_REQUEST, e)),
+        Err(e) => Err(error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
     }
-    let (agent, pane) = asking_agent(&state, body.auth.as_ref());
-    // A verified agent's install is a sensitive request: the super agent decides and the person
-    // can veto the countdown. Something that isn't a verified agent has no one to answer for it,
-    // so the person is asked, as before.
-    if let Some(uid) = pane.as_ref().and_then(|_| crate::backend::reactive::get_global_handler().get_agent(&agent)).and_then(|r| r.uid) {
-        let reason = format!("install the widget {} for the user", pkg.name);
-        let facts = install_facts(&pkg);
-        // The person is shown every permission, never a shortened list: too many to show whole is
-        // refused, and the agent is told what to do.
-        if facts["permissions"].chars().count() > crate::backend::sensitive_ops::VALUE_MAX {
-            return error(
-                StatusCode::BAD_REQUEST,
-                format!("{id} asks for too many permissions to show the person whole ({} characters, at most {}); ask for fewer and install again", facts["permissions"].chars().count(), crate::backend::sensitive_ops::VALUE_MAX),
-            );
-        }
-        return match super::sensitive_handlers::file_request(&state, &uid, &agent, "widget_install", &facts, &reason).await {
-            Ok(filed) => {
-                let request_id = filed["id"].as_str().unwrap_or_default().to_string();
-                remember_target(&request_id, InstallTarget { id: id.clone(), hash: pkg.hash.clone(), signer: pkg.signature.fingerprint.clone().unwrap_or_default() });
-                Json(json!({
-                    "status": "requested",
-                    "id": id,
-                    "request": request_id,
-                    "views": views,
-                    "signature": signature,
-                    "review": filed["review"],
-                }))
-                .into_response()
-            }
-            Err(e) => error(StatusCode::BAD_REQUEST, e),
-        };
+}
+
+/// The views a package's panes open.
+fn views_of(pkg: &WidgetPackageInfo) -> Vec<String> {
+    pkg.panes.iter().map(|p| p.view.clone()).collect()
+}
+
+/// A verified agent's install is a sensitive request: the super agent decides and the person
+/// can veto the countdown. Answered at once with the request's id.
+async fn file_install_request(state: &AppState, uid: &str, agent: &str, pkg: &WidgetPackageInfo) -> Response {
+    let id = &pkg.id;
+    let reason = format!("install the widget {} for the user", pkg.name);
+    let facts = install_facts(pkg);
+    // The person is shown every permission, never a shortened list: too many to show whole is
+    // refused, and the agent is told what to do.
+    if facts["permissions"].chars().count() > crate::backend::sensitive_ops::VALUE_MAX {
+        return error(
+            StatusCode::BAD_REQUEST,
+            format!("{id} asks for too many permissions to show the person whole ({} characters, at most {}); ask for fewer and install again", facts["permissions"].chars().count(), crate::backend::sensitive_ops::VALUE_MAX),
+        );
     }
-    let answer = requests::requests().ask(WidgetInstallRequest::of(&pkg, &agent, pane.as_deref().unwrap_or("")));
-    publish_requests(&state);
+    match super::sensitive_handlers::file_request(state, uid, agent, "widget_install", &facts, &reason).await {
+        Ok(filed) => {
+            let request_id = filed["id"].as_str().unwrap_or_default().to_string();
+            remember_target(&request_id, InstallTarget { id: id.clone(), hash: pkg.hash.clone(), signer: pkg.signature.fingerprint.clone().unwrap_or_default() });
+            Json(json!({
+                "status": "requested",
+                "id": id,
+                "request": request_id,
+                "views": views_of(pkg),
+                "signature": pkg.signature.clone(),
+                "review": filed["review"],
+            }))
+            .into_response()
+        }
+        Err(e) => error(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+/// Something that isn't a verified agent has no one to answer for it, so the person is asked and
+/// this answers when they do, or when `wait_secs` runs out.
+async fn ask_user_to_install(state: &AppState, agent: &str, pane: Option<&str>, pkg: &WidgetPackageInfo, wait_secs: Option<u64>) -> Response {
+    let id = &pkg.id;
+    let (views, signature) = (views_of(pkg), pkg.signature.clone());
+    let answer = requests::requests().ask(WidgetInstallRequest::of(pkg, agent, pane.unwrap_or("")));
+    publish_requests(state);
     // The asking agent's pane (or, unverified, no pane) waits on the user
     // until this returns: the waiting tone and notification for it.
     let _asking = crate::backend::user_attention::Asking::start(
         &state.broker,
         &state.mstore,
-        pane.as_deref().unwrap_or(""),
+        pane.unwrap_or(""),
         "widget",
         &format!("{agent} wants to install {}", pkg.name),
     );
     tracing::info!(id = %id, agent = %agent, "an agent asked to install a widget; waiting for the user");
-    let wait = body.wait_secs.map(Duration::from_secs).unwrap_or(DEFAULT_WAIT).min(MAX_WAIT);
+    let wait = wait_secs.map(Duration::from_secs).unwrap_or(DEFAULT_WAIT).min(MAX_WAIT);
     match tokio::time::timeout(wait, answer).await {
         Ok(Ok(Answer::Approved)) => Json(json!({ "status": "installed", "id": id, "views": views, "signature": signature })).into_response(),
         Ok(Ok(Answer::Declined)) | Ok(Err(_)) => Json(json!({
@@ -257,6 +248,45 @@ pub(super) async fn handle_widgets_install(
         }))
         .into_response(),
     }
+}
+
+/// `POST /api/v1/widgets/install`: copy the package in and, for a verified agent, file a
+/// sensitive request to install it (answered at once with the request's id; the agent is told as
+/// it goes). Without a verified agent, ask the user and answer when they do (or when the wait
+/// runs out, with the request left for them to answer later in Settings → Widgets).
+pub(super) async fn handle_widgets_install(
+    State(state): State<AppState>,
+    grant: Option<axum::Extension<crate::backend::container::credential::ContainerGrant>>,
+    Json(body): Json<InstallBody>,
+) -> Response {
+    let Some(svc) = packages::service() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "widget packages aren't available on this AgentMux");
+    };
+    let id = match copy_package_in(&state, svc.widgets_dir.clone(), grant, body.path, body.replace).await {
+        Ok(id) => id,
+        Err(response) => return response,
+    };
+    let packages = packages::refresh_off_thread(&state.config_watcher, &state.event_bus, &state.broker).await;
+    let Some(pkg) = packages.into_iter().find(|p| p.id == id) else {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, format!("{id} was copied in but isn't listed"));
+    };
+    // Who signed it, so the agent can tell the user what the prompt says
+    // (SPEC_WIDGET_SHARING_2026_10_10.md §2.3).
+    let (views, signature) = (views_of(&pkg), pkg.signature.clone());
+    match pkg.state {
+        WidgetState::Approved => return Json(json!({ "status": "installed", "id": id, "views": views, "signature": signature })).into_response(),
+        WidgetState::Invalid => return error(StatusCode::BAD_REQUEST, pkg.error.unwrap_or_else(|| "the package isn't valid".into())),
+        WidgetState::Disabled => {
+            return Json(json!({ "status": "disabled", "id": id, "views": views, "signature": signature, "message": "the user turned this widget off; it stays off" }))
+                .into_response()
+        }
+        _ => {}
+    }
+    let (agent, pane) = asking_agent(&state, body.auth.as_ref());
+    if let Some(uid) = pane.as_ref().and_then(|_| crate::backend::reactive::get_global_handler().get_agent(&agent)).and_then(|r| r.uid) {
+        return file_install_request(&state, &uid, &agent, &pkg).await;
+    }
+    ask_user_to_install(&state, &agent, pane.as_deref(), &pkg, body.wait_secs).await
 }
 
 #[cfg(test)]
