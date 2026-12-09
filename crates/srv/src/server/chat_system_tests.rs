@@ -135,3 +135,23 @@ async fn the_system_feed_shows_the_bulletins_for_the_whole_fleet_and_never_one_f
     assert!(is_channel_post(&state, &shown.id));
     assert!(message(&state, &format!("{:013}-{named}", now)).is_none(), "nor by the id of one for named agents");
 }
+
+#[tokio::test]
+async fn the_system_feed_is_hidden_once_no_bulletin_for_the_whole_fleet_is_live() {
+    let state = crate::server::tests::test_state();
+    let now = now_ms();
+    let key = format!("mode-{}", uuid::Uuid::new_v4().simple());
+    let bulletin = |id: &str, targets: Vec<String>| Bulletin { id: id.into(), key: key.clone(), author: "AgentY".into(), body: "b".into(), targets, created_at: now, expires_at: now + 60_000, ..Default::default() };
+    let id = format!("fleet-{}", uuid::Uuid::new_v4().simple());
+    state.work_store.bulletin_put(&bulletin(&id, vec![]), now).unwrap();
+    ensure_repo_channels(&state);
+    let mut listed = state.mstore.chat_conversations(&local_person()).unwrap();
+    hide_idle_feed(&state, &mut listed);
+    assert!(listed.iter().any(is_feed), "shown while a fleet bulletin is live");
+    // A bulletin for named agents under the same key replaces it: the feed is stored but nothing is left to show.
+    state.work_store.bulletin_put(&bulletin(&format!("named-{}", uuid::Uuid::new_v4().simple()), vec!["camper".into()]), now).unwrap();
+    let mut listed = state.mstore.chat_conversations(&local_person()).unwrap();
+    assert!(listed.iter().any(is_feed), "the conversation is still stored");
+    hide_idle_feed(&state, &mut listed);
+    assert!(!listed.iter().any(is_feed), "hidden with no fleet bulletin live");
+}
