@@ -82,7 +82,7 @@ const RESERVED_SUFFIXES: &[&str] =
 /// may set them, which is why they are spelled out here and not left to the reserved patterns
 /// (`_BASE_URL`, a credential ending): the notice, the undo window and the launch rules of
 /// `spawn_env/endpoint.rs` stand where the refusal stood. Other harnesses have no verified endpoint
-/// variable (`providers`: `base_url_env_var` is Claude's alone), so nothing else is in the list.
+/// variable (Pi's and OpenCode's `base_url_env_var` is AgentMux's own, `providers::LOCAL_MODEL_URL_ENV`), so nothing else is in the list.
 pub const ENDPOINT_NAMES: &[&str] = &[
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_AUTH_TOKEN",

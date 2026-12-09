@@ -29,7 +29,8 @@ pub(super) static PI: ProviderConfig = ProviderConfig {
     unset_env: &[],
     npm_package: "pi-acp",
     pinned_version: "0.0.35",
-    base_url_env_var: None,
+    // Not read by the CLI: AgentMux writes the server into its config before the spawn (`acp_local_model`).
+    base_url_env_var: Some("AGENTMUX_LOCAL_MODEL_URL"),
     supported_vendors: &["pi"],
     // AGENTS.md, a context file pi always loads. pi 1.0.4 treats
     // .pi/APPEND_SYSTEM.md (the earlier target) and .pi/SYSTEM.md as

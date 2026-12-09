@@ -12,6 +12,7 @@
 //! - Controllers dispatch I/O between the user and the process/service
 
 pub mod acp;
+mod acp_local_model;
 pub mod acp_prelaunch;
 mod hermes_model_block;
 pub mod acp_mcp;

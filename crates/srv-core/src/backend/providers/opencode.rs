@@ -29,7 +29,8 @@ pub(super) static OPENCODE: ProviderConfig = ProviderConfig {
     unset_env: &[],
     npm_package: "opencode-ai",
     pinned_version: "1.19.6",
-    base_url_env_var: None,
+    // Not read by the CLI: AgentMux writes the server into its config before the spawn (`acp_local_model`).
+    base_url_env_var: Some("AGENTMUX_LOCAL_MODEL_URL"),
     supported_vendors: &["opencode"],
     startup_instructions_filename: Some("AGENTS.md"),
     native_instruction_sources: &["AGENTS.md"],

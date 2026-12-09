@@ -27,6 +27,11 @@ describe("createdAgentStub", () => {
         expect(usesOwnModelServer("ANTHROPIC_BASE_URL", Object.fromEntries([override!]))).toBe(true);
     });
 
+    it("carries a server's model as the agent's own flag, as the backend saves it", () => {
+        expect(createdAgentStub({ ...template, provider_flags: "--verbose" }, created).provider_flags).toBe("--verbose --model llama3.2:1b");
+        expect(createdAgentStub({ ...template, provider_flags: "--verbose" }, { ...created, modelVendorBaseUrl: "" }).provider_flags).toBe("--verbose");
+    });
+
     it("does not keep the template's server when the form cleared it", () => {
         const stub = createdAgentStub({ ...template, model_vendor_base_url: "https://tpl.example" }, { ...created, modelVendorBaseUrl: "" });
         expect(stub.model_vendor_base_url).toBe("");

@@ -75,6 +75,10 @@ impl Tier {
 
 // ─── ProviderConfig ──────────────────────────────────────────────────────────
 
+/// Pi's and OpenCode's `base_url_env_var`: a model server of the user's own. Neither CLI reads it;
+/// `blockcontroller::acp_local_model` turns it into their config before the spawn.
+pub const LOCAL_MODEL_URL_ENV: &str = "AGENTMUX_LOCAL_MODEL_URL";
+
 /// All configuration needed to launch, authenticate, and stream output from
 /// a provider CLI.
 #[derive(Debug)]

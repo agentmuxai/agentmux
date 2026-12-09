@@ -34,12 +34,14 @@ function isAnthropicUrl(url: string): boolean {
 }
 
 /**
- * Whether the pane's environment points Claude Code at a model server of its own (a local model, a LAN
- * server, a proxy). Such an agent needs no Claude sign-in: srv takes the sign-in out of every spawn and
- * gives the CLI a private folder and a placeholder key. Mirrors srv's `spawn_env::endpoint::requested`,
- * so the launch asks for a sign-in exactly when the spawn would use one.
+ * Whether the pane's environment points the CLI at a model server of its own (a local model, a LAN
+ * server, a proxy). Such an agent needs no sign-in. For Claude Code, srv takes the sign-in out of every
+ * spawn and gives the CLI a private folder and a placeholder key (mirrors srv's
+ * `spawn_env::endpoint::requested`, so the launch asks for a sign-in exactly when the spawn would use
+ * one). For Pi and OpenCode, srv writes the server into their config (`acp_local_model`).
  */
 export function usesOwnModelServer(baseUrlEnvVar: string | undefined, env: Record<string, string>): boolean {
+    if (baseUrlEnvVar === "AGENTMUX_LOCAL_MODEL_URL") return !!env[baseUrlEnvVar]?.trim();
     if (baseUrlEnvVar !== "ANTHROPIC_BASE_URL") return false;
     return Object.entries(env).some(
         ([name, value]) => name.toUpperCase() === baseUrlEnvVar && !!value.trim() && !isAnthropicUrl(value.trim()),

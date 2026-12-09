@@ -254,9 +254,10 @@ fn pi_is_acp_controller() {
     assert!(claude.companion_npm_packages().is_empty());
 }
 
-// Harness vs. model vendor decoupling: only claude has a verified,
-// documented way to redirect its backend (ANTHROPIC_BASE_URL). Every
-// other provider is explicit None rather than a guessed env var name.
+// Harness vs. model vendor decoupling: claude has a documented variable of its
+// own (ANTHROPIC_BASE_URL); pi and opencode take a server through their config,
+// which AgentMux writes (`LOCAL_MODEL_URL_ENV`). Every other provider is
+// explicit None rather than a guessed env var name.
 #[test]
 fn claude_declares_base_url_env_var() {
     let p = get_provider("claude").unwrap();
@@ -264,8 +265,15 @@ fn claude_declares_base_url_env_var() {
 }
 
 #[test]
-fn non_claude_providers_have_no_base_url_env_var() {
-    for id in ["codex", "gemini", "pi", "copilot"] {
+fn pi_and_opencode_take_a_server_through_their_config() {
+    for id in ["pi", "opencode"] {
+        assert_eq!(get_provider(id).unwrap().base_url_env_var, Some(LOCAL_MODEL_URL_ENV), "{id}");
+    }
+}
+
+#[test]
+fn other_providers_have_no_base_url_env_var() {
+    for id in ["codex", "gemini", "copilot"] {
         let p = get_provider(id).unwrap();
         assert!(
             p.base_url_env_var.is_none(),

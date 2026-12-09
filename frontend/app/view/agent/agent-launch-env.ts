@@ -243,7 +243,7 @@ export function resolveInitialRuntimeConfig(
  */
 export function resolveLaunchRuntime(
     overridesModel: string | undefined,
-    provider: Pick<ProviderDefinition, "id" | "models">,
+    provider: Pick<ProviderDefinition, "id" | "models"> & Partial<Pick<ProviderDefinition, "controllerType">>,
     providerFlags: unknown,
     remembered: Partial<AgentRuntimeConfig> | undefined,
     forkCarryOver: Partial<AgentRuntimeConfig> | undefined,
@@ -254,7 +254,8 @@ export function resolveLaunchRuntime(
     const chosen = !!(overridesModel || carryOver.model || modelFromFlags(parseProviderFlags(providerFlags)));
     const runtimeConfig = modelsKnown || chosen ? resolved : { ...resolved, model: "" };
     const stripped = withoutOverriddenFlags(providerFlags, {
-        model: !!(overridesModel || carryOver.model),
+        // An ACP harness is never given the pane's model as a flag, so the definition's is the only one it has.
+        model: !!(overridesModel || carryOver.model) && provider.controllerType !== "acp",
         // A model that takes no --effort (Haiku) must not keep the definition's
         // either: it is appended last and the CLI is handed a flag it does not take.
         effort: carryOver.effort !== undefined || (provider.id === "claude" && !modelTakesEffort(runtimeConfig.model)),

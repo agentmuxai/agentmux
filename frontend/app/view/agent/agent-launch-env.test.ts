@@ -460,6 +460,12 @@ describe("resolveLaunchRuntime — what the agent remembers sits between a fork 
     const claude = { id: "claude", models } as any;
     const flags = "--model opus --effort max --add-dir /tmp";
 
+    it("keeps an ACP harness's own --model: the pane's model never becomes its flag", () => {
+        const pi = { id: "pi", models: undefined, controllerType: "acp" } as any;
+        const r = launchEnv.resolveLaunchRuntime("llama3.2:1b", pi, "--model llama3.2:1b", undefined, undefined, false);
+        expect(r.paneFlags).toBe("--model llama3.2:1b");
+    });
+
     it("with nothing remembered it is the definition, as before", () => {
         const r = launchEnv.resolveLaunchRuntime(undefined, claude, flags, undefined, undefined);
         expect(r.runtimeConfig).toMatchObject({ model: "opus", effort: "max" });

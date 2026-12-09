@@ -26,5 +26,10 @@ export function createdAgentStub(template: AgentDefinition, created: CreatedAgen
         environment: isContainerAgentType(created.agentType) ? "docker" : "local",
         // The model server typed or picked in the form (a local model, a proxy); empty for none.
         model_vendor_base_url: created.modelVendorBaseUrl,
+        // As the backend saves it: a server's model is the agent's own flag.
+        provider_flags:
+            created.modelVendorBaseUrl && created.model
+                ? `${template.provider_flags ?? ""} --model ${created.model}`.trim()
+                : template.provider_flags,
     };
 }

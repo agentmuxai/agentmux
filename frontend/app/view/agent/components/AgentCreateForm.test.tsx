@@ -35,6 +35,8 @@ vi.mock("@/app/store/rpc-api", () => ({
         ContainerRuntimeAvailableCommand: vi.fn(),
         // Whether the container's image can be had; decides the default runtime.
         ContainerImageCheckCommand: vi.fn(),
+        // The models served on this computer; unset, the list is empty.
+        OmarchyDetectCommand: vi.fn(),
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -498,6 +500,21 @@ describe("AgentCreateForm", () => {
         await settle();
         expect(screen.queryByTestId("create-from-template-vendor-base-url-input")).toBeNull();
         expect((await submitAndGetPayload()).model_vendor_base_url).toBe("");
+    });
+
+    it("offers Pi the models on this computer, not a typed address, and leaves the server with the harness's default", async () => {
+        const local = { source: "ollama", id: "llama3.2:1b", baseUrl: "http://127.0.0.1:11434" };
+        vi.mocked(RpcApi.OmarchyDetectCommand).mockResolvedValue({ localModels: [local] } as any);
+        renderForm({ tpl: { ...template, provider: "pi" } as AgentDefinition, name: "Reviewer" });
+        fireEvent.click(await screen.findByTestId("create-from-template-local-model"));
+        expect(screen.queryByTestId("create-from-template-vendor-base-url-input")).toBeNull();
+        expect(await submitAndGetPayload()).toMatchObject({ model_vendor_base_url: local.baseUrl, model: local.id });
+
+        fireEvent.change(screen.getByTestId("create-from-template-model-select"), { target: { value: "" } });
+        fireEvent.click(submitButton());
+        await waitFor(() => expect(RpcApi.AgentDefCreateFromTemplateCommand).toHaveBeenCalledTimes(2));
+        const second = vi.mocked(RpcApi.AgentDefCreateFromTemplateCommand).mock.calls[1][1];
+        expect([second.model_vendor_base_url, second.model]).toEqual(["", undefined]);
     });
 
     describe("the container image choice", () => {

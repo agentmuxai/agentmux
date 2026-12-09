@@ -20,6 +20,7 @@ import { Button, Select, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import { BundleListEditor } from "./BundleListEditor";
+import type { LocalModel } from "@/types/rpc/LocalModel";
 import { LocalModelsField, useLocalModels } from "./agent-create-local-models";
 import { useRuntimeChoice, type RuntimeChoice } from "./use-runtime-choice";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -140,6 +141,22 @@ interface FieldProps {
     submitting: Accessor<boolean>;
 }
 
+/**
+ * The models the form offers for a harness: its own list, then `local`, the one chosen from those served on this
+ * computer. An ACP harness lists what it last reported, after a first choice that leaves the model to the harness;
+ * a model it reported from an earlier local server is left out, as that server's config is the other agent's.
+ */
+function modelChoices(id: string, local: string | undefined): { value: string; label: string; default?: boolean }[] {
+    const chosen = local ? [{ value: local, label: local, default: false }] : [];
+    if (!isHarnessProvider(id)) {
+        const own = providerSupportsModelFlag(id) ? getProvider(id)?.models ?? [] : [];
+        return own.length > 0 ? [...own, ...chosen] : own;
+    }
+    const reported = (getProvider(id)?.models ?? []).filter((m) => !m.value.startsWith("agentmux-local/"));
+    if (reported.length === 0 && !local) return [];
+    return [{ value: "", label: "Harness default", default: true }, ...reported.map((m) => ({ ...m, default: false })), ...chosen];
+}
+
 /** The provider the template resolves to, and what depends on it: the custom endpoint and the model. */
 function useProviderChoice(props: AgentCreateFormProps, draft: CreateDraft) {
     // Through the same resolver `agentdefcreatefromtemplate` uses for the
@@ -153,10 +170,13 @@ function useProviderChoice(props: AgentCreateFormProps, draft: CreateDraft) {
     const [resolvedTemplateProviderId] = createResource(() => props.template, resolveEffectiveLaunchProvider);
     const effectiveProviderId = () => resolvedTemplateProviderId() ?? props.template.provider;
 
-    // Only providers that declare `baseUrlEnvVar` (currently just claude) can
-    // be redirected to a custom endpoint; the backend rejects an override for
-    // any other (agent_define::validate_vendor_base_url).
+    // Only providers that declare `baseUrlEnvVar` (claude, pi, opencode) can be
+    // redirected to a custom endpoint; the backend rejects an override for any
+    // other (agent_define::validate_vendor_base_url). An address typed by hand
+    // is Claude Code's alone: Pi and OpenCode need a model the server has, so
+    // theirs comes from the list.
     const supportsCustomEndpoint = createMemo(() => !!PROVIDERS[effectiveProviderId()]?.baseUrlEnvVar);
+    const takesTypedEndpoint = createMemo(() => PROVIDERS[effectiveProviderId()]?.baseUrlEnvVar === "ANTHROPIC_BASE_URL");
 
     // ── Model (which model this harness runs) ────────────────────────
     // The card picked the HARNESS (the CLI); this picks WHICH MODEL it runs,
@@ -167,19 +187,8 @@ function useProviderChoice(props: AgentCreateFormProps, draft: CreateDraft) {
     // An ACP harness lists the models it reported itself (`harness-options.ts`), after a first choice that leaves the
     // model to the harness: its own default, which a person may have set in its settings. Hidden until it has reported.
     // A model chosen from the ones served on this computer is offered beside the harness's own.
-    const [localChoice, setLocalChoice] = createSignal("");
-    const modelOptions = createMemo(() => {
-        const id = effectiveProviderId();
-        let own: { value: string; label: string; default?: boolean }[];
-        if (isHarnessProvider(id)) {
-            const reported = getProvider(id)?.models ?? [];
-            own = reported.length > 0 ? [{ value: "", label: "Harness default", default: true }, ...reported.map((m) => ({ ...m, default: false }))] : [];
-        } else {
-            own = providerSupportsModelFlag(id) ? getProvider(id)?.models ?? [] : [];
-        }
-        const local = localChoice();
-        return local && own.length > 0 ? [...own, { value: local, label: local, default: false }] : own;
-    });
+    const [localChoice, setLocalChoice] = createSignal<LocalModel | null>(null);
+    const modelOptions = createMemo(() => modelChoices(effectiveProviderId(), supportsCustomEndpoint() ? localChoice()?.id : undefined));
     // The list of an ACP harness is what it last reported: fetched again when the form is for it.
     createEffect(() => refreshHarnessModels(effectiveProviderId()));
     // Re-pick the default whenever modelOptions() changes (it starts from the
@@ -200,14 +209,17 @@ function useProviderChoice(props: AgentCreateFormProps, draft: CreateDraft) {
     const pickModel = (v: string) => {
         draft.modelTouched = true;
         draft.setModel(v);
+        // A harness takes a server only for the model chosen from it: another choice leaves the server.
+        const local = localChoice();
+        if (local && isHarnessProvider(effectiveProviderId())) draft.setModelVendorBaseUrl(v === local.id ? local.baseUrl : "");
     };
     // A model on this computer: its program's address becomes the endpoint, and the model is the one run.
-    const useLocalModel = (model: { id: string; baseUrl: string }) => {
-        draft.setModelVendorBaseUrl(model.baseUrl);
-        setLocalChoice(model.id);
+    const useLocalModel = (model: LocalModel) => {
+        setLocalChoice(model);
         pickModel(model.id);
+        draft.setModelVendorBaseUrl(model.baseUrl);
     };
-    return { resolvedTemplateProviderId, effectiveProviderId, supportsCustomEndpoint, modelOptions, pickModel, useLocalModel };
+    return { resolvedTemplateProviderId, effectiveProviderId, supportsCustomEndpoint, takesTypedEndpoint, modelOptions, pickModel, useLocalModel };
 }
 
 /** The developer image is checked the same way, once it is chosen: a refusal or a missing image is told
@@ -578,6 +590,8 @@ export const AgentCreateForm = (props: AgentCreateFormProps): JSX.Element => {
             </Show>
             <Show when={provider.supportsCustomEndpoint()}>
                 <LocalModelsField models={localModels} disabled={submitting} onUse={provider.useLocalModel} />
+            </Show>
+            <Show when={provider.takesTypedEndpoint()}>
                 <VendorField draft={draft} submitting={submitting} providerId={provider.effectiveProviderId} onKeyDown={onKeyDown} />
             </Show>
             <BundlesField draft={draft} submitting={submitting} bundles={lists.realBundles} />

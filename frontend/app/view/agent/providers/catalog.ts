@@ -336,6 +336,8 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         unixInstallCommand: "npm install -g pi-acp @earendil-works/pi-coding-agent",
         icon: "terminal",
         authConfigDirEnvVar: "PI_CODING_AGENT_DIR",
+        // A local model server, written into the CLI's config by srv (`acp_local_model`).
+        baseUrlEnvVar: "AGENTMUX_LOCAL_MODEL_URL",
         authDirName: "pi",
         supportedVendors: ["pi"],
         // AGENTS.md: pi skips the trust-protected .pi/APPEND_SYSTEM.md in
@@ -375,6 +377,8 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         unixInstallCommand: "npm install -g opencode-ai",
         icon: "terminal",
         authConfigDirEnvVar: "XDG_DATA_HOME",
+        // A local model server, written into the CLI's config by srv (`acp_local_model`).
+        baseUrlEnvVar: "AGENTMUX_LOCAL_MODEL_URL",
         authDirName: "opencode",
         authExtraEnv: { OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: "1" },
         supportedVendors: ["opencode"],
