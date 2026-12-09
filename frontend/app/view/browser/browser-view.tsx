@@ -35,6 +35,7 @@ import { etaLabel, isOverdue, NOT_KEPT_TEXT, sleepName, sleepReasonText, type Br
 import { estimatedLoadMs } from "./load-history";
 import "./browser-view.scss";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 
 // How long the drag catcher waits for the page snapshot before opening the
 // hole anyway: a drop that works beats a pretty one. Captures measured
@@ -152,7 +153,7 @@ function BrowserSleepCard(props: { sleep: BrowserSleep; startedAt: () => number;
     const expectedMs = () => props.sleep.loadMs ?? estimatedLoadMs(props.sleep.url);
     const eta = () =>
         props.startedAt() > 0 && isOverdue(expectedMs(), now() - props.startedAt())
-            ? "Still loading…"
+            ? t("browserView.stillLoading")
             : etaLabel(expectedMs());
     return (
         <div class="browser-sleep-card" role="status" data-pane-overlay>
@@ -162,7 +163,7 @@ function BrowserSleepCard(props: { sleep: BrowserSleep; startedAt: () => number;
                         <img class="browser-sleep-card-icon" src={props.sleep.favicon} alt="" />
                     </Show>
                     <span class="browser-sleep-card-title" {...tip(props.sleep.url)}>
-                        Restoring {sleepName(props.sleep)}
+                        {t("browserView.restoring", { name: sleepName(props.sleep) })}
                     </span>
                 </div>
                 <div class="browser-sleep-card-eta">
@@ -175,10 +176,10 @@ function BrowserSleepCard(props: { sleep: BrowserSleep; startedAt: () => number;
                 </Show>
                 <div class="browser-sleep-card-actions">
                     <Button density="compact" onClick={props.onKeepAwake}>
-                        Keep this pane awake
+                        {t("browserView.keepAwake")}
                     </Button>
                     <Button density="compact" onClick={() => void openViewForPerson("settings")}>
-                        Settings
+                        {t("browserView.settings")}
                     </Button>
                 </div>
             </div>
@@ -189,7 +190,7 @@ function BrowserSleepCard(props: { sleep: BrowserSleep; startedAt: () => number;
 function BrowserPaneUnavailable(): JSX.Element {
     return (
         <div class="browser-view browser-pane-unavailable">
-            <p>Browser panes need the AgentMux desktop app.</p>
+            <p>{t("browserView.needsDesktop")}</p>
         </div>
     );
 }
@@ -336,7 +337,7 @@ function BrowserPageOverlays(props: {
             <Show when={!model.urlAtom() && !props.paneCreated()}>
                 <div class="browser-empty">
                     <div class="browser-empty-icon">{"🌐"}</div>
-                    <div class="browser-empty-text">Enter a URL above to browse</div>
+                    <div class="browser-empty-text">{t("browserView.enterUrl")}</div>
                 </div>
             </Show>
             <Show when={freeze.freezeSnapshot()}>

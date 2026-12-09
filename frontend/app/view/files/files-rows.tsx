@@ -32,31 +32,37 @@ export function formatModified(ms: number | undefined, now: number = Date.now())
     const diff = now - ms;
     if (diff < 0) return new Date(ms).toLocaleDateString();
     const min = Math.floor(diff / 60_000);
-    if (min < 1) return "just now";
-    if (min < 60) return `${min} min ago`;
+    if (min < 1) return t("filesRows.justNow");
+    if (min < 60) return t("filesRows.minAgo", { n: String(min) });
     const h = Math.floor(min / 60);
-    if (h < 24) return `${h} h ago`;
-    if (h < 48) return "yesterday";
+    if (h < 24) return t("filesRows.hAgo", { n: String(h) });
+    if (h < 48) return t("filesRows.yesterday");
     return new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 
+/** Who changed a row's file, and when; for a folder, who changed something inside it. */
+function touchTip(isDir: boolean, touch: Touch): string {
+    const params = { agent: touch.agentName, when: formatModified(touch.at), tool: touch.tool };
+    return isDir ? t("filesRows.touchedInside", params) : t("filesRows.touched", params);
+}
+
 function kindOf(e: FsEntry): string {
-    if (e.is_dir) return e.is_symlink ? "Folder link" : "Folder";
+    if (e.is_dir) return e.is_symlink ? t("filesRows.folderLink") : t("filesRows.folder");
     const ext = extensionOf(e.name);
-    const base = ext ? `${ext.toUpperCase()} file` : "File";
-    return e.is_symlink ? `${base} link` : base;
+    const base = ext ? t("filesRows.extFile", { ext: ext.toUpperCase() }) : t("filesRows.file");
+    return e.is_symlink ? t("filesRows.kindLink", { kind: base }) : base;
 }
 
 /** The letter beside a name and what it means (spec §12, git decorations).
  *  A folder shows the most pressing state of what's inside it. */
-const GIT_MARKS: Record<Exclude<FsGitState, "ignored">, { letter: string; title: string }> = {
-    untracked: { letter: "U", title: "Untracked: new, not yet added to git" },
-    added: { letter: "A", title: "Added to git, not yet committed" },
-    renamed: { letter: "R", title: "Renamed" },
-    deleted: { letter: "D", title: "Deleted" },
-    modified: { letter: "M", title: "Changed since the last commit" },
-    conflicted: { letter: "!", title: "Merge conflict" },
-};
+const gitMarks = (): Record<Exclude<FsGitState, "ignored">, { letter: string; title: string }> => ({
+    untracked: { letter: "U", title: t("filesRows.git.untracked") },
+    added: { letter: "A", title: t("filesRows.git.added") },
+    renamed: { letter: "R", title: t("filesRows.git.renamed") },
+    deleted: { letter: "D", title: t("filesRows.git.deleted") },
+    modified: { letter: "M", title: t("filesRows.git.modified") },
+    conflicted: { letter: "!", title: t("filesRows.git.conflicted") },
+});
 
 /** A tree row's indent and the chevron that opens or closes its folder (a file gets the chevron's room, empty). */
 function TreeIndent(props: { row: TreeRow; onToggle?: () => void }): JSX.Element {
@@ -138,15 +144,15 @@ export function FileRow(props: {
                 <Show when={props.tree}>{(row) => <TreeIndent row={row()} onToggle={props.onToggle} />}</Show>
                 <span class="files-icon-box"><TypeIcon model={props.model} entry={props.entry} cssPx={16} glyphClass="files-icon" /></span>
                 <Show when={props.entry.is_symlink}>
-                    <i class="fa fa-share files-link-mark" aria-label="link" />
+                    <i class="fa fa-share files-link-mark" aria-label={t("filesRows.link")} />
                 </Show>
                 <Show when={props.touch}>
-                    {(t) => (
+                    {(touch) => (
                         <span
                             class="files-touch"
-                            style={t().color ? { "background-color": t().color } : undefined}
-                            {...tip(`${props.entry.is_dir ? "Something inside was changed" : "Changed"} by ${t().agentName}, ${formatModified(t().at)} (${t().tool})`)}
-                            aria-label={`changed by ${t().agentName}`}
+                            style={touch().color ? { "background-color": touch().color } : undefined}
+                            {...tip(touchTip(props.entry.is_dir, touch()))}
+                            aria-label={t("filesRows.changedBy", { agent: touch().agentName })}
                         />
                     )}
                 </Show>
@@ -159,7 +165,7 @@ export function FileRow(props: {
                 <Show when={props.entry.error}>
                     <i class="fa fa-triangle-exclamation files-entry-error" aria-label={props.entry.error} />
                 </Show>
-                <Show when={props.git && props.git !== "ignored" && GIT_MARKS[props.git]}>
+                <Show when={props.git && props.git !== "ignored" && gitMarks()[props.git]}>
                     {(mark) => (
                         <span class={`files-git files-git-${props.git}`} {...tip(mark().title)} aria-label={mark().title}>
                             {mark().letter}
@@ -275,15 +281,15 @@ export function GridTile(props: {
                     {(src) => <img class="files-tile-thumb" src={src()} alt="" draggable={false} />}
                 </Show>
                 <Show when={props.touch}>
-                    {(t) => (
+                    {(touch) => (
                         <span
                             class="files-touch files-tile-touch"
-                            style={t().color ? { "background-color": t().color } : undefined}
-                            {...tip(`Changed by ${t().agentName}, ${formatModified(t().at)} (${t().tool})`, { label: true })}
+                            style={touch().color ? { "background-color": touch().color } : undefined}
+                            {...tip(t("filesRows.touched", { agent: touch().agentName, when: formatModified(touch().at), tool: touch().tool }), { label: true })}
                         />
                     )}
                 </Show>
-                <Show when={props.git && props.git !== "ignored" && GIT_MARKS[props.git]}>
+                <Show when={props.git && props.git !== "ignored" && gitMarks()[props.git]}>
                     {(mark) => <span class={`files-git files-tile-git files-git-${props.git}`} {...tip(mark().title)}>{mark().letter}</span>}
                 </Show>
             </div>
@@ -342,7 +348,7 @@ function RenameInput(props: { model: FilesModel; entry: FsEntry; onDone: () => v
                 class="files-rename-input" data-raw-text-field="the inline rename in a file row: it sits in the row's own line and commits or cancels on Enter, Escape or blur, not a form field"
                 value={labelOf(props.entry.name)}
                 spellcheck={false}
-                aria-label={`New name for ${labelOf(props.entry.name)}`}
+                aria-label={t("filesRows.newNameFor", { name: labelOf(props.entry.name) })}
                 aria-invalid={problem() != null}
                 onClick={(e) => e.stopPropagation()}
                 onDblClick={(e) => e.stopPropagation()}

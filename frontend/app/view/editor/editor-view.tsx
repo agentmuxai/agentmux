@@ -51,6 +51,7 @@ import {
 } from "./editor-commands";
 import { copyToClipboard, useLspBanner, useTreeMenu, type TreeMenu } from "./editor-tree-state";
 import { previewResizeHandler, treeResizeHandler, useEditorZoom } from "./editor-zoom-resize";
+import { t } from "@/app/i18n/i18n";
 
 // ── Editor View Component ───────────────────────────────────────────────────
 
@@ -60,9 +61,9 @@ import { previewResizeHandler, treeResizeHandler, useEditorZoom } from "./editor
  */
 function editorEmptyShortcuts(): { keys: string[]; label: string }[] {
     return [
-        { keys: [keyLabel("mod+f")], label: "Find" },
-        { keys: [keyLabel("mod+shift+v")], label: "Toggle .md preview" },
-        { keys: [keyLabel("mod+="), keyLabel("mod+-")], label: "Zoom" },
+        { keys: [keyLabel("mod+f")], label: t("editorView.shortcutFind") },
+        { keys: [keyLabel("mod+shift+v")], label: t("editorView.shortcutPreview") },
+        { keys: [keyLabel("mod+="), keyLabel("mod+-")], label: t("editorView.shortcutZoom") },
     ];
 }
 
@@ -92,7 +93,7 @@ export function EditorViewComponent(props: { model: EditorViewModel }): JSX.Elem
     const root = () => rootRef;
     const cm: CmHandle = { view: null };
 
-    const emptyShortcuts = editorEmptyShortcuts();
+    const emptyShortcuts = editorEmptyShortcuts;
 
     // Live CodeMirror doc text for the active tab — the markdown preview binds to this, NOT
     // model.contentAtom(): that memo only recomputes on file load / tab change (onContentChange
@@ -243,7 +244,7 @@ function EditorMainColumn(props: {
     banner: ReturnType<typeof useLspBanner>;
     liveDoc: Accessor<string>;
     setContainerRef: (el: HTMLDivElement) => void;
-    emptyShortcuts: { keys: string[]; label: string }[];
+    emptyShortcuts: () => { keys: string[]; label: string }[];
     showTreeButton: () => boolean;
     onPreviewResize: (e: MouseEvent) => void;
 }): JSX.Element {
@@ -280,7 +281,7 @@ function EditorMainColumn(props: {
                 </Show>
 
                 <Show when={model.loadingAtom()}>
-                    <div class="editor-loading">Loading...</div>
+                    <div class="editor-loading">{t("editorView.loading")}</div>
                 </Show>
 
                 {/* Full-pane error panel when a file failed to load (invalid path, permission
@@ -372,7 +373,7 @@ function EditorTabBar(props: {
                     <Show when={props.showTreeButton()}>
                         <IconButton
                             icon="folder-tree"
-                            label="Show file tree"
+                            label={t("editorView.showTree")}
                             density="compact"
                             class="editor-tree-toggle"
                             onClick={() => void model.toggleTreeExpanded()}
@@ -409,7 +410,7 @@ function EditorBody(props: {
     shows: EditorShows;
     liveDoc: Accessor<string>;
     setContainerRef: (el: HTMLDivElement) => void;
-    emptyShortcuts: { keys: string[]; label: string }[];
+    emptyShortcuts: () => { keys: string[]; label: string }[];
     showTreeButton: () => boolean;
     onPreviewResize: (e: MouseEvent) => void;
 }): JSX.Element {

@@ -48,9 +48,9 @@ export function FilesToolbar(props: {
     };
     return (
         <div ref={bar} class="files-toolbar">
-            <IconButton icon="arrow-left" label={`Back (${shortcutFor("files:back")})`} class="files-tool files-tool--history" disabled={!model.canBack()} onClick={() => model.goBack()} />
-            <IconButton icon="arrow-right" label={`Forward (${shortcutFor("files:forward")})`} class="files-tool files-tool--history" disabled={!model.canForward()} onClick={() => model.goForward()} />
-            <IconButton icon="arrow-up" label={`Up (${shortcutFor("files:up")})`} class="files-tool" disabled={crumbsOf(model.path()).length < 2} onClick={() => model.goUp()} />
+            <IconButton icon="arrow-left" label={t("filesToolbar.back", { key: shortcutFor("files:back") })} class="files-tool files-tool--history" disabled={!model.canBack()} onClick={() => model.goBack()} />
+            <IconButton icon="arrow-right" label={t("filesToolbar.forward", { key: shortcutFor("files:forward") })} class="files-tool files-tool--history" disabled={!model.canForward()} onClick={() => model.goForward()} />
+            <IconButton icon="arrow-up" label={t("filesToolbar.up", { key: shortcutFor("files:up") })} class="files-tool" disabled={crumbsOf(model.path()).length < 2} onClick={() => model.goUp()} />
             <Show
                 when={!props.editingPath()}
                 fallback={
@@ -59,7 +59,7 @@ export function FilesToolbar(props: {
                         class="files-path-input" data-raw-text-field="the breadcrumb row's inline path editor: it replaces the crumbs in place and ends on Enter, Escape or blur, not a form field"
                         value={model.path()}
                         spellcheck={false}
-                        aria-label="Folder path"
+                        aria-label={t("filesToolbar.path")}
                         onKeyDown={(e) => {
                             e.stopPropagation();
                             if (e.key === "Enter") props.commitPath(e.currentTarget.value);
@@ -72,9 +72,9 @@ export function FilesToolbar(props: {
                     />
                 }
             >
-                <nav ref={props.crumbsRef} class="files-breadcrumb" aria-label="Folder path" onDblClick={props.startEditingPath} {...tip(`Double-click or ${shortcutFor("files:editPath")} to type a path`)}>
+                <nav ref={props.crumbsRef} class="files-breadcrumb" aria-label={t("filesToolbar.path")} onDblClick={props.startEditingPath} {...tip(t("filesToolbar.pathTip", { key: shortcutFor("files:editPath") }))}>
                     <Show when={model.connection()}>
-                        <span class="files-crumb-host" {...tip(`On ${model.connection()}, over SSH`)}>
+                        <span class="files-crumb-host" {...tip(t("filesToolbar.overSsh", { host: model.connection() }))}>
                             <i class="fa fa-server" aria-hidden="true" />
                             {model.connection()}
                         </span>
@@ -105,13 +105,13 @@ export function FilesToolbar(props: {
                 />
             </Show>
             <FilterButton model={model} open={props.filterOpen} toggle={props.toggleFilter} buttonRef={props.filterButtonRef} />
-            <IconButton icon="folder-plus" label="New folder" class="files-tool files-tool--action" onClick={() => model.createNew("dir")} />
-            <IconButton icon={model.showHidden() ? "eye" : "eye-slash"} label={model.showHidden() ? "Hide hidden files" : "Show hidden files"} pressed={model.showHidden()} class="files-tool files-tool--view" onClick={() => model.toggleHidden()} />
-            <IconButton icon="arrows-rotate" label={`Refresh (${keyLabel("F5")})`} class="files-tool files-tool--action" onClick={() => model.refresh()} />
-            <IconButton icon="table-columns" label={model.showSidebar() ? "Hide Places" : "Show Places"} pressed={model.showSidebar()} class="files-tool files-tool--places" onClick={() => model.toggleSidebar()} />
-            <IconButton icon={props.grid() ? "list" : "table-cells-large"} label={props.grid() ? "Show as a list" : "Show as thumbnails"} pressed={props.grid()} class="files-tool files-tool--view" onClick={props.onToggleViewMode} />
-            <IconButton icon="eye" label={model.showPreview() ? "Hide preview (Space)" : "Show preview (Space)"} pressed={model.showPreview()} class="files-tool files-tool--preview" onClick={() => model.togglePreview()} />
-            <IconButton icon="ellipsis" label="More" class="files-tool files-tool--more" aria-haspopup="menu" onClick={openMore} />
+            <IconButton icon="folder-plus" label={t("filesToolbar.newFolder")} class="files-tool files-tool--action" onClick={() => model.createNew("dir")} />
+            <IconButton icon={model.showHidden() ? "eye" : "eye-slash"} label={model.showHidden() ? t("editorTree.hideHidden") : t("editorTree.showHidden")} pressed={model.showHidden()} class="files-tool files-tool--view" onClick={() => model.toggleHidden()} />
+            <IconButton icon="arrows-rotate" label={t("filesToolbar.refresh", { key: keyLabel("F5") })} class="files-tool files-tool--action" onClick={() => model.refresh()} />
+            <IconButton icon="table-columns" label={model.showSidebar() ? t("filesToolbar.hidePlaces") : t("filesToolbar.showPlaces")} pressed={model.showSidebar()} class="files-tool files-tool--places" onClick={() => model.toggleSidebar()} />
+            <IconButton icon={props.grid() ? "list" : "table-cells-large"} label={props.grid() ? t("filesToolbar.asList") : t("filesToolbar.asThumbs")} pressed={props.grid()} class="files-tool files-tool--view" onClick={props.onToggleViewMode} />
+            <IconButton icon="eye" label={model.showPreview() ? t("filesToolbar.hidePreview") : t("filesToolbar.showPreview")} pressed={model.showPreview()} class="files-tool files-tool--preview" onClick={() => model.togglePreview()} />
+            <IconButton icon="ellipsis" label={t("filesToolbar.more")} class="files-tool files-tool--more" aria-haspopup="menu" onClick={openMore} />
         </div>
     );
 }
@@ -128,8 +128,8 @@ function FilterBox(props: {
         <input
             ref={props.filterRef}
             class="files-filter-input" data-raw-text-field="the folder filter in the pane's toolbar row: it owns Escape, Enter and ArrowDown to hand the focus to the list, not a form field"
-            placeholder={model.deepMode() ? t("files.find.placeholder") : "Filter"}
-            aria-label={model.deepMode() ? t("files.find.aria") : "Filter this folder"}
+            placeholder={model.deepMode() ? t("files.find.placeholder") : t("filesToolbar.filter")}
+            aria-label={model.deepMode() ? t("files.find.aria") : t("filesToolbar.filterAria")}
             value={model.filter()}
             spellcheck={false}
             onInput={(e) => model.setFilter(e.currentTarget.value)}
@@ -161,10 +161,10 @@ function FilterButton(props: {
     const applied = () => props.model.filter() !== "" && !props.open();
     const label = () =>
         props.open()
-            ? `Hide the filter (${shortcutFor("files:filter")})`
+            ? t("filesToolbar.hideFilter", { key: shortcutFor("files:filter") })
             : applied()
-              ? `Filter: "${props.model.filter()}" (click to edit)`
-              : `Filter (${shortcutFor("files:filter")})`;
+              ? t("filesToolbar.filterApplied", { filter: props.model.filter() })
+              : t("filesToolbar.filterKey", { key: shortcutFor("files:filter") });
     return (
         <IconButton
             ref={props.buttonRef}

@@ -9,10 +9,11 @@ import { keyLabel } from "@/app/keybindings";
 import { Show, type JSX } from "solid-js";
 import { FIND_MODES, type FindMode } from "./hex-find";
 import type { HexFind } from "./hex-find-state";
+import { t } from "@/app/i18n/i18n";
 
 export function HexFindBar(props: { find: HexFind }): JSX.Element {
     const f = props.find;
-    const closeButton = () => <CloseButton label="Close find" onClick={f.close} />;
+    const closeButton = () => <CloseButton label={t("editorFind.close")} onClick={f.close} />;
     const idle = () => f.canSearch() && !f.error() && !f.status();
     const onKeyDown = (e: KeyboardEvent) => {
         if (e.key === "Enter") {
@@ -25,20 +26,20 @@ export function HexFindBar(props: { find: HexFind }): JSX.Element {
         }
     };
     return (
-        <div class="hex-find" role="search" aria-label="Find in the file">
+        <div class="hex-find" role="search" aria-label={t("editorFind.aria")}>
             <FilterInput
                 class="hex-find-input"
                 value={f.text()}
                 onInput={f.edit}
-                placeholder={f.mode() === "hex" ? "Find bytes: DE AD ?? EF" : "Find text"}
-                ariaLabel="Find in the file"
+                placeholder={f.mode() === "hex" ? t("editorFind.placeholderBytes") : t("editorFind.placeholderText")}
+                ariaLabel={t("editorFind.aria")}
                 inputRef={f.bindInput}
                 onKeyDown={onKeyDown}
                 testId="hex-find"
             />
             <SegmentedControl<FindMode>
                 density="compact"
-                ariaLabel="What the pattern is"
+                ariaLabel={t("editorFind.patternKind")}
                 options={FIND_MODES.map((m) => ({ value: m.value, label: m.label }))}
                 value={f.mode()}
                 onChange={f.setMode}
@@ -47,14 +48,14 @@ export function HexFindBar(props: { find: HexFind }): JSX.Element {
                 <IconButton
                     icon="chevron-up"
                     density="compact"
-                    label={`Previous match (${keyLabel("shift+Enter")})`}
+                    label={t("editorFind.previous", { key: keyLabel("shift+Enter") })}
                     disabled={!f.canSearch()}
                     onClick={f.previous}
                 />
                 <IconButton
                     icon="chevron-down"
                     density="compact"
-                    label={`Next match (${keyLabel("Enter")})`}
+                    label={t("editorFind.next", { key: keyLabel("Enter") })}
                     disabled={!f.canSearch()}
                     onClick={f.next}
                 />
@@ -67,9 +68,9 @@ export function HexFindBar(props: { find: HexFind }): JSX.Element {
                         class="hex-find-status"
                         role="status"
                         classList={{ "hex-find-error": !!f.error() }}
-                        {...tip(`Find (${keyLabel("mod+f")})`)}
+                        {...tip(t("editorFind.tip", { key: keyLabel("mod+f") }))}
                     >
-                        <Show when={f.canSearch()} fallback="A file dropped in has no path on disk to search">
+                        <Show when={f.canSearch()} fallback={t("editorFind.noPath")}>
                             {f.error() || f.status()}
                         </Show>
                     </span>
