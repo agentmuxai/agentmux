@@ -283,6 +283,7 @@ pub(crate) mod vault_prompt_share;
 pub(crate) mod vault_rotate;
 mod vault_routes;
 pub(crate) mod vault_source;
+pub(crate) mod browser_caller_lookup;
 pub(crate) mod browser_capture;
 pub(crate) mod browser_capture_card;
 mod browser_capture_read;

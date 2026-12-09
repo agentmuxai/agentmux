@@ -109,16 +109,16 @@ pub(crate) fn verified_block_id(
         return Err("identity signature verification failed".to_string());
     }
 
-    crate::backend::reactive::handler::get_global_handler()
-        .get_agent(&auth.agent_id)
-        .map(|reg| reg.block_id)
-        .ok_or_else(|| {
-            format!(
-                "agent_id={:?} verified but is not currently registered with a pane \
-                 (not spawned via AgentMux, or not yet registered)",
-                auth.agent_id
-            )
-        })
+    use crate::backend::reactive::handler::LookupOutcome;
+    // The same lookup `get_agent` makes (a name, never a former slug), keeping the two ways it can find nothing apart.
+    match crate::backend::reactive::handler::get_global_handler().lookup_by_name(&auth.agent_id) {
+        LookupOutcome::One(reg) => Ok(reg.block_id),
+        outcome => {
+            let (held_by, said) = super::browser_caller_lookup::no_registration(&auth.agent_id, &outcome);
+            tracing::warn!(agent_id = %auth.agent_id, held_by, "[ui-automation] a verified agent has no single pane registered: {said}");
+            Err(said)
+        }
+    }
 }
 
 /// The block a UI-automation request acts on: the caller's own pane, or,
