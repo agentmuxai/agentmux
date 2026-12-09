@@ -71,6 +71,44 @@ export const WINDOW_SETTINGS = {
     }),
 } satisfies Record<string, SettingsIndexEntry>;
 
+/** The toggle for `window:lighttabshow`: on unless set to false. */
+function LightTabShowRow(): JSX.Element {
+    const s = () => settingsAtom() ?? ({} as any);
+    return (
+        <SettingRow
+            settingKey="window:lighttabshow"
+            id={WINDOW_SETTINGS.lightTabShow.id}
+            label={WINDOW_SETTINGS.lightTabShow.label}
+            description={WINDOW_SETTINGS.lightTabShow.description}
+            control={
+                <ToggleControl
+                    checked={s()["window:lighttabshow"] !== false}
+                    onChange={(v) => set("window:lighttabshow", v)}
+                />
+            }
+        />
+    );
+}
+
+/** The toggle for `window:confirmcloseworking`: on unless set to false. */
+function ConfirmCloseWorkingRow(): JSX.Element {
+    const s = () => settingsAtom() ?? ({} as any);
+    return (
+        <SettingRow
+            settingKey="window:confirmcloseworking"
+            id={WINDOW_SETTINGS.confirmCloseWorking.id}
+            label={WINDOW_SETTINGS.confirmCloseWorking.label}
+            description={WINDOW_SETTINGS.confirmCloseWorking.description}
+            control={
+                <ToggleControl
+                    checked={s()["window:confirmcloseworking"] !== false}
+                    onChange={(v) => set("window:confirmcloseworking", v)}
+                />
+            }
+        />
+    );
+}
+
 // ── Section: Window & Panes ───────────────────────────────────────────────────
 
 export function WindowPanesSection(): JSX.Element {
@@ -155,30 +193,8 @@ export function WindowPanesSection(): JSX.Element {
                     />
                 }
             />
-            <SettingRow
-                settingKey="window:lighttabshow"
-                id={WINDOW_SETTINGS.lightTabShow.id}
-                label={WINDOW_SETTINGS.lightTabShow.label}
-                description={WINDOW_SETTINGS.lightTabShow.description}
-                control={
-                    <ToggleControl
-                        checked={s()["window:lighttabshow"] !== false}
-                        onChange={(v) => set("window:lighttabshow", v)}
-                    />
-                }
-            />
-            <SettingRow
-                settingKey="window:confirmcloseworking"
-                id={WINDOW_SETTINGS.confirmCloseWorking.id}
-                label={WINDOW_SETTINGS.confirmCloseWorking.label}
-                description={WINDOW_SETTINGS.confirmCloseWorking.description}
-                control={
-                    <ToggleControl
-                        checked={s()["window:confirmcloseworking"] !== false}
-                        onChange={(v) => set("window:confirmcloseworking", v)}
-                    />
-                }
-            />
+            <LightTabShowRow />
+            <ConfirmCloseWorkingRow />
         </div>
     );
 }
