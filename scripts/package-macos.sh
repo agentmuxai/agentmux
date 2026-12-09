@@ -103,6 +103,11 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_ROOT"
 
+# The tools the runner image has to provide (node and task come from the workflow's own setup steps).
+. "$REPO_ROOT/scripts/need-tools.sh"
+need_tools shasum tar ditto sips iconutil
+preflight_done
+
 FRESH=0
 UNSIGNED_APP=0
 ONLY=""

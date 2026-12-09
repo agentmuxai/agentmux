@@ -16,6 +16,14 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PHASE_NAME="package-portable.sh"
 . "$REPO_ROOT/scripts/phase-times.sh"
 
+# The tools the runner image has to provide (node comes from the workflow's own setup step). The 7-Zip is also looked for in its
+# default install folder, as find_7z below does; rg.exe is unpacked with unzip, else 7z, else PowerShell (bundle_tool).
+. "$REPO_ROOT/scripts/need-tools.sh"
+need_tools curl sha256sum awk find du mktemp
+need_one_of unzip 7z powershell
+[ -x "${PROGRAMFILES:-C:/Program Files}/7-Zip/7z.exe" ] || need_one_of 7z 7za
+preflight_done
+
 # VERSION is the semver core (from package.json) — drives binary
 # filenames, the in-binary version, and the verification grep below.
 # LABEL is the ephemeral, traceable build label set by scripts/package.sh
