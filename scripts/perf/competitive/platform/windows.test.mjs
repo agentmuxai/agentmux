@@ -46,7 +46,7 @@ const procs = (list) => JSON.stringify(list.map(([pid, ppid, name, startedAt]) =
 describe("the Windows driver", () => {
     it("has every method of the driver contract", () => {
         expect(() => assertDriver(setup(() => "").driver)).not.toThrow();
-        expect(setup(() => "").driver.metric).toBe("private_working_set");
+        expect(setup(() => "").driver.metric).toBe("private_bytes");
     });
 
     it("reads every process with its start time as epoch milliseconds, and accepts a lone object", async () => {
@@ -57,7 +57,7 @@ describe("the Windows driver", () => {
         expect(many.state.calls[0].script).toMatch(/Win32_Process/);
     });
 
-    it("reads the private working set with the process list in one call when asked", async () => {
+    it("reads the private bytes and the working set with the process list in one call when asked", async () => {
         const { driver, state } = setup(() => JSON.stringify([{ pid: 100, ppid: 1, name: "app.exe", exe: "C:/x/app.exe", startedAt: 5, privateBytes: 1234 }, { pid: 4, ppid: 0, name: "System", exe: null, startedAt: 1, privateBytes: null }]));
         const list = await driver.processSnapshot({ memory: true });
         expect(list.map((p) => p.privateBytes)).toEqual([1234, null]);
@@ -74,10 +74,10 @@ describe("the Windows driver", () => {
         expect(given).toMatchObject({ echo: false, evidenceDir: "C:/out/evidence/run-1" });
         await driver.disarm();
     });
-    it("sums the private working set of the asked pids, and says when one could not be read", async () => {
+    it("sums the private bytes of the asked pids, and says when one could not be read", async () => {
         const { driver, state } = setup(() => JSON.stringify([{ pid: 10, bytes: 100 }, { pid: 11, bytes: 50 }]));
         expect(await driver.memory([10, 11])).toEqual({ bytes: 150, byPid: { 10: 100, 11: 50 }, partial: false });
-        expect(state.calls[0].script).toMatch(/WorkingSetPrivate/);
+        expect(state.calls[0].script).toMatch(/PrivateBytes/);
         expect(state.calls[0].script).toMatch(/IDProcess=10 OR IDProcess=11/);
         expect((await driver.memory([10, 11, 12])).partial).toBe(true);
         expect(await driver.memory([])).toEqual({ bytes: 0, byPid: {}, partial: false });

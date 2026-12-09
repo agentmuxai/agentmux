@@ -12,7 +12,7 @@ export function fakeDriver(over = {}) {
     const driver = {
         state,
         os: "windows",
-        metric: "private_working_set",
+        metric: "private_bytes",
         now: () => state.t,
         sleep: async (ms) => {
             state.t += ms;

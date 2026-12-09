@@ -44,7 +44,7 @@
     },
     "profile": { "enum": ["monthly", "full", "selfcheck"] },
     "kind": { "enum": ["first", "cold", "warm", "memory", "growth"] },
-    "metric": { "enum": ["private_working_set", "physical_footprint", "pss"] },
+    "metric": { "enum": ["private_bytes", "private_working_set", "physical_footprint", "pss"] },
     "markers": {
       "type": "object",
       "properties": {

@@ -238,9 +238,9 @@ export async function runMemory(opts) {
             }
             const r = await sampleFor(driver, { ...common, seconds: STATE_SAMPLE_SECONDS, until, minSamples: MIN_STATE_SAMPLES });
             if (until) await until;
-            run.states[name] = { samples: r.samples, processCount: r.processCount };
+            run.states[name] = { samples: r.samples, processCount: r.processCount, ...(r.workingSet.length ? { secondary: { workingSet: r.workingSet } } : {}) };
             run.notes.push(`${name} tree at the last sample: ${r.tree}`);
-            if (r.commit != null) run.notes.push(`${name} committed private memory, median: ${Math.round(r.commit / 2 ** 20)} MiB (unlike the working set, the system's trimming does not change it)`);
+            if (r.workingSet.length) run.notes.push(`${name} private working set, median: ${Math.round(median(r.workingSet) / 2 ** 20)} MiB (the system trims it on an idle product)`);
             gaps += r.partials;
         }
     }).finally(() => driver.disarm());

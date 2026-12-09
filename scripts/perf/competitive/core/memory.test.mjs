@@ -45,15 +45,16 @@ describe("sampleOnce with a driver that reads the memory with the process list",
         expect(await sampleOnce(driver, rule, launchedAt, baseline)).toMatchObject({ bytes: 7, count: 2, partial: false });
         expect(second).toBe(1);
     });
-    it("sums the committed memory beside the metric when every member says it, and gives the median over the samples", async () => {
+    it("sums the working set beside the metric when every member says it, and keeps each sample's", async () => {
         const driver = fakeDriver();
         const { baseline, launchedAt } = await started(driver);
         const list = driver.processSnapshot;
-        driver.processSnapshot = async () => (await list()).map((p) => ({ ...p, privateBytes: 5, commitBytes: p.pid === 100 ? 70 : 30 }));
-        expect(await sampleOnce(driver, rule, launchedAt, baseline)).toMatchObject({ bytes: 10, commit: 100 });
-        expect((await sampleFor(driver, { rule, launchedAt, baseline, seconds: 3, intervalMs: 1000 })).commit).toBe(100);
-        driver.processSnapshot = async () => (await list()).map((p) => ({ ...p, privateBytes: 5, commitBytes: p.pid === 100 ? 70 : null }));
-        expect((await sampleFor(driver, { rule, launchedAt, baseline, seconds: 3, intervalMs: 1000 })).commit).toBeNull();
+        driver.processSnapshot = async () => (await list()).map((p) => ({ ...p, privateBytes: 50, workingSetBytes: p.pid === 100 ? 7 : 3 }));
+        expect(await sampleOnce(driver, rule, launchedAt, baseline)).toMatchObject({ bytes: 100, workingSet: 10 });
+        const r = await sampleFor(driver, { rule, launchedAt, baseline, seconds: 3, intervalMs: 1000 });
+        expect(r.workingSet).toEqual(r.samples.map(() => 10));
+        driver.processSnapshot = async () => (await list()).map((p) => ({ ...p, privateBytes: 50, workingSetBytes: p.pid === 100 ? 7 : null }));
+        expect((await sampleFor(driver, { rule, launchedAt, baseline, seconds: 3, intervalMs: 1000 })).workingSet).toEqual([]);
     });
 });
 
