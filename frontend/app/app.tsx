@@ -63,7 +63,6 @@ import { checkSeparatorParity, setupDprTracking } from "./init/dpr";
 import { NotificationBubbles } from "./notification/notificationbubbles";
 import { UpgradeOverlay } from "./upgrade/UpgradeOverlay";
 import { BrowserPaneOutsideClickBridge } from "./window/browser-pane-outside-click-bridge";
-import { CredentialApprovalWindow } from "./view/credential-approval/CredentialApprovalWindow";
 import { SshApprovalWindow } from "./view/ssh-approval/SshApprovalWindow";
 
 import "./app.scss";
@@ -412,17 +411,13 @@ const AppInner = () => {
     // never opens a workspace/backend window object at all (see
     // app-init.ts's guard against firing `pane.open` for this view), so it
     // must never wait on atoms that will never populate.
-    const IS_CREDENTIAL_APPROVAL = new URLSearchParams(window.location.search).get("initialView") === "credential-approval";
-    // Same shape, for an agent's SSH access and its ssh's prompts (agentmux-cef
+    // The approval window for an agent's SSH access and its ssh's prompts (agentmux-cef
     // `ssh_approval`).
     const IS_SSH_APPROVAL = new URLSearchParams(window.location.search).get("initialView") === "ssh-approval";
     const client = atoms.client;
     const windowData = atoms.muxWindow;
     const isFullScreen = atoms.isFullScreen;
 
-    if (IS_CREDENTIAL_APPROVAL) {
-        return <CredentialApprovalWindow />;
-    }
     if (IS_SSH_APPROVAL) {
         return <SshApprovalWindow />;
     }

@@ -711,23 +711,12 @@ async function initAppInner() {
                     onStartupReveal(() => getApi().setWindowInitStatus("revealed"));
                 }
                 const coldInitialView = coldSearchParams.get("initialView");
-                // "credential-approval" is not a real pane view — it's
-                // rendered by app.tsx as this window's ENTIRE content,
-                // bypassing the normal Workspace/pane tree on purpose
-                // (see CredentialApprovalWindow's own doc comment for
-                // why: a pane opened via pane.open gets a
-                // [data-blockid] wrapper, which would make its Approve
-                // button reachable by any agent's UIQuery/UIClick).
-                // Seeding it as a real pane here would defeat that, so
-                // it's excluded from seedView and falls back to
-                // initHostNewWindow's default 3-pane seed underneath
-                // (irrelevant — app.tsx replaces this window's content
-                // entirely for credential-approval).
+                // "ssh-approval" is not a pane view: app.tsx renders it as this window's
+                // ENTIRE content, outside the pane tree, so no agent's UIQuery/UIClick
+                // reaches its buttons. It is never seeded as a pane.
                 let coldMeta: Record<string, unknown> | undefined;
-                // The SSH approval window is the same kind.
-                const approvalViews = ["credential-approval", "ssh-approval"];
                 const seedView =
-                    coldInitialView && !approvalViews.includes(coldInitialView) ? coldInitialView : undefined;
+                    coldInitialView && coldInitialView !== "ssh-approval" ? coldInitialView : undefined;
                 if (seedView) {
                     const coldMetaRaw = coldSearchParams.get("initialMeta");
                     try { coldMeta = coldMetaRaw ? JSON.parse(coldMetaRaw) : undefined; } catch { /* ignore */ }
