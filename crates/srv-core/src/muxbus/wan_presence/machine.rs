@@ -30,8 +30,8 @@
 //! sign-out tells the machine with [`Event::Goodbye`].
 //!
 //! Two refusals get an immediate second try before `rejected`: a record the
-//! relay can't parse is sent again one version down, v4 then v2 then v1 (an
-//! older relay knows no agent lines, an older one still no states), and the
+//! relay can't parse is sent again one version down, v5 then v4 then v2 then v1 (an
+//! older relay knows no seal key, an older one no agent lines, an older one still no states), and the
 //! version it took is then kept for that relay for [`Config::v1_memory`]; a
 //! record whose time the relay refuses is sent again stamped with the
 //! relay's clock, learned from the `Date` of every answer.
@@ -39,14 +39,15 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use crate::muxbus::install_presence::{PRESENCE_VERSION, PRESENCE_VERSION_LINES, PRESENCE_VERSION_V1};
+use crate::muxbus::install_presence::{PRESENCE_VERSION, PRESENCE_VERSION_LINES, PRESENCE_VERSION_SEAL, PRESENCE_VERSION_V1};
 
 /// The version a fresh try sends to a relay not known to be older.
-pub(crate) const LIVE_VERSION: u32 = PRESENCE_VERSION_LINES;
+pub(crate) const LIVE_VERSION: u32 = PRESENCE_VERSION_SEAL;
 
 /// The version to try after `v` was refused as malformed, if any.
 fn step_down(v: u32) -> Option<u32> {
     match v {
+        PRESENCE_VERSION_SEAL => Some(PRESENCE_VERSION_LINES),
         PRESENCE_VERSION_LINES => Some(PRESENCE_VERSION),
         PRESENCE_VERSION => Some(PRESENCE_VERSION_V1),
         _ => None,
@@ -494,6 +495,7 @@ impl Machine {
                 let text = match sent_v {
                     PRESENCE_VERSION_V1 => "published, as v1: the relay is on an older version and gets no agent states",
                     PRESENCE_VERSION => "published, as v2: the relay is on an older version and gets no agent summaries",
+                    PRESENCE_VERSION_LINES => "published, as v4: the relay is on an older version and gets no seal key",
                     _ => "published",
                 };
                 self.enter(PresenceState::Publishing, None, text, now, logs);
@@ -721,7 +723,7 @@ mod tests {
     }
 
     fn answer(answer: Answer) -> Event {
-        Event::Answer { sent_v: 4, answer, relay_date_ms: None }
+        Event::Answer { sent_v: LIVE_VERSION, answer, relay_date_ms: None }
     }
 
     fn unreachable() -> Event {
@@ -734,7 +736,7 @@ mod tests {
 
     fn publishing() -> Machine {
         let mut m = machine();
-        assert_eq!(m.next(Event::Start, at(0)).action, Action::Attempt { v: 4 });
+        assert_eq!(m.next(Event::Start, at(0)).action, Action::Attempt { v: LIVE_VERSION });
         m.next(answer(Answer::Stored), at(0));
         m
     }
@@ -766,14 +768,14 @@ mod tests {
         assert_eq!(m.state(), Some(PresenceState::Publishing));
         assert_eq!((step.action, step.wait), (Action::Wait, Duration::from_secs(60)));
         assert_eq!(step.logs, vec![Log { warn: false, text: "published".into() }]);
-        assert_eq!(m.next(Event::Due, at(60 * S)).action, Action::Attempt { v: 4 });
+        assert_eq!(m.next(Event::Due, at(60 * S)).action, Action::Attempt { v: LIVE_VERSION });
     }
 
     #[test]
     fn while_publishing_a_change_is_sent_after_the_drivers_debounce() {
         let mut m = publishing();
         assert!(m.follows_changes());
-        assert_eq!(m.next(Event::Changed, at(5 * S)).action, Action::Attempt { v: 4 });
+        assert_eq!(m.next(Event::Changed, at(5 * S)).action, Action::Attempt { v: LIVE_VERSION });
     }
 
     #[test]
@@ -785,7 +787,7 @@ mod tests {
         assert_eq!(m.status(&at(0)).unwrap().next_try_ms, None, "no try is promised while signed out");
         assert_eq!(m.next(Event::Changed, at(S)).action, Action::Wait, "a change while signed out sends nothing");
         assert_eq!(m.next(Event::Woke, at(2 * S)).action, Action::Wait);
-        assert_eq!(m.next(Event::SignIn, at(3 * S)).action, Action::Attempt { v: 4 }, "a sign-in tries at once");
+        assert_eq!(m.next(Event::SignIn, at(3 * S)).action, Action::Attempt { v: LIVE_VERSION }, "a sign-in tries at once");
     }
 
     #[test]
@@ -850,7 +852,7 @@ mod tests {
                 t += 60 * S;
                 let step = m.next(Event::Due, at(t));
                 if step.action != Action::CheckHealth {
-                    assert_eq!(step.action, Action::Attempt { v: 4 });
+                    assert_eq!(step.action, Action::Attempt { v: LIVE_VERSION });
                     break;
                 }
                 m.next(Event::Health { version: Some("1.0.0".into()), relay_date_ms: None }, at(t));
@@ -871,7 +873,7 @@ mod tests {
             let mut m = machine();
             m.next(answer(Answer::NoRoute), at(0));
             m.next(Event::Health { version: Some("1.0.0".into()), relay_date_ms: None }, at(0));
-            assert_eq!(m.next(event.clone(), at(5 * S)).action, Action::Attempt { v: 4 }, "{event:?}");
+            assert_eq!(m.next(event.clone(), at(5 * S)).action, Action::Attempt { v: LIVE_VERSION }, "{event:?}");
         }
     }
 
@@ -888,7 +890,7 @@ mod tests {
         assert_eq!(step.action, Action::Wait, "a failed check changes nothing");
         assert_eq!(m.next(Event::Due, at(180 * S)).action, Action::CheckHealth);
         let step = m.next(Event::Health { version: Some("1.1.0".into()), relay_date_ms: None }, at(180 * S));
-        assert_eq!(step.action, Action::Attempt { v: 4 });
+        assert_eq!(step.action, Action::Attempt { v: LIVE_VERSION });
         assert_eq!(m.status(&at(180 * S)).unwrap().relay_version.as_deref(), Some("1.1.0"));
         // Still 404 on the new version: that version is the new baseline.
         assert_eq!(m.next(answer(Answer::NoRoute), at(181 * S)).action, Action::CheckHealth);
@@ -921,7 +923,7 @@ mod tests {
         m.next(unreachable(), at(0));
         m.next(Event::Changed, at(100));
         let step = m.next(Event::Due, at(10 * S));
-        assert_eq!(step.action, Action::Attempt { v: 4 }, "the next try sends the latest");
+        assert_eq!(step.action, Action::Attempt { v: LIVE_VERSION }, "the next try sends the latest");
         assert!(!m.dirty());
     }
 
@@ -938,29 +940,33 @@ mod tests {
         }
         let mut m = machine();
         m.next(answer(Answer::Refused("x".into())), at(0));
-        assert_eq!(m.next(Event::PublishNow, at(S)).action, Action::Attempt { v: 4 }, "but the user may ask");
+        assert_eq!(m.next(Event::PublishNow, at(S)).action, Action::Attempt { v: LIVE_VERSION }, "but the user may ask");
     }
 
     #[test]
     fn a_malformed_record_is_sent_again_one_version_down_until_v1() {
         let mut m = publishing();
-        assert_eq!(m.next(Event::Due, at(60 * S)).action, Action::Attempt { v: 4 });
+        assert_eq!(m.next(Event::Due, at(60 * S)).action, Action::Attempt { v: LIVE_VERSION });
         let step = m.next(answer(Answer::Malformed), at(60 * S));
-        assert_eq!(step.action, Action::Attempt { v: 2 });
+        assert_eq!(step.action, Action::Attempt { v: 4 });
         assert_eq!(m.state(), Some(PresenceState::Publishing), "no state change for the second try");
+        let step = m.next(Event::Answer { sent_v: 4, answer: Answer::Malformed, relay_date_ms: None }, at(60 * S));
+        assert_eq!(step.action, Action::Attempt { v: 2 });
         let step = m.next(Event::Answer { sent_v: 2, answer: Answer::Malformed, relay_date_ms: None }, at(60 * S));
         assert_eq!(step.action, Action::Attempt { v: 1 });
         let step = m.next(Event::Answer { sent_v: 1, answer: Answer::Malformed, relay_date_ms: None }, at(60 * S));
         assert_eq!(step.action, Action::Wait, "v1 failing too: no third try");
         assert_eq!(m.state(), Some(PresenceState::Rejected));
-        assert_eq!(m.status(&at(60 * S)).unwrap().record_version, 4, "nothing remembered");
+        assert_eq!(m.status(&at(60 * S)).unwrap().record_version, LIVE_VERSION, "nothing remembered");
     }
 
     #[test]
     fn a_relay_that_took_v1_gets_v1_for_six_hours() {
         let mut m = machine();
         m.next(Event::Start, at(0));
-        assert_eq!(m.next(answer(Answer::Malformed), at(0)).action, Action::Attempt { v: 2 });
+        assert_eq!(m.next(answer(Answer::Malformed), at(0)).action, Action::Attempt { v: 4 });
+        let malformed_v4 = Event::Answer { sent_v: 4, answer: Answer::Malformed, relay_date_ms: None };
+        assert_eq!(m.next(malformed_v4, at(0)).action, Action::Attempt { v: 2 });
         let malformed_v2 = Event::Answer { sent_v: 2, answer: Answer::Malformed, relay_date_ms: None };
         assert_eq!(m.next(malformed_v2, at(0)).action, Action::Attempt { v: 1 });
         let step = m.next(Event::Answer { sent_v: 1, answer: Answer::Stored, relay_date_ms: None }, at(0));
@@ -972,20 +978,35 @@ mod tests {
 
         assert_eq!(m.next(Event::Due, at(60 * S)).action, Action::Attempt { v: 1 });
         m.next(Event::Answer { sent_v: 1, answer: Answer::Stored, relay_date_ms: None }, at(60 * S));
-        // Per relay: another one gets v4.
+        // Per relay: another one gets the live version.
         m.set_relay("https://other.test/");
-        assert_eq!(m.next(Event::Due, at(120 * S)).action, Action::Attempt { v: 4 });
+        assert_eq!(m.next(Event::Due, at(120 * S)).action, Action::Attempt { v: LIVE_VERSION });
         m.set_relay("https://relay.test");
         assert_eq!(m.next(Event::Due, at(6 * 60 * MIN - 1)).action, Action::Attempt { v: 1 });
-        assert_eq!(m.next(Event::Due, at(6 * 60 * MIN)).action, Action::Attempt { v: 4 }, "forgotten after 6 h");
+        assert_eq!(m.next(Event::Due, at(6 * 60 * MIN)).action, Action::Attempt { v: LIVE_VERSION }, "forgotten after 6 h");
         assert_eq!(m.status(&at(6 * 60 * MIN)).unwrap().note, None);
+    }
+
+    #[test]
+    fn a_relay_that_took_v4_gets_v4_without_a_seal_key_for_six_hours() {
+        let mut m = machine();
+        m.next(Event::Start, at(0));
+        assert_eq!(m.next(answer(Answer::Malformed), at(0)).action, Action::Attempt { v: 4 });
+        let step = m.next(Event::Answer { sent_v: 4, answer: Answer::Stored, relay_date_ms: None }, at(0));
+        assert!(step.logs[0].text.contains("as v4"), "{:?}", step.logs);
+        assert_eq!(m.status(&at(0)).unwrap().record_version, 4);
+        assert_eq!(m.next(Event::Due, at(60 * S)).action, Action::Attempt { v: 4 });
+        assert_eq!(m.next(Event::Due, at(6 * 60 * MIN)).action, Action::Attempt { v: LIVE_VERSION }, "forgotten after 6 h");
+        assert!(m.farewell(&at(60 * S)).is_some(), "a relay that takes v4 takes the v3 goodbye");
     }
 
     #[test]
     fn a_relay_that_took_v2_gets_v2_and_still_a_goodbye() {
         let mut m = machine();
         m.next(Event::Start, at(0));
-        assert_eq!(m.next(answer(Answer::Malformed), at(0)).action, Action::Attempt { v: 2 });
+        assert_eq!(m.next(answer(Answer::Malformed), at(0)).action, Action::Attempt { v: 4 });
+        let malformed_v4 = Event::Answer { sent_v: 4, answer: Answer::Malformed, relay_date_ms: None };
+        assert_eq!(m.next(malformed_v4, at(0)).action, Action::Attempt { v: 2 });
         let step = m.next(Event::Answer { sent_v: 2, answer: Answer::Stored, relay_date_ms: None }, at(0));
         assert!(step.logs[0].text.contains("as v2"), "{:?}", step.logs);
         let status = m.status(&at(0)).unwrap();
@@ -1000,9 +1021,10 @@ mod tests {
         let mut m = machine();
         m.next(Event::Start, at(0));
         m.next(answer(Answer::Malformed), at(0));
+        m.next(Event::Answer { sent_v: 4, answer: Answer::Malformed, relay_date_ms: None }, at(0));
         m.next(Event::Answer { sent_v: 2, answer: unreachable_answer(), relay_date_ms: None }, at(0));
         assert_eq!(m.state(), Some(PresenceState::Retrying));
-        assert_eq!(m.next(Event::Due, at(MIN)).action, Action::Attempt { v: 4 }, "v4 again: v2 never landed");
+        assert_eq!(m.next(Event::Due, at(MIN)).action, Action::Attempt { v: LIVE_VERSION }, "the live version again: v2 never landed");
     }
 
     fn unreachable_answer() -> Answer {
@@ -1017,7 +1039,7 @@ mod tests {
             let now = at(0);
             assert_eq!(m.stamp(now.wall_ms), now.wall_ms, "no answer yet: the local clock");
             let relay_date = (now.wall_ms as i64 - local_minus_relay) as u64;
-            let step = m.next(Event::Answer { sent_v: 4, answer: Answer::Stored, relay_date_ms: Some(relay_date) }, now);
+            let step = m.next(Event::Answer { sent_v: LIVE_VERSION, answer: Answer::Stored, relay_date_ms: Some(relay_date) }, now);
             assert!(step.logs.iter().any(|l| l.text.contains("differs from the relay's by 15 min")), "{skew_label}");
             assert_eq!(m.stamp(now.wall_ms), relay_date, "{skew_label}");
             assert_eq!(m.stamp(now.wall_ms + 5_000), relay_date + 5_000);
@@ -1031,7 +1053,7 @@ mod tests {
     fn a_small_offset_is_used_but_not_shown() {
         let mut m = machine();
         let now = at(0);
-        m.next(Event::Answer { sent_v: 4, answer: Answer::Stored, relay_date_ms: Some(now.wall_ms + 90_000) }, now);
+        m.next(Event::Answer { sent_v: LIVE_VERSION, answer: Answer::Stored, relay_date_ms: Some(now.wall_ms + 90_000) }, now);
         assert_eq!(m.stamp(now.wall_ms), now.wall_ms + 90_000);
         assert_eq!(m.status(&now).unwrap().note, None);
     }
@@ -1052,13 +1074,13 @@ mod tests {
         let relay_date = WALL - 15 * MIN;
         let step = m.next(
             Event::Answer {
-                sent_v: 4,
+                sent_v: LIVE_VERSION,
                 answer: Answer::ClockRefused("published_at_ms is too far from the relay's clock".into()),
                 relay_date_ms: Some(relay_date),
             },
             at(0),
         );
-        assert_eq!(step.action, Action::Attempt { v: 4 });
+        assert_eq!(step.action, Action::Attempt { v: LIVE_VERSION });
         assert_eq!(m.stamp(WALL), relay_date);
         let step = m.next(
             answer(Answer::ClockRefused("published_at_ms is too far from the relay's clock".into())),
