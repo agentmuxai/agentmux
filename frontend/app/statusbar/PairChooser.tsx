@@ -46,6 +46,9 @@ function ComputerFlow(props: { pairing: PairingState; peers: Accessor<readonly L
         <div class="status-bar-pair-flow" data-testid="pair-flow-computer">
             <div class="status-bar-pair-note">{t("pairChoice.computerFirst")}</div>
             <AskRows state={props.pairing} actor={actor} peers={props.peers} onAsked={() => setPairKind(null)} />
+            <Show when={actor.error()}>
+                <div class="status-bar-pair-note status-bar-pair-note--warn" role="alert" data-testid="pair-flow-error">{actor.error()}</div>
+            </Show>
             <Show when={props.pairing.loaded() && props.pairing.error()}>
                 <div class="status-bar-pair-note status-bar-pair-note--warn" role="alert">{t("pairChoice.computerUnavailable")}</div>
             </Show>

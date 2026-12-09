@@ -34,13 +34,14 @@ const PAT: Pairing = {
     shared_with_me: [],
 };
 
-function chooser(opts: { peers?: Partial<LanInstance>[]; pairings?: Pairing[]; mobile?: boolean; computers?: boolean; list?: "pending" | "fails" } = {}) {
+function chooser(opts: { peers?: Partial<LanInstance>[]; pairings?: Pairing[]; mobile?: boolean; computers?: boolean; list?: "pending" | "fails"; askFails?: boolean } = {}) {
     const list: PairingList = { me: ME, sessions: [], pairings: opts.pairings ?? [], refusals: [], legacy: [] };
     const calls: PairingAction[] = [];
     const act = vi.fn(async (args: PairingAction) => {
         calls.push(args);
         if (args.action === "list" && opts.list === "pending") return new Promise(() => {});
         if (args.action === "list" && opts.list === "fails") throw new Error("srv is down");
+        if (args.action === "ask" && opts.askFails) throw new Error("newbox is not answering");
         return args.action === "list" ? list : {};
     });
     const pairing = opts.computers === false ? undefined : createPairingState(act, false);
@@ -105,6 +106,20 @@ describe("the Pair block", () => {
         expect((await screen.findByRole("alert")).textContent).toContain("not available");
         expect(screen.queryByTestId("lan-pair-askable")).toBeNull();
         expect(screen.queryByTestId("lan-pair-none")).toBeNull();
+    });
+
+    it("keeps the flow open and shows the reason when asking a computer is refused, and closes it when the ask goes out", async () => {
+        chooser({ peers: [NEW_BOX], askFails: true });
+        fireEvent.click(await screen.findByRole("button", { name: "Pair a computer (1 on this network)" }));
+        fireEvent.click(screen.getByRole("button", { name: "Pair with newbox" }));
+        expect((await screen.findByTestId("pair-flow-error")).textContent).toContain("newbox is not answering");
+        expect(screen.getByTestId("pair-flow-computer")).toBeTruthy();
+        cleanup();
+        setPairKind(null);
+        chooser({ peers: [NEW_BOX] });
+        fireEvent.click(await screen.findByRole("button", { name: "Pair a computer (1 on this network)" }));
+        fireEvent.click(screen.getByRole("button", { name: "Pair with newbox" }));
+        await waitFor(() => expect(screen.queryByTestId("pair-flow-computer")).toBeNull());
     });
 
     it("says so when no other computer is on the network", async () => {

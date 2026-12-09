@@ -43,8 +43,9 @@ export function AskRows(props: { state: PairingState; actor: PairingActor; peers
                                 disabled={props.actor.busy()}
                                 aria-label={t("lanPairing.pairWithAria", { name: peer.hostname || peer.address })}
                                 onClick={async () => {
-                                    await props.actor.run({ action: "ask", install_id: peer.install_id ?? "" });
-                                    props.onAsked();
+                                    // The flow closes only when the ask went out; a refusal stays on screen with its words.
+                                    const asked = await props.actor.run({ action: "ask", install_id: peer.install_id ?? "" });
+                                    if (asked !== undefined) props.onAsked();
                                 }}
                             >
                                 {t("lanPairing.pair")}
