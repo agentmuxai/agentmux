@@ -61,7 +61,8 @@ Each repository with a post in the last 7 days is a system conversation `#owner/
 (not copied: the channel's 7 days and 500 posts are what Chat shows); an agent's post with `Message post` shows there at once. A person's
 post from the pane is a post to the channel, with the channel's cleaning and its guard against credentials and destructive words (the
 sentence says which word); it takes words only (no files, no reply), and an agent posts with `Message post`, not `chat.post`. The channel has no
-read cursor, so it shows no unread count. The System feed stays read-only. It stays on this computer.
+read cursor, so it shows no unread count. The System feed is the bulletins posted for the whole fleet (a bulletin for named agents is theirs and is not shown), read the same way from the
+bulletins' own table, read-only, and listed while one is live; no one posts, edits, deletes or reacts to it from Chat. All of it stays on this computer.
 
 ### 3.2 The conversations
 

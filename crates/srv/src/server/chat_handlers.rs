@@ -89,8 +89,8 @@ impl ChatHandle {
     pub(crate) fn read(&self, me: &ChatPrincipal, cmd: CommandChatReadData) -> Result<ChatReadResult, ChatError> {
         // A repository's channel is read from the channel's own table.
         let conversation = self.store.chat_conversation_for(&cmd.conversation, me)?;
-        if let Some(repo) = super::chat_system::repo_of(&conversation) {
-            return super::chat_system::read(&self.state, &conversation.id, repo, &cmd);
+        if let Some(page) = super::chat_system::read_system(&self.state, &conversation, &cmd) {
+            return page;
         }
         let page = self.store.chat_read(&cmd.conversation, me, cmd.before.as_deref(), cmd.after.as_deref(), cmd.limit)?;
         Ok(ChatReadResult { messages: page.messages, has_older: page.has_older, has_newer: page.has_newer })
@@ -193,7 +193,7 @@ impl ChatHandle {
     pub(crate) fn mark_read(&self, me: &ChatPrincipal, cmd: CommandChatMarkReadData) -> Result<ChatUnread, ChatError> {
         // A repository's channel has no read cursor: nothing to move, nothing unread.
         let conversation = self.store.chat_conversation_for(&cmd.conversation, me)?;
-        if super::chat_system::repo_of(&conversation).is_some() {
+        if conversation.kind == ChatConversationKind::System && conversation.system_ref.is_some() {
             return Ok(ChatUnread { conversation: conversation.id, unread: 0, mentions: 0 });
         }
         let unread = self.store.chat_mark_read(&cmd.conversation, me, &cmd.up_to)?;
