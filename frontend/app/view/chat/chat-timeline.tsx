@@ -10,7 +10,7 @@ import { Button, EmptyState, Pill } from "@/app/element/ui";
 import { Markdown } from "@/app/element/markdown";
 import { t } from "@/app/i18n/i18n";
 import type { ChatConversation, ChatMessage } from "./chat-model";
-import { isFolded } from "./chat-compose-state";
+import { closeRowPanel, isFolded, rowPanel } from "./chat-compose-state";
 import { BlockedNotice, MessageActions, ReplyQuote } from "./chat-message-actions";
 import { chatSlots } from "./chat-slots";
 import { chatFailures, chatJump, chatSelf, firstUnreadId, hasOlder, isLocalOnly, loadMessages, loadOlder, markRead, messagesOf, resendMessage } from "./chat-store";
@@ -65,8 +65,14 @@ function MessageState(props: { message: ChatMessage }): JSX.Element {
 
 function MessageRow(props: { message: ChatMessage; conversation: ChatConversation }): JSX.Element {
     const message = props.message;
+    // Escape closes what is open on the message, from its button or from inside, and is not also the pane's Escape.
+    const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key !== "Escape" || !rowPanel(message.id)) return;
+        e.stopPropagation();
+        closeRowPanel();
+    };
     return (
-        <div class="chat-message" classList={{ "chat-message--found": chatJump()?.id === message.id }} data-message-id={message.id} data-state={message.state}>
+        <div class="chat-message" classList={{ "chat-message--found": chatJump()?.id === message.id }} data-message-id={message.id} data-state={message.state} onKeyDown={onKeyDown}>
             <Show when={message.collapsed && !message.deleted}>
                 <BlockedNotice message={message} />
             </Show>

@@ -161,6 +161,23 @@ describe("mention completion", () => {
     });
 });
 
+describe("Escape on an open emoji row", () => {
+    it("closes it from the button that opened it, and the pane does not also hear the key", async () => {
+        await open([{ author: jory, body: "from jory" }]);
+        const react = screen.getByRole("button", { name: "Add a reaction" });
+        fireEvent.click(react);
+        expect(screen.getByRole("group", { name: "Add a reaction" })).toBeTruthy();
+        const pane = vi.fn();
+        window.addEventListener("keydown", pane);
+        fireEvent.keyDown(react, { key: "Escape" });
+        await waitFor(() => expect(screen.queryByRole("group", { name: "Add a reaction" })).toBeNull());
+        expect(pane).not.toHaveBeenCalled();
+        fireEvent.keyDown(react, { key: "Escape" });
+        expect(pane).toHaveBeenCalledTimes(1);
+        window.removeEventListener("keydown", pane);
+    });
+});
+
 describe("a message from someone you blocked", () => {
     it("is one line until you ask to see it, in the timeline and where a reply quotes it", async () => {
         await open([{ author: ME, body: "mine" }]);

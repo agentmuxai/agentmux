@@ -110,16 +110,7 @@ function EmojiRow(props: { message: ChatMessage }): JSX.Element {
         if (!reactedByMe(props.message.reactions.find((r) => r.emoji === emoji))) void toggleReaction(props.message, emoji);
     };
     return (
-        <div
-            class="chat-emoji-row"
-            role="group"
-            aria-label={t("chat.actions.react")}
-            onKeyDown={(e) => {
-                if (e.key !== "Escape") return;
-                e.stopPropagation();
-                closeRowPanel();
-            }}
-        >
+        <div class="chat-emoji-row" role="group" aria-label={t("chat.actions.react")}>
             <For each={QUICK_EMOJI}>
                 {(emoji) => (
                     <Button density="compact" onClick={() => pick(emoji)}>
