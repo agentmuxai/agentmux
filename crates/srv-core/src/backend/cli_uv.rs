@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+#[cfg(windows)]
 use agentmux_common::win32::NoWindow;
 use agentmux_common::DataPaths;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};

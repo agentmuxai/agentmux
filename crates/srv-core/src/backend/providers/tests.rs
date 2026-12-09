@@ -160,6 +160,7 @@ fn all_providers_covers_every_registered_id_exactly_once() {
         "grok",
         "dsh",
         "muse",
+        "hermes",
     ] {
         assert_eq!(
             ids.iter().filter(|id| **id == expected).count(),
@@ -167,7 +168,7 @@ fn all_providers_covers_every_registered_id_exactly_once() {
             "expected exactly one entry for {expected}, got {ids:?}"
         );
     }
-    assert_eq!(ids.len(), 9, "must not silently gain/lose a provider: {ids:?}");
+    assert_eq!(ids.len(), 10, "must not silently gain/lose a provider: {ids:?}");
 }
 
 #[test]
