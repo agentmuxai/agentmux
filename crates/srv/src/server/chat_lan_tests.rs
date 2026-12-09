@@ -166,8 +166,7 @@ async fn files_over_the_lan_limits_are_refused_in_a_conversation_another_machine
     let big = handle.post(&local_person(), crate::backend::chat::bridge::Sender::LocalPerson, post_cmd("COPY1", "here is the file"), (refs.clone(), details(60 * 1024 * 1024)));
     assert!(matches!(big, Err(ChatError::Invalid(why)) if why.contains("limit")));
     // Within it: taken, and waits for the home like any message of this machine's in a copy.
-    let (message, inserted) = handle.post(&local_person(), crate::backend::chat::bridge::Sender::LocalPerson, post_cmd("COPY1", "here is the file"), (refs, details(1_000))).unwrap();
-    assert!(inserted);
+    let message = handle.post(&local_person(), crate::backend::chat::bridge::Sender::LocalPerson, post_cmd("COPY1", "here is the file"), (refs, details(1_000))).unwrap();
     assert_eq!((message.attachments.len(), message.state), (1, ChatMessageState::Sending));
 }
 
