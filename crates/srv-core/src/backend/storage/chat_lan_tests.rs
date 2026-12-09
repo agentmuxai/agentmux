@@ -96,6 +96,9 @@ fn my_own_message_in_a_copy_waits_for_the_home_and_is_then_delivered_or_failed()
     assert_eq!(stored.state, ChatMessageState::Sending);
     assert_eq!(s.chat_message_state_set(&stored.id, ChatMessageState::Held).unwrap().state, ChatMessageState::Held);
     assert_eq!(s.chat_message_state_set(&stored.id, ChatMessageState::Delivered).unwrap().state, ChatMessageState::Delivered);
+    // Once taken it stays delivered: another machine of the person that does not answer does not undo it.
+    assert_eq!(s.chat_message_state_set(&stored.id, ChatMessageState::Held).unwrap().state, ChatMessageState::Delivered);
+    assert_eq!(s.chat_message_state_set(&stored.id, ChatMessageState::Failed).unwrap().state, ChatMessageState::Delivered);
 }
 
 #[test]

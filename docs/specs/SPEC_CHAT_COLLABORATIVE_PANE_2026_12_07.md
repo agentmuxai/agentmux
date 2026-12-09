@@ -188,8 +188,13 @@ What the first LAN build guarantees, and what it leaves for 10b and 10c.
   own rules (a group's member adds and leaves; a channel's owner adds and removes), and only for a person it can seal to (a code
   pairing). It answers with the conversation as it is then, which the copy takes; the machines that hold a copy are told who is in it, and
   a person taken out learns they are out. Only people are in a shared conversation, so nothing else is named.
-- **Not yet (10c, later parts):** a direct message without a home (a direct message has its starter as home
-  for now); attachments over the LAN (they are not sent); proposing a new home.
+- **A direct message has no home (10c).** Each person's machine keeps its own direct message with the other, under its own conversation id.
+  A message goes to the other person's machine with the id and date it was written with; that machine finds or makes its direct message
+  with the sender, stores it once (a retry stores nothing twice), and takes the author from the pairing, never from what was sent. An edit,
+  a delete or a reaction goes the same way, by message id, and is made there under the store's rules. Nothing tells a copy of a direct
+  message (there are none), so the direct message appears on the other machine with the first message. A message waits `sending` until a
+  machine of that person takes it (then it stays delivered), is `held` while none answers, and fails after a day.
+- **Not yet (10c, later parts):** attachments over the LAN (they are not sent); proposing a new home.
 
 ### 3.5 Agents in chat (cost and loops)
 

@@ -127,7 +127,7 @@ impl ChatHandle {
             id: None,
             created: None,
             // A conversation another machine started waits for that machine to take the message; only a person's words go there for now.
-            sending: self.store.chat_home(&cmd.conversation)?.is_some(),
+            sending: self.waits_for_peer(&cmd.conversation)?,
         };
         if !new.attachments.is_empty() && self.store.chat_is_shared(&cmd.conversation).unwrap_or(false) {
             return Err(ChatError::Forbidden("files are not sent to other machines yet: send the text, or share the file another way".to_string()));
@@ -147,6 +147,14 @@ impl ChatHandle {
             self.changed(me, &cmd.conversation, Some(&message.id), false);
         }
         Ok((message, inserted))
+    }
+
+    /// A message here waits for another machine to take it: the conversation is another machine's, or it is a direct message with a person of another machine.
+    fn waits_for_peer(&self, conversation: &str) -> Result<bool, ChatError> {
+        if self.store.chat_home(conversation)?.is_some() {
+            return Ok(true);
+        }
+        Ok(self.store.chat_is_shared(conversation)? && self.store.chat_conversation_any(conversation)?.kind == ChatConversationKind::Dm)
     }
 
     /// A message in a conversation another machine keeps is changed through that machine (`chat_lan::change`), not here: only the window goes there, so an

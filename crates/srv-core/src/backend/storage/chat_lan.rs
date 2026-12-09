@@ -157,7 +157,8 @@ impl Store {
     /// Where a message is now, for one of this machine's own messages waiting on its home.
     pub fn chat_message_state_set(&self, message_id: &str, state: ChatMessageState) -> Result<ChatMessage, ChatError> {
         let conn = self.conn().lock().unwrap();
-        conn.execute("UPDATE chat_message SET state = ?2 WHERE id = ?1", params![message_id, state.as_str()])?;
+        // Once one machine took a message it is delivered: another machine of the same person that does not answer (a direct message goes to each) does not undo that.
+        conn.execute("UPDATE chat_message SET state = ?2 WHERE id = ?1 AND (state != 'delivered' OR ?2 = 'delivered')", params![message_id, state.as_str()])?;
         message_by_id(&conn, message_id)
     }
 

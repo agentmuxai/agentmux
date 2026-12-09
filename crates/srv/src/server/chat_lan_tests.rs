@@ -420,3 +420,66 @@ async fn a_copy_takes_no_member_change_from_a_peer_and_the_window_goes_through_t
     // A conversation the caller is not in is not asked about at all.
     assert!(matches!(members_in_copy(&state, &handle, "install-bob", "NOPE", MemberChange::Remove("person:local".into())).await, Err(ChatError::NotMember | ChatError::NotFound(_))));
 }
+
+fn dm_of(state: &AppState) -> ChatConversation {
+    let dms: Vec<ChatConversation> = state.mstore.chat_conversations(&local_person()).unwrap().into_iter().filter(|c| c.kind == ChatConversationKind::Dm).collect();
+    assert_eq!(dms.len(), 1, "one direct message with the person, however many messages");
+    dms.into_iter().next().unwrap()
+}
+
+#[tokio::test]
+async fn a_direct_message_has_no_home_each_side_keeps_its_own_and_the_author_is_the_pairings() {
+    let state = crate::server::tests::test_state();
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    let first = WireOp::Dm { v: WIRE_VERSION, message: message("01-BOB-1", "bobs-own-id", "loc:cy", "hi") };
+    apply(&state, &bob, &ids, first.clone()).unwrap();
+    let dm = dm_of(&state);
+    assert_ne!(dm.id, "bobs-own-id", "this machine's direct message has its own id");
+    assert_eq!(state.mstore.chat_home(&dm.id).unwrap(), None);
+    let stored = state.mstore.chat_message("01-BOB-1", &local_person()).unwrap();
+    assert_eq!((stored.author.key().as_str(), stored.conversation.as_str()), ("person:loc_bob", dm.id.as_str()), "the payload named Cy; the pairing says Bob");
+    // A retry stores nothing twice, and the next message goes to the same direct message.
+    apply(&state, &bob, &ids, first).unwrap();
+    apply(&state, &bob, &ids, WireOp::Dm { v: WIRE_VERSION, message: message("01-BOB-2", "x", "loc:bob", "again") }).unwrap();
+    assert_eq!(state.mstore.chat_read(&dm.id, &local_person(), None, None, None).unwrap().messages.len(), 2);
+    // A machine of my own person is not another person to talk to.
+    let own = Pairing { relation: Relation::Own, ..peer("install-mine", "loc:mine", "Me") };
+    let op = WireOp::Dm { v: WIRE_VERSION, message: message("01-ME-1", "x", ME, "to myself") };
+    assert!(matches!(apply(&state, &own, &ids_of(ME, &own), op), Err(ChatError::Forbidden(_))));
+    // No home tells this machine about a direct message, and nobody posts to one as if this machine were its home.
+    let conv = WireOp::Conv {
+        v: WIRE_VERSION,
+        conversation: WireConversation { id: "D1".into(), kind: ChatConversationKind::Dm, name: String::new(), topic: String::new(), created: 5, members: vec![] },
+    };
+    assert!(matches!(apply(&state, &bob, &ids, conv), Err(ChatError::Forbidden(_))));
+    let post = WireOp::Post { v: WIRE_VERSION, message: message("01-BOB-3", &dm.id, "loc:bob", "x") };
+    assert!(matches!(apply(&state, &bob, &ids, post), Err(ChatError::Forbidden(_))));
+}
+
+#[tokio::test]
+async fn a_change_to_a_direct_message_is_by_the_person_the_pairing_says_and_only_in_a_direct_message() {
+    let state = crate::server::tests::test_state();
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    apply(&state, &bob, &ids, WireOp::Dm { v: WIRE_VERSION, message: message("01-BOB-1", "x", "loc:bob", "hi") }).unwrap();
+    let dm = dm_of(&state);
+    let mine = NewMessage { body: "hello".into(), id: Some("01-ME-1".into()), ..Default::default() };
+    state.mstore.chat_post(&dm.id, &local_person(), &mine, 20).unwrap();
+    let change = |message: &str, change: WireChange| WireOp::DmChange { v: WIRE_VERSION, message: message.into(), change };
+    apply(&state, &bob, &ids, change("01-BOB-1", WireChange::Edit { body: "hi there".into() })).unwrap();
+    assert_eq!(state.mstore.chat_message("01-BOB-1", &local_person()).unwrap().body, "hi there");
+    // He reacts to mine, but edits or deletes it he cannot.
+    apply(&state, &bob, &ids, change("01-ME-1", WireChange::React { emoji: "ok".into(), on: true })).unwrap();
+    assert_eq!(state.mstore.chat_message("01-ME-1", &local_person()).unwrap().reactions.len(), 1);
+    assert!(matches!(apply(&state, &bob, &ids, change("01-ME-1", WireChange::Edit { body: "x".into() })), Err(ChatError::Forbidden(_))));
+    assert!(matches!(apply(&state, &bob, &ids, change("01-ME-1", WireChange::Delete)), Err(ChatError::Forbidden(_))));
+    // A message that is in a group is not changed through this: a group has a home.
+    let group = started_here(&state);
+    let (note, _) = state.mstore.chat_post(&group, &local_person(), &NewMessage { body: "x".into(), id: Some("01-ME-2".into()), ..Default::default() }, 30).unwrap();
+    assert!(matches!(apply(&state, &bob, &ids, change(&note.id, WireChange::React { emoji: "ok".into(), on: true })), Err(ChatError::Forbidden(_))));
+    // One I never had is nothing; his own goes when he deletes it.
+    apply(&state, &bob, &ids, change("01-NEVER", WireChange::Delete)).unwrap();
+    apply(&state, &bob, &ids, change("01-BOB-1", WireChange::Delete)).unwrap();
+    assert!(state.mstore.chat_message("01-BOB-1", &local_person()).unwrap().deleted);
+}
