@@ -387,7 +387,7 @@ fn page_caught_up(viewport: (i32, i32), client: (i32, i32)) -> bool {
 /// the window shrinks would be. A rect wholly outside becomes empty, at the
 /// nearest edge.
 #[cfg(any(target_os = "windows", test))]
-fn clip_to_client(rect: &Rect, client: (i32, i32)) -> Rect {
+pub(crate) fn clip_to_client(rect: &Rect, client: (i32, i32)) -> Rect {
     let left = rect.x.clamp(0, client.0);
     let top = rect.y.clamp(0, client.1);
     let right = (rect.x + rect.width).clamp(left, client.0);
@@ -464,7 +464,7 @@ static WINDOW_SIZES: LazyLock<Mutex<HashMap<String, WindowSize>>> = LazyLock::ne
 
 /// A pane wrappers' parent window's client area in physical pixels, if it has one.
 #[cfg(target_os = "windows")]
-fn client_size(parent: isize) -> Option<(i32, i32)> {
+pub(super) fn client_size(parent: isize) -> Option<(i32, i32)> {
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
 
@@ -563,6 +563,9 @@ fn move_held_panes(window_label: &str, offset: (i32, i32), stretch: bool) {
     }
     for (_, wrappers) in &by_parent {
         defer_move(wrappers, SWP_NOACTIVATE | SWP_NOZORDER);
+        for (hwnd, rect) in wrappers {
+            super::placed::verify_placed(*hwnd, rect, "window resize");
+        }
     }
     if moved > 0 {
         tracing::debug!(
@@ -936,6 +939,9 @@ fn apply_windows(state: &Arc<AppState>, window_label: &str, live: &[(&PaneBounds
 
     for (_, wrappers) in &by_parent {
         defer_move(wrappers, SWP_NOACTIVATE);
+        for (hwnd, rect) in wrappers {
+            super::placed::verify_placed(*hwnd, rect, "page rects");
+        }
     }
     // A pane is placed with its holes: its region was built for the size it had before this move.
     state.browser_panes.reapply_hwnd_clip(state, window_label);

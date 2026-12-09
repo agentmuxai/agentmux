@@ -38,6 +38,7 @@
  * Block / view-model / RPC subscriptions all behave the same.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { isLinux, isMacOS, isWindows } from "@/util/platformutil";
 import { isNativeWayland } from "@/app/host/window-system";
 import { FLOATER_EDGE_NONE, FLOATER_RESIZE_CURSORS, floaterEdgeDirection, isFloaterBandControl } from "@/app/workspace/floater-resize";
@@ -1344,7 +1345,7 @@ function FloatingPaneWorkspaceElem(): JSX.Element {
                 <ErrorBoundary>
                     <Show
                         when={ws() && tabId()}
-                        fallback={<CenteredDiv>Loading pane…</CenteredDiv>}
+                        fallback={<CenteredDiv>{t("floatingWorkspace.loading")}</CenteredDiv>}
                     >
                         <ErrorBoundary>
                             <TabContent tabId={tabId()} />

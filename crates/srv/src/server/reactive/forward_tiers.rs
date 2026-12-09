@@ -292,27 +292,28 @@ impl<'a> Tiers<'a> {
         // Tier 3: LAN peer (mDNS lookup → HTTP). Runs when tier 2 had no registry
         // entry or its forward failed. Queries each discovered LAN peer for the
         // agent; result is cached for 60s to avoid per-inject mDNS fan-out.
-        let lan_peer = match state
-            .lan_discovery
-            .find_agent(&req.target_agent, &state.http_client)
-            .await
-        {
-            Some((url, key)) => match crate::server::jekt_files::lan_peer_takes(
+        //
+        // Every peer that has the agent is tried in turn: one machine can run two copies of
+        // AgentMux that both know it, and the first to answer may be the one that refuses this
+        // sender (it has not paired with it) while the other takes the message.
+        let candidates = state.lan_discovery.find_agent_all(&req.target_agent, &state.http_client).await;
+        // This machine's own refusal to send to a copy it is not paired with: the answer if no other copy takes the message.
+        let mut unpaired = None;
+        for (peer_url, peer_auth_key) in candidates {
+            match crate::server::jekt_files::lan_peer_takes(
                 &state.http_client,
                 req,
-                &url,
-                &key,
+                &peer_url,
+                &peer_auth_key,
                 &mut self.files_too_old,
                 &mut self.candidate_seen,
             )
             .await
             {
-                Ok(takes) => takes.then_some((url, key)),
+                Ok(true) => {}
+                Ok(false) => continue,
                 Err(refusal) => return Some(refusal),
-            },
-            None => None,
-        };
-        if let Some((peer_url, peer_auth_key)) = lan_peer {
+            }
             let lan_forwarded = lan_v2::sign_and_log(
                 &state.mstore,
                 caller_uid,
@@ -340,8 +341,13 @@ impl<'a> Tiers<'a> {
                 },
             )
             .await;
-            self.silent_peer = matches!(outcome, ForwardOutcome::NoAnswer);
+            // Sticky: a peer that polls fine but did not answer this message is held for, even when another copy of AgentMux on
+            // the same machine said no.
+            self.silent_peer |= matches!(outcome, ForwardOutcome::NoAnswer);
             match outcome {
+                ForwardOutcome::Refused(body) if body.get("refused_reason").and_then(|v| v.as_str()) == Some("not_paired") => {
+                    unpaired.get_or_insert(body);
+                }
                 ForwardOutcome::Delivered(body) | ForwardOutcome::Refused(body) => {
                     return Some(body)
                 }
@@ -350,7 +356,8 @@ impl<'a> Tiers<'a> {
                 // cache entry is wrong. Unlike the registry tiers there is no
                 // freshness/PID guard to weigh: the cache is cheap to refill
                 // from mDNS, so evicting on any non-delivery is the right
-                // trade rather than an oversight.
+                // trade rather than an oversight. The next peer that has the
+                // agent (a second copy on the same machine) is still tried.
                 // A stale route is evicted as wrong, so it is not a live
                 // candidate (Codex P1 on #3632): the message may still be
                 // held. Only an inconclusive answer leaves the target
@@ -361,7 +368,24 @@ impl<'a> Tiers<'a> {
                 ForwardOutcome::Inconclusive => self.candidate_seen = true,
             }
         }
-        None
+        unpaired
+    }
+
+    /// The holds for a message to another machine's agent, before the relay and the hold for an absent local agent: a peer that
+    /// answers its polls but not this message is kept for and sent again by the replay (`peer_hold`, task #2512); and a verified
+    /// LAN peer's message for an agent defined here that is not running is kept here, once the same-machine and LAN tiers found
+    /// no live copy of it (`hold_for_stopped_here`).
+    async fn hold_for_peer_cases(&mut self, replay: &mut replay::Reservation) -> Option<serde_json::Value> {
+        let (state, req, auth_via, caller_uid, resp) = (self.state, self.req, self.auth_via, self.caller_uid, self.resp);
+        if self.candidate_seen {
+            return None;
+        }
+        if self.silent_peer {
+            if let Some(held) = peer_hold::hold_for_silent_peer(state, auth_via, req, resp, caller_uid).await {
+                return Some(held);
+            }
+        }
+        crate::server::jekt_hold::hold_for_stopped_here(state, auth_via, req, resp, &mut *replay).await
     }
 
     async fn relay_or_hold(
@@ -407,12 +431,8 @@ impl<'a> Tiers<'a> {
                 .await,
             );
         }
-        // A peer that answers its polls but not this message: kept here and sent again by the replay
-        // (`peer_hold`), not left to the relay's 30 minutes (task #2512).
-        if self.silent_peer && !self.candidate_seen {
-            if let Some(held) = peer_hold::hold_for_silent_peer(state, auth_via, req, resp, caller_uid).await {
-                return Some(held);
-            }
+        if let Some(held) = self.hold_for_peer_cases(&mut *replay).await {
+            return Some(held);
         }
         if !self.candidate_seen
             && route_for_absent(state, auth_via, req, resp).await == AbsentRoute::HoldHere

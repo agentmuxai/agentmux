@@ -7,6 +7,7 @@
 // one copies it in; like any widget, it runs only once the user approves it
 // in the prompt that opens next.
 
+import { t } from "@/app/i18n/i18n";
 import { createSignal, For, Show, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
@@ -18,13 +19,21 @@ import { describePermission } from "./widget-permissions";
 const [items, setItems] = createSignal<WidgetCatalogItem[]>([]);
 
 /** What an installed catalog widget is now. */
-const INSTALLED_TEXT: Record<WidgetState, string> = {
-    approved: "Installed",
-    needs_approval: "Installed, waiting for your approval",
-    changed: "Installed, waiting for your approval",
-    disabled: "Installed, turned off",
-    invalid: "Installed, can't be loaded",
-};
+function installedText(state: WidgetState | ""): string {
+    switch (state) {
+        case "approved":
+            return t("settingsCatalog.installed");
+        case "needs_approval":
+        case "changed":
+            return t("settingsCatalog.installedWaiting");
+        case "disabled":
+            return t("settingsCatalog.installedOff");
+        case "invalid":
+            return t("settingsCatalog.installedInvalid");
+        default:
+            return "";
+    }
+}
 
 /** Is `pkg` exactly what the catalog lists: its files, signed by the
  *  publisher key the catalog lists? For the prompt's catalog line. */
@@ -69,7 +78,7 @@ export function WidgetCatalog(props: { onInstalled: (id: string, packages: Widge
 
     const action = (i: WidgetCatalogItem): string | null => {
         if (i.current) return null;
-        return i.installed_version ? `Update to ${i.entry.version}` : "Install";
+        return i.installed_version ? t("settingsCatalog.update", { version: i.entry.version }) : t("settings.widgets.install");
     };
 
     return (
@@ -82,19 +91,17 @@ export function WidgetCatalog(props: { onInstalled: (id: string, packages: Widge
                     if (next) void load();
                 }}
             >
-                {open() ? "Hide the catalog" : "Browse the catalog"}
+                {open() ? t("settingsCatalog.hide") : t("settingsCatalog.browse")}
             </Button>
             <Show when={open()}>
-                <div class="setting-devices-description">
-                    Sandboxed widgets from the AgentMux catalog. Each one asks for your approval before it runs.
-                </div>
+                <div class="setting-devices-description">{t("settingsCatalog.description")}</div>
                 <Show when={error()}>
                     <div class="settings-config-error" role="alert">
                         {error()}
                     </div>
                 </Show>
-                <Show when={!loading()} fallback={<div class="setting-devices-empty">Loading the catalog…</div>}>
-                    <Show when={items().length > 0} fallback={<div class="setting-devices-empty">{error() ? "" : "The catalog is empty."}</div>}>
+                <Show when={!loading()} fallback={<div class="setting-devices-empty">{t("settingsCatalog.loading")}</div>}>
+                    <Show when={items().length > 0} fallback={<div class="setting-devices-empty">{error() ? "" : t("settingsCatalog.empty")}</div>}>
                         <div class="widgets-list">
                             <For each={items()}>
                                 {(i) => (
@@ -105,7 +112,7 @@ export function WidgetCatalog(props: { onInstalled: (id: string, packages: Widge
                                             <span class="widget-row-version">{i.entry.version}</span>
                                             <Show when={i.current && i.installed_state}>
                                                 {(state) => (
-                                                    <span class={`widget-row-state state-${state()}`}>{INSTALLED_TEXT[state()]}</span>
+                                                    <span class={`widget-row-state state-${state()}`}>{installedText(state())}</span>
                                                 )}
                                             </Show>
                                         </div>
@@ -113,18 +120,20 @@ export function WidgetCatalog(props: { onInstalled: (id: string, packages: Widge
                                             <div class="widget-row-description">{i.entry.description}</div>
                                         </Show>
                                         <div class="widget-row-signature">
-                                            {i.entry.author ? `By ${i.entry.author} · ` : ""}signed by {i.fingerprint}
+                                            {i.entry.author
+                                                ? t("settingsCatalog.byAuthorSigned", { author: i.entry.author, fingerprint: i.fingerprint })
+                                                : t("settingsCatalog.signed", { fingerprint: i.fingerprint })}
                                         </div>
                                         <div class="widget-row-permissions">
                                             {i.entry.permissions.length > 0
                                                 ? i.entry.permissions.map((p) => describePermission(p).text).join(" · ")
-                                                : "Asks for no permissions."}
+                                                : t("settingsCatalog.noPermissions")}
                                         </div>
                                         <Show when={action(i)}>
                                             {(label) => (
                                                 <div class="widget-row-actions">
                                                     <Button tone="accent" disabled={busy() === i.entry.id} onClick={() => install(i.entry.id)}>
-                                                        {busy() === i.entry.id ? "Installing…" : label()}
+                                                        {busy() === i.entry.id ? t("settingsCatalog.installing") : label()}
                                                     </Button>
                                                 </div>
                                             )}

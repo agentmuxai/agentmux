@@ -14,6 +14,7 @@ import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX, type
 
 import { kanbanCardItemType } from "@/app/drag/drag-types";
 import { Button, IconButton } from "@/app/element/ui";
+import { t as tr } from "@/app/i18n/i18n";
 import { settingsAtom } from "@/app/store/global";
 import { formatAge } from "@/app/view/warden-shared/warden-shared";
 
@@ -90,7 +91,7 @@ function BacklogGroupView(props: {
     return (
         <div ref={el} class="kanban-group" classList={{ "kanban-drop--hover": hover() }}>
             <div class="kanban-group__head">
-                <Show when={props.group.key} fallback={<span class="kanban-group__anyone">Anyone</span>}>
+                <Show when={props.group.key} fallback={<span class="kanban-group__anyone">{tr("kanban.drawer.anyone")}</span>}>
                     <AgentChip
                         name={props.group.label}
                         agent={props.group.agent}
@@ -99,9 +100,23 @@ function BacklogGroupView(props: {
                     />
                 </Show>
                 <span class="warden-manager-dim">
-                    {props.group.tasks.length} waiting
-                    <Show when={busyOn()}>{(b) => <>, busy on #{b().card.num}</>}</Show>
-                    <Show when={!busyOn() && props.group.agent}>{(a) => <>, {agentStateWords(a().state)}</>}</Show>
+                    <Show
+                        when={busyOn()}
+                        fallback={
+                            <Show when={props.group.agent} fallback={tr("kanbanBoard.group.waiting", { n: props.group.tasks.length })}>
+                                {(a) =>
+                                    tr("kanbanBoard.group.waitingState", {
+                                        n: props.group.tasks.length,
+                                        state: agentStateWords(a().state),
+                                    })
+                                }
+                            </Show>
+                        }
+                    >
+                        {(b) =>
+                            tr("kanbanBoard.group.waitingBusy", { n: props.group.tasks.length, num: String(b().card.num) })
+                        }
+                    </Show>
                 </span>
             </div>
             <WindowedList
@@ -139,9 +154,9 @@ function CollapsedColumn(props: {
     );
     const words = () => {
         const s = props.stats;
-        const parts = [`${s.count} ${s.count === 1 ? "task" : "tasks"}`];
-        if (s.held > 0) parts.push(`${s.held} on hold`);
-        if (s.oldestMs > 0) parts.push(`oldest ${formatAge(s.oldestMs)}`);
+        const parts = [tr("kanbanBoard.collapsed.tasks", { count: s.count })];
+        if (s.held > 0) parts.push(tr("kanbanBoard.collapsed.onHold", { n: s.held }));
+        if (s.oldestMs > 0) parts.push(tr("kanbanBoard.collapsed.oldest", { age: formatAge(s.oldestMs) }));
         return parts.join(", ");
     };
     return (
@@ -150,19 +165,19 @@ function CollapsedColumn(props: {
             density="compact"
             tone="quiet"
             class={hover() ? "kanban-collapsed kanban-drop--hover" : "kanban-collapsed"}
-            aria-label={`${props.label}: ${words()}. Expand`}
+            aria-label={tr("kanbanBoard.collapsed.expand", { label: props.label, words: words() })}
             aria-expanded={false}
-            title={`${props.label}: ${words()}. Click to expand`}
+            title={tr("kanbanBoard.collapsed.clickToExpand", { label: props.label, words: words() })}
             onClick={props.onExpand}
         >
             <i class="fa-solid fa-chevron-right kanban-collapsed__chevron" aria-hidden="true" />
             <span class="kanban-collapsed__count">{props.stats.count}</span>
             <span class="kanban-collapsed__name">{props.label}</span>
             <Show when={props.stats.held > 0}>
-                <span class="kanban-collapsed__stat">{props.stats.held} held</span>
+                <span class="kanban-collapsed__stat">{tr("kanbanBoard.collapsed.held", { n: props.stats.held })}</span>
             </Show>
             <Show when={props.stats.oldestMs > 0}>
-                <span class="kanban-collapsed__stat">oldest {formatAge(props.stats.oldestMs)}</span>
+                <span class="kanban-collapsed__stat">{tr("kanbanBoard.collapsed.oldest", { age: formatAge(props.stats.oldestMs) })}</span>
             </Show>
         </Button>
     );
@@ -401,7 +416,7 @@ function ColumnHead(head: { s: BoardState; stage: KanbanStage; count: number }) 
                 {(toggleCollapsed) => (
                     <IconButton
                         icon="chevron-left"
-                        label={`Collapse ${stage.name}`}
+                        label={tr("kanbanBoard.column.collapse", { name: stage.name })}
                         class="kanban-column__collapse"
                         aria-expanded={true}
                         onClick={(e) => {
@@ -425,15 +440,21 @@ function ColumnCount(shown: { s: BoardState; stage: KanbanStage; count: number }
         <span
             class="kanban-column__count"
             classList={{ "kanban-column__count--over": hasReview && over() }}
-            {...tip(hasReview && over() ? `More than ${props.reviewLimit} waiting for review` : undefined)}
+            {...tip(hasReview && over() ? tr("kanbanBoard.column.moreThan", { n: props.reviewLimit }) : undefined)}
         >
             {shown.count}
             <Show when={hasReview && review().specs > 0}>
                 {" · "}
-                {review().specs} spec{review().specs === 1 ? "" : "s"}
+                {tr("kanbanBoard.column.specs", { count: review().specs })}
             </Show>
-            <Show when={hasReview && review().count > 0}> · oldest {formatAge(review().oldestMs)}</Show>
-            <Show when={hasReview && over()}> · over {props.reviewLimit}</Show>
+            <Show when={hasReview && review().count > 0}>
+                {" · "}
+                {tr("kanbanBoard.collapsed.oldest", { age: formatAge(review().oldestMs) })}
+            </Show>
+            <Show when={hasReview && over()}>
+                {" · "}
+                {tr("kanbanBoard.column.over", { n: props.reviewLimit })}
+            </Show>
         </span>
     );
 }
@@ -513,7 +534,7 @@ function ColumnList(listProps: {
                     aria-expanded={showCancelled()}
                     onClick={() => setShowCancelled(!showCancelled())}
                 >
-                    Cancelled · {cancelled().length}
+                    {tr("kanbanBoard.column.cancelled", { n: cancelled().length })}
                 </Button>
                 <Show when={showCancelled()}>
                     <WindowedList items={cancelled()} keyOf={(t) => t.id} each={(t) => card(s, t)} />
