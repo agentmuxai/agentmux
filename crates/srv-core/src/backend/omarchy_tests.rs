@@ -82,6 +82,20 @@ fn omarchy_with_no_agent_installed_is_present_with_an_empty_list() {
 }
 
 #[test]
+fn the_default_agent_is_reported_even_when_agentmux_cannot_run_it() {
+    let (_dir, roots) = computer(true, true);
+    assert_eq!(detect(&roots, everything, everything).default_agent, None, "Omarchy ships with none chosen");
+    write(&roots.home.join(".config/omarchy/defaults/agent"), "amp\n");
+    let found = detect(&roots, everything, everything);
+    assert_eq!(found.default_agent.as_deref(), Some("amp"), "named as Omarchy names it");
+    assert!(found.agents.iter().all(|a| !a.is_default), "no listed agent is the default, so none is starred");
+    write(&roots.home.join(".config/omarchy/defaults/agent"), "claude\n");
+    let found = detect(&roots, everything, everything);
+    assert_eq!(found.default_agent.as_deref(), Some("claude"));
+    assert!(found.agents.iter().any(|a| a.id == "claude" && a.is_default));
+}
+
+#[test]
 fn the_default_agent_is_starred_and_a_bad_file_stars_none() {
     let (_dir, roots) = computer(true, true);
     let default = roots.home.join(".config/omarchy/defaults/agent");
