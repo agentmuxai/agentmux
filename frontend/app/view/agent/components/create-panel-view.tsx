@@ -17,6 +17,7 @@ import type { StepFlow } from "./create-panel-steps";
 import type { ToolsCheck } from "./create-panel-tools";
 import { ToolsStep } from "./create-panel-tools-view";
 import type { useToolInstallInfo } from "./use-tool-install-info";
+import { t } from "@/app/i18n/i18n";
 
 /** Everything the panel's parts read: the state and the hook groups that act on it. */
 export interface PanelParts {
@@ -32,7 +33,7 @@ function PanelHeader(props: { p: PanelParts }): JSX.Element {
     const { s, flow } = props.p;
     return (
         <header class="agent-create-panel-header">
-            <h3 class="agent-create-panel-title">New {s.props.template.name} agent</h3>
+            <h3 class="agent-create-panel-title">{t("createPanelView.title", { name: s.props.template.name })}</h3>
             <Show when={flow.steps().length > 1}>
                 <ol class="agent-create-steps" data-testid="agent-create-steps">
                     <For each={flow.steps()}>
@@ -78,14 +79,14 @@ export function PanelView(props: { p: PanelParts }): JSX.Element {
     // that left the list scrolled to other cards. Keep the panel where the person is looking.
     createEffect(on(flow.step, () => keepInView(root), { defer: true }));
     return (
-        <section ref={root} class="agent-create-panel" aria-label={`New ${s.props.template.name} agent`} data-testid="agent-create-panel">
+        <section ref={root} class="agent-create-panel" aria-label={t("createPanelView.title", { name: s.props.template.name })} data-testid="agent-create-panel">
             <PanelHeader p={props.p} />
 
             <Show when={flow.offerContainer()}>
                 <p class="agent-create-panel-text" data-testid="agent-create-container-offer">
-                    A container agent has nothing to install on this computer.{" "}
+                    {t("createPanelView.containerOffer")}{" "}
                     <Button tone="quiet" onClick={() => s.runtime.pickRuntime("container")} data-testid="agent-create-use-container">
-                        Run it in a container instead
+                        {t("createPanelView.useContainer")}
                     </Button>
                 </p>
             </Show>

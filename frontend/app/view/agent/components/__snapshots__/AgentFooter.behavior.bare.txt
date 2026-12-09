@@ -11,6 +11,6 @@ restoreDraftOnMount {"agent":null,"sent":[],"hist":{"pos":0,"draft":""},"esc":nu
 <div>
   <div class="agent-footer">
     <div class="agent-input-container">
-      <textarea data-raw-text-field="the prompt composer: a surface of its own that grows with its text and takes IME composition, paste and the history keys itself, not a form field" aria-label="Message the agent" rows="1" spellcheck="false" class="agent-input" placeholder="Send message to Claude">
+      <textarea data-raw-text-field="the prompt composer: a surface of its own that grows with its text and takes IME composition, paste and the history keys itself, not a form field" rows="1" spellcheck="false" class="agent-input" aria-label="Message the agent" placeholder="Send message to Claude">
 empty: true
 empty after typing: false

@@ -15,7 +15,7 @@ restoreDraftOnMount {"block":"blk-1","agent":null,"draft":"draft-blk-1","sent":[
     <div class="agent-input-container">
       <div data-stand="AttachmentTray" data-draft="draft-blk-1">
         <span data-stand="focus">
-      <textarea data-raw-text-field="the prompt composer: a surface of its own that grows with its text and takes IME composition, paste and the history keys itself, not a form field" aria-label="Message the agent" rows="1" spellcheck="false" class="agent-input" placeholder="Send message to Claude">
+      <textarea data-raw-text-field="the prompt composer: a surface of its own that grows with its text and takes IME composition, paste and the history keys itself, not a form field" rows="1" spellcheck="false" class="agent-input" aria-label="Message the agent" placeholder="Send message to Claude">
 handleKeyDown a {"block":"blk-1","agent":null,"draft":"draft-blk-1","sent":["block one","block two"],"hist":{"pos":2,"draft":""},"esc":null,"composing":false,"scroll":false,"prefix":null,"index":0,"completions":[],"textarea":"TEXTAREA"}
 -- after one key
 <div>
@@ -23,4 +23,4 @@ handleKeyDown a {"block":"blk-1","agent":null,"draft":"draft-blk-1","sent":["blo
     <div class="agent-input-container">
       <div data-stand="AttachmentTray" data-draft="draft-blk-1">
         <span data-stand="focus">
-      <textarea data-raw-text-field="the prompt composer: a surface of its own that grows with its text and takes IME composition, paste and the history keys itself, not a form field" aria-label="Message the agent" rows="1" spellcheck="false" class="agent-input" placeholder="Send message to Claude">
+      <textarea data-raw-text-field="the prompt composer: a surface of its own that grows with its text and takes IME composition, paste and the history keys itself, not a form field" rows="1" spellcheck="false" class="agent-input" aria-label="Message the agent" placeholder="Send message to Claude">

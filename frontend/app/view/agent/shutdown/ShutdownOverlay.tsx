@@ -14,6 +14,7 @@ import * as MOS from "@/store/mos";
 import { closeWithShutdownLog } from "./close-with-log";
 import { endShutdownLog, shutdownLogFor, visibleShutdownLines } from "./shutdown-log";
 import "./ShutdownOverlay.scss";
+import { t } from "@/app/i18n/i18n";
 
 /** The tab the block is in: its parent, or else this window's tab (the one
  *  showing it, since its overlay is being clicked). */
@@ -42,11 +43,11 @@ export function ShutdownOverlay(props: { blockId: string; agentName?: string }) 
                 <div class="agent-shutdown-overlay" role="status" aria-live="polite">
                     <div class="agent-shutdown-overlay__panel">
                         <div class="agent-shutdown-overlay__title">
-                            {l().error ? "Couldn't shut down" : `Shutting down ${props.agentName || "agent"}…`}
+                            {l().error ? t("shutdownOverlay.failed") : t("shutdownOverlay.shuttingDown", { name: props.agentName || t("shutdownOverlay.agentFallback") })}
                         </div>
                         <Show when={view().more > 0}>
                             <div class="agent-shutdown-overlay__line agent-shutdown-overlay__more">
-                                +{view().more} more
+                                {t("shutdownOverlay.more", { n: view().more })}
                             </div>
                         </Show>
                         <For each={view().shown}>
@@ -61,9 +62,9 @@ export function ShutdownOverlay(props: { blockId: string; agentName?: string }) 
                         </For>
                         <Show when={l().error}>
                             <div class="agent-shutdown-overlay__actions">
-                                <Button onClick={() => endShutdownLog(props.blockId)}>Keep open</Button>
+                                <Button onClick={() => endShutdownLog(props.blockId)}>{t("shutdownOverlay.keepOpen")}</Button>
                                 <Button tone="danger" onClick={retry}>
-                                    Try again
+                                    {t("shutdownOverlay.tryAgain")}
                                 </Button>
                             </div>
                         </Show>
