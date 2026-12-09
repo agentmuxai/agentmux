@@ -101,6 +101,7 @@ const HARNESSES: &[Harness] = &[
     Harness { id: "pi", fragments: false, turn: json_rpc },
     Harness { id: "opencode", fragments: false, turn: json_rpc },
     Harness { id: "muse", fragments: false, turn: json_rpc },
+    Harness { id: "hermes", fragments: false, turn: json_rpc },
 ];
 
 pub(super) fn is_fragment(line: &str) -> bool {
@@ -239,7 +240,7 @@ fn every_harness_that_streams_chunks_has_them_joined_to_the_exact_text_and_nothi
     // Muse speaks its own session protocol, not ACP: its stream is not `session/update` chunks, so it has none to join.
     let chunked: Vec<&Harness> = chunked.into_iter().filter(|h| h.id != "muse").collect();
     let ids: Vec<&str> = chunked.iter().map(|h| h.id).collect();
-    assert_eq!(ids, ["copilot", "dsh", "grok", "pi", "opencode"], "every ACP harness is covered");
+    assert_eq!(ids, ["copilot", "dsh", "grok", "pi", "opencode", "hermes"], "every ACP harness is covered");
     for h in chunked {
         let block = format!("blk-chunks-{}", h.id);
         super::live::forget(&block);

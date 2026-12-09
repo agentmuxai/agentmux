@@ -390,9 +390,13 @@ fn manifest_version(manifest: &std::path::Path) -> Option<String> {
 }
 
 pub(super) fn installed_bin_in(dir: &std::path::Path, cli_command: &str) -> Option<std::path::PathBuf> {
-    let managed = crate::backend::cli_download::download_bin(dir, cli_command);
-    if managed.is_file() {
-        return Some(managed);
+    for managed in [
+        crate::backend::cli_download::download_bin(dir, cli_command),
+        crate::backend::cli_uv::venv_bin(dir, cli_command),
+    ] {
+        if managed.is_file() {
+            return Some(managed);
+        }
     }
     let bin_dir = dir.join("node_modules").join(".bin");
     let candidates: &[&str] = if cfg!(windows) {
@@ -814,19 +818,24 @@ mod installed_version_tests {
         assert_eq!(installed_version_in(&shared, pkg), None);
     }
 
-    /// A release download is an install too, or `install.start` rebuilds a finished one and `install.check` loses
-    /// its version (#6618).
+    /// A uv venv install (Hermes) is an install too, like a release download, or `install.start` rebuilds a finished
+    /// one and `install.check` loses its version (#6618).
     #[test]
-    fn a_release_download_counts_as_installed() {
+    fn a_uv_venv_and_a_release_download_count_as_installed() {
         use super::installed_dir_among;
         let tmp = tempfile::tempdir().unwrap();
-        let (download, empty) = (tmp.path().join("dl"), tmp.path().join("none"));
-        let bin = crate::backend::cli_download::download_bin(&download, "grok");
-        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
-        std::fs::write(&bin, "").unwrap();
+        let (venv, download, empty) = (tmp.path().join("venv"), tmp.path().join("dl"), tmp.path().join("none"));
+        for bin in [
+            crate::backend::cli_uv::venv_bin(&venv, "hermes"),
+            crate::backend::cli_download::download_bin(&download, "grok"),
+        ] {
+            std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+            std::fs::write(&bin, "").unwrap();
+        }
         std::fs::create_dir_all(&empty).unwrap();
+        assert_eq!(installed_dir_among(vec![empty.clone(), venv.clone()], "hermes"), Some(venv));
         assert_eq!(installed_dir_among(vec![empty.clone(), download.clone()], "grok"), Some(download));
-        assert_eq!(installed_dir_among(vec![empty], "grok"), None);
+        assert_eq!(installed_dir_among(vec![empty], "hermes"), None);
     }
 }
 
@@ -859,14 +868,14 @@ mod registry_only_tests {
     /// Every provider with no npm package is installed by AgentMux's own download or uv install, so
     /// each one is accepted here (the refusal for one that is not has no provider to try it on).
     #[test]
-    fn every_provider_with_no_npm_package_is_installed_by_a_download() {
+    fn every_provider_with_no_npm_package_is_installed_by_a_download_or_uv() {
         let mut seen = 0;
         for p in crate::backend::providers::all_providers().filter(|p| p.npm_package.is_empty()) {
-            assert!(crate::backend::cli_download::is_managed_install(p.id), "{} has no npm package and no managed download", p.id);
+            assert!(crate::backend::cli_download::is_managed_install(p.id), "{} has no npm package and no managed install", p.id);
             assert!(installable_provider(p.id).is_ok(), "{}", p.id);
             seen += 1;
         }
-        assert!(seen >= 2);
+        assert!(seen >= 3);
     }
 
     #[test]

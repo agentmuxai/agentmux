@@ -30,6 +30,8 @@ const PROVIDER_ID_ALIASES: Record<string, string> = {
     "grok-cli": "grok",
     "deepseek-harness": "dsh",
     "muse-code": "muse",
+    "hermes-agent": "hermes",
+    "hermes-cli": "hermes",
 };
 
 /** Resolve a possibly-legacy provider ID to its canonical form. Returns the

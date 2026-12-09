@@ -19,6 +19,7 @@ import githubSvg from "@lobehub/icons-static-svg/icons/github.svg?raw";
 import awsSvg from "@lobehub/icons-static-svg/icons/aws-color.svg?raw";
 import opencodeSvg from "@lobehub/icons-static-svg/icons/opencode.svg?raw";
 import grokSvg from "@lobehub/icons-static-svg/icons/grok.svg?raw";
+import hermesSvg from "@lobehub/icons-static-svg/icons/hermesagent.svg?raw";
 import deepseekColorSvg from "@lobehub/icons-static-svg/icons/deepseek-color.svg?raw";
 import qwenColorSvg from "@lobehub/icons-static-svg/icons/qwen-color.svg?raw";
 import zhipuColorSvg from "@lobehub/icons-static-svg/icons/zhipu-color.svg?raw";
@@ -58,6 +59,8 @@ const MAKER_MARKS = new Map<string, string>([
     ["meta", metaColorSvg],
     // The Muse Code harness (id "muse"): the Muse model's mark, not Meta's, which stays the vendor in DualProviderLogo.
     ["muse", museColorSvg],
+    // The Hermes Agent harness (Nous Research).
+    ["hermes", hermesSvg],
 ]);
 
 // At badge size (8-10 px) a dark colour mark is a blob on the dark theme: the

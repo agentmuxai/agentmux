@@ -25,8 +25,8 @@ use super::storage::AgentSkill;
 pub const OMARCHY_ROOT: &str = "/usr/share/omarchy";
 
 /// An agent Omarchy can install that AgentMux can run: Omarchy's name for it (also the name of its command) and
-/// AgentMux's harness for it. Agents AgentMux cannot run (Antigravity, Hermes, OpenClaw, Cursor, Kilo, Devin, Amp,
-/// a local model, ...) are not here, so they are never listed. Antigravity (`agy`) is not the Gemini CLI.
+/// AgentMux's harness for it. Agents AgentMux cannot run (Antigravity, OpenClaw, Cursor, Kilo, Devin, Amp,
+/// a local model, ...) are not here, so they are never listed. Hermes Agent joins this list with its picker entry (SPEC_HERMES_AGENT_HARNESS_2026_12_09.md). Antigravity (`agy`) is not the Gemini CLI.
 pub const OMARCHY_AGENTS: &[(&str, &str)] = &[
     ("claude", "claude"),
     ("codex", "codex"),
