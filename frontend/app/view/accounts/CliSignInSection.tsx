@@ -13,6 +13,7 @@ import { PROVIDERS } from "@/app/view/agent/providers/catalog";
 import type { Account } from "@/app/view/identity/identity-model";
 import { canReconnect, cliSignInOf, pendingReconnectRequest, takeReconnectRequest } from "./oauth-account-state";
 import { ProviderLoginPanel } from "./ProviderLoginPanel";
+import { t } from "@/app/i18n/i18n";
 
 export function CliSignInSection(props: { account: Account }): JSX.Element {
     return (
@@ -32,10 +33,10 @@ function CliSignInDetails(props: { account: Account; brand: string; provider: st
 
     return (
         <Show when={canReconnect(a()) || reconnecting()}>
-            <div class="identity-detail-section">{props.brand} sign-in</div>
+            <div class="identity-detail-section">{t("cliSignIn.signIn", { brand: props.brand })}</div>
             <Show when={!reconnecting()}>
                 <div class="identity-form-warning">
-                    Reconnect needed: {props.brand} no longer accepts this sign-in. Reconnect to keep using it; the agents on it keep it.
+                    {t("cliSignIn.reconnectNeeded", { brand: props.brand })}
                 </div>
             </Show>
             <Show
@@ -43,7 +44,7 @@ function CliSignInDetails(props: { account: Account; brand: string; provider: st
                 fallback={
                     <div class="identity-key-actions">
                         <Button tone="accent" icon="rotate-right" onClick={() => setReconnecting(true)}>
-                            Reconnect
+                            {t("cliSignIn.reconnect")}
                         </Button>
                     </div>
                 }

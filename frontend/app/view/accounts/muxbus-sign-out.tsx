@@ -15,6 +15,7 @@ import { muxbusDelivery, muxbusSignOutWarning } from "@/store/muxbus-delivery";
 import type { MuxBusController } from "./AgentMuxConnectPanel";
 
 import "./muxbus-sign-out.scss";
+import { t } from "@/app/i18n/i18n";
 
 export interface MuxBusSignOutButtonProps {
     muxbus: MuxBusController;
@@ -46,7 +47,7 @@ export function MuxBusSignOutButton(props: MuxBusSignOutButtonProps): JSX.Elemen
                     busy={props.muxbus.loading()}
                     onClick={() => (warning() ? setConfirming(true) : signOut())}
                 >
-                    {props.label ?? "Sign out"}
+                    {props.label ?? t("muxbusSignOut.signOut")}
                 </Button>
             }
         >
@@ -55,10 +56,10 @@ export function MuxBusSignOutButton(props: MuxBusSignOutButtonProps): JSX.Elemen
                     <span class="muxbus-signout-warning">{text()}</span>
                     <div class="muxbus-signout-actions">
                         <Button tone="accent" onClick={() => setConfirming(false)}>
-                            Keep my sign-in
+                            {t("muxbusSignOut.keep")}
                         </Button>
                         <Button tone="danger" busy={props.muxbus.loading()} onClick={signOut}>
-                            Sign out anyway
+                            {t("muxbusSignOut.signOutAnyway")}
                         </Button>
                     </div>
                 </div>

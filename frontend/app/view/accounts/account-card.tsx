@@ -28,6 +28,7 @@ import { SERVICE_CATALOG } from "./accounts-catalog";
 import { canReconnect, clientModeTag, oauthNote, partlyGrantedLine } from "./oauth-account-state";
 import { githubKindShort } from "./github-account-copy";
 import { brandForProvider } from "./provider-brand";
+import { t } from "@/app/i18n/i18n";
 
 const STATUS: Record<AccountStatus, { tone: StatusTone; label: string }> = {
     valid: { tone: "ok", label: "Valid" },
@@ -139,7 +140,7 @@ export function AccountCard(props: {
         const out: JSX.Element[] = [<span>{githubKindShort(a()) ?? KIND_SHORT[a().kind] ?? a().kind}</span>];
         const tag = clientModeTag(a());
         if (tag) out.push(<Pill class="account-card-tag">{tag}</Pill>);
-        if (props.usedBy > 0) out.push(<span>{`Used by ${props.usedBy} ${props.usedBy === 1 ? "agent" : "agents"}`}</span>);
+        if (props.usedBy > 0) out.push(<span>{t("accountCard.usedBy", { count: props.usedBy })}</span>);
         return out;
     };
     // The one line under the card's text: what stopped it, or what the
@@ -170,7 +171,7 @@ export function AccountCard(props: {
             actions={
                 props.onReconnect && canReconnect(a()) ? (
                     <Button density="compact" icon="rotate-right" onClick={() => props.onReconnect?.()}>
-                        Reconnect
+                        {t("accountCard.reconnect")}
                     </Button>
                 ) : undefined
             }

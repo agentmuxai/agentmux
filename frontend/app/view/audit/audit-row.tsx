@@ -17,6 +17,7 @@ import { ageMs, formatAge } from "@/app/view/warden-shared/warden-shared";
 import { resolveHistoryTarget } from "./audit-history-target";
 import type { AuditEntry } from "@/types/rpc/AuditEntry";
 import { costLabel, entryLinks, isFailure, KIND_CHIPS, type AuditLinkItem } from "./audit-shared";
+import { t } from "@/app/i18n/i18n";
 
 const kindLabel = (kind: string): string => KIND_CHIPS.find((c) => c.kind === kind)?.label.replace(/s$/, "") ?? kind;
 
@@ -42,7 +43,7 @@ export const AuditRow = (props: { entry: AuditEntry; now: number; paneBlockId: s
     return (
         <li class="audit-row" data-row-id={props.entry.id} data-variant={failed() ? "err" : "ok"} data-kind={props.entry.kind} data-lit={props.lit ? "true" : undefined}>
             <Tooltip divClassName="audit-row-time" content={new Date(props.entry.ts_ms).toLocaleString()}>
-                {formatAge(ageMs(props.entry.ts_ms, props.now))} ago
+                {t("auditRow.ago", { age: formatAge(ageMs(props.entry.ts_ms, props.now)) })}
             </Tooltip>
             <Pill tone={failed() ? "error" : "neutral"} class="audit-row-kind">
                 {kindLabel(props.entry.kind)}
@@ -55,8 +56,8 @@ export const AuditRow = (props: { entry: AuditEntry; now: number; paneBlockId: s
                     </Show>
                 </span>
                 <Show when={props.sound}>
-                    <Tooltip divClassName="audit-row-sound" content="Plays a sound">
-                        <span role="img" aria-label="Plays a sound">
+                    <Tooltip divClassName="audit-row-sound" content={t("auditRow.playsSound")}>
+                        <span role="img" aria-label={t("auditRow.playsSound")}>
                             <UiIcon name="volume-high" />
                         </span>
                     </Tooltip>

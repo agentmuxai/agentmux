@@ -73,7 +73,7 @@ function HistoryRow(props: { row: VaultActivity; showHost: boolean; undo?: Agent
             </td>
             <td>{a().action}</td>
             <td class="warden-manager-dim">{a().target}</td>
-            <td class="warden-manager-mono">{a().version > 0 ? `v${a().version}` : ""}</td>
+            <td class="warden-manager-mono">{a().version > 0 ? t("vaultHistory.version", { version: String(a().version) }) : ""}</td>
             <td>
                 {whyOf(a())}
                 <Show when={a().refs.length > 0}>
