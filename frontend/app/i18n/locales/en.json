@@ -1114,7 +1114,7 @@
     "headlessUpgrade.hint": "This page reloads by itself when the new version answers.",
     "headlessUpgrade.rolledBack": "The new version did not start; {{from}} is running again.",
     "headlessUpgrade.close": "Close",
-    "headlessUpgrade.permission.win32": "Windows may ask for permission on that computer (a UAC prompt, and the firewall asking about agentmux-srv), because the new version is a new program file: accept it so the new version can start.",
+    "headlessUpgrade.permission.win32": "On Windows, a UAC prompt can appear on that computer only if Headless runs there as a Windows service, and the firewall may ask once about agentmux-srv: accept it so the new version can start.",
     "headlessUpgrade.permission.darwin": "macOS may ask for permission on that computer (a Local Network prompt), because it treats each update as a new program: accept it so the new version can find your other computers.",
     "headlessUpgrade.signedOut": "Signed out by the upgrade: sign in again to {{version}}",
     "headlessUpgrade.signIn": "Sign in",

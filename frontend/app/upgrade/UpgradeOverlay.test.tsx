@@ -36,7 +36,7 @@ describe("the upgrade overlay", () => {
         render(() => <UpgradeOverlay />);
         expect(document.body.textContent).toContain("UAC prompt");
         expect(document.body.textContent).toContain("agentmux-srv");
-        expect(document.body.textContent).toContain("because the new version is a new program file");
+        expect(document.body.textContent).toContain("only if Headless runs there as a Windows service");
         cleanup();
         store.view = () => ({ kind: "upgrading", to: "0.60.64", step: "starting", platform: "darwin" });
         render(() => <UpgradeOverlay />);
