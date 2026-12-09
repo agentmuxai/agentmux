@@ -429,6 +429,7 @@ pub fn open_url_in_default_browser(url: &str) -> Result<(), String> {
     if !external_url_allowed(url) {
         return Err(format!("Refusing to open URL with unsupported scheme: {}", url));
     }
+    tracing::info!(link = %link_for_log(url), "open link: asking the system to open it");
 
     #[cfg(target_os = "windows")]
     {
@@ -454,13 +455,27 @@ pub fn open_url_in_default_browser(url: &str) -> Result<(), String> {
     }
     #[cfg(target_os = "linux")]
     {
-        let _ = std::process::Command::new("xdg-open")
+        let mut child = std::process::Command::new("xdg-open")
             .arg(url)
             .spawn()
             .map_err(|e| format!("Failed to open URL: {}", e))?;
+        // `xdg-open` handing the link on is all its exit says: a browser that then fails to start (a stale profile
+        // lock, a launcher that discards its output) still ends it with 0. Logged so the host log shows an attempt
+        // was made and how the program ended; the caller's pane keeps the link on screen either way.
+        let shown = link_for_log(url);
+        std::thread::spawn(move || match child.wait() {
+            Ok(status) if status.success() => tracing::info!(link = %shown, "open link: xdg-open exited 0"),
+            Ok(status) => tracing::warn!(link = %shown, %status, "open link: xdg-open failed"),
+            Err(e) => tracing::warn!(link = %shown, error = %e, "open link: could not wait for xdg-open"),
+        });
     }
 
     Ok(())
+}
+
+/// A link for the log: scheme, host and path, never the query or fragment (a sign-in link's query carries its state).
+fn link_for_log(url: &str) -> String {
+    url.split(['?', '#']).next().unwrap_or_default().to_string()
 }
 
 /// True if `url` is an http(s) URL whose host is NOT this app's own loopback
@@ -1234,5 +1249,14 @@ mod file_manager_tests {
         let (prog, args) = file_manager_command(std::path::Path::new("/home/me/.agentmux/data")).unwrap();
         assert_eq!(prog, "xdg-open");
         assert_eq!(args, vec![std::ffi::OsString::from("/home/me/.agentmux/data")]);
+    }
+    #[test]
+    fn a_link_for_the_log_has_no_query_or_fragment() {
+        assert_eq!(
+            link_for_log("https://claude.ai/oauth/authorize?code_challenge=abc&state=xyz#frag"),
+            "https://claude.ai/oauth/authorize"
+        );
+        assert_eq!(link_for_log("https://docs.agentmux.ai/a/b"), "https://docs.agentmux.ai/a/b");
+        assert_eq!(link_for_log("https://x.test/?only=query"), "https://x.test/");
     }
 }
