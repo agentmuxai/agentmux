@@ -235,7 +235,7 @@ function BrowserViewInner(props: { model: BrowserViewModel }): JSX.Element {
         diag,
         asleep: () => sl.sleeping() && !sl.wakeRequested(),
         onWakeWithoutLoad: () => sl.wakeWithoutLoad(),
-        held: pageCutAway,
+        held: pageCutAway, keepInside: windowResizing,
     });
     const freeze = useFreezeFrame({
         model,
