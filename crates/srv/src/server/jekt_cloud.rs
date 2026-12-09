@@ -98,6 +98,8 @@ pub(crate) async fn relay(state: &super::AppState, req: &InjectionRequest, calle
         super::reactive::CloudVerdict::Accepted(answer) => Ok(Some(answer)),
         // Refused for a limit (a free allowance spent, free capacity paused): the same plain wording as for a message with no files.
         super::reactive::CloudVerdict::Limited(plain) => Err(crate::muxbus::cloud_limits::files_not_sent(&plain)),
+        // The files could not be put into the form they are relayed in: the sentence says so, and nothing was sent.
+        super::reactive::CloudVerdict::Refused(why) => Err(why),
         super::reactive::CloudVerdict::Skipped => Ok(None),
     }
 }
