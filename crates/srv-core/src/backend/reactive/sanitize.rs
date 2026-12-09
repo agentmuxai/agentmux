@@ -702,6 +702,19 @@ pub const UNPROVEN_FROM: &str = "?local-program";
 /// The same sender in words, for the header line a person reads: `From: a local program (unproven) | To: ...`.
 pub const UNPROVEN_FROM_TEXT: &str = "a local program (unproven)";
 
+/// The version of the message a marker describes (Jekt v2 draft 4.4): `1` for every message that reaches this wrapper,
+/// which is a v1 message. A v2 envelope's marker says `2`.
+pub const MARKER_VERSION: u8 = 1;
+
+/// A priority as the marker shows it (Jekt v2 draft 4.2): `urgent` only for exactly `urgent`, anything else `normal`.
+fn marker_priority(priority: &str) -> &'static str {
+    if priority == "urgent" {
+        "urgent"
+    } else {
+        "normal"
+    }
+}
+
 /// The marker's sender field and whether it may be shown, and replied to, as an agent: an unproven message has no
 /// sender at all, so it names what sent it (`?local-program`) instead of the placeholder "unknown", which reads as an
 /// agent of that name; any other name is shown as its agent, or with the `?` no agent id contains.
@@ -765,7 +778,7 @@ pub fn wrap_jekt_message_full(
     let (from, from_is_agent) = sender_marker(source_agent, delivery_tier, reagent_verified, unproven);
     let target_agent = marker_field(target_agent);
     let msg_id = marker_field(msg_id);
-    let priority = marker_field(priority);
+    let priority = marker_priority(priority);
     let delivery_tier = marker_field(delivery_tier);
     let delivery_tier = delivery_tier.as_str();
     let msg = neutralize_file_lists(&neutralize_markers(msg));
@@ -805,12 +818,13 @@ pub fn wrap_jekt_message_full(
     let chat = chat.filter(|_| sig_verified == Some(true) && delivery_tier == "host"); // only a proven chat delivery names its conversation
     let chat_field = chat.map(|via| format!(" VIA=chat CHAT={}", marker_field(&via.conversation))).unwrap_or_default();
     let files_field = files.map(|f| format!(" FILES={}", f.delivered)).unwrap_or_default();
-    // The sender asked for no reply: a reply would only start a turn, and srv refuses one.
-    let reply_field = if reply_none { " REPLY=none" } else { "" };
+    // The reply expectation is always stated (Jekt v2 draft 4.3): `none` when the sender asked for no reply (a reply would
+    // only start a turn, and srv refuses one), `optional` when it stated nothing.
+    let reply_field = if reply_none { " REPLY=none" } else { " REPLY=optional" };
     let files_text = files.map(|f| format!("\n{}", f.text)).unwrap_or_default();
 
     let structured_tag = format!(
-        "[JEKT:FROM={from} TO={target_agent} TIER={effective_tier} DELIVERY={delivery_tier}{held_field} TRUST={trust}{person_field}{job_field}{chat_field}{instance_field}{sig_field}{escalate_field}{files_field}{reply_field} MSGID={msg_id} PRIORITY={priority} TS={ts_secs}]"
+        "[JEKT:V={MARKER_VERSION} FROM={from} TO={target_agent} TIER={effective_tier} DELIVERY={delivery_tier}{held_field} TRUST={trust}{person_field}{job_field}{chat_field}{instance_field}{sig_field}{escalate_field}{files_field}{reply_field} MSGID={msg_id} PRIORITY={priority} TS={ts_secs}]"
     );
 
     let sensitive_warning = sensitive_warning(effective_tier == "sensitive", requires_stop, scheduler.is_some());
