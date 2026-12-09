@@ -75,7 +75,7 @@ impl<'a> Terms<'a> {
 /// A kind left out is `info` when the agent asked for no reply and `work` otherwise; a reply left out is the kind's default.
 pub fn settle(terms: &Terms<'_>) -> Result<(Kind, Reply), String> {
     let asked = match terms.reply {
-        None => None,
+        None | Some("ok") => None,
         Some("none") => Some(Reply::Never),
         Some("optional") => Some(Reply::Optional),
         Some("required") => Some(Reply::Required),
@@ -310,6 +310,7 @@ mod tests {
         let t = |kind, reply| settle(&Terms { kind, reply, ..Default::default() });
         assert_eq!(t(None, None), Ok((Kind::Work, Reply::Optional)), "no arguments: work, reply optional");
         assert_eq!(t(None, Some("none")), Ok((Kind::Info, Reply::Never)), "no reply wanted: info");
+        assert_eq!(t(None, Some("ok")), Ok((Kind::Work, Reply::Optional)), "`ok` (the Drone Message block's) says nothing");
         assert_eq!(t(None, Some("required")), Ok((Kind::Work, Reply::Required)));
         assert_eq!(t(Some("question"), None), Ok((Kind::Question, Reply::Required)));
         for (kind, parsed) in [("info", Kind::Info), ("status", Kind::Status), ("result", Kind::Result)] {

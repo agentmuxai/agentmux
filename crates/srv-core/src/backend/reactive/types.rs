@@ -176,7 +176,7 @@ pub struct InjectionRequest {
     /// The MSGID this message answers; a reply to a `reply: none` message is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_reply_to: Option<String>,
-    /// `work`, `question`, `info`, `status` or `result` (`Message` `kind`); filled by the sender's srv (`jekt_v2::send_rules`).
+    /// `work`, `question`, `info`, `status` or `result` (`Message` `kind`); filled by the sender's srv (`jekt_v2::settle`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     /// Seconds from sending by which a reply is wanted; only with `reply: required`.
