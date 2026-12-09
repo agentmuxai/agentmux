@@ -124,6 +124,14 @@ impl Store {
         Ok(())
     }
 
+    /// One unexpired post by its id.
+    pub fn coord_post_by_id(&self, id: &str, now_ms: i64) -> Result<Option<CoordPost>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare(&format!("SELECT {COLS} FROM db_coord_posts WHERE id = ?1 AND expires_at > ?2"))?;
+        let found = stmt.query_map(params![id, now_ms], row_to_post)?.next().transpose()?;
+        Ok(found)
+    }
+
     /// The repositories that have an unexpired post (not a claim or a release), in name order.
     pub fn coord_repos_posted(&self, now_ms: i64) -> Result<Vec<String>, StoreError> {
         let conn = self.conn().lock().unwrap();

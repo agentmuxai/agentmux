@@ -26,16 +26,21 @@ fn ids(page: &ChatReadResult) -> Vec<&str> {
 #[test]
 fn a_page_of_the_channel_is_oldest_first_and_follows_the_cursor_the_caller_gives() {
     let posts = five();
+    let v = |n: usize| view_id(&posts[n - 1]);
     let newest = page_of("C", &posts, &read_cmd(None, None, Some(2)));
-    assert_eq!((ids(&newest), newest.has_older, newest.has_newer), (vec!["p4", "p5"], true, false));
-    let older = page_of("C", &posts, &read_cmd(Some("p4"), None, Some(2)));
-    assert_eq!((ids(&older), older.has_older, older.has_newer), (vec!["p2", "p3"], true, true));
-    let newer = page_of("C", &posts, &read_cmd(None, Some("p2"), Some(2)));
-    assert_eq!((ids(&newer), newer.has_older, newer.has_newer), (vec!["p3", "p4"], true, true));
+    assert_eq!((ids(&newest), newest.has_older, newest.has_newer), (vec![v(4).as_str(), v(5).as_str()], true, false));
+    let older = page_of("C", &posts, &read_cmd(Some(&v(4)), None, Some(2)));
+    assert_eq!((ids(&older), older.has_older, older.has_newer), (vec![v(2).as_str(), v(3).as_str()], true, true));
+    let newer = page_of("C", &posts, &read_cmd(None, Some(&v(2)), Some(2)));
+    assert_eq!((ids(&newer), newer.has_older, newer.has_newer), (vec![v(3).as_str(), v(4).as_str()], true, true));
     let all = page_of("C", &posts, &read_cmd(None, None, None));
     assert_eq!((ids(&all).len(), all.has_older, all.has_newer), (5, false, false));
     // A cursor that is not one of the posts (it expired) reads as no cursor: the newest page.
-    assert_eq!(ids(&page_of("C", &posts, &read_cmd(Some("gone"), None, Some(1)))), vec!["p5"]);
+    assert_eq!(ids(&page_of("C", &posts, &read_cmd(Some("gone"), None, Some(1)))), vec![v(5).as_str()]);
+    // The pane orders by id: the ids of a channel's posts sort in the order they were made, whatever the channel's own ids are.
+    let mut sorted: Vec<String> = posts.iter().rev().map(view_id).collect();
+    sorted.sort();
+    assert_eq!(sorted, posts.iter().map(view_id).collect::<Vec<_>>());
     assert!(page_of("C", &[], &read_cmd(None, None, None)).messages.is_empty());
 }
 
@@ -72,10 +77,16 @@ fn the_repository_channel_is_listed_read_and_posted_to_from_chat_and_an_agents_p
     assert_eq!(page.messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), vec!["the build is green"]);
     // The person posts: it is a post to the channel, which an agent's `ReadChannel` sees.
     let me = ChatPrincipal { name: "Asaf".into(), ..local_person() };
-    let sent = post(&state, &me, &channel.id, &repo, "  heads up:   merging now  ").unwrap();
+    let sent = post(&state, &me, &channel.id, &repo, "  heads up:   merging now  ", Some("c1")).unwrap();
+    // The same post sent again (the pane did not get the answer) is the one post.
+    assert_eq!(post(&state, &me, &channel.id, &repo, "  heads up:   merging now  ", Some("c1")).unwrap().id, sent.id);
+    // The id Chat names it by finds it, and finds an agent's post too; nothing else.
+    assert_eq!(message(&state, &sent.id).unwrap().body, "heads up: merging now");
+    assert!(message(&state, &page.messages[0].id).is_some() && message(&state, "01HZ-NOT-A-POST").is_none());
+    assert!(is_channel_post(&state, &sent.id) && !is_channel_post(&state, "01HZXXXXXXXXXXXXXXXXXXXXXX"));
     assert_eq!((sent.body.as_str(), sent.author.key()), ("heads up: merging now", local_person().key()));
     let stored = state.work_store.coord_posts_in(&repo, now - 1_000, now_ms() + 1_000).unwrap();
-    assert_eq!(stored.len(), 2);
+    assert_eq!(stored.len(), 2, "sent twice, posted once");
     assert!(stored.iter().any(|p| p.author_uid == FROM_CHAT && p.body == "heads up: merging now"));
     assert_eq!(read(&state, &channel.id, &repo, &read_cmd(None, None, None)).unwrap().messages.len(), 2);
 }
@@ -85,9 +96,9 @@ fn a_post_from_chat_is_held_to_the_channels_guard_and_only_a_person_makes_it() {
     let state = crate::server::tests::test_state();
     let repo = format!("o/{}", uuid::Uuid::new_v4().simple());
     let me = local_person();
-    assert!(matches!(post(&state, &me, "C", &repo, "my password is hunter2"), Err(ChatError::Invalid(why)) if why.contains("password")));
-    assert!(matches!(post(&state, &me, "C", &repo, "   \n  "), Err(ChatError::Invalid(_))));
+    assert!(matches!(post(&state, &me, "C", &repo, "my password is hunter2", None), Err(ChatError::Invalid(why)) if why.contains("password")));
+    assert!(matches!(post(&state, &me, "C", &repo, "   \n  ", None), Err(ChatError::Invalid(_))));
     let agent = ChatPrincipal { kind: ChatPrincipalKind::Agent, id: "camper".into(), name: "Camper".into() };
-    assert!(matches!(post(&state, &agent, "C", &repo, "hello"), Err(ChatError::Forbidden(why)) if why.contains("Message post")));
+    assert!(matches!(post(&state, &agent, "C", &repo, "hello", None), Err(ChatError::Forbidden(why)) if why.contains("Message post")));
     assert!(state.work_store.coord_posts_in(&repo, 0, now_ms() + 1_000).unwrap().is_empty(), "nothing was posted");
 }

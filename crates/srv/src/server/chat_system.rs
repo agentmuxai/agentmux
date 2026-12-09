@@ -43,12 +43,36 @@ pub(crate) fn ensure_repo_channels(state: &AppState) {
     }
 }
 
-/// An agent just posted to `repo`'s channel: the windows are told, and the conversation is made if it is the channel's first post.
-pub(crate) fn repo_posted(state: &AppState, repo: &str) {
-    let now = now_ms();
-    if let Ok(id) = state.mstore.chat_system_ensure(&format!("{REPO_PREFIX}{repo}"), &format!("#{repo}"), KEEP_DAYS, now) {
-        crate::server::chat_handlers::ChatHandle::new(state).changed(&local_person(), &id, None, true);
+/// An agent just posted to its repository's channel: the conversation is made if it is the channel's first post, and the windows are told which
+/// message to read (`chat.message` finds a channel's post by the id they are given).
+pub(crate) fn repo_posted(state: &AppState, post: &CoordPost) {
+    if let Ok(id) = state.mstore.chat_system_ensure(&format!("{REPO_PREFIX}{}", post.repo), &format!("#{}", post.repo), KEEP_DAYS, now_ms()) {
+        crate::server::chat_handlers::ChatHandle::new(state).changed(&local_person(), &id, Some(&view_id(post)), true);
     }
+}
+
+/// The id a post has in Chat: its time first (so the pane, which orders by id, keeps the channel's order) and the channel's own id after it.
+fn view_id(post: &CoordPost) -> String {
+    format!("{:013}-{}", post.created_at.max(0), post.id)
+}
+
+/// The channel's own id inside an id Chat was given, when it is one.
+fn post_id_of(view: &str) -> Option<&str> {
+    let (at, id) = view.split_once('-')?;
+    (at.len() == 13 && at.bytes().all(|b| b.is_ascii_digit()) && !id.is_empty()).then_some(id)
+}
+
+/// A channel's post by the id Chat gave it: the message, in the repository's conversation. None for an id that is no post of a channel.
+pub(crate) fn message(state: &AppState, view: &str) -> Option<ChatMessage> {
+    let now = now_ms();
+    let post = state.work_store.coord_post_by_id(post_id_of(view)?, now).ok().flatten().filter(|p| p.kind == "post")?;
+    let conversation = state.mstore.chat_system_ensure(&format!("{REPO_PREFIX}{}", post.repo), &format!("#{}", post.repo), KEEP_DAYS, now).ok()?;
+    Some(message_of(&conversation, &post))
+}
+
+/// Whether `message_id` is a post of a repository's channel: a post is not edited, deleted or reacted to.
+pub(crate) fn is_channel_post(state: &AppState, message_id: &str) -> bool {
+    post_id_of(message_id).is_some_and(|id| state.work_store.coord_post_by_id(id, now_ms()).ok().flatten().is_some_and(|p| p.kind == "post"))
 }
 
 /// A post as a Chat message: the person's own from the pane is theirs; any other is an agent's (named as it signed), and says what it is about.
@@ -60,7 +84,7 @@ fn message_of(conversation: &str, post: &CoordPost) -> ChatMessage {
         ChatPrincipal { kind: ChatPrincipalKind::Agent, id: if id.is_empty() { "agent".to_string() } else { id }, name: post.author.clone() }
     };
     ChatMessage {
-        id: post.id.clone(),
+        id: view_id(post),
         conversation: conversation.to_string(),
         author,
         body: about(post),
@@ -101,7 +125,7 @@ pub(crate) fn read(state: &AppState, conversation: &str, repo: &str, cmd: &Comma
 
 fn page_of(conversation: &str, posts: &[CoordPost], cmd: &CommandChatReadData) -> ChatReadResult {
     let limit = cmd.limit.map_or(DEFAULT_PAGE, |l| l as usize).clamp(1, MAX_PAGE);
-    let position = |id: &str| posts.iter().position(|p| p.id == id);
+    let position = |id: &str| posts.iter().position(|p| view_id(p) == id);
     let (start, end) = match (cmd.before.as_deref().and_then(position), cmd.after.as_deref().and_then(position)) {
         (Some(before), _) => (before.saturating_sub(limit), before),
         (None, Some(after)) => (after + 1, (after + 1 + limit).min(posts.len())),
@@ -116,7 +140,7 @@ fn page_of(conversation: &str, posts: &[CoordPost], cmd: &CommandChatReadData) -
 
 /// The person posts to a repository's channel from the pane: as `PostToChannel` posts, with its cleaning and its guard against credentials and
 /// destructive words. Only a person: an agent posts with `Message post`.
-pub(crate) fn post(state: &AppState, me: &ChatPrincipal, conversation: &str, repo: &str, body: &str) -> Result<ChatMessage, ChatError> {
+pub(crate) fn post(state: &AppState, me: &ChatPrincipal, conversation: &str, repo: &str, body: &str, client_id: Option<&str>) -> Result<ChatMessage, ChatError> {
     if me.kind != ChatPrincipalKind::Person {
         return Err(ChatError::Forbidden("an agent posts to a repository's channel with Message post".to_string()));
     }
@@ -128,8 +152,13 @@ pub(crate) fn post(state: &AppState, me: &ChatPrincipal, conversation: &str, rep
         )));
     }
     let now = now_ms();
+    // The pane's own id for the message makes a retry the same post, not a second one in a channel others read.
+    let id = client_id.map_or_else(|| uuid::Uuid::new_v4().to_string(), |c| format!("chat-{c}"));
+    if let Some(existing) = state.work_store.coord_post_by_id(&id, now).map_err(|e| ChatError::Store(e.to_string()))?.filter(|p| p.author_uid == FROM_CHAT && p.repo == repo) {
+        return Ok(message_of(conversation, &existing));
+    }
     let stored = CoordPost {
-        id: uuid::Uuid::new_v4().to_string(),
+        id,
         repo: repo.to_string(),
         kind: "post".into(),
         author: if me.name.is_empty() { "You".to_string() } else { me.name.clone() },
