@@ -34,6 +34,9 @@ use crate::state::AppState;
 /// The smallest and largest factor (25% to 200%).
 pub const MIN_FACTOR: f64 = 0.25;
 pub const MAX_FACTOR: f64 = 2.0;
+/// The smallest factor a `width` zoom may use: a pane much narrower than a quarter of the asked width can still
+/// lay the page out at it, drawn small (`factor` and `fit` are for people looking and keep `MIN_FACTOR`).
+pub const MIN_WIDTH_FACTOR: f64 = 0.05;
 const MIN_WIDTH: f64 = 320.0;
 const MAX_WIDTH: f64 = 3840.0;
 /// How long a pane's size has to hold still before its zoom follows it.
@@ -60,10 +63,17 @@ pub struct Plan {
     pub width: u32,
     pub height: u32,
     pub scale: f64,
+    /// The width the agent asked for, when it asked for one (`Ask::Width`): `describe` says so when the page was
+    /// laid out at another.
+    pub asked_width: Option<u32>,
 }
 
 fn clamp_factor(f: f64) -> f64 {
     f.clamp(MIN_FACTOR, MAX_FACTOR)
+}
+
+fn clamp_width_factor(f: f64) -> f64 {
+    f.clamp(MIN_WIDTH_FACTOR, MAX_FACTOR)
 }
 
 /// Is what was asked for in range? Checked before anything is changed, so a refused request leaves a zoom as it was.
@@ -83,12 +93,14 @@ pub fn check(ask: Ask) -> Result<(), String> {
 /// own size, which `Fit` needs. A factor of 1 is a plan of its own (no emulation to apply).
 pub fn plan(pane_w: f64, pane_h: f64, ask: Ask, content_w: f64) -> Result<Plan, String> {
     if !(pane_w >= 1.0 && pane_h >= 1.0) {
-        return Err("the pane has no size to fit (it may be hidden)".to_string());
+        return Err(format!(
+            "the pane has no size to fit ({pane_w} x {pane_h}): it is not on screen, so nothing can be laid out in it;              open the page again with Browser open and floating: true"
+        ));
     }
     check(ask)?;
     let factor = match ask {
         Ask::Factor(f) => f,
-        Ask::Width(w) => clamp_factor(pane_w / w),
+        Ask::Width(w) => clamp_width_factor(pane_w / w),
         Ask::Fit => {
             let wanted = if content_w.is_finite() { content_w.max(pane_w) } else { pane_w };
             clamp_factor(pane_w / wanted).min(1.0)
@@ -100,6 +112,10 @@ pub fn plan(pane_w: f64, pane_h: f64, ask: Ask, content_w: f64) -> Result<Plan, 
         width: ((pane_w / scale).round() as u32).max(1),
         height: ((pane_h / scale).round() as u32).max(1),
         scale,
+        asked_width: match ask {
+            Ask::Width(w) => Some(w.round() as u32),
+            _ => None,
+        },
     })
 }
 
@@ -108,9 +124,17 @@ fn still_the_old_view(old: (u32, u32), now: (f64, f64)) -> bool {
     now.0 == f64::from(old.0) && now.1 == f64::from(old.1)
 }
 
-/// "viewport 1280x720 CSS, shown at 47%".
+/// "viewport 1280x720 CSS, shown at 47%". A `width` the pane was too small to reach says so: "viewport 1120x1120 CSS,
+/// shown at 5% (asked 1280, got 1120: the pane is too small)".
 pub fn describe(p: &Plan) -> String {
-    format!("viewport {}x{} CSS, shown at {}%", p.width, p.height, percent(p.scale))
+    let line = format!("viewport {}x{} CSS, shown at {}%", p.width, p.height, percent(p.scale));
+    match p.asked_width {
+        // The layout width is the pane over a factor kept to four decimals: a pixel or so off is rounding, not a miss.
+        Some(asked) if f64::from(asked.abs_diff(p.width)) > (f64::from(asked) * 0.01).max(2.0) => {
+            format!("{line} (asked {asked}, got {}: the pane is too small to lay the page out that wide)", p.width)
+        }
+        _ => line,
+    }
 }
 
 fn percent(scale: f64) -> String {
@@ -532,10 +556,42 @@ mod tests {
         // A width the pane already exceeds zooms in, to the cap.
         let plan = p(1600.0, 900.0, Ask::Width(800.0), 0.0);
         assert_eq!(plan.scale, 2.0);
-        // A width so large the factor would pass the floor stops at the floor.
+        // A pane narrower than a quarter of the width lays the page out at it all the same (the old floor of 0.25
+        // gave 1600 here, not the 3840 asked for).
         let plan = p(400.0, 300.0, Ask::Width(3840.0), 0.0);
+        assert!(plan.width.abs_diff(3840) <= 2, "laid out at {}", plan.width);
+        assert_eq!(plan.scale, 0.1042);
+        assert!(!describe(&plan).contains("asked"), "a pixel of rounding is not a miss");
+    }
+
+    #[test]
+    fn a_width_in_a_tiny_pane_is_reached_or_the_answer_says_what_was_got() {
+        // 56 wide, asked 320: a factor of 0.175, under the old floor of 0.25 (which gave a layout 224 wide).
+        let plan = p(56.0, 56.0, Ask::Width(320.0), 0.0);
+        assert_eq!(plan.width, 320);
+        assert_eq!(describe(&plan), "viewport 320x320 CSS, shown at 17.5%");
+        // 56 wide, asked 1280: under the new floor of 0.05 as well, so the page is laid out at 1120 and the answer says so.
+        let plan = p(56.0, 56.0, Ask::Width(1280.0), 0.0);
+        assert_eq!((plan.scale, plan.width), (MIN_WIDTH_FACTOR, 1120));
+        let line = describe(&plan);
+        assert!(line.contains("asked 1280, got 1120"), "{line}");
+        assert!(line.contains("too small"), "{line}");
+    }
+
+    #[test]
+    fn factor_and_fit_keep_the_old_floor_and_say_nothing_about_a_width() {
+        assert!(plan(56.0, 56.0, Ask::Factor(0.1), 0.0).is_err());
+        let plan = p(600.0, 400.0, Ask::Fit, 90000.0);
         assert_eq!(plan.scale, MIN_FACTOR);
-        assert_eq!(plan.width, 1600);
+        assert!(!describe(&plan).contains("asked"));
+    }
+
+    #[test]
+    fn a_width_a_pane_of_ordinary_size_reaches_is_described_as_before() {
+        for (pane_w, w) in [(640.0, 1280.0), (1600.0, 800.0), (1000.0, 1920.0), (333.0, 1000.0)] {
+            let line = describe(&p(pane_w, 400.0, Ask::Width(w), 0.0));
+            assert!(!line.contains("asked"), "{pane_w} asked {w}: {line}");
+        }
     }
 
     #[test]
@@ -568,6 +624,8 @@ mod tests {
 
     #[test]
     fn a_pane_with_no_size_has_no_plan() {
+        let said = plan(0.0, 0.0, Ask::Width(1280.0), 0.0).unwrap_err();
+        assert!(said.contains("0 x 0") && said.contains("floating: true"), "{said}");
         assert!(plan(0.0, 400.0, Ask::Factor(0.5), 0.0).is_err());
         assert!(plan(640.0, f64::NAN, Ask::Factor(0.5), 0.0).is_err());
     }

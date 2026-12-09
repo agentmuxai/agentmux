@@ -53,6 +53,7 @@ pub mod hidden_choices;
 mod hidden_secrets;
 mod icon_hints;
 pub mod key_typing;
+mod layout_note;
 pub mod last_input;
 pub mod locate;
 pub mod nav_settle;
