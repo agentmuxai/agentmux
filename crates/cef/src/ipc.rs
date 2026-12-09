@@ -343,7 +343,7 @@ async fn route_command(
         "get_instance_number" => Ok(commands::window::get_instance_number(state, args)),
         "register_backend_window" => Ok(commands::window::register_backend_window(state, args)),
         "get_env" => Ok(commands::platform::get_env(args)),
-        "open_external" => commands::platform::open_external(args),
+        "open_external" => commands::platform::open_external_blocking(args).await,
         "reveal_in_file_explorer" => commands::platform::reveal_in_file_explorer(args),
         "show_open_file_dialog" => commands::platform::show_open_file_dialog(args).await,
         "show_open_bundle_dialog" => commands::platform::show_open_bundle_dialog(args).await,

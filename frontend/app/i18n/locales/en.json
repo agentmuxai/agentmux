@@ -26,6 +26,7 @@
     "signin.connectWithAgentMux": "Connect with AgentMux",
     "signin.cancel": "Cancel sign-in",
     "signin.connectingCancel": "Connecting… (Cancel)",
+    "signin.copyLink": "Copy the sign-in link",
     "signin.openPage": "Open the sign-in page (in this browser, or on another computer)",
     "signin.timedOut": "The sign-in did not finish in time. Try again.",
     "signin.scopes.title": "What each sign-in shares with AgentMux",
