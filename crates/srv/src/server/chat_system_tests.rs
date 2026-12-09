@@ -58,8 +58,8 @@ fn a_post_is_an_agents_unless_it_was_made_from_the_pane_and_says_what_it_is_abou
     assert_eq!(message_of("C", &mine).body, "thanks", "nothing to say it is about: just the words");
 }
 
-#[test]
-fn the_repository_channel_is_listed_read_and_posted_to_from_chat_and_an_agents_post_shows_there() {
+#[tokio::test]
+async fn the_repository_channel_is_listed_read_and_posted_to_from_chat_and_an_agents_post_shows_there() {
     let state = crate::server::tests::test_state();
     let repo = format!("o/{}", uuid::Uuid::new_v4().simple());
     let now = now_ms();
@@ -91,8 +91,8 @@ fn the_repository_channel_is_listed_read_and_posted_to_from_chat_and_an_agents_p
     assert_eq!(read(&state, &channel.id, &repo, &read_cmd(None, None, None)).unwrap().messages.len(), 2);
 }
 
-#[test]
-fn a_post_from_chat_is_held_to_the_channels_guard_and_only_a_person_makes_it() {
+#[tokio::test]
+async fn a_post_from_chat_is_held_to_the_channels_guard_and_only_a_person_makes_it() {
     let state = crate::server::tests::test_state();
     let repo = format!("o/{}", uuid::Uuid::new_v4().simple());
     let me = local_person();
