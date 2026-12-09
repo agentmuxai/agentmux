@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::drone::access::DroneAccessStore;
+use crate::drone::storage::DroneStore;
 use crate::drone::types::DroneDefinition;
 use crate::server::drone_handlers::upsert_drone;
 use crate::server::remote_ops::{lookup, Verification};
