@@ -148,7 +148,7 @@ export async function runLaunch(opts) {
     run.markers = markers;
     run.product.versionAtEnd = await adapter.version(ctx);
     if (ended > 0) run.notes.push(`${ended} process(es) were still running after the product quit and were ended`);
-    return { run: judgeRun(run, { quiesced: true, withinCap: insideCap(driver, s.t0, capMs), processGaps: 0 }) };
+    return { run: judgeRun(run, { quiesced: true, withinCap: insideCap(driver, s.t0, capMs), processGaps: 0, agentReadyMarker: adapter.describe?.().agentReadyMarker }) };
 }
 
 /**

@@ -9,7 +9,7 @@
 
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 
-import { Button, Field, Pill, TextInput, type PillTone } from "@/app/element/ui";
+import { Button, Pill, type PillTone } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -32,22 +32,17 @@ const STATE_PILL: Record<string, { label: () => string; tone: PillTone }> = {
     invalid: { label: () => t("drone.templates.invalid"), tone: "error" },
 };
 
-/** A chosen template's name and settings, and the button that makes the drone. */
+/** A chosen template's settings, and the button that makes the drone. The drone takes the template's name; it is renamed on the canvas or in the list. */
 export const TemplateForm = (p: {
     info: JobTemplateInfo;
-    name: string;
     values: Record<string, ParamValue>;
     errors: Record<string, string>;
     busy: boolean;
-    onName: (name: string) => void;
     onChange: (key: string, value: ParamValue) => void;
     onMake: () => void;
     onBack: () => void;
 }): JSX.Element => (
     <div class="drone-templates-form">
-        <Field label={t("drone.templates.name")} layout="compact">
-            <TextInput value={p.name} maxLength={200} onInput={(e) => p.onName(e.currentTarget.value)} />
-        </Field>
         <Show when={p.info.manifest}>
             {(manifest) => (
                 <JobParamsForm
@@ -117,7 +112,6 @@ const TemplateList = (p: {
 /** Make a drone from an approved template, its settings checked first: the new drone's id, or what is wrong with the settings. */
 export async function makeDroneFrom(
     info: JobTemplateInfo,
-    name: string,
     values: Record<string, ParamValue>
 ): Promise<{ droneId: string } | { problems: Record<string, string> }> {
     const manifest = info.manifest;
@@ -128,7 +122,6 @@ export async function makeDroneFrom(
         id: info.id,
         version: manifest.version,
         params,
-        name: name.trim() || undefined,
     });
     return { droneId: made.drone.id };
 }
@@ -159,7 +152,6 @@ export function usePicker(p: { model: DroneViewModel; onClose: () => void }) {
     const [chosen, setChosen] = createSignal<JobTemplateInfo | null>(null);
     const [values, setValues] = createSignal<Record<string, ParamValue>>({});
     const [errors, setErrors] = createSignal<Record<string, string>>({});
-    const [name, setName] = createSignal("");
     const [busy, setBusy] = createSignal(false);
 
     onMount(() => {
@@ -176,7 +168,6 @@ export function usePicker(p: { model: DroneViewModel; onClose: () => void }) {
 
     const choose = (info: JobTemplateInfo) => {
         setChosen(info);
-        setName(info.manifest?.name ?? info.id);
         setValues(info.manifest ? paramForm(info.manifest) : {});
         setErrors({});
         setFailure(null);
@@ -200,7 +191,7 @@ export function usePicker(p: { model: DroneViewModel; onClose: () => void }) {
         const info = chosen();
         if (!info) return;
         await guarded(setBusy, setFailure, async () => {
-            const made = await makeDroneFrom(info, name(), values());
+            const made = await makeDroneFrom(info, values());
             if ("problems" in made) {
                 setErrors(made.problems);
                 return;
@@ -230,8 +221,6 @@ export function usePicker(p: { model: DroneViewModel; onClose: () => void }) {
         values,
         setValues,
         errors,
-        name,
-        setName,
         busy,
         choose,
         approve,
@@ -252,8 +241,6 @@ export const DroneTemplatePicker = (p: { model: DroneViewModel; onClose: () => v
         values,
         setValues,
         errors,
-        name,
-        setName,
         busy,
         choose,
         approve,
@@ -298,11 +285,9 @@ export const DroneTemplatePicker = (p: { model: DroneViewModel; onClose: () => v
                 {(info) => (
                     <TemplateForm
                         info={info()}
-                        name={name()}
                         values={values()}
                         errors={errors()}
                         busy={busy()}
-                        onName={setName}
                         onChange={(key, value) => setValues({ ...values(), [key]: value })}
                         onMake={() => void make()}
                         onBack={back}

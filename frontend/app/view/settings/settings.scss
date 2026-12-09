@@ -142,6 +142,12 @@
         display: block;
     }
 
+    // A row whose control is wide (the widget colours: chip, 15 swatches, Reset) keeps its label at the label's own width: the
+    // control wraps under it when the two do not fit, instead of the label being squeezed to a few pixels and drawn under the chip.
+    &:has(.setting-widget-color) .ui-field-compact-row > .ui-field-heading {
+        flex: 0 0 auto;
+    }
+
     .ui-field-heading > .ui-field-label {
         display: inline;
     }

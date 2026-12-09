@@ -17,6 +17,12 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
             if !ACTIONS.contains(&action) {
                 anyhow::bail!("Drone: unknown action {action:?}; use {}", ACTIONS.join(", "));
             }
+            if let Some(host) = remote_op::host_arg(arguments) {
+                if action != "fire" {
+                    anyhow::bail!("Drone: host is for fire only (it starts a drone on that machine); {action} reads or changes this machine's drones");
+                }
+                return remote_fire(arguments, cx, &host).await;
+            }
             let self_id = std::env::var("AGENTMUX_AGENT_ID").ok().filter(|s| !s.is_empty()).ok_or_else(|| anyhow::anyhow!("AGENTMUX_AGENT_ID is not set"))?;
             let url = format!("{}/api/v1/drone/{action}", cx.local_url.trim_end_matches('/'));
             let reply = crate::srv_http::srv_post_json(cx.client, &url, cx.auth_key, &body_of(&self_id, arguments), &format!("Drone {action}")).await?;
@@ -24,6 +30,25 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         }
         _ => Err(not_in_family()),
     }
+}
+
+/// `fire` with a `host`: ask that machine to fire one of its drones (`drone.fire`). It runs there as you, `agent@machine`, and
+/// that machine decides: the drone's owner is asked first, and its own check and caps apply. The payload is outside text there.
+async fn remote_fire(arguments: &Value, cx: &ToolCtx<'_>, host: &str) -> Result<String> {
+    let drone_id = arguments.get("drone_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let Some(drone_id) = drone_id else {
+        anyhow::bail!("Drone fire: drone_id is required (an id or exact name of a drone on {host})");
+    };
+    let mut params = json!({ "drone_id": drone_id });
+    if let Some(input) = arguments.get("input").filter(|v| !v.is_null()) {
+        params["input"] = input.clone();
+    }
+    let reason = arguments.get("reason").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Drone fire").to_string();
+    let answer = remote_op::remote_op_call(cx, host, "drone.fire", params, &reason).await?;
+    if let Some(problem) = remote_op::explain_not_done(host, "drone.fire", &answer) {
+        anyhow::bail!("{problem}");
+    }
+    Ok(remote_op::pretty(host, &answer))
 }
 
 /// What srv is sent: the caller, and the arguments the actions take.

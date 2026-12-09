@@ -375,6 +375,7 @@ dependencies = [
  "iana-time-zone",
  "if-addrs",
  "image 0.25.10",
+ "jekt-core",
  "json_comments",
  "keepass",
  "keyring-core",
@@ -3342,6 +3343,18 @@ name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
+
+[[package]]
+name = "jekt-core"
+version = "0.0.0"
+source = "git+https://github.com/agentmuxai/jekt?rev=9b57c31817e1f44042c91627e1e6f777dcbd00b6#9b57c31817e1f44042c91627e1e6f777dcbd00b6"
+dependencies = [
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
 
 [[package]]
 name = "jni"

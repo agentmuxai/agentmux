@@ -119,10 +119,14 @@ begin
       Result := True;
 end;
 
-// An all-users install runs the launcher unelevated, so it cannot remove old versions' files from runtime\; setup
-// runs elevated there and does it once its own files are in place. A per-user install keeps the launcher's own prune.
+// Every earlier version's agentmux-<v>.exe, agentmux-<v>.dll and agentmux-srv-<v>-windows.<arch>.exe stays in runtime\
+// after an upgrade (a running old version's files are never overwritten), about 95 MB a version. The launcher prunes
+// them too, but only ten minutes into a run and only when it can delete (an all-users install under Program Files runs it
+// unelevated and every removal is refused), so setup does it once its own files are in place, for a per-user and an
+// all-users install alike. It keeps this version and the newest older one (the way back); a file in use is skipped and
+// setup never fails on it.
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if (CurStep = ssPostInstall) and IsAdminInstallMode then
+  if CurStep = ssPostInstall then
     PruneOldVersions(ExpandConstant('{app}\runtime'), '{#AppVersion}');
 end;

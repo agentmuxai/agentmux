@@ -40,15 +40,6 @@ unsafe fn show_phase(footer_labels: &[id], stage: (id, id), lines: &[String], he
     send_void(pool, sel(b"drain\0"));
 }
 
-/// The brain's alpha `t` seconds in: the splash's own fade-in and pulse.
-fn brain_alpha(t: f64) -> f64 {
-    if t < 0.2 {
-        t / 0.2
-    } else {
-        0.73 + ((t - 0.2) * std::f64::consts::TAU * 1.1).sin().mul_add(0.5, 0.5) * 0.27
-    }
-}
-
 /// The footer's lines for a phase, clamped to the card.
 fn updating_lines(version: &str, p: crate::updating_window::Phase) -> Vec<String> {
     let max_chars = ((SPLASH_W - 24.0) / 7.5) as usize;
@@ -103,7 +94,7 @@ pub fn run_updating_window(version: &str, script_pid: u32, dir: &std::path::Path
                 shown = p;
                 show_phase(&footer_labels, stage, &updating_lines(version, p), uw::headline(p));
             }
-            send_void_f64(image_view, sel(b"setAlphaValue:\0"), brain_alpha(started.elapsed().as_secs_f64()));
+            set_mark_frame(image_view, mark_time(started.elapsed().as_secs_f64()));
             std::thread::sleep(Duration::from_millis(8));
         }
         let fade = Instant::now();
@@ -157,16 +148,6 @@ mod tests {
         assert!(!process_is_running(pid));
         assert!(!process_is_running(0));
         assert!(!process_is_running(u32::MAX));
-    }
-
-    #[test]
-    fn the_updating_window_pulses_like_the_splash() {
-        assert_eq!(brain_alpha(0.0), 0.0);
-        assert!((brain_alpha(0.1) - 0.5).abs() < 1e-9);
-        for i in 0..200 {
-            let a = brain_alpha(0.2 + i as f64 * 0.01);
-            assert!((0.73 - 1e-9..=1.0 + 1e-9).contains(&a), "{a}");
-        }
     }
 
     #[test]

@@ -79,6 +79,15 @@
             inset 0 0 0 1px var(--menu-edge-color);
     }
 
+    // The first pill of a pane is under the pane's 2px ring (`.pane-stack::after`), which paints over its own 2px edge: its line
+    // starts at the ring's inner edge.
+    .pane-stack .pane-tab-tip:first-child .pane-tab--active.pane-tab--drop-before {
+        box-shadow:
+            inset 4px 0 0 0 var(--drop-target-border),
+            inset 0 -2px 0 0 var(--pane-tab-underline, var(--accent-color)),
+            inset 0 0 0 1px var(--menu-edge-color);
+    }
+
     .pane-tab--active.pane-tab--drop-after {
         box-shadow:
             inset -2px 0 0 0 var(--drop-target-border),

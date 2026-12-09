@@ -2,12 +2,14 @@
 //
 // Each version's setup puts agentmux-<ver>.exe, agentmux-<ver>.dll and agentmux-srv-<ver>-windows.<arch>.exe into
 // runtime\ beside the others (a running old version's files are never overwritten), and nothing took the old ones
-// away: about 95 MB a version. The launcher prunes them itself, but in an all-users install under Program Files it
-// runs unelevated and every removal is refused. Setup runs elevated there, so it does the same work after its own
-// files are in place: it keeps the version being installed and the newest older one (the way back), and removes the
-// files of every other older version. The rule is the launcher's (crates/launcher/src/old_versions.rs): only those
-// three names, only versions older than the one being installed, compared as numbers (0.60.9 is older than 0.60.10).
-// A file still in use cannot be deleted while it runs; it is skipped and a later setup tries again.
+// away: about 95 MB a version. The launcher prunes them itself, but only ten minutes into a run, and in an all-users
+// install under Program Files it runs unelevated and every removal is refused. Setup does the same work after its own
+// files are in place, for a per-user and an all-users install alike: it keeps the version being installed and the
+// newest older one (the way back, the launcher's KEEP_PREVIOUS = 1), and removes the files of every other older version.
+// The rule is the launcher's (crates/launcher/src/old_versions.rs): only those three names, only plain files directly in
+// runtime\ (no folder, no data, no channels\...\versions\<v> folder), only versions older than the one being installed,
+// compared as numbers (0.60.9 is older than 0.60.10). A file still in use cannot be deleted while it runs; it is skipped,
+// logged, and a later setup tries again. Nothing here can fail setup.
 
 { major.minor.patch, digits only, at most six digits each, as one number; -1 for anything else. }
 function VersionKey(const S: String): Int64;
