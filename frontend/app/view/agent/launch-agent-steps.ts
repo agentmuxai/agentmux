@@ -96,7 +96,8 @@ export async function buildLaunchEnv(opts: {
     // Provider auth lives in the account-wide shared dir (~/.agentmux/shared/providers/<provider>/),
     // so one login serves every instance, channel and version. Skipped for a provider with no isolated auth dir.
     if (provider.authConfigDirEnvVar) {
-        envVars[provider.authConfigDirEnvVar] = await ensureProviderAuthDir(provider.id);
+        const authDir = await ensureProviderAuthDir(provider.id, agent.id);
+        if (authDir) envVars[provider.authConfigDirEnvVar] = authDir;
     }
     if (provider.authExtraEnv) {
         Object.assign(envVars, provider.authExtraEnv);

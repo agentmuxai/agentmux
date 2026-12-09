@@ -209,8 +209,7 @@ pub(super) fn seed_harness_choice(meta: &mut MetaMapType, mstore: &Store, agent:
 /// Whether this agent runs Omarchy's own copy of a harness whose sign-in Omarchy keeps (Claude Code, Codex, Grok), and so
 /// gets no config folder of AgentMux's: the login the person has is the one it uses.
 pub(super) fn signs_in_at_home(mstore: &Store, agent: &AgentDefinition, provider: &providers::ProviderConfig) -> bool {
-    mstore.agent_cli_source_get(&agent.id) == crate::backend::storage::agent_cli_source::AgentCliSource::System
-        && crate::backend::omarchy::signs_in_where_omarchy_does(provider.id)
+    crate::backend::omarchy::agent_signs_in_at_home(mstore, &agent.id, provider.id)
 }
 
 /// The provider's default auth directory, created with the isolation it needs before a CLI is pointed at it.

@@ -558,7 +558,9 @@ pub fn inject_identity_env_for_spawn(
     }
 
     // Step 5: the definition-provider gate (spec §2.2 edge case).
-    let brings_own_login = on_route || (own_claude_endpoint && def_provider.as_deref() == Some("claude"));
+    // Omarchy's own copy signs in where Omarchy keeps the login, so no AgentMux account is required of it.
+    let at_home = def_provider.as_deref().is_some_and(|p| crate::backend::omarchy::agent_signs_in_at_home(&mstore, &instance.definition_id, p));
+    let brings_own_login = at_home || on_route || (own_claude_endpoint && def_provider.as_deref() == Some("claude"));
      if !brings_own_login { steps::gate_unbound_provider(def_provider.clone(), &injector.injected_oauth, &bindings, &identity_store, &instance, &parent_template_id)?; }
 
     // #3577, re-checked at the gate's own exit.

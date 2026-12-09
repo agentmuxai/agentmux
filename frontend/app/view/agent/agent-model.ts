@@ -322,8 +322,8 @@ export class AgentViewModel {
 
         // Provider auth isolation (skip if provider has no isolated auth dir configured)
         if (provider.authConfigDirEnvVar) {
-            const authDir = await ensureProviderAuthDir(provider.id);
-            envVars[provider.authConfigDirEnvVar] = authDir;
+            const authDir = await ensureProviderAuthDir(provider.id, agentId);
+            if (authDir) envVars[provider.authConfigDirEnvVar] = authDir;
         }
         if (provider.authExtraEnv) {
             Object.assign(envVars, provider.authExtraEnv);

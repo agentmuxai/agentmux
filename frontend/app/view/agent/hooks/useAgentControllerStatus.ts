@@ -291,12 +291,14 @@ export interface UseAgentControllerStatus {
  * to whatever the host's default state is).
  */
 async function buildAuthEnv(
+    blockId: string,
     prov: ProviderDefinition | undefined,
 ): Promise<Record<string, string> | undefined> {
     if (!prov?.authConfigDirEnvVar || !prov?.authDirName) return undefined;
     try {
-        const authDir = await ensureProviderAuthDir(prov.id);
-        const env: Record<string, string> = { [prov.authConfigDirEnvVar]: authDir };
+        const agentId = getBlockMetaKeyAtom(blockId, "agentId")() as string | undefined;
+        const authDir = await ensureProviderAuthDir(prov.id, agentId);
+        const env: Record<string, string> = authDir ? { [prov.authConfigDirEnvVar]: authDir } : {};
         if (prov.authExtraEnv) Object.assign(env, prov.authExtraEnv);
         return env;
     } catch {
@@ -364,7 +366,7 @@ async function startLaunchFlow(c: ControllerCtx) {
     let result: MountResult;
     try {
         // Not awaited here: the launch flow runs its other lookups beside it.
-        const authEnv = buildAuthEnv(prov).then((env) => {
+        const authEnv = buildAuthEnv(opts.blockId, prov).then((env) => {
             markAgentOpen(opts.blockId, "auth_env");
             return env;
         });
@@ -463,7 +465,7 @@ async function forceControllerRefresh(c: ControllerCtx, _context: "login" = "log
 async function recoveryAuthEnv(blockId: string, prov: ProviderDefinition): Promise<Record<string, string>> {
     const authEnv = blockAuthEnv(blockId);
     if (Object.keys(authEnv).length > 0) return authEnv;
-    return (await buildAuthEnv(prov)) ?? {};
+    return (await buildAuthEnv(blockId, prov)) ?? {};
 }
 
 type ReportLoginStep = (s: LoginStep) => void;

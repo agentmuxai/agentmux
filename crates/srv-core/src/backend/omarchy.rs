@@ -108,6 +108,13 @@ pub fn signs_in_where_omarchy_does(harness: &str) -> bool {
     ACCOUNT_DISPATCHED.contains(&harness)
 }
 
+/// Whether this agent was made to run Omarchy's own copy of such a harness. It then has no AgentMux account and no
+/// config folder of AgentMux's. The launch's folder, the spawn's sign-in gate and agent creation all ask this.
+pub fn agent_signs_in_at_home(mstore: &super::storage::store::Store, agent_id: &str, provider: &str) -> bool {
+    mstore.agent_cli_source_get(agent_id) == super::storage::agent_cli_source::AgentCliSource::System
+        && signs_in_where_omarchy_does(super::providers::resolve_provider_alias(provider))
+}
+
 /// Omarchy's account command for `harness` (`claude`, `codex` or `grok`), when it is there: the program to start so the
 /// account chosen in Omarchy's agents panel is the account that runs. `None` for any other harness, off Omarchy, and
 /// when the command is missing or not executable (the CLI on `PATH` is then the one to run, which is the primary account).

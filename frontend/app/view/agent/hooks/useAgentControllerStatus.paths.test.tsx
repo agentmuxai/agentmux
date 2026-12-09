@@ -209,7 +209,7 @@ describe("the launch flow it starts", () => {
             expect(a.getInitialTermSize).toBe(getInitialTermSize);
             expect(a.onControllerStatus).toBe(onControllerStatus);
             expect(await a.authEnv).toEqual({ CLAUDE_CONFIG_DIR: "/auth/claude", EXTRA: "1" });
-            expect(hub.ensureProviderAuthDir).toHaveBeenCalledWith("claude");
+            expect(hub.ensureProviderAuthDir).toHaveBeenCalledWith("claude", undefined);
         });
     });
 
@@ -223,6 +223,18 @@ describe("the launch flow it starts", () => {
             await status.startLaunchFlow();
             expect(await hub.runLaunchFlow.mock.calls[0][0].authEnv).toBeUndefined();
             expect(hub.ensureProviderAuthDir).not.toHaveBeenCalled();
+        });
+    });
+
+    it("sets no config folder for an agent srv answers with an empty path (it signs in where Omarchy does)", async () => {
+        setMeta("agentId", "def-1");
+        hub.provider = claude({ authExtraEnv: undefined });
+        hub.ensureProviderAuthDir.mockResolvedValue("");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            expect(await hub.runLaunchFlow.mock.calls[0][0].authEnv).toEqual({});
+            expect(hub.ensureProviderAuthDir).toHaveBeenCalledWith("claude", "def-1");
         });
     });
 

@@ -7,4 +7,8 @@ export type EnsureProviderAuthDirReq = {
 /**
  * Provider id or alias (e.g. "claude").
  */
-provider_id: string, };
+provider_id: string, 
+/**
+ * The agent the folder is for. One that signs in where Omarchy does gets an empty path.
+ */
+agent_id?: string, };

@@ -664,6 +664,17 @@ mod tests {
     }
 
     #[test]
+    fn omarchys_own_copy_needs_no_account_of_agentmux() {
+        use crate::backend::storage::agent_cli_source::AgentCliSource;
+        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        unbound_claude_agent(&store, "block-at-home");
+        store.agent_cli_source_set("def-route", AgentCliSource::System).unwrap();
+        let mut env = HashMap::new();
+        assert_eq!(super::super::inject_identity_env(store.clone(), store.clone(), store.clone(), "block-at-home", &mut env), Ok(()));
+        assert!(env.is_empty(), "no config folder and no credential is put in: {env:?}");
+    }
+
+    #[test]
     fn an_agent_on_a_model_route_skips_the_no_account_gate_and_nothing_else() {
         let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
         let instance = unbound_claude_agent(&store, "block-route-gate");

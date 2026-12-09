@@ -110,7 +110,13 @@ pub(crate) fn create_from_template(
 
     // The account first: the stub carries it, because a My Agents list filtered to an account matches on the row's
     // `identity_id`, and a stub without it is left out of that list until the agent's first launch.
-    let account = link_new_agent_account(id_store, identity_store, broker, &new_def, cmd.identity_id.as_deref().unwrap_or(""));
+    // None for Omarchy's own copy: its account is the one chosen in Omarchy, and a linked one would replace it.
+    let at_home = crate::backend::omarchy::agent_signs_in_at_home(mstore, &new_def.id, &new_def.provider);
+    let account = if at_home {
+        None
+    } else {
+        link_new_agent_account(id_store, identity_store, broker, &new_def, cmd.identity_id.as_deref().unwrap_or(""))
+    };
 
     // The stub instance that makes the agent visible in My Agents (`make_stub_for_account`, as `agent.define` writes
     // it). The picker launches right after creating, but `Agents create` does not, and a definition alone is not a
@@ -136,7 +142,7 @@ pub(crate) fn create_from_template(
 
     let resp = AgentDefCreateFromTemplateResult {
         definition_id: new_def.id.clone(),
-        identity_id: cmd.identity_id.unwrap_or_default(),
+        identity_id: cmd.identity_id.filter(|_| !at_home).unwrap_or_default(),
         memory_id: cmd.memory_id.unwrap_or_default(),
         slug: new_def.slug.clone(),
     };
