@@ -37,7 +37,6 @@ vi.mock("@/store/global", () => ({
     getApi: () => ({
         toggleDevtools: () => log("toggleDevtools"),
         openExternal: (url: string) => log(`openExternal ${url}`),
-        reloadWindow: () => log("reloadWindow"),
     }),
 }));
 vi.mock("@/store/tab-actions", () => ({ createTab: () => log("createTab") }));
@@ -57,7 +56,6 @@ vi.mock("@/app/store/command-registry", () => {
         "tab:new": { label: "New Tab", execute: () => log("createTab") },
         "window:new": { label: "New Window", execute: () => log("openNewWindowFromHere") },
         "view:command-palette": { label: "Command Palette", execute: () => log("openCommandPalette") },
-        "window:reload": { label: "Reload Window", execute: () => log("reloadWindow") },
     };
     return {
         commandRegistry: {
@@ -192,6 +190,8 @@ afterEach(() => {
 describe("LogoMenu, pinned", () => {
     it("builds its menu in order: the new tab and window, the theme and opacity, the workspaces, the palette, the docs and the exit", () => {
         mount();
+        // Reload Window is a palette command, not a menu item.
+        expect(host.textContent).not.toContain("Reload Window");
         look("left, default host");
         return snapshot("layout");
     });
@@ -259,8 +259,7 @@ describe("LogoMenu, pinned", () => {
         await press("8");
         await press("9");
         await press("10");
-        await press("11");
-        await press("13");
+        await press("12");
         return snapshot("actions");
     });
 });
