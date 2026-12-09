@@ -59,13 +59,9 @@ pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &Injec
 
     let priority = req.priority.as_deref().unwrap_or("normal");
     // The message id the WAN signature and a Jekt v2 envelope both name: the caller's, else one made here.
-    let minted;
-    let sreq = if req.request_id.as_deref().is_some_and(|id| !id.is_empty()) {
-        req
-    } else {
-        minted = InjectionRequest { request_id: Some(uuid::Uuid::new_v4().to_string()), ..req.clone() };
-        &minted
-    };
+    // Only the id is kept across the awaits below: a copy of the whole request there would make this future, and the stack
+    // of everything that awaits it, larger.
+    let msg_id = req.request_id.clone().filter(|id| !id.is_empty()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     // SPEC_WAN_JEKT_SIGNED_BY_SRV_2026_10_14.md: srv signs at the origin for the agent the
     // request's token names (`wan_signer`). Any unmet condition relays unsigned; the reason rides
     // on the "queued" log line so the receiver can tell it from a sender that never signed.
@@ -75,22 +71,22 @@ pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &Injec
         .map(|sub| crate::muxbus::wan_publish::directory_id(&crate::muxbus::relay::rest_base_url(), sub));
     let now = agentmux_common::time::now_secs();
     let signer = crate::muxbus::relay::wan_envelope_signer(
-        sreq,
-        crate::server::actor::wan_signer(&state.mstore, caller_uid, sreq),
+        req,
+        crate::server::actor::wan_signer(&state.mstore, caller_uid, req),
         state.mstore.wan_identity().as_deref(),
         directory.as_deref(),
     );
     // The message as it goes to the relay: a signed Jekt v2 envelope when the receiving install opens one, sealed to the
     // receiving agent when its lease offers a key (`jekt_body`).
     let base = crate::muxbus::relay::rest_base_url();
-    let wire = match crate::server::jekt_body::for_relay(state, &base, &credential.token, source, sreq, signer.as_ref().map(|s| (s, now))).await {
+    let wire = match crate::server::jekt_body::for_relay(state, &base, &credential.token, source, req, signer.as_ref().map(|s| (s, now, msg_id.as_str()))).await {
         Ok(wire) => wire,
         Err(why) => {
             tracing::warn!(target = %req.target_agent, why, "cloud relay: the message could not be sealed; not sent");
             return CloudVerdict::Refused(why);
         }
     };
-    let (carried, unsigned_reason) = match sign_for_relay(state, caller_uid, sreq, &wire, directory.as_deref(), now) {
+    let (carried, unsigned_reason) = match sign_for_relay(state, caller_uid, req, &msg_id, &wire, directory.as_deref(), now) {
         Ok(carried) => (Some(carried), ""),
         Err(reason) => (None, reason),
     };
@@ -134,21 +130,20 @@ fn sign_for_relay(
     state: &AppState,
     caller_uid: &str,
     req: &InjectionRequest,
+    msg_id: &str,
     wire: &crate::server::jekt_body::Outgoing<'_>,
     directory: Option<&str>,
     now: i64,
 ) -> Result<crate::muxbus::relay::WanCarried, &'static str> {
-    let enveloped;
-    let signed = match &wire.signed_text {
-        Some(text) => {
-            enveloped = InjectionRequest { message: text.clone(), ..req.clone() };
-            &enveloped
-        }
-        None => req,
+    // The request as signed: with the message id the envelope names, and the envelope's text when there is one.
+    let signed = InjectionRequest {
+        request_id: Some(msg_id.to_string()),
+        message: wire.signed_text.clone().unwrap_or_else(|| req.message.clone()),
+        ..req.clone()
     };
     crate::muxbus::relay::wan_sign_at_origin(
-        signed,
-        crate::server::actor::wan_signer(&state.mstore, caller_uid, signed),
+        &signed,
+        crate::server::actor::wan_signer(&state.mstore, caller_uid, &signed),
         state.mstore.wan_identity().as_deref(),
         directory,
         &crate::backend::reactive::registry::local_channel_id(),

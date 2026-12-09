@@ -40,15 +40,15 @@ pub(crate) struct Outgoing<'r> {
 }
 
 /// What a message needs to be sent as an envelope: the key it is signed with, and the time it is made.
-pub(crate) type EnvelopeSend<'a> = (&'a EnvelopeSigner, i64);
+pub(crate) type EnvelopeSend<'a> = (&'a EnvelopeSigner, i64, &'a str);
 
 /// The message as a signed Jekt v2 envelope, when it can be one: it has an id, no files, and its words and id fit the envelope.
-fn envelope_text(req: &InjectionRequest, (signer, now): EnvelopeSend<'_>) -> Option<String> {
+fn envelope_text(req: &InjectionRequest, (signer, now, msgid): EnvelopeSend<'_>) -> Option<String> {
     if req.cloud_files.is_some() || req.files.is_some() || req.message.starts_with(jekt_v2::PREFIX) {
         return None;
     }
     let out = jekt_v2::Outgoing {
-        msgid: req.request_id.as_deref().filter(|m| !m.is_empty())?,
+        msgid: Some(msgid).filter(|m| !m.is_empty())?,
         source: req.source_agent.as_deref()?,
         target: &req.target_agent,
         instance_id: &signer.instance_id,
@@ -176,7 +176,7 @@ mod tests {
     async fn a_lease_that_opens_envelopes_gets_a_signed_envelope_that_is_sealed_and_signed_over() {
         let (keys, offer, to) = receiver();
         let (s, request) = (signer(), envelope_request("the plan, as written"));
-        let out = wire_message(&request, &with_v2(Some(offer)), Some((&s, 1_792_000_100)), |_, _| std::future::ready(Ok(to))).await.unwrap();
+        let out = wire_message(&request, &with_v2(Some(offer)), Some((&s, 1_792_000_100, "msg-0001-abcd")), |_, _| std::future::ready(Ok(to))).await.unwrap();
         let signed = out.signed_text.expect("the WAN signature covers the envelope");
         assert!(signed.starts_with(jekt_v2::PREFIX));
         assert!(body_seal::is_sealed(&out.message) && !out.message.contains("plan"), "{}", out.message);
@@ -188,7 +188,7 @@ mod tests {
     #[tokio::test]
     async fn a_lease_without_a_key_gets_the_envelope_as_it_is() {
         let (s, request) = (signer(), envelope_request("hello"));
-        let out = wire_message(&request, &with_v2(None), Some((&s, 1_792_000_100)), |_, _| async { Err("never asked".to_string()) }).await.unwrap();
+        let out = wire_message(&request, &with_v2(None), Some((&s, 1_792_000_100, "msg-0001-abcd")), |_, _| async { Err("never asked".to_string()) }).await.unwrap();
         assert_eq!(Some(out.message.as_ref()), out.signed_text.as_deref());
         assert!(matches!(opened(&out.message), jekt_v2::Inbound::V2 { .. }));
     }
@@ -199,13 +199,13 @@ mod tests {
         let (s, request) = (signer(), envelope_request("hello"));
         let none = |_: HeldBy, _: SealOffer| std::future::ready(Ok(to.clone()));
         // A lease that does not advertise the feature.
-        let out = wire_message(&request, &held(None), Some((&s, 1_792_000_100)), none).await.unwrap();
+        let out = wire_message(&request, &held(None), Some((&s, 1_792_000_100, "msg-0001-abcd")), none).await.unwrap();
         assert_eq!((out.message.as_ref(), out.signed_text), ("hello", None));
         // A feature-advertising lease with nothing to sign with (the key was not published), a message that is already an envelope,
         // one with files, and one with no id.
         let carrying = InjectionRequest { message: format!("{}{{}}", jekt_v2::PREFIX), ..envelope_request("") };
         let files = InjectionRequest { cloud_files: Some(Default::default()), ..envelope_request("hello") };
-        for (request, signer) in [(&request, None), (&carrying, Some((&s, 1))), (&files, Some((&s, 1))), (&req("hello"), Some((&s, 1)))] {
+        for (request, signer) in [(&request, None), (&carrying, Some((&s, 1, "msg-0001-abcd"))), (&files, Some((&s, 1, "msg-0001-abcd"))), (&req("hello"), Some((&s, 1, "")))] {
             let out = wire_message(request, &with_v2(None), signer, |_, _| async { Err("never asked".to_string()) }).await.unwrap();
             assert_eq!((out.message.as_ref(), out.signed_text), (request.message.as_str(), None));
         }
@@ -216,7 +216,7 @@ mod tests {
         let (keys, offer, to) = receiver();
         let (s, plain) = (signer(), "the plan, step by step, with who owns each. ".repeat(body_seal::MAX_BODY_BYTES / 44));
         let request = envelope_request(&plain);
-        let out = wire_message(&request, &with_v2(Some(offer)), Some((&s, 1_792_000_100)), |_, _| std::future::ready(Ok(to))).await.unwrap();
+        let out = wire_message(&request, &with_v2(Some(offer)), Some((&s, 1_792_000_100, "msg-0001-abcd")), |_, _| std::future::ready(Ok(to))).await.unwrap();
         // The envelope would not fit once sealed: the message goes sealed as it was, and the WAN signature covers that.
         assert!(out.signed_text.is_none());
         assert_eq!(body_seal::open(&out.message, &keys.0, &keys.1, "lazo").as_deref(), Ok(plain.as_str()));
