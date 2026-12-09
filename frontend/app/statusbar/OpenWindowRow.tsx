@@ -8,6 +8,7 @@ import { tip } from "@/app/element/tip";
 import { DISPLAY_NAME_MAX_LEN } from "@/util/window-title";
 import { LAST_WINDOW_TITLE } from "@/app/store/user-workspace";
 import { keyLabel } from "@/app/keybindings";
+import { t } from "@/app/i18n/i18n";
 
 /** What an open window's row reads from the panel, and what it asks the panel to do. */
 export interface OpenWindowRowProps {
@@ -75,7 +76,7 @@ export const OpenWindowRow = (props: OpenWindowRowProps): JSX.Element => (
                         });
                     }
                 }}
-                class="instance-panel-window-name-input" size={1} aria-label="Window name" data-raw-text-field="the window row's inline rename: it takes the name's place and ends on Enter, Escape or blur, not a form field"
+                class="instance-panel-window-name-input" size={1} aria-label={t("openWindowRow.nameAria")} data-raw-text-field="the window row's inline rename: it takes the name's place and ends on Enter, Escape or blur, not a form field"
                 value={props.editValue()}
                 maxLength={DISPLAY_NAME_MAX_LEN}
                 onInput={(e) => props.setEditValue(e.currentTarget.value)}
@@ -96,7 +97,7 @@ export const OpenWindowRow = (props: OpenWindowRowProps): JSX.Element => (
             />
         </Show>
         <Show when={props.isCurrent() && !props.isEditing()}>
-            <Tag size="xs" tone="accent">this</Tag>
+            <Tag size="xs" tone="accent">{t("openWindowRow.this")}</Tag>
         </Show>
         {/* Inline opacity — name + slider share one row
             (instance-panel-floating-panes.md §3.3). Stays
@@ -109,7 +110,7 @@ export const OpenWindowRow = (props: OpenWindowRowProps): JSX.Element => (
             icon="trash-can"
             density="compact"
             class="instance-panel-row-action"
-            label={props.onlyOpenWindow() ? LAST_WINDOW_TITLE : "Remove from workspace"}
+            label={props.onlyOpenWindow() ? LAST_WINDOW_TITLE : t("openWindowRow.remove")}
             disabled={props.onlyOpenWindow()}
             onClick={(e) => {
                 e.stopPropagation();

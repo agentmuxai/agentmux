@@ -14,6 +14,7 @@ import { getTotal, tokenUsageState } from "@/store/token-usage";
 import { formatCompactNumber } from "@/util/format-count";
 import { TokenBreakdownPopover } from "./TokenBreakdownPopover";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 
 export const TokenUsageIndicator = (): JSX.Element => {
     // Trigger reactivity by reading the store field; then compute total.
@@ -49,8 +50,8 @@ export const TokenUsageIndicator = (): JSX.Element => {
                 classList={{ "token-usage-indicator--idle": isZero(), "token-usage-indicator--failing": failing() > 0 }}
                 onClick={handleToggle}
                 onKeyDown={handleKeyDown}
-                aria-label={failing() > 0 ? "Token usage, AgentMux internal calls failing, click for what is failing" : "Token usage, click for breakdown"}
-                data-tip="Total tokens this session"
+                aria-label={failing() > 0 ? t("tokenUsage.failingAria") : t("tokenUsage.aria")}
+                data-tip={t("tokenUsage.tip")}
             >
                 <span class="token-usage-indicator-counts">
                     <span class="token-usage-indicator-arrow">↑</span>

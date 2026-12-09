@@ -6,6 +6,7 @@ import "./_maintenance-section.scss";
 import { MessageRows } from "./maintenance-rows";
 import { createMaintenance } from "./maintenance-state";
 import { CHECK_ROWS, NOTICE_ROWS, STORE_ROWS, UPDATE_ROWS } from "./maintenance-table";
+import { t } from "@/app/i18n/i18n";
 
 // ── Component ────────────────────────────────────────────────────────────────
 
@@ -15,7 +16,7 @@ export const MaintenanceSection = (): JSX.Element => {
     return (
         <div data-operator-only style={{ display: "contents" }}>
             <div class="instance-panel-section-title">
-                Maintenance
+                {t("maintenanceSection.title")}
                 <Show when={m.badge() != null}>
                     <span class="maintenance-badge">{m.badge()}</span>
                 </Show>

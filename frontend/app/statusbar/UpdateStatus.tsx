@@ -16,6 +16,7 @@ import { createSignal, onMount, Show, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { RestartToUpdatePopover } from "./RestartToUpdatePopover";
 import { StatusChip } from "./StatusChip";
+import { t } from "@/app/i18n/i18n";
 
 type ChipStatus = string | null | undefined;
 
@@ -131,7 +132,7 @@ const UpdateStatus = (): JSX.Element => {
                 // showing under the pointer would stay drawn over the panel's buttons once it opens.
                 // Screen readers still get the sentence, as the description.
                 data-tip={hasPanel() ? undefined : tipFor(!!staged(), !!fromSrv(), clickable())}
-                aria-label={`Update: ${label()}`}
+                aria-label={t("updateStatus.aria", { label: label() })}
                 aria-description={hasPanel() ? tipFor(true, !!fromSrv(), clickable(), staged()?.state === "restarting") : undefined}
                 aria-haspopup={hasPanel() ? "dialog" : undefined}
                 aria-expanded={hasPanel() ? panelOpen() : undefined}
