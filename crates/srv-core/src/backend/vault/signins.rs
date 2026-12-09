@@ -416,6 +416,14 @@ pub fn refused_shared(store: &Store, s: &Space, owner: &ProfileOwner) -> Result<
     refused_row(store, &row, &s.origin)
 }
 
+/// [`refused`] for the login `id` that was just given as a first use, which names no realm yet.
+pub fn refused_by_id(store: &Store, id: &str, origin: &str) -> Result<(), String> {
+    match store.vault_get(id).map_err(|e| e.to_string())? {
+        Some(row) if row.kind == "login" => refused_row(store, &row, origin),
+        _ => Ok(()),
+    }
+}
+
 fn refused_row(store: &Store, row: &VaultRow, origin: &str) -> Result<(), String> {
     let mut tags = tags_of(row);
     tags.retain(|t| t != APPROVED_USE);

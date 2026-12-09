@@ -372,22 +372,30 @@ fn handle_forget(state: &AppState, call: &WebCallType) -> WebReturnType {
     }
 }
 
-/// The site turned down a sign-in just filled: the Vault keeps it, marked, and
-/// stops offering it (see [`signins::refused`]); nothing is deleted.
+/// The site turned down the sign-in just filled for `space`: the profile's own is marked, else the one shared with it,
+/// else the first-use login given as the fallback, which names no realm yet. A marked sign-in stays in the Vault, since it
+/// may be the person's only copy, and is not offered again until a new password is saved.
+fn mark_refused(state: &AppState, space: &Space) -> Result<(), String> {
+    crate::server::prompt_realm::cancel(space);
+    match signins::find(&state.identity_store, space) {
+        Ok(Some(_)) => signins::refused(&state.identity_store, space),
+        Ok(None) => match crate::server::vault_prompt_share::refused(state, space) {
+            Ok(()) => crate::server::vault_prompt_share::refused_first(state, space),
+            Err(e) => Err(e),
+        },
+        Err(e) => Err(e),
+    }
+}
+
+/// The site turned down a sign-in just filled, in a pane the person uses: the Vault keeps it, marked, and stops
+/// offering it (see [`signins::refused`]); nothing is deleted.
 fn handle_delete(state: &AppState, call: &WebCallType) -> WebReturnType {
     let args: ProtectionSpaceArgs = match get_arg(&call.args, 0) {
         Ok(a) => a,
         Err(e) => return WebReturnType::error(format!("credential.Delete: {e}")),
     };
     let Some(space) = args.space() else { return WebReturnType::success_empty() };
-    crate::server::prompt_realm::cancel(&space);
-    // The profile's own sign-in is the one that was filled when it has one; otherwise it was a shared one.
-    // (A first-use login names no realm yet, so neither finds it: a site's repeated 401 never marks it refused.)
-    let refused = match signins::find(&state.identity_store, &space) {
-        Ok(None) => crate::server::vault_prompt_share::refused(state, &space),
-        _ => signins::refused(&state.identity_store, &space),
-    };
-    match refused {
+    match mark_refused(state, &space) {
         Ok(()) => {
             crate::server::vault_handlers::publish(state);
             WebReturnType::success_empty()
@@ -399,17 +407,25 @@ fn handle_delete(state: &AppState, call: &WebCallType) -> WebReturnType {
     }
 }
 
-/// The site asked again for a prompt right after the browser answered it, in a pane an agent drives (where nothing is
-/// deleted): nothing is recorded for that answer.
-fn handle_rechallenged(_state: &AppState, call: &WebCallType) -> WebReturnType {
+/// The site asked again for a prompt right after the browser answered it, in a pane an agent drives: the sign-in is
+/// marked refused as in a pane the person uses (nothing is deleted), so the person is not asked about it again and the
+/// agent is told the site refused it.
+fn handle_rechallenged(state: &AppState, call: &WebCallType) -> WebReturnType {
     let args: ProtectionSpaceArgs = match get_arg(&call.args, 0) {
         Ok(a) => a,
         Err(e) => return WebReturnType::error(format!("credential.Rechallenged: {e}")),
     };
-    if let Some(space) = args.space() {
-        crate::server::prompt_realm::cancel(&space);
+    let Some(space) = args.space() else { return WebReturnType::success_empty() };
+    match mark_refused(state, &space) {
+        Ok(()) => {
+            crate::server::vault_handlers::publish(state);
+            WebReturnType::success_empty()
+        }
+        Err(e) => {
+            tracing::warn!("[credential] Rechallenged failed: {e}");
+            WebReturnType::error("rechallenged failed")
+        }
     }
-    WebReturnType::success_empty()
 }
 
 #[derive(Deserialize)]

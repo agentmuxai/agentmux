@@ -27,6 +27,12 @@ static GENERATION: AtomicU64 = AtomicU64::new(1);
 /// The answers waiting, by the site and realm they were for, with the generation that armed them.
 static WAITING: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// The first-use logins just given to a site, by prompt, with when: a refusal that follows names the login to mark.
+static FILLED: LazyLock<Mutex<HashMap<String, (String, Instant)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// How long after the answer a refusal still names it: the host's window for a repeated prompt (15 seconds) and some room.
+const REFUSAL_WINDOW: Duration = Duration::from_secs(30);
+
 /// The prompt as one key: the origin in its one canonical form, so `https://a.example`, `https://a.example:443/` and a page's
 /// URL on it are the same prompt (the credential match compares origins the same way).
 fn key(s: &Space) -> String {
@@ -56,6 +62,20 @@ pub(crate) fn take_offer(s: &Space, id: &str) -> bool {
         Some((offered_id, lapses)) => offered_id == id && lapses > Instant::now(),
         None => false,
     }
+}
+
+/// Login `id` was just given to the site for `s` as a first use: a refusal that follows may mark it.
+pub(crate) fn note_filled(s: &Space, id: &str) {
+    FILLED.lock().insert(key(s), (id.to_string(), Instant::now()));
+}
+
+/// The site asked again for `s` right after it was answered with a first-use login: that login, once. `None` when no such
+/// answer is recent (an ordinary login holds its own realm, and is found by it).
+pub(crate) fn take_filled(s: &Space) -> Option<String> {
+    let mut filled = FILLED.lock();
+    let now = Instant::now();
+    filled.retain(|_, (_, at)| now.duration_since(*at) < REFUSAL_WINDOW);
+    filled.remove(&key(s)).map(|(id, _)| id)
 }
 
 /// The wait the next answer gets.
@@ -169,6 +189,16 @@ mod tests {
         assert!(!take_offer(&Space { realm: "pr-other".into(), ..s.clone() }, "login-a"), "another prompt");
         assert!(!take_offer(&Space { proxy: true, ..s.clone() }, "login-a"));
         assert!(take_offer(&s, "login-a"));
+    }
+
+    #[test]
+    fn a_refusal_names_the_first_use_login_just_given_once_and_only_for_that_prompt() {
+        let s = space("pr-filled");
+        assert_eq!(take_filled(&s), None, "nothing was given");
+        note_filled(&s, "login-a");
+        assert_eq!(take_filled(&Space { realm: "pr-other".into(), ..s.clone() }), None, "another prompt");
+        assert_eq!(take_filled(&s).as_deref(), Some("login-a"));
+        assert_eq!(take_filled(&s), None, "once");
     }
 
     #[tokio::test]
