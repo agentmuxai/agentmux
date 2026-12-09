@@ -15,6 +15,7 @@ import { emptyStateVariant } from "./swarm-needs-newer";
 import { newerHostNotes } from "./swarm-remote";
 import { RegistrationFlagsProvider } from "./swarm-row-registration";
 import { EmptyState } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import "./swarm-view.scss";
 
 
@@ -29,9 +30,9 @@ function SectionListNotes(props: { model: SwarmViewModel; agents: SwarmAgents })
                 <EmptyState
                     variant={emptyStateVariant(agents.remote().length, newerHostNotes(model.otherInstancesAtom()).length)}
                     icon="hexagon"
-                    title="No active agent panes"
+                    title={t("swarm.root.emptyTitle")}
                 >
-                    Start an agent session to see it here.
+                    {t("swarm.root.emptyHint")}
                 </EmptyState>
             }
         >
@@ -99,7 +100,7 @@ export function SwarmView(props: {
         <div ref={rootRef} class="swarm-view" style={{ zoom: zoomFactor() }} tabIndex={-1}>
             <Show
                 when={!model.loadingAtom()}
-                fallback={<div class="swarm-loading">Loading…</div>}
+                fallback={<div class="swarm-loading">{t("swarm.root.loading")}</div>}
             >
                 <RegistrationFlagsProvider visible={() => ctx.visibility() === "active"}>
                     <AccountAvailabilityStrip />

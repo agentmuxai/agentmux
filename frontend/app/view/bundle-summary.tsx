@@ -44,6 +44,8 @@ import { PROVIDERS } from "@/app/view/agent/providers/catalog";
 
 import "./bundle-summary.scss";
 import { Button } from "@/app/element/ui";
+import { PlaceText } from "@/app/element/PlaceLink";
+import { t } from "@/app/i18n/i18n";
 
 interface BundleSummaryPanelProps {
     /** "Identity" | "Bundle" — drives the heading + copy. */
@@ -72,23 +74,24 @@ export const BundleSummaryPanel = (props: BundleSummaryPanelProps): JSX.Element 
     // collections are "Bundles" (ABF names only the file format). `title` is
     // the heading; `sentenceLabel` reads naturally
     // in running prose below.
-    const title = props.kind === "Identity" ? "Accounts" : "Bundles";
-    const sentenceLabel = props.kind === "Identity" ? "Accounts" : "Bundles";
-    const lowerPlural = props.kind === "Identity" ? "accounts" : "bundles";
+    const identity = () => props.kind === "Identity";
+    const title = () => (identity() ? t("bundleSummary.title.identity") : t("bundleSummary.title.bundle"));
 
     return (
         <div class="bundle-summary">
             <div class="bundle-summary-inner">
-                <h2 class="bundle-summary-title">{title}</h2>
+                <h2 class="bundle-summary-title">{title()}</h2>
 
                 <Show when={props.agentId && boundBundle()}>
                     {(bundle) => (
                         <div class="bundle-summary-bound">
-                            <p class="bundle-summary-bound-label">This agent's own bundle</p>
+                            <p class="bundle-summary-bound-label">{t("bundleSummary.ownBundle")}</p>
                             <p class="bundle-summary-bound-name">{bundle().name}</p>
                             <Show when={bundle().provider}>
                                 <p class="bundle-summary-bound-provider">
-                                    Suggested for {PROVIDERS[bundle().provider ?? ""]?.displayName ?? bundle().provider}
+                                    {t("bundleSummary.suggestedFor", {
+                                        provider: PROVIDERS[bundle().provider ?? ""]?.displayName ?? bundle().provider ?? "",
+                                    })}
                                 </p>
                             </Show>
                         </div>
@@ -96,31 +99,35 @@ export const BundleSummaryPanel = (props: BundleSummaryPanelProps): JSX.Element 
                 </Show>
                 <Show when={props.agentId && boundBundleId() && !boundBundle.loading && !boundBundle()}>
                     <p class="bundle-summary-body bundle-summary-hint">
-                        This agent's bundle couldn't be loaded (it may have been deleted).
+                        {t("bundleSummary.loadFailed")}
                     </p>
                 </Show>
                 <Show when={props.agentId && agents().length > 0 && !boundBundleId()}>
                     <p class="bundle-summary-body bundle-summary-hint">
-                        This agent has no bundle of its own yet.
+                        {t("bundleSummary.noOwnBundle")}
                     </p>
                 </Show>
 
                 <p class="bundle-summary-body">
-                    {sentenceLabel} are app-wide data, shared across every agent and
-                    window. They are now created, edited, and deleted in one
-                    place — {props.kind === "Identity" ? "Connectors → Accounts" : "Memory → Bundles"},
-                    opened from the widget bar or the AgentMux logo menu.
+                    <PlaceText k={identity() ? "bundleSummary.body.identity" : "bundleSummary.body.bundle"} />
                 </p>
                 <p class="bundle-summary-body bundle-summary-hint">
-                    This settings tab no longer manages {lowerPlural}; open the
-                    manager to make changes.
+                    {identity() ? t("bundleSummary.moved.identity") : t("bundleSummary.moved.bundle")}
                 </p>
                 <Button
                     tone="accent"
                     class="bundle-summary-btn"
                     onClick={() => void (props.kind === "Identity" ? openConnectors("accounts") : openMemory("bundles"))}
                 >
-                    {props.agentId && boundBundle() ? "Edit in" : "Manage in"} {props.kind === "Identity" ? "Connectors" : "Memory"}
+                    {t(
+                        props.agentId && boundBundle()
+                            ? identity()
+                                ? "bundleSummary.editInConnectors"
+                                : "bundleSummary.editInMemory"
+                            : identity()
+                              ? "bundleSummary.manageInConnectors"
+                              : "bundleSummary.manageInMemory",
+                    )}
                 </Button>
             </div>
         </div>
