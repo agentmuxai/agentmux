@@ -321,6 +321,8 @@ function useSubmit(s: SubmitState) {
                 agent_type: agentType,
                 // Always sent: the form always has a concrete value.
                 model_vendor_base_url: modelVendorBaseUrl,
+                // A server's own model is in no harness list, so it is saved on the agent for later launches.
+                model: modelVendorBaseUrl && model ? model : undefined,
                 // Only the developer image is asked for; otherwise the agent keeps its template's image.
                 container_image: containerImageForChoice(agentType, draft.containerImage()),
                 // Absent: AgentMux's own copy of the CLI, as every agent made before had.

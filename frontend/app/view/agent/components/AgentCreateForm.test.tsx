@@ -473,6 +473,18 @@ describe("AgentCreateForm", () => {
         expect((screen.getByTestId("create-from-template-model-select") as HTMLSelectElement).value).toBe("opus");
     });
 
+    it("sends the model to be kept only for an agent on a server of its own", async () => {
+        renderForm({ name: "Reviewer" });
+        await settle();
+        fireEvent.change(screen.getByTestId("create-from-template-model-select"), { target: { value: "opus" } });
+        fireEvent.input(screen.getByTestId("create-from-template-vendor-base-url-input"), { target: { value: "http://127.0.0.1:11434" } });
+        expect((await submitAndGetPayload()).model).toBe("opus");
+        fireEvent.input(screen.getByTestId("create-from-template-vendor-base-url-input"), { target: { value: "" } });
+        fireEvent.click(submitButton());
+        await settle();
+        expect(vi.mocked(RpcApi.AgentDefCreateFromTemplateCommand).mock.calls.at(-1)![1].model).toBeUndefined();
+    });
+
     it("shows the Model Vendor / Custom Endpoint field for a provider that declares baseUrlEnvVar (claude) and sends it", async () => {
         renderForm({ name: "Reviewer" });
         await settle();

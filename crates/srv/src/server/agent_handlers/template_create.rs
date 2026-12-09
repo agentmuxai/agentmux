@@ -183,6 +183,19 @@ fn seeded_template<'a>(all: &'a [AgentDefinition], template_id: &str) -> Result<
     Ok(template)
 }
 
+/// The template's flags, plus `--model` for an agent made on a model server of its own: no harness list names that
+/// server's models, so nothing else would give the agent its model after its first launch.
+fn flags_with_server_model(flags: &str, model: Option<&str>, base_url: &str) -> Result<String, String> {
+    let Some(model) = model.map(str::trim).filter(|m| !m.is_empty() && !base_url.trim().is_empty()) else {
+        return Ok(flags.to_string());
+    };
+    // The flags are split on spaces when read, so a name with one would become two arguments.
+    if model.starts_with('-') || model.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(format!("agentdefcreatefromtemplate: {model:?} is not a model name"));
+    }
+    Ok(format!("{flags} --model {model}").trim().to_string())
+}
+
 /// The new row: what the template keeps, with the caller's choices applied and the opt-in settings reset.
 fn cloned_definition(
     id_store: &Store,
@@ -240,7 +253,7 @@ fn cloned_definition(
         // matches forkagentdefinition's behaviour.
         working_directory: String::new(),
         shell: template.shell.clone(),
-        provider_flags: template.provider_flags.clone(),
+        provider_flags: flags_with_server_model(&template.provider_flags, cmd.model.as_deref(), &chosen_model_vendor_base_url)?,
         // Users opt in to auto-start explicitly; cloning
         // shouldn't carry it over (mirrors fork).
         auto_start: 0,

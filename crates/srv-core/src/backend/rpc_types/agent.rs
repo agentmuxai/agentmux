@@ -484,6 +484,11 @@ pub struct CommandAgentDefCreateFromTemplateData {
     #[serde(default)]
     #[ts(optional)]
     pub cli_source: Option<String>,
+    /// The model picked for an agent on a model server of its own (`model_vendor_base_url`). Kept as `--model` on the
+    /// new agent, so every launch runs it. Ignored when there is no server.
+    #[serde(default)]
+    #[ts(optional)]
+    pub model: Option<String>,
 }
 
 /// Response for `agentdefcreatefromtemplate`. The frontend uses
