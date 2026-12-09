@@ -532,7 +532,6 @@ impl Store {
         let conn = self.conn().lock().unwrap();
         let message = message_by_id(&conn, message_id)?;
         require_visible(&conn, &message.conversation, by)?;
-        reject_shared(&conn, &message.conversation, "editing")?;
         if message.author.key() != by.key() {
             return Err(ChatError::Forbidden("you can edit only your own messages".to_string()));
         }
@@ -549,7 +548,6 @@ impl Store {
         let conn = self.conn().lock().unwrap();
         let message = message_by_id(&conn, message_id)?;
         require_visible(&conn, &message.conversation, by)?;
-        reject_shared(&conn, &message.conversation, "deleting")?;
         let mine = message.author.key() == by.key();
         if !mine && role_in(&conn, &message.conversation, by)? != Some(ChatRole::Owner) {
             return Err(ChatError::Forbidden("you can delete only your own messages, or any in a channel you own".to_string()));
@@ -569,7 +567,6 @@ impl Store {
         let conn = self.conn().lock().unwrap();
         let message = message_by_id(&conn, message_id)?;
         require_visible(&conn, &message.conversation, who)?;
-        reject_shared(&conn, &message.conversation, "reacting to")?;
         if message.deleted {
             return Err(ChatError::Forbidden("a deleted message cannot be reacted to".to_string()));
         }
@@ -780,14 +777,6 @@ pub(super) fn has_remote_people(conn: &Connection, conversation: &str) -> Result
         )
         .optional()?
         .unwrap_or(false))
-}
-
-/// A conversation another machine keeps a copy of cannot have a message changed here yet: the copy would not follow.
-fn reject_shared(conn: &Connection, conversation: &str, what: &str) -> Result<(), ChatError> {
-    if home_of(conn, conversation)?.is_some() || has_remote_people(conn, conversation)? {
-        return Err(ChatError::Forbidden(format!("{what} a message is not yet possible in a conversation shared with another machine")));
-    }
-    Ok(())
 }
 
 /// Only a conversation's home changes who is in it (a mirror has no say yet).

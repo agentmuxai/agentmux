@@ -65,6 +65,15 @@ pub struct WireMessage {
     pub mentions: Vec<String>,
 }
 
+/// What is done to a message that is already there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WireChange {
+    Edit { body: String },
+    Delete,
+    React { emoji: String, on: bool },
+}
+
 /// What one install sends another: sealed, in the body of `POST /agentmux/chat/lan`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -78,12 +87,16 @@ pub enum WireOp {
     /// From a member's install to the home: what have I missed? The conversation as it is now, and the messages after `after` (the newest
     /// the copy has; none when it has none).
     Sync { v: u32, conversation: String, after: Option<String> },
+    /// From a member's install to the home: change my message (or, in a channel I own, any), or put my reaction on one.
+    Change { v: u32, conversation: String, message: String, change: WireChange },
+    /// From a home: `by` changed this message. `by` is read as the person the home says; a copy never takes it for the local person.
+    Changed { v: u32, conversation: String, message: String, by: String, change: WireChange },
 }
 
 impl WireOp {
     pub fn version(&self) -> u32 {
         match self {
-            Self::Conv { v, .. } | Self::Msg { v, .. } | Self::Post { v, .. } | Self::Sync { v, .. } => *v,
+            Self::Conv { v, .. } | Self::Msg { v, .. } | Self::Post { v, .. } | Self::Sync { v, .. } | Self::Change { v, .. } | Self::Changed { v, .. } => *v,
         }
     }
 }

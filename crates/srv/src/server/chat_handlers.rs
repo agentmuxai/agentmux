@@ -149,6 +149,16 @@ impl ChatHandle {
         Ok((message, inserted))
     }
 
+    /// A message in a conversation another machine keeps is changed through that machine (`chat_lan::change`), not here: only the window goes there, so an
+    /// agent, who is not in such a conversation, is told so.
+    fn refuse_in_a_copy(&self, message_id: &str, me: &ChatPrincipal) -> Result<(), ChatError> {
+        let message = self.store.chat_message(message_id, me)?;
+        if self.store.chat_home(&message.conversation)?.is_some() {
+            return Err(ChatError::Forbidden("a conversation another machine keeps is changed through that machine".to_string()));
+        }
+        Ok(())
+    }
+
     pub(crate) fn mark_read(&self, me: &ChatPrincipal, cmd: CommandChatMarkReadData) -> Result<ChatUnread, ChatError> {
         let unread = self.store.chat_mark_read(&cmd.conversation, me, &cmd.up_to)?;
         self.changed(me, &cmd.conversation, None, false);
@@ -156,20 +166,26 @@ impl ChatHandle {
     }
 
     pub(crate) fn edit(&self, me: &ChatPrincipal, cmd: CommandChatEditData) -> Result<ChatMessage, ChatError> {
+        self.refuse_in_a_copy(&cmd.message_id, me)?;
         let message = self.store.chat_edit(&cmd.message_id, me, &cmd.body, now_ms())?;
         self.changed(me, &message.conversation, Some(&message.id), false);
+        super::chat_lan::change_stored(&self.state, &message.conversation, me, &message.id, super::chat_lan::Change::Edit(message.body.clone()));
         Ok(message)
     }
 
     pub(crate) fn delete(&self, me: &ChatPrincipal, cmd: CommandChatDeleteData) -> Result<ChatMessage, ChatError> {
+        self.refuse_in_a_copy(&cmd.message_id, me)?;
         let message = self.store.chat_delete(&cmd.message_id, me, now_ms())?;
         self.changed(me, &message.conversation, Some(&message.id), false);
+        super::chat_lan::change_stored(&self.state, &message.conversation, me, &message.id, super::chat_lan::Change::Delete);
         Ok(message)
     }
 
     pub(crate) fn react(&self, me: &ChatPrincipal, cmd: CommandChatReactData) -> Result<ChatMessage, ChatError> {
+        self.refuse_in_a_copy(&cmd.message_id, me)?;
         let message = self.store.chat_react(&cmd.message_id, me, &cmd.emoji, cmd.on, now_ms())?;
         self.changed(me, &message.conversation, Some(&message.id), false);
+        super::chat_lan::change_stored(&self.state, &message.conversation, me, &message.id, super::chat_lan::Change::React { emoji: cmd.emoji, on: cmd.on });
         Ok(message)
     }
 
@@ -381,19 +397,31 @@ pub(crate) fn register_chat_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
         async move { h.mark_read(&person(&ctx)?, cmd).map_err(shown) }
     });
     let h = handle.clone();
+    let st = state.clone();
     engine.register_typed(COMMAND_CHAT_EDIT, move |cmd: CommandChatEditData, ctx| {
-        let h = h.clone();
-        async move { h.edit(&person(&ctx)?, cmd).map_err(shown) }
+        let (h, st) = (h.clone(), st.clone());
+        async move {
+            person(&ctx)?;
+            super::chat_lan::change(&st, &h, &cmd.message_id, super::chat_lan::Change::Edit(cmd.body)).await.map_err(shown)
+        }
     });
     let h = handle.clone();
+    let st = state.clone();
     engine.register_typed(COMMAND_CHAT_DELETE, move |cmd: CommandChatDeleteData, ctx| {
-        let h = h.clone();
-        async move { h.delete(&person(&ctx)?, cmd).map_err(shown) }
+        let (h, st) = (h.clone(), st.clone());
+        async move {
+            person(&ctx)?;
+            super::chat_lan::change(&st, &h, &cmd.message_id, super::chat_lan::Change::Delete).await.map_err(shown)
+        }
     });
     let h = handle.clone();
+    let st = state.clone();
     engine.register_typed(COMMAND_CHAT_REACT, move |cmd: CommandChatReactData, ctx| {
-        let h = h.clone();
-        async move { h.react(&person(&ctx)?, cmd).map_err(shown) }
+        let (h, st) = (h.clone(), st.clone());
+        async move {
+            person(&ctx)?;
+            super::chat_lan::change(&st, &h, &cmd.message_id, super::chat_lan::Change::React { emoji: cmd.emoji, on: cmd.on }).await.map_err(shown)
+        }
     });
     let h = handle.clone();
     engine.register_typed(COMMAND_CHAT_MUTE, move |cmd: CommandChatMuteData, ctx| {

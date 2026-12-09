@@ -4,6 +4,7 @@
 //! What a peer may do to the conversations here (`chat_lan.rs`): who speaks, to what, and from which machine.
 
 use super::*;
+use crate::backend::chat::wire::WireChange;
 use crate::backend::storage::chat::NewConversation;
 use crate::backend::storage::wan_identity::pairings::Made;
 
@@ -292,4 +293,82 @@ async fn a_sync_with_a_cursor_the_home_does_not_know_brings_everything_and_the_c
     let (mine, _) = state.mstore.chat_post("COPY1", &local_person(), &own, 50).unwrap();
     state.mstore.chat_message_state_set(&mine.id, ChatMessageState::Failed).unwrap();
     assert_eq!(state.mstore.chat_last_message_id("COPY1").unwrap().as_deref(), Some("01-HOME-1"));
+}
+
+fn change_op(conversation: &str, message: &str, change: WireChange) -> WireOp {
+    WireOp::Change { v: WIRE_VERSION, conversation: conversation.into(), message: message.into(), change }
+}
+
+fn changed_op(conversation: &str, message: &str, by: &str, change: WireChange) -> WireOp {
+    WireOp::Changed { v: WIRE_VERSION, conversation: conversation.into(), message: message.into(), by: by.into(), change }
+}
+
+#[tokio::test]
+async fn the_home_changes_a_message_for_a_member_only_as_that_member() {
+    let state = crate::server::tests::test_state();
+    let id = started_here(&state);
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    apply(&state, &bob, &ids, WireOp::Post { v: WIRE_VERSION, message: message("01-BOB-1", &id, "loc:bob", "first draft") }).unwrap();
+    say(&state, &id, "01-ME-1", "mine", 10);
+    // Bob edits his own message, reacts to mine, and deletes his own.
+    apply(&state, &bob, &ids, change_op(&id, "01-BOB-1", WireChange::Edit { body: "final".into() })).unwrap();
+    assert_eq!(state.mstore.chat_message("01-BOB-1", &local_person()).unwrap().body, "final");
+    apply(&state, &bob, &ids, change_op(&id, "01-ME-1", WireChange::React { emoji: "ok".into(), on: true })).unwrap();
+    assert_eq!(state.mstore.chat_message("01-ME-1", &local_person()).unwrap().reactions[0].by, vec!["person:loc_bob".to_string()]);
+    // He cannot edit or delete mine, nor name a message of another conversation as this one's.
+    assert!(matches!(apply(&state, &bob, &ids, change_op(&id, "01-ME-1", WireChange::Edit { body: "no".into() })), Err(ChatError::Forbidden(_))));
+    assert!(matches!(apply(&state, &bob, &ids, change_op(&id, "01-ME-1", WireChange::Delete)), Err(ChatError::Forbidden(_))));
+    assert!(matches!(apply(&state, &bob, &ids, change_op("OTHER", "01-ME-1", WireChange::Delete)), Err(ChatError::NotFound(_) | ChatError::Invalid(_) | ChatError::NotMember)));
+    apply(&state, &bob, &ids, change_op(&id, "01-BOB-1", WireChange::Delete)).unwrap();
+    assert!(state.mstore.chat_message("01-BOB-1", &local_person()).unwrap().deleted);
+    // Not a member: nothing. A copy of another machine's conversation is not changed through this machine.
+    let eve = peer("install-eve", "loc:eve", "Eve");
+    assert_eq!(apply(&state, &eve, &ids_of(ME, &eve), change_op(&id, "01-ME-1", WireChange::Delete)).unwrap_err(), ChatError::NotMember);
+    copy_of(&state, "COPY1", "install-home");
+    assert!(matches!(apply(&state, &bob, &ids, change_op("COPY1", "01-X", WireChange::Delete)), Err(ChatError::Forbidden(_))));
+    // A system conversation is nothing a peer changes, though any principal may see it.
+    let system = state.mstore.chat_system_ensure("feed:system", "System", 0, 1).unwrap();
+    state.mstore.chat_post(&system, &local_person(), &NewMessage { body: "bulletin".into(), id: Some("01-SYS-1".into()), ..Default::default() }, 5).unwrap();
+    let react = change_op(&system, "01-SYS-1", WireChange::React { emoji: "ok".into(), on: true });
+    assert!(matches!(apply(&state, &bob, &ids, react), Err(ChatError::Forbidden(_))));
+    assert!(state.mstore.chat_message("01-SYS-1", &local_person()).unwrap().reactions.is_empty());
+}
+
+#[tokio::test]
+async fn a_copy_takes_a_change_only_from_its_home_and_never_as_the_local_person() {
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-bob");
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    apply(&state, &bob, &ids, WireOp::Msg { v: WIRE_VERSION, message: message("01-CY-1", "COPY1", "loc:cy", "draft") }).unwrap();
+    apply(&state, &bob, &ids, changed_op("COPY1", "01-CY-1", "loc:cy", WireChange::Edit { body: "final".into() })).unwrap();
+    apply(&state, &bob, &ids, changed_op("COPY1", "01-CY-1", "loc:bob", WireChange::React { emoji: "ok".into(), on: true })).unwrap();
+    let stored = state.mstore.chat_message("01-CY-1", &local_person()).unwrap();
+    assert_eq!((stored.body.as_str(), stored.reactions.len()), ("final", 1));
+    // Cy's own message is not edited in Bob's name, however the home words it.
+    assert!(matches!(apply(&state, &bob, &ids, changed_op("COPY1", "01-CY-1", "loc:bob", WireChange::Edit { body: "x".into() })), Err(ChatError::Forbidden(_))));
+    // The home cannot change anything as the local person, and another machine cannot change this copy at all.
+    assert!(matches!(apply(&state, &bob, &ids, changed_op("COPY1", "01-CY-1", ME, WireChange::Delete)), Err(ChatError::Forbidden(_))));
+    let eve = peer("install-eve", "loc:eve", "Eve");
+    assert!(matches!(apply(&state, &eve, &ids_of(ME, &eve), changed_op("COPY1", "01-CY-1", "loc:cy", WireChange::Delete)), Err(ChatError::Forbidden(_))));
+    // A message the copy never had is nothing to change; and Cy deletes hers.
+    apply(&state, &bob, &ids, changed_op("COPY1", "01-NEVER", "loc:cy", WireChange::Delete)).unwrap();
+    apply(&state, &bob, &ids, changed_op("COPY1", "01-CY-1", "loc:cy", WireChange::Delete)).unwrap();
+    assert!(state.mstore.chat_message("01-CY-1", &local_person()).unwrap().deleted);
+}
+
+#[tokio::test]
+async fn an_agent_is_not_let_change_a_message_in_a_copy_and_the_window_goes_through_the_home() {
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-bob");
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    apply(&state, &bob, &ids_of(ME, &bob), WireOp::Msg { v: WIRE_VERSION, message: message("01-CY-1", "COPY1", "loc:cy", "hi") }).unwrap();
+    let handle = crate::server::chat_handlers::ChatHandle::new(&state);
+    let edit = crate::backend::chat::CommandChatEditData { message_id: "01-CY-1".into(), body: "x".into() };
+    assert!(matches!(handle.edit(&local_person(), edit), Err(ChatError::Forbidden(why)) if why.contains("another machine")));
+    // Through the window, with no pairing with the home: told so, and nothing changes here.
+    let asked = change(&state, &handle, "01-CY-1", Change::Delete).await;
+    assert!(matches!(asked, Err(ChatError::Forbidden(_))));
+    assert!(!state.mstore.chat_message("01-CY-1", &local_person()).unwrap().deleted);
 }
