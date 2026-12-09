@@ -11,6 +11,7 @@
 // only; reopening starts empty.
 
 import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import type { HistoryPoint } from "./tower-model";
 import { formatAgo, formatMem } from "./tower-util";
 
@@ -20,12 +21,12 @@ const WINDOW_MS = 10 * 60 * 1000;
 /** "10 min", "1 hour". */
 function windowWords(ms: number): string {
     const min = Math.round(ms / 60_000);
-    return min === 60 ? "hour" : `${min} minutes`;
+    return min === 60 ? t("tower.history.windowHour") : t("tower.history.windowMinutes", { count: min });
 }
 
 function windowLabel(ms: number): string {
     const min = Math.round(ms / 60_000);
-    return min === 60 ? "1 hour" : `${min} min`;
+    return min === 60 ? t("tower.history.labelHour") : t("tower.history.labelMin", { n: String(min) });
 }
 const W = 600;
 const H = 48;
@@ -122,9 +123,9 @@ export function Chart(props: {
     const [hover, setHover] = createSignal<{ t: number; v: number } | null>(null);
     const onMove = (e: PointerEvent) => {
         const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
-        const t = end() - windowMs() + ((e.clientX - box.left) / Math.max(1, box.width)) * windowMs();
+        const at = end() - windowMs() + ((e.clientX - box.left) / Math.max(1, box.width)) * windowMs();
         let best: { t: number; v: number } | null = null;
-        for (const p of known()) if (!best || Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+        for (const p of known()) if (!best || Math.abs(p.t - at) < Math.abs(best.t - at)) best = p;
         setHover(best);
     };
     return (
@@ -132,14 +133,19 @@ export function Chart(props: {
             <div class="tower-chart-head">
                 <span class="tower-chart-label">{props.series.label}</span>
                 <span class="tower-num">{props.series.format(latest())}</span>
-                <span class="tower-muted">peak {props.series.format(peak())}</span>
+                <span class="tower-muted">{t("tower.history.peak", { value: props.series.format(peak()) })}</span>
             </div>
             <div
                 class="tower-chart-plot"
                 role="img"
                 aria-label={
                     props.axis?.describe(props.series.format(latest()), props.series.format(peak())) ??
-                    `${props.series.label} over the last ${windowWords(windowMs())}: now ${props.series.format(latest())}, peak ${props.series.format(peak())}`
+                    t("tower.history.aria", {
+                        label: props.series.label,
+                        window: windowWords(windowMs()),
+                        now: props.series.format(latest()),
+                        peak: props.series.format(peak()),
+                    })
                 }
                 onPointerMove={onMove}
                 onPointerLeave={() => setHover(null)}
@@ -178,8 +184,8 @@ export function Chart(props: {
                 </Show>
             </div>
             <div class="tower-chart-axis tower-muted">
-                <span>{props.axis?.start ?? `${windowLabel(windowMs())} ago`}</span>
-                <span>{props.axis?.end ?? "now"}</span>
+                <span>{props.axis?.start ?? t("tower.history.ago", { window: windowLabel(windowMs()) })}</span>
+                <span>{props.axis?.end ?? t("tower.history.now")}</span>
             </div>
         </div>
     );

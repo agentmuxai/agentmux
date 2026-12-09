@@ -8,6 +8,7 @@
 
 import { createSignal, Show, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 
@@ -22,7 +23,7 @@ export function ExportSkill(p: { skillId: string }): JSX.Element {
         setSaved("");
         try {
             const r = await RpcApi.SkillCatalogExportCommand(TabRpcClient, { skill_id: p.skillId });
-            setSaved(`Saved to ${r.path}, ${r.signed ? "with its publisher's signature" : "without a signature"}.`);
+            setSaved(t(r.signed ? "skill.app.exportSigned" : "skill.app.exportUnsigned", { path: r.path }));
         } catch (e) {
             setError(e instanceof Error ? e.message : String(e));
         } finally {
@@ -33,7 +34,7 @@ export function ExportSkill(p: { skillId: string }): JSX.Element {
     return (
         <div class="skill-app-export">
             <Button icon="file-export" busy={busy()} onClick={() => run()}>
-                Export as a .skill file
+                {t("skill.app.export")}
             </Button>
             <Show when={saved()}>
                 <p class="skill-app-line skill-app-muted" role="status">

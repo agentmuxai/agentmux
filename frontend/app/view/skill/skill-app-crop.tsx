@@ -14,6 +14,7 @@ import { Button } from "@/app/element/ui";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { ReferenceInfo } from "@/types/rpc/ReferenceInfo";
+import { t } from "@/app/i18n/i18n";
 import "./skill-app.scss";
 
 export function CropImage(p: { skillId: string; reference: ReferenceInfo }): JSX.Element {
@@ -25,12 +26,12 @@ export function CropImage(p: { skillId: string; reference: ReferenceInfo }): JSX
     return (
         <>
             <Button density="compact" aria-expanded={open()} onClick={() => setOpen(!open())}>
-                {open() ? "Hide" : "Show"}
+                {open() ? t("skill.app.cropHide") : t("skill.app.cropShow")}
             </Button>
             <Show when={open()}>
                 <Show when={!image.error} fallback={<p class="skill-app-line skill-app-warn" role="alert">{String(image.error?.message ?? image.error)}</p>}>
-                    <Show when={image()} fallback={<p class="skill-app-muted">{image.loading ? "Loading..." : "No image."}</p>}>
-                        {(src) => <img class="skill-app-crop" src={src()} alt={`${p.reference.label}: ${p.reference.shows}`} />}
+                    <Show when={image()} fallback={<p class="skill-app-muted">{image.loading ? t("skill.app.cropLoading") : t("skill.app.cropNone")}</p>}>
+                        {(src) => <img class="skill-app-crop" src={src()} alt={t("skill.app.cropAlt", { label: p.reference.label, shows: p.reference.shows })} />}
                     </Show>
                 </Show>
             </Show>

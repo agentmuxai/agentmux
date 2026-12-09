@@ -4,6 +4,7 @@
 
 import type { PaneTabHostContext, PaneTabManifest } from "@/app/store/pane-tab-registry";
 import { QuickTips } from "@/app/element/quicktips";
+import { t } from "@/app/i18n/i18n";
 import { FilterInput } from "@/app/element/ui";
 import { paneZoom } from "@/app/store/pane-zoom-local";
 import { paneZoomPatch } from "@/app/store/zoom-factor";
@@ -55,7 +56,7 @@ function HelpView(props: { ctx: PaneTabHostContext }): JSX.Element {
     return (
         <div class="overflow-auto w-full h-full outline-none bg-[var(--main-bg-color)]" tabIndex={0}>
             <div class="help-filter-bar sticky top-0 z-[1] flex px-[5px] pt-[10px] pb-[6px] bg-[var(--main-bg-color)]">
-                <FilterInput value={filter()} onInput={setFilter} placeholder="Filter shortcuts and tips" ariaLabel="Filter help" />
+                <FilterInput value={filter()} onInput={setFilter} placeholder={t("helpview.filter.placeholder")} ariaLabel={t("helpview.filter.aria")} />
             </div>
             {/* CSS zoom (not font-size) is intentional: scales the full layout box so
                 @container breakpoints respond and the grid reflows responsively.

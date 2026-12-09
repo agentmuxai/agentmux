@@ -19,7 +19,7 @@ import type { AtlasWork } from "./atlas-work";
 
 /** A container's state and since when, as "running since 14:02". */
 export function containerLine(container: AtlasContainer): string {
-    return `${container.state} since ${clockTime(container.sinceMs)}`;
+    return t("atlas.card.containerSince", { state: container.state, time: clockTime(container.sinceMs) });
 }
 
 export function CardFacts(props: { agent: AtlasAgent; agents: ReadonlyMap<string, AtlasAgent>; work: AtlasWork | null }): JSX.Element {
@@ -29,7 +29,7 @@ export function CardFacts(props: { agent: AtlasAgent; agents: ReadonlyMap<string
             <Show when={props.agent.runtime}>
                 {(runtime) => (
                     <>
-                        <dt>Runtime</dt>
+                        <dt>{t("atlas.card.runtime")}</dt>
                         <dd data-testid="atlas-card-runtime">
                             <RuntimeBadge runtime={runtime()} size="tag" />
                         </dd>
@@ -39,7 +39,7 @@ export function CardFacts(props: { agent: AtlasAgent; agents: ReadonlyMap<string
             <Show when={props.agent.container}>
                 {(container) => (
                     <>
-                        <dt>Container</dt>
+                        <dt>{t("atlas.card.container")}</dt>
                         <dd data-testid="atlas-card-container">
                             {container().name}
                             <span class="atlas-card__note">{containerLine(container())}</span>
@@ -51,11 +51,11 @@ export function CardFacts(props: { agent: AtlasAgent; agents: ReadonlyMap<string
             <Show when={props.agent.account}>
                 {(account) => (
                     <>
-                        <dt>Account</dt>
+                        <dt>{t("atlas.card.account")}</dt>
                         <dd data-testid="atlas-card-account">
-                            {account().label ?? "Not signed in on this computer"}
+                            {account().label ?? t("atlas.card.notSignedIn")}
                             <Show when={sharers().length > 0}>
-                                <span class="atlas-card__note">Also on it: {sharers().join(", ")}</span>
+                                <span class="atlas-card__note">{t("atlas.card.alsoOn", { names: sharers().join(", ") })}</span>
                             </Show>
                         </dd>
                     </>
@@ -70,11 +70,11 @@ function WorkRows(props: { work: AtlasWork }): JSX.Element {
     return (
         <>
             <Show when={props.work.branch || props.work.repo}>
-                <dt>{props.work.branch ? "Branch" : "Repository"}</dt>
+                <dt>{props.work.branch ? t("atlas.card.branch") : t("atlas.card.repository")}</dt>
                 <dd data-testid="atlas-card-branch">{[props.work.repo, props.work.branch].filter(Boolean).join(" · ")}</dd>
             </Show>
             <Show when={props.work.tasks.length > 0}>
-                <dt>Tasks</dt>
+                <dt>{t("atlas.card.tasks")}</dt>
                 <dd>
                     <ul class="atlas-card__tasks" data-testid="atlas-card-tasks">
                         <For each={props.work.tasks}>

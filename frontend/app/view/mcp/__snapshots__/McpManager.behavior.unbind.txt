@@ -111,8 +111,7 @@
                 <span class="mcp-use-status">
                   "connected"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
             <span class="mcp-detail-label">
               "Bound to"
             <ul class="mcp-bound" aria-label="Agents it is bound to">
@@ -351,8 +350,7 @@
                 <span class="mcp-use-status">
                   "connected"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
             <span class="mcp-detail-label">
               "Transport"
             <pre class="mcp-detail-value">

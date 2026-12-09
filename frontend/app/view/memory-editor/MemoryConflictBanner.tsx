@@ -17,6 +17,7 @@ import { createSignal, For, Show, type JSX } from "solid-js";
 import { diffLineClass, diffLines, lineDiff } from "./line-diff";
 import type { MemoryDraftModel } from "./memory-draft-model";
 import { Button } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 
 interface MemoryConflictBannerProps<T> {
     model: MemoryDraftModel<T>;
@@ -37,10 +38,10 @@ export function MemoryConflictBanner<T>(props: MemoryConflictBannerProps<T>): JS
     const message = () => {
         const c = props.model.conflictAtom();
         if (!c) return "";
-        if (c.current === null) return `${capitalize(props.noun)} was deleted since you started editing.`;
+        if (c.current === null) return t("memoryEditor.conflict.deleted", { noun: capitalize(props.noun) });
         return c.reason === "refused"
-            ? `Not saved — ${props.noun} changed since you started editing.`
-            : `${capitalize(props.noun)} changed since you started editing.`;
+            ? t("memoryEditor.conflict.refused", { noun: props.noun })
+            : t("memoryEditor.conflict.changed", { noun: capitalize(props.noun) });
     };
 
     const diffText = () => {
@@ -56,7 +57,7 @@ export function MemoryConflictBanner<T>(props: MemoryConflictBannerProps<T>): JS
         <Show when={props.model.conflictAtom()}>
             {(conflict) => (
                 <div class="memory-conflict-banner" role="alert" data-testid="memory-conflict-banner">
-                    <span>{message()} Your draft is kept.</span>
+                    <span>{message()} {t("memoryEditor.conflict.draftKept")}</span>
                     <div class="memory-conflict-banner-actions">
                         <Button
                             density="compact"
@@ -65,7 +66,7 @@ export function MemoryConflictBanner<T>(props: MemoryConflictBannerProps<T>): JS
                             disabled={conflict().current === undefined}
                             onClick={() => setShowDiff(!showDiff())}
                         >
-                            View change
+                            {t("memoryEditor.conflict.viewChange")}
                         </Button>
                         <Button
                             density="compact"
@@ -76,17 +77,17 @@ export function MemoryConflictBanner<T>(props: MemoryConflictBannerProps<T>): JS
                                 props.model.keepEditing();
                             }}
                         >
-                            Keep editing
+                            {t("memoryEditor.conflict.keepEditing")}
                         </Button>
                         <Show when={props.canRecreate !== false || conflict().current !== null}>
                             <Button
                                 density="compact"
                                 class="memory-editor-btn"
                                 disabled={conflict().current === undefined || props.model.savingAtom()}
-                                title="Replace the saved version with your draft"
+                                title={t("memoryEditor.conflict.overwriteTip")}
                                 onClick={() => props.model.overwrite()}
                             >
-                                Save anyway
+                                {t("memoryEditor.conflict.saveAnyway")}
                             </Button>
                         </Show>
                         <Button
@@ -98,7 +99,7 @@ export function MemoryConflictBanner<T>(props: MemoryConflictBannerProps<T>): JS
                                 props.onDiscarded?.();
                             }}
                         >
-                            Discard my edits
+                            {t("memoryEditor.conflict.discard")}
                         </Button>
                     </div>
                     <Show when={showDiff()}>

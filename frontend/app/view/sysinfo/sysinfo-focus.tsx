@@ -12,6 +12,7 @@
 
 import type { JSX } from "solid-js";
 import { createMemo, For, Match, Show, Switch } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 
 import { formatValue, type SeriesSpec, yRange } from "./sysinfo-chart";
 import { CoreHeatmap } from "./sysinfo-heatmap";
@@ -91,8 +92,8 @@ function CpuCharts({ s }: { s: FocusState }): JSX.Element {
         <>
             {focusChart(
                 s,
-                () => titled("CPU", figures(s.rows(), "cpu", pct)),
-                [{ key: "cpu", label: "CPU", color: CPU }],
+                () => titled(t("sysinfo.cpu"), figures(s.rows(), "cpu", pct)),
+                [{ key: "cpu", label: t("sysinfo.cpu"), color: CPU }],
                 () => [0, 100],
                 pct,
                 { timeAxis: () => s.cores().length === 0, top: true }
@@ -100,17 +101,17 @@ function CpuCharts({ s }: { s: FocusState }): JSX.Element {
             <Show when={s.cores().length > 0}>
                 {focusChart(
                     s,
-                    () => titled("Busiest core", figures(s.cpuRows(), BUSIEST_CORE, pct)),
+                    () => titled(t("sysinfo.focus.busiestCore"), figures(s.cpuRows(), BUSIEST_CORE, pct)),
                     [
-                        { key: BUSIEST_CORE, label: "Busiest core", color: OUT },
-                        { key: "cpu", label: "Average", color: CPU },
+                        { key: BUSIEST_CORE, label: t("sysinfo.focus.busiestCore"), color: OUT },
+                        { key: "cpu", label: t("sysinfo.average"), color: CPU },
                     ],
                     () => [0, 100],
                     pct,
                     { data: s.cpuRows, timeAxis: () => true }
                 )}
                 <div class="sysinfo-focus-chart sysinfo-overview-cores">
-                    <div class="sysinfo-chart-title">{`Cores (${s.cores().length})`}</div>
+                    <div class="sysinfo-chart-title">{t("sysinfo.cores", { n: String(s.cores().length) })}</div>
                     <CoreHeatmap
                         plotData={s.rows()}
                         cores={s.cores()}
@@ -129,16 +130,16 @@ function MemCharts({ s }: { s: FocusState }): JSX.Element {
         <>
             {focusChart(
                 s,
-                () => titled("Used", figures(s.rows(), "mem:used", formatGB)),
-                [{ key: "mem:used", label: "Used", color: MEM }],
+                () => titled(t("sysinfo.focus.used"), figures(s.rows(), "mem:used", formatGB)),
+                [{ key: "mem:used", label: t("sysinfo.focus.used"), color: MEM }],
                 (r) => yRange(r, "mem:used", DefaultPlotMeta["mem:used"]),
                 formatGB,
                 { top: true }
             )}
             {focusChart(
                 s,
-                () => titled("Available", figures(s.rows(), "mem:available", formatGB)),
-                [{ key: "mem:available", label: "Available", color: MEM }],
+                () => titled(t("sysinfo.focus.available"), figures(s.rows(), "mem:available", formatGB)),
+                [{ key: "mem:available", label: t("sysinfo.focus.available"), color: MEM }],
                 (r) => yRange(r, "mem:available", DefaultPlotMeta["mem:used"]),
                 formatGB,
                 { timeAxis: () => !s.hasCommit() }
@@ -146,8 +147,8 @@ function MemCharts({ s }: { s: FocusState }): JSX.Element {
             <Show when={s.hasCommit()}>
                 {focusChart(
                     s,
-                    () => titled("Committed", figures(s.rows(), "mem:commit:used", formatGB)),
-                    [{ key: "mem:commit:used", label: "Committed", color: OUT }],
+                    () => titled(t("sysinfo.focus.committed"), figures(s.rows(), "mem:commit:used", formatGB)),
+                    [{ key: "mem:commit:used", label: t("sysinfo.focus.committed"), color: OUT }],
                     (r) => yRange(r, "mem:commit:used", commitMeta),
                     formatGB,
                     { timeAxis: () => true }
@@ -162,10 +163,10 @@ function DiskCharts({ s }: { s: FocusState }): JSX.Element {
         <>
             {focusChart(
                 s,
-                () => "Read above, write below",
+                () => t("sysinfo.focus.readWrite"),
                 [
-                    { key: "disk:read", label: "Read", color: IN },
-                    { key: "disk:write", label: "Write", color: OUT, below: true },
+                    { key: "disk:read", label: t("sysinfo.focus.read"), color: IN },
+                    { key: "disk:write", label: t("sysinfo.focus.write"), color: OUT, below: true },
                 ],
                 (r) => mirroredRange(r, "disk:read", "disk:write", 1),
                 formatRate,
@@ -173,26 +174,26 @@ function DiskCharts({ s }: { s: FocusState }): JSX.Element {
             )}
             {focusChart(
                 s,
-                () => titled("Read", figures(s.rows(), "disk:read", formatRate)),
-                [{ key: "disk:read", label: "Read", color: IN }],
+                () => titled(t("sysinfo.focus.read"), figures(s.rows(), "disk:read", formatRate)),
+                [{ key: "disk:read", label: t("sysinfo.focus.read"), color: IN }],
                 (r) => yRange(r, "disk:read", DefaultPlotMeta["disk:read"]),
                 formatRate
             )}
             {focusChart(
                 s,
-                () => titled("Write", figures(s.rows(), "disk:write", formatRate)),
-                [{ key: "disk:write", label: "Write", color: OUT }],
+                () => titled(t("sysinfo.focus.write"), figures(s.rows(), "disk:write", formatRate)),
+                [{ key: "disk:write", label: t("sysinfo.focus.write"), color: OUT }],
                 (r) => yRange(r, "disk:write", DefaultPlotMeta["disk:write"]),
                 formatRate,
                 { timeAxis: () => true }
             )}
             <Show when={volumes(s.latest()).length > 0}>
-                <ul class="sysinfo-focus-volumes" aria-label="Volumes">
+                <ul class="sysinfo-focus-volumes" aria-label={t("sysinfo.focus.volumes")}>
                     <For each={volumes(s.latest())}>
                         {(v) => (
                             <li>
                                 <span class="sysinfo-focus-volume-name">{v.mount}</span>
-                                {`${formatGB(v.freeGB)} free of ${formatGB(v.totalGB)}`}
+                                {t("sysinfo.focus.volumeFree", { free: formatGB(v.freeGB), total: formatGB(v.totalGB) })}
                             </li>
                         )}
                     </For>
@@ -207,10 +208,10 @@ function NetCharts({ s }: { s: FocusState }): JSX.Element {
         <>
             {focusChart(
                 s,
-                () => "In above, out below",
+                () => t("sysinfo.focus.inOut"),
                 [
-                    { key: "net:bytesrecv", label: "In", color: IN },
-                    { key: "net:bytessent", label: "Out", color: OUT, below: true },
+                    { key: "net:bytesrecv", label: t("sysinfo.focus.in"), color: IN },
+                    { key: "net:bytessent", label: t("sysinfo.focus.out"), color: OUT, below: true },
                 ],
                 (r) => mirroredRange(r, "net:bytesrecv", "net:bytessent", 1),
                 formatRate,
@@ -218,15 +219,15 @@ function NetCharts({ s }: { s: FocusState }): JSX.Element {
             )}
             {focusChart(
                 s,
-                () => titled("In", figures(s.rows(), "net:bytesrecv", formatRate)),
-                [{ key: "net:bytesrecv", label: "In", color: IN }],
+                () => titled(t("sysinfo.focus.in"), figures(s.rows(), "net:bytesrecv", formatRate)),
+                [{ key: "net:bytesrecv", label: t("sysinfo.focus.in"), color: IN }],
                 (r) => yRange(r, "net:bytesrecv", DefaultPlotMeta["net:bytesrecv"]),
                 formatRate
             )}
             {focusChart(
                 s,
-                () => titled("Out", figures(s.rows(), "net:bytessent", formatRate)),
-                [{ key: "net:bytessent", label: "Out", color: OUT }],
+                () => titled(t("sysinfo.focus.out"), figures(s.rows(), "net:bytessent", formatRate)),
+                [{ key: "net:bytessent", label: t("sysinfo.focus.out"), color: OUT }],
                 (r) => yRange(r, "net:bytessent", DefaultPlotMeta["net:bytessent"]),
                 formatRate,
                 { timeAxis: () => true }

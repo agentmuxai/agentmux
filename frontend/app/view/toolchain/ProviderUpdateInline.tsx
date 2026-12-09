@@ -13,6 +13,7 @@
 import { onCleanup, Show, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { InstallProgress } from "@/element/install/InstallProgress";
 import { agentInstallSession, watchAgentInstall } from "@/app/view/agent/install-sessions";
 import "./SystemToolInstallInline.scss";
@@ -39,7 +40,7 @@ export const ProviderUpdateInline = (props: ProviderUpdateInlineProps): JSX.Elem
             fallback={
                 <div class="toolchain-detail-row">
                     <Button tone="accent" onClick={() => session().start()}>
-                        {install() ? `Install ${props.pinned}` : `Update to ${props.pinned}`}
+                        {install() ? t("toolchain.update.install", { version: props.pinned }) : t("toolchain.update.updateTo", { version: props.pinned })}
                     </Button>
                 </div>
             }
@@ -47,17 +48,17 @@ export const ProviderUpdateInline = (props: ProviderUpdateInlineProps): JSX.Elem
             <div class="system-tool-install-inline">
                 <div class="system-tool-install-status">
                     {session().state() === "running"
-                        ? install() ? "Installing…" : "Updating…"
+                        ? install() ? t("toolchain.update.installing") : t("toolchain.update.updating")
                         : session().state() === "done"
-                          ? "Updated"
-                          : "Failed"}
+                          ? t("toolchain.update.updated")
+                          : t("toolchain.update.failed")}
                 </div>
                 <InstallProgress session={session()} kind="provider-cli" />
                 {/* A run that ended is no reason to hide the way to run it again: the row may still be behind. */}
                 <Show when={session().state() === "failed" || session().state() === "done"}>
                     <div>
                         <Button onClick={() => session().start()}>
-                            {session().state() === "failed" ? "Retry" : "Update again"}
+                            {session().state() === "failed" ? t("toolchain.update.retry") : t("toolchain.update.again")}
                         </Button>
                     </div>
                 </Show>

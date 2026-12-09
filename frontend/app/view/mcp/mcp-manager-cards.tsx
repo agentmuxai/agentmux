@@ -9,6 +9,7 @@
 import { Show, type JSX } from "solid-js";
 
 import { Card, openMenuAt } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { McpObservedDetail, observedStatus } from "./mcp-in-use";
 import { connectionSummary, reachLabel } from "./mcp-model";
 import { rowSummary, sourceLabel } from "./mcp-observed";
@@ -28,8 +29,8 @@ export const presetChip = (s: McpState, act: McpActions, entry: McpPreloadEntry)
             data-preset={entry.id}
             icon={<Icon name={entry.icon} />}
             title={entry.name}
-            subtitle={added() ? "Added" : "Add"}
-            aria-label={added() ? `${entry.name}, added: open it` : `Add ${entry.name}`}
+            subtitle={added() ? t("mcp.card.added") : t("mcp.card.add")}
+            aria-label={added() ? t("mcp.card.addedAria", { name: entry.name }) : t("mcp.card.addAria", { name: entry.name })}
             onSelect={() => act.pickPreset(entry)}
         />
     );
@@ -41,9 +42,9 @@ export const customChip = (act: McpActions) => (
         class="mcp-preset-chip"
         data-preset="custom"
         icon={<Icon name="plus" />}
-        title="Custom server"
-        subtitle="Any command or URL"
-        aria-label="Add a custom server"
+        title={t("mcp.card.customTitle")}
+        subtitle={t("mcp.card.customSubtitle")}
+        aria-label={t("mcp.card.customAria")}
         onSelect={act.startNew}
     />
 );
@@ -54,10 +55,10 @@ export const serverCard = (s: McpState, act: McpActions) => (key: string) => (
         fallback={
             <Card
                 class="mcp-server-card"
-                aria-label="New MCP server"
+                aria-label={t("mcp.form.newAria")}
                 icon={<Icon name="plus" />}
-                title={s.newDraft()?.name.trim() || "New server"}
-                subtitle="Not saved yet"
+                title={s.newDraft()?.name.trim() || t("mcp.card.newServer")}
+                subtitle={t("mcp.card.notSaved")}
                 selected
                 onSelect={() => s.model.cancelDraft()}
             />
@@ -76,7 +77,7 @@ export const serverCard = (s: McpState, act: McpActions) => (key: string) => (
                         subtitle={connectionSummary(server().transport, server().config)}
                         meta={[
                             <span>{reachLabel(server())}</span>,
-                            ...(server().in_containers ? [<span>Containers too</span>] : []),
+                            ...(server().in_containers ? [<span>{t("mcp.detail.containers")}</span>] : []),
                         ]}
                         status={status()}
                         attention={status().tone === "error"}

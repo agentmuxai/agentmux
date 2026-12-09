@@ -8,6 +8,7 @@ import { Show, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
 import { openLink } from "@/app/store/global";
+import { t } from "@/app/i18n/i18n";
 import type { CloudJobView } from "@/types/rpc/CloudJobView";
 
 /** "reports as x · 30 min grace · lost after 120 min". */
@@ -15,9 +16,9 @@ export function CloudFacts(props: { cloud: CloudJobView }): JSX.Element {
     const c = () => props.cloud;
     return (
         <span class="warden-manager-dim">
-            reports as {c().reporter}
-            {c().grace_minutes != null ? ` · ${c().grace_minutes} min grace` : ""}
-            {c().max_run_minutes != null ? ` · lost after ${c().max_run_minutes} min` : ""}
+            {t("jobs.cloud.reportsAs", { reporter: c().reporter })}
+            {c().grace_minutes != null ? ` · ${t("jobs.cloud.grace", { n: String(c().grace_minutes) })}` : ""}
+            {c().max_run_minutes != null ? ` · ${t("jobs.cloud.lost", { n: String(c().max_run_minutes) })}` : ""}
         </span>
     );
 }
@@ -29,7 +30,7 @@ export function CloudRunNow(props: { cloud: CloudJobView }): JSX.Element {
             when={props.cloud.run_now_link}
             fallback={
                 <Show when={props.cloud.run_now_ask_owner}>
-                    {(ask) => <span class="warden-manager-dim">To run it now: {ask()} (it runs elsewhere, so AgentMux starts nothing)</span>}
+                    {(ask) => <span class="warden-manager-dim">{t("jobs.cloud.toRunNow", { ask: ask() })}</span>}
                 </Show>
             }
         >
@@ -37,11 +38,11 @@ export function CloudRunNow(props: { cloud: CloudJobView }): JSX.Element {
                 <Button
                     density="compact"
                     icon="arrow-up-right-from-square"
-                    title={`Opens ${url()}: the job runs elsewhere, so AgentMux starts nothing`}
+                    title={t("jobs.cloud.opens", { url: url() })}
                     disabled={!url().startsWith("https://")}
                     onClick={() => void openLink(url())}
                 >
-                    Run now
+                    {t("jobs.history.runNow")}
                 </Button>
             )}
         </Show>

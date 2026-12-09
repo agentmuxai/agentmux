@@ -9,6 +9,7 @@ import { For, Show, type JSX } from "solid-js";
 import { fleetSummary, fleetSummaryLabel, type FleetAgent } from "./memory-aggregates";
 import { tokensLabel, tokensTitle, TOKEN_ESTIMATE_NOTE } from "./memory-tokens";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 
 export function MemoryFleetSummary(props: { agents: FleetAgent[] }): JSX.Element {
     const fleet = () => fleetSummary(props.agents);
@@ -16,10 +17,10 @@ export function MemoryFleetSummary(props: { agents: FleetAgent[] }): JSX.Element
         <Show when={fleet()}>
             {(f) => (
                 <div class="memory-fleet-summary" data-testid="memory-fleet-summary" {...tip(TOKEN_ESTIMATE_NOTE)}>
-                    <span>Personal Memory: {fleetSummaryLabel(f())}</span>
+                    <span>{t("nativeMemory.fleet.summary", { label: fleetSummaryLabel(f()) })}</span>
                     <Show when={f().outliers.length > 0}>
                         <span class="memory-fleet-summary-outliers">
-                            {" · "}over twice the median:{" "}
+                            {" · "}{t("nativeMemory.fleet.outliers")}{" "}
                             <For each={f().outliers}>
                                 {(a, i) => (
                                     <>

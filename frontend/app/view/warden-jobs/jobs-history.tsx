@@ -11,13 +11,14 @@ import { Show, type JSX } from "solid-js";
 
 import { HistoryActions, HistoryDryRun, HistoryRuns, HistoryTitle } from "./jobs-history-parts";
 import { createJobHistory, type JobHistoryProps } from "./jobs-history-state";
+import { t } from "@/app/i18n/i18n";
 
 export { mergeReload } from "./jobs-history-state";
 
 export function JobHistory(props: JobHistoryProps): JSX.Element {
     const h = createJobHistory(props);
     return (
-        <section class="warden-jobs-history" aria-label={`Runs of ${props.job.name}`}>
+        <section class="warden-jobs-history" aria-label={t("jobs.history.runsOf", { name: props.job.name })}>
             <header class="warden-jobs-history-head">
                 <HistoryTitle props={props} />
                 <HistoryActions props={props} h={h} />

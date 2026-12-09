@@ -111,8 +111,7 @@
                 <span class="mcp-use-status">
                   "connected"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
             <span class="mcp-detail-label">
               "Transport"
             <pre class="mcp-detail-value">
@@ -237,9 +236,7 @@
             <p>
               "Bound to 2 agents."
             <p>
-              "Running now in"
-              "Korp"
-              ", which keep it until they restart."
+              "Running now in Korp, which keep it until they restart."
         <footer class="modal-panel-footer ">
           <button data-modal-dismiss="true" type="button" class="ui-button ui-tone-neutral">
             "Cancel"
@@ -367,8 +364,7 @@
                 <span class="mcp-use-status">
                   "connected"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
             <span class="mcp-detail-label">
               "Bound to"
             <ul class="mcp-bound" aria-label="Agents it is bound to">
@@ -503,9 +499,7 @@
             <p>
               "Bound to Korp."
             <p>
-              "Running now in"
-              "Korp"
-              ", which keep it until they restart."
+              "Running now in Korp, which keep it until they restart."
         <footer class="modal-panel-footer ">
           <button data-modal-dismiss="true" type="button" class="ui-button ui-tone-neutral">
             "Cancel"
@@ -625,8 +619,7 @@
                 <span class="mcp-use-status">
                   "connected"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
             <span class="mcp-detail-label">
               "Bound to"
             <ul class="mcp-bound" aria-label="Agents it is bound to">
@@ -859,8 +852,7 @@
                 <span class="mcp-use-status">
                   "needs sign-in"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
               <li class="mcp-use" data-status="connected">
                 <span role="img" class="ui-status-dot ui-status-dot--ok" aria-label="connected" title="connected">
                 <span class="mcp-use-agent">
@@ -868,8 +860,7 @@
                 <span class="mcp-use-status">
                   "connected"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
             <span class="mcp-detail-label">
               "Transport"
             <pre class="mcp-detail-value">
@@ -994,9 +985,7 @@
             <p>
               "Every agent gets it now."
             <p>
-              "Running now in"
-              "AgentY, Korp"
-              ", which keep it until they restart."
+              "Running now in AgentY, Korp, which keep it until they restart."
         <footer class="modal-panel-footer ">
           <button data-modal-dismiss="true" type="button" class="ui-button ui-tone-neutral">
             "Cancel"

@@ -18,6 +18,7 @@ import { RpcApi, type NativeMemoryClaimList, type NativeMemoryClaimedFolder } fr
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { Button } from "@/app/element/ui";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 import { askInPane, ReleaseConfirm } from "./memory-confirms";
 
 interface MemoryClaimsPanelProps {
@@ -34,13 +35,13 @@ export function releaseOutcome(payload: any): ReleaseOutcome | null {
                 status: "done",
                 text:
                     payload?.report?.released === false
-                        ? "That claim was already gone."
-                        : "Released. If the agent still uses that folder, its next launch claims it again.",
+                        ? t("nativeMemory.claims.gone")
+                        : t("nativeMemory.claims.released"),
             };
         case "declined":
-            return { status: "declined", text: "Release cancelled." };
+            return { status: "declined", text: t("nativeMemory.claims.cancelled") };
         case "failed":
-            return { status: "failed", text: `Release failed: ${payload?.error ?? "unknown error"}` };
+            return { status: "failed", text: t("nativeMemory.claims.failed", { error: payload?.error ?? t("nativeMemory.unknownError") }) };
         default:
             return null;
     }
@@ -48,9 +49,9 @@ export function releaseOutcome(payload: any): ReleaseOutcome | null {
 
 export function claimedSince(ms: number, now = Date.now()): string {
     const days = Math.floor((now - ms) / 86_400_000);
-    if (days <= 0) return "today";
-    if (days === 1) return "yesterday";
-    return `${days} days ago`;
+    if (days <= 0) return t("nativeMemory.claims.today");
+    if (days === 1) return t("nativeMemory.claims.yesterday");
+    return t("nativeMemory.claims.daysAgo", { count: days });
 }
 
 export const MemoryClaimsPanel = (props: MemoryClaimsPanelProps): JSX.Element => {
@@ -87,19 +88,19 @@ export const MemoryClaimsPanel = (props: MemoryClaimsPanelProps): JSX.Element =>
                 (e) => void setOutcome(releaseOutcome({ status: "failed", error: e instanceof Error ? e.message : String(e) }))
             );
         const ended = await askInPane(root, ReleaseConfirm, { agentName: props.agentName, dir: f.dir ?? undefined }, act, {
-            summary: `Release ${props.agentName}'s claim on a memory folder?`,
-            text: "Releasing a memory folder needs your answer",
-            what: "asks before releasing a memory folder",
+            summary: t("nativeMemory.claims.askSummary", { name: props.agentName }),
+            text: t("nativeMemory.claims.askText"),
+            what: t("nativeMemory.claims.askWhat"),
         });
         setWaiting(null);
-        if (ended === "no-pane") return void setOutcome({ status: "failed", text: "Couldn't ask: Memory isn't open in a pane." });
+        if (ended === "no-pane") return void setOutcome({ status: "failed", text: t("nativeMemory.noPane") });
         if (ended === "declined") setOutcome(releaseOutcome({ status: "declined" }));
         load(agentId);
     };
 
     return (
         <Show when={folders().length > 0 || outcome()}>
-            <section ref={root} class="memory-claims-panel" aria-label="Memory folders this agent claims">
+            <section ref={root} class="memory-claims-panel" aria-label={t("nativeMemory.claims.aria")}>
                 <Show when={folders().length > 0}>
                     <Button
                         density="compact"
@@ -107,7 +108,7 @@ export const MemoryClaimsPanel = (props: MemoryClaimsPanelProps): JSX.Element =>
                         class="memory-adoption-panel-toggle"
                         onClick={() => setOpen(!open())}
                     >
-                        Memory folders this agent claims ({folders().length})
+                        {t("nativeMemory.claims.header", { count: String(folders().length) })}
                     </Button>
                 </Show>
                 <Show when={open() && folders().length > 0}>
@@ -116,14 +117,14 @@ export const MemoryClaimsPanel = (props: MemoryClaimsPanelProps): JSX.Element =>
                             {(f) => (
                                 <div class="memory-claims-panel-folder">
                                     <span class="memory-claims-panel-dir" {...tip(f.dir ?? undefined)}>
-                                        {f.dir ?? "(folder not recorded)"}
+                                        {f.dir ?? t("nativeMemory.claims.noDir")}
                                     </span>
                                     <span class="memory-claims-panel-meta">
                                         {claimedSince(f.claimed_at_ms)}
-                                        {f.others > 0 ? ` · shared with ${f.others} other agent${f.others === 1 ? "" : "s"}` : ""}
+                                        {f.others > 0 ? ` · ${t("nativeMemory.claims.shared", { count: f.others })}` : ""}
                                     </span>
                                     <Button disabled={waiting() !== null} onClick={() => void release(f)}>
-                                        {waiting() === f.index ? "Waiting…" : "Release…"}
+                                        {waiting() === f.index ? t("nativeMemory.claims.waiting") : t("nativeMemory.claims.release")}
                                     </Button>
                                 </div>
                             )}

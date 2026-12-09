@@ -14,6 +14,7 @@ import { Markdown } from "@/app/element/markdown";
 import { showTextInputContextMenu } from "@/app/store/contextmenu";
 import { focusOnOpen } from "@/util/focusutil";
 import { TextArea } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 
 interface MemoryContentProps {
     /** Saved content; `null` = not loaded (or failed — see `error`). */
@@ -45,12 +46,12 @@ export function MemoryContent(props: MemoryContentProps): JSX.Element {
                             <div class="memory-content-error">{props.error}</div>
                         </Show>
                         <Show when={props.loading && props.content === null}>
-                            <p class="memory-content-status">Loading…</p>
+                            <p class="memory-content-status">{t("memoryEditor.content.loading")}</p>
                         </Show>
                         <Show when={props.content !== null}>
                             <Show
                                 when={props.content !== ""}
-                                fallback={<p class="memory-content-status">{props.emptyText ?? "Empty."}</p>}
+                                fallback={<p class="memory-content-status">{props.emptyText ?? t("memoryEditor.content.empty")}</p>}
                             >
                                 <Show
                                     when={props.view !== "plain"}
@@ -71,7 +72,7 @@ export function MemoryContent(props: MemoryContentProps): JSX.Element {
             >
                 <TextArea variant="plain"
                     class="memory-content-textarea"
-                    aria-label={props.textareaLabel ?? "Memory content"}
+                    aria-label={props.textareaLabel ?? t("memoryEditor.content.aria")}
                     value={props.draft ?? ""}
                     onInput={(e) => props.onDraftInput?.(e.currentTarget.value)}
                     onContextMenu={showTextInputContextMenu}

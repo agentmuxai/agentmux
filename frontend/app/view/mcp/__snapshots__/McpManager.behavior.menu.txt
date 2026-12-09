@@ -149,8 +149,7 @@
         <div class="ui-card-detail" style="--ui-card-caret-left: 75%;">
           <div class="mcp-detail">
             <p class="mcp-detail-note">
-              "claude.ai connector"
-              ": not in AgentMux's catalog, so it is read-only here."
+              "claude.ai connector: not in AgentMux's catalog, so it is read-only here."
             <ul class="mcp-uses" aria-label="Agents that report it">
               <li class="mcp-use" data-status="pending">
                 <span role="img" class="ui-status-dot ui-status-dot--busy" aria-label="starting" title="starting">
@@ -159,8 +158,7 @@
                 <span class="mcp-use-status">
                   "starting"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
         <div class="ui-card-cell" data-card-key="claudeai\u0000slack">
           <div role="button" aria-expanded="false" data-mcp-observed="slack" aria-label="slack" class="ui-card mcp-observed-card">
             <span class="ui-card-icon" aria-hidden="true">
@@ -322,8 +320,7 @@
         <div class="ui-card-detail" style="--ui-card-caret-left: 75%;">
           <div class="mcp-detail">
             <p class="mcp-detail-note">
-              "claude.ai connector"
-              ": not in AgentMux's catalog, so it is read-only here."
+              "claude.ai connector: not in AgentMux's catalog, so it is read-only here."
             <ul class="mcp-uses" aria-label="Agents that report it">
               <li class="mcp-use" data-status="pending">
                 <span role="img" class="ui-status-dot ui-status-dot--busy" aria-label="starting" title="starting">
@@ -332,8 +329,7 @@
                 <span class="mcp-use-status">
                   "starting"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
         <div class="ui-card-cell" data-card-key="claudeai\u0000slack">
           <div role="button" aria-expanded="false" data-mcp-observed="slack" aria-label="slack" class="ui-card mcp-observed-card">
             <span class="ui-card-icon" aria-hidden="true">

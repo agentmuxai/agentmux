@@ -9,6 +9,7 @@
 import { For, type JSX } from "solid-js";
 
 import { StatusDot, type StatusTone } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { sourceLabel, type ObservedServerRow, type ServerUse } from "./mcp-observed";
 
 const STATUS_TEXT: Record<string, string> = {
@@ -73,7 +74,7 @@ export function observedStatus(uses: ServerUse[], notLoaded: string | null = nul
 /** Each agent that reports a server: its status and how many tools it gets. */
 export function McpUsesList(props: { uses: ServerUse[] }): JSX.Element {
     return (
-        <ul class="mcp-uses" aria-label="Agents that report it">
+        <ul class="mcp-uses" aria-label={t("mcp.uses.aria")}>
             <For each={props.uses}>
                 {(use) => (
                     <li class="mcp-use" data-status={use.status}>
@@ -81,7 +82,7 @@ export function McpUsesList(props: { uses: ServerUse[] }): JSX.Element {
                         <span class="mcp-use-agent">{use.agent}</span>
                         <span class="mcp-use-status">{statusText(use.status)}</span>
                         <span class="mcp-use-tools">
-                            {use.tools} {use.tools === 1 ? "tool" : "tools"}
+                            {t("mcp.probe.tools", { count: use.tools })}
                         </span>
                     </li>
                 )}
@@ -95,7 +96,7 @@ export function McpObservedDetail(props: { row: ObservedServerRow }): JSX.Elemen
     return (
         <div class="mcp-detail">
             <p class="mcp-detail-note">
-                {sourceLabel(props.row.source)}: not in AgentMux's catalog, so it is read-only here.
+                {t("mcp.observed.readOnly", { source: sourceLabel(props.row.source) })}
             </p>
             <McpUsesList uses={props.row.uses} />
         </div>

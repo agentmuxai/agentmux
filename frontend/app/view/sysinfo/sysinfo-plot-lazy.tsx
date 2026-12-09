@@ -13,6 +13,7 @@
  */
 
 import { Button } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import type { ComponentProps, JSX } from "solid-js";
 import { createSignal, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
@@ -53,9 +54,9 @@ function lazyChart<P extends object>(pick: (m: PlotModule) => (props: P) => JSX.
                 fallback={
                     <Show when={failure()}>
                         <div role="alert">
-                            Chart failed to load: {failure()}{" "}
+                            {t("sysinfo.plot.failed")} {failure()}{" "}
                             <Button density="compact" onClick={loadPlot}>
-                                Try again
+                                {t("sysinfo.plot.retry")}
                             </Button>
                         </div>
                     </Show>
