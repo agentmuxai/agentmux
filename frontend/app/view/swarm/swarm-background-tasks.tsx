@@ -16,12 +16,19 @@ import { formatElapsedClock } from "@/util/format-time";
 import { isBackgroundTaskVisible } from "./swarm-background";
 import "./swarm-background-tasks.scss";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 
-const STATUS_TEXT: Record<BackgroundTaskView["status"], string> = {
-    running: "running",
-    done: "done",
-    error: "failed",
-    stopped: "stopped",
+const statusText = (status: BackgroundTaskView["status"]): string => {
+    switch (status) {
+        case "running":
+            return t("swarm.background.running");
+        case "done":
+            return t("swarm.background.done");
+        case "error":
+            return t("swarm.background.failed");
+        case "stopped":
+            return t("swarm.background.stopped");
+    }
 };
 
 /** Pure: the tasks still shown at `now`, in the order given. */
@@ -35,7 +42,7 @@ export function BackgroundTaskBucket(props: { tasks: BackgroundTaskView[] }): JS
         <Show when={props.tasks.length > 0}>
             <div class="swarm-bucket swarm-bucket--background">
                 <div class="swarm-bucket-header">
-                    <span class="swarm-bucket-label">Background</span>
+                    <span class="swarm-bucket-label">{t("swarm.background.label")}</span>
                     <span class="swarm-bucket-count">{props.tasks.length}</span>
                 </div>
                 <For each={props.tasks}>{(task) => <BackgroundTaskRow task={task} />}</For>
@@ -74,11 +81,11 @@ function BackgroundTaskRow(props: { task: BackgroundTaskView; nested?: boolean }
                 [`swarm-background-row--${props.task.status}`]: true,
             }}
             {...tip(props.task.label)}
-            onContextMenu={(e) => showCopyContextMenu([{ label: "Copy description", value: props.task.label }], e)}
+            onContextMenu={(e) => showCopyContextMenu([{ label: t("swarm.background.copy"), value: props.task.label }], e)}
         >
             <span class="swarm-background-sigil">$</span>
             <span class="swarm-background-title">{props.task.label}</span>
-            <span class="swarm-background-status">{STATUS_TEXT[props.task.status]}</span>
+            <span class="swarm-background-status">{statusText(props.task.status)}</span>
             <span class="swarm-background-elapsed">{elapsed()}</span>
         </div>
     );

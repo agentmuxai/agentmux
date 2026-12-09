@@ -5,7 +5,7 @@ import { cleanup, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { REMOTE_PROVIDER_UNKNOWN, SwarmProviderIcon } from "./swarm-provider-icon";
+import { remoteProviderUnknown, SwarmProviderIcon } from "./swarm-provider-icon";
 
 afterEach(cleanup);
 
@@ -20,11 +20,11 @@ describe("SwarmProviderIcon", () => {
     it("draws a neutral mark, never the AgentMux logo, when none is known", () => {
         for (const provider of [undefined, null, "", "  "]) {
             const { container } = render(() => (
-                <SwarmProviderIcon provider={provider} unknownTitle={REMOTE_PROVIDER_UNKNOWN} />
+                <SwarmProviderIcon provider={provider} unknownTitle={remoteProviderUnknown()} />
             ));
             const mark = container.querySelector(".swarm-provider-unknown")!;
             expect(mark).not.toBeNull();
-            expect(mark.getAttribute("data-hover-tip")).toBe(REMOTE_PROVIDER_UNKNOWN);
+            expect(mark.getAttribute("data-hover-tip")).toBe(remoteProviderUnknown());
             expect(container.querySelector(".provider-logo")).toBeNull();
             expect(container.querySelector("img")).toBeNull();
             cleanup();

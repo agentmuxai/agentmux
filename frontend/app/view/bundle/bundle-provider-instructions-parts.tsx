@@ -7,6 +7,7 @@
 import { For, Show, type Accessor, type JSX } from "solid-js";
 import { showTextInputContextMenu } from "@/app/store/contextmenu";
 import { Button, TextArea, TextInput } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { focusWhenRendered } from "@/util/focusutil";
 import { providerKeyProblem, type ProviderInstruction } from "./bundle-model";
 import type { ProviderInstructionsState } from "./bundle-provider-instructions-state";
@@ -22,7 +23,7 @@ export function InstructionRow(props: { s: ProviderInstructionsState; row: Acces
                 <TextInput variant="plain"
                     class="bundle-view-input"
                     list="abf-known-providers"
-                    placeholder="Provider (e.g. claude)"
+                    placeholder={t("bundleProv.keyPlaceholder")}
                     value={row().provider}
                     onInput={(e) =>
                         s.updateRow(index, { provider: e.currentTarget.value })
@@ -32,9 +33,9 @@ export function InstructionRow(props: { s: ProviderInstructionsState; row: Acces
                 <Button
                     class="bundle-view-provider-instruction-remove"
                     onClick={() => s.removeRow(index)}
-                    title="Remove this provider override"
+                    title={t("bundleProv.removeTip")}
                 >
-                    Remove
+                    {t("bundleProv.remove")}
                 </Button>
             </div>
             <Show when={problem()}>
@@ -53,14 +54,13 @@ export function InstructionRow(props: { s: ProviderInstructionsState; row: Acces
                 <div class="bundle-view-provider-instruction-warn">
                     {problem()}{" "}
                     {row().provider.trim().length === 0
-                        ? "This row will not be saved until you name it."
-                        : "It will still be saved, but skipped when this bundle is exported."}
+                        ? t("bundleProv.notSaved")
+                        : t("bundleProv.skippedOnExport")}
                 </div>
             </Show>
             <Show when={!problem() && duped()}>
                 <div class="bundle-view-provider-instruction-warn">
-                    Two keys resolve to the same export path — only one of
-                    them survives export.
+                    {t("bundleProv.dupe")}
                 </div>
             </Show>
             <TextArea variant="plain"
@@ -71,7 +71,7 @@ export function InstructionRow(props: { s: ProviderInstructionsState; row: Acces
                     s.updateRow(index, { content: e.currentTarget.value })
                 }
                 onContextMenu={showTextInputContextMenu}
-                placeholder="Instructions used only when this bundle runs on this provider."
+                placeholder={t("bundleProv.textPlaceholder")}
             />
         </div>
     );
@@ -100,7 +100,7 @@ export function AddOverrideButton(props: { s: ProviderInstructionsState }): JSX.
                 );
             }}
         >
-            Add provider override
+            {t("bundleProv.add")}
         </Button>
     );
 }

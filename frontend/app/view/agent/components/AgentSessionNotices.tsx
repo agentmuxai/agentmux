@@ -196,7 +196,7 @@ const ResumeFailedBanner = (props: { onDismiss: () => void }): JSX.Element => {
             <span class="agent-resume-failed-label">
                 {t("session.notice.resumeFailed")}
             </span>
-            <span class="agent-resume-failed-countdown">{remaining()}s</span>
+            <span class="agent-resume-failed-countdown">{t("session.notice.seconds", { seconds: remaining() })}</span>
             <Button
                 density="compact"
                 onClick={finish}

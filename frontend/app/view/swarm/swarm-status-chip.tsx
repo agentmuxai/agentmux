@@ -9,6 +9,7 @@ import { useTick } from "@/app/hook/useTick";
 import { isActiveStatus, rankAgentStatus } from "@/app/store/agent-status";
 import { questionCountdown } from "@/app/store/question-timer";
 import { Show, createMemo, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import type { AgentDisplayStatus } from "./swarm-display-status";
 import { longRunningToolRows } from "./swarm-longrunning";
 
@@ -37,6 +38,13 @@ export function chipStatus(status: AgentDisplayStatus, awaitingUser = false, bro
     });
     if (ranked.kind === "needs-you") return "question";
     return isActiveStatus(ranked) ? "working" : "idle";
+}
+
+/** The word the chip shows for its state. */
+function chipWord(chip: ChipStatus): string {
+    if (chip === "working") return t("swarm.chip.working");
+    if (chip === "question") return t("swarm.chip.question");
+    return t("swarm.chip.idle");
 }
 
 /** A working agent's longest-running tool call (30 s or more), as its kind of work: the chip shows it in place of the slash. */
@@ -73,12 +81,12 @@ export function AgentStatusChip(props: {
                     {(op) => <ActivityAnimation bucket={op().bucket} since={op().since} />}
                 </Show>
             </Show>
-            <span class="swarm-status-label">{chip()}</span>
+            <span class="swarm-status-label">{chipWord(chip())}</span>
             <Show when={countdown()}>
                 {(cd) => (
-                    <Show when={!cd().paused} fallback={<span class="swarm-status-countdown">· paused</span>}>
+                    <Show when={!cd().paused} fallback={<span class="swarm-status-countdown">{t("swarm.chip.paused")}</span>}>
                         <span class={`swarm-status-countdown swarm-status-countdown--${cd().band}`}>
-                            {cd().seconds}s
+                            {t("swarm.chip.seconds", { n: String(cd().seconds) })}
                         </span>
                     </Show>
                 )}

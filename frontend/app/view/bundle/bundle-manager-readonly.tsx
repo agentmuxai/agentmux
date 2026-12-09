@@ -5,6 +5,7 @@
 
 import { Show, type Accessor, type JSX } from "solid-js";
 import { Button, Card, CardGrid, Tag } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import type { Bundle } from "@/app/store/rpc-api";
 import type { BundleActions } from "./bundle-manager-actions";
 import type { BundleViewModel } from "./bundle-model";
@@ -28,11 +29,11 @@ function InstructionsCard(props: { bundle: Bundle; onEdit?: () => void }): JSX.E
         <Card
             class="bundle-instructions-card"
             icon={<i class="fa-solid fa-file-lines" />}
-            title="Instructions"
-            subtitle={text().split("\n")[0] || "(none)"}
+            title={t("bundleMgr.instructions")}
+            subtitle={text().split("\n")[0] || t("bundleMgr.none")}
             meta={[
-                <span>{text().length} {text().length === 1 ? "character" : "characters"}</span>,
-                ...(variants() > 0 ? [<span>{variants()} provider {variants() === 1 ? "variant" : "variants"}</span>] : []),
+                <span>{t("bundleMgr.characters", { count: text().length, chars: String(text().length) })}</span>,
+                ...(variants() > 0 ? [<span>{t("bundleMgr.variants", { count: variants(), n: String(variants()) })}</span>] : []),
             ]}
             onSelect={props.onEdit}
         />
@@ -53,14 +54,14 @@ export function BundleReadOnly(props: {
             </Show>
             <Show when={memory().is_global}>
                 <p class="bundle-view-scope">
-                    <Tag size="xs" tone="accent" detail="Injected into all agents at launch">Global</Tag>
-                    {" "}— injected into every agent at launch
+                    <Tag size="xs" tone="accent" detail={t("bundleMgr.globalDetail")}>{t("bundleMgr.global")}</Tag>
+                    {" "}{t("bundleMgr.globalScope")}
                 </p>
             </Show>
             <Show when={!memory().is_blank}>
                 <div class="bundle-view-actions">
                     <Button density="compact" class="bundle-view-edit-btn" onClick={() => model.startEdit(memory())}>
-                        Edit
+                        {t("bundleMgr.edit")}
                     </Button>
                     <Button
                         density="compact"
@@ -69,13 +70,13 @@ export function BundleReadOnly(props: {
                         pending={false}
                         onClick={() => act.handleDelete(memory().id)}
                     >
-                        Delete
+                        {t("bundleMgr.delete")}
                     </Button>
                 </div>
             </Show>
-            <BundleCategory title="Instructions">
+            <BundleCategory title={t("bundleMgr.instructions")}>
                 <CardGrid
-                    ariaLabel="Instructions"
+                    ariaLabel={t("bundleMgr.instructions")}
                     items={[memory()]}
                     keyOf={(bundle) => bundle.id}
                     renderCard={(bundle) => (

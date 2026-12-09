@@ -34,6 +34,7 @@ describe("a block's mark for a pending read", () => {
         expect(container.querySelector(".brain-spinner")).toBeNull();
         vi.advanceTimersByTime(1);
         expect(container.querySelector(".brain-spinner")).not.toBeNull();
+        expect(container.querySelector(".brain-spinner.is-still")).not.toBeNull();
     });
 
     it("is never drawn for a read that comes back before the wait is over, and its time is still logged", () => {
