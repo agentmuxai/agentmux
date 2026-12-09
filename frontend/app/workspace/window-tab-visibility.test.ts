@@ -13,11 +13,11 @@ describe("tabContainerVisibility", () => {
             "pointer-events": "none",
             "z-index": null,
             hiddenLaidOut: false,
-            inert: false,
+            ariaHidden: false,
         });
     });
 
-    it("kept laid out, hides an inactive tab with opacity and inert and keeps it laid out", () => {
+    it("kept laid out, hides an inactive tab with opacity and keeps it laid out", () => {
         expect(tabContainerVisibility(false, true, false)).toEqual({
             "content-visibility": "visible",
             // No inherited property changes between shown and hidden: flipping `visibility` or `pointer-events` on the
@@ -29,7 +29,7 @@ describe("tabContainerVisibility", () => {
             "z-index": null,
             hiddenLaidOut: true,
             // No focus, no clicks, out of the accessibility tree.
-            inert: true,
+            ariaHidden: true,
         });
     });
 
@@ -38,9 +38,9 @@ describe("tabContainerVisibility", () => {
         for (const hidden of [tabContainerVisibility(false, true, false), tabContainerVisibility(false, true, false, true), tabContainerVisibility(false, true, false, false, true)]) {
             expect(hidden.visibility).toBe(shown.visibility);
             expect(hidden["pointer-events"]).toBe(shown["pointer-events"]);
-            expect(hidden.inert).toBe(true);
+            expect(hidden.ariaHidden).toBe(true);
         }
-        expect(shown.inert).toBe(false);
+        expect(shown.ariaHidden).toBe(false);
     });
 
     it("shows the displayed tab the same way in both modes", () => {
@@ -52,7 +52,7 @@ describe("tabContainerVisibility", () => {
                 "pointer-events": "auto",
                 "z-index": "1",
                 hiddenLaidOut: false,
-                inert: false,
+                ariaHidden: false,
             });
         }
     });
@@ -68,7 +68,7 @@ describe("tabContainerVisibility", () => {
             "pointer-events": "auto",
             "z-index": null,
             hiddenLaidOut: true,
-            inert: true,
+            ariaHidden: true,
         });
         expect(tabContainerVisibility(true, true, false, false)["z-index"]).toBe("1");
     });
