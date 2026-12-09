@@ -29,9 +29,9 @@ use std::time::Duration;
 use axum::extract::{ConnectInfo, Extension, State};
 use axum::Json;
 
-use crate::server::remote_ops::op::{OpStatus, RemoteOpResult, SignedRemoteOp, REMOTE_OP_MAX_SKEW_SECS};
+use crate::server::remote_ops::op::{OpStatus, RemoteOp, RemoteOpResult, SignedRemoteOp, REMOTE_OP_MAX_SKEW_SECS};
 
-use super::{lookup, RemoteCaller, RemoteResult, Verification};
+use super::{lookup, Op, RemoteCaller, RemoteResult, Verification};
 use crate::server::reactive::lan_signer::{self, SignerKey};
 use crate::server::{AppState, ReactiveAuthVia};
 
@@ -171,6 +171,125 @@ pub(crate) async fn handle_remote_op(
     Json(receive(&state, via, peer_ip, signed, agentmux_common::time::now_secs(), *STARTED_AT).await)
 }
 
+/// One request on its way in: who sent it, from where, and when it arrived. Each refusal is an
+/// answer written to the audit under the proof the request had reached by then.
+struct Intake<'a> {
+    state: &'a AppState,
+    from: Option<SocketAddr>,
+    now: i64,
+    who: String,
+    op: &'a RemoteOp,
+}
+
+impl Intake<'_> {
+    fn refuse(&self, reason: &str, proof: &str) -> RemoteOpResult {
+        let result = RemoteOpResult::refused(reason);
+        if proof == "unproven" {
+            audit_unproven(self.state, self.from, reason, self.now);
+        } else {
+            audit(self.state, &self.who, &self.op.op, proof, &result, &self.op.nonce, &self.op.reason);
+        }
+        result
+    }
+
+    /// Checks 1 to 5: a peer call, remote operations on, a well-formed fresh request meant for this machine,
+    /// and a signature that verifies. Gives the key it verified under.
+    async fn verified_key(&self, via: Option<ReactiveAuthVia>, signed: &SignedRemoteOp, started_at: i64) -> Result<Vec<u8>, RemoteOpResult> {
+        let (state, op) = (self.state, self.op);
+        if via != Some(ReactiveAuthVia::LanKey) {
+            return Err(self.refuse("not_a_peer", "unproven"));
+        }
+        if !super::enabled(state) {
+            return Err(self.refuse("remote_ops_off", "unproven"));
+        }
+        let max_params = super::max_params_of(&op.op);
+        if let Err(why) = op.check_shape_with(max_params) {
+            return Err(self.refuse(why, "unproven"));
+        }
+        if op.audience != crate::server::remote_ops::op::lan_audience(&state.lan_key) {
+            return Err(self.refuse("wrong_audience", "unproven"));
+        }
+        if (self.now - op.ts).abs() > REMOTE_OP_MAX_SKEW_SECS {
+            return Err(self.refuse("stale_request", "unproven"));
+        }
+        if op.ts < started_at {
+            return Err(self.refuse("signed_before_restart", "unproven"));
+        }
+        let key = match crate::server::lan_watch::during("sender key lookup", lan_signer::resolve(state, &op.requester.slug)).await {
+            SignerKey::Pinned(key) => key,
+            SignerKey::Unknown => return Err(self.refuse("unknown_sender", "unproven")),
+            SignerKey::Unproven | SignerKey::Refused => return Err(self.refuse("unverified_sender", "unproven")),
+        };
+        if !signed.verify_with(&key, max_params) {
+            return Err(self.refuse("bad_signature", "unproven"));
+        }
+        crate::server::lan_watch::during("sender continuity", crate::server::reactive::lan_continuity::bind_after_verified(state, &op.requester.slug, &key)).await;
+        Ok(key)
+    }
+
+    /// The caller a verified request stands for. The install is named by the certificate its agent's host
+    /// issued, when this machine holds one; the request's own claim must agree with it. A certificate counts
+    /// only if it certifies this agent's name and exactly this key, on the LAN channel, and is fresh
+    /// (`lan_continuity::check_cert`).
+    fn caller_for(&self, key: &[u8]) -> Result<RemoteCaller, RemoteOpResult> {
+        let op = self.op;
+        let cert = self
+            .state
+            .lan_discovery
+            .cached_lan_cert(&op.requester.slug)
+            .filter(|cert| crate::server::reactive::lan_continuity::check_cert(cert, &op.requester.slug, key, 0, self.now).is_ok());
+        let instance_id = match cert {
+            Some(cert) if !op.requester.instance_id.is_empty() && cert.instance_id != op.requester.instance_id => {
+                return Err(self.refuse("install_mismatch", "lan-verified"));
+            }
+            Some(cert) => cert.instance_id,
+            None => String::new(),
+        };
+        Ok(RemoteCaller {
+            agent_uid: op.requester.agent_uid.clone(),
+            slug: op.requester.slug.clone(),
+            machine: machine_name(self.state, self.from),
+            instance_id,
+            install_trusted: false,
+            verification: Verification::Lan,
+            reason: op.reason.clone(),
+        })
+    }
+
+    /// An operation that changes state, or reads account data, needs a caller whose install a certificate
+    /// vouches for and this machine trusts.
+    async fn vouch(&self, operation: &Op, caller: &mut RemoteCaller) -> Result<(), RemoteOpResult> {
+        let proof = caller.verification.as_str();
+        if !(operation.changes_state || operation.needs_approved_install) {
+            return Ok(());
+        }
+        if caller.instance_id.is_empty() {
+            return Err(self.refuse("needs_certificate", proof));
+        }
+        // A certificate any install can issue for itself proves nothing about who hosts the agent:
+        // the install must be one this machine already trusts, as for moving a pinned key.
+        if let Err(why) = crate::server::lan_watch::during("install trust check", crate::server::reactive::lan_continuity::instance_trust(self.state, &caller.instance_id)).await {
+            tracing::info!(agent = %caller.slug, install = %caller.instance_id, %why, "remote operation refused: the install that vouches for the agent is not trusted here");
+            return Err(self.refuse("install_not_trusted", proof));
+        }
+        caller.install_trusted = true;
+        Ok(())
+    }
+}
+
+/// What the requester is told of how the operation ended.
+fn answer_of(ran: RemoteResult) -> RemoteOpResult {
+    match ran {
+        Ok(value) => RemoteOpResult::done(value),
+        Err(refusal) if refusal.code == "failed" => RemoteOpResult::failed(&refusal.message),
+        Err(refusal) => {
+            let mut r = RemoteOpResult::refused(refusal.code);
+            r.result = serde_json::json!({ "message": refusal.message });
+            r
+        }
+    }
+}
+
 /// [`handle_remote_op`] without the HTTP: `now` is the clock and `started_at` when this srv began.
 pub(super) async fn receive(
     state: &AppState,
@@ -181,102 +300,33 @@ pub(super) async fn receive(
     started_at: i64,
 ) -> RemoteOpResult {
     let op = &signed.op;
-    let who = format!("{}@{}", op.requester.slug, machine_name(state, from));
-    let refuse = |reason: &str, proof: &str| {
-        let result = RemoteOpResult::refused(reason);
-        if proof == "unproven" {
-            audit_unproven(state, from, reason, now);
-        } else {
-            audit(state, &who, &op.op, proof, &result, &op.nonce, &op.reason);
-        }
-        result
+    let intake = Intake { state, from, now, who: format!("{}@{}", op.requester.slug, machine_name(state, from)), op };
+    let key = match intake.verified_key(via, &signed, started_at).await {
+        Ok(key) => key,
+        Err(refused) => return refused,
     };
-    if via != Some(ReactiveAuthVia::LanKey) {
-        return refuse("not_a_peer", "unproven");
-    }
-    if !super::enabled(state) {
-        return refuse("remote_ops_off", "unproven");
-    }
-    let max_params = super::max_params_of(&op.op);
-    if let Err(why) = op.check_shape_with(max_params) {
-        return refuse(why, "unproven");
-    }
-    if op.audience != crate::server::remote_ops::op::lan_audience(&state.lan_key) {
-        return refuse("wrong_audience", "unproven");
-    }
-    if (now - op.ts).abs() > REMOTE_OP_MAX_SKEW_SECS {
-        return refuse("stale_request", "unproven");
-    }
-    if op.ts < started_at {
-        return refuse("signed_before_restart", "unproven");
-    }
-    let key = match crate::server::lan_watch::during("sender key lookup", lan_signer::resolve(state, &op.requester.slug)).await {
-        SignerKey::Pinned(key) => key,
-        SignerKey::Unknown => return refuse("unknown_sender", "unproven"),
-        SignerKey::Unproven | SignerKey::Refused => return refuse("unverified_sender", "unproven"),
-    };
-    if !signed.verify_with(&key, max_params) {
-        return refuse("bad_signature", "unproven");
-    }
-    crate::server::lan_watch::during("sender continuity", crate::server::reactive::lan_continuity::bind_after_verified(state, &op.requester.slug, &key)).await;
-    // The install is named by the certificate its agent's host issued, when this machine holds one; the
-    // request's own claim must agree with it. A certificate counts only if it certifies this agent's name
-    // and exactly this key, on the LAN channel, and is fresh (`lan_continuity::check_cert`).
-    let cert = state
-        .lan_discovery
-        .cached_lan_cert(&op.requester.slug)
-        .filter(|cert| crate::server::reactive::lan_continuity::check_cert(cert, &op.requester.slug, &key, 0, now).is_ok());
-    let instance_id = match cert {
-        Some(cert) if !op.requester.instance_id.is_empty() && cert.instance_id != op.requester.instance_id => {
-            return refuse("install_mismatch", "lan-verified");
-        }
-        Some(cert) => cert.instance_id,
-        None => String::new(),
-    };
-    let mut caller = RemoteCaller {
-        agent_uid: op.requester.agent_uid.clone(),
-        slug: op.requester.slug.clone(),
-        machine: machine_name(state, from),
-        instance_id,
-        install_trusted: false,
-        verification: Verification::Lan,
-        reason: op.reason.clone(),
+    let mut caller = match intake.caller_for(&key) {
+        Ok(caller) => caller,
+        Err(refused) => return refused,
     };
     let proof = caller.verification.as_str();
     let Some(operation) = lookup(&op.op) else {
-        return refuse("unknown_op", proof);
+        return intake.refuse("unknown_op", proof);
     };
-    if operation.changes_state || operation.needs_approved_install {
-        if caller.instance_id.is_empty() {
-            return refuse("needs_certificate", proof);
-        }
-        // A certificate any install can issue for itself proves nothing about who hosts the agent:
-        // the install must be one this machine already trusts, as for moving a pinned key.
-        if let Err(why) = crate::server::lan_watch::during("install trust check", crate::server::reactive::lan_continuity::instance_trust(state, &caller.instance_id)).await {
-            tracing::info!(agent = %caller.slug, install = %caller.instance_id, %why, "remote operation refused: the install that vouches for the agent is not trusted here");
-            return refuse("install_not_trusted", proof);
-        }
-        caller.install_trusted = true;
+    if let Err(refused) = intake.vouch(&operation, &mut caller).await {
+        return refused;
     }
     let nonce_key = (op.requester.slug.to_ascii_lowercase(), op.nonce.clone());
     match reserve(&nonce_key, now) {
         Ok(Reservation::First) => {}
         Ok(Reservation::Repeat(first)) => return first,
-        Err(why) => return refuse(why, proof),
+        Err(why) => return intake.refuse(why, proof),
     }
     let ran: RemoteResult = match tokio::time::timeout(RUN_TIMEOUT, crate::server::lan_watch::during(&format!("operation {}", op.op), (operation.run)(state, &caller, op.params.clone()))).await {
         Ok(ran) => ran,
         Err(_) => Err(crate::server::lan_watch::timed_out(super::RemoteRefusal::failed("the operation did not finish in time"))),
     };
-    let mut result = match ran {
-        Ok(value) => RemoteOpResult::done(value),
-        Err(refusal) if refusal.code == "failed" => RemoteOpResult::failed(&refusal.message),
-        Err(refusal) => {
-            let mut r = RemoteOpResult::refused(refusal.code);
-            r.result = serde_json::json!({ "message": refusal.message });
-            r
-        }
-    };
+    let mut result = answer_of(ran);
     result.audit_id = op.nonce.clone();
     audit(state, &caller.actor(), &op.op, proof, &result, &op.nonce, &op.reason);
     settle(&nonce_key, &result);
