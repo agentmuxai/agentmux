@@ -3,9 +3,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New OpenCode agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "OpenCode"
-        "agent"
+        "New OpenCode agent"
       <ol class="agent-create-steps" data-testid="agent-create-steps">
         <li class="agent-create-step agent-create-step--current" aria-current="step">
           "Install"
@@ -38,9 +36,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New OpenCode agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "OpenCode"
-        "agent"
+        "New OpenCode agent"
       <ol class="agent-create-steps" data-testid="agent-create-steps">
         <li class="agent-create-step agent-create-step--current" aria-current="step">
           "Install"
@@ -73,9 +69,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New OpenCode agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "OpenCode"
-        "agent"
+        "New OpenCode agent"
       <ol class="agent-create-steps" data-testid="agent-create-steps">
         <li class="agent-create-step agent-create-step--current" aria-current="step">
           "Install"
@@ -104,9 +98,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New OpenCode agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "OpenCode"
-        "agent"
+        "New OpenCode agent"
       <ol class="agent-create-steps" data-testid="agent-create-steps">
         <li class="agent-create-step agent-create-step--current" aria-current="step">
           "Install"
@@ -137,9 +129,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New OpenCode agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "OpenCode"
-        "agent"
+        "New OpenCode agent"
     <section class="agent-free-guide" data-testid="agent-free-guide" aria-label="Use OpenCode for free">
       <h4 class="agent-free-guide-title">
         "Use OpenCode for free"
@@ -181,9 +171,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New NoDocs agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "NoDocs"
-        "agent"
+        "New NoDocs agent"
       <ol class="agent-create-steps" data-testid="agent-create-steps">
         <li class="agent-create-step agent-create-step--current" aria-current="step">
           "Install"

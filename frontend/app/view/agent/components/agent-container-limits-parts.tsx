@@ -9,6 +9,7 @@ import { For, Show, type JSX } from "solid-js";
 import { Button, CloseButton, Field, Select, TextInput } from "@/app/element/ui";
 import type { LimitDraft, LimitMode } from "../container-limits";
 import type { ContainerLimitsState } from "./agent-container-limits-state";
+import { t } from "@/app/i18n/i18n";
 
 const MODES: { value: LimitMode; label: string }[] = [
     { value: "auto", label: "Automatic" },
@@ -84,7 +85,7 @@ export function LimitsMessages(props: { s: ContainerLimitsState }): JSX.Element 
             </Show>
             <Show when={s.limits() == null && s.error()}>
                 <div class="agent-primitive-modal-actions">
-                    <Button onClick={() => s.load()}>Retry</Button>
+                    <Button onClick={() => s.load()}>{t("containerLimits.retry")}</Button>
                 </div>
             </Show>
             <Show when={s.saved()}>
@@ -101,9 +102,9 @@ export function LimitsActions(props: { s: ContainerLimitsState; onClose?: () => 
     const s = props.s;
     return (
         <div class="agent-primitive-modal-actions">
-            <Show when={props.onClose}>{(close) => <CloseButton text="Close" onClick={() => close()()} />}</Show>
+            <Show when={props.onClose}>{(close) => <CloseButton text={t("containerLimits.close")} onClick={() => close()()} />}</Show>
             <Button tone="accent" busy={s.busy()} disabled={!s.dirty() || s.busy()} onClick={() => s.save()}>
-                Save
+                {t("containerLimits.save")}
             </Button>
         </div>
     );

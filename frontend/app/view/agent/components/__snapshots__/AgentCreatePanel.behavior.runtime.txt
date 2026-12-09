@@ -3,9 +3,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New Codex agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "Codex"
-        "agent"
+        "New Codex agent"
     <div data-testid="agent-create-form" data-template="Codex" data-runtime="container" data-deciding="false">
       <button>
         "form-cancel"
@@ -21,27 +19,21 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New Codex agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "Codex"
-        "agent"
+        "New Codex agent"
       <ol class="agent-create-steps" data-testid="agent-create-steps">
         <li class="agent-create-step">
           "Install"
         <li class="agent-create-step">
           "Create"
     <p class="agent-create-panel-text">
-      "Checking what"
-      "Codex"
-      "needs…"
+      "Checking what Codex needs…"
   call ListIdentityAccounts [{}]
 == docker answered
 <div>
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New Codex agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "Codex"
-        "agent"
+        "New Codex agent"
     <div data-testid="agent-create-form" data-template="Codex" data-runtime="container" data-deciding="false">
       <button>
         "form-cancel"
@@ -54,9 +46,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New Codex agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "Codex"
-        "agent"
+        "New Codex agent"
       <ol class="agent-create-steps" data-testid="agent-create-steps">
         <li class="agent-create-step agent-create-step--current" aria-current="step">
           "Install"
@@ -112,9 +102,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New Codex agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "Codex"
-        "agent"
+        "New Codex agent"
     <div data-testid="agent-create-form" data-template="Codex" data-runtime="container" data-deciding="false">
       <button>
         "form-cancel"
@@ -128,9 +116,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New Codex agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "Codex"
-        "agent"
+        "New Codex agent"
       <ol class="agent-create-steps" data-testid="agent-create-steps">
         <li class="agent-create-step agent-create-step--current" aria-current="step">
           "Install"
@@ -190,9 +176,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New Codex agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "Codex"
-        "agent"
+        "New Codex agent"
     <div data-testid="agent-create-form" data-template="Codex" data-runtime="container" data-deciding="false">
       <button>
         "form-cancel"
@@ -205,9 +189,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New Codex agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "Codex"
-        "agent"
+        "New Codex agent"
       <ol class="agent-create-steps" data-testid="agent-create-steps">
         <li class="agent-create-step agent-create-step--current" aria-current="step">
           "Tools"
@@ -221,8 +203,7 @@
         "Run it in a container instead"
     <div class="agent-create-tools" data-testid="agent-create-tools">
       <p class="agent-create-panel-text">
-        "Codex"
-        "needs tools that aren't on your PATH. Install them, then check again."
+        "Codex needs tools that aren't on your PATH. Install them, then check again."
       <ul class="agent-create-tool-list">
         <li class="agent-create-tool-row">
           <div class="agent-create-tool-info">
@@ -249,9 +230,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New Codex agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "Codex"
-        "agent"
+        "New Codex agent"
       <ol class="agent-create-steps" data-testid="agent-create-steps">
         <li class="agent-create-step agent-create-step--current" aria-current="step">
           "Tools"
@@ -265,8 +244,7 @@
         "Run it in a container instead"
     <div class="agent-create-tools" data-testid="agent-create-tools">
       <p class="agent-create-panel-text">
-        "Codex"
-        "needs tools that aren't on your PATH. Install them, then check again."
+        "Codex needs tools that aren't on your PATH. Install them, then check again."
       <ul class="agent-create-tool-list">
         <li class="agent-create-tool-row">
           <div class="agent-create-tool-info">
@@ -292,9 +270,7 @@
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New Codex agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
-        "New"
-        "Codex"
-        "agent"
+        "New Codex agent"
       <ol class="agent-create-steps" data-testid="agent-create-steps">
         <li class="agent-create-step agent-create-step--current" aria-current="step">
           "Tools"
@@ -304,8 +280,7 @@
           "Create"
     <div class="agent-create-tools" data-testid="agent-create-tools">
       <p class="agent-create-panel-text">
-        "Codex"
-        "needs tools that aren't on your PATH. Install them, then check again."
+        "Codex needs tools that aren't on your PATH. Install them, then check again."
       <ul class="agent-create-tool-list">
         <li class="agent-create-tool-row">
           <div class="agent-create-tool-info">

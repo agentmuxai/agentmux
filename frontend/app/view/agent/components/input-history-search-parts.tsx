@@ -71,7 +71,7 @@ export function EntryList(props: Parts & Pick<InputHistorySearchProps, "onDone">
                 )}
             </For>
             <Show when={s.items().length === 0}>
-                <div class="input-history-search__empty">{s.query() ? "Nothing typed to this agent matches." : "Nothing typed to this agent yet."}</div>
+                <div class="input-history-search__empty">{s.query() ? t("inputHistorySearch.noMatch") : t("inputHistorySearch.none")}</div>
             </Show>
         </div>
     );

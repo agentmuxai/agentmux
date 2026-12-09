@@ -31,6 +31,7 @@ import { Button, CloseButton } from "@/app/element/ui";
 import { translateError } from "./translate";
 import "./ErrorBanner.scss";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 
 interface ErrorBannerProps {
     /** Any of: wire-format object, Error instance, or string. */
@@ -40,36 +41,36 @@ interface ErrorBannerProps {
 }
 
 export const ErrorBanner = (props: ErrorBannerProps): JSX.Element => {
-    // Memo so the 5+ `t()` reads per render don't re-translate; the
+    // Memo so the 5+ `err()` reads per render don't re-translate; the
     // memo only re-runs when `props.error` actually changes.
-    const t = createMemo(() => translateError(props.error));
+    const err = createMemo(() => translateError(props.error));
     const [detailsOpen, setDetailsOpen] = createSignal(false);
 
     return (
         <div class="amx-error-banner" role="alert">
             <span class="amx-error-banner-icon" aria-hidden="true">⚠</span>
             <div class="amx-error-banner-body">
-                <div class="amx-error-banner-title">{t().title}</div>
-                <div class="amx-error-banner-message">{t().message}</div>
-                <Show when={t().retry}>
-                    <div class="amx-error-banner-retry">{t().retry}</div>
+                <div class="amx-error-banner-title">{err().title}</div>
+                <div class="amx-error-banner-message">{err().message}</div>
+                <Show when={err().retry}>
+                    <div class="amx-error-banner-retry">{err().retry}</div>
                 </Show>
-                <Show when={t().rawMessage && t().rawMessage !== t().message}>
+                <Show when={err().rawMessage && err().rawMessage !== err().message}>
                     <Button variant="link" class="amx-error-banner-details-toggle" onClick={() => setDetailsOpen((o) => !o)}>
-                        {detailsOpen() ? "Hide details" : "Show details"}
+                        {detailsOpen() ? t("errorBanner.hideDetails") : t("errorBanner.showDetails")}
                     </Button>
                     <Show when={detailsOpen()}>
-                        <pre class="amx-error-banner-raw">{t().rawMessage}</pre>
+                        <pre class="amx-error-banner-raw">{err().rawMessage}</pre>
                     </Show>
                 </Show>
             </div>
-            <code class="amx-error-banner-code" {...tip("Error code (include in bug reports)")}>
-                {t().code}
+            <code class="amx-error-banner-code" {...tip(t("errorBanner.codeTip"))}>
+                {err().code}
             </code>
             <Show when={props.onDismiss}>
                 <CloseButton
                     size="sm"
-                    label="Dismiss"
+                    label={t("errorBanner.dismiss")}
                     tooltip={false}
                     class="amx-error-banner-dismiss"
                     onClick={() => props.onDismiss?.()}

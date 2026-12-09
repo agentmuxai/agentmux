@@ -764,7 +764,7 @@ jobs:
   # not require, and why a release may go out without each:
   #   - container-image: the agent image is pushed to a registry, not attached to the release; the signed manifest names
   #     it by digest when there is one, and without one the app pulls the image's version tag (see sign-release).
-  #   - linux-upgrade-check, headless-upgrade-check, publish-linux-repo, winget, ms-store: they run after publish and need it, so they can't hold it.
+  #   - linux-upgrade-check, headless-upgrade-check, publish-linux-repo, publish-aur, winget, ms-store: they run after publish and need it, so they can't hold it.
   # Skipped is accepted only where a switch turns the job off on purpose: gate (a run that is not a release), check-macos,
   # cef-runtime-pins, build-macos (no Apple identity set up) and sign-release (RELEASE_SIGNING_ENABLED is not 'true').
   # scripts/release-publish-needs.test.mjs fails when a package job stops being required here.
@@ -990,6 +990,21 @@ jobs:
     with:
       version: ${{ needs.gate.outputs.version }}
       suite-proof: ${{ needs.suite.result }}
+
+  # After the release is out: the Arch User Repository package `agentmux-bin` is brought to it (publish-aur.yml). Does nothing until the
+  # repository variable AUR_PUBLISH_ENABLED is 'true'. The AUR is an advisory channel: a failure here shows red on this job and in the
+  # channel check below, and never stops or fails the release.
+  publish-aur:
+    name: Publish the AUR package
+    needs: [gate, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    permissions:
+      contents: read
+    uses: agentmuxai/agentmux/.github/workflows/publish-aur.yml@main
+    with:
+      version: ${{ needs.gate.outputs.version }}
+    secrets:
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
 
   # ── Phase 4: Distribution channels ────────────────────────────────────────
   # WinGet: opens the version-bump pull request in microsoft/winget-pkgs for the
@@ -1541,7 +1556,7 @@ jobs:
   # pass (seen on v0.60.57 and v0.60.58, within minutes of the publish). WinGet and the Store have their own lines above.
   channels:
     name: Every channel serves this release
-    needs: [gate, publish, publish-linux-repo, follow]
+    needs: [gate, publish, publish-linux-repo, publish-aur, follow]
     if: ${{ !cancelled() && needs.publish.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -1552,6 +1567,7 @@ jobs:
       GITHUB_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.gate.outputs.version }}
       LINUX_REPO_ROLE: ${{ vars.LINUX_REPO_ROLE }}
+      AUR_PUBLISH_ENABLED: ${{ vars.AUR_PUBLISH_ENABLED }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -1572,7 +1588,9 @@ jobs:
           # A channel switched off on purpose is reported as off (the Linux repositories publish only when LINUX_REPO_ROLE is set).
           off=()
           if [ -z "$LINUX_REPO_ROLE" ]; then off+=(--off linux-repositories=LINUX_REPO_ROLE); fi
-          node scripts/release-channels.mjs --tag "v${VERSION}" --repo "$GITHUB_REPOSITORY" --wait-minutes 30 "${off[@]}" | tee channels.txt || status=$?
+          if [ "$AUR_PUBLISH_ENABLED" != true ]; then off+=(--off aur=AUR_PUBLISH_ENABLED); fi
+          # The AUR is advisory: its job is not a need of any other, and a package that lags is named, not a red release.
+          node scripts/release-channels.mjs --tag "v${VERSION}" --repo "$GITHUB_REPOSITORY" --wait-minutes 30 --advisory aur "${off[@]}" | tee channels.txt || status=$?
           {
             echo "### Channels for v${VERSION}"
             echo

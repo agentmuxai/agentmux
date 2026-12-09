@@ -8,6 +8,7 @@ import { createEffect, createSignal, onCleanup, Show, type JSX } from "solid-js"
 import { redactSecrets } from "./redact";
 import "./CopyErrorButton.scss";
 import { keyLabel } from "@/app/keybindings";
+import { t } from "@/app/i18n/i18n";
 
 export type CopyErrorButtonVariant = "action" | "icon";
 export type CopyErrorButtonTransport = "auto" | "dom";
@@ -168,7 +169,7 @@ export function CopyErrorButton(props: CopyErrorButtonProps): JSX.Element {
                         value={fallbackText() ?? ""}
                         class="copy-error-button-fallback-text"
                     />
-                    <span class="copy-error-button-fallback-hint">Press {keyLabel("mod+c")}</span>
+                    <span class="copy-error-button-fallback-hint">{t("copyError.pressKey", { key: keyLabel("mod+c") })}</span>
                 </span>
             </Show>
         </span>

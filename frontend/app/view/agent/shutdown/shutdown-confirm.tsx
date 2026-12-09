@@ -7,6 +7,7 @@
 import { createSignal, type JSX } from "solid-js";
 import { ConfirmModal } from "@/app/element/confirm-modal";
 import type { PaneRequestProps } from "@/app/store/pane-requests";
+import { t } from "@/app/i18n/i18n";
 
 export function ShutdownConfirm(
     props: { title: string; description: string; onConfirm: (stopBackground: boolean) => void } & PaneRequestProps
@@ -35,7 +36,7 @@ export function ShutdownConfirm(
                     onChange={(e) => setStopBackground(e.currentTarget.checked)}
                     data-testid="shutdown-stop-background"
                 />
-                Also stop its background tasks (dev servers)
+                {t("shutdownConfirm.stopBackground")}
             </label>
         </ConfirmModal>
     );
