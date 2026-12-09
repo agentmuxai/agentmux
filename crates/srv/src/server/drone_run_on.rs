@@ -64,7 +64,7 @@ pub(crate) async fn start(state: &AppState, job: &CronJob, run_id: &str, drone_i
     let peers = state.lan_discovery.get_instances();
     let peer = match target_of(&peers, run_on) {
         Ok(p) => p,
-        Err(e) => return ActionOutcome::Failed(format!("{}: {e}", reason::TARGET_MISSING)),
+        Err(e) => return ActionOutcome::TargetMissing(e),
     };
     let host = send::host_for(&peer, &peers);
     let name = match state.id_store.drone_get(drone_id) {
@@ -80,10 +80,12 @@ pub(crate) async fn start(state: &AppState, job: &CronJob, run_id: &str, drone_i
     let answer = send::call(state, &slug, &host, "drone.fire", json!({ "drone_id": name, "input": trigger }), &why).await;
     let remote_run = match started(&host, &answer) {
         Ok(id) => id,
+        Err(e) if e.starts_with(reason::TARGET_MISSING) => return ActionOutcome::TargetMissing(e),
         Err(e) => return ActionOutcome::Failed(e),
     };
+    // The row runs from now (its timeout applies) and links to the remote run.
     if let Some(ledger) = state.cron_scheduler.runs() {
-        let _ = ledger.store().job_run_add_links(run_id, &json!({ "run_on": { "host": host, "run_id": remote_run } }));
+        ledger.run_on_attached(run_id, &host, &remote_run, agentmux_common::time::now_ms());
     }
     follow(state.clone(), run_id.to_string(), slug, host, remote_run);
     ActionOutcome::Drone
@@ -113,8 +115,12 @@ fn follow(state: AppState, run_id: String, slug: String, host: String, remote_ru
         let mut failures = 0u32;
         loop {
             tokio::time::sleep(POLL).await;
-            let answer = send::call(&state, &slug, &host, "drone.run_status", json!({ "run_id": remote_run }), "reading the status of a run it started").await;
             let Some(ledger) = state.cron_scheduler.runs().cloned() else { return };
+            // The row was closed another way (its timeout, a cancel, a restart): nobody is waiting for the answer.
+            if !ledger.run_is_open(&run_id) {
+                return;
+            }
+            let answer = send::call(&state, &slug, &host, "drone.run_status", json!({ "run_id": remote_run }), "reading the status of a run it started").await;
             if answer.status == OpStatus::Done {
                 failures = 0;
                 if let Some((ok, summary)) = closing(&host, &answer.result) {
