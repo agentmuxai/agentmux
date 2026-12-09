@@ -263,6 +263,13 @@ export class ShortcutsViewModel {
 
 /** `zoom`: the pane's zoom (`term:zoom`), applied to the whole view, so the tiles, their icons and
  *  labels, the filter and the hints all scale with it; 1 when not given. */
+/** What Escape does now, for the hint line: clear the filter, go back, close, or nothing. */
+function escapeHintText(filtering: boolean, hasParent: boolean, openedBySplit: boolean): string | null {
+    if (filtering) return t("shortcuts.hint.clearFilter");
+    if (hasParent) return t("shortcuts.hint.goBack");
+    return openedBySplit ? t("shortcuts.hint.close") : null;
+}
+
 function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }): JSX.Element {
     const zoom = () => props.zoom?.() ?? 1;
     const model = props.model;
@@ -301,14 +308,7 @@ function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }
     });
 
     // What Escape does now, for the hint line (the stages are in keyDownHandler).
-    const escapeHint = () =>
-        searchTerm() !== ""
-            ? t("shortcuts.hint.clearFilter")
-            : model.activeParent()
-              ? t("shortcuts.hint.goBack")
-              : model.openedBySplit()
-                ? t("shortcuts.hint.close")
-                : null;
+    const escapeHint = () => escapeHintText(searchTerm() !== "", !!model.activeParent(), model.openedBySplit());
 
     // A column: the filter on top, the tiles scrolling in the middle, the hints below. Each has a
     // row of its own, so none can sit over another however small the pane is (shortcuts.scss).

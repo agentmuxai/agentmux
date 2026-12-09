@@ -88,6 +88,14 @@ function areaPath(pts: readonly { t: number }[], line: string, x: (t: number) =>
     return `${line}L${x(pts[pts.length - 1].t).toFixed(1)},${H}L${x(pts[0].t).toFixed(1)},${H}Z`;
 }
 
+/** What a screen reader says about a chart: the axis's own sentence, or the label, window, latest and peak. */
+function chartAria(series: { label: string; format: (v: number) => string }, axis: { describe?: (latest: string, peak: string) => string } | undefined, latest: number, peak: number, windowMs: number): string {
+    return (
+        axis?.describe?.(series.format(latest), series.format(peak)) ??
+        t("tower.history.aria", { label: series.label, window: windowWords(windowMs), now: series.format(latest), peak: series.format(peak) })
+    );
+}
+
 export function Chart(props: {
     points: readonly HistoryPoint[];
     series: Series;
@@ -138,15 +146,7 @@ export function Chart(props: {
             <div
                 class="tower-chart-plot"
                 role="img"
-                aria-label={
-                    props.axis?.describe(props.series.format(latest()), props.series.format(peak())) ??
-                    t("tower.history.aria", {
-                        label: props.series.label,
-                        window: windowWords(windowMs()),
-                        now: props.series.format(latest()),
-                        peak: props.series.format(peak()),
-                    })
-                }
+                aria-label={chartAria(props.series, props.axis, latest(), peak(), windowMs())}
                 onPointerMove={onMove}
                 onPointerLeave={() => setHover(null)}
             >
