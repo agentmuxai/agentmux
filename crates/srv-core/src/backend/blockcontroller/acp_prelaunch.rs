@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Files three ACP agents need in their own config dirs before they start.
+//! Files three ACP agents need in their own config dirs before they start (Hermes: its own home, in `prepare_env`).
 //! SPEC_NINE_NEW_HARNESSES_2026_10_14.md §7.5 (Grok Build), §7.6 (DeepSeek Harness); SPEC_HERMES_AGENT_HARNESS_2026_12_09.md §5 (Hermes Agent).
 
 use std::collections::HashMap;
@@ -14,7 +14,6 @@ pub(super) fn prepare(provider: &str, env: &HashMap<String, String>, cwd: &str) 
     let result = match provider {
         "grok" => env.get("GROK_HOME").map(|home| trust_grok_folder(Path::new(home), cwd)),
         "dsh" => env.get("DSH_HOME").map(|home| seed_dsh_patch(Path::new(home))),
-        "hermes" => env.get("HERMES_HOME").map(|home| super::hermes_model_block::write_model_block(Path::new(home), env)),
         _ => None,
     };
     if let Some(Err(e)) = result {
@@ -35,6 +34,13 @@ pub(super) fn prepare(provider: &str, env: &HashMap<String, String>, cwd: &str) 
 /// This mode does not apply the token. The shipped profile ties the same value to skipping its
 /// approval prompt. A mode the agent already set is left as it is. Grok, Pi and OpenCode do not use it.
 pub(super) fn prepare_env(provider: &str, env: &mut HashMap<String, String>) {
+    if provider == "hermes" {
+        // An agent that names an endpoint gets a Hermes home of its own, with its model block (`hermes_model_block`).
+        if let Err(e) = super::hermes_model_block::prepare_home(env) {
+            tracing::warn!(provider, error = %e, "[acp] the agent's own Hermes home could not be prepared");
+        }
+        return;
+    }
     if provider != "dsh" {
         return;
     }

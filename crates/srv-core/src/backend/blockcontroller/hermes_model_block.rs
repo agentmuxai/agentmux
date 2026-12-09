@@ -7,7 +7,7 @@
 //! Hermes reads the address of a custom endpoint only from `model.base_url` in `config.yaml`: started with
 //! `OPENAI_BASE_URL` in its environment and no such file, it still pointed its client at OpenRouter's address (measured
 //! on 0.19.0), where an `OPENAI_API_KEY` would be sent. So the agent's `OPENAI_BASE_URL` (and `HERMES_MODEL`, the model
-//! the endpoint serves) are written as a `model:` block into the agent's own `HERMES_HOME`.
+//! the endpoint serves) are written as a `model:` block into a `HERMES_HOME` of the agent's own (`prepare_home`): the account's home is shared by all its agents.
 //!
 //! The person's file is never rewritten: the block lies between two comment lines of its own, only that part is ever
 //! replaced or removed, and nothing is written when the file already has a `model:` key of the person's (what they set
@@ -102,21 +102,39 @@ fn plain_mapping(lines: &[&str]) -> bool {
     !flow && markers.iter().all(|i| *i == 0)
 }
 
-/// Write the agent's endpoint into `<home>/config.yaml` before it starts. `OPENAI_BASE_URL` and `HERMES_MODEL` come from
-/// the agent's env; an agent that names no endpoint leaves the file alone (and loses its own block if it had one).
-pub(super) fn write_model_block(home: &Path, env: &HashMap<String, String>) -> std::io::Result<()> {
+/// Run on the spawn env before `hermes acp` starts. An agent that names an endpoint (`OPENAI_BASE_URL`) is given a
+/// `HERMES_HOME` of its own, `<the account's Hermes home>/agents/<its uid>`, with its block written into the `config.yaml`
+/// there: the account's own home is shared by every agent of the account, so one agent's endpoint must not be written
+/// where another reads. An agent that names none, or has no uid to key a folder by, keeps the account's home and nothing
+/// is written.
+pub(super) fn prepare_home(env: &mut HashMap<String, String>) -> std::io::Result<()> {
+    let named = |env: &HashMap<String, String>, key: &str| env.get(key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    let (Some(url), Some(shared), Some(uid)) = (named(env, "OPENAI_BASE_URL"), named(env, "HERMES_HOME"), named(env, "AGENTMUX_AGENT_UID")) else {
+        return Ok(());
+    };
+    let key: String = uid.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(64).collect();
+    if key.is_empty() {
+        return Ok(());
+    }
+    let home = Path::new(&shared).join("agents").join(key);
+    let model = named(env, "HERMES_MODEL");
+    std::fs::create_dir_all(&home)?;
+    env.insert("HERMES_HOME".to_string(), home.to_string_lossy().into_owned());
+    write_model_block(&home, &url, model.as_deref())
+}
+
+/// Write the endpoint into `<home>/config.yaml`: created, or the block added or replaced as `edit` says.
+fn write_model_block(home: &Path, base_url: &str, model: Option<&str>) -> std::io::Result<()> {
     let path = home.join("config.yaml");
     let existing = match std::fs::read_to_string(&path) {
         Ok(text) => Some(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
-    let named = |key: &str| env.get(key).map(|v| v.trim()).filter(|v| !v.is_empty());
-    match edit(existing.as_deref(), named("OPENAI_BASE_URL"), named("HERMES_MODEL")) {
+    match edit(existing.as_deref(), Some(base_url), model) {
         Edit::Keep => Ok(()),
         Edit::Write(text) => {
-            std::fs::create_dir_all(home)?;
-            let temp = home.join("config.yaml.agentmux-new");
+            let temp = home.join(format!("config.yaml.agentmux-new-{}", std::process::id()));
             std::fs::write(&temp, text)?;
             std::fs::rename(&temp, &path)
         }
