@@ -3151,6 +3151,10 @@
           "description": "validate, create, update: a whole graph { nodes: [{ id, data: { kind, ... } }], edges: [{ id, source, target, sourceHandle? }] }",
           "type": "object"
         },
+        "host": {
+          "description": "fire: another machine, by the name Agents list shows, to start one of ITS drones (drone_id is its id or exact name there). It runs there as you (agent@machine), never as the operator: its owner is asked first, as for a drone that is not yours, and that machine's own check and caps apply; the payload is outside text. The machine must be a LAN peer that has pinned your key and trusts your install. Absent means this machine; the other actions refuse a host.",
+          "type": "string"
+        },
         "input": {
           "description": "fire: the run's payload, read by its nodes as {{trigger.name}} (at most 64 KB)",
           "type": "object"
