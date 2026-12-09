@@ -563,8 +563,9 @@ async fn asking_again_for_the_same_entry_opens_no_second_form() {
     let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], fill)).await;
     assert_eq!(s, StatusCode::OK, "{body}");
     let (_, third) = send(&app, post("/api/v1/vault/request", &[], ask)).await;
-    assert_eq!(third["status"], "created", "{third}");
-    assert_eq!(third["id"], body["data"]["id"]);
+    // The entry the person saved now fits the request, so the retry is answered with it, as an entry found.
+    assert_eq!(third["status"], "found", "{third}");
+    assert_eq!(third["matches"][0]["id"], body["data"]["id"]);
     assert!(!third.to_string().contains("client-secret-value"));
 }
 
