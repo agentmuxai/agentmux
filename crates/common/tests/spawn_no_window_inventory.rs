@@ -394,6 +394,8 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "no-window: calls no_window()/creation_flags in this file"),
     ("crates/srv-core/src/backend/cli_install.rs", "\"npm\"", 1,
      "no-window: calls no_window()/creation_flags in this file"),
+    ("crates/srv-core/src/backend/cli_uv.rs", "self.uv", 1,
+     "no-window: calls no_window()/creation_flags in this file"),
     ("crates/srv-core/src/backend/mcp_probe.rs", "command", 1,
      "no-window: calls no_window()/creation_flags in this file"),
     ("crates/srv-core/src/backend/memory/dream_model_tests.rs", "program", 1,
