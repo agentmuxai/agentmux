@@ -413,9 +413,52 @@ fn log_wan_outcome(inj: &PendingInj, wan_verdict: &crate::muxbus::wan_verify::Wa
     }
 }
 
+/// A claimed message's words and what its Jekt v2 envelope proved (`backend::jekt_v2`).
+pub(super) type Opened = (String, Option<crate::backend::jekt_v2::Delivery>);
+
+/// Open the Jekt v2 envelope a claimed message's text may be: checked against the key its WAN signature was proved with, so
+/// the agent reads the envelope's words and the marker shows what the envelope's signature proves. `Ok(None)` for a message
+/// that is not an envelope; a message with no key to check it against gives its words and no envelope's values. `Err` for an
+/// envelope that fails a check: it is not delivered.
+pub(super) fn open_envelope(inj: &PendingInj, target: &str, checked: &Checked) -> Result<Option<Opened>, jekt_core::Refusal> {
+    use crate::backend::jekt_v2::{self, Expect, Inbound};
+    if !inj.message.starts_with(jekt_v2::PREFIX) {
+        return Ok(None);
+    }
+    let verdict = &checked.wan_verdict;
+    let key = verdict.agent_key.filter(|_| verdict.verified == Some(true));
+    let expect = Expect {
+        msgid: inj.wan_msg_id.as_deref().unwrap_or(""),
+        source: inj.source_agent.as_deref().unwrap_or(""),
+        target,
+        key: key.as_ref().map(|k| &k[..]),
+        now: now_unix_secs(),
+        window_secs: agentmux_common::jekt_sign::WAN_SIG_MAX_AGE_SECS,
+    };
+    match jekt_v2::open(&inj.message, &expect) {
+        Inbound::Plain => Ok(None),
+        Inbound::Unsigned(text) => Ok(Some((text, None))),
+        Inbound::V2 { text, delivery } => Ok(Some((text, Some(delivery)))),
+        Inbound::Refused(why) => Err(why),
+    }
+}
+
+/// Put an opened envelope's words and values on the request: what the message says, its priority, and the marker's `V=2` fields.
+fn apply_opened(req: &mut InjectionRequest, opened: Option<&Opened>) {
+    let Some((text, delivery)) = opened else { return };
+    req.message = text.clone();
+    if let Some(d) = delivery {
+        req.priority = Some(d.priority.to_string());
+        if d.reply == "none" {
+            req.reply = Some("none".to_string());
+        }
+        req.v2 = Some(d.clone());
+    }
+}
+
 /// The request a claimed message is delivered as, with the verdicts, its transcript-request fields and a
-/// note when it was late.
-pub(super) fn request(inj: &PendingInj, target: &str, checked: &Checked, mstore: &Arc<Store>) -> InjectionRequest {
+/// note when it was late. `opened`: what its envelope held, when it was one.
+pub(super) fn request(inj: &PendingInj, target: &str, checked: &Checked, mstore: &Arc<Store>, opened: Option<&Opened>) -> InjectionRequest {
     let mut req = InjectionRequest {
         reagent_verified: checked.reagent_verified,
         reagent_expired: checked.reagent_expired,
@@ -425,6 +468,7 @@ pub(super) fn request(inj: &PendingInj, target: &str, checked: &Checked, mstore:
         wan_detail: checked.wan_verdict.detail.clone(),
         ..wan_request(inj, target)
     };
+    apply_opened(&mut req, opened);
     // Phase C (muxspect Phase B/C conversation visibility,
     // SPEC_JEKT_TRANSCRIPT_REQUEST_TIER_RULES_2026_08_22.md): this WAN
     // delivery path calls `Handler::inject_message` directly and never
@@ -688,6 +732,78 @@ mod tests {
             wan_store: None,
             wan_verdict: Default::default(),
         }
+    }
+
+    const SENDER_SEED: [u8; 32] = [5; 32];
+    const INSTANCE: &str = "abcdefghijklmnopqrstuvwxyz";
+
+    fn sender_key() -> [u8; 32] {
+        ed25519_dalek::SigningKey::from_bytes(&SENDER_SEED).verifying_key().to_bytes()
+    }
+
+    /// A claimed message whose text is a Jekt v2 envelope from `beeb` to `lazo`, made now.
+    fn enveloped(text: &str) -> PendingInj {
+        let out = crate::backend::jekt_v2::Outgoing {
+            msgid: "msg-0001-abcd",
+            source: "beeb",
+            target: "lazo",
+            instance_id: INSTANCE,
+            created: now_unix_secs(),
+            text,
+            priority: Some("urgent"),
+            reply_none: true,
+            in_reply_to: None,
+        };
+        let wire = crate::backend::jekt_v2::wrap(&out, &SENDER_SEED).unwrap();
+        serde_json::from_value(serde_json::json!({ "id": "inj-1", "source_agent": "beeb", "message": wire, "wan_msg_id": "msg-0001-abcd" })).unwrap()
+    }
+
+    fn proved(verified: Option<bool>, key: Option<[u8; 32]>) -> Checked {
+        let mut c = checked(false);
+        c.wan_verdict = crate::muxbus::wan_verify::WanVerdict { verified, agent_key: key, ..Default::default() };
+        c
+    }
+
+    #[test]
+    fn an_envelope_from_a_sender_whose_wan_signature_verified_is_opened_and_its_values_are_proved() {
+        let inj = enveloped("the plan, as written");
+        let (text, delivery) = open_envelope(&inj, "lazo", &proved(Some(true), Some(sender_key()))).unwrap().unwrap();
+        assert_eq!(text, "the plan, as written");
+        let delivery = delivery.expect("a checked envelope proves its values");
+        assert_eq!((delivery.priority, delivery.reply), ("urgent", "none"));
+        let mut req = InjectionRequest { message: inj.message.clone(), ..Default::default() };
+        apply_opened(&mut req, Some(&(text, Some(delivery))));
+        assert_eq!((req.message.as_str(), req.priority.as_deref(), req.reply.as_deref()), ("the plan, as written", Some("urgent"), Some("none")));
+        assert!(req.v2.is_some());
+    }
+
+    #[test]
+    fn an_envelope_with_no_verified_key_is_unwrapped_to_its_words_and_proves_nothing() {
+        let inj = enveloped("hello");
+        for checked in [proved(None, None), proved(Some(false), None), proved(Some(false), Some(sender_key()))] {
+            let (text, delivery) = open_envelope(&inj, "lazo", &checked).unwrap().unwrap();
+            assert_eq!((text.as_str(), delivery), ("hello", None));
+        }
+    }
+
+    #[test]
+    fn an_envelope_that_fails_a_check_is_refused() {
+        use jekt_core::Refusal;
+        let inj = enveloped("hello");
+        // Signed by another key than the one the WAN signature proved.
+        let other = ed25519_dalek::SigningKey::from_bytes(&[6; 32]).verifying_key().to_bytes();
+        assert_eq!(open_envelope(&inj, "lazo", &proved(Some(true), Some(other))).unwrap_err(), Refusal::SignatureInvalid);
+        // Not the message id the transport carries, or not for this agent.
+        let mut other_id = enveloped("hello");
+        other_id.wan_msg_id = Some("msg-9999-wxyz".into());
+        assert_eq!(open_envelope(&other_id, "lazo", &proved(Some(true), Some(sender_key()))).unwrap_err(), Refusal::Malformed);
+        assert_eq!(open_envelope(&inj, "someone", &proved(Some(true), Some(sender_key()))).unwrap_err(), Refusal::Malformed);
+    }
+
+    #[test]
+    fn a_message_that_is_not_an_envelope_is_left_as_it_is() {
+        let plain: PendingInj = serde_json::from_value(serde_json::json!({ "id": "inj-2", "message": "hello" })).unwrap();
+        assert!(open_envelope(&plain, "lazo", &proved(Some(true), Some(sender_key()))).unwrap().is_none());
     }
 
     fn pr_notice(id: &str, text: &str, flow: serde_json::Value, created_at: &str) -> PendingInj {

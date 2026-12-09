@@ -249,8 +249,8 @@ fn open_or_leave(agent_id: &str, body: &mut PendingResp) -> bool {
 }
 
 /// A claimed message checked and made into the request it is delivered as. `None` when it is not delivered: a second
-/// copy of a signed notice, a review or CI notice already overtaken (added to `set_aside`), or files that could not
-/// be fetched (its claim is given back).
+/// copy of a signed notice, a review or CI notice already overtaken (added to `set_aside`), a Jekt v2 envelope that
+/// failed a check, or files that could not be fetched (its claim is given back).
 #[allow(clippy::too_many_arguments)]
 async fn prepare(
     base: &str,
@@ -269,7 +269,14 @@ async fn prepare(
     if steps::is_repeat(inj, agent_id, &checked) || steps::set_aside_if_overtaken(inj, &checked, target, set_aside) {
         return None;
     }
-    let mut req = steps::request(inj, target, &checked, mstore);
+    let opened = match steps::open_envelope(inj, target, &checked) {
+        Ok(opened) => opened,
+        Err(why) => {
+            tracing::warn!(injection_id = %inj.id, source = ?inj.source_agent, code = why.code(), "cloud_subscriber: a Jekt v2 envelope did not check out; not delivered");
+            return None;
+        }
+    };
+    let mut req = steps::request(inj, target, &checked, mstore, opened.as_ref());
     steps::attach_files(base, http, agent_token, agent_id, inj, &mut req, delivered_at).await.ok()?;
     Some((checked, req))
 }
