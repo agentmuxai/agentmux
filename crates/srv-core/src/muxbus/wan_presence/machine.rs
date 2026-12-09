@@ -1131,7 +1131,7 @@ mod tests {
                 next_try_ms: Some(WALL + 30 * S + 2500),
                 relay_version: None,
                 offset_ms: None,
-                record_version: 4,
+                record_version: LIVE_VERSION,
                 note: None,
                 off_reason: None,
             }

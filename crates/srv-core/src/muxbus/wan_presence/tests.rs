@@ -778,7 +778,7 @@ mod rules {
             assert_eq!(state(&m, 3 * S), PresenceState::Off, "{event:?}");
         }
         let step = m.next(Event::Policy { off: None }, at(4 * S));
-        assert_eq!(step.action, Action::Attempt { v: 4 }, "turned on: at once");
+        assert_eq!(step.action, Action::Attempt { v: PRESENCE_VERSION_SEAL }, "turned on: at once");
         m.next(answer(2, Answer::Stored), at(4 * S));
         assert_eq!(m.status(&at(4 * S)).unwrap().off_reason, None);
     }
@@ -833,11 +833,11 @@ mod rules {
         assert_eq!((status.state, status.next_try_ms), (PresenceState::SignedOff, None));
         assert_eq!(m.farewell(&at(S)), None);
         // The local recheck finds no sign-in: still signed off, no new line.
-        assert_eq!(m.next(Event::Due, at(61 * S)).action, Action::Attempt { v: 4 });
+        assert_eq!(m.next(Event::Due, at(61 * S)).action, Action::Attempt { v: PRESENCE_VERSION_SEAL });
         assert!(m.next(Event::NoSignIn, at(61 * S)).logs.is_empty());
         assert_eq!(state(&m, 61 * S), PresenceState::SignedOff);
         assert_eq!(m.next(Event::Woke, at(62 * S)).action, Action::Wait);
-        assert_eq!(m.next(Event::SignIn, at(70 * S)).action, Action::Attempt { v: 4 });
+        assert_eq!(m.next(Event::SignIn, at(70 * S)).action, Action::Attempt { v: PRESENCE_VERSION_SEAL });
         m.next(answer(2, Answer::Stored), at(70 * S));
         assert_eq!(state(&m, 70 * S), PresenceState::Publishing);
         assert!(m.farewell(&at(70 * S)).is_some(), "a goodbye is due again");
@@ -858,7 +858,7 @@ mod rules {
     #[test]
     fn a_sign_out_without_a_goodbye_is_signed_out() {
         let mut m = published();
-        assert_eq!(m.next(Event::Goodbye { stored: false }, at(S)).action, Action::Attempt { v: 4 });
+        assert_eq!(m.next(Event::Goodbye { stored: false }, at(S)).action, Action::Attempt { v: PRESENCE_VERSION_SEAL });
         m.next(Event::NoSignIn, at(S));
         assert_eq!(state(&m, S), PresenceState::SignedOut);
     }
