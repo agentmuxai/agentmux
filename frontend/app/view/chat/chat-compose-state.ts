@@ -71,9 +71,23 @@ export function actionsFor(conversation: ChatConversation, message: ChatMessage,
     return { reply: true, react: true, edit: own, remove: own || owner };
 }
 
+const [unfolded, setUnfolded] = createSignal<ReadonlySet<string>>(new Set<string>());
+
+/** A message from someone you blocked is folded until you ask to see it, and again when you say so. */
+export const isFolded = (message: ChatMessage): boolean => !!message.collapsed && !message.deleted && !unfolded().has(message.id);
+
+export function toggleFolded(id: string): void {
+    setUnfolded((ids) => {
+        const next = new Set(ids);
+        if (!next.delete(id)) next.add(id);
+        return next;
+    });
+}
+
 /** For tests: forgets everything. */
 export function resetComposeState(): void {
     setTargets({});
     setPanel(null);
     setErrors({});
+    setUnfolded(new Set<string>());
 }

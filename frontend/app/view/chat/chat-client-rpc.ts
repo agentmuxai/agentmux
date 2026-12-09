@@ -45,6 +45,7 @@ export function messageFromWire(wire: WireMessage, known: Map<string, ChatPrinci
         created: wire.created,
         edited: wire.edited ?? undefined,
         deleted: wire.deleted,
+        collapsed: wire.collapsed || undefined,
         state: wire.state,
         reactions: wire.reactions.map((r) => ({ emoji: r.emoji, by: reactionPeople(r.by, known) })),
         via: wire.via ?? undefined,

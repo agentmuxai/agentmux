@@ -9,7 +9,7 @@ import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 import { Button, ConfirmPanel, IconButton, TextInput } from "@/app/element/ui";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
-import { actionError, actionsFor, closeRowPanel, rowPanel, setActionError, startCompose, toggleRowPanel } from "./chat-compose-state";
+import { actionError, actionsFor, closeRowPanel, isFolded, rowPanel, setActionError, startCompose, toggleFolded, toggleRowPanel } from "./chat-compose-state";
 import { principalKeyOf, type ChatConversation, type ChatMessage, type ChatReaction } from "./chat-model";
 import { chatSelf, deleteMessage, jumpToMessage, messagesOf, setReaction, type SendResult } from "./chat-store";
 
@@ -19,12 +19,28 @@ export const QUICK_EMOJI = ["👍", "❤️", "😂", "🎉", "👀", "✅"] as 
 /** The first line of a message, for a quote or the composer's banner. */
 export function snippetOf(message: ChatMessage): string {
     if (message.deleted) return t("chat.timeline.deleted");
+    if (isFolded(message)) return t("chat.blocked.hidden");
     return message.body.split("\n").find((line) => line.trim()) ?? t("chat.actions.filesOnly");
 }
 
 export function authorLabel(message: ChatMessage): string {
     const self = chatSelf();
     return self && principalKeyOf(self) === principalKeyOf(message.author) ? t("chat.timeline.you") : message.author.name;
+}
+
+/** In place of a blocked sender's message, with the way to see it and to fold it again. */
+export function BlockedNotice(props: { message: ChatMessage }): JSX.Element {
+    const folded = () => isFolded(props.message);
+    return (
+        <div class="chat-blocked">
+            <Show when={folded()}>
+                <span>{t("chat.blocked.hidden")}</span>
+            </Show>
+            <Button tone="quiet" density="compact" onClick={() => toggleFolded(props.message.id)}>
+                {t(folded() ? "chat.blocked.show" : "chat.blocked.hide")}
+            </Button>
+        </div>
+    );
 }
 
 /** The message replied to, above the reply: a click shows it, reading older pages if it has to. */
