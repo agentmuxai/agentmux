@@ -15,6 +15,8 @@ vi.mock("@/app/view/accounts/AgentMuxConnectPanel", () => ({
     useMuxBusStatus: () => ({ connect, refresh, loading, status: () => ({ gateway: gatewayStatus() }) }),
 }));
 
+const [settings, setSettings] = createSignal<Record<string, unknown>>({});
+vi.mock("@/app/store/global", () => ({ settingsAtom: () => settings() }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { ConnectivityStatusCommand: vi.fn(async () => null) } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
@@ -44,6 +46,23 @@ describe("MuxBusIndicator", () => {
         expect(item.getAttribute("data-tip")).toContain("https://muxbus.staging.agentmux.ai");
         fireEvent.click(item);
         expect(connect).not.toHaveBeenCalled();
+    });
+
+    it("asks srv for the gateway on mount whatever the delivery state is, and again when the setting changes", async () => {
+        vi.useFakeTimers();
+        try {
+            acceptMuxbusDelivery({ state: "connected", since_ms: Date.now() });
+            render(() => <MuxBusIndicator />);
+            expect(refresh).toHaveBeenCalledTimes(1);
+            setSettings({ "cloud:gateway": "staging" });
+            await vi.advanceTimersByTimeAsync(700);
+            expect(refresh).toHaveBeenCalledTimes(2);
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(refresh.mock.calls.length).toBeGreaterThanOrEqual(3);
+        } finally {
+            vi.useRealTimers();
+            setSettings({});
+        }
     });
 
     it("keeps the sign-in words when the gateway is not production, and puts the gateway in the tip", () => {

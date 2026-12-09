@@ -11,8 +11,9 @@
  * restart (`@/app/view/accounts/muxbus-gateway`).
  */
 
-import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 
+import { settingsAtom } from "@/app/store/global";
 import { useMuxBusStatus } from "@/app/view/accounts/AgentMuxConnectPanel";
 import { gatewayNotice } from "@/app/view/accounts/muxbus-gateway";
 import { connectivity, connectivityCoversMuxbus } from "@/store/connectivity";
@@ -20,15 +21,35 @@ import { muxbusDelivery, muxbusIndicator } from "@/store/muxbus-delivery";
 
 /** How often the indicator re-reads the clock, for the reconnecting delay. */
 const INDICATOR_CLOCK_MS = 15_000;
+/** How often it asks srv which gateway is in use and whether a change waits for a restart. */
+const GATEWAY_POLL_MS = 60_000;
+/** After a change of the gateway setting, how long srv gets to note it before the item asks. */
+const GATEWAY_SETTLE_MS = 600;
 
 export function MuxBusIndicator(): JSX.Element {
     const muxbus = useMuxBusStatus();
     const [now, setNow] = createSignal(Date.now());
     onMount(() => {
-        if (muxbusDelivery() === null) void muxbus.refresh();
+        // Always: the gateway (`muxbus.status().gateway`) is read here, whatever the delivery state already says.
+        void muxbus.refresh();
         const timer = window.setInterval(() => setNow(Date.now()), INDICATOR_CLOCK_MS);
-        onCleanup(() => window.clearInterval(timer));
+        const poll = window.setInterval(() => void muxbus.refresh(), GATEWAY_POLL_MS);
+        onCleanup(() => {
+            window.clearInterval(timer);
+            window.clearInterval(poll);
+        });
     });
+    // A change of the gateway setting, from Settings or from an agent: the item says so without waiting for the poll.
+    createEffect(
+        on(
+            () => settingsAtom()?.["cloud:gateway"],
+            () => {
+                const settle = window.setTimeout(() => void muxbus.refresh(), GATEWAY_SETTLE_MS);
+                onCleanup(() => window.clearTimeout(settle));
+            },
+            { defer: true }
+        )
+    );
     const indicator = () => muxbusIndicator(muxbusDelivery(), now(), connectivityCoversMuxbus(connectivity(), now()));
     // What the item says: the delivery state's words when it has some, and always the gateway when it is not production.
     const item = () => {
