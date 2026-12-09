@@ -57,7 +57,7 @@ The system-CLI source stays the way an Omarchy card runs an agent. Changes:
 1. **Resolve through the account dispatcher** for `claude`, `codex` and `grok`: when `~/.local/state/omarchy/agent-accounts/bin/<cli>` exists, that is the command AgentMux starts, so the account the person selected in Omarchy's agents panel is the account that runs. If it does not exist, the CLI on `PATH`. (Build step 1 verifies that an agent AgentMux starts sees `PATH` the way a login shell does; if it does not, AgentMux names the dispatcher path directly.)
 2. **A capability check, not a version pin.** The first start of a system copy runs the harness's normal handshake (`initialize` for the protocol harnesses). If it succeeds, the copy is used whatever its version, and the existing version-changed notice reports a difference. If it fails, the card says "This version of <agent> is newer or older than AgentMux understands" and offers **"Use AgentMux's copy instead"**, which switches that agent to the managed source (the existing fallback path moved agents already use). It never refuses silently and never edits the person's install.
 3. **Hermes and OpenClaw** are runtimes in the person's home and may not be on `PATH`. For Hermes the system source looks at `PATH` first, then the home runtime that Omarchy's Hermes installer (`omarchy-install-hermes-cli`) sets up, whose location the build reads from that script and pins in the table. OpenClaw is not in beta (section 6).
-4. **AgentMux never installs or updates an Omarchy agent.** `omarchy update` owns them. If the CLI is missing the card says "Install it from Omarchy: `omarchy install ai cli <agent>`" with that line as a copy button; AgentMux does not run it (it needs `sudo`).
+4. **AgentMux never installs or updates an Omarchy agent.** `omarchy update` owns them. If the CLI is missing the card says "Install it from Omarchy: `omarchy install ai cli <agent>`" with that line as a copy button; AgentMux does not run it: installing is the person's step, and whether a password is asked is Omarchy's rule.
 
 ## 5. Signing in: use the sign-in the person already has (the missing piece)
 
@@ -130,16 +130,16 @@ The system-CLI source stays the way an Omarchy card runs an agent. Changes:
 **Two kinds, different effort.**
 
 1. **Omarchy's own local models (`omarchy models`), beta, for Pi and OpenCode.** AgentMux reads `agent-local/status.json` (read-only, capped) and lists each model whose `unit` is `active` as "Local on this computer: <recipe>" in the New Agent model choice for Pi and OpenCode. Starting such an agent runs `omarchy-models overlay <pi|opencode> <recipe>` and passes its three lines the way `omarchy agent --local-model` does (an extension and provider and model for Pi; the equivalent for OpenCode). AgentMux does not read the key file: the overlay refers to it and the harness reads it, as under Omarchy's own launcher. A model that is set up but stopped is listed greyed with "Start it in Omarchy: `omarchy models start <recipe>`"; AgentMux does not start containers. **Whether AgentMux's Pi and OpenCode harness commands accept those flags is not verified**; the build's first test on the Omarchy test machine decides, and if they do not, the fallback is a small AgentMux-owned provider entry written for the agent, still pointing at the same endpoint and key file.
-2. **Ollama and LM Studio, beta, no new code on the agent side.** AgentMux's existing model-endpoint feature already points a Claude Code agent at Ollama or LM Studio through environment variables. The new part is only discovery: a read-only probe of `127.0.0.1:11434` (`/api/tags`) and `127.0.0.1:1234` (`/v1/models`), run when the picker opens, to list what is installed there as the same "Local on this computer" choices. The endpoint must be loopback; nothing else is probed.
+2. **Ollama and LM Studio, beta, for Claude Code, Pi and OpenCode.** AgentMux's model-endpoint feature points a Claude Code agent at Ollama or LM Studio through environment variables. Pi and OpenCode read a server only from their own config, so AgentMux writes it before the agent starts: a Pi folder of the agent's own, or OpenCode's config in the process environment. The shared part is discovery: a read-only probe of `127.0.0.1:11434` (`/api/tags`) and `127.0.0.1:1234` (`/v1/models`), run when the picker opens, to list what is installed there as the same "Local on this computer" choices. The endpoint must be loopback; nothing else is probed.
 3. **After beta:** a paired machine's or a Tailscale-shared model (`network.json`), the DGX Spark pairing, image, video, music and voice models (Omarchy has other apps for those), and any local model for Codex, Grok or Hermes. Those need an endpoint-and-key form AgentMux does not have; they are listed so nobody expects them in beta.
 
 Local-model agents cost the person nothing: AgentMux shows "Local" and no price, consistent with the existing Local tag.
 
 ## 9. Skills, the Omarchy skill and the look (item 5)
 
-- **Skills.** Already done for host agents: the Omarchy skills reach an agent as read-only skills named `omarchy:<name>`, and an agent's own wins. **No change**, except a small one in beta: the agent's Skills list marks them "From Omarchy" (a label, so a person can tell them from their own).
+- **Skills.** Already done for host agents: the Omarchy skills reach an agent as read-only skills named `omarchy:<name>`, and an agent's own wins. **No change.** A "From Omarchy" label is not in beta: no screen lists an agent's skills.
 - **Container agents get no Omarchy skills, AGENTS.md or card.** The `omarchy` skill instructs editing `~/.config` and running privileged commands on the host; a container agent has neither the files nor, by design, the right. This is **D4**, and the picker simply does not show the group in a container workspace.
-- **A safety line.** The `omarchy` skill tells an agent to use `sudo` or `pkexec`. AgentMux does not change that; an agent run from an Omarchy card runs with the same permission mode as any host agent, and the skill's privileged steps pass through the permission prompt the person already has. The build adds one test that an Omarchy-card agent's permission mode is the person's setting and not a bypass.
+- **A safety line (what happens today).** The `omarchy` skill tells an agent to use `sudo` or `pkexec`. AgentMux adds no step of its own for these. An agent run from an Omarchy card has the permission mode of any host agent, which by default is Bypass: AgentMux does not ask before a command. A password asked by the system is then the only check, and some of Omarchy's own helpers ask for none from the local desktop session. A person who wants to be asked first picks a permission mode that asks.
 - **The theme.** The look is the themes spec's and the visual-controls work's (#49305, #49306 and the follow-ups). This spec adds no colour, shape or token. The Omarchy picker group inherits the skin; the only visual change here is the preselected card's focus ring, which uses the existing focus token.
 
 ## 10. Beta scope and what is after
@@ -151,8 +151,7 @@ Local-model agents cost the person nothing: AgentMux shows "Local" and no price,
 4. Preselect the default; the first-run button (section 6.1).
 5. Hermes card and system source, when #49676 merges; Antigravity if the probe says ACP (D2).
 6. Local models: Omarchy's models for Pi and OpenCode, and the Ollama and LM Studio discovery (section 8).
-7. A "From Omarchy" label on Omarchy skills.
-8. The tests in section 11 and the user docs page.
+7. The tests in section 11 and the user docs page.
 
 **After beta:** the manifest-added gap agents; OpenClaw and its gateway; the harnesses for Crush, Amp, Devin, MiniMax Code, Ori, Freebuff; paired-machine models; image and voice models; importing Omarchy skills into AgentMux's own skill store; a way to launch an Omarchy agent from outside AgentMux.
 
@@ -160,7 +159,7 @@ Local-model agents cost the person nothing: AgentMux shows "Local" and no price,
 
 ## 11. Tests
 
-**Unit and component (CI, no Omarchy needed):** the version reader (folder names, `omarchy-dev`, odd, missing); the data file against the Rust and frontend tables (a parity test, as the harness list has); `status.json` parsing with hostile input (oversized, wrong types, unknown `unit`); the dispatcher resolution with a temporary home; the handshake-failure card; the preselection (default present, absent, not installed); the permission-mode test of section 9.
+**Unit and component (CI, no Omarchy needed):** the version reader (folder names, `omarchy-dev`, odd, missing); the data file against the Rust and frontend tables (a parity test, as the harness list has); `status.json` parsing with hostile input (oversized, wrong types, unknown `unit`); the dispatcher resolution with a temporary home; the handshake-failure card; the preselection (default present, absent, not installed).
 
 **On a real Omarchy (a fresh Omarchy install on a Linux test machine and a clean Omarchy virtual machine on a Windows host, the same script on both):**
 1. Fresh Omarchy; install AgentMux from the pacman repository or the package; open it. Pass: the group shows, the version is right, no default shows "Choose a default".
