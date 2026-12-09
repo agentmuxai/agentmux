@@ -81,6 +81,9 @@ ViewerRevokeCommand {"device_id":"d2"}
       "MuxBus sign-in"
     <div data-stand="MuxBusSignIn">
     <h3 data-stand="SectionHeader">
+      "AgentMux Cloud gateway"
+    <div data-stand="CloudGateway">
+    <h3 data-stand="SectionHeader">
       "Cloud presence"
     <div data-stand="CloudPresence">
     <h3 data-stand="SectionHeader">
@@ -159,6 +162,9 @@ store.set [{"device_id":"d1","device_name":"Pixel 9","created_ms":1799992800000,
     <h3 data-stand="SectionHeader">
       "MuxBus sign-in"
     <div data-stand="MuxBusSignIn">
+    <h3 data-stand="SectionHeader">
+      "AgentMux Cloud gateway"
+    <div data-stand="CloudGateway">
     <h3 data-stand="SectionHeader">
       "Cloud presence"
     <div data-stand="CloudPresence">
@@ -241,6 +247,9 @@ ViewerRevokeCommand {"device_id":"d1"}
       "MuxBus sign-in"
     <div data-stand="MuxBusSignIn">
     <h3 data-stand="SectionHeader">
+      "AgentMux Cloud gateway"
+    <div data-stand="CloudGateway">
+    <h3 data-stand="SectionHeader">
       "Cloud presence"
     <div data-stand="CloudPresence">
     <h3 data-stand="SectionHeader">
@@ -322,6 +331,9 @@ ViewerRevokeCommand {"device_id":"d1"}
       "MuxBus sign-in"
     <div data-stand="MuxBusSignIn">
     <h3 data-stand="SectionHeader">
+      "AgentMux Cloud gateway"
+    <div data-stand="CloudGateway">
+    <h3 data-stand="SectionHeader">
       "Cloud presence"
     <div data-stand="CloudPresence">
     <h3 data-stand="SectionHeader">
@@ -387,6 +399,9 @@ store.set [{"device_id":"d3","device_name":"Old phone","created_ms":179999970000
     <h3 data-stand="SectionHeader">
       "MuxBus sign-in"
     <div data-stand="MuxBusSignIn">
+    <h3 data-stand="SectionHeader">
+      "AgentMux Cloud gateway"
+    <div data-stand="CloudGateway">
     <h3 data-stand="SectionHeader">
       "Cloud presence"
     <div data-stand="CloudPresence">
