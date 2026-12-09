@@ -9,7 +9,7 @@ use crate::backend::jobs::app_events::{self, name};
 fn peer(id: &str, host: &str, os: &str) -> LanInstance {
     serde_json::from_value(json!({
         "instance_id": id, "hostname": host, "version": "0.60.66", "os": os,
-        "address": "peer.example", "port": 29700, "agents": [],
+        "address": "peer.example", "port": 29700, "agents": [], "first_seen": 1, "last_seen": 1, "other_ttl_secs": 120,
     }))
     .unwrap()
 }
