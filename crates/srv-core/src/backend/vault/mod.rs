@@ -914,7 +914,7 @@ pub fn link_ids(store: &Store, ids: &[&str]) -> Result<std::collections::HashMap
 
 /// The entry a link id names, if it still exists.
 pub fn entry_of_link(store: &Store, link_id: &str) -> Result<Option<String>, String> {
-    store.vault_entry_of_link(link_id).map_err(|e| e.to_string())
+    store.vault_open_entry_of_link(link_id).map_err(|e| e.to_string())
 }
 
 /// Every entry for the pane, and why the values couldn't be opened if they

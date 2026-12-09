@@ -637,6 +637,18 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         Ok(conn
             .query_row(
+                "SELECT l.entry_id FROM (SELECT entry_id, link_id FROM db_vault_link_ids UNION ALL SELECT entry_id, link_id FROM db_vault_link_aliases) l JOIN db_vault_entries e ON e.id = l.entry_id WHERE l.link_id = ?1",
+                params![link_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// The entry a link id opens: one that exists and is not archived.
+    pub fn vault_open_entry_of_link(&self, link_id: &str) -> Result<Option<String>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(
                 "SELECT l.entry_id FROM (SELECT entry_id, link_id FROM db_vault_link_ids UNION ALL SELECT entry_id, link_id FROM db_vault_link_aliases) l JOIN db_vault_entries e ON e.id = l.entry_id WHERE l.link_id = ?1 AND e.id NOT IN (SELECT entry_id FROM db_vault_archived)",
                 params![link_id],
                 |r| r.get(0),

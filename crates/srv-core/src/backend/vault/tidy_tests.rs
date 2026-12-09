@@ -66,6 +66,8 @@ fn an_archived_entry_leaves_every_list_and_use_and_keeps_its_value_for_a_restore
     assert!(super::list_for_pane(&s).unwrap().0.iter().all(|e| e.id != id), "the pane's list");
     assert!(signins::offered_for(&s, "personal", &origin).unwrap().is_empty(), "no sign-in offers it");
     assert!(super::entry_of_link(&s, &link).unwrap().is_none(), "its link opens nothing");
+    assert_eq!(s.vault_entry_of_link(&link).unwrap().as_deref(), Some(id.as_str()), "sync still finds the entry a record names, so a record for it is not taken for a new one");
+    assert!(s.vault_get_any(&id).unwrap().is_some());
     assert_eq!(list(&s).unwrap().iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), [id.as_str()], "Recently archived has it");
 
     let label = restore(&s, &id).unwrap();
