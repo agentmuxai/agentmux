@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Sets the Microsoft Store listing's images from files in this repository, on the draft submission the release's
+// Sets the Microsoft Store listing's images, and its description text (<dir>/<language>.json), from files in this repository, on the draft submission the release's
 // Store job has just made (.github/workflows/release-core.yml, job ms-store). `msstore` can't do it: its update commands
 // replace the submission's JSON but never upload an image file, and it bundles images only inside `publish`.
 //
@@ -116,6 +116,62 @@ export function validateAssets(assets, read = readFileSync) {
         if (n > limit) problems.push(`${key}: ${n} files, the Store takes at most ${limit}`);
     }
     return problems;
+}
+
+// The listing text this script sets, from <dir>/<listing language>.json (for example en-us.json). Limits are the Store's
+// ("Description": 10,000 characters; "Short description": 1,000).
+export const TEXT_FIELDS = { description: 10000, shortDescription: 1000 };
+
+/** The listing text files, <dir>/<language>.json: [{language, fields}]. Throws on a field it does not set, or one that is empty, not text or too long. */
+export function collectText(dir) {
+    const texts = [];
+    const problems = [];
+    for (const name of readdirSync(dir).sort()) {
+        if (name.startsWith(".") || !/\.json$/i.test(name) || !statSync(join(dir, name)).isFile()) continue;
+        const language = name.replace(/\.json$/i, "");
+        let data;
+        try {
+            data = JSON.parse(readFileSync(join(dir, name), "utf8"));
+        } catch (err) {
+            problems.push(`${name}: not JSON (${err.message})`);
+            continue;
+        }
+        const fields = {};
+        for (const [field, value] of Object.entries(data ?? {})) {
+            if (!(field in TEXT_FIELDS)) problems.push(`${name}: "${field}" is not a field this script sets (${Object.keys(TEXT_FIELDS).join(", ")})`);
+            else if (typeof value !== "string" || value.trim() === "") problems.push(`${name}: "${field}" must be text that is not empty`);
+            else if ([...value].length > TEXT_FIELDS[field]) problems.push(`${name}: "${field}" is ${[...value].length} characters, the Store takes ${TEXT_FIELDS[field]}`);
+            else fields[field] = value.trim();
+        }
+        if (Object.keys(fields).length) texts.push({ language, fields });
+    }
+    if (problems.length) throw new Error(problems.join("\n"));
+    return texts;
+}
+
+/**
+ * The submission with the listing text set. A text that is the same as the draft's is left alone. `shortDescription` is set only
+ * when the draft's listing already has that field (the API takes it for some product types only): otherwise it is reported as
+ * skipped. Returns {submission, lines}. The input is not changed.
+ */
+export function applyText(submission, texts) {
+    const next = structuredClone(submission);
+    const lines = [];
+    for (const { language, fields } of texts) {
+        const key = findListingKey(next, language);
+        const base = (next.listings[key].baseListing ??= {});
+        for (const [field, value] of Object.entries(fields)) {
+            if (field === "shortDescription" && !(field in base)) {
+                lines.push(`${key} ${field}: skipped, the draft's listing has no such field`);
+            } else if (base[field] === value) {
+                lines.push(`${key} ${field}: already this text`);
+            } else {
+                base[field] = value;
+                lines.push(`${key} ${field}: set (${[...value].length} characters)`);
+            }
+        }
+    }
+    return { submission: next, lines };
 }
 
 /** The name an image has inside the upload ZIP (and in the submission's fileName). */
@@ -342,11 +398,13 @@ export async function main(argv, env) {
     const assets = collectAssets(opts.dir);
     const problems = validateAssets(assets);
     if (problems.length) throw new Error(`the images cannot be sent:\n  ${problems.join("\n  ")}`);
-    if (assets.length === 0) {
-        console.log("No image files: nothing to set.");
+    const texts = collectText(opts.dir);
+    if (assets.length === 0 && texts.length === 0) {
+        console.log("No image or text files: nothing to set.");
         return;
     }
-    console.log(`${assets.length} image file(s): ${assets.map((a) => `${a.language}/${a.imageType}/${a.file}`).join(", ")}`);
+    if (assets.length) console.log(`${assets.length} image file(s): ${assets.map((a) => `${a.language}/${a.imageType}/${a.file}`).join(", ")}`);
+    if (texts.length) console.log(`listing text: ${texts.map((t) => `${t.language}: ${Object.keys(t.fields).join(", ")}`).join("; ")}`);
     if (opts.dryRun) {
         console.log("--dry-run: the files are fine; nothing was sent.");
         return;
@@ -372,20 +430,24 @@ export async function main(argv, env) {
     });
 
     const changed = applyImages(submission, assets);
-    changed.lines.forEach((l) => console.log(l));
-    await store(token, "PUT", `${appId}/submissions/${pendingId}`, changed.submission);
-    const zip = buildZip([...files, ...changed.entries.map((e) => ({ name: e.name, data: readFileSync(e.path) }))]);
-    await failOn(
-        await fetch(submission.fileUploadUrl, { method: "PUT", headers: { "x-ms-blob-type": "BlockBlob" }, body: zip }),
-        "uploading the ZIP",
-    );
-    console.log(`Uploaded ${files.length} package file(s) and ${changed.entries.length} image(s) (${zip.length} bytes).`);
+    const worded = applyText(changed.submission, texts);
+    [...changed.lines, ...worded.lines].forEach((l) => console.log(l));
+    await store(token, "PUT", `${appId}/submissions/${pendingId}`, worded.submission);
+    const uploads = [...files, ...changed.entries.map((e) => ({ name: e.name, data: readFileSync(e.path) }))];
+    if (uploads.length) {
+        const zip = buildZip(uploads);
+        await failOn(
+            await fetch(submission.fileUploadUrl, { method: "PUT", headers: { "x-ms-blob-type": "BlockBlob" }, body: zip }),
+            "uploading the ZIP",
+        );
+        console.log(`Uploaded ${files.length} package file(s) and ${changed.entries.length} image(s) (${zip.length} bytes).`);
+    }
 
-    let line = "Microsoft Store listing images are set on the draft in Partner Center: check it there and send it.";
+    let line = "Microsoft Store listing images and text are set on the draft in Partner Center: check it there and send it.";
     if (opts.commit) {
         await store(token, "POST", `${appId}/submissions/${pendingId}/commit`);
         const status = await waitForCommit(token, appId, pendingId);
-        line = `Microsoft Store: the package and the listing images were sent to certification (status ${status}).`;
+        line = `Microsoft Store: the package and the listing images and text were sent to certification (status ${status}).`;
         if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, "sent=true\n");
     }
     console.log(line);
