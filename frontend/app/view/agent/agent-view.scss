@@ -39,6 +39,7 @@
 @use "styles/shell-node";
 @use "styles/picker-fade";
 @use "styles/btw";
+@use "styles/selectable";
 
 // Wrapper stack for the pane-level tab strip (AgentPaneChrome, agent-view.tsx):
 // strip on top, content region filling the remainder. Owned by chrome, not

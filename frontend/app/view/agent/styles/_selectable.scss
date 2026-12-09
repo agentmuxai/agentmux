@@ -1,0 +1,34 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The agent pane is `user-select: none` (agent-view.scss), so a click on a row or a drag on a handle never selects. Its
+// cards, panels, banners and notices hold words a person copies (a URL, an id, a path, an error, a version): they opt in
+// here, in one place, with the shared mixin (element/_selectable.scss). Buttons, summaries and drag handles inside stay
+// unselectable, and any child rule that sets `user-select: none` on its own element still wins.
+// Pinned by element/selectable-text.test.ts: a new card root is added to this list and to that test.
+
+@use "../../../element/selectable";
+
+.agent-view {
+    .agent-request-stack,
+    .pane-request-dock,
+    .vault-request-card,
+    .agent-question-panel,
+    .agent-decision-panel,
+    .jekt-needs-you-card,
+    .endpoint-notice-card,
+    .agent-notice-card,
+    .agent-spend-card,
+    .agent-disconnected-banner,
+    .agent-remote-banner,
+    .fork-provider-fallback-banner,
+    .agent-model-undone,
+    .agent-api-retry,
+    .agent-away-digest,
+    .btw-overlay,
+    .bg-sessions,
+    .in-app-login-hint,
+    .in-app-login-waiting {
+        @include selectable.selectable-text;
+    }
+}
