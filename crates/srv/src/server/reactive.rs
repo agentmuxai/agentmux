@@ -263,6 +263,9 @@ pub(super) async fn verify_lan_signature(state: &AppState, req: &mut InjectionRe
         );
     if !verified { tracing::warn!(agent_id = %claimed, fresh = within_freshness_window, "LAN jekt signature did not verify"); }
     req.lan_verified = Some(verified);
+    if verified {
+        req.lan_signer_key = Some(observed_key.clone()); // the key a Jekt v2 envelope in the message is checked with
+    }
     lan_v2::claim_uid(state, req, &claimed, &observed_key).await;
 }
 
@@ -572,6 +575,7 @@ async fn admit(
     super::lan_gate::jekt::late(state, auth_via, req).await?; // which install it came from, and whether this machine takes this of it
     verify_cross_channel_signature(state, req);
     lan_v2::log_receipt(req);
+    open_envelope(req)?; // a Jekt v2 envelope in the text is checked and unwrapped before anything else reads the text
     let mut replay = replay::reserve(req, now_unix_secs());
     if let Some(answer) = super::quiet_remote::intercept(state, req, &mut replay).await { return Err(answer); } // a quiet note is answered, never delivered
     req.route_unsigned_target();
@@ -597,6 +601,47 @@ async fn admit(
 
     super::jekt_files::prepare(req).await;
     Ok(replay)
+}
+
+/// A message whose text is a Jekt v2 envelope (`backend::jekt_v2`): checked against the key the LAN signature was proved with,
+/// then replaced by the envelope's words, with what the envelope's signature proves kept on the request for the marker. A
+/// message with no key to check against is unwrapped to its words and stays version 1. One that fails a check is refused.
+fn open_envelope(req: &mut InjectionRequest) -> Result<(), serde_json::Value> {
+    use crate::backend::jekt_v2::{self, Expect, Inbound};
+    if !req.message.starts_with(jekt_v2::PREFIX) {
+        return Ok(());
+    }
+    let key = req.lan_signer_key.take().filter(|_| req.delivery_tier.as_deref() == Some("lan") && req.lan_verified == Some(true));
+    let msgid = req.request_id.clone().unwrap_or_default();
+    let source = req.source_agent.clone().unwrap_or_default();
+    let expect = Expect { msgid: &msgid, source: &source, target: &req.target_agent, key: key.as_deref(), now: now_unix_secs(), window_secs: LAN_SIG_MAX_AGE_SECS };
+    match jekt_v2::open(&req.message, &expect) {
+        Inbound::Plain => Ok(()),
+        Inbound::Unsigned(text) => {
+            req.message = text;
+            Ok(())
+        }
+        Inbound::V2 { text, delivery } => {
+            req.message = text;
+            req.priority = Some(delivery.priority.to_string());
+            if delivery.reply == "none" {
+                req.reply = Some("none".to_string());
+            }
+            req.v2 = Some(delivery);
+            Ok(())
+        }
+        Inbound::Refused(why) => {
+            tracing::warn!(target = %req.target_agent, source = %source, code = why.code(), "Jekt v2 message refused");
+            Err(serde_json::json!({
+                "success": false,
+                "refused": true,
+                "refused_reason": format!("jekt_v2_{}", why.code()),
+                "request_id": msgid,
+                "error": format!("refused: the message is a Jekt v2 envelope that did not check out ({})", why.code()),
+                "timestamp": agentmux_common::time::now_ms_u64(),
+            }))
+        }
+    }
 }
 
 /// Echo a locally delivered jekt into the sender's own pane, as every
@@ -773,6 +818,7 @@ pub(super) async fn handle_reactive_agent(
             let mut value = serde_json::to_value(&agent).unwrap_or_default();
             if let Some(obj) = value.as_object_mut() {
                 obj.insert("jekt_features".into(), json!([agentmux_common::jekt_files::FEATURE]));
+                obj.insert("jekt_versions".into(), json!(crate::backend::jekt_v2::VERSIONS));
             }
             if let Ok(Some(pubkey)) = state.mstore.agent_lan_public_key_load(id) {
                 if let Some(obj) = value.as_object_mut() {
@@ -797,7 +843,7 @@ pub(super) async fn handle_reactive_agent(
             let mstore = state.mstore.clone();
             let name = id.to_string();
             if tokio::task::spawn_blocking(move || defined_here(&mstore, &name)).await.ok().flatten().is_some() {
-                return Json(json!({ "agent_id": id, "stopped": true, "jekt_features": [agentmux_common::jekt_files::FEATURE] })).into_response();
+                return Json(json!({ "agent_id": id, "stopped": true, "jekt_features": [agentmux_common::jekt_files::FEATURE], "jekt_versions": crate::backend::jekt_v2::VERSIONS })).into_response();
             }
             (StatusCode::NOT_FOUND, Json(json!({"error": "agent not found"}))).into_response()
         }

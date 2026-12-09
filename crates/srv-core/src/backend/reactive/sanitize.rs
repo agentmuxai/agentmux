@@ -761,6 +761,61 @@ pub fn wrap_jekt_message_full(
     person: Option<&super::types::LanPerson>,
     chat: Option<&super::types::ChatVia>,
 ) -> String {
+    wrap_jekt_message_v2_full(
+        msg,
+        source_agent,
+        target_agent,
+        effective_tier,
+        delivery_tier,
+        sig_verified,
+        reagent_verified,
+        reagent_expired,
+        lan_verified,
+        channel_verified,
+        wan_instance,
+        wan_failed,
+        requires_stop,
+        msg_id,
+        priority,
+        held_sent_at_ms,
+        files,
+        reply_none,
+        scheduler,
+        unproven,
+        person,
+        chat,
+        None,
+    )
+}
+
+/// [`wrap_jekt_message_full`] for a message that may have been a Jekt v2 envelope: `v2` is what its checked signature proved. With it the marker
+/// says `V=2` and shows `KIND=` and `EXPIRES=`, and takes `REPLY` and `PRIORITY` from it; with `None` it is the version 1 marker.
+#[allow(clippy::too_many_arguments)]
+pub fn wrap_jekt_message_v2_full(
+    msg: &str,
+    source_agent: Option<&str>,
+    target_agent: &str,
+    effective_tier: &str,
+    delivery_tier: &str,
+    sig_verified: Option<bool>,
+    reagent_verified: Option<bool>,
+    reagent_expired: bool,
+    lan_verified: Option<bool>,
+    channel_verified: Option<bool>,
+    wan_instance: Option<&super::types::WanInstanceInfo>,
+    wan_failed: bool,
+    requires_stop: bool,
+    msg_id: &str,
+    priority: &str,
+    held_sent_at_ms: Option<i64>,
+    files: Option<&super::types::FilesDelivery>,
+    reply_none: bool,
+    scheduler: Option<&super::types::SchedulerFire>,
+    unproven: bool,
+    person: Option<&super::types::LanPerson>,
+    chat: Option<&super::types::ChatVia>,
+    v2: Option<&crate::backend::jekt_v2::Delivery>,
+) -> String {
     let now_secs = agentmux_common::time::now_secs_u64();
     // A held message shows when it was sent, and how long it waited — never
     // the replay time as if it were current (durable jekt spec §2.4).
@@ -778,7 +833,7 @@ pub fn wrap_jekt_message_full(
     let (from, from_is_agent) = sender_marker(source_agent, delivery_tier, reagent_verified, unproven);
     let target_agent = marker_field(target_agent);
     let msg_id = marker_field(msg_id);
-    let priority = marker_priority(priority);
+    let priority = marker_priority(v2.map_or(priority, |d| d.priority));
     let delivery_tier = marker_field(delivery_tier);
     let delivery_tier = delivery_tier.as_str();
     let msg = neutralize_file_lists(&neutralize_markers(msg));
@@ -820,11 +875,19 @@ pub fn wrap_jekt_message_full(
     let files_field = files.map(|f| format!(" FILES={}", f.delivered)).unwrap_or_default();
     // The reply expectation is always stated (Jekt v2 draft 4.3): `none` when the sender asked for no reply (a reply would
     // only start a turn, and srv refuses one), `optional` when it stated nothing.
-    let reply_field = if reply_none { " REPLY=none" } else { " REPLY=optional" };
+    let reply_field = match v2 {
+        Some(d) => format!(" REPLY={}", d.reply),
+        None if reply_none => " REPLY=none".to_string(),
+        None => " REPLY=optional".to_string(),
+    };
+    // What a checked envelope proved, before the reply expectation (draft 4.1): its kind, and when it stops being deliverable.
+    let kind_field = v2.map(|d| format!(" KIND={}", d.kind)).unwrap_or_default();
+    let expires_field = v2.and_then(|d| d.expires).map(|at| format!(" EXPIRES={at}")).unwrap_or_default();
+    let version = if v2.is_some() { 2 } else { MARKER_VERSION };
     let files_text = files.map(|f| format!("\n{}", f.text)).unwrap_or_default();
 
     let structured_tag = format!(
-        "[JEKT:V={MARKER_VERSION} FROM={from} TO={target_agent} TIER={effective_tier} DELIVERY={delivery_tier}{held_field} TRUST={trust}{person_field}{job_field}{chat_field}{instance_field}{sig_field}{escalate_field}{files_field}{reply_field} MSGID={msg_id} PRIORITY={priority} TS={ts_secs}]"
+        "[JEKT:V={version} FROM={from} TO={target_agent} TIER={effective_tier} DELIVERY={delivery_tier}{held_field} TRUST={trust}{person_field}{job_field}{chat_field}{instance_field}{sig_field}{escalate_field}{files_field}{kind_field}{reply_field}{expires_field} MSGID={msg_id} PRIORITY={priority} TS={ts_secs}]"
     );
 
     let sensitive_warning = sensitive_warning(effective_tier == "sensitive", requires_stop, scheduler.is_some());
