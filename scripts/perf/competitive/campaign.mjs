@@ -8,7 +8,7 @@
 //   node scripts/perf/competitive/campaign.mjs --product agentmux --portable <build folder> --host <id> --hosts <hosts.json> --out <results folder> [--first 1] [--cold 0] [--warm 10] [--memory 1] [--states S0] [--cap-minutes 45]
 //   node scripts/perf/competitive/campaign.mjs --product hermes-desktop [--exe <program>] --host <id> --hosts <hosts.json> --out <results folder> ...
 //
-// A product's own terms gate (products.json) decides whether it may run. Cold launches need the host's `coldCommand` (a restore or reboot step set by its custodian).
+// A product's own terms gate (products.json) decides whether it may run. Cold launches need the host's `coldCommand` (a restore or reboot step set by its custodian); the runner runs it, after the quiet check.
 // Spec: docs/specs/SPEC_COMPETITIVE_BENCHMARK_MEMORY_AND_LOAD_TIME_2026_12_07.md sections 4, 6.
 
 import { execFileSync } from "node:child_process";
@@ -77,7 +77,6 @@ async function main() {
     const ctx = { ...(a.portable ? { portable: a.portable } : {}), ...(a.exe ? { exe: a.exe } : {}), home, evidenceRoot: join(a.out, "evidence") };
     const base = { driver, adapter, product, host, harness, profile: "stage1", ctx };
     const make = async ({ kind, seq }) => {
-        if (kind === "cold") await driver.prepareCold(host);
         if (kind === "memory") return runMemory({ ...base, seq, states: a.states });
         return runLaunch({ ...base, kind, seq, ctx: { ...ctx, fresh: kind === "first" } });
     };
