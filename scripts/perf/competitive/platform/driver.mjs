@@ -20,7 +20,7 @@ export const DRIVER_METHODS = {
     disarm: "stop that watcher and remove what it left; harmless when it was never armed",
     firstWindow: "resolve with the time the first visible window with a client area appears among the given pids, or null at the timeout",
     firstContent: "resolve with the time that window first shows something other than its first frame (screen capture), or null at the timeout",
-    firstEcho: "type a marker character at a steady rate into the window and resolve with the time one is first drawn in the input region, or null",
+    firstEcho: "once the window has settled, prove by typing into it that it answers, and resolve with the time it was ready for that input, or null",
     terminate: "end the given pids, children first, and resolve when none is left",
 };
 

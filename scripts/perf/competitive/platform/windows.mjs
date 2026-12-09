@@ -41,12 +41,15 @@ const SNAPSHOT = `Get-CimInstance Win32_Process | ForEach-Object {
   [pscustomobject]@{ pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = $_.Name; exe = $_.ExecutablePath; startedAt = $made }
 } | ConvertTo-Json -Compress`;
 
-/** Every process with the private working set of each, from one process start: a sample is one read instead of two. */
-const SNAPSHOT_WITH_MEMORY = `$perf = @{}
-Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | ForEach-Object { $perf[[int]$_.IDProcess] = [double]$_.WorkingSetPrivate }
+/**
+ * Every process with the private working set of each, and its committed private memory (which the system's trimming of an idle
+ * process does not change), from one process start: a sample is one read instead of two.
+ */
+const SNAPSHOT_WITH_MEMORY = `$perf = @{}; $commit = @{}
+Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | ForEach-Object { $perf[[int]$_.IDProcess] = [double]$_.WorkingSetPrivate; $commit[[int]$_.IDProcess] = [double]$_.PrivateBytes }
 Get-CimInstance Win32_Process | ForEach-Object {
   $made = 0; if ($_.CreationDate) { $made = [DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds() }
-  [pscustomobject]@{ pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = $_.Name; exe = $_.ExecutablePath; startedAt = $made; privateBytes = $perf[[int]$_.ProcessId] }
+  [pscustomobject]@{ pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = $_.Name; exe = $_.ExecutablePath; startedAt = $made; privateBytes = $perf[[int]$_.ProcessId]; commitBytes = $commit[[int]$_.ProcessId] }
 } | ConvertTo-Json -Compress`;
 
 const memoryQuery = (pids) =>
@@ -139,6 +142,7 @@ export function createWindowsDriver({ exec = execProgram, now = () => Date.now()
         firstWindow: (options) => watcher.firstWindow(options),
         firstContent: (options) => watcher.firstContent(options),
         firstEcho: (options) => watcher.firstEcho(options),
+        echoNote: () => watcher.echoNote(),
 
         /** Asks the windows of the given processes to close, and waits up to `waitMs` for the processes to leave; true when they did. */
         async quit(pids, waitMs = 15000) {

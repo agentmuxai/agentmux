@@ -140,6 +140,8 @@ export async function runLaunch(opts) {
                 const t1 = await driver.firstWindow(watch);
                 const t2 = t1 == null ? null : await driver.firstContent({ ...watch, t1 });
                 const t3 = t2 == null ? null : await driver.firstEcho({ ...watch, t1 });
+                const note = t2 == null ? null : driver.echoNote?.();
+                if (note) run.notes.push(note);
                 return { t1, t2, t3 };
             })(),
             adapter.ready(ctx, s.launched, { pids: s.pids, timeoutMs }),
@@ -238,6 +240,7 @@ export async function runMemory(opts) {
             if (until) await until;
             run.states[name] = { samples: r.samples, processCount: r.processCount };
             run.notes.push(`${name} tree at the last sample: ${r.tree}`);
+            if (r.commit != null) run.notes.push(`${name} committed private memory, median: ${Math.round(r.commit / 2 ** 20)} MiB (unlike the working set, the system's trimming does not change it)`);
             gaps += r.partials;
         }
     }).finally(() => driver.disarm());
