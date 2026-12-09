@@ -152,6 +152,14 @@ describe("collectText", () => {
         });
         expect(collectText(root)).toEqual([{ language: "en-us", fields: { description: "Long text.", shortDescription: "Short." } }]);
     });
+    it("reads a features list and checks its lines and count", () => {
+        const ok = collectText(tree({ "en-us.json": JSON.stringify({ features: [" One. ", "Two."] }) }));
+        expect(ok).toEqual([{ language: "en-us", fields: { features: ["One.", "Two."] } }]);
+        expect(() => collectText(tree({ "en-us.json": JSON.stringify({ features: "no" }) }))).toThrow(/list of text lines/);
+        expect(() => collectText(tree({ "en-us.json": JSON.stringify({ features: ["a", " "] }) }))).toThrow(/list of text lines/);
+        expect(() => collectText(tree({ "en-us.json": JSON.stringify({ features: Array(21).fill("a") }) }))).toThrow(/21 lines, the Store takes 20/);
+        expect(() => collectText(tree({ "en-us.json": JSON.stringify({ features: ["x".repeat(201)] }) }))).toThrow(/over 200 characters/);
+    });
     it("is empty when there is no text file", () => {
         expect(collectText(tree({ "README.md": "x" }))).toEqual([]);
     });
@@ -182,6 +190,13 @@ describe("applyText", () => {
         const { submission: after, lines } = applyText(s, t({ description: "new", shortDescription: "short" }));
         expect(after.listings["en-US"].baseListing).toEqual({ description: "new" });
         expect(lines[1]).toMatch(/shortDescription: skipped/);
+    });
+    it("replaces the features list and leaves it when it is already the same", () => {
+        const s = { listings: { "en-US": { baseListing: { features: ["old"] } } } };
+        const { submission: after, lines } = applyText(s, t({ features: ["a", "b"] }));
+        expect(after.listings["en-US"].baseListing.features).toEqual(["a", "b"]);
+        expect(lines).toEqual(["en-US features: set (2 lines)"]);
+        expect(applyText(after, t({ features: ["a", "b"] })).lines).toEqual(["en-US features: already these 2 lines"]);
     });
     it("stops when the submission has no listing in that language", () => {
         expect(() => applyText(submission(), t({ description: "x" }, "fr-fr"))).toThrow(/no "fr-fr" listing/);
