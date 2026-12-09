@@ -21,8 +21,9 @@ vi.mock("@/app/util/menu-position", () => ({
         style: { position: "fixed", left: "0px", top: "0px" },
     })),
 }));
+const hostName = vi.hoisted(() => ({ value: "narko" }));
 vi.mock("@/store/global", () => ({
-    getHostName: () => "narko",
+    getHostName: () => hostName.value,
     getApi: () => ({
         getAuthKey: () => "k",
         // The real CEF mapping, over the IPC mock below.
@@ -416,6 +417,22 @@ describe("MuxBus Cloud visibility setting", () => {
         requestHostPopover();
         await new Promise((r) => setTimeout(r, 20));
         expect(screen.getByRole("dialog", { name: "Host info" })).toBeInTheDocument();
+    });
+
+    it("trigger: a request while the pill is hidden (no host name yet) opens nothing, now or when the name arrives", async () => {
+        const { requestHostPopover } = await import("./host-popover-request");
+        hostName.value = "unknown";
+        try {
+            renderTrigger(signedIn);
+            invokeCommandMock.mockClear();
+            requestHostPopover();
+            await new Promise((r) => setTimeout(r, 20));
+            expect(screen.queryByRole("dialog")).toBeNull();
+            // The open path was never taken, so nothing is left open for when the name arrives.
+            expect(invokeCommandMock).not.toHaveBeenCalledWith("get_host_info", expect.anything());
+        } finally {
+            hostName.value = "narko";
+        }
     });
 
     it("panel: no pairing block where this window cannot pair", () => {

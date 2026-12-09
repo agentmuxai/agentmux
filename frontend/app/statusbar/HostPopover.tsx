@@ -90,6 +90,9 @@ const HostPopoverPanel = (props: HostPopoverPanelProps): JSX.Element => {
 
 HostPopoverPanel.displayName = "HostPopoverPanel";
 
+/** Whether the pill is shown: it has a host name to show. A request to open the panel is ignored while it is not. */
+const hostKnown = (): boolean => !!getHostName() && getHostName() !== "unknown";
+
 const HostPopover = (): JSX.Element => {
     const [popoverOpen, setPopoverOpen] = createSignal(false);
     const [hostInfo, setHostInfo] = createSignal<HostInfo | null>(null);
@@ -144,10 +147,10 @@ const HostPopover = (): JSX.Element => {
         if (showMuxbusCloud()) void muxbus.refresh();
         setPopoverOpen(true);
     };
-    onHostPopoverRequest(() => { if (!popoverOpen()) void handleClick(); });
+    onHostPopoverRequest(() => { if (hostKnown() && !popoverOpen()) void handleClick(); });
 
     return (
-        <Show when={getHostName() && getHostName() !== "unknown"}>
+        <Show when={hostKnown()}>
             <StatusChip
                 ref={(el) => { triggerRef = el; }}
                 data-tip="Host info, click for details"
