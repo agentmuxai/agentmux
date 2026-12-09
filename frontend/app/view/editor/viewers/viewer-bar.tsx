@@ -13,6 +13,7 @@ import { IconButton, SegmentedControl } from "@/app/element/ui";
 import { revealInFileManagerLabel } from "@/app/util/file-manager-label";
 import { For, Show, type JSX } from "solid-js";
 import { VIEWER_LABELS, type ViewerId } from "./viewer-choice";
+import { t } from "@/app/i18n/i18n";
 
 export interface ViewerBarProps {
     /** The viewer's own controls (zoom, background…). */
@@ -32,15 +33,15 @@ export interface ViewerBarProps {
 
 export function ViewerBar(props: ViewerBarProps): JSX.Element {
     return (
-        <div class="editor-mode-toolbar editor-viewer-bar" role="toolbar" aria-label="Viewer" data-zoom-scope="chrome">
+        <div class="editor-mode-toolbar editor-viewer-bar" role="toolbar" aria-label={t("editorViewerBar.aria")} data-zoom-scope="chrome">
             <Show when={props.start}>
                 <div class="editor-viewer-bar-group">{props.start}</div>
             </Show>
             <Show when={props.options.length > 1}>
                 <SegmentedControl<ViewerId>
                     density="compact"
-                    ariaLabel="Show the file as"
-                    options={props.options.map((id) => ({ value: id, label: VIEWER_LABELS[id].label, title: `Show as ${VIEWER_LABELS[id].label.toLowerCase()}` }))}
+                    ariaLabel={t("editorViewerBar.showFileAs")}
+                    options={props.options.map((id) => ({ value: id, label: VIEWER_LABELS[id].label, title: t("editorViewerBar.showAs", { label: VIEWER_LABELS[id].label.toLowerCase() }) }))}
                     value={props.viewer}
                     onChange={(v) => props.onReopenWith(v)}
                 />
@@ -52,7 +53,7 @@ export function ViewerBar(props: ViewerBarProps): JSX.Element {
                             icon="arrows-rotate"
                             density="compact"
                             pressed={f().on}
-                            label={f().on ? "Following newer files in this folder (click to stop)" : "Follow newer files in this folder"}
+                            label={f().on ? t("editorViewerBar.following") : t("editorViewerBar.follow")}
                             onClick={() => f().toggle()}
                         />
                     )}
@@ -61,7 +62,7 @@ export function ViewerBar(props: ViewerBarProps): JSX.Element {
                     {(reveal) => <IconButton icon="folder-open" density="compact" label={revealInFileManagerLabel()} onClick={() => reveal()()} />}
                 </Show>
                 <Show when={props.onOpenWithSystem}>
-                    {(open) => <IconButton icon="arrow-up-right-from-square" density="compact" label="Open with the system's app" onClick={() => open()()} />}
+                    {(open) => <IconButton icon="arrow-up-right-from-square" density="compact" label={t("editorViewerBar.openSystem")} onClick={() => open()()} />}
                 </Show>
             </div>
             <Show when={props.facts?.length}>

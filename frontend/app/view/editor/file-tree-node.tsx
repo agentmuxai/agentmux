@@ -11,6 +11,7 @@ import type { FileTreeModel } from "./file-tree-model";
 import { InlineInput } from "./file-tree-inline-input";
 import { isOpenFile, type TreeRow } from "./tree-keyboard";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 
 /** What every row of the tree reads: the tree's model and callbacks, the same for each row. */
 export interface TreeNodeProps {
@@ -96,7 +97,7 @@ export function NodeRow(props: { p: TreeNodeProps; row: Accessor<TreeRow> }): JS
                 <i class={`${n.icon().icon} file-tree-icon file-tree-icon--${n.icon().tone}`} aria-hidden="true" />
                 <span class="file-tree-label">{row().name}</span>
                 <Show when={row().isSymlink}>
-                    <span class="file-tree-symlink" aria-label="symlink">
+                    <span class="file-tree-symlink" aria-label={t("editorTree.symlink")}>
                         ↗
                     </span>
                 </Show>
@@ -115,7 +116,7 @@ export function NodeAfter(props: { p: TreeNodeProps; row: Accessor<TreeRow> }): 
         <Show when={row().isDir && row().expanded}>
             <Show when={phase()?.phase === "loading"}>
                 <div class="file-tree-loading" style={pad()}>
-                    Loading…
+                    {t("editorTree.loading")}
                 </div>
             </Show>
             <Show when={phase()?.phase === "error"}>
@@ -146,7 +147,7 @@ function NewEntryRow(props: { p: TreeNodeProps; depth: number }): JSX.Element {
             />
             <InlineInput
                 initialValue=""
-                placeholder={p.newEntry?.kind === "dir" ? "folder name" : "file name"}
+                placeholder={p.newEntry?.kind === "dir" ? t("editorTree.folderName") : t("editorTree.fileName")}
                 keepFocusWhilePressed
                 onConfirm={(v) => {
                     if (p.newEntry) {

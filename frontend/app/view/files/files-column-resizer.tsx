@@ -10,6 +10,7 @@
 import { createSignal, type JSX } from "solid-js";
 import type { createColumnWidths } from "./files-columns";
 import type { SortKey } from "./files-sort";
+import { t } from "@/app/i18n/i18n";
 
 export function ColumnResizer(props: {
     colKey: SortKey;
@@ -49,7 +50,7 @@ export function ColumnResizer(props: {
             classList={{ "files-col-resizer--active": dragging() }}
             role="separator"
             aria-orientation="vertical"
-            aria-label={`Resize the ${props.label} column`}
+            aria-label={t("filesResizer.aria", { column: props.label })}
             onPointerDown={onPointerDown}
             onClick={(e) => e.stopPropagation()}
             onDblClick={(e) => {

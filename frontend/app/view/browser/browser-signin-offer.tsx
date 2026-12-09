@@ -32,7 +32,7 @@ export function BrowserSigninOffer(props: {
     return (
         <Show when={!props.covered() && offer()}>
             {(o) => (
-                <div class="browser-signin-offer" role="region" aria-label={o().saved ? t("browser.signinOffer.savedLabel") : "Save sign-in to the Vault"} data-operator-only="">
+                <div class="browser-signin-offer" role="region" aria-label={o().saved ? t("browser.signinOffer.savedLabel") : t("browserSigninOffer.label")} data-operator-only="">
                     <i class="fa-solid fa-key" aria-hidden="true" />
                     <span class="browser-signin-offer-question">{signinOfferQuestion(o())}</span>
                     <div class="browser-signin-offer-actions">
@@ -41,13 +41,13 @@ export function BrowserSigninOffer(props: {
                             fallback={
                                 <>
                                     <Button density="compact" tone="accent" onClick={() => answer(o().id, "save")}>
-                                        {o().update ? "Update" : "Save"}
+                                        {o().update ? t("browserSigninOffer.update") : t("browserSigninOffer.save")}
                                     </Button>
                                     <Button density="compact" onClick={() => answer(o().id, "never")}>
-                                        Never for this site
+                                        {t("browserSigninOffer.never")}
                                     </Button>
                                     <Button density="compact" tone="quiet" onClick={() => answer(o().id, "not_now")}>
-                                        Not now
+                                        {t("browserSigninOffer.notNow")}
                                     </Button>
                                 </>
                             }
@@ -93,12 +93,12 @@ export function BrowserSigninPending(props: { blockId: string; meta: () => Recor
     return (
         <Show when={pending()}>
             {(p) => (
-                <div class="browser-signin-offer browser-signin-pending" role="alert" aria-label="An agent is signing in" data-operator-only="">
+                <div class="browser-signin-offer browser-signin-pending" role="alert" aria-label={t("browserSigninOffer.pendingAria")} data-operator-only="">
                     <i class="fa-solid fa-key" aria-hidden="true" />
                     <span class="browser-signin-offer-question">{signinPendingText({ ...p(), agent: agentDisplayName(p().agent) }, now())}</span>
                     <div class="browser-signin-offer-actions">
                         <Button density="compact" tone="danger" onClick={() => stop(p().id)}>
-                            Stop
+                            {t("browser.driven.stop")}
                         </Button>
                     </div>
                     <Show when={error()}>
