@@ -203,6 +203,12 @@ describe("the Windows driver", () => {
 describe("the screen helper's script", () => {
     // The C# source sits in a double-quoted here-string, where PowerShell reads a backtick as an escape (`a is a bell, `n a newline) and a
     // dollar sign as a variable: either one breaks the compile on a Windows host, and nothing else here compiles it.
+    it("accepts an echo only when erasing the character puts the changed cells back", () => {
+        const text = readFileSync(new URL("./windows/probe.ps1", import.meta.url), "utf8");
+        expect(text).toContain("{BACKSPACE}");
+        expect(text).toMatch(/\[Probe\]::Reverted\(/);
+        expect(text).toContain("did not go back when it was erased");
+    });
     it("has no backtick or dollar sign inside its C# here-string", () => {
         const text = readFileSync(new URL("./windows/probe.ps1", import.meta.url), "utf8").replace(/\r\n/g, "\n");
         const start = text.indexOf('-TypeDefinition @"\n');

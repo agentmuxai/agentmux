@@ -81,7 +81,7 @@ All times are wall-clock milliseconds on a monotonic clock, from the harness's l
 | T0 | the harness starts the product's launcher process | harness clock |
 | T1, first window | the first visible top-level window of the product's process tree with a non-empty client area | Windows: window events or a 5 ms poll of the tree's windows; macOS: the window list; Linux: the X client list under a real X session (a Wayland session is a separate run) |
 | T2, first content | the first frame in which the window shows something other than its splash or blank background | screen capture of the window at 60 frames a second or better, first frame whose pixels differ from the first frame by more than a set threshold |
-| T3, interactive | the first typed character is echoed in the product's prompt or input: the harness types a marker character at 20 a second from T1 and T3 is the first capture in which one is drawn in the input region | screen capture and a region test; for a TUI, the pseudo-terminal output instead |
+| T3, interactive | the first typed character is echoed in the product's prompt or input. A window-product launch waits for the window to settle (nothing but a few cells changing for half a second), types one marker character, and counts the change as an echo only if erasing the character puts those cells back (a window that merely finished animating does not); the marker time is the moment the window settled. A product whose input is not focused or not visible therefore has no T3 rather than a wrong one | screen capture and a region test; for a TUI, the pseudo-terminal output instead |
 | T4, agent ready | a prompt sent through the product's supported channel is accepted: for a CLI, its headless or protocol handshake (`initialize` for an ACP or app-server interface); for an app, the first prompt typed into the real input is accepted and a turn starts | per product, in the adapter table (section 6.3); every adapter is checked by hand against a screen recording once |
 
 Three launch kinds, each reported separately:
@@ -106,8 +106,8 @@ States, in the order they are run for one product on one host:
 
 | State | Definition | Measured |
 |---|---|---|
-| S0 | launched, signed in where needed, no agent started, 60 s settled | median of 60 one-second samples |
-| S1 | one agent session started and idle at its prompt, 60 s settled | same |
+| S0 | launched, signed in where needed, no agent started, settled (at least 60 s and until the tree's memory is steady within 3% over 20 s, at most 240 s; the run notes say which) | median of 60 one-second samples |
+| S1 | one agent session started and idle at its prompt, settled as S0 | same |
 | S5 | five agent sessions idle (a product that has no multi-session view gets five instances of its window or CLI; that is stated) | same |
 | SW | the five sessions all working the workload W1 (section 5) | the median and the peak over the working period |
 | G | growth: the five sessions play the workload for **60 minutes** on a fixed schedule | the memory at the end of each 5-minute block, and the slope of a line through the block medians |

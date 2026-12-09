@@ -8,14 +8,15 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { sampleFor } from "./memory.mjs";
+import { sampleFor, settleSteady } from "./memory.mjs";
 import { SCHEMA_VERSION } from "./schema.mjs";
 import { median } from "./stats.mjs";
 import { baselineOf, members } from "./tree.mjs";
 import { judgeRun, MIN_STATE_SAMPLES } from "./validity.mjs";
 
-/** The settle time before each memory state is sampled, and how long it is sampled, in seconds. */
+/** The least settle time before each memory state is sampled, the most it waits for the memory to be steady, and how long it is sampled, in seconds. */
 export const STATE_SETTLE_SECONDS = 60;
+export const STATE_SETTLE_MAX_SECONDS = 240;
 export const STATE_SAMPLE_SECONDS = 60;
 /** The end-of-block sample of a growth run, in seconds. */
 export const GROWTH_SAMPLE_SECONDS = 10;
@@ -229,7 +230,10 @@ export async function runMemory(opts) {
             if (name === "S1") await adapter.session(ctx, 1, {});
             if (name === "S5") await adapter.session(ctx, 5, {});
             if (name === "SW") until = adapter.session(ctx, 5, { workload });
-            if (name !== "SW") await driver.sleep(STATE_SETTLE_SECONDS * 1000);
+            if (name !== "SW") {
+                const settled = await settleSteady(driver, { ...common, minSeconds: STATE_SETTLE_SECONDS, maxSeconds: STATE_SETTLE_MAX_SECONDS });
+                run.notes.push(`${name} memory was ${settled.steady ? "steady" : "NOT steady (still changing at the limit)"} after ${settled.seconds} s of settling`);
+            }
             const r = await sampleFor(driver, { ...common, seconds: STATE_SAMPLE_SECONDS, until, minSamples: MIN_STATE_SAMPLES });
             if (until) await until;
             run.states[name] = { samples: r.samples, processCount: r.processCount };
