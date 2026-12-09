@@ -147,6 +147,8 @@ declare global {
         decideCredential(approvalId: string, approve: boolean): Promise<void>;
         /** Questions still open for a pane, drawn if the view mounts after the event. */
         pendingCredential?(blockId: string): Promise<unknown>;
+        /** SSH questions still open in panes, drawn by a window that loads while one waits. */
+        pendingSsh?(): Promise<unknown>;
         /** Answer an SSH approval: consent, or ssh's own prompt (`text` for a secret one). */
         decideSsh(approvalId: string, approve: boolean, text: string, checkbox: boolean): Promise<void>;
         /** Answer a browser pane's banner: a hand-off (`done`) or an approval

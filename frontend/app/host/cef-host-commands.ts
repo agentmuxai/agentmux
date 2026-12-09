@@ -276,6 +276,7 @@ export const cefApprovals: ApprovalHostApi = {
         await invokeCommand("credential_approval_decide", { approval_id: approvalId, approve });
     },
     pendingCredential: (blockId) => invokeCommand("credential_approval_pending", { block_id: blockId }),
+    pendingSsh: () => invokeCommand("ssh_approval_pending", {}),
     decideSsh: async (approvalId, approve, text, checkbox) => {
         await invokeCommand("ssh_approval_decide", { approval_id: approvalId, approve, text, checkbox });
     },

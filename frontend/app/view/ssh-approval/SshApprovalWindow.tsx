@@ -3,7 +3,8 @@
 
 /**
  * SshApprovalWindow — the entire content of the approval subwindow the host
- * opens for srv's `POST /agentmux/approval/ask` (agentmux-cef `ssh_approval`):
+ * opens for a srv question that names no pane (one that does is a panel in that
+ * pane, block/ssh-approvals.tsx; agentmux-cef `ssh_approval`):
  * the user's consent for an agent to use an SSH host, ssh's own prompt (a
  * password, a passphrase, a new host key, or a notice) for an agent's ssh or
  * for a durable pane's, or a confirmation such as ending a durable session,
