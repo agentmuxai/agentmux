@@ -51,6 +51,7 @@ pub mod github_trip;
 pub mod gh_agent_token;
 pub mod github_hooks;
 pub mod github_tokens;
+pub mod workflow_grants;
 pub mod key_validator;
 pub mod oauth_client;
 pub mod oauth_tokens;

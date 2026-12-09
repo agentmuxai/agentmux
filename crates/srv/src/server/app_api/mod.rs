@@ -167,6 +167,7 @@ pub(crate) mod aws_credentials;
 pub(crate) mod aws_grants;
 pub(crate) mod github_token;
 pub(crate) mod pr_merge;
+pub(crate) mod workflow_grant;
 pub(crate) mod push_scan;
 pub(crate) mod app_update;
 mod host_facts;

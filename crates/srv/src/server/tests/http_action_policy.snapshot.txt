@@ -145,6 +145,7 @@ POST /api/v1/fleet/bulk-stop	Always
 POST /api/v1/github/pr-merge	Always
 POST /api/v1/github/push-scan	Always
 POST /api/v1/github/token	Always
+POST /api/v1/github/workflow-grant	Always
 POST /api/v1/google/calendar	Always
 POST /api/v1/google/connect	Always
 POST /api/v1/google/connect/cancel	Always
