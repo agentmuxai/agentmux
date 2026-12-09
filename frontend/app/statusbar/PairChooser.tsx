@@ -69,16 +69,22 @@ export function PairChooser(props: PairChooserProps): JSX.Element {
                 <Show when={props.pairing}>
                     {(pairing) => (
                         <div class="status-bar-pair-choice-option">
-                            <Button
-                                icon="laptop"
-                                tone={waiting() > 0 ? "accent" : undefined}
-                                pressed={pairKind() === "computer"}
-                                data-testid="pair-choice-computer"
-                                data-waiting={waiting() > 0 ? "" : undefined}
-                                onClick={() => toggle("computer")}
-                            >
-                                {waiting() > 0 ? t("pairChoice.computerWaiting", { count: waiting() }) : t("pairChoice.computer")}
-                            </Button>
+                            <div class="status-bar-pair-choice-head">
+                                <Button
+                                    icon="laptop"
+                                    tone={waiting() > 0 ? "accent" : undefined}
+                                    pressed={pairKind() === "computer"}
+                                    data-testid="pair-choice-computer"
+                                    data-waiting={waiting() > 0 ? "" : undefined}
+                                    onClick={() => toggle("computer")}
+                                >
+                                    {t("pairChoice.computer")}
+                                </Button>
+                                {/* The count is its own text beside the button, so the button never outgrows the panel and the two wrap apart. */}
+                                <Show when={waiting() > 0}>
+                                    <span class="status-bar-pair-count" data-testid="pair-choice-count">{t("pairChoice.computerWaiting", { count: waiting() })}</span>
+                                </Show>
+                            </div>
                             <div class="status-bar-pair-note">{t("pairChoice.computerLine")}</div>
                             <Show when={pairKind() === "computer"}>
                                 <ComputerFlow pairing={pairing()} peers={props.lanInstances} />

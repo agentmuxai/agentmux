@@ -965,6 +965,28 @@
     }
 }
 
+.status-bar-pair-choice-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    max-width: 100%;
+    min-width: 0;
+}
+
+.status-bar-pair-count {
+    font-size: var(--text-xs);
+    color: var(--accent-color);
+    overflow-wrap: anywhere;
+}
+
+// A button here wraps its label rather than running past the panel.
+.status-bar-pair-choice .ui-button {
+    max-width: 100%;
+    white-space: normal;
+    text-align: left;
+}
+
 .status-bar-pair-flow {
     display: flex;
     flex-direction: column;

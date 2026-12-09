@@ -5931,7 +5931,7 @@
     "pairChoice.aria": "Pair",
     "pairChoice.heading": "Pair",
     "pairChoice.computer": "Pair a computer",
-    "pairChoice.computerWaiting": "Pair a computer ({{count}} on this network)",
+    "pairChoice.computerWaiting": "{{count}} on this network",
     "pairChoice.computerLine": "Another computer running AgentMux. You check a six-digit code on both, then say whose it is.",
     "pairChoice.computerFirst": "Pairing a computer: pick the one to pair with.",
     "pairChoice.computerUnavailable": "Pairing computers is not available now.",

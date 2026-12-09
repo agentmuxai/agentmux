@@ -72,12 +72,13 @@ describe("the Pair block", () => {
         chooser({ peers: [NEW_BOX] });
         const button = await screen.findByTestId("pair-choice-computer");
         await waitFor(() => expect(button.hasAttribute("data-waiting")).toBe(true));
-        expect(button.textContent).toContain("(1 on this network)");
+        expect(screen.getByTestId("pair-choice-count").textContent).toBe("1 on this network");
         expect(button.className).toContain("ui-tone-accent");
         cleanup();
         chooser({ peers: [] });
         const calm = await screen.findByTestId("pair-choice-computer");
         expect(calm.hasAttribute("data-waiting")).toBe(false);
+        expect(screen.queryByTestId("pair-choice-count")).toBeNull();
         expect(calm.className).not.toContain("ui-tone-accent");
     });
 
@@ -86,7 +87,7 @@ describe("the Pair block", () => {
             peers: [NEW_BOX, { install_id: "amx-pat", hostname: "pats-laptop", address: "192.0.2.5" }, { install_id: "", hostname: "old-host", address: "192.0.2.7" }],
             pairings: [PAT],
         });
-        fireEvent.click(await screen.findByRole("button", { name: "Pair a computer (1 on this network)" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Pair a computer" }));
         expect(screen.getAllByTestId("lan-pair-askable")).toHaveLength(1);
         fireEvent.click(screen.getByRole("button", { name: "Pair with newbox" }));
         await waitFor(() => expect(calls.find((c) => c.action === "ask")).toMatchObject({ install_id: "amx-new" }));
@@ -110,14 +111,14 @@ describe("the Pair block", () => {
 
     it("keeps the flow open and shows the reason when asking a computer is refused, and closes it when the ask goes out", async () => {
         chooser({ peers: [NEW_BOX], askFails: true });
-        fireEvent.click(await screen.findByRole("button", { name: "Pair a computer (1 on this network)" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Pair a computer" }));
         fireEvent.click(screen.getByRole("button", { name: "Pair with newbox" }));
         expect((await screen.findByTestId("pair-flow-error")).textContent).toContain("newbox is not answering");
         expect(screen.getByTestId("pair-flow-computer")).toBeTruthy();
         cleanup();
         setPairKind(null);
         chooser({ peers: [NEW_BOX] });
-        fireEvent.click(await screen.findByRole("button", { name: "Pair a computer (1 on this network)" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Pair a computer" }));
         fireEvent.click(screen.getByRole("button", { name: "Pair with newbox" }));
         await waitFor(() => expect(screen.queryByTestId("pair-flow-computer")).toBeNull());
     });
@@ -130,7 +131,7 @@ describe("the Pair block", () => {
 
     it("says which kind each flow is, and links to the other", async () => {
         chooser({ peers: [NEW_BOX] });
-        fireEvent.click(await screen.findByRole("button", { name: "Pair a computer (1 on this network)" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Pair a computer" }));
         expect(screen.getByTestId("pair-flow-computer").textContent).toContain("Pairing a computer:");
         fireEvent.click(screen.getByTestId("pair-other-mobile"));
         expect(screen.queryByTestId("pair-flow-computer")).toBeNull();
