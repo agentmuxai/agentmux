@@ -29,6 +29,15 @@ pub fn peer_speaks_v2(versions: Option<&[u64]>) -> bool {
     versions.is_some_and(|v| v.contains(&2))
 }
 
+/// A receipt owed for a message: the sender's machine takes receipts for it (`receipt: true`), and these name it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Due {
+    /// The message id.
+    pub msg: String,
+    /// The hash of its signed bytes (`jekt_core::envelope::envelope_hash`).
+    pub env: String,
+}
+
 /// What a v2 message proved, as the marker shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delivery {
@@ -40,6 +49,8 @@ pub struct Delivery {
     pub priority: &'static str,
     /// When the message stops being deliverable, if the sender said.
     pub expires: Option<i64>,
+    /// The receipt this machine owes the sender, when the signed envelope asked for one. Boxed: the request carries it everywhere.
+    pub due: Option<Box<Due>>,
 }
 
 /// The longest an envelope may be asked to live (draft 7.1): seven days.
@@ -206,7 +217,8 @@ pub fn open(message: &str, expect: &Expect<'_>) -> Inbound {
     if !same {
         return Inbound::Refused(Refusal::Malformed);
     }
-    let delivery = Delivery { kind: env.kind.as_str(), reply: env.reply.as_str(), priority: env.priority.as_str(), expires: env.expires };
+    let due = (env.receipt == Some(true)).then(|| envelope::envelope_hash(&wire["envelope"]).ok()).flatten().map(|hash| Box::new(Due { msg: env.id.clone(), env: hash }));
+    let delivery = Delivery { kind: env.kind.as_str(), reply: env.reply.as_str(), priority: env.priority.as_str(), expires: env.expires, due };
     Inbound::V2 { text: env.body.text, delivery }
 }
 
@@ -244,7 +256,8 @@ mod tests {
         match open(&wire, &expect(Some(&pk))) {
             Inbound::V2 { text, delivery } => {
                 assert_eq!(text, "the words,\nas written");
-                assert_eq!(delivery, Delivery { kind: "info", reply: "none", priority: "urgent", expires: None });
+                assert!(delivery.due.is_some(), "the envelope asks for a receipt");
+                assert_eq!(delivery, Delivery { kind: "info", reply: "none", priority: "urgent", expires: None, due: delivery.due.clone() });
             }
             other => panic!("{other:?}"),
         }
@@ -365,7 +378,10 @@ mod tests {
         assert_eq!(envelope["envelope"]["thread"], "1796000000000-42-0");
         let pk = public();
         match open(&wire, &expect(Some(&pk))) {
-            Inbound::V2 { delivery, .. } => assert_eq!(delivery, Delivery { kind: "question", reply: "required", priority: "normal", expires: Some(NOW + 3600) }),
+            Inbound::V2 { delivery, .. } => {
+                assert!(delivery.due.is_some(), "the envelope asks for a receipt");
+                assert_eq!(delivery, Delivery { kind: "question", reply: "required", priority: "normal", expires: Some(NOW + 3600), due: delivery.due.clone() });
+            }
             other => panic!("{other:?}"),
         }
         o.terms.expires_in = Some(MAX_LIFETIME_SECS + 1);

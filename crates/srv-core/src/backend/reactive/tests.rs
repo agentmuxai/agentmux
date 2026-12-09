@@ -4139,7 +4139,7 @@ fn test_the_marker_says_reply_none_when_the_sender_asked_for_no_reply_and_option
 
 #[test]
 fn test_a_checked_v2_envelope_makes_a_v2_marker_with_what_its_signature_proved() {
-    let delivery = crate::backend::jekt_v2::Delivery { kind: "question", reply: "required", priority: "urgent", expires: Some(1_796_000_900) };
+    let delivery = crate::backend::jekt_v2::Delivery { due: None, kind: "question", reply: "required", priority: "urgent", expires: Some(1_796_000_900) };
     let wrap = |v2: Option<&crate::backend::jekt_v2::Delivery>| {
         crate::backend::reactive::sanitize::wrap_jekt_message_v2_full(
             "which one?", Some("agentx"), "agent1", "coord", "lan", None, None, false, Some(true), None, None, false, false,
@@ -4153,7 +4153,7 @@ fn test_a_checked_v2_envelope_makes_a_v2_marker_with_what_its_signature_proved()
     assert!(tag_line(&v1).starts_with("[JEKT:V=1 "), "got: {v1}");
     assert!(!tag_line(&v1).contains("KIND=") && !tag_line(&v1).contains("EXPIRES="), "got: {v1}");
     assert!(tag_line(&v1).contains(" REPLY=optional MSGID=m2 PRIORITY=normal "), "got: {v1}");
-    let no_expiry = crate::backend::jekt_v2::Delivery { expires: None, ..delivery };
+    let no_expiry = crate::backend::jekt_v2::Delivery { due: None, expires: None, ..delivery };
     assert!(!tag_line(&wrap(Some(&no_expiry))).contains("EXPIRES="));
 }
 

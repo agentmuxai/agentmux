@@ -236,7 +236,7 @@ pub(super) async fn wrap_for_peer(
     peer_auth_key: &str,
 ) -> InjectionRequest {
     use crate::backend::jekt_v2;
-    if req.delivery_tier.as_deref() != Some("host") || req.files.is_some() || req.message.starts_with(jekt_v2::PREFIX) {
+    if req.delivery_tier.as_deref() != Some("host") || req.files.is_some() || req.message.starts_with(jekt_v2::PREFIX) || req.message.starts_with(crate::backend::jekt_receipts::PREFIX) {
         return req;
     }
     let Some(signer) = crate::server::actor::wan_signer(&state.mstore, caller_uid, &req).map(str::to_string) else {

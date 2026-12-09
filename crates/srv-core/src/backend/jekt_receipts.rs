@@ -9,7 +9,8 @@
 //! messages); a restart forgets it, and a receipt that arrives after is dropped without effect.
 
 use ed25519_dalek::VerifyingKey;
-use jekt_core::receipt::{self, State};
+pub use jekt_core::receipt::State;
+use jekt_core::receipt;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
@@ -80,6 +81,15 @@ pub fn record(msg: &str, hash: &str, agent: &str, install: Option<&str>, now: i6
         }
     }
     l.sent.insert(msg.to_string(), Sent { hash: hash.to_string(), agent: agent.to_lowercase(), install: install.map(str::to_string), at: now });
+}
+
+/// A receipt for a message that arrived here, signed with this install's key (`seed`), as the text that carries it
+/// (`PREFIX` and the signed receipt on one line); `None` when it can't be made.
+pub fn make(seed: &[u8; 32], msg: &str, env: &str, state: State, refusal: Option<jekt_core::Refusal>, at: i64) -> Option<String> {
+    let key = ed25519_dalek::SigningKey::from_bytes(seed);
+    let by = jekt_core::keys::instance_id(&key.verifying_key().to_bytes());
+    let signed = receipt::sign(&receipt::Receipt::new(msg, env, state, refusal, at, &by), &key).ok()?;
+    Some(format!("{PREFIX}{}", serde_json::to_string(&signed.to_value()).ok()?))
 }
 
 /// The latest state a checked receipt gave a message sent from here, if any.
@@ -158,6 +168,15 @@ mod tests {
 
     fn proof<'a>(agent: &'a str, key: &SigningKey) -> Proof<'a> {
         Proof { agent, install: None, key: Some(key.verifying_key().to_bytes()) }
+    }
+
+    #[test]
+    fn a_receipt_made_here_checks_for_the_message_it_names() {
+        record("ledger-msg-made", &hash(), "parlo", None, NOW);
+        let text = make(&[9; 32], "ledger-msg-made", &hash(), State::Delivered, None, NOW + 2).unwrap();
+        assert!(text.starts_with(PREFIX) && !text.contains('\n'));
+        assert!(matches!(take(&text, &proof("parlo", &instance())), Taken::Kept(Kept { state: State::Delivered, .. })));
+        assert!(make(&[9; 32], "short", &hash(), State::Delivered, None, NOW).is_none(), "an id under the bound is not made");
     }
 
     #[test]

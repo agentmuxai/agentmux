@@ -110,6 +110,9 @@ pub(super) fn echo_jekt_to_sender_with_files(
     priority: &str,
     files: Option<&crate::backend::reactive::types::FilesDelivery>,
 ) {
+    if message.starts_with(crate::backend::jekt_receipts::PREFIX) {
+        return; // a receipt is for the machine, not for a pane
+    }
     let EchoTrust {
         delivery_tier,
         sig_verified,
