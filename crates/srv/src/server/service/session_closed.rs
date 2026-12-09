@@ -270,6 +270,33 @@ pub(crate) fn forget(store: &Store, ws_id: &str) -> Option<Value> {
     .flatten()
 }
 
+/// List as closed windows the workspaces that hold something of the user's but that no window shows and
+/// no list names: a quit that lost its window's row leaves its tabs in the store with
+/// nothing to reach them. Run at a cold start once its restore has decided what opens (`keep`: the
+/// workspace of the window being created), so a workspace a restore is about to show is never listed.
+/// Returns how many it listed.
+pub(crate) fn list_orphaned(store: &Store, keep: &str) -> usize {
+    let mut busy = open_workspaces(store);
+    busy.extend(super::session_windows::waiting_workspaces(store));
+    busy.extend(entries(store).iter().filter_map(|e| workspace_of(e).map(str::to_string)));
+    busy.insert(keep.to_string());
+    let Ok(workspaces) = store.get_all::<Workspace>() else {
+        return 0;
+    };
+    let mut listed = 0;
+    for ws in workspaces {
+        if busy.contains(&ws.oid) || !worth_keeping(store, &ws.oid) {
+            continue;
+        }
+        remember(store, &ws.oid, json!({}), now_ms());
+        listed += 1;
+    }
+    if listed > 0 {
+        tracing::warn!(listed, "session_closed: listed workspaces with tabs and no window as closed windows, so they can be reopened");
+    }
+    listed
+}
+
 /// Whether a quit is closing the windows: its record is the session record,
 /// saved within the last two minutes.
 pub(crate) fn quit_under_way(store: &Store) -> bool {

@@ -146,6 +146,67 @@ async fn closing_one_of_two_windows_keeps_it_as_a_closed_window() {
     assert!(exists(&state, &main.workspaceid));
 }
 
+/// A quit saved the session (a main window and a second one), the main window's
+/// close reached srv and the other windows' did not, one of them a subwindow of the main window. The
+/// restart's first window must restore the session, not take the leftover subwindow as its own.
+#[tokio::test]
+async fn a_restart_after_a_quit_with_a_subwindow_restores_every_window() {
+    let state = fresh_state().await;
+    let main = open_window(&state, "main", false).await;
+    add_user_pane(&state, &main.workspaceid, "term").await;
+    let second = open_window(&state, "window-2", false).await;
+    add_user_pane(&state, &second.workspaceid, "memory").await;
+    let sub = open_window(&state, "window-3", false).await;
+    add_user_pane(&state, &sub.workspaceid, "sysinfo").await;
+    let mut row = state.mstore.get::<Window>(&sub.oid).unwrap().unwrap();
+    row.kind = Some("subwindow".into());
+    row.parent_window_id = Some(main.oid.clone());
+    state.mstore.update(&mut row).unwrap();
+
+    // The quit: the whole session first, then the main window's close; the rest never reach srv.
+    assert!(rpc(&state, "SaveSessionSnapshot", vec![json!(true)]).await.success);
+    close(&state, &main.oid).await;
+    assert!(exists(&state, &main.workspaceid), "the quit keeps the main window's tabs");
+
+    // The restart.
+    assert_eq!(crate::server::service::forget_windows_left_by_quit(&state.mstore), 2);
+    assert!(client(&state.mstore).unwrap().windowids.is_empty(), "nothing left stands in for the session");
+    let first = open_window(&state, "main", true).await;
+    assert_eq!(first.workspaceid, main.workspaceid, "the first window restores the main window's tabs");
+    let take = rpc(&state, "TakeRestoredWindows", vec![]).await.data.unwrap();
+    assert_eq!(take.as_array().unwrap().len(), 1);
+    assert_eq!(take[0]["workspaceid"], json!(second.workspaceid));
+}
+
+/// A workspace with tabs that no window shows and no list names is never left unreachable: it is listed
+/// as a closed window, once, and one with nothing of the user's in it is not.
+#[tokio::test]
+async fn a_workspace_with_tabs_and_no_window_is_listed_as_a_closed_window() {
+    let state = fresh_state().await;
+    let main = open_window(&state, "main", false).await;
+    add_user_pane(&state, &main.workspaceid, "term").await;
+    let lost = open_window(&state, "window-2", false).await;
+    add_user_pane(&state, &lost.workspaceid, "memory").await;
+    let empty = open_window(&state, "window-3", false).await;
+    // Their windows' rows are gone, as a quit that lost them leaves it.
+    let mut client_row = client(&state.mstore).unwrap();
+    client_row.windowids.retain(|id| *id == main.oid);
+    state.mstore.update(&mut client_row).unwrap();
+    state.mstore.delete::<Window>(&lost.oid).unwrap();
+    state.mstore.delete::<Window>(&empty.oid).unwrap();
+
+    assert_eq!(list_orphaned(&state.mstore, ""), 1);
+
+    assert_eq!(closed_ids(&state), vec![lost.workspaceid.clone()], "the open window's and the untouched default layout's are not listed");
+    let listed = rpc(&state, "ListClosedWindows", vec![]).await.data.unwrap();
+    assert_eq!(listed[0]["workspaceid"], json!(lost.workspaceid));
+    assert_eq!(list_orphaned(&state.mstore, ""), 0, "listed once");
+    assert!(exists(&state, &lost.workspaceid));
+    // A workspace the restore is about to show is not listed.
+    forget(&state.mstore, &lost.workspaceid);
+    assert_eq!(list_orphaned(&state.mstore, &lost.workspaceid), 0);
+}
+
 #[tokio::test]
 async fn the_record_says_which_windows_are_open_and_which_closed() {
     let state = fresh_state().await;
