@@ -283,7 +283,7 @@ fn dispatch(cli: Cli) -> i32 {
         Cmd::Open { print, origin } => cmd_client(&paths, "open", &client_args(print, origin)),
         Cmd::Logout => cmd_client(&paths, "logout", &[]),
         Cmd::Logs { lines, since, follow } => match since.as_deref().map(logs::parse_age).transpose() {
-            Ok(age) => cmd_logs(&paths, lines, age, follow),
+            Ok(age) => logs::cmd_logs(&paths, lines, age, follow),
             Err(e) => {
                 warn!("logs --since: {e}");
                 2
@@ -1115,53 +1115,6 @@ fn cmd_uninstall(paths: &DataPaths, remove_data: bool, yes: bool) -> i32 {
         None => tell!("This channel's settings, key and log stay in {} (`--remove-data` deletes them, with the workspaces and files it keeps). Your agents, accounts and history are in the shared folder and were not touched.", paths.instance_dir.display()),
     }
     0
-}
-
-fn cmd_logs(paths: &DataPaths, lines: Option<usize>, since: Option<Duration>, follow: bool) -> i32 {
-    use std::io::{Read, Seek, SeekFrom, Write};
-    let path = state::log_path(&paths.instance_dir);
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        warn!("no log yet at {}", path.display());
-        return 1;
-    };
-    let mut out = std::io::stdout();
-    // With `--since` the whole window is shown unless `--lines` also caps it; without it, the last 50 lines.
-    let shown: Vec<&str> = match since {
-        Some(age) => {
-            let window = logs::since(&text, logs::cutoff(age));
-            window[window.len().saturating_sub(lines.unwrap_or(usize::MAX))..].to_vec()
-        }
-        None => state::last_lines(&text, lines.unwrap_or(50)),
-    };
-    for line in shown {
-        if writeln!(out, "{line}").is_err() {
-            return 0;
-        }
-    }
-    if !follow {
-        return 0;
-    }
-    let mut offset = text.len() as u64;
-    loop {
-        std::thread::sleep(Duration::from_millis(500));
-        let Ok(mut file) = std::fs::File::open(&path) else { continue };
-        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
-        // A log moved aside and started over is read from its start.
-        if len < offset {
-            offset = 0;
-        }
-        if len == offset || file.seek(SeekFrom::Start(offset)).is_err() {
-            continue;
-        }
-        let mut more = String::new();
-        if file.take(len - offset).read_to_string(&mut more).is_err() {
-            continue;
-        }
-        offset = len;
-        if write!(out, "{more}").and_then(|()| out.flush()).is_err() {
-            return 0;
-        }
-    }
 }
 
 #[cfg(test)]
