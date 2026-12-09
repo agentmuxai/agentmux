@@ -38,6 +38,11 @@ export interface CapabilityState {
     path?: string;
     source?: string;
     checkedAt?: number;
+    /**
+     * A liveness probe that got no answer (the RPC timed out or threw), so `unavailable` here means "unknown",
+     * not "the daemon said no". Always set by a liveness probe, so a later answer clears it.
+     */
+    probeFailed?: boolean;
 }
 
 const UNKNOWN: CapabilityState = { status: "unknown" };
@@ -101,9 +106,9 @@ async function probeLiveness(id: string): Promise<CapabilityState> {
     }
     try {
         const available = await probe();
-        return { status: available ? "available" : "unavailable", checkedAt: Date.now() };
+        return { status: available ? "available" : "unavailable", probeFailed: false, checkedAt: Date.now() };
     } catch {
-        return { status: "unavailable", checkedAt: Date.now() };
+        return { status: "unavailable", probeFailed: true, checkedAt: Date.now() };
     }
 }
 
