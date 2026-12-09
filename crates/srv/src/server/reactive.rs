@@ -276,7 +276,7 @@ pub(crate) mod former_slug;
 mod lan_v2;
 pub(crate) mod lan_continuity; pub(crate) mod lan_handover;
 pub(crate) mod lan_refusals;
-pub(super) mod replay;
+pub(crate) mod replay;
 mod register;
 pub(super) use register::handle_reactive_register;
 #[cfg(test)]

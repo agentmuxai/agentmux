@@ -12,11 +12,13 @@
 //! a forward that comes back here is still delivered once. Entries live
 //! longer than any signature's freshness window.
 //!
-//! A message signed before this process started is not counted as verified for one window after it starts:
-//! messages from before a restart are refused.
+//! A delivered message is also kept in the store (`db_jekt_seen`) for the same window, so a signed message delivered here
+//! is not delivered again after a restart.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use crate::backend::storage::store::Store;
 
 use super::InjectionRequest;
 
@@ -45,9 +47,8 @@ pub(super) struct Claim {
 #[derive(Default)]
 pub(super) struct Seen {
     entries: HashMap<Key, Entry>,
-    /// When this process started, in unix seconds: a signed message made before it is refused for [`WINDOW_SECS`] after.
-    /// `None` where it isn't known.
-    started_at: Option<i64>,
+    /// Where a delivered message's key is kept across a restart. `None` where there is no store.
+    store: Option<Arc<Store>>,
 }
 
 impl Seen {
@@ -69,10 +70,13 @@ impl Seen {
             .any(|sig| sig.as_deref().is_some_and(|s| !s.is_empty()))
     }
 
-    /// Made before this process started, within [`WINDOW_SECS`] of its start: refused, as no copy delivered before the
-    /// start is remembered.
-    fn made_before_start(&self, req: &InjectionRequest, now: i64) -> bool {
-        self.started_at.is_some_and(|start| now < start + WINDOW_SECS && req.ts_secs.is_some_and(|ts| ts < start))
+    /// Delivered here before, by a copy this process has since forgotten: its key is in the store and still live.
+    fn delivered_before_restart(&self, key: &Key, now: i64) -> bool {
+        let Some(store) = &self.store else { return false };
+        store.jekt_seen_contains(&key.0, &key.1, &key.2, now).unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "could not read the delivered-jekt memory");
+            false
+        })
     }
 
     fn fail_verdicts(req: &mut InjectionRequest) {
@@ -94,11 +98,6 @@ impl Seen {
         if !Self::signed(req) {
             return None;
         }
-        if self.made_before_start(req, now) {
-            Self::fail_verdicts(req);
-            tracing::warn!(target = %req.target_agent, ts = ?req.ts_secs, "signed jekt made before this AgentMux started; counted as failed");
-            return None;
-        }
         let Some(key) = Self::key(req) else {
             if !Self::carries_signature(req) {
                 return None;
@@ -107,7 +106,7 @@ impl Seen {
             tracing::warn!(target = %req.target_agent, "signed jekt without a message id or sender; counted as failed");
             return None;
         };
-        if self.entries.get(&key).is_some_and(|e| e.until > now) {
+        if self.entries.get(&key).is_some_and(|e| e.until > now) || self.delivered_before_restart(&key, now) {
             Self::fail_verdicts(req);
             tracing::warn!(source = %key.0, target = %key.1, msgid = %key.2, "signed jekt already delivered here; counted as failed");
             return Some(Claim { key, first: false });
@@ -124,10 +123,19 @@ impl Seen {
         Some(Claim { key, first: true })
     }
 
-    /// A copy of the message was delivered or held here: keep its entry.
+    /// A copy of the message was delivered or held here: keep its entry, and its key in the store.
     pub(super) fn taken(&mut self, claim: &Claim) {
-        if let Some(entry) = self.entries.get_mut(&claim.key) {
-            entry.taken = true;
+        self.taken_at(claim, agentmux_common::time::now_secs());
+    }
+
+    fn taken_at(&mut self, claim: &Claim, now: i64) {
+        let Some(entry) = self.entries.get_mut(&claim.key) else { return };
+        entry.taken = true;
+        let until = entry.until;
+        if let Some(store) = &self.store {
+            if let Err(e) = store.jekt_seen_record(&claim.key.0, &claim.key.1, &claim.key.2, until, now) {
+                tracing::warn!(error = %e, "could not keep the delivered jekt in the store");
+            }
         }
     }
 
@@ -142,11 +150,14 @@ impl Seen {
 
 fn seen() -> &'static Mutex<Seen> {
     static SEEN: OnceLock<Mutex<Seen>> = OnceLock::new();
-    // Started now less the uptime: the process start, whenever the first signed message comes.
-    SEEN.get_or_init(|| {
-        let started_at = agentmux_common::time::now_secs() - i64::try_from(crate::backend::sysinfo::uptime_secs()).unwrap_or(i64::MAX);
-        Mutex::new(Seen { started_at: Some(started_at), ..Default::default() })
-    })
+    SEEN.get_or_init(Default::default)
+}
+
+/// Keep the delivered signed messages in `store`, so one delivered before a restart is not delivered again after it.
+pub(crate) fn attach_store(store: Arc<Store>) {
+    if let Ok(mut seen) = seen().lock() {
+        seen.store = Some(store);
+    }
 }
 
 /// A claim in this process's memory, released on drop unless
