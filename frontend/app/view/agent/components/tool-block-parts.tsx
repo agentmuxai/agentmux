@@ -23,6 +23,7 @@ import { mcpDisplayName, toolNameOf } from "../../../agent-model/tool-descriptor
 import { PeekOverlay } from "./PeekOverlay";
 import { PeekMetaRow } from "./PeekMetaRow";
 import { ShellTokens } from "./shell-highlight/ShellCommand";
+import { prettyCommand } from "./shell-highlight/pretty";
 import { ToolBlockOverlay } from "./ToolBlockOverlay";
 import { hasAuthoredSummary, type ToolHeaderParts } from "./tool-header";
 import { markdownPreviewPath } from "./tool-renderers/builtins";
@@ -219,6 +220,9 @@ export function ToolSummary(props: ToolSummaryProps): JSX.Element {
  */
 export function ToolPeekOverlay(props: { node: ToolNode; header: Accessor<ToolHeaderParts>; peek: ToolPeek }): JSX.Element {
     const cmdText = () => props.header().detail;
+    // A Bash command laid out for reading, when it can be: display only (`shell-highlight/pretty.ts`). It is made when the
+    // card opens, and remembered per command.
+    const laidOut = () => prettyCommand(cmdText()) ?? cmdText();
     // The tool's name in front of its argument ("Bash ls", "Read /a/b.ts"): the row shows an icon
     // instead, so the popover names it. MCP tools read "server · tool", not their raw
     // mcp__server__tool name (SPEC_PEEK_PANEL_META_ROW_AND_MONO_COMMAND_2026_09_27.md §4.3).
@@ -234,7 +238,7 @@ export function ToolPeekOverlay(props: { node: ToolNode; header: Accessor<ToolHe
                     <span class="agent-node-peek-tooltip-tool">{peekToolName()}</span>{" "}
                     <Show when={isBashTool(props.node)} fallback={cmdText()}>
                         <span class="agent-shell-command">
-                            <ShellTokens command={cmdText()} embedded />
+                            <ShellTokens command={laidOut()} embedded />
                         </span>
                     </Show>
                 </div>
