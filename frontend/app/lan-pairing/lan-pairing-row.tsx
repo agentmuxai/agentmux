@@ -23,7 +23,7 @@ type Open = "none" | "unpair" | "name" | "share";
 /** The agents of this machine to choose from, and Save: what this person's machine may reach. The whole list is sent, so it can also be emptied. */
 function SharePanel(props: { p: Pairing; agentNames: string[]; actor: PairingActor; onDone: () => void }): JSX.Element {
     const [chosen, setChosen] = createSignal<string[]>(props.p.shared.map((n) => n.toLowerCase()));
-    // What can be ticked: this machine's agents the window shows, and every agent already shared (a stopped one has no row in the Swarm). A share is
+    // What can be ticked: this machine's agents the window shows, and every agent already shared (a stopped one may not be in the list). A share is
     // replaced whole on Save, so an agent already shared is always offered and stays shared unless the person unticks it.
     const offered = createMemo(() => {
         const names = new Map(props.agentNames.map((n) => [n.toLowerCase(), n]));

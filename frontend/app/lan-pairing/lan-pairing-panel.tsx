@@ -1,9 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Swarm's pairing section (docs/specs/SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md sections 4, 8 and 10): requests to answer, a pairing
+// The pairing section of the status bar's network panel (docs/specs/SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md sections 4, 8 and 10): requests to answer, a pairing
 // in progress, machines that can be asked, the machines this one is paired with, who tried to reach it and was refused, and the first-start
-// panel for what was trusted before pairing existed. It takes its place at the top of the list and covers nothing; with nothing to say it is
+// panel for what was trusted before pairing existed. It sits in the panel's flow and covers nothing; with nothing to say it is
 // not there.
 
 import "./lan-pairing.scss";

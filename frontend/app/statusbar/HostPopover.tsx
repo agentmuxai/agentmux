@@ -11,11 +11,12 @@ import {
     settingsAtom,
 } from "@/store/global";
 import { createEffect, createSignal, onCleanup, Show, untrack, type JSX } from "solid-js";
-import { resolveLanIndicator } from "./lan-indicator";
+import { currentLanIndicator } from "./lan-indicator-current";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { useMuxBusStatus } from "@/app/view/accounts/AgentMuxConnectPanel";
 import { LanDiamond, MuxBusDot } from "./ConnectIndicators";
 import { PairDevicePanel } from "./PairDevicePanel";
+import { PairingBadge, PairingRows, usePillPairing } from "./host-popover-pairing";
 import { sameMachine } from "./same-machine";
 import { StatusChip } from "./StatusChip";
 import { HostFacts, HostIdentity, LanRows, MuxBusCloud, PortRows, ProcessRows } from "./host-popover-parts";
@@ -61,6 +62,7 @@ const HostPopoverPanel = (props: HostPopoverPanelProps): JSX.Element => {
             <ThisComputerRows p={props} />
             <Show when={!serverCapIs("lan.discovery", "never")}>
                 <LanRows p={props} />
+                <PairingRows p={props} />
             </Show>
 
             {/* Pairing a device with this computer's viewer: a QR with a
@@ -92,6 +94,8 @@ const HostPopover = (): JSX.Element => {
     const [hostInfo, setHostInfo] = createSignal<HostInfo | null>(null);
     let triggerRef: HTMLButtonElement | undefined;
     const muxbus = useMuxBusStatus();
+    // Read here, not in the panel: a pairing request that arrives while the panel is closed shows on the pill.
+    const { state: pairing, waiting: pairingWaiting } = usePillPairing();
 
     // `statusbar:showmuxbuscloud`: only an explicit false hides MuxBus Cloud (the
     // dot and the popover's sign-in block). LAN is separate and never hidden.
@@ -116,17 +120,7 @@ const HostPopover = (): JSX.Element => {
     const lanCount = () => lanInstances().length;
     const lanDiscoveryEnabled = () => !!settingsAtom()?.["network:lan_discovery"];
     const lanDiscoveryError = lanDiscoveryErrorAtom;
-
-    // Glyph + label + state in one place (`lan-indicator.ts`), so the tooltip
-    // a user reads can never disagree with the glyph they see.
-    const lanIndicator = () =>
-        resolveLanIndicator({
-            enabled: lanDiscoveryEnabled(),
-            peerCount: lanCount(),
-            error: lanDiscoveryError(),
-            discoverability: lanDiscoverabilityAtom()?.state,
-            firewall: lanFirewallAtom()?.status,
-        });
+    const lanIndicator = () => currentLanIndicator(lanDiscoveryEnabled(), lanCount(), lanDiscoveryError());
 
     // `cloud:publishpresence` (default on): whether this computer's presence reaches the person's other devices.
     const publishPresence = () => settingsAtom()?.["cloud:publishpresence"] !== false;
@@ -165,6 +159,7 @@ const HostPopover = (): JSX.Element => {
                 </span>
                 {/* Always one of several states (ConnectIndicators.tsx). */}
                 <LanDiamond indicator={lanIndicator()} />
+                <PairingBadge count={pairingWaiting} />
                 <Show when={showMuxbusCloud() && muxbus.isConfigured() && muxbus.status() !== null}>
                     <MuxBusDot muxbus={muxbus} />
                 </Show>
@@ -185,6 +180,7 @@ const HostPopover = (): JSX.Element => {
                     publishPresence={publishPresence}
                     onPublishToggle={(enabled) => void setNetworkSetting("cloud:publishpresence", enabled)}
                     muxbus={muxbus}
+                    pairing={pairing}
                     showMuxbusCloud={showMuxbusCloud}
                 />
             </Show>

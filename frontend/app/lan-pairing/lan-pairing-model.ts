@@ -88,7 +88,7 @@ export function legacyWaiting(list: PairingList): LegacyPeer[] {
     return list.legacy;
 }
 
-/** How many things in the Swarm need the person now: requests, open sessions and machines waiting to be confirmed. The tab shows it. */
+/** How many things need the person now: requests, open sessions and machines waiting to be confirmed. The status bar's pill shows it. */
 export function attentionCount(list: PairingList): number {
     return incomingRequests(list).length + activeSessions(list).length + list.legacy.length;
 }

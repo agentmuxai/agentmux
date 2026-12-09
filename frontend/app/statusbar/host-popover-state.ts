@@ -15,6 +15,7 @@ import { type PopoverAnchor } from "@/app/element/anchored-popover";
 import { type MuxBusController } from "@/app/view/accounts/AgentMuxConnectPanel";
 import { isMuxBusSessionOk, muxbusNeedsSignInAgain } from "@/app/view/accounts/muxbus-session";
 import type { LanInstance } from "@/types/rpc/LanInstance";
+import type { PairingState } from "@/app/lan-pairing/lan-pairing-state";
 
 export type HostInfo = {
     hostname: string;
@@ -49,6 +50,8 @@ export interface HostPopoverPanelProps {
     /** The switch's change. Absent: the panel shows no such switch. */
     onPublishToggle?: (enabled: boolean) => void;
     muxbus: MuxBusController;
+    /** The pairing list the pill reads; absent where this window cannot pair, and then the panel shows no pairing. */
+    pairing?: PairingState;
     /** `statusbar:showmuxbuscloud`: false hides the MuxBus Cloud block. Absent means shown. */
     showMuxbusCloud?: Accessor<boolean>;
 }

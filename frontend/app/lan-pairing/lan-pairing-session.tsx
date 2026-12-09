@@ -3,7 +3,7 @@
 //
 // One pairing in progress, step by step (docs/specs/SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md section 4.1): a request to answer,
 // the code to read out, the code to type (or to compare, when the person prefers), and "my own machine" or "another person's". It is a
-// panel in the flow of the Swarm or Settings, never over the window.
+// panel in the flow of the network panel or Settings, never over the window.
 
 import { Button } from "@/app/element/ui";
 import { TextInput } from "@/app/element/ui/inputs";
