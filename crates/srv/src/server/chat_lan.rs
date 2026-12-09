@@ -403,16 +403,22 @@ pub(crate) fn message_stored(state: &AppState, message: &ChatMessage) {
 /// Tell each machine that holds a copy of the message's conversation (but `except`, which sent it) about the message.
 async fn fan_out(state: &AppState, me: &str, message: &ChatMessage, except: Option<&str>) {
     let Ok(conv) = state.mstore.chat_conversation_for(&message.conversation, &local_person()) else { return };
+    let mut told = 0;
     for peer in copy_holders(state, &conv) {
         if except == Some(peer.install_id.as_str()) {
             continue;
         }
         if let Some(wire) = message_of(message, &ids_of(me, &peer)) {
+            told += 1;
             // A direct message goes to the other person's machine as theirs to keep; the sender's state follows what that machine answers.
             let (op, waiting) = if conv.kind == ChatConversationKind::Dm { (WireOp::Dm { v: WIRE_VERSION, message: wire }, Some(message.id.as_str())) } else { (WireOp::Msg { v: WIRE_VERSION, message: wire }, None) };
             queue(state, &peer.install_id, &op, waiting);
             deliver(state, &peer.install_id).await;
         }
+    }
+    // A direct message waits for the other person's machine: with no paired machine of theirs to send it to (or nothing to send), nothing would ever settle it.
+    if told == 0 && conv.kind == ChatConversationKind::Dm && except.is_none() {
+        set_state(state, &message.id, ChatMessageState::Failed);
     }
 }
 
@@ -683,9 +689,9 @@ fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), 
                 return Err(ChatError::Forbidden("this machine does not keep that conversation".to_string()));
             }
             let author = ids.author(&peer.person_name).ok_or_else(|| ChatError::Invalid("that machine has no person".to_string()))?;
-            // A system conversation is visible to any principal, so it is refused by what it is, as a post to it is. A direct message has no home.
-            if matches!(state.mstore.chat_conversation_for(&conversation, &author)?.kind, ChatConversationKind::System | ChatConversationKind::Dm) {
-                return Err(ChatError::Forbidden("a system conversation or a direct message is not kept here for another machine".to_string()));
+            // A system conversation is visible to any principal, so it is refused by what it is, as a post to it is.
+            if state.mstore.chat_conversation_for(&conversation, &author)?.kind == ChatConversationKind::System {
+                return Err(ChatError::Forbidden("a system conversation is not shared".to_string()));
             }
             let stored = state.mstore.chat_message(&message, &author)?;
             if stored.conversation != conversation {
@@ -707,9 +713,6 @@ fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), 
         WireOp::Members { conversation, change, .. } => members_apply(state, &handle, peer, ids, &conversation, change),
         WireOp::Changed { conversation, message, by, change, .. } => changed_received(state, &handle, peer, ids, &conversation, &message, &by, change),
         WireOp::Conv { conversation, .. } => {
-            if conversation.kind == ChatConversationKind::Dm {
-                return Err(ChatError::Forbidden("a direct message has no home".to_string()));
-            }
             let members: Vec<(ChatPrincipal, ChatRole)> =
                 conversation.members.iter().take(MAX_WIRE_MEMBERS).filter_map(|m| Some((ids.to_local(&m.person, &m.name)?, role_of(m.owner)))).collect();
             let mirror = Mirror { id: conversation.id.clone(), kind: conversation.kind, name: conversation.name, topic: conversation.topic, created: conversation.created, members };
@@ -739,8 +742,8 @@ fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), 
             }
             let author = ids.author(&peer.person_name).ok_or_else(|| ChatError::Invalid("that machine has no person".to_string()))?;
             let conv = state.mstore.chat_conversation_for(&message.conversation, &author)?;
-            if matches!(conv.kind, ChatConversationKind::System | ChatConversationKind::Dm) {
-                return Err(ChatError::Forbidden("a system conversation or a direct message is not kept here for another machine".to_string()));
+            if conv.kind == ChatConversationKind::System {
+                return Err(ChatError::Forbidden("a system conversation is not shared".to_string()));
             }
             if let Some(stored) = store_message(state, &handle, &message, &author, ids)? {
                 let state = state.clone();

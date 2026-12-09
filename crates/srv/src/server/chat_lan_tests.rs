@@ -447,14 +447,19 @@ async fn a_direct_message_has_no_home_each_side_keeps_its_own_and_the_author_is_
     let own = Pairing { relation: Relation::Own, ..peer("install-mine", "loc:mine", "Me") };
     let op = WireOp::Dm { v: WIRE_VERSION, message: message("01-ME-1", "x", ME, "to myself") };
     assert!(matches!(apply(&state, &own, &ids_of(ME, &own), op), Err(ChatError::Forbidden(_))));
-    // No home tells this machine about a direct message, and nobody posts to one as if this machine were its home.
-    let conv = WireOp::Conv {
-        v: WIRE_VERSION,
-        conversation: WireConversation { id: "D1".into(), kind: ChatConversationKind::Dm, name: String::new(), topic: String::new(), created: 5, members: vec![] },
-    };
-    assert!(matches!(apply(&state, &bob, &ids, conv), Err(ChatError::Forbidden(_))));
-    let post = WireOp::Post { v: WIRE_VERSION, message: message("01-BOB-3", &dm.id, "loc:bob", "x") };
-    assert!(matches!(apply(&state, &bob, &ids, post), Err(ChatError::Forbidden(_))));
+}
+
+#[tokio::test]
+async fn a_direct_message_to_a_person_with_no_machine_to_tell_fails_at_once() {
+    let state = crate::server::tests::test_state();
+    let new = NewConversation { kind: ChatConversationKind::Dm, name: None, topic: None, members: vec![principal("loc_bob")] };
+    let dm = state.mstore.chat_conversation_create(&new, &local_person(), 1).unwrap();
+    let mine = NewMessage { body: "hello".into(), id: Some("01-ME-1".into()), sending: true, ..Default::default() };
+    let (stored, _) = state.mstore.chat_post(&dm.id, &local_person(), &mine, 2).unwrap();
+    assert_eq!(stored.state, ChatMessageState::Sending);
+    // No paired machine of his is known: there is nothing to queue, so it does not wait for ever.
+    fan_out(&state, ME, &stored, None).await;
+    assert_eq!(state.mstore.chat_message("01-ME-1", &local_person()).unwrap().state, ChatMessageState::Failed);
 }
 
 #[tokio::test]

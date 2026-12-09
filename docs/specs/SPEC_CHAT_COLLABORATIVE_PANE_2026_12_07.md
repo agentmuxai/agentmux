@@ -193,7 +193,7 @@ What the first LAN build guarantees, and what it leaves for 10b and 10c.
   with the sender, stores it once (a retry stores nothing twice), and takes the author from the pairing, never from what was sent. An edit,
   a delete or a reaction goes the same way, by message id, and is made there under the store's rules. Nothing tells a copy of a direct
   message (there are none), so the direct message appears on the other machine with the first message. A message waits `sending` until a
-  machine of that person takes it (then it stays delivered), is `held` while none answers, and fails after a day.
+  machine of that person takes it (then it stays delivered), is `held` while none answers, and fails after a day, or at once when no machine of that person is paired with this one. A direct message made while it still had a home keeps working as it did.
 - **Not yet (10c, later parts):** attachments over the LAN (they are not sent); proposing a new home.
 
 ### 3.5 Agents in chat (cost and loops)
