@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import clsx from "clsx";
 import { Show, type JSX } from "solid-js";
 import { CloseButton } from "./CloseButton";
@@ -66,7 +67,7 @@ export function FilterInput(props: FilterInputProps): JSX.Element {
                 <CloseButton
                     size="sm"
                     class="ui-filter-clear"
-                    label="Clear filter"
+                    label={t("filterInput.clear")}
                     tooltip={false}
                     onClick={() => clear()}
                     data-testid={props.testId ? `${props.testId}-clear` : undefined}

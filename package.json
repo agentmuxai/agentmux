@@ -4,7 +4,7 @@
         "name": "AgentMux Corp"
     },
     "productName": "AgentMux",
-    "description": "Open-Source AI-Native Terminal Built for Seamless Workflows",
+    "description": "A software factory for people and agents.",
     "license": "Apache-2.0",
     "version": "0.60.65",
     "homepage": "https://github.com/agentmuxai/agentmux",

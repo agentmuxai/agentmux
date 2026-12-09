@@ -2,8 +2,7 @@
 <div>
   <div class="in-app-login-waiting">
     <div class="in-app-login-waiting-title">
-      "🔐 Sign in to"
-      "Claude"
+      "🔐 Sign in to Claude"
     <div class="in-app-login-hint">
       "Waiting for you to authorize in the browser — we'll detect it automatically."
     <div class="in-app-login-step">

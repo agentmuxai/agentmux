@@ -293,3 +293,12 @@ async fn a_start_refused_by_the_senders_minute_is_retried_and_the_message_is_del
     crate::server::jekt_held::replay_pass(&state).await;
     assert_eq!(deliveries.lock().unwrap().len(), 1, "never delivered twice");
 }
+
+/// A message another machine sent over the LAN, which this machine holds for a stopped agent, never starts that agent (#49632).
+#[test]
+fn a_message_from_a_lan_peer_does_not_start_an_agent() {
+    let from = |tier: &str| InjectionRequest { delivery_tier: Some(tier.into()), source_agent: Some("a".into()), ..Default::default() };
+    assert!(may_start(&from("host")));
+    assert!(!may_start(&InjectionRequest { lan_verified: Some(true), ..from("lan") }));
+    assert!(!may_start(&from("lan")));
+}

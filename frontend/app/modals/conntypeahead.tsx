@@ -2,6 +2,7 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { TypeAheadModal } from "@/app/modals/typeaheadmodal";
 import { globalRefocusWithTimeout } from "@/app/store/keymodel";
 import * as keyutil from "@/util/keyutil";
@@ -29,7 +30,7 @@ const ChangeConnectionBlockModal = (props: ConnModalProps) => {
             onKeyDown={(e) => keyutil.keydownWrapper(s.handleTypeAheadKeyDown)(e)}
             onChange={(current: string) => s.setConnSelected(current)}
             value={s.connSelected()}
-            label="Connect to (username@host)..."
+            label={t("connTypeahead.label")}
             onClickBackdrop={() => props.setChangeConnModalOpen(false)}
         />
     );

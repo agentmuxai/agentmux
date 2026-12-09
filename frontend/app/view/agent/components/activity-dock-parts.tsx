@@ -3,6 +3,7 @@
 
 import { Button } from "@/app/element/ui/Button";
 import { For, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import { ActivityRow } from "./ActivityRow";
 import type { ActivityDockState } from "./activity-dock-state";
 import type { ActivityKind, PinnedActivity } from "../../../agent-model/activity-types";
@@ -40,8 +41,8 @@ export const OverflowButton = ({ s }: { s: ActivityDockState }): JSX.Element => 
     return (
         <Button variant="row" density="compact" class="agent-activity-overflow" onClick={() => s.setOverflowOpen((v) => !v)}>
             {s.overflowOpen()
-                ? "▾ fewer"
-                : `▸ ${s.overflow().length} more (${overflowSummary(s.overflow())})`}
+                ? t("activityDock.fewer")
+                : t("activityDock.more", { n: String(s.overflow().length), summary: overflowSummary(s.overflow()) })}
         </Button>
     );
 };

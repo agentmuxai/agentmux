@@ -5,7 +5,7 @@
 // stopping when the time cap is reached. It is the lab's one command; the report generator reads what it wrote. It takes the screen and
 // keyboard of the host (the window products), so it runs only under a lab card.
 //
-//   node scripts/perf/competitive/campaign.mjs --product agentmux --portable <build folder> --host <id> --hosts <hosts.json> --out <results folder> [--first 1] [--cold 0] [--warm 10] [--memory 1] [--states S0] [--cap-minutes 45]
+//   node scripts/perf/competitive/campaign.mjs --product agentmux --portable <build folder> --host <id> --hosts <hosts.json> --out <results folder> [--first 1] [--cold 0] [--warm 10] [--memory 1] [--states S0] [--cap-minutes 45] [--profile monthly|full|selfcheck]
 //   node scripts/perf/competitive/campaign.mjs --product hermes-desktop [--exe <program>] --host <id> --hosts <hosts.json> --out <results folder> ...
 //
 // A product's own terms gate (products.json) decides whether it may run. Cold launches need the host's `coldCommand` (a restore or reboot step set by its custodian); the runner runs it, after the quiet check.
@@ -53,11 +53,17 @@ export async function execute({ plan, make, write, now = () => Date.now(), capMs
 
 const NUMBERS = ["first", "cold", "warm", "memory", "cap-minutes"];
 
-function args(argv) {
+/** The profiles a run file may name (the run schema's list); the default is the standing series. */
+export const PROFILES = ["monthly", "full", "selfcheck"];
+export const DEFAULT_PROFILE = "monthly";
+
+export function args(argv) {
     const out = {};
     for (let i = 0; i < argv.length; i += 2) out[argv[i].replace(/^--/, "")] = argv[i + 1];
     for (const need of ["product", "host", "hosts", "out"]) if (!out[need]) throw new Error(`--${need} is required`);
     for (const k of NUMBERS) if (out[k] != null) out[k] = Number(out[k]);
+    out.profile ??= DEFAULT_PROFILE;
+    if (!PROFILES.includes(out.profile)) throw new Error(`--profile ${out.profile} is not one of ${PROFILES.join(", ")}`);
     out.states = out.states ? out.states.split(",") : ["S0"];
     return out;
 }
@@ -75,7 +81,7 @@ async function main() {
     const harness = { commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), configHash: configHash(join(CONFIG_DIR, "products.json"), join(CONFIG_DIR, "profiles.json")) };
     const home = mkdtempSync(join(tmpdir(), "campaign-home-"));
     const ctx = { ...(a.portable ? { portable: a.portable } : {}), ...(a.exe ? { exe: a.exe } : {}), home, evidenceRoot: join(a.out, "evidence") };
-    const base = { driver, adapter, product, host, harness, profile: "stage1", ctx };
+    const base = { driver, adapter, product, host, harness, profile: a.profile, ctx };
     const make = async ({ kind, seq }) => {
         if (kind === "memory") return runMemory({ ...base, seq, states: a.states });
         return runLaunch({ ...base, kind, seq, ctx: { ...ctx, fresh: kind === "first" } });

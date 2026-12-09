@@ -59,17 +59,17 @@ export function KanbanToolbar(props: Part): JSX.Element {
                     value={s.query()}
                     onInput={s.setQuery}
                     placeholder={t("kanban.find.placeholder")}
-                    ariaLabel="Find a task"
+                    ariaLabel={t("kanbanBoard.toolbar.find")}
                 />
             </div>
             <Show when={s.repos().length > 1}>
                 <Select
                     density="compact"
-                    ariaLabel="Repository"
+                    ariaLabel={t("kanbanBoard.toolbar.repository")}
                     value={s.repo()}
                     onChange={s.setRepo}
                     options={[
-                        { value: "", label: "All repositories" },
+                        { value: "", label: t("kanbanBoard.toolbar.allRepos") },
                         ...s.repos().map((r) => ({ value: r, label: r })),
                     ]}
                 />
@@ -82,42 +82,42 @@ export function KanbanToolbar(props: Part): JSX.Element {
                 options={WAITS_FILTERS.map((w) => ({ value: w, label: waitsFilterLabel(w) }))}
             />
             <ReportsToSelect value={s.lead()} onChange={s.setLead} />
-            <label class="kanban-toolbar__switch" {...tip("One row of columns per repository")}>
-                <Switch checked={s.lanes()} onChange={s.setLanes} density="compact" ariaLabel="Lanes by repository" />
-                Lanes
+            <label class="kanban-toolbar__switch" {...tip(t("kanbanBoard.toolbar.lanesTip"))}>
+                <Switch checked={s.lanes()} onChange={s.setLanes} density="compact" ariaLabel={t("kanbanBoard.toolbar.lanesLabel")} />
+                {t("kanbanBoard.toolbar.lanes")}
             </label>
             <label
                 class="kanban-toolbar__switch"
-                {...tip("Agents working without a task show as dashed cards in In progress")}
+                {...tip(t("kanbanBoard.toolbar.untrackedTip"))}
             >
                 <Switch
                     checked={s.showUntracked()}
                     onChange={s.setShowUntracked}
                     density="compact"
-                    ariaLabel="Show untracked work"
+                    ariaLabel={t("kanbanBoard.toolbar.untrackedLabel")}
                 />
-                Untracked
+                {t("kanbanBoard.toolbar.untracked")}
             </label>
             <label class="kanban-toolbar__switch" {...tip(KANBAN_REMINDERS_DESCRIPTION)}>
                 <Switch
                     checked={kanbanRemindersOn(settingsAtom() as unknown as Record<string, unknown>)}
                     onChange={setKanbanReminders}
                     density="compact"
-                    ariaLabel="Remind idle agents of their backlog"
+                    ariaLabel={t("kanbanBoard.toolbar.remindersLabel")}
                 />
-                Reminders
+                {t("kanbanBoard.toolbar.reminders")}
             </label>
             <Button
                 density="compact"
                 tone="accent"
                 icon="plus"
                 disabled={s.readOnly()}
-                title={s.readOnly() ? "This board is archived: it is read-only" : undefined}
+                title={s.readOnly() ? t("kanbanBoard.toolbar.archivedReadOnly") : undefined}
                 onClick={() => s.setAdding(true)}
             >
-                New task
+                {t("kanbanBoard.toolbar.newTask")}
             </Button>
-            <IconButton icon="rotate" label="Refresh" onClick={() => s.model.refresh()} />
+            <IconButton icon="rotate" label={t("kanbanBoard.toolbar.refresh")} onClick={() => s.model.refresh()} />
             <IconButton
                 icon="gear"
                 label={t("kanban.settings")}
@@ -140,7 +140,7 @@ function AgentStripChip(props: { agent: KanbanAgent; model: KanbanModel; onOpenA
             density="compact"
             tone="quiet"
             class={hover() ? "kanban-strip__agent kanban-drop--hover" : "kanban-strip__agent"}
-            title={`${agentLabel(props.agent)}: ${agentStateWords(props.agent.state)}. Drop a waiting task here to start it on ${agentLabel(props.agent)}; click to open it.`}
+            title={t("kanbanBoard.strip.chipTip", { name: agentLabel(props.agent), state: agentStateWords(props.agent.state) })}
             onClick={() => props.onOpenAgent(props.agent.block_id)}
         >
             <AgentChip name={props.agent.name} agent={props.agent} plain />
@@ -152,7 +152,7 @@ export function AgentStrip(props: Part): JSX.Element {
     const s = props.s;
     return (
         <Show when={s.agents().length > 0}>
-            <div class="kanban-strip" aria-label="Agents">
+            <div class="kanban-strip" aria-label={t("kanbanBoard.strip.agents")}>
                 <For each={s.agents()}>{(a) => <AgentStripChip agent={a} model={s.model} onOpenAgent={s.openAgent} />}</For>
             </div>
         </Show>
@@ -197,11 +197,10 @@ function LaneHead(props: Part & { repo: string; label: string; tasks: KanbanTask
         >
             <span class="kanban-lane__name">{props.label}</span>
             <span class="warden-manager-dim">
-                {props.tasks.filter((t) => !isFinishedColumn(columnOf(t))).length}{" "}
-                open
-                {" · "}
-                {props.tasks.filter((t) => columnOf(t) === "needs").length} need
-                you
+                {t("kanbanBoard.lane.counts", {
+                    open: props.tasks.filter((t) => !isFinishedColumn(columnOf(t))).length,
+                    needs: props.tasks.filter((t) => columnOf(t) === "needs").length,
+                })}
             </span>
         </Button>
     );
@@ -214,9 +213,9 @@ function LanesView(props: Part): JSX.Element {
         <div class="kanban-lanes">
             {/* Untracked work belongs to no task, so to no lane: its own row, In progress only. */}
             <Show when={s.untracked().length > 0}>
-                <section class="kanban-lane" aria-label="Agents working without a task">
+                <section class="kanban-lane" aria-label={t("kanbanBoard.lane.untrackedLabel")}>
                     <div class="kanban-lane__head">
-                        <span class="kanban-lane__name">Working without a task</span>
+                        <span class="kanban-lane__name">{t("kanbanBoard.lane.untracked")}</span>
                         <span class="warden-manager-dim">{s.untracked().length}</span>
                     </div>
                     <SectionBoard s={s} tasks={[]} untracked={s.untracked()} />
@@ -247,7 +246,7 @@ export function BoardArea(props: Part): JSX.Element {
     return (
         <Show
             when={s.board()}
-            fallback={<p class="warden-manager-dim">{s.model.error() ? "" : "Loading the Kanban…"}</p>}
+            fallback={<p class="warden-manager-dim">{s.model.error() ? "" : t("kanbanBoard.loading")}</p>}
         >
             <Show when={s.lanes()} fallback={<SectionBoard s={s} tasks={s.tasks()} untracked={s.untracked()} sectionBar />}>
                 <LanesView s={s} />

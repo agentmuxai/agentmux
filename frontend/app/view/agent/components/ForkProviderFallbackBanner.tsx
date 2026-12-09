@@ -22,6 +22,7 @@
 
 import { Show, type Accessor, type JSX } from "solid-js";
 import { FORK_NO_HISTORY_FALLBACK_META_KEY } from "@/app/view/agent/quick-fork";
+import { t } from "@/app/i18n/i18n";
 
 interface ForkProviderFallbackBannerProps {
     /** The pane's own block meta, e.g. `block()?.meta`. */
@@ -42,8 +43,7 @@ export const ForkProviderFallbackBanner = (
                     {"⚠"}
                 </span>
                 <span class="fork-provider-fallback-banner-message">
-                    This provider doesn't support forking mid-conversation — started a fresh
-                    conversation instead of carrying history forward.
+                    {t("forkFallback.message")}
                 </span>
             </div>
         </Show>
