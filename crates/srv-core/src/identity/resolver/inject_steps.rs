@@ -638,6 +638,11 @@ pub(super) fn recheck_agent_not_deleted(mstore: &Store, instance: &AgentInstance
     Ok(())
 }
 
+/// Omarchy's own copy signs in where Omarchy keeps the login, so no AgentMux account is required of it.
+pub(super) fn signs_in_at_home(mstore: &Store, instance: &AgentInstance, def_provider: Option<&str>) -> bool {
+    def_provider.is_some_and(|p| crate::backend::omarchy::agent_signs_in_at_home(mstore, &instance.definition_id, p))
+}
+
 /// Whether the agent runs on a model route (`model_gateway`): it is billed to the route's key and signs in nowhere, so the
 /// account gate does not apply to it.
 pub(super) fn on_model_route(mstore: &Store, instance: &AgentInstance) -> bool {
