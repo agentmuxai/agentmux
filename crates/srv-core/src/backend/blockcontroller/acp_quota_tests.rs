@@ -1,0 +1,125 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+//! Tests of `acp_quota`: a provider out of balance or quota, per harness, and the turn that clears it.
+
+use serde_json::json;
+
+use super::*;
+use crate::agents::failure::ROUTE_CREDITS_TITLE;
+use crate::backend::agent_state::{failure_of_block, StoredFailure};
+use crate::backend::obj::Block;
+
+/// A pane in a session whose reader writes to a store.
+struct Pane {
+    block_id: String,
+    store: Arc<Store>,
+    controller: AcpController,
+    reader: AcpStdoutReader,
+    sent: mpsc::Receiver<String>,
+}
+
+fn pane(provider: &str) -> Pane {
+    let block_id = uuid::Uuid::new_v4().to_string();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let mut block = Block { oid: block_id.clone(), ..Default::default() };
+    block.meta.insert("agentProvider".into(), json!(provider));
+    store.insert(&mut block).unwrap();
+    let controller = AcpController::new("tab".into(), block_id.clone(), None, None, None, None);
+    let (tx, sent) = mpsc::channel(32);
+    controller.set_session_for_test(tx, "sess-1");
+    let reader = AcpStdoutReader {
+        block_id_stdout: block_id.clone(),
+        broker_clone: None,
+        filestore_clone: None,
+        inner_clone: controller.inner.clone(),
+        health_clone: controller.health_monitor.clone(),
+        rpc_id_clone: controller.next_rpc_id.clone(),
+        outstanding_prompt_ids_clone: controller.outstanding_prompt_ids.clone(),
+        srv_cancelled_prompts_clone: controller.srv_cancelled_prompts.clone(),
+        mstore_clone: Some(store.clone()),
+        event_bus_clone: None,
+        global_output_zone: None,
+        watch: Default::default(),
+    };
+    Pane { block_id, store, controller, reader, sent }
+}
+
+impl Pane {
+    /// Send a prompt and answer it with `answer` (`result` or `error`).
+    fn turn(&mut self, answer: (&str, Value)) {
+        self.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+        let prompt: Value = serde_json::from_str(&self.sent.try_recv().expect("a session/prompt")).unwrap();
+        let mut line = json!({ "jsonrpc": "2.0", "id": prompt["id"] });
+        line[answer.0] = answer.1;
+        self.reader.handle_line(line.to_string());
+    }
+
+    fn failure(&self) -> Option<StoredFailure> {
+        failure_of_block(&self.store.must_get::<Block>(&self.block_id).unwrap())
+    }
+}
+
+fn assert_held(failure: Option<StoredFailure>) {
+    let failure = failure.expect("a stored failure");
+    assert_eq!((failure.code, failure.title.as_str()), (FailureClass::UsageLimit, ROUTE_CREDITS_TITLE));
+    assert!(failure.resets_at_ms.is_some(), "a reset time is what holds routine messages");
+}
+
+fn ended() -> (&'static str, Value) {
+    ("result", json!({ "stopReason": "end_turn" }))
+}
+
+/// Grok Build's recorded answer when the plan's balance is used up; the next answered turn clears it.
+#[tokio::test]
+async fn grok_out_of_balance_is_limited_until_a_turn_is_answered() {
+    let mut p = pane("grok");
+    p.turn(("error", json!({ "code": -32603, "message": "Internal error", "data": { "message": "API error (status 402 Payment Required): Grok Build usage balance exhausted", "http_status": 402 } })));
+    assert_held(p.failure());
+
+    p.turn(ended());
+    assert_eq!(p.failure(), None);
+}
+
+/// DeepSeek Harness passes on the API's message, or its own words when the 402 had no JSON body.
+#[tokio::test]
+async fn deepseek_out_of_balance_is_limited() {
+    for said in ["Internal error: turn failed: Insufficient Balance", "Internal error: turn failed: DeepSeek Messages request failed (402)"] {
+        let mut p = pane("dsh");
+        p.turn(("error", json!({ "code": -32603, "message": said })));
+        assert_held(p.failure());
+    }
+}
+
+/// Any ACP harness: the HTTP status alone, or a route's own words.
+#[tokio::test]
+async fn another_harness_reporting_402_or_no_credits_is_limited() {
+    for error in [
+        json!({ "code": -32000, "message": "request failed", "data": { "status": 402 } }),
+        json!({ "code": -32603, "message": "This request would exceed your available credits" }),
+    ] {
+        let mut p = pane("opencode");
+        p.turn(("error", error));
+        assert_held(p.failure());
+    }
+}
+
+#[tokio::test]
+async fn other_errors_store_nothing() {
+    for said in ["model error", "429 Too Many Requests", "a prompt is already in flight"] {
+        let mut p = pane("grok");
+        p.turn(("error", json!({ "code": -32603, "message": said })));
+        assert_eq!(p.failure(), None, "{said}");
+    }
+}
+
+/// A turn that was cancelled, or ended in another error, says nothing about the balance.
+#[tokio::test]
+async fn only_an_answered_turn_clears_the_limit() {
+    let mut p = pane("dsh");
+    p.turn(("error", json!({ "code": -32603, "message": "Insufficient Balance" })));
+    p.turn(("result", json!({ "stopReason": "cancelled" })));
+    assert_held(p.failure());
+    p.turn(("error", json!({ "code": -32603, "message": "model error" })));
+    assert_held(p.failure());
+}

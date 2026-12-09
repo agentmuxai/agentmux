@@ -1544,7 +1544,7 @@ fn classify_exit_line(exit_code: Option<i32>, line: &str) -> Option<crate::agent
 
 /// Record `failure` as the block's `agent:last_failure`, then publish it as
 /// `agent-failure` on `block:<id>` (persisted for replay) when there is a broker.
-fn surface_failure(
+pub(super) fn surface_failure(
     block_id: &str,
     failure: &crate::agents::failure::AgentFailure,
     broker: Option<&mps::Broker>,
