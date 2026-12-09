@@ -10,8 +10,9 @@
 /// The window, its error state, the header's title, the body's text and the
 /// footer's button row, as `.<prefix>-window`, `.<prefix>-window-error`,
 /// `.<prefix>-header h2`, `.<prefix>-body` and `.<prefix>-footer`.
-/// `$selectable: false` keeps the window's text from being selected.
-@mixin approval-window($prefix, $selectable: false) {
+/// The window's words (the site, the realm, the command, the reason) are selectable, so Ctrl+C copies them; its buttons are not.
+/// `$selectable: false` keeps a window's text from being selected.
+@mixin approval-window($prefix, $selectable: true) {
     .#{$prefix}-window {
         display: flex;
         flex-direction: column;
@@ -22,10 +23,17 @@
         background: var(--main-bg-color);
         color: var(--main-text-color);
         box-sizing: border-box;
-        @if not $selectable {
+        @if $selectable {
+            user-select: text;
+        } @else {
             user-select: none;
         }
         -webkit-app-region: no-drag;
+
+        button,
+        [role="button"] {
+            user-select: none;
+        }
     }
 
     .#{$prefix}-window-error {
