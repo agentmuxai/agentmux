@@ -68,6 +68,17 @@ pub const OMARCHY_AGENTS: &[(&str, &str)] = &[
     ("hermes", "hermes"),
 ];
 
+/// The agents of [`OMARCHY_AGENTS`] that `omarchy install ai cli <name>` installs. Pi comes with Omarchy, and Hermes has an
+/// installer of its own.
+const INSTALLABLE: &[&str] = &["claude", "codex", "grok", "copilot", "opencode", "dsh", "muse"];
+
+/// The command a person runs to install `provider`'s CLI from Omarchy, when this is Omarchy and there is one. AgentMux
+/// shows it and never runs it.
+pub fn install_command(roots: &Roots, provider: &str) -> Option<String> {
+    let (name, _) = OMARCHY_AGENTS.iter().find(|(name, p)| *p == provider && INSTALLABLE.contains(name))?;
+    roots.is_omarchy().then(|| format!("omarchy install ai cli {name}"))
+}
+
 const MAX_USAGE_BYTES: u64 = 256 * 1024;
 const MAX_INSTRUCTIONS_BYTES: u64 = 64 * 1024;
 const MAX_SKILL_BYTES: u64 = 256 * 1024;

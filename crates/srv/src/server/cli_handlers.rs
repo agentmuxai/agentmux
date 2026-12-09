@@ -204,7 +204,8 @@ async fn resolve_system_cli(cmd: &CommandResolveCliData, notices: &CliNotices) -
         None => Err(agentmux_common::AgentMuxError::CliMissingOnPath {
             provider: cmd.provider_id.clone(),
             cli: cmd.cli_command.clone(),
-            install_hint: String::new(),
+            // On Omarchy the agent's CLI is Omarchy's to install, and this says how.
+            install_hint: crate::backend::omarchy::install_command(&crate::backend::omarchy::Roots::here(), &cmd.provider_id).unwrap_or_default(),
         }
         .to_wire()
         .to_string()),
