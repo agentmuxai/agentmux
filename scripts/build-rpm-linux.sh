@@ -146,7 +146,7 @@ fpm -s dir -t rpm \
     --architecture x86_64 \
     --rpm-os linux \
     --maintainer "AgentMux <noreply@agentmux.ai>" \
-    --description "AgentMux — Agent Operating Environment" \
+    --description "AgentMux — A software factory for people and agents." \
     --url "https://agentmux.ai" \
     --license Apache-2.0 \
     --category Utilities \
