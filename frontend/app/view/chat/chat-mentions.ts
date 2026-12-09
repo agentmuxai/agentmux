@@ -10,8 +10,10 @@ import { principalKeyOf, type ChatConversation, type ChatPrincipal } from "./cha
 export const CHANNEL_HANDLE = "channel";
 const MAX_CANDIDATES = 8;
 
-/** The characters that end a handle: space and punctuation that a name does not carry. */
-const HANDLE_CHARS = "[^\\s@,;:!?()\\[\\]{}<>\"']";
+/** The characters that end a handle: space and punctuation. A name that has some is written without them. */
+const BREAKS = "\\s@,;:!?()\\[\\]{}<>\"'";
+const HANDLE_CHARS = `[^${BREAKS}]`;
+const NOT_IN_A_HANDLE = new RegExp(`[${BREAKS}]+`, "g");
 const AT_CARET = new RegExp(`(?:^|[\\s(])@(${HANDLE_CHARS}*)$`);
 
 export interface MentionCandidate {
@@ -23,9 +25,15 @@ export interface MentionCandidate {
     principal: ChatPrincipal | null;
 }
 
-/** How a principal is written after `@`: the name without its spaces, else the id. */
+/** A handle as it is compared: markdown and sentence punctuation after it is not part of it. */
+const trimmed = (handle: string): string => handle.replace(/[.*_~-]+$/, "");
+
+/**
+ * How a principal is written after `@`: the name without spaces and punctuation ("O'Brien" is `@OBrien`), else the id.
+ * What this answers is always read back whole by `mentionsIn`.
+ */
 export function handleOf(p: ChatPrincipal): string {
-    return p.name.replace(/\s+/g, "") || p.id;
+    return trimmed(p.name.replace(NOT_IN_A_HANDLE, "")) || p.id;
 }
 
 function others(conversation: ChatConversation, selfKey: string): ChatPrincipal[] {
@@ -65,9 +73,9 @@ export function mentionsIn(body: string, conversation: ChatConversation, selfKey
     const prose = body.replace(/```[\s\S]*?(```|$)/g, " ").replace(/`[^`\n]*`/g, " ");
     const written = new Set<string>();
     const pattern = new RegExp(`(?:^|[\\s(\\[{"'>*_~])@(${HANDLE_CHARS}+)`, "g");
-    for (let m = pattern.exec(prose); m; m = pattern.exec(prose)) written.add(m[1].replace(/[.*_~-]+$/, "").toLowerCase());
+    for (let m = pattern.exec(prose); m; m = pattern.exec(prose)) written.add(trimmed(m[1]).toLowerCase());
     const everyone = conversation.kind !== "dm" && written.has(CHANNEL_HANDLE);
     return others(conversation, selfKey)
-        .filter((p) => written.has(handleOf(p).toLowerCase()) || written.has(p.id.toLowerCase()) || (everyone && p.kind === "person"))
+        .filter((p) => written.has(handleOf(p).toLowerCase()) || written.has(trimmed(p.id).toLowerCase()) || (everyone && p.kind === "person"))
         .map(principalKeyOf);
 }

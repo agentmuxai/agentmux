@@ -44,6 +44,22 @@ describe("who can be mentioned", () => {
     });
 });
 
+describe("a name with punctuation", () => {
+    const names = ["O'Brien", 'Max "Mo" Orr', "Lee (ops)", "J.R.", "Kim-", "<bot>", "Ana, Lima!"];
+
+    it("completes to a handle that is read back as that member", () => {
+        for (const [i, name] of names.entries()) {
+            const p: ChatPrincipal = { kind: "person", id: `p-${i}`, name };
+            const room = conversation({ id: "r", name: "r", kind: "group", members: [ME, p].map((principal) => ({ principal, role: "member" as const, joined: 1 })) });
+            const [candidate] = mentionCandidates(room, me, "");
+            const written = completeMention("@", 0, 1, candidate.handle).text;
+            expect(mentionsIn(`${written}hello`, room, me), name).toEqual([`person:p-${i}`]);
+            // And as the last thing in a sentence.
+            expect(mentionsIn(`ask @${candidate.handle}.`, room, me), name).toEqual([`person:p-${i}`]);
+        }
+    });
+});
+
 describe("the keys a message mentions", () => {
     const keys = (body: string) => mentionsIn(body, group, me).sort();
 
