@@ -554,7 +554,7 @@ pub fn generate_entry_in(store: &Store, req: GenerateRequest, actor: &str, own_p
         let names: Vec<&str> = GENERATED_KINDS.iter().map(|(k, _)| *k).collect();
         return Err(format!("generate makes {} entries, not {:?}: an ID number or a card is the person's, so ask for it with request", names.join(", "), req.kind));
     };
-    if let Some(name) = [shares::SHARED, signins::PROFILE].into_iter().find(|f| req.fields.contains_key(*f)) {
+    if let Some(name) = [shares::SHARED, signins::PROFILE, signins::ALSO].into_iter().find(|f| req.fields.contains_key(*f)) {
         return Err(inspect::person_only_refusal(name));
     }
     if let Some(site) = req.fields.get(signins::SITE).filter(|s| !s.trim().is_empty()) {

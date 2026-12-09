@@ -314,6 +314,28 @@ fn extra_origins_are_always_a_proposal_also_on_a_login_the_agent_made_and_match_
 }
 
 #[test]
+fn an_agent_cannot_make_a_login_with_extra_origins() {
+    let s = store();
+    let req = GenerateRequest {
+        kind: "login".into(),
+        label: "Dashboard".into(),
+        why: String::new(),
+        reason: Some("an account for the dashboard task 31010".into()),
+        fields: [
+            ("site".to_string(), "https://signin.example.com".to_string()),
+            ("also_sites".to_string(), "https://evil.example.net".to_string()),
+        ]
+        .into(),
+        rules: Default::default(),
+        expires: None,
+        vault: None,
+    };
+    let err = generate_entry_in(&s, req, "builder", Some(OWN)).unwrap_err();
+    assert!(err.contains("also_sites") && err.contains("propose"), "{err}");
+    assert!(s.vault_list().unwrap().is_empty(), "nothing was made");
+}
+
+#[test]
 fn extra_origins_are_exact_https_origins_without_wildcards_and_a_few() {
     for bad in ["https://*.example.com", "http://signin.example.com", "https://signin.example.com/login", "https://user@signin.example.com", "signin.example.com", "*"] {
         assert!(signins::settle_also(bad).is_err(), "{bad}");

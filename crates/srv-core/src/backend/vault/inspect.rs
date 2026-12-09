@@ -193,6 +193,9 @@ pub(super) fn person_only_refusal(name: &str) -> String {
     if name == shares::SHARED {
         return format!("{name} decides where a saved sign-in is offered, and to whom: the person sets it in the Vault pane (an agent asks to be given a login with Vault share)");
     }
+    if name == signins::ALSO {
+        return format!("{name} lists further origins a login may be used on, and only the person accepts one: once the login exists, propose it with update (fields {name}), and the person decides");
+    }
     format!("{name} decides where a saved sign-in is offered: the person sets it in the Vault pane")
 }
 
