@@ -9,6 +9,7 @@
 //! only place the two are converted, and a peer's author is never read from what it sent: [`Ids::author`] is the person the
 //! pairing says it is.
 
+use agentmux_common::jekt_files::JektFile;
 use serde::{Deserialize, Serialize};
 
 use super::rules::{valid_principal_id, MAX_ID_CHARS};
@@ -20,6 +21,8 @@ pub const WIRE_VERSION: u32 = 1;
 pub const MAX_WIRE_MEMBERS: usize = 200;
 /// The most messages one sync brings back.
 pub const SYNC_PAGE: u32 = 200;
+/// The most bytes of a file one answer carries (it travels as text, a third bigger).
+pub const FILE_CHUNK: usize = 512 * 1024;
 /// The longest sealed body taken from a peer, in bytes (a post is at most 8 kB; a snapshot of 200 people fits).
 pub const MAX_WIRE_BYTES: usize = 256 * 1024;
 
@@ -63,6 +66,9 @@ pub struct WireMessage {
     /// LAN person ids of the people it mentions.
     #[serde(default)]
     pub mentions: Vec<String>,
+    /// The files it carries: only what they are (hash, name, size). The bytes are fetched, sealed, from the machine that sent the message.
+    #[serde(default)]
+    pub files: Vec<JektFile>,
 }
 
 /// What is done to a message that is already there.
@@ -110,12 +116,15 @@ pub enum WireOp {
     Dm { v: u32, message: WireMessage },
     /// The same for a change to a message of a direct message, which both sides know by its id.
     DmChange { v: u32, message: String, change: WireChange },
+    /// From any install to the one that sent it a message with files: the bytes of a file of that message from `offset` on, one chunk. It answers
+    /// only a person who is in a conversation the file was sent to.
+    File { v: u32, sha256: String, offset: u64 },
 }
 
 impl WireOp {
     pub fn version(&self) -> u32 {
         match self {
-            Self::Conv { v, .. } | Self::Msg { v, .. } | Self::Post { v, .. } | Self::Sync { v, .. } | Self::Change { v, .. } | Self::Changed { v, .. } | Self::Members { v, .. } | Self::Dm { v, .. } | Self::DmChange { v, .. } => *v,
+            Self::Conv { v, .. } | Self::Msg { v, .. } | Self::Post { v, .. } | Self::Sync { v, .. } | Self::Change { v, .. } | Self::Changed { v, .. } | Self::Members { v, .. } | Self::Dm { v, .. } | Self::DmChange { v, .. } | Self::File { v, .. } => *v,
         }
     }
 }
@@ -137,11 +146,16 @@ pub struct WireAnswer {
     pub conversation: Option<WireConversation>,
     #[serde(default)]
     pub messages: Vec<WireMessage>,
+    /// For a file: the chunk asked for, base64, and the file's whole size.
+    #[serde(default)]
+    pub data: Option<String>,
+    #[serde(default)]
+    pub total: u64,
 }
 
 impl WireAnswer {
     pub fn yes() -> Self {
-        Self { ok: true, why: String::new(), retry: false, gone: false, conversation: None, messages: Vec::new() }
+        Self { ok: true, why: String::new(), retry: false, gone: false, conversation: None, messages: Vec::new(), data: None, total: 0 }
     }
     pub fn no(why: impl Into<String>) -> Self {
         Self { ok: false, why: why.into(), ..Self::yes() }
@@ -247,6 +261,19 @@ mod tests {
     }
 
     #[test]
+    fn a_message_names_its_files_and_a_file_is_asked_for_by_hash_and_offset() {
+        let mut message = WireMessage { id: "01H".into(), conversation: "c".into(), author: "loc:bbbb".into(), author_name: String::new(), body: String::new(), reply_to: None, created: 5, mentions: vec![], files: vec![] };
+        // A peer that sends no files (an older one) is read as sending none.
+        assert!(serde_json::from_str::<WireMessage>("{\"id\":\"a\",\"conversation\":\"c\",\"author\":\"loc:b\",\"body\":\"x\",\"created\":1}").unwrap().files.is_empty());
+        message.files.push(JektFile { sha256: "ab".repeat(32), name: "plan.pdf".into(), size: 10 });
+        let text = serde_json::to_string(&message).unwrap();
+        assert_eq!(serde_json::from_str::<WireMessage>(&text).unwrap(), message);
+        let ask = WireOp::File { v: WIRE_VERSION, sha256: "ab".repeat(32), offset: 5 };
+        assert!(serde_json::to_string(&ask).unwrap().contains("\"op\":\"file\""));
+        assert_eq!(serde_json::from_str::<WireOp>(&serde_json::to_string(&ask).unwrap()).unwrap(), ask);
+    }
+
+    #[test]
     fn a_direct_message_round_trips_without_naming_a_conversation_it_belongs_to() {
         let op = WireOp::DmChange { v: WIRE_VERSION, message: "01H".into(), change: WireChange::Delete };
         let text = serde_json::to_string(&op).unwrap();
@@ -268,7 +295,7 @@ mod tests {
     fn the_wire_format_round_trips() {
         let op = WireOp::Post {
             v: WIRE_VERSION,
-            message: WireMessage { id: "01H".into(), conversation: "c".into(), author: "loc:bbbb".into(), author_name: "Bob".into(), body: "hi".into(), reply_to: None, created: 5, mentions: vec![] },
+            message: WireMessage { id: "01H".into(), conversation: "c".into(), author: "loc:bbbb".into(), author_name: "Bob".into(), body: "hi".into(), reply_to: None, created: 5, mentions: vec![], files: vec![] },
         };
         let text = serde_json::to_string(&op).unwrap();
         assert!(text.contains("\"op\":\"post\""));

@@ -17,14 +17,15 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use agentmux_common::jekt_files::{self, JektFile};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Extension;
 
-use crate::backend::chat::wire::{role_of, Ids, WireAnswer, WireChange, WireConversation, WireMember, WireMembers, WireMessage, WireOp, MAX_WIRE_BYTES, MAX_WIRE_MEMBERS, SYNC_PAGE, WIRE_VERSION};
-use crate::backend::chat::{local_person, ChatPeopleResult, ChatPerson, ChatPresenceResult, ChatPresenceState, ChatConversation, ChatConversationKind, ChatError, ChatMessage, ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatRole};
+use crate::backend::chat::wire::{role_of, Ids, FILE_CHUNK, WireAnswer, WireChange, WireConversation, WireMember, WireMembers, WireMessage, WireOp, MAX_WIRE_BYTES, MAX_WIRE_MEMBERS, SYNC_PAGE, WIRE_VERSION};
+use crate::backend::chat::{local_person, ChatAttachment, ChatAttachmentKind, ChatAttachmentRef, ChatPeopleResult, ChatPerson, ChatPresenceResult, ChatPresenceState, ChatConversation, ChatConversationKind, ChatError, ChatMessage, ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatRole};
 use crate::backend::lan::gate::Surface;
 use crate::backend::reactive::types::LanOrigin;
 use crate::backend::storage::chat::{NewConversation, NewMessage};
@@ -326,9 +327,9 @@ fn conversation_op(conversation: &ChatConversation, ids: &Ids) -> WireOp {
 }
 
 /// A message as a peer is told of it; None when its author is not a person (an agent's words stay on this machine for now), or it
-/// is only files (they are not sent over the LAN yet).
+/// has nothing in it (no words and no files). Its files are named, not carried: the other machine fetches them.
 fn message_of(message: &ChatMessage, ids: &Ids) -> Option<WireMessage> {
-    if message.body.trim().is_empty() {
+    if message.body.trim().is_empty() && message.attachments.is_empty() {
         return None;
     }
     Some(WireMessage {
@@ -340,6 +341,7 @@ fn message_of(message: &ChatMessage, ids: &Ids) -> Option<WireMessage> {
         reply_to: message.reply_to.clone(),
         created: message.created,
         mentions: message.mentions.iter().filter_map(|k| k.strip_prefix("person:")).filter_map(|id| ids.to_wire(&ChatPrincipal { kind: ChatPrincipalKind::Person, id: id.to_string(), name: String::new() })).collect(),
+        files: wire_files(message),
     })
 }
 
@@ -602,6 +604,7 @@ pub(crate) async fn handle_chat_lan(State(state): State<AppState>, via: Option<E
     let ids = ids_of(&me, &peer);
     let answer = match &op {
         WireOp::Sync { conversation, after, .. } => serve_sync(&state, &peer, &ids, conversation, after.as_deref()),
+        WireOp::File { sha256, offset, .. } => serve_file(&state, &peer, &ids, sha256, *offset).await,
         _ => {
             let asked = if let WireOp::Members { conversation, .. } = &op { Some(conversation.clone()) } else { None };
             match apply(&state, &peer, &ids, op) {
@@ -708,6 +711,7 @@ fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), 
             });
             Ok(())
         }
+        WireOp::File { .. } => Err(ChatError::Invalid("a file is asked of a machine, it is not told".to_string())),
         WireOp::Dm { message, .. } => dm_received(state, &handle, peer, ids, &message),
         WireOp::DmChange { message, change, .. } => dm_changed(state, &handle, peer, ids, &message, change),
         WireOp::Members { conversation, change, .. } => members_apply(state, &handle, peer, ids, &conversation, change),
@@ -732,7 +736,7 @@ fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), 
                 set_state(state, &mine.id, ChatMessageState::Delivered);
                 return Ok(());
             }
-            store_message(state, &handle, &message, &author, ids)?;
+            store_message(state, &handle, peer, &message, &author, ids)?;
             Ok(())
         }
         WireOp::Post { message, .. } => {
@@ -745,7 +749,7 @@ fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), 
             if conv.kind == ChatConversationKind::System {
                 return Err(ChatError::Forbidden("a system conversation is not shared".to_string()));
             }
-            if let Some(stored) = store_message(state, &handle, &message, &author, ids)? {
+            if let Some(stored) = store_message(state, &handle, peer, &message, &author, ids)? {
                 let state = state.clone();
                 let except = peer.install_id.clone();
                 spawn(async move {
@@ -797,7 +801,7 @@ fn dm_received(state: &AppState, handle: &crate::server::chat_handlers::ChatHand
     }
     handle.changed(&local_person(), &conversation.id, None, true);
     let message = WireMessage { conversation: conversation.id.clone(), ..message.clone() };
-    store_message(state, handle, &message, &author, ids)?;
+    store_message(state, handle, peer, &message, &author, ids)?;
     Ok(())
 }
 
@@ -818,15 +822,160 @@ fn dm_changed(state: &AppState, handle: &crate::server::chat_handlers::ChatHandl
     Ok(())
 }
 
+// ---------------------------------------------------------------------- files
+
+/// How many files this machine fetches at once, and how many times it asks a machine that does not have one yet (about ten minutes).
+static FETCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+const FILE_TRIES: u32 = 30;
+
+fn fetching() -> &'static Mutex<HashSet<String>> {
+    static SET: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    SET.get_or_init(Default::default)
+}
+
+/// What a message of this machine carries, as a peer is told of it.
+fn wire_files(message: &ChatMessage) -> Vec<JektFile> {
+    message.attachments.iter().map(|a| JektFile { sha256: a.hash.clone(), name: a.name.clone(), size: u64::try_from(a.size).unwrap_or(0) }).collect()
+}
+
+/// The files a message of another machine names, held to the LAN limits (the count, a clean name, the size of each and of all): refused as a whole when they are not.
+fn received_files(files: &[JektFile]) -> Result<Vec<JektFile>, ChatError> {
+    if !files.is_empty() {
+        jekt_files::validate_for_tier(files, "lan").map_err(ChatError::Invalid)?;
+    }
+    Ok(files.to_vec())
+}
+
+/// A file as the message shows it until the reader opens it: a file, never an image shown inline (nothing is decoded from what a peer sent).
+fn shown_file(file: &JektFile) -> ChatAttachment {
+    ChatAttachment { hash: file.sha256.clone(), name: file.name.clone(), mime: "application/octet-stream".to_string(), size: i64::try_from(file.size).unwrap_or(i64::MAX), kind: ChatAttachmentKind::File }
+}
+
+/// The files of a message that just arrived are fetched from the machine that sent it, in the background: the message shows at once, and a file opens when it is here.
+fn fetch_in_background(state: &AppState, from: &Pairing, files: Vec<JektFile>) {
+    // A test has no peer to ask, and must not touch the attachment store of the machine it runs on.
+    if files.is_empty() || cfg!(test) {
+        return;
+    }
+    let (state, from) = (state.clone(), from.clone());
+    spawn(async move { fetch_files(&state, &from, files).await });
+}
+
+async fn fetch_files(state: &AppState, from: &Pairing, files: Vec<JektFile>) {
+    let Ok(_slot) = FETCHES.acquire().await else { return };
+    let svc = crate::backend::attachments::init(state.broker.clone(), state.config_watcher.clone());
+    for file in files {
+        if svc.store().has_blob(&file.sha256) || !fetching().lock().unwrap().insert(file.sha256.clone()) {
+            continue;
+        }
+        let tmp = svc.store().new_incoming_path();
+        let result = match download(state, from, &file, &tmp).await {
+            Ok(()) => svc.store_undecoded(tmp.clone(), file.sha256.clone(), file.name.clone()).await.map_err(|e| e.message),
+            Err(why) => Err(why),
+        };
+        if let Err(why) = result {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            tracing::info!("chat: a file from another machine was not fetched: {why}");
+        }
+        fetching().lock().unwrap().remove(&file.sha256);
+    }
+}
+
+/// One file, a chunk at a time, into `tmp`: sealed like everything else, checked against its hash and size, and given up on after a while of asking
+/// a machine that does not have it yet.
+async fn download(state: &AppState, from: &Pairing, file: &JektFile, tmp: &std::path::Path) -> Result<(), String> {
+    use sha2::Digest;
+    use tokio::io::AsyncWriteExt;
+    let mut out = tokio::fs::File::create(tmp).await.map_err(|e| e.to_string())?;
+    let mut hasher = sha2::Sha256::new();
+    let (mut offset, mut waits) = (0u64, 0u32);
+    while offset < file.size {
+        let op = WireOp::File { v: WIRE_VERSION, sha256: file.sha256.clone(), offset };
+        let answer = match send(state, from, &op).await {
+            Ok(a) if a.ok => a,
+            Ok(a) if !a.retry => return Err(a.why),
+            _ => {
+                waits += 1;
+                if waits > FILE_TRIES {
+                    return Err("that machine did not have the file".to_string());
+                }
+                tokio::time::sleep(RETRY_EVERY).await;
+                continue;
+            }
+        };
+        let chunk = chunk_of(&answer, offset, file.size)?;
+        hasher.update(&chunk);
+        out.write_all(&chunk).await.map_err(|e| e.to_string())?;
+        offset += chunk.len() as u64;
+        waits = 0;
+    }
+    out.flush().await.map_err(|e| e.to_string())?;
+    if hex::encode(hasher.finalize()) != file.sha256 {
+        return Err("the bytes did not match their hash".to_string());
+    }
+    Ok(())
+}
+
+/// The bytes of an answer to a file request, when they are what was asked: the file's size as sent, and a chunk that starts where the last ended and stays inside it.
+fn chunk_of(answer: &WireAnswer, offset: u64, size: u64) -> Result<Vec<u8>, String> {
+    use base64::Engine as _;
+    let data = answer.data.as_deref().ok_or("that machine sent no bytes")?;
+    if answer.total != size {
+        return Err("that machine's file is not the size it was sent as".to_string());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "the bytes were not understood".to_string())?;
+    if bytes.is_empty() || bytes.len() > FILE_CHUNK || offset.saturating_add(bytes.len() as u64) > size {
+        return Err("that machine sent more or less than was asked for".to_string());
+    }
+    Ok(bytes)
+}
+
+/// A chunk of a stored file from `offset`, and the file's size.
+async fn read_chunk(path: &std::path::Path, offset: u64) -> std::io::Result<(Vec<u8>, u64)> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let mut file = tokio::fs::File::open(path).await?;
+    let total = file.metadata().await?.len();
+    let mut bytes = vec![0u8; usize::try_from(total.saturating_sub(offset).min(FILE_CHUNK as u64)).unwrap_or(0)];
+    if !bytes.is_empty() {
+        file.seek(std::io::SeekFrom::Start(offset)).await?;
+        file.read_exact(&mut bytes).await?;
+    }
+    Ok((bytes, total))
+}
+
+/// A peer asks for a chunk of a file: only a person who is in a conversation it was sent to, and only a file this machine has (one still on its way
+/// here is "ask again").
+async fn serve_file(state: &AppState, peer: &Pairing, ids: &Ids, sha256: &str, offset: u64) -> WireAnswer {
+    use base64::Engine as _;
+    let Some(author) = ids.author(&peer.person_name) else { return WireAnswer::no("that machine has no person") };
+    if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        return WireAnswer::no("not a file");
+    }
+    match state.mstore.chat_file_visible(sha256, &author) {
+        Ok(true) => {}
+        Ok(false) => return WireAnswer::no("that file is not one you may read here"),
+        Err(e) => return WireAnswer::later(e.to_string()),
+    }
+    let svc = crate::backend::attachments::init(state.broker.clone(), state.config_watcher.clone());
+    let Some((path, _)) = svc.store().find_blob(sha256) else { return WireAnswer::later("this machine does not have that file yet") };
+    match read_chunk(&path, offset).await {
+        Ok((bytes, total)) if total <= jekt_files::tier_limits("lan").map_or(0, |l| l.0) => WireAnswer { data: Some(base64::engine::general_purpose::STANDARD.encode(bytes)), total, ..WireAnswer::yes() },
+        Ok(_) => WireAnswer::no("that file is over the limit for the LAN"),
+        Err(e) => WireAnswer::later(e.to_string()),
+    }
+}
+
 /// Store a message of another machine's person; Some when it is new.
-fn store_message(state: &AppState, handle: &crate::server::chat_handlers::ChatHandle, message: &WireMessage, author: &ChatPrincipal, ids: &Ids) -> Result<Option<ChatMessage>, ChatError> {
+fn store_message(state: &AppState, handle: &crate::server::chat_handlers::ChatHandle, from: &Pairing, message: &WireMessage, author: &ChatPrincipal, ids: &Ids) -> Result<Option<ChatMessage>, ChatError> {
     let mentions = message.mentions.iter().filter_map(|p| ids.to_local(p, "")).map(|p| p.key()).collect();
+    let files = received_files(&message.files)?;
     let new = NewMessage {
         body: message.body.clone(),
         reply_to: message.reply_to.clone(),
         client_id: None,
         mentions,
-        attachments: Vec::new(),
+        attachments: files.iter().map(|f| ChatAttachmentRef { hash: f.sha256.clone(), name: f.name.clone() }).collect(),
+        details: files.iter().map(shown_file).collect(),
         via: None,
         id: Some(message.id.clone()),
         created: Some(message.created),
@@ -837,6 +986,8 @@ fn store_message(state: &AppState, handle: &crate::server::chat_handlers::ChatHa
     if inserted {
         handle.changed(&local_person(), &stored.conversation, Some(&stored.id), false);
     }
+    // Also for a message that was here already: a retry is a second chance at a file that did not come.
+    fetch_in_background(state, from, files);
     Ok(inserted.then_some(stored))
 }
 

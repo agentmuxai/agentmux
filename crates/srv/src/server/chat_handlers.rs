@@ -130,7 +130,13 @@ impl ChatHandle {
             sending: self.waits_for_peer(&cmd.conversation)?,
         };
         if !new.attachments.is_empty() && self.store.chat_is_shared(&cmd.conversation).unwrap_or(false) {
-            return Err(ChatError::Forbidden("files are not sent to other machines yet: send the text, or share the file another way".to_string()));
+            // The files go to the other machines as they are asked for (sealed), under the LAN's limits; an agent's words are not sent there at all yet.
+            if me.kind != ChatPrincipalKind::Person {
+                return Err(ChatError::Forbidden("an agent's files are not sent to other machines yet".to_string()));
+            }
+            let manifest: Vec<agentmux_common::jekt_files::JektFile> =
+                new.details.iter().map(|d| agentmux_common::jekt_files::JektFile { sha256: d.hash.clone(), name: d.name.clone(), size: u64::try_from(d.size).unwrap_or(0) }).collect();
+            agentmux_common::jekt_files::validate_for_tier(&manifest, "lan").map_err(ChatError::Invalid)?;
         }
         if new.sending && me.kind != ChatPrincipalKind::Person {
             return Err(ChatError::Forbidden("an agent cannot yet post in a conversation another machine started".to_string()));
