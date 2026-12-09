@@ -110,6 +110,9 @@ export function PairedRow(props: { p: Pairing; actor: PairingActor; /** Names of
         <div class="lan-pair-row" data-testid="lan-pair-row">
             <div class="lan-pair-line">
                 <span class="lan-pair-who">{pairingLabel(props.p)}</span>
+                <Show when={props.p.host && props.p.host !== pairingLabel(props.p)}>
+                    <span class="lan-pair-note" data-testid="lan-pair-row-host">{t("lanPairing.onHost", { host: props.p.host })}</span>
+                </Show>
                 <Pill class="lan-pair-pill" tone={own() ? "ok" : "accent"}>{own() ? t("lanPairing.myMachine") : t("lanPairing.personsMachine", { name: props.p.name || t("lanPairing.anotherPerson") })}</Pill>
                 <Show when={props.p.made === "hand"}>
                     <span class="lan-pair-note" {...tip(t("lanPairing.byHandHint"))}>

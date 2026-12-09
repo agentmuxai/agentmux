@@ -4385,6 +4385,8 @@
     "lanPairing.pair": "Pair",
     "lanPairing.ignore": "Ignore",
     "lanPairing.didNotMatch": "A pairing with {{host}} did not match.",
+    "lanPairing.cancelled": "The pairing with {{host}} was cancelled.",
+    "lanPairing.onHost": "on {{host}}",
     "lanPairing.shareAria": "Share with {{name}}",
     "lanPairing.shareWith": "Share with {{name}}",
     "lanPairing.shareNote": "Their agents can message the agents you pick here, and those can answer. Nothing else is visible to them.",

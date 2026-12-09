@@ -156,6 +156,51 @@ describe("the pairing section", () => {
         fireEvent.click(screen.getByRole("button", { name: "Pair with newbox" }));
         await waitFor(() => expect(did(calls, "ask")).toMatchObject({ install_id: "amx-new" }));
     });
+
+    it("tells two machines of one name apart by version, and by channel when it is not stable", async () => {
+        machine({}, [
+            { install_id: "amx-a", hostname: "charlie", address: "10.0.0.2", os: "linux", version: "0.60.65", channel: "stable" },
+            { install_id: "amx-b", hostname: "charlie", address: "10.0.0.2", os: "linux", version: "0.60.63", channel: "dev" },
+        ]);
+        fireEvent.click(await screen.findByRole("button", { name: "Pair a machine (2 on this network)" }));
+        const rows = screen.getAllByTestId("lan-pair-askable").map((r) => r.textContent);
+        expect(rows[0]).toContain("linux · v0.60.65");
+        expect(rows[0]).not.toContain("stable");
+        expect(rows[1]).toContain("linux · v0.60.63 · dev");
+    });
+
+    it("names the machine a waiting pairing is with, from the network, until the session says its own name", async () => {
+        machine({ sessions: [session({ role: "asking", phase: "hello", name: "", host: "" })] }, [{ install_id: "amx-pat", hostname: "pats-laptop", address: "10.0.0.5" }]);
+        const panel = await screen.findByTestId("lan-pair-session");
+        expect(panel.textContent).toContain("pats-laptop");
+        expect(panel.textContent).not.toContain("amx-pat");
+    });
+
+    it("says a cancelled pairing was cancelled, not that it did not match", async () => {
+        machine({ sessions: [session({ phase: "failed", failed: "the other machine ended the pairing: cancelled by the other person" })] });
+        const line = await screen.findByTestId("lan-pair-failed");
+        expect(line.textContent).toContain("The pairing with pats-laptop was cancelled.");
+        expect(line.textContent).not.toContain("did not match");
+    });
+
+    it("keeps no old failed line above a pairing with the same machine that has started again", async () => {
+        machine({ sessions: [session({ sid: "old", phase: "failed", failed: "you cancelled the pairing" }), session({ sid: "new", role: "asking", phase: "hello" })] });
+        await screen.findByTestId("lan-pair-session");
+        expect(screen.queryByTestId("lan-pair-failed")).toBeNull();
+    });
+
+    it("shows one failed line per machine, the latest", async () => {
+        const now = Math.floor(Date.now() / 1000);
+        machine({
+            sessions: [
+                session({ sid: "a", phase: "failed", failed: "the code was wrong three times", expires_at: now + 100 }),
+                session({ sid: "b", phase: "failed", failed: "you cancelled the pairing", expires_at: now + 500 }),
+            ],
+        });
+        await screen.findByTestId("lan-pair-failed");
+        expect(screen.getAllByTestId("lan-pair-failed")).toHaveLength(1);
+        expect(screen.getByTestId("lan-pair-failed").textContent).toContain("was cancelled");
+    });
 });
 
 describe("a paired machine", () => {
@@ -166,6 +211,15 @@ describe("a paired machine", () => {
         expect(row.textContent).toContain("Pat's machine");
         expect(screen.getByTestId("lan-pair-shared").textContent).toContain("You share: clare");
         expect(screen.getByTestId("lan-pair-shared").textContent).toContain("They share: iris@Pat's laptop");
+    });
+
+    it("names the machine as well as its person, unless they are one name", async () => {
+        machine({ pairings: [pairing({ name: "Pat", host: "pats-laptop" })] });
+        expect((await screen.findByTestId("lan-pair-row-host")).textContent).toBe("on pats-laptop");
+        cleanup();
+        machine({ pairings: [pairing({ name: "", nickname: "", host: "pats-laptop" })] });
+        await screen.findByTestId("lan-pair-row");
+        expect(screen.queryByTestId("lan-pair-row-host")).toBeNull();
     });
 
     it("says an own machine is mine and offers no Share", async () => {
