@@ -35,6 +35,15 @@ pub(in crate::server) async fn hold_for_absent_target(
     hold_with_reason(state, auth_via, req, resp, reason, None, replay).await
 }
 
+/// Whether a verified message from another machine waits for an agent that can't work, as a local one does, and for one defined
+/// here that is not running (this machine answered the sender's lookup for it, so it keeps the message; a peer never starts it,
+/// `jekt_start::may_start`). An agent defined nowhere here is left to the routing tiers (`route_for_absent`).
+fn peer_waits(reason: HoldReason, req: &InjectionRequest, resp: &crate::backend::reactive::types::InjectionResponse) -> bool {
+    let waits = matches!(reason, HoldReason::NeedsLogin | HoldReason::Limited | HoldReason::Starting)
+        || (reason == HoldReason::NotRunning && req.delivery_tier.as_deref() == Some("lan"));
+    waits && hold_applies_to_peer(req, resp)
+}
+
 /// A message an agent of this instance could not take for a reason that passes on its own: its spawn
 /// gate refused (not signed in: recoverable, so it is held for sign-in instead of failed,
 /// SPEC_JEKT_DELIVERY_STATES_AND_MAILBOX_2026_10_01.md Phase 0 item 4), or its pane is open and its
@@ -57,6 +66,33 @@ pub(in crate::server) async fn hold_for_refusal_here(
         return hold_for_absent_target(state, auth_via, req, resp, HoldReason::Starting, replay).await;
     }
     None
+}
+
+/// A message from a machine on the LAN that proved who it is, for an agent defined here that is not running: kept here, as for
+/// a local sender, instead of being routed on to the relay as if the agent were nowhere. The sender chose this machine because it
+/// answered its lookup for the agent (`handle_reactive_agent`). Called once the same-machine and LAN tiers found no live copy.
+/// `None` for any other message, for a name defined nowhere here, and for an agent whose relay lease another install holds.
+pub(super) async fn hold_for_stopped_here(
+    state: &AppState,
+    auth_via: super::ReactiveAuthVia,
+    req: &InjectionRequest,
+    resp: &crate::backend::reactive::types::InjectionResponse,
+    replay: &mut replay::Reservation,
+) -> Option<serde_json::Value> {
+    if !lan_peer_asks_for_missing(req, resp) {
+        return None;
+    }
+    let (mstore, target) = (state.mstore.clone(), req.target_agent.clone());
+    let (_, slug) = tokio::task::spawn_blocking(move || defined_here(&mstore, &target)).await.ok().flatten()?;
+    if crate::muxbus::wan_lease::held_elsewhere(&slug).is_some() {
+        return None;
+    }
+    hold_for_absent_target(state, auth_via, req, resp, HoldReason::NotRunning, replay).await
+}
+
+/// Whether `req` is a message from a LAN peer that proved who it is, to a target this instance has no running agent for.
+fn lan_peer_asks_for_missing(req: &InjectionRequest, resp: &crate::backend::reactive::types::InjectionResponse) -> bool {
+    resp.error.as_deref().is_some_and(|e| e.starts_with("agent not found")) && req.delivery_tier.as_deref() == Some("lan") && verified_peer(req)
 }
 
 /// Why messages to the agent on `block_id` wait now: it is signed out, or
@@ -256,10 +292,7 @@ async fn hold_with_reason(
     replay: &mut replay::Reservation,
 ) -> Option<serde_json::Value> {
     use crate::backend::storage::jekt_held::HoldOutcome;
-    // A verified message from another machine waits for an agent that can't work, as a local one does;
-    // an absent agent is still left to the routing tiers (`route_for_absent`).
-    let peer_waits = matches!(reason, HoldReason::NeedsLogin | HoldReason::Limited | HoldReason::Starting) && hold_applies_to_peer(req, resp);
-    if !hold_applies(auth_via, req, resp) && !peer_waits {
+    if !hold_applies(auth_via, req, resp) && !peer_waits(reason, req, resp) {
         return None;
     }
     let mut held = held_row(req, resp.request_id.clone(), agentmux_common::time::now_ms());
@@ -593,6 +626,37 @@ mod tests {
         assert!(!verified_peer(&wan(WanInstanceStatus::Revoked)));
         assert!(!verified_peer(&InjectionRequest { wan_verified: Some(true), ..peer("wan") }), "no instance, no proof");
         assert!(!verified_peer(&InjectionRequest { lan_verified: Some(true), ..peer("host") }));
+    }
+
+    fn answer(error: &str, request_id: &str) -> crate::backend::reactive::types::InjectionResponse {
+        crate::backend::reactive::types::InjectionResponse {
+            deferred: None,
+            success: false,
+            request_id: request_id.into(),
+            block_id: None,
+            error: Some(error.into()),
+            timestamp: 0,
+            effective_tier: None,
+            requires_stop: None,
+            channel_verified: None,
+        }
+    }
+
+    #[test]
+    fn a_verified_lan_peers_message_for_a_missing_agent_is_a_candidate_for_the_stopped_hold_and_nothing_else_is() {
+        let missing = answer("agent not found: vmer", "r1");
+        let lan = InjectionRequest { lan_verified: Some(true), ..peer("lan") };
+        assert!(lan_peer_asks_for_missing(&lan, &missing));
+        assert!(!lan_peer_asks_for_missing(&peer("lan"), &missing), "the LAN key alone proves nothing");
+        assert!(!lan_peer_asks_for_missing(&wan(WanInstanceStatus::Approved), &missing), "a WAN message has its own route");
+        assert!(!lan_peer_asks_for_missing(&InjectionRequest { lan_verified: Some(true), ..peer("host") }, &missing));
+        assert!(!lan_peer_asks_for_missing(&lan, &answer("pane has no controller", "r1")));
+        // The peer waits for a stopped agent as it does for one that is signed out or out of quota (`hold_applies_to_peer`).
+        assert!(hold_applies_to_peer(&lan, &missing));
+        // A stopped agent is waited for over the LAN only; a WAN message to one has its own route.
+        assert!(peer_waits(HoldReason::NotRunning, &lan, &missing));
+        assert!(!peer_waits(HoldReason::NotRunning, &wan(WanInstanceStatus::Approved), &missing));
+        assert!(peer_waits(HoldReason::Limited, &wan(WanInstanceStatus::Approved), &missing));
     }
 
     #[test]
