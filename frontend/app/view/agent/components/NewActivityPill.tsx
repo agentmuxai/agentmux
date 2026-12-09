@@ -3,6 +3,7 @@
 
 import { Show, type Accessor, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 
 /**
  * "↓ New activity" over the bottom of the transcript while the reader is scrolled up and the content has
@@ -12,7 +13,7 @@ import { Button } from "@/app/element/ui";
 export const NewActivityPill = (props: { visible: Accessor<boolean>; onJump: () => void }): JSX.Element => (
     <Show when={props.visible()}>
         <Button tone="accent" icon="arrow-down" class="agent-new-activity-pill" onClick={() => props.onJump()}>
-            New activity
+            {t("newActivity.pill")}
         </Button>
     </Show>
 );

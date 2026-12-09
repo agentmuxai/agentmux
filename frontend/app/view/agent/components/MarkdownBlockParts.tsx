@@ -8,6 +8,7 @@ import clsx from "clsx";
 import { Markdown } from "@/app/element/markdown";
 import { Button } from "@/app/element/ui/Button";
 import { Show, type Accessor, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import { paneSurface } from "../agent-links";
 import type { useAgentMedia } from "../agent-media";
 import { PeekOverlay } from "./PeekOverlay";
@@ -83,7 +84,7 @@ export function FoldedMarkdown(props: {
             >
                 <span class="markdown-canceled-icon" aria-hidden="true">{isCanceled() ? "⏹" : ""}</span>
                 <span class="markdown-canceled-label">
-                    {isCanceled() ? "Canceled — partial thought" : "Thinking"}
+                    {isCanceled() ? t("markdownBlock.canceled") : t("markdownBlock.thinking")}
                 </span>
                 <span class="markdown-canceled-chevron" aria-hidden="true">
                     {expanded() ? "▾" : "▸"}
