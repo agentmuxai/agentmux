@@ -86,46 +86,7 @@ pub(super) async fn build_export_for_agent(
     }
 
     let mut export = crate::backend::bundle_export::export_bundle(&bundle, &components.skills);
-
-    // Refresh the mirror from the live FS, then read every mirrored
-    // file's content — this agent's memory, freshest as of right now,
-    // not as of whenever its Stash Bundle tab was last opened.
-    let mut memory_files: Vec<(String, String)> = Vec::new();
-    if let Some(memory_dir) =
-        crate::server::native_memory_handlers::memory_dir_for_agent_by_id(mstore, &agent)
-    {
-        match crate::server::native_memory_handlers::refresh_memory_mirror_from_live_fs(
-            &agent.id,
-            &memory_dir,
-            id_store,
-        ) {
-            Ok(truncated) => {
-                // reagent P2, PR #2527: surface truncation instead of
-                // silently exporting/importing a partial file.
-                for filename in truncated {
-                    handler_warnings.push(format!(
-                        "{filename}: exceeds the native-memory size limit and was truncated; the exported copy is incomplete"
-                    ));
-                }
-            }
-            Err(e) => handler_warnings.push(format!("native memory refresh failed (exporting mirror as-is): {e}")),
-        }
-    }
-    match id_store.agent_native_memory_list_meta(&agent.id) {
-        Ok(rows) => {
-            for row in rows {
-                match id_store.agent_native_memory_read(&agent.id, &row.filename) {
-                    Ok(Some(content)) => memory_files.push((row.filename, content)),
-                    Ok(None) => {} // deleted between list_meta and read — skip, not an error
-                    Err(e) => handler_warnings.push(format!(
-                        "native memory: failed to read {}: {e}",
-                        row.filename
-                    )),
-                }
-            }
-        }
-        Err(e) => handler_warnings.push(format!("native memory: failed to list: {e}")),
-    }
+    let memory_files = agent_memory_files(id_store, mstore, &agent, &mut handler_warnings);
     splice_memory_component(&mut export, &memory_files).map_err(|e| format!("{err_prefix}: {e}"))?;
 
     // Project instructions — carried as a record of what the source agent was
@@ -147,6 +108,43 @@ pub(super) async fn build_export_for_agent(
     all_warnings.append(&mut handler_warnings);
 
     Ok((export, agent, all_warnings, missing_skill_ids))
+}
+
+/// This agent's native memory, freshest as of now: the mirror is refreshed from the live filesystem, then
+/// every mirrored file is read. A truncated or unreadable file is a warning, not a failure.
+fn agent_memory_files(
+    id_store: &crate::backend::storage::store::Store,
+    mstore: &crate::backend::storage::store::Store,
+    agent: &crate::backend::storage::store::AgentDefinition,
+    warnings: &mut Vec<String>,
+) -> Vec<(String, String)> {
+    let mut memory_files: Vec<(String, String)> = Vec::new();
+    if let Some(memory_dir) = crate::server::native_memory_handlers::memory_dir_for_agent_by_id(mstore, agent) {
+        match crate::server::native_memory_handlers::refresh_memory_mirror_from_live_fs(&agent.id, &memory_dir, id_store) {
+            Ok(truncated) => {
+                // Surface truncation instead of silently exporting a partial file.
+                for filename in truncated {
+                    warnings.push(format!(
+                        "{filename}: exceeds the native-memory size limit and was truncated; the exported copy is incomplete"
+                    ));
+                }
+            }
+            Err(e) => warnings.push(format!("native memory refresh failed (exporting mirror as-is): {e}")),
+        }
+    }
+    match id_store.agent_native_memory_list_meta(&agent.id) {
+        Ok(rows) => {
+            for row in rows {
+                match id_store.agent_native_memory_read(&agent.id, &row.filename) {
+                    Ok(Some(content)) => memory_files.push((row.filename, content)),
+                    Ok(None) => {} // deleted between list_meta and read — skip, not an error
+                    Err(e) => warnings.push(format!("native memory: failed to read {}: {e}", row.filename)),
+                }
+            }
+        }
+        Err(e) => warnings.push(format!("native memory: failed to list: {e}")),
+    }
+    memory_files
 }
 
 pub(super) async fn bundle_export_for_agent_impl(
@@ -247,6 +245,67 @@ pub(super) fn sessions_within_total_budget(sizes: &[u64], total_cap: u64) -> (us
     (sizes.len(), false)
 }
 
+/// Add the agent's conversations to `export` as `history/*.jsonl`, within the per-session and total size
+/// limits, and say in `warnings` what was left out and why. Gives how many were included and their paths.
+fn add_history(
+    store: &crate::backend::storage::filestore::FileStore,
+    definition_id: &str,
+    export: &mut crate::backend::bundle_export::BundleExport,
+    warnings: &mut Vec<String>,
+) -> (u32, Vec<String>) {
+    let mut included = 0u32;
+    let mut history_paths: Vec<String> = Vec::new();
+    let found = crate::backend::bundle_conversation::conversations(store, definition_id).unwrap_or_else(|e| {
+        warnings.push(format!("history: failed to list the conversations: {e}"));
+        Vec::new()
+    });
+    let known = found.len();
+
+    // Pass 1: drop per-session-oversized ones. No reads yet — just the sizes the store
+    // reports, so the pure budget decision below can be tested with tiny numbers.
+    let mut sized = Vec::new();
+    for conversation in found {
+        if conversation.size.max(0) as u64 > MAX_HISTORY_SESSION_FILE_SIZE_BYTES {
+            warnings.push(format!(
+                "history: skipped {} — {} bytes exceeds the {} byte per-session limit",
+                conversation.path, conversation.size, MAX_HISTORY_SESSION_FILE_SIZE_BYTES
+            ));
+        } else {
+            sized.push(conversation);
+        }
+    }
+
+    // Pass 2: how many of the (already newest-first) remaining sessions fit within the aggregate cap.
+    let sizes: Vec<u64> = sized.iter().map(|c| c.size.max(0) as u64).collect();
+    let sized_count = sized.len();
+    let (fit_count, stopped_at_total_cap) = sessions_within_total_budget(&sizes, MAX_TOTAL_HISTORY_BYTES);
+    if stopped_at_total_cap {
+        let total: u64 = sizes[..fit_count].iter().sum();
+        warnings.push(format!(
+            "history: stopped after {total} bytes (limit {MAX_TOTAL_HISTORY_BYTES}) — {} additional session(s) omitted, oldest first",
+            sized_count - fit_count
+        ));
+    }
+
+    // Pass 3: render and include only what fit.
+    for conversation in sized.into_iter().take(fit_count) {
+        if crate::backend::transcript::damage::is_damaged(&conversation.zone) {
+            warnings.push(format!("history: skipped {} — the store found it damaged", conversation.path));
+            continue;
+        }
+        match crate::backend::bundle_conversation::render(store, &conversation.zone) {
+            Ok(content) => {
+                export.files.push(crate::backend::bundle_export::BundleExportFile { path: conversation.path.clone(), content });
+                history_paths.push(conversation.path);
+                included += 1;
+            }
+            Err(e) => warnings.push(format!("history: failed to read {}: {e}", conversation.path)),
+        }
+    }
+    warnings.push(format!("history: included {included} of {known} known session(s)"));
+    (included, history_paths)
+}
+
 /// `bundle.export_for_agent_with_history` —
 /// `docs/specs/SPEC_AGENT_IDENTITY_HISTORY_PERSISTENCE_PROTOCOL_2026_08_16.md`
 /// §3.3. Deliberately a SEPARATE, explicit, opt-in action from
@@ -296,62 +355,13 @@ pub(super) async fn bundle_export_for_agent_with_history_impl(
     tokio::task::spawn_blocking(move || {
         let mut export = export;
         let mut all_warnings = all_warnings;
-        let mut included = 0u32;
-        let mut history_paths: Vec<String> = Vec::new();
-
-        match transcripts {
-            None => all_warnings.push("history: the history store is not available, so no conversation was included".to_string()),
-            Some(store) => {
-                let found = crate::backend::bundle_conversation::conversations(&store, &definition_id).unwrap_or_else(|e| {
-                    all_warnings.push(format!("history: failed to list the conversations: {e}"));
-                    Vec::new()
-                });
-                let known = found.len();
-
-                // Pass 1: drop per-session-oversized ones. No reads yet — just the sizes the store
-                // reports, so the pure budget decision below can be tested with tiny numbers.
-                let mut sized = Vec::new();
-                for conversation in found {
-                    if conversation.size.max(0) as u64 > MAX_HISTORY_SESSION_FILE_SIZE_BYTES {
-                        all_warnings.push(format!(
-                            "history: skipped {} — {} bytes exceeds the {} byte per-session limit",
-                            conversation.path, conversation.size, MAX_HISTORY_SESSION_FILE_SIZE_BYTES
-                        ));
-                    } else {
-                        sized.push(conversation);
-                    }
-                }
-
-                // Pass 2: how many of the (already newest-first) remaining sessions fit within the aggregate cap.
-                let sizes: Vec<u64> = sized.iter().map(|c| c.size.max(0) as u64).collect();
-                let sized_count = sized.len();
-                let (fit_count, stopped_at_total_cap) = sessions_within_total_budget(&sizes, MAX_TOTAL_HISTORY_BYTES);
-                if stopped_at_total_cap {
-                    let total: u64 = sizes[..fit_count].iter().sum();
-                    all_warnings.push(format!(
-                        "history: stopped after {total} bytes (limit {MAX_TOTAL_HISTORY_BYTES}) — {} additional session(s) omitted, oldest first",
-                        sized_count - fit_count
-                    ));
-                }
-
-                // Pass 3: render and include only what fit.
-                for conversation in sized.into_iter().take(fit_count) {
-                    if crate::backend::transcript::damage::is_damaged(&conversation.zone) {
-                        all_warnings.push(format!("history: skipped {} — the store found it damaged", conversation.path));
-                        continue;
-                    }
-                    match crate::backend::bundle_conversation::render(&store, &conversation.zone) {
-                        Ok(content) => {
-                            export.files.push(crate::backend::bundle_export::BundleExportFile { path: conversation.path.clone(), content });
-                            history_paths.push(conversation.path);
-                            included += 1;
-                        }
-                        Err(e) => all_warnings.push(format!("history: failed to read {}: {e}", conversation.path)),
-                    }
-                }
-                all_warnings.push(format!("history: included {included} of {known} known session(s)"));
+        let (included, history_paths) = match transcripts {
+            None => {
+                all_warnings.push("history: the history store is not available, so no conversation was included".to_string());
+                (0, Vec::new())
             }
-        }
+            Some(store) => add_history(&store, &definition_id, &mut export, &mut all_warnings),
+        };
         if included > 0 {
             all_warnings.push(
                 "history: this archive contains the agent's conversation, in the history store's compact form; keep it as private as the store itself"
