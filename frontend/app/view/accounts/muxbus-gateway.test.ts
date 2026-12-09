@@ -54,7 +54,7 @@ describe("the gateway the status bar and Settings name", () => {
         expect(gatewaySettingValue(" staging ")).toBe("staging");
         expect(gatewaySettingValue("https://gateway.example.org")).toBe("https://gateway.example.org");
         for (const ok of ["", "production", "staging", "https://gateway.example.org", "https://gateway.example.org/"]) expect(gatewayTextProblem(ok)).toBeNull();
-        for (const bad of ["gateway.example.org", "http://gateway.example.org", "https://gateway.example.org:8443", "https://u:p@gateway.example.org", "https://gateway.example.org/path", "https://gateway.example.org/?a=1"]) {
+        for (const bad of ["gateway.example.org", "http://gateway.example.org", "https://gateway.example.org:8443", "https://u:p@gateway.example.org", "https://gateway.example.org/path", "https://gateway.example.org/?a=1", "https://203.0.113.5", "https://[::1]"]) {
             expect(gatewayTextProblem(bad), bad).not.toBeNull();
         }
     });

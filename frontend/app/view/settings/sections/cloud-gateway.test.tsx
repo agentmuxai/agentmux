@@ -66,6 +66,18 @@ describe("CloudGateway", () => {
         expect(written).toEqual([["cloud:gateway", "https://gateway.example.org"]]);
     });
 
+    it("follows the setting when it changes from elsewhere", () => {
+        render(() => <CloudGateway />);
+        expect((screen.getByRole("radio", { name: "Production" }) as HTMLInputElement).getAttribute("aria-checked")).toBe("true");
+        setSaved({ "cloud:gateway": "https://gateway.example.org" });
+        expect(screen.getByRole("radio", { name: "Your own" }).getAttribute("aria-checked")).toBe("true");
+        expect((screen.getByLabelText("Gateway address") as HTMLInputElement).value).toBe("https://gateway.example.org");
+        setSaved({ "cloud:gateway": "staging" });
+        expect(screen.getByRole("radio", { name: "Staging" }).getAttribute("aria-checked")).toBe("true");
+        setSaved({});
+        expect(screen.getByRole("radio", { name: "Production" }).getAttribute("aria-checked")).toBe("true");
+    });
+
     it("says when the setting names another gateway than the one in use", () => {
         setSaved({ "cloud:gateway": "staging" });
         setGateway({ label: "production", base: "https://muxbus.agentmux.ai", source: "default", pendingRestart: true });

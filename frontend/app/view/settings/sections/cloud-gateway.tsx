@@ -8,7 +8,7 @@
 // one. The gateway's side is crates/srv-core/src/muxbus/gateway.rs.
 
 import { Button, SegmentedControl, TextInput } from "@/app/element/ui";
-import { createSignal, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, on, onMount, Show, type JSX } from "solid-js";
 
 import { t } from "@/app/i18n/i18n";
 import { settingsAtom } from "@/app/store/global";
@@ -40,6 +40,17 @@ export function CloudGateway(): JSX.Element {
     const saved = () => settingsAtom()?.["cloud:gateway"] ?? "production";
     const [choice, setChoice] = createSignal<Choice>(choiceOf(saved()));
     const [draft, setDraft] = createSignal(choiceOf(saved()) === "own" ? saved() : "");
+    // The setting also changes from elsewhere (an agent's setconfig, an edit of the file, a reset): the row follows it.
+    createEffect(
+        on(
+            saved,
+            (text) => {
+                setChoice(choiceOf(text));
+                if (choiceOf(text) === "own") setDraft(text);
+            },
+            { defer: true }
+        )
+    );
     const problem = () => (choice() === "own" ? (draft().trim() === "" ? "Type the gateway's https address." : gatewayTextProblem(draft())) : null);
 
     const save = (text: string) => {

@@ -79,6 +79,7 @@ export function gatewayTextProblem(text: string): string | null {
     if (url.protocol !== "https:") return "A gateway of your own must be an https address.";
     if (url.username !== "" || url.password !== "") return "The address has no user name or password in it.";
     if (url.port !== "") return "The address is a host name without a port.";
+    if (url.hostname.startsWith("[") || /^\d+\.\d+\.\d+\.\d+$/.test(url.hostname)) return "The address names a host, not an IP address.";
     if (url.search !== "" || url.hash !== "" || !["", "/"].includes(url.pathname)) return "The address is only the host: no path, query or fragment.";
     return null;
 }
