@@ -82,4 +82,9 @@ container_image?: string,
  * "On this computer (Omarchy)" group sends `"system"`. A native agent only. Kept beside the definition
  * (`Store::agent_cli_source_get`), so an agent with no value runs the managed copy.
  */
-cli_source?: string, };
+cli_source?: string, 
+/**
+ * The model picked for an agent on a model server of its own (`model_vendor_base_url`). Kept as `--model` on the
+ * new agent, so every launch runs it. Ignored when there is no server.
+ */
+model?: string, };

@@ -90,6 +90,23 @@ async fn the_model_vendor_base_url_is_inherited_unless_the_caller_sets_or_clears
 }
 
 #[tokio::test]
+async fn a_servers_model_is_kept_on_the_agent_for_later_launches() {
+    let state = test_state();
+    template(&state, "tpl-local", "host", "");
+    let body = |name: &str, url: &str, model: &str| serde_json::json!({ "template_id": "tpl-local", "name": name, "model_vendor_base_url": url, "model": model });
+
+    let local = clone_of(&state, body("Local", "http://127.0.0.1:11434", "llama3.2:1b")).unwrap();
+    assert!(local.provider_flags.ends_with("--model llama3.2:1b"), "{:?}", local.provider_flags);
+
+    let vendor = clone_of(&state, body("Vendor", "", "opus")).unwrap();
+    assert!(!vendor.provider_flags.contains("--model"), "with no server of its own the model is not pinned: {:?}", vendor.provider_flags);
+
+    for bad in ["two words", "-p"] {
+        assert!(clone_of(&state, body("Bad", "http://127.0.0.1:11434", bad)).is_err(), "{bad:?}");
+    }
+}
+
+#[tokio::test]
 async fn an_agent_made_with_an_account_is_listed_for_that_account_before_its_first_launch() {
     use crate::backend::storage::identities::SecretRef;
     use crate::backend::storage::store::IdentityAccount;
