@@ -407,6 +407,17 @@ describe("MuxBus Cloud visibility setting", () => {
         pairingMock.list = null;
     });
 
+    it("trigger: a request from the Swarm opens the network panel, and a second one does not close it", async () => {
+        const { requestHostPopover } = await import("./host-popover-request");
+        const { queryByRole } = renderTrigger(signedIn);
+        expect(queryByRole("dialog")).toBeNull();
+        requestHostPopover();
+        await waitFor(() => expect(screen.getByRole("dialog", { name: "Host info" })).toBeInTheDocument());
+        requestHostPopover();
+        await new Promise((r) => setTimeout(r, 20));
+        expect(screen.getByRole("dialog", { name: "Host info" })).toBeInTheDocument();
+    });
+
     it("panel: no pairing block where this window cannot pair", () => {
         pairingMock.list = null;
         renderPanel(muxbus, { lanDiscoveryEnabled: () => true });

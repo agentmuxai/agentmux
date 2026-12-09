@@ -11,6 +11,7 @@ import {
     settingsAtom,
 } from "@/store/global";
 import { createEffect, createSignal, onCleanup, Show, untrack, type JSX } from "solid-js";
+import { onHostPopoverRequest } from "./host-popover-request";
 import { currentLanIndicator } from "./lan-indicator-current";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { useMuxBusStatus } from "@/app/view/accounts/AgentMuxConnectPanel";
@@ -143,6 +144,7 @@ const HostPopover = (): JSX.Element => {
         if (showMuxbusCloud()) void muxbus.refresh();
         setPopoverOpen(true);
     };
+    onHostPopoverRequest(() => { if (!popoverOpen()) void handleClick(); });
 
     return (
         <Show when={getHostName() && getHostName() !== "unknown"}>

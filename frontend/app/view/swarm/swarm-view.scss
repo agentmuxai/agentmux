@@ -1643,3 +1643,9 @@
     font-weight: 600;
     color: var(--secondary-text-color);
 }
+
+// A line that points at the status bar's network panel, where machines are paired.
+.swarm-pairing-link {
+    display: flex;
+    padding: 4px 8px;
+}
