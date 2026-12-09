@@ -22,13 +22,15 @@ interface BrainSpinnerProps {
      *  after the transition ends (e.g. via a short timeout matching the CSS
      *  duration) — this component only handles the visual fade. */
     fading?: boolean;
+    /** Show the mark solid and still (no turn, no pulse, full opacity): a pane's loading cover. */
+    still?: boolean;
     class?: string;
 }
 
 export const BrainSpinner = (props: BrainSpinnerProps): JSX.Element => {
     return (
         <div
-            class={`brain-spinner${props.fading ? " is-fading" : ""}${props.class ? ` ${props.class}` : ""}`}
+            class={`brain-spinner${props.still ? " is-still" : ""}${props.fading ? " is-fading" : ""}${props.class ? ` ${props.class}` : ""}`}
             aria-hidden="true"
             innerHTML={markSvg}
         />
