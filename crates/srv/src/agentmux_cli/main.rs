@@ -74,6 +74,7 @@ mod update_cmd;
 // Declared after the `warn!`/`tell!` macros above, so it can use them.
 mod jekt;
 mod cli_output;
+mod refusal;
 pub(crate) use cli_output::{fail, invoked_name, say_as};
 const DEFAULT_CHANNEL: &str = "headless";
 /// The environment variable that moves the whole data root (`channels/` and `shared/`) off `~/.agentmux`.
@@ -501,6 +502,10 @@ fn cmd_run(paths: &DataPaths, args: &ServerArgs) -> i32 {
     if doctor::system_certs_found() == Some(false) {
         warn!("no system certificates found: its https requests will fail. Install the ca-certificates package, or run `agentmux doctor`.");
     }
+    // One AgentMux per computer: a desktop app that runs here is asked before anything is prepared or started.
+    if let Some(owner) = agentmux_srv_core::registry::shared_guard::desktop_beside_headless(&paths.shared_dir) {
+        return refused_beside_desktop(paths, &owner);
+    }
     if let Err(code) = prepare_data(paths, &srv) {
         return code;
     }
@@ -569,13 +574,11 @@ fn refused_beside_another(paths: &DataPaths) -> i32 {
         .ok()
         .and_then(|log| state::last_lines(&log, 40).iter().rev().find_map(|l| agentmux_common::srv_stderr::parse_shared_folder_held_line(l)));
     let (owner, reason) = held.unwrap_or_else(|| ("another AgentMux".to_string(), String::new()));
-    let blocked = state::Blocked { owner, reason, version: VERSION.to_string(), since_unix: agentmux_common::time::now_secs_u64() };
-    if let Err(e) = state::write_blocked(&paths.instance_dir, &blocked) {
-        warn!("cannot write the note about this ({e})");
-    }
-    warn!("{}", blocked.sentence());
-    0
+    let blocked = state::Blocked { owner, reason, version: VERSION.to_string(), since_unix: agentmux_common::time::now_secs_u64(), desktop: false };
+    note_refusal(paths, &blocked)
 }
+
+use refusal::{note_refusal, refused_beside_desktop};
 
 /// Replace this process with the server, so the server keeps this process id and whoever supervises
 /// this command (a service, `start`) supervises the server itself.
@@ -1391,6 +1394,22 @@ mod tests {
             assert_eq!(cmd_status(paths, false), 1);
             state::write(&paths.instance_dir, &record(std::process::id())).unwrap();
             assert_eq!(cmd_status(paths, true), 1, "a record of a process that is not the server is not a running server");
+        });
+    }
+
+    #[test]
+    fn a_refusal_beside_the_desktop_app_is_recorded_in_one_sentence_and_exits_clean() {
+        with_channel(|paths| {
+            assert_eq!(refused_beside_desktop(paths, "AgentMux 0.60.65 (stable)"), 0, "a clean exit: a service must not start it again by itself");
+            let blocked = state::read_blocked(&paths.instance_dir).unwrap();
+            assert!(blocked.desktop);
+            assert_eq!(blocked.owner, "AgentMux 0.60.65 (stable)");
+            assert!(blocked.sentence().contains("desktop app (AgentMux 0.60.65 (stable))"));
+            let begun = Instant::now();
+            assert_eq!(wait_for_server(paths, None), 3);
+            assert!(begun.elapsed() < Duration::from_secs(5), "a start does not wait out its timeout on a refusal that is already known");
+            assert_eq!(cmd_status(paths, true), 1);
+            state::clear_blocked(&paths.instance_dir);
         });
     }
 

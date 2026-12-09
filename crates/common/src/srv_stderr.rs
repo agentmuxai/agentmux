@@ -200,6 +200,46 @@ pub fn parse_shared_folder_held_line(line: &str) -> Option<(String, String)> {
 /// plain sentence instead of a failed start (task #49109).
 pub const DATA_DIR_HELD_EXIT: i32 = 6;
 
+/// srv's exit code (and `migrate`'s) when a desktop srv starts while an AgentMux Headless server of the same person runs on this
+/// computer: one AgentMux per machine, so the desktop does not start its own server. A refusal that does not clear until the
+/// Headless is stopped, so a supervisor must not start it again by itself; the launcher says so, with the address to open.
+pub const HEADLESS_RUNNING_EXIT: i32 = 7;
+
+/// Prefix of the line srv writes just before exiting [`HEADLESS_RUNNING_EXIT`].
+pub const HEADLESS_RUNNING_PREFIX: &str = "AGENTMUXSRV-HEADLESS-RUNNING";
+
+/// `AGENTMUXSRV-HEADLESS-RUNNING owner:<who> url:<its address, or nothing when it is not known>`.
+pub fn headless_running_line(owner: &str, url: &str) -> String {
+    format!("{HEADLESS_RUNNING_PREFIX} owner:{} url:{}", one_line(owner), one_line(url))
+}
+
+/// The owner and the address of a `HEADLESS_RUNNING_PREFIX` line; `None` for any other line.
+pub fn parse_headless_running_line(line: &str) -> Option<(String, String)> {
+    let rest = line.strip_prefix(HEADLESS_RUNNING_PREFIX)?.trim_start();
+    let rest = rest.strip_prefix("owner:").unwrap_or(rest);
+    let (owner, url) = rest.split_once(" url:").unwrap_or((rest, ""));
+    Some((owner.trim().to_string(), url.trim().to_string()))
+}
+
+/// The exit code of a srv (and of `migrate`) that is an AgentMux Headless server and finds a desktop srv of the same person
+/// running on this computer. A service restarts a server that exits non-zero, and this refusal does not clear until the desktop
+/// app is closed, so the caller that starts the server turns it into a note and an exit of 0 (`agentmux run`).
+pub const DESKTOP_RUNNING_EXIT: i32 = 8;
+
+/// Prefix of the line srv writes just before exiting [`DESKTOP_RUNNING_EXIT`].
+pub const DESKTOP_RUNNING_PREFIX: &str = "AGENTMUXSRV-DESKTOP-RUNNING";
+
+/// `AGENTMUXSRV-DESKTOP-RUNNING owner:<who>`.
+pub fn desktop_running_line(owner: &str) -> String {
+    format!("{DESKTOP_RUNNING_PREFIX} owner:{}", one_line(owner))
+}
+
+/// The owner of a `DESKTOP_RUNNING_PREFIX` line; `None` for any other line.
+pub fn parse_desktop_running_line(line: &str) -> Option<String> {
+    let rest = line.strip_prefix(DESKTOP_RUNNING_PREFIX)?.trim_start();
+    Some(rest.strip_prefix("owner:").unwrap_or(rest).trim().to_string())
+}
+
 /// Prefix of the line srv writes when a data-preparation step starts.
 pub const STEP_BEGIN_PREFIX: &str = "AGENTMUXSRV-STEP-BEGIN";
 /// Prefix of the line srv writes when that step ends.
@@ -432,6 +472,18 @@ pub fn parse_upgrade_line(line: &str) -> Option<UpgradeRequest> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_one_agentmux_per_machine_lines_read_back() {
+        let line = headless_running_line("AgentMux 0.60.65 (headless)", "http://127.0.0.1:7380");
+        assert_eq!(parse_headless_running_line(&line), Some(("AgentMux 0.60.65 (headless)".to_string(), "http://127.0.0.1:7380".to_string())));
+        // An address that is not known is empty, not missing.
+        assert_eq!(parse_headless_running_line(&headless_running_line("AgentMux 1.0 (x)", "")), Some(("AgentMux 1.0 (x)".to_string(), String::new())));
+        assert_eq!(parse_desktop_running_line(&desktop_running_line("AgentMux 0.60.65 (stable)")), Some("AgentMux 0.60.65 (stable)".to_string()));
+        assert_eq!(parse_headless_running_line(&desktop_running_line("x")), None);
+        assert_eq!(parse_desktop_running_line("something else"), None);
+        assert!(!headless_running_line("a\nb", "c\nd").contains('\n'), "one line");
+    }
 
     #[test]
     fn a_decline_file_names_the_version_and_why_and_an_older_one_has_no_reason() {

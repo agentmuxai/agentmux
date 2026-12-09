@@ -16,7 +16,8 @@
         "crates/srv/src/bootstrap/store_attach.rs",
         "crates/srv/src/bootstrap/stores.rs",
         "crates/srv/src/bootstrap/shared_root.rs",
-        "crates/srv-core/src/registry/shared_guard.rs"
+        "crates/srv-core/src/registry/shared_guard.rs",
+        "crates/srv/src/agentmux_cli/main.rs"
       ]
     },
     {
