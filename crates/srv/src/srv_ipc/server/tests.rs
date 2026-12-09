@@ -62,11 +62,9 @@ impl Client {
 }
 
 fn pipe_name(tag: &str) -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    format!(r"\\.\pipe\agentmux-srv-ipc-test-{tag}-{}-{nanos}", std::process::id())
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!(r"\\.\pipe\agentmux-srv-ipc-test-{tag}-{}-{n}", std::process::id())
 }
 
 fn start(pipe: &str) {
