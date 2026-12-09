@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::tidy::{archive, list, merge, purge, restore, ArchiveRequest, MergeRequest, KEEP_MS};
 use super::vaults::VaultAgents;
-use super::{agent_changes, create_in, reveal_confirmed, seal, shares, signins, vaults, NewEntry, Store};
+use super::{agent_changes, create_in, history, reveal_confirmed, seal, shares, signins, vaults, NewEntry, Store};
 
 const SECRET: &str = "tidy-sentinel-5521";
 const REASON: &str = "dead test login left from task 31020";
@@ -25,6 +25,12 @@ fn login_in(s: &Store, label: &str, site: &str, user: &str, tags: &[&str], extra
     fields.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
     let entry = NewEntry { kind: "login".into(), label: label.into(), fields, tags: tags.iter().map(|t| t.to_string()).collect(), parts: seal::Parts([("password".to_string(), SECRET.to_string())].into()) };
     create_in(s, entry, vault).unwrap()
+}
+
+fn share(s: &Store, id: &str, uids: &[&str]) {
+    for uid in uids {
+        shares::add(s, id, uid).unwrap();
+    }
 }
 
 fn login(s: &Store, label: &str, user: &str) -> String {
@@ -74,7 +80,7 @@ fn an_archived_entry_leaves_every_list_and_use_and_keeps_its_value_for_a_restore
     assert_eq!(label, "Old staging");
     assert!(s.vault_get(&id).unwrap().is_some());
     assert_eq!(super::entry_of_link(&s, &link).unwrap().as_deref(), Some(id.as_str()), "and its link opens it again");
-    assert_eq!(&*reveal_confirmed(&s, &id, "password", "test").unwrap(), SECRET, "the value came back as it was");
+    assert_eq!(&*reveal_confirmed(&s, &id, "password", "revealed").unwrap(), SECRET, "the value came back as it was");
     assert!(list(&s).unwrap().is_empty());
 }
 
@@ -84,11 +90,11 @@ fn the_history_names_the_agent_and_its_reason_and_the_strip_offers_undo() {
     let id = login(&s, "Old staging", "alexander");
     archive(&s, &archive_req(&id, Some(REASON), false), "builder", None, &[]).unwrap();
     let l = lines(&s, &id);
-    assert!(l.iter().any(|(a, who, why)| a == "archived" && who == "builder" && why == REASON), "{l:?}");
+    assert!(l.iter().any(|(a, who, why)| a == "archived" && history::agent_of(who) == "builder" && why == REASON), "{l:?}");
 
     let changes = agent_changes::list(&s, None, false).unwrap();
     let c = changes.iter().find(|c| c.entry_id == id).expect("the person is told afterwards");
-    assert_eq!((c.kind.as_str(), c.undo.as_str(), c.agent.as_str()), ("archived", "restore archived", "builder"));
+    assert_eq!((c.kind.as_str(), c.undo.as_str(), history::agent_of(c.agent.as_str())), ("archived", "restore archived", "builder"));
     agent_changes::undo(&s, c.seq).unwrap();
     assert!(s.vault_get(&id).unwrap().is_some(), "Undo puts it back");
     assert!(agent_changes::list(&s, None, false).unwrap().iter().all(|c| c.entry_id != id), "and the strip is clear");
@@ -116,13 +122,16 @@ fn a_reason_is_required_and_an_entry_the_agent_may_not_use_is_not_there() {
 #[test]
 fn an_entry_others_share_or_use_needs_force_and_says_who() {
     let s = store();
-    let shared = login_in(&s, "Shared", "https://staging.example.com", "alexander", &[], &[(shares::SHARED, "uid-me,uid-other")], "personal");
+    let shared = login_in(&s, "Shared", "https://staging.example.com", "alexander", &[], &[], "personal");
+    share(&s, &shared, &["uid-me", "uid-other"]);
     let err = archive(&s, &archive_req(&shared, Some(REASON), false), "builder", Some("uid-me"), &[]).unwrap_err();
     assert!(err.contains("1 other agent") && err.contains("force"), "{err}");
-    let all = login_in(&s, "Everyone", "https://all.example.com", "alexander", &[], &[(shares::SHARED, shares::EVERY_AGENT)], "personal");
+    let all = login_in(&s, "Everyone", "https://all.example.com", "alexander", &[], &[], "personal");
+    share(&s, &all, &[shares::EVERY_AGENT]);
     assert!(archive(&s, &archive_req(&all, Some(REASON), false), "builder", Some("uid-me"), &[]).unwrap_err().contains("every agent"));
     // Shared only with the asking agent: that is not another's use.
-    let mine = login_in(&s, "Mine", "https://mine.example.com", "alexander", &[], &[(shares::SHARED, "uid-me")], "personal");
+    let mine = login_in(&s, "Mine", "https://mine.example.com", "alexander", &[], &[], "personal");
+    share(&s, &mine, &["uid-me"]);
     archive(&s, &archive_req(&mine, Some(REASON), false), "builder", Some("uid-me"), &[]).unwrap();
 
     let drone = vec!["the drone nightly deploy".to_string()];
@@ -164,8 +173,10 @@ fn the_person_can_delete_an_archived_entry_for_good() {
 fn duplicate_logins_merge_into_the_one_kept_with_their_tags_and_shares() {
     let s = store();
     let site = "https://staging.example.com";
-    let a = login_in(&s, "Staging A", site, "Alexander", &["ci"], &[(shares::SHARED, "uid-1")], "personal");
-    let b = login_in(&s, "Staging B", &format!("{site}/login"), "alexander", &["test", "ci"], &[(shares::SHARED, "uid-2,uid-1")], "personal");
+    let a = login_in(&s, "Staging A", site, "Alexander", &["ci", "old"], &[], "personal");
+    share(&s, &a, &["uid-1", "uid-3"]);
+    let b = login_in(&s, "Staging B", &format!("{site}/login"), "alexander", &["test", "ci"], &[], "personal");
+    share(&s, &b, &["uid-2", "uid-1"]);
     s.vault_touch(&b, agentmux_common::time::now_ms() + 5).unwrap();
     let done = merge(&s, &merge_req(&[&a, &b], None, false), "builder", &none()).unwrap();
     assert_eq!((done.kept.as_str(), done.archived.len()), (b.as_str(), 1), "the most recently used stays");
@@ -173,12 +184,12 @@ fn duplicate_logins_merge_into_the_one_kept_with_their_tags_and_shares() {
     assert!(s.vault_get(&a).unwrap().is_none() && s.vault_get(&b).unwrap().is_some());
     let kept = s.vault_get(&b).unwrap().unwrap();
     let tags: Vec<String> = serde_json::from_str(&kept.tags).unwrap();
-    assert_eq!(tags, ["test", "ci"], "tags are added, none twice");
-    assert_eq!(shares::listed(&signins::fields_of(&kept)), ["uid-2", "uid-1"], "shares are added, none twice");
-    assert_eq!(&*reveal_confirmed(&s, &b, "password", "test").unwrap(), SECRET);
-    assert!(lines(&s, &b).iter().any(|(a, who, why)| a == "merged duplicates" && who == "builder" && why == REASON), "{:?}", lines(&s, &b));
+    assert_eq!(tags, ["test", "ci", "old"], "tags are added, none twice");
+    assert_eq!(shares::listed(&signins::fields_of(&kept)), ["uid-2", "uid-1", "uid-3"], "shares are added, none twice");
+    assert_eq!(&*reveal_confirmed(&s, &b, "password", "revealed").unwrap(), SECRET);
+    assert!(lines(&s, &b).iter().any(|(a, who, why)| a == "merged duplicates" && history::agent_of(who) == "builder" && why == REASON), "{:?}", lines(&s, &b));
     let on_a = lines(&s, &a);
-    assert!(on_a.iter().any(|(act, who, why)| act == "archived" && who == "builder" && why.starts_with("merged into Staging B")), "{on_a:?}");
+    assert!(on_a.iter().any(|(act, who, why)| act == "archived" && history::agent_of(who) == "builder" && why.starts_with("merged into Staging B")), "{on_a:?}");
 }
 
 #[test]

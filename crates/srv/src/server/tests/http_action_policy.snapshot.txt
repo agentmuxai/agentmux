@@ -251,6 +251,7 @@ POST /api/v1/ui/shortcuts/reset	Always
 POST /api/v1/ui/shortcuts/run	Always
 POST /api/v1/ui/shortcuts/set	Always
 POST /api/v1/ui/zoom/:action	Always
+POST /api/v1/vault/archive	Always
 POST /api/v1/vault/check	Always
 POST /api/v1/vault/generate	Always
 POST /api/v1/vault/health	Never
@@ -258,6 +259,7 @@ POST /api/v1/vault/history	Never
 POST /api/v1/vault/import	Always
 POST /api/v1/vault/import_batch	Always
 POST /api/v1/vault/list	Never
+POST /api/v1/vault/merge	Always
 POST /api/v1/vault/request	Always
 POST /api/v1/vault/rotate	Always
 POST /api/v1/vault/share	Always
