@@ -536,7 +536,7 @@
     "bundleListEditor.moveUp": "Move up",
     "bundleListEditor.moveDown": "Move down",
     "bundleListEditor.remove": "Remove",
-    "bundleListEditor.none": "No bundles yet. Create one in Memory → Bundles.",
+    "bundleListEditor.none": "No bundles yet. Create one in <place to=\"memory/bundles\">Memory → Bundles</place>.",
     "bundleListEditor.add": "Add a bundle",
     "bundleListEditor.addFirst": "Add a bundle…",
     "bundleListEditor.addMore": "Add another bundle…",

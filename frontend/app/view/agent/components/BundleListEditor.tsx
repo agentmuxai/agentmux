@@ -12,6 +12,7 @@
 
 import { t } from "@/app/i18n/i18n";
 import { createMemo, For, Show, type JSX } from "solid-js";
+import { PlaceText } from "@/app/element/PlaceLink";
 import { CloseButton, IconButton, Select } from "@/app/element/ui";
 import type { Bundle } from "@/app/store/rpc-api";
 import "./BundleListEditor.scss";
@@ -72,7 +73,7 @@ export function BundleListEditor(props: BundleListEditorProps): JSX.Element {
                 when={remaining().length > 0}
                 fallback={
                     <Show when={props.bundles.length === 0}>
-                        <span class="bundle-list-editor-hint">{t("bundleListEditor.none")}</span>
+                        <span class="bundle-list-editor-hint"><PlaceText k="bundleListEditor.none" /></span>
                     </Show>
                 }
             >
