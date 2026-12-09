@@ -75,7 +75,7 @@ export function ChatNew(props: ChatNewProps): JSX.Element {
                 ]}
             />
             <Show when={kind() !== "dm"}>
-                <Field label={t(kind() === "channel" ? "chat.new.channelName" : "chat.new.groupName")} layout="compact">
+                <Field label={t(kind() === "channel" ? "chat.new.channelName" : "chat.new.groupName")}>
                     <TextInput value={name()} onInput={(e) => setName(e.currentTarget.value)} maxLength={80} />
                 </Field>
             </Show>
