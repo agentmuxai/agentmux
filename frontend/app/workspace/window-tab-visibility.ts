@@ -7,7 +7,7 @@
  *
  * With `window:keepinactivetabslaidout` (the default,
  * docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_SMOOTHNESS_2026_09_24.md §6.1–6.2)
- * an inactive tab stays laid out and hides with `visibility: hidden`, so it has
+ * an inactive tab stays laid out and hides with `opacity: 0` alone, so it has
  * nothing to catch up on when shown — but its streaming agents would keep
  * rendering. Views pause that through the one pane-tab visibility signal
  * (`usePaneTabVisibility`, pane-tab-visibility.ts), which reads
@@ -71,18 +71,27 @@ export interface TabContainerVisibility {
     /** `"0"` for a tab kept laid out and not shown — see below. */
     opacity: "0" | null;
     "pointer-events": "auto" | "none";
+    /** Clips a tab kept laid out and not shown to nothing, so it takes no clicks (a property that is not inherited). */
+    "clip-path": "inset(100%)" | null;
     /** `"1"` for the displayed tab, so it is on top of a tab still leaving. */
     "z-index": "1" | null;
     /** The tab is kept laid out and not shown; its agents pause rendering. */
     hiddenLaidOut: boolean;
+    /**
+     * Set on a tab kept laid out and not shown, to take it out of the accessibility tree. An attribute with no style
+     * effect: `visibility`, `pointer-events` and `inert` all restyle every element below the container when flipped
+     * (about 57,000 for 20 agent panes, 570 to 880 ms in the click that showed it). Focus is kept out of it by
+     * `tab-focus-guard.ts`.
+     */
+    ariaHidden: boolean;
 }
 
 /**
  * - Default: an inactive tab is `content-visibility: hidden`, which skips its
  *   layout until it's shown again.
  * - `keepLaidOut`: every tab stays `content-visibility: visible` (laid out),
- *   and an inactive one is `visibility: hidden` (not painted), like a hidden
- *   pane-stack member.
+ *   and an inactive one is `opacity: 0`, with no inherited property changed: it is not
+ *   painted, and showing it again restyles nothing below the container.
  * - Either way, only the displayed tab takes pointer events, and the reveal
  *   gate (`gated`) hides the displayed tab while it settles.
  */
@@ -93,11 +102,8 @@ export function tabContainerVisibility(
     /**
      * The tab was displayed until this frame (kept laid out only). For a
      * couple of frames it hides with `content-visibility: hidden`, under the
-     * displayed tab, and only then takes its inherited `visibility: hidden` /
-     * `pointer-events: none`. Those restyle every element in the tab, which
-     * on a large tab cost as much as showing the new one, all in the
-     * switch's own frame; `content-visibility` isn't inherited and also
-     * skips the tab's paint, which `opacity: 0` alone did not
+     * displayed tab, which also skips the tab's paint (`opacity: 0` alone did
+     * not), and only then goes back to `content-visibility: visible`
      * (docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §7).
      */
     leaving = false,
@@ -118,22 +124,29 @@ export function tabContainerVisibility(
             visibility: null,
             opacity: "0",
             "pointer-events": "auto",
+            "clip-path": "inset(100%)",
             "z-index": null,
             hiddenLaidOut,
+            ariaHidden: true,
         };
     }
     return {
         "content-visibility": displayed || (keepLaidOut && !deferLayout) ? "visible" : "hidden",
-        visibility: gated || hiddenLaidOut ? "hidden" : null,
-        // A hidden-but-laid-out tab also gets opacity 0: content can keep
-        // painting through `visibility: hidden` (a `visibility` transition,
-        // or an explicit `visibility: visible`), which showed up as a brief
-        // "ghost" over the newly shown tab. Nothing escapes opacity.
-        // SPEC_PANE_TAB_CONTRACT_V1_2026_09_24.md §1.
+        // Only the reveal gate sets it, on the tab being revealed. A tab kept laid out is hidden by the opacity and the
+        // `opacity` alone, never by an inherited property: flipping `visibility` or `pointer-events` on the container
+        // restyled the whole tab each time it was shown or hidden.
+        visibility: gated ? "hidden" : null,
+        // Nothing paints through opacity 0 (a `visibility` transition, or an explicit `visibility: visible`, showed up as a
+        // brief "ghost" over the newly shown tab). SPEC_PANE_TAB_CONTRACT_V1_2026_09_24.md §1.
         opacity: hiddenLaidOut ? "0" : null,
-        "pointer-events": displayed ? "auto" : "none",
+        // A tab kept laid out stays `auto`: the displayed tab (z-index) is above it and takes the clicks.
+        "pointer-events": displayed || hiddenLaidOut ? "auto" : "none",
+        // Not `pointer-events: none` (inherited): with the reveal gate up the displayed tab does not hit-test, and a click
+        // would reach the controls of the tab under it.
+        "clip-path": hiddenLaidOut ? "inset(100%)" : null,
         "z-index": displayed ? "1" : null,
         hiddenLaidOut,
+        ariaHidden: hiddenLaidOut,
     };
 }
 
