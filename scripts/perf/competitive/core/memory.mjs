@@ -59,3 +59,31 @@ export async function sampleFor(driver, { rule, launchedAt, baseline, seconds, i
     }
     return { samples, processCount: Math.round(median(counts) ?? 0), partials, tree: treeSummary(names) };
 }
+
+/**
+ * Waits until the tree's memory is steady before a state is sampled: at least `minSeconds` after the call, then until the last
+ * `windowSeconds` of readings stay within `tolerance` of their median (a product that is still releasing its start-up memory
+ * would otherwise be sampled on the way down), and for no longer than `maxSeconds`. Returns `{ steady, seconds, bytes }`: whether
+ * it was steady when it stopped, how long it waited, and the last reading.
+ */
+export async function settleSteady(driver, { rule, launchedAt, baseline, minSeconds = 60, maxSeconds = 240, windowSeconds = 20, tolerance = 0.03, intervalMs = 2000 }) {
+    const readings = [];
+    const start = driver.now();
+    let last = null;
+    for (let n = 1; ; n++) {
+        const s = await sampleOnce(driver, rule, launchedAt, baseline);
+        const at = driver.now() - start;
+        if (s.bytes != null) {
+            last = s.bytes;
+            readings.push({ at, bytes: s.bytes });
+        }
+        if (at >= minSeconds * 1000) {
+            const recent = readings.filter((r) => r.at >= at - windowSeconds * 1000).map((r) => r.bytes);
+            const mid = median(recent);
+            const steady = recent.length >= 3 && mid > 0 && (Math.max(...recent) - Math.min(...recent)) / mid <= tolerance;
+            if (steady || at >= maxSeconds * 1000) return { steady, seconds: Math.round(at / 1000), bytes: last };
+        }
+        const wait = start + n * intervalMs - driver.now();
+        if (wait > 0) await driver.sleep(wait);
+    }
+}

@@ -122,6 +122,20 @@ public static class Probe {
     public static void Mark(byte[] a, byte[] b, bool[] mask, int minDelta) {
         for (int i = 0; i < a.Length; i++) if (Math.Abs(a[i] - b[i]) >= minDelta) mask[i] = true;
     }
+    // The proof that a change was the typed character: how many cells typing changed (before to typed), and how many of them went back to
+    // what they were once the character was erased (before to erased). A window that only finished animating does not go back.
+    public static int[] Reverted(byte[] before, byte[] typed, byte[] erased, bool[] mask, int minDelta) {
+        int changed = 0, back = 0;
+        if (before == null || typed == null || erased == null || before.Length != typed.Length || before.Length != erased.Length) return new int[] { 0, 0 };
+        for (int i = 0; i < before.Length; i++) {
+            if (mask != null && mask[i]) continue;
+            if (Math.Abs(before[i] - typed[i]) >= minDelta) {
+                changed++;
+                if (Math.Abs(before[i] - erased[i]) < minDelta) back++;
+            }
+        }
+        return new int[] { changed, back };
+    }
     public static int Changed(byte[] a, byte[] b, bool[] mask, int fromRow, int cols, int minDelta) {
         if (a == null || b == null || a.Length != b.Length) return 0;
         int n = 0;
@@ -224,14 +238,31 @@ while ((Now-Ms) -lt $learn) {
     $prev = $g
 }
 $echo = $null
+$problem = "the window settled but did not answer the typed character"
 for ($try = 0; $try -lt 3 -and $null -eq $echo; $try++) {
     $before = [Probe]::Grid($hwnd, $Cols, $Rows)
     [System.Windows.Forms.SendKeys]::SendWait("x")
     $answerBy = (Now-Ms) + 1500
-    while ((Now-Ms) -lt $answerBy -and $null -eq $echo) {
+    $detected = $false
+    while ((Now-Ms) -lt $answerBy -and -not $detected) {
         $g = [Probe]::Grid($hwnd, $Cols, $Rows)
-        if ($null -ne $g -and [Probe]::Changed($before, $g, $mask, 0, $Cols, 20) -ge 2) { $echo = $settled }
+        if ($null -ne $g -and [Probe]::Changed($before, $g, $mask, 0, $Cols, 20) -ge 2) {
+            # Something changed. It is the answer to the character only if erasing the character puts the cells back.
+            $detected = $true
+            $typed = $g
+            [System.Windows.Forms.SendKeys]::SendWait("{BACKSPACE}")
+            $proofBy = (Now-Ms) + 1500
+            $proved = $false
+            while ((Now-Ms) -lt $proofBy -and -not $proved) {
+                $e = [Probe]::Grid($hwnd, $Cols, $Rows)
+                if ($null -ne $e) {
+                    $r = [Probe]::Reverted($before, $typed, $e, $mask, 20)
+                    if ($r[0] -ge 2 -and $r[1] -ge [Math]::Ceiling($r[0] / 2.0)) { $proved = $true }
+                }
+            }
+            if ($proved) { $echo = $settled } else { $problem = "the window changed after the character was typed, but the change did not go back when it was erased, so it was not taken for an echo" }
+        }
     }
 }
 Shot "echo"
-if ($null -eq $echo) { Say "echo" $null @{ error = "the window settled but did not answer the typed character"; settledAt = $settled } } else { Say "echo" $echo $null }
+if ($null -eq $echo) { Say "echo" $null @{ error = $problem; settledAt = $settled } } else { Say "echo" $echo $null }
