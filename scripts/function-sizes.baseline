@@ -236,7 +236,6 @@
 105 crates/srv/src/server/app_api/bundle/export_for_agent.rs::bundle_export_for_agent_with_history_impl
 110 crates/srv/src/server/app_api/layout.rs::layout_open_impl
 108 crates/srv/src/server/app_api/memory.rs::memory_write_impl
-116 crates/srv/src/server/browser_bypass_routes.rs::handle_ui_browser_request_bypass
 158 crates/srv/src/server/http_viewer.rs::feed_stream
 103 crates/srv/src/server/jekt_hold.rs::hold_with_reason
 110 crates/srv/src/server/remote_ops/receive.rs::receive
