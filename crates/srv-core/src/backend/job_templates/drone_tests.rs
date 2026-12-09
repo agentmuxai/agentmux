@@ -490,6 +490,16 @@ fn a_credential_in_the_trigger_or_a_node_counts_for_the_rule_of_two_whatever_sec
 }
 
 #[test]
+fn a_run_steps_secrets_count_as_credentials_the_prompt_lists() {
+    let g: crate::backend::storage::drone_types::DroneGraph = serde_json::from_value(json!({
+        "nodes": [{ "id": "deploy", "position": { "x": 0, "y": 0 }, "data": { "kind": "run", "command": ["deploy"], "secrets": { "TOKEN": "api-key-deploy" } } }],
+        "edges": [],
+    }))
+    .unwrap();
+    assert_eq!(graph::credentials(&g, None), ["node deploy: api-key-deploy"]);
+}
+
+#[test]
 fn the_prompt_says_where_a_template_reads_a_credential() {
     let pkg = with_credential(Some("api-key-github"), Some("{{param.credential}}"), json!(["message:owner"]), Value::Null).unwrap();
     assert!(pkg.manifest.secrets.is_empty(), "the manifest declares none");
