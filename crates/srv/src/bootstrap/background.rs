@@ -80,6 +80,7 @@ pub fn spawn_background_subsystems(
     spawn_sampling_loops(mstore, filestore, work_store, &event_bus, &broker, &config_watcher);
 
     let (reactive_handler, poller) = set_up_reactive_handler(mstore);
+    crate::server::reactive::replay::attach_store(Arc::clone(mstore));
 
     start_cloud_services(mstore, id_store, &event_bus, &broker, &config_watcher);
 
