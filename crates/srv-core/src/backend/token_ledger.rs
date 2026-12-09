@@ -143,6 +143,7 @@ fn provider_of(source: Source) -> &'static str {
         Source::Claude => "claude",
         Source::Codex => "codex",
         Source::Response => "route",
+        Source::Dsh => "dsh",
     }
 }
 
