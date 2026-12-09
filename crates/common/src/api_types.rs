@@ -507,6 +507,22 @@ pub struct InjectRequest {
     /// an answer to a message that asked for none. Not part of any signature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_reply_to: Option<String>,
+    /// What the message is (`Message` `kind`): `work`, `question`, `info`, `status` or `result`. The sender's srv fills it
+    /// when absent and refuses any other value. Carried in a Jekt v2 envelope; not part of any other signature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Seconds from sending by which a reply is wanted (`Message` `reply_within`); only with `reply: "required"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_within: Option<u64>,
+    /// Seconds from sending after which the message must not be delivered (`Message` `expires_in`); at most seven days.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in: Option<u64>,
+    /// The task the message is about (`Message` `task`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    /// The thread the message belongs to (`Message` `thread`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
 }
 
 // ── Pane ──────────────────────────────────────────────────────────────────────

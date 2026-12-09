@@ -261,7 +261,7 @@ pub(super) async fn wrap_for_peer(
         created: ts,
         text: &req.message,
         priority: req.priority.as_deref(),
-        reply_none: req.reply.as_deref() == Some("none"),
+        terms: crate::backend::jekt_v2::Terms::of(&req),
         in_reply_to: req.in_reply_to.as_deref(),
     };
     let Some(wire) = jekt_v2::wrap(&outgoing, &seed) else {

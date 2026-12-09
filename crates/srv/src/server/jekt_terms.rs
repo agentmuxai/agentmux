@@ -1,0 +1,99 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//! Where a message is made, its sender's machine settles what the agent asked of it (kind, reply, times, task, thread) and
+//! refuses one that breaks the Jekt v2 draft (section 7.3), whoever the recipient is.
+
+use crate::backend::jekt_v2::{settle, Terms};
+use crate::backend::reactive::types::InjectionRequest;
+
+/// Whether `req` is a message an agent here is sending, first hop (the one place the rules are enforced).
+fn made_here(auth_via: super::auth::ReactiveAuthVia, req: &InjectionRequest) -> bool {
+    auth_via == super::auth::ReactiveAuthVia::FullAuthKey && req.forward_hops == 0 && req.delivery_tier.as_deref() == Some("host")
+}
+
+/// Settle `req`'s terms and make `req.reply` say what the message asks for, so the marker, the reply check and the envelope
+/// agree; `Err` is the reason the draft does not allow it.
+fn apply(req: &mut InjectionRequest) -> Result<(), String> {
+    let (_, reply) = settle(&Terms::of(req))?;
+    // `optional` is what a v1 message means by saying nothing: it stays unsaid.
+    if reply.as_str() != "optional" || req.reply.is_some() {
+        req.reply = Some(reply.as_str().to_string());
+    }
+    Ok(())
+}
+
+/// Refuse a message whose kind, reply, times, task or thread the draft does not allow; otherwise make `req.reply` say what
+/// the message asks for, so the marker, the reply check and the envelope agree. A message from another host is left as it came.
+pub(super) fn settle_terms(auth_via: super::auth::ReactiveAuthVia, req: &mut InjectionRequest) -> Option<serde_json::Value> {
+    let source = req.source_agent.clone().filter(|s| !s.is_empty() && s != "cron")?;
+    if !made_here(auth_via, req) {
+        return None;
+    }
+    match apply(req) {
+        Ok(()) => None,
+        Err(why) => {
+            tracing::info!(source = %source, target = %req.target_agent, "reactive inject: refusing a message that breaks the Jekt v2 rules");
+            Some(serde_json::json!({
+                "success": false,
+                "refused": true,
+                "error": format!("Not sent: {why}."),
+                "request_id": req.request_id.clone().unwrap_or_default(),
+            }))
+        }
+    }
+}
+
+/// Whether `req` asks a question that needs an answer: such a message may be sent in reply to one that wanted no reply (draft 7.3 item 1).
+pub(super) fn needs_an_answer(req: &InjectionRequest) -> bool {
+    req.kind.as_deref() == Some("question") && req.reply.as_deref() == Some("required")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(kind: Option<&str>, reply: Option<&str>) -> InjectionRequest {
+        InjectionRequest {
+            target_agent: "jack-target".into(),
+            source_agent: Some("jack-sender".into()),
+            delivery_tier: Some("host".into()),
+            kind: kind.map(str::to_string),
+            reply: reply.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_kind_that_wants_no_reply_makes_the_message_say_so() {
+        let mut info = request(Some("info"), None);
+        assert!(apply(&mut info).is_ok());
+        assert_eq!(info.reply.as_deref(), Some("none"));
+        let mut plain = request(None, None);
+        assert!(apply(&mut plain).is_ok());
+        assert_eq!(plain.reply, None, "an ordinary message still says nothing about a reply");
+        let mut question = request(Some("question"), None);
+        assert!(apply(&mut question).is_ok());
+        assert_eq!(question.reply.as_deref(), Some("required"));
+        assert!(needs_an_answer(&question));
+        assert!(!needs_an_answer(&request(Some("question"), Some("optional"))));
+    }
+
+    #[test]
+    fn a_message_breaking_a_rule_is_refused_with_the_reason() {
+        let mut bad = request(Some("info"), None);
+        bad.reply_within = Some(30);
+        assert!(apply(&mut bad).unwrap_err().contains("reply_within"));
+        let mut long = request(None, None);
+        long.expires_in = Some(crate::backend::jekt_v2::MAX_LIFETIME_SECS + 1);
+        assert!(apply(&mut long).is_err());
+    }
+
+    #[test]
+    fn only_a_message_made_here_is_held_to_the_rules() {
+        let req = request(None, None);
+        assert!(made_here(super::super::auth::ReactiveAuthVia::FullAuthKey, &req));
+        let mut hopped = request(None, None);
+        hopped.forward_hops = 1;
+        assert!(!made_here(super::super::auth::ReactiveAuthVia::FullAuthKey, &hopped));
+    }
+}
