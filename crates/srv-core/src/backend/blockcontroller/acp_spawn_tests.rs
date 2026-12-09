@@ -603,17 +603,20 @@ async fn a_queue_the_flush_cannot_enqueue_stays_queued() {
     assert!(!c.health_monitor.is_active_turn());
 }
 
-/// What each pinned harness announced in a recorded signed-out probe, and so whether AgentMux offers its agents
-/// compaction: only OpenCode answers `session/new` signed out, with commands that do not include `compact`; the
-/// others announce nothing there (dsh) or need a sign-in first (Pi, Copilot, Grok), so nothing is offered yet.
+/// What each pinned harness announced in a recorded probe, and so whether AgentMux offers its agents compaction: only
+/// OpenCode answers `session/new` signed out, with commands that do not include `compact`; the others announce nothing
+/// there (dsh) or need a sign-in first (Pi, Copilot, Grok), so nothing is offered yet. Hermes, started with an endpoint
+/// configured, announces `compact`.
 #[tokio::test]
 async fn the_recorded_harness_answers_say_what_each_announces() {
-    let fixtures: [(&str, &str, Option<Vec<&str>>); 5] = [
+    let fixtures: [(&str, &str, Option<Vec<&str>>); 6] = [
         ("dsh", include_str!("acp_fixtures/dsh-0.2.2-rc.5-signed-out.jsonl"), None),
         ("pi", include_str!("acp_fixtures/pi-acp-0.0.35-signed-out.jsonl"), None),
         ("grok", include_str!("acp_fixtures/grok-1.0.92-signed-out.jsonl"), None),
         ("copilot", include_str!("acp_fixtures/copilot-1.0.122-signed-out.jsonl"), None),
         ("opencode", include_str!("acp_fixtures/opencode-1.19.6-signed-out.jsonl"), Some(vec!["customize-opencode", "init", "review"])),
+        // Hermes answers `session/new` with an endpoint configured and announces `compact`: it is offered compaction.
+        ("hermes", include_str!("acp_fixtures/hermes-0.19.0-custom-endpoint.jsonl"), Some(vec!["help", "model", "tools", "context", "reset", "compact", "steer", "queue", "version"])),
     ];
     for (name, lines, announced) in fixtures {
         let c = AcpController::new("tab".into(), format!("acp-fixture-{name}"), None, None, None, None);
@@ -622,7 +625,7 @@ async fn the_recorded_harness_answers_say_what_each_announces() {
             r.handle_line(line.to_string());
         }
         assert_eq!(c.inner.lock().unwrap().announced_commands.as_ref().map(|v| v.iter().map(|c| c.name.as_str()).collect::<Vec<_>>()), announced, "{name}");
-        assert!(!r.offers_compaction(), "{name} offers no compaction");
+        assert_eq!(r.offers_compaction(), name == "hermes", "{name}: compaction is offered when `compact` is announced");
     }
 }
 
@@ -674,6 +677,7 @@ async fn after_a_fresh_start_every_recorded_harness_is_asked_for_a_new_session()
         ("grok", include_str!("acp_fixtures/grok-1.0.92-signed-out.jsonl")),
         ("copilot", include_str!("acp_fixtures/copilot-1.0.122-signed-out.jsonl")),
         ("opencode", include_str!("acp_fixtures/opencode-1.19.6-signed-out.jsonl")),
+        ("hermes", include_str!("acp_fixtures/hermes-0.19.0-custom-endpoint.jsonl")),
     ];
     for (name, lines) in fixtures {
         let initialized = lines.lines().find(|l| l.contains("\"agentCapabilities\"")).expect("the initialize answer");
@@ -766,4 +770,58 @@ async fn a_harness_without_the_compact_command_gets_none() {
     one_turn(&r, &c, &mut rx, "work", 700_000);
     assert!(rx.try_recv().is_err(), "a list without compact sends nothing");
     crate::backend::context_reading::forget(&block);
+}
+
+/// An open session on a Hermes that has said which models it lists, in the older `models` block.
+fn hermes_session(models: &[&str], current: &str) -> (AcpController, AcpStdoutReader, mpsc::Receiver<String>) {
+    let c = AcpController::new("tab".into(), "brake-hermes-block".into(), None, None, None, None);
+    let (tx, rx) = mpsc::channel(32);
+    c.set_session_for_test(tx, "sess-h");
+    let r = reader_of(&c);
+    let listed: Vec<serde_json::Value> = models.iter().map(|m| json!({ "modelId": m, "name": m, "description": "Provider: OpenRouter" })).collect();
+    r.handle_line(json!({ "jsonrpc": "2.0", "id": 2, "result": { "sessionId": "sess-h", "models": { "availableModels": listed, "currentModelId": current } } }).to_string());
+    (c, r, rx)
+}
+
+fn shown_model(c: &AcpController) -> Option<String> {
+    c.inner.lock().unwrap().harness.model.as_ref().map(|m| m.current.clone())
+}
+
+#[tokio::test]
+async fn a_model_listed_in_the_models_block_is_switched_with_set_model_and_shown_once_taken() {
+    let (c, r, mut rx) = hermes_session(&["openrouter:a/one", "openrouter:b/two"], "openrouter:a/one");
+    assert_eq!(shown_model(&c).as_deref(), Some("openrouter:a/one"));
+    let switch = c.switch_harness_option("model", "openrouter:b/two");
+    let harness = async {
+        let sent: serde_json::Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+        assert_eq!(sent["method"], "session/set_model");
+        assert_eq!(sent["params"], json!({ "sessionId": "sess-h", "modelId": "openrouter:b/two" }));
+        r.handle_line(json!({ "jsonrpc": "2.0", "id": sent["id"], "result": {} }).to_string());
+    };
+    let (result, ()) = tokio::join!(switch, harness);
+    assert_eq!(result, Ok(()));
+    assert_eq!(shown_model(&c).as_deref(), Some("openrouter:b/two"), "the pane shows the model it moved to");
+    assert!(c.inner.lock().unwrap().option_switches.is_empty());
+}
+
+#[tokio::test]
+async fn a_model_the_models_block_does_not_list_is_refused_before_anything_is_sent() {
+    let (c, _r, mut rx) = hermes_session(&["openrouter:a/one"], "openrouter:a/one");
+    let refused = c.switch_harness_option("model", "openrouter:z/not-listed").await;
+    assert_eq!(refused, Err("the harness does not list openrouter:z/not-listed as a model".to_string()));
+    assert!(rx.try_recv().is_err(), "nothing reached the harness");
+    assert_eq!(shown_model(&c).as_deref(), Some("openrouter:a/one"));
+}
+
+#[tokio::test]
+async fn a_refused_set_model_leaves_the_shown_model_as_it_was() {
+    let (c, r, mut rx) = hermes_session(&["openrouter:a/one", "openrouter:b/two"], "openrouter:a/one");
+    let switch = c.switch_harness_option("model", "openrouter:b/two");
+    let harness = async {
+        let sent: serde_json::Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+        r.handle_line(json!({ "jsonrpc": "2.0", "id": sent["id"], "error": { "code": -32602, "message": "unknown model" } }).to_string());
+    };
+    let (result, ()) = tokio::join!(switch, harness);
+    assert_eq!(result, Err("unknown model".to_string()));
+    assert_eq!(shown_model(&c).as_deref(), Some("openrouter:a/one"));
 }

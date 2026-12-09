@@ -1,8 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Files two ACP agents need in their own config dirs before they start.
-//! SPEC_NINE_NEW_HARNESSES_2026_10_14.md §7.5 (Grok Build), §7.6 (DeepSeek Harness).
+//! Files three ACP agents need in their own config dirs before they start.
+//! SPEC_NINE_NEW_HARNESSES_2026_10_14.md §7.5 (Grok Build), §7.6 (DeepSeek Harness); SPEC_HERMES_AGENT_HARNESS_2026_12_09.md §5 (Hermes Agent).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -14,6 +14,7 @@ pub(super) fn prepare(provider: &str, env: &HashMap<String, String>, cwd: &str) 
     let result = match provider {
         "grok" => env.get("GROK_HOME").map(|home| trust_grok_folder(Path::new(home), cwd)),
         "dsh" => env.get("DSH_HOME").map(|home| seed_dsh_patch(Path::new(home))),
+        "hermes" => env.get("HERMES_HOME").map(|home| super::hermes_model_block::write_model_block(Path::new(home), env)),
         _ => None,
     };
     if let Some(Err(e)) = result {
