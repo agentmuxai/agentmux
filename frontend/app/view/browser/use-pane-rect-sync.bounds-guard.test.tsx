@@ -294,6 +294,20 @@ describe("a Browser pane's page stays inside its pane, for each event that moves
         log.forEach(expectInside);
     });
 
+    it("the resize ends with the pane inside the held rect: the page is still sent its rect, and its registry rect is refreshed", async () => {
+        await mounted();
+        heldNow = true;
+        keepInsideNow = true;
+        placeholder = { x: 40, y: 20, width: 200, height: 150 }; // inside the held rect
+        sync.syncPosition();
+        expect(log.at(-1)!.rect).toEqual({ x: 40, y: 20, width: 200, height: 150 });
+        heldNow = false;
+        keepInsideNow = false;
+        sync.syncPosition(); // the pane's own rect equals the last one cut to
+        expect(log.at(-1)!.rect).toEqual({ x: 40, y: 20, width: 200, height: 150 });
+        expect(sync.pageRectCss()).toEqual({ x: 40, y: 20, w: 200, h: 150 });
+    });
+
     it("an in-app drag holds the page where it is, as before: nothing is sent while the tile moves", async () => {
         await mounted();
         heldNow = true;
