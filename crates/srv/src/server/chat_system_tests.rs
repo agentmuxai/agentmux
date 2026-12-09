@@ -109,7 +109,7 @@ async fn the_system_feed_shows_the_bulletins_for_the_whole_fleet_and_never_one_f
     let now = now_ms();
     let bulletin = |id: &str, targets: Vec<String>, body: &str| Bulletin {
         id: id.into(),
-        key: "mode".into(),
+        key: id.into(), // its own key: one under the same key and author would replace the other
         author: "AgentY".into(),
         body: body.into(),
         targets,
