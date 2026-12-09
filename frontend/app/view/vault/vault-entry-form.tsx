@@ -348,7 +348,7 @@ function AdvancedLoginFields({ s }: { s: FormState }) {
                             value={s.fields.also_sites ?? ""}
                             spellcheck={false}
                             autocomplete="off"
-                            placeholder="https://us-east-2.signin.example.com"
+                            placeholder={t("vault.form.alsoSitesExample")}
                             maxLength={800}
                             onInput={(e) => s.setFields("also_sites", e.currentTarget.value)}
                         />
