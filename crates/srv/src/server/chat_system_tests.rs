@@ -73,7 +73,7 @@ async fn the_repository_channel_is_listed_read_and_posted_to_from_chat_and_an_ag
     assert_eq!((channel.kind, channel.name.as_str(), channel.retention_days), (ChatConversationKind::System, format!("#{repo}").as_str(), 7));
     assert_eq!(repo_of(&channel), Some(repo.as_str()));
     // Read from the channel's own table.
-    let page = read(&state, &channel.id, &repo, &read_cmd(None, None, None)).unwrap();
+    let page = read_system(&state, &channel, &read_cmd(None, None, None)).unwrap().unwrap();
     assert_eq!(page.messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), vec!["the build is green"]);
     // The person posts: it is a post to the channel, which an agent's `ReadChannel` sees.
     let me = ChatPrincipal { name: "Asaf".into(), ..local_person() };
@@ -88,7 +88,7 @@ async fn the_repository_channel_is_listed_read_and_posted_to_from_chat_and_an_ag
     let stored = state.work_store.coord_posts_in(&repo, now - 1_000, now_ms() + 1_000).unwrap();
     assert_eq!(stored.len(), 2, "sent twice, posted once");
     assert!(stored.iter().any(|p| p.author_uid == FROM_CHAT && p.body == "heads up: merging now"));
-    assert_eq!(read(&state, &channel.id, &repo, &read_cmd(None, None, None)).unwrap().messages.len(), 2);
+    assert_eq!(read_system(&state, &channel, &read_cmd(None, None, None)).unwrap().unwrap().messages.len(), 2);
 }
 
 #[tokio::test]
@@ -101,4 +101,37 @@ async fn a_post_from_chat_is_held_to_the_channels_guard_and_only_a_person_makes_
     let agent = ChatPrincipal { kind: ChatPrincipalKind::Agent, id: "camper".into(), name: "Camper".into() };
     assert!(matches!(post(&state, &agent, "C", &repo, "hello", None), Err(ChatError::Forbidden(why)) if why.contains("Message post")));
     assert!(state.work_store.coord_posts_in(&repo, 0, now_ms() + 1_000).unwrap().is_empty(), "nothing was posted");
+}
+
+#[tokio::test]
+async fn the_system_feed_shows_the_bulletins_for_the_whole_fleet_and_never_one_for_named_agents() {
+    let state = crate::server::tests::test_state();
+    let now = now_ms();
+    let bulletin = |id: &str, targets: Vec<String>, body: &str| Bulletin {
+        id: id.into(),
+        key: id.into(), // its own key: one under the same key and author would replace the other
+        author: "AgentY".into(),
+        body: body.into(),
+        targets,
+        created_at: now,
+        expires_at: now + 60_000,
+        ..Default::default()
+    };
+    let fleet = format!("fleet-{}", uuid::Uuid::new_v4().simple());
+    let named = format!("named-{}", uuid::Uuid::new_v4().simple());
+    state.work_store.bulletin_put(&bulletin(&fleet, vec![], "no builds on this machine"), now).unwrap();
+    state.work_store.bulletin_put(&bulletin(&named, vec!["camper".into()], "for Camper only"), now).unwrap();
+    ensure_repo_channels(&state);
+    let feed = state.mstore.chat_conversations(&local_person()).unwrap().into_iter().find(is_feed).expect("the feed is listed once a fleet bulletin is live");
+    assert_eq!(feed.name, "System");
+    let page = read_system(&state, &feed, &read_cmd(None, None, None)).unwrap().unwrap();
+    let bodies: Vec<&str> = page.messages.iter().map(|m| m.body.as_str()).collect();
+    assert!(bodies.iter().any(|b| b.ends_with("no builds on this machine")), "{bodies:?}");
+    assert!(!bodies.iter().any(|b| b.contains("for Camper only")), "a bulletin for named agents is theirs");
+    let shown = page.messages.iter().find(|m| m.body.ends_with("no builds on this machine")).unwrap();
+    assert_eq!((shown.author.kind, shown.author.id.as_str()), (ChatPrincipalKind::Agent, "agenty"));
+    // Chat finds it by its id, as it does a channel's post, and neither is changed through Chat.
+    assert_eq!(message(&state, &shown.id).unwrap().id, shown.id);
+    assert!(is_channel_post(&state, &shown.id));
+    assert!(message(&state, &format!("{:013}-{named}", now)).is_none(), "nor by the id of one for named agents");
 }

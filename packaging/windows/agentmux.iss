@@ -60,6 +60,13 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 ; Left unticked or declined, the first time LAN is turned on does it instead.
 Name: "lanfirewall"; Description: "Allow &LAN access (asks for administrator permission)"; GroupDescription: "Network:"; Flags: unchecked
 
+[InstallDelete]
+; The frontend is one folder shared by every version, and each build names its bundles by content hash, so an upgrade that
+; only added files left every earlier version's bundles behind (several 3 MB entry bundles, about 330 MB after a few dozen
+; upgrades). Setup removes the folder just before it lays down this version's, for a per-user and an all-users install alike.
+; Nothing older needs it: index.html is already this version's, and the files of the runtime\ folder stay.
+Type: filesandordirs; Name: "{app}\runtime\frontend"
+
 [Files]
 ; agentmux.exe (root launcher) + the whole runtime\ tree. Deliberately NOT shipping
 ; the portable marker / seed data\ / README.txt (→ installed-mode data dir).

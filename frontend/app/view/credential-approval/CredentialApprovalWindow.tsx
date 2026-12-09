@@ -30,6 +30,8 @@ import { Button } from "@/element/button";
 import { approvalWords } from "./credential-approval-words";
 
 import "./credential-approval-window.scss";
+import { t } from "@/app/i18n/i18n";
+import { Rich } from "@/app/i18n/rich";
 
 type ApprovalMeta = {
     approvalId: string;
@@ -105,8 +107,7 @@ export const CredentialApprovalWindow = (): JSX.Element => {
         return (
             <div class="credential-approval-window credential-approval-window-error">
                 <p>
-                    This approval window is missing its request details and can't be used.
-                    Close it and try signing in again.
+                    {t("credentialApproval.missingRequest")}
                 </p>
             </div>
         );
@@ -118,11 +119,11 @@ export const CredentialApprovalWindow = (): JSX.Element => {
             <header class="credential-approval-header">
                 <h2>{words.title}</h2>
                 <p class="credential-approval-origin">
-                    <strong>{words.origin || "This site"}</strong>
+                    <strong>{words.origin || t("credentialApproval.thisSite")}</strong>
                 </p>
                 {words.realm ? (
                     <p class="credential-approval-realm">
-                        says: <em>{words.realm}</em>
+                        <Rich k="credentialApproval.says" params={{ realm: words.realm }} />
                     </p>
                 ) : null}
             </header>

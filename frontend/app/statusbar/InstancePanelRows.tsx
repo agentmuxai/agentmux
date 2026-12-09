@@ -21,6 +21,7 @@ import { closedAtLabel } from "@/app/store/user-workspace";
 import { tip } from "@/app/element/tip";
 import { OpenWindowRow } from "./OpenWindowRow";
 import type { WindowRename } from "./instance-panel-state";
+import { t } from "@/app/i18n/i18n";
 
 // A closed window's row: its name and how many of its agents run without it. That it is closed shows in
 // the row (greyed, a reopen button), so the row does not say so; the tooltip has the time. A row held
@@ -62,7 +63,7 @@ export const ClosedRow = (props: { w: ClosedWindow; reopen: (w: ClosedWindow) =>
                 icon="rotate-left"
                 density="compact"
                 class="instance-panel-row-action"
-                label="Reopen"
+                label={t("instancePanelParts.reopen")}
                 onClick={(e) => {
                     e.stopPropagation();
                     props.reopen(props.w);

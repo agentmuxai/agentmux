@@ -11,6 +11,7 @@ import { browserProfiles, ensureBrowserProfiles } from "@/app/view/browser/brows
 import { errorText } from "./vault-action";
 import { setSigninVault, signinVaultOf, vaultList } from "./vault-store";
 import { vaultChoices } from "./vault-vaults";
+import { t } from "@/app/i18n/i18n";
 
 /** The profiles that keep sign-ins: Personal, then the person's own. Incognito never saves one. */
 export function profileRows(): { key: string; label: string }[] {
@@ -33,11 +34,10 @@ export function VaultSigninVaults(): JSX.Element {
     };
     return (
         <Show when={vaultList().length > 1}>
-            <section class="vault-signin-vaults" aria-label="Vault for browser sign-ins">
-                <h4>Vault for browser sign-ins</h4>
+            <section class="vault-signin-vaults" aria-label={t("vaultSigninVaults.title")}>
+                <h4>{t("vaultSigninVaults.title")}</h4>
                 <p class="warden-manager-dim">
-                    A browser profile saves new sign-ins in its Vault, and its key button offers the sign-ins kept there. Sign-ins already saved stay where they are:
-                    move them to the profile's Vault to keep them offered. Incognito always uses Personal.
+                    {t("vaultSigninVaults.note")}
                 </p>
                 <For each={profileRows()}>
                     {(p) => (
@@ -46,7 +46,7 @@ export function VaultSigninVaults(): JSX.Element {
                                 value={signinVaultOf()[p.key] ?? "personal"}
                                 onChange={(v) => void choose(p.key, v)}
                                 options={vaultChoices()}
-                                ariaLabel={`Vault for ${p.label} sign-ins`}
+                                ariaLabel={t("vaultSigninVaults.profileLabel", { profile: p.label })}
                             />
                         </Field>
                     )}

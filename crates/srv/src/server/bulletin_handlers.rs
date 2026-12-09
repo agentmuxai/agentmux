@@ -213,7 +213,11 @@ pub(crate) async fn handle_post_bulletin(
     })
     .await;
     let pushed = match result {
-        Ok(Ok(Ok(n))) => n,
+        Ok(Ok(Ok(n))) => {
+            // A bulletin for the whole fleet shows in Chat's System feed.
+            super::chat_system::feed_posted(&state, &post);
+            n
+        }
         Ok(Ok(Err(refused))) => return bad_request(refused),
         Ok(Err(e)) => return server_error("not posted", e),
         Err(e) => return server_error("not posted", e),

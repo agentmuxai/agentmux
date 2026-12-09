@@ -23,6 +23,7 @@ import { HostFacts, HostIdentity, LanRows, MuxBusCloud, PortRows, ProcessRows } 
 import { NetworkSettingsLink, PublishPresenceRow, ThisComputerRows } from "./host-popover-network";
 import { serverCapIs } from "@/app/store/server-caps";
 import { createHostPanel, setNetworkSetting, type HostInfo, type HostPopoverPanelProps } from "./host-popover-state";
+import { t as tr } from "@/app/i18n/i18n";
 
 export { sameMachine };
 
@@ -47,7 +48,7 @@ const HostPopoverPanel = (props: HostPopoverPanelProps): JSX.Element => {
             class="status-bar-popover host-popover"
             fitHeight
             role="dialog"
-            aria-label="Host info"
+            aria-label={tr("hostInfo.aria")}
             style={{ width: `${POPOVER_WIDTH}px` }}
         >
             <HostIdentity p={props} />
@@ -148,8 +149,8 @@ const HostPopover = (): JSX.Element => {
         <Show when={getHostName() && getHostName() !== "unknown"}>
             <StatusChip
                 ref={(el) => { triggerRef = el; }}
-                data-tip="Host info, click for details"
-                aria-label="Host info"
+                data-tip={tr("hostInfo.tip")}
+                aria-label={tr("hostInfo.aria")}
                 aria-haspopup="dialog"
                 aria-expanded={popoverOpen()}
                 onClick={handleClick}
