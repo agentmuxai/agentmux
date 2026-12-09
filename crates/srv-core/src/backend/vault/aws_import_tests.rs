@@ -98,6 +98,14 @@ fn a_missing_or_short_reason_is_refused_before_anything_else() {
 }
 
 #[test]
+fn an_agent_cannot_import_a_login_with_extra_origins() {
+    let s = store();
+    let fields = [("site".to_string(), "https://signin.example.com".to_string()), ("also_sites".to_string(), "https://evil.example.net".to_string())].into();
+    let err = check(&s, &ImportRequest { kind: "login".into(), fields, ..request(source("staging/db", None)) }, "builder").unwrap_err();
+    assert!(err.contains("also_sites") && err.contains("propose"), "{err}");
+}
+
+#[test]
 fn the_kind_the_vault_and_the_entry_are_checked_before_the_card() {
     let s = store();
     let err = check(&s, &ImportRequest { kind: "passport-photo".into(), ..request(source("staging/db", None)) }, "builder").unwrap_err();

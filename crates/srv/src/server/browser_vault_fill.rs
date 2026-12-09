@@ -271,6 +271,10 @@ pub(crate) async fn handle_vault_fill(
         Ok(f) => f,
         Err(refused) => return refused,
     };
+    if let Err(why) = login_user_name_fits(&state, &target, &field).await {
+        record(&state, &block_id, &target, &agent, &format!("{} ({})", field.grant_key(), field.label), "refused", &reason_given);
+        return err_response(StatusCode::BAD_REQUEST, why);
+    }
     let fill = Fill { state: &state, block_id: &block_id, agent: &agent, reason_given: &reason_given, target: &target, field: &field, site: format!("{} ({})", field.grant_key(), field.label) };
     let Approval { always, went_ahead, typed_answer, fits, save, agent_uid, by_standing } = match approve(&fill, caller.as_deref(), &req.auth).await {
         Ok(a) => a,
@@ -305,6 +309,27 @@ pub(crate) async fn handle_vault_fill(
             fill.record("failed");
             err_response(code, e)
         }
+    }
+}
+
+/// A login's user name (the one part of a login an agent fills) goes only to a field in the page's own frame on a site the
+/// login is saved for: its site, or an extra origin the person accepted. Nothing else is asked about: it is refused.
+async fn login_user_name_fits(state: &AppState, target: &FillTarget, field: &Field) -> Result<(), String> {
+    if target.kind != "login" {
+        return Ok(());
+    }
+    if !framed_in(&field.origin, &field.page_origin).is_empty() {
+        return Err("this field is in a frame of another site inside the page: a login's user name is typed only into the page's own fields".to_string());
+    }
+    let (store, id, origin) = (state.identity_store.clone(), target.id.clone(), field.origin.clone());
+    let origin_for_message = field.origin.clone();
+    let fits = tokio::task::spawn_blocking(move || crate::backend::vault::signins::saved_for(&store, &id, &origin)).await.unwrap_or(false);
+    if fits {
+        Ok(())
+    } else {
+        Err(format!(
+            "this sign-in is not saved for {origin_for_message}, so its user name wasn't typed there. If it is the same site, propose the origin with Vault update (field also_sites, an exact https origin) and the person decides"
+        ))
     }
 }
 

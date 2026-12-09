@@ -121,6 +121,8 @@ export const VAULT_KINDS: VaultKind[] = [
             { name: "profile", label: "Browser profile", profile: true },
             { name: "realm", label: "Realm", kept: true },
             { name: "proxy", label: "Proxy", kept: true },
+            // Further exact https origins the login is also used on (an agent proposes them, the person accepts each).
+            { name: "also_sites", label: "Also used on", kept: true },
             EXPIRES,
             NOTES,
         ],

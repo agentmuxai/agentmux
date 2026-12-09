@@ -281,3 +281,87 @@ fn two_edits_that_change_only_the_label_do_not_overwrite_each_other_and_an_accep
     update_details_for(&s, &asked(&id, &[]).with_label("Intranet C"), "builder", Some(OWN)).unwrap();
     assert!(proposals::accept(&s, &id, "realm").unwrap_err().contains("changed after this was proposed"));
 }
+
+#[test]
+fn extra_origins_are_always_a_proposal_also_on_a_login_the_agent_made_and_match_exactly_once_accepted() {
+    let s = store();
+    let id = agents_login(&s, "https://signin.example.com");
+    let there = "https://us-east-2.signin.example.com";
+    let done = update_details_for(&s, &asked(&id, &[("also_sites", there)]), "builder", Some(OWN)).unwrap();
+    assert!(done.changed.is_empty() && done.proposed == ["field also_sites"], "{done:?}");
+    assert!(fields(&s, &id).get("also_sites").is_none(), "nothing is set until the person accepts, whoever made the login");
+    assert!(signins::offered_for(&s, OWN, &[there.to_string()]).unwrap().is_empty(), "not offered on an origin nobody accepted");
+
+    proposals::accept(&s, &id, "also_sites").unwrap();
+    assert_eq!(fields(&s, &id).get("also_sites").map(String::as_str), Some(there));
+    let found = signins::offered_for(&s, OWN, &[there.to_string()]).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].1, there, "what is typed and logged names the origin the page showed");
+    assert_eq!(signins::offered_for(&s, OWN, &["https://signin.example.com".to_string()]).unwrap().len(), 1, "its own site still works");
+    assert!(signins::saved_for(&s, &id, there) && signins::saved_for(&s, &id, "https://signin.example.com"));
+
+    // Exact: another region, a deeper subdomain, the parent domain, another scheme and another port are all refused.
+    for other in [
+        "https://us-west-1.signin.example.com",
+        "https://a.us-east-2.signin.example.com",
+        "https://example.com",
+        "http://us-east-2.signin.example.com",
+        "https://us-east-2.signin.example.com:8443",
+    ] {
+        assert!(signins::offered_for(&s, OWN, &[other.to_string()]).unwrap().is_empty(), "{other}");
+        assert!(!signins::saved_for(&s, &id, other), "{other}");
+    }
+}
+
+#[test]
+fn an_agent_cannot_make_a_login_with_extra_origins() {
+    let s = store();
+    let req = GenerateRequest {
+        kind: "login".into(),
+        label: "Dashboard".into(),
+        why: String::new(),
+        reason: Some("an account for the dashboard task 31010".into()),
+        fields: [
+            ("site".to_string(), "https://signin.example.com".to_string()),
+            ("also_sites".to_string(), "https://evil.example.net".to_string()),
+        ]
+        .into(),
+        rules: Default::default(),
+        expires: None,
+        vault: None,
+    };
+    let err = generate_entry_in(&s, req, "builder", Some(OWN)).unwrap_err();
+    assert!(err.contains("also_sites") && err.contains("propose"), "{err}");
+    assert!(s.vault_list().unwrap().is_empty(), "nothing was made");
+}
+
+#[test]
+fn extra_origins_are_exact_https_origins_without_wildcards_and_a_few() {
+    for bad in ["https://*.example.com", "http://signin.example.com", "https://signin.example.com/login", "https://user@signin.example.com", "signin.example.com", "*"] {
+        assert!(signins::settle_also(bad).is_err(), "{bad}");
+    }
+    assert_eq!(signins::settle_also("HTTPS://Signin.Example.com:443/, https://b.example.com https://signin.example.com").unwrap(), ["https://signin.example.com", "https://b.example.com"]);
+    let nine: Vec<String> = (0..9).map(|i| format!("https://h{i}.example.com")).collect();
+    assert!(signins::settle_also(&nine.join(",")).is_err());
+    let s = store();
+    let id = agents_login(&s, "https://signin.example.com");
+    assert!(update_details_for(&s, &asked(&id, &[("also_sites", "https://*.example.com")]), "builder", Some(OWN)).unwrap_err().contains("wildcard"));
+    assert!(update_details_for(&s, &asked(&id, &[("also_sites", "http://signin.example.com")]), "builder", Some(OWN)).is_err());
+}
+
+#[test]
+fn a_logins_user_name_is_the_one_part_an_agent_may_fill_and_its_password_never() {
+    let login = kinds::kind("login").unwrap();
+    assert_eq!(slots::fillable_part(login, Some("username")), Ok("username"));
+    for part in [None, Some("password"), Some("totp")] {
+        assert!(slots::fillable_part(login, part).unwrap_err().contains("password"), "{part:?}");
+    }
+    assert_eq!(slots::slot(login, "username"), Some("username"));
+    let s = store();
+    let id = agents_login(&s, "https://signin.example.com");
+    let row = s.vault_get(&id).unwrap().unwrap();
+    assert_eq!(value_for_fill(&s, &id, row.created_at, "username").unwrap().as_str(), "builder@example.com");
+    // The plain field only: the sealed password is not reachable by this part name.
+    assert!(fill_target(&s, &format!("{id}.password"), Some("builder")).is_err());
+    assert_eq!(fill_target(&s, &format!("{id}.username"), Some("builder")).unwrap().part, "username");
+}
