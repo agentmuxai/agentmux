@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 
 use agentmux_common::win32::NoWindow;
 
+use crate::launchd_app;
 use crate::DEFAULT_CHANNEL;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -511,13 +512,13 @@ fn run_output(program: &str, args: &[&str]) -> Result<String, String> {
 }
 
 #[cfg(unix)]
-fn uid() -> u32 {
+pub(crate) fn uid() -> u32 {
     // SAFETY: getuid has no failure case and touches no memory.
     unsafe { libc::getuid() }
 }
 
 #[cfg(not(unix))]
-fn uid() -> u32 {
+pub(crate) fn uid() -> u32 {
     0
 }
 
@@ -532,10 +533,15 @@ pub fn install(user_home: &Path, exe: &Path, channel: &str, log: &Path, data_hom
     let path_env = service_path(manager, exe, &agentmux_common::toolchain_path::well_known_tool_dirs());
     let text = match manager {
         Manager::Systemd => render_unit(exe, channel, log, &path_env, user_home, data_home),
-        Manager::Launchd => render_plist(exe, channel, log, &path_env, user_home, data_home),
+        Manager::Launchd => launchd_text(exe, render_plist(exe, channel, log, &path_env, user_home, data_home)),
         Manager::Task => unreachable!("a task is installed above"),
     };
     std::fs::create_dir_all(path.parent().unwrap_or(user_home)).map_err(|e| format!("cannot create {}: {e}", path.parent().unwrap_or(user_home).display()))?;
+    if manager == Manager::Launchd {
+        // The job is replaced by waiting for the old one to be gone, and a file the manager will not take is replaced by the one
+        // it had, loaded again: an install that fails never leaves the service down.
+        return launchd_app::swap_file(&launchd_app::Real, &launchd_app::Waits::REAL, &format!("gui/{}", uid()), &label(channel), &path, &text).map(|()| path);
+    }
     let before = std::fs::read(&path).ok();
     std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     if let Err(e) = register_with_manager(manager, &path, channel) {
@@ -550,6 +556,20 @@ pub fn install(user_home: &Path, exe: &Path, channel: &str, log: &Path, data_hom
     Ok(path)
 }
 
+/// The agent's file with the stub app named as its responsible app, when this install has the stub (the package ships it): the
+/// system's Local Network answer is then the app's, which no upgrade replaces. An install without it is written as it was.
+fn launchd_text(exe: &Path, text: String) -> String {
+    let Some(base) = launchd_app::base_of(exe) else { return text };
+    match launchd_app::keep_app(&launchd_app::shipped_app(&base), &launchd_app::installed_app(&base)) {
+        Ok(true) => launchd_app::with_app(&text),
+        Ok(false) => text,
+        Err(e) => {
+            eprintln!("AgentMux Headless.app was not put in place: {e}");
+            text
+        }
+    }
+}
+
 /// Have the manager run the service file at `path` from now on and at every login.
 fn register_with_manager(manager: Manager, path: &Path, channel: &str) -> Result<(), String> {
     match manager {
@@ -557,12 +577,7 @@ fn register_with_manager(manager: Manager, path: &Path, channel: &str) -> Result
             run_quiet("systemctl", &["--user", "daemon-reload"])?;
             run_quiet("systemctl", &["--user", "enable", &unit_name(channel)])?;
         }
-        Manager::Launchd => {
-            let domain = format!("gui/{}", uid());
-            // A copy loaded before is replaced, not refused.
-            let _ = run_quiet("launchctl", &["bootout", &format!("{domain}/{}", label(channel))]);
-            run_quiet("launchctl", &["bootstrap", &domain, &path.to_string_lossy()])?;
-        }
+        Manager::Launchd => unreachable!("an agent is installed through launchd_app::swap_file"),
         Manager::Task => unreachable!("a task is installed through install_task"),
     }
     Ok(())
@@ -624,12 +639,13 @@ pub fn control(user_home: &Path, channel: &str, action: &str) -> Result<(), Stri
             let target = format!("{domain}/{}", label(channel));
             let path = file_path(Manager::Launchd, user_home, channel);
             let stop = || {
-                // Not loaded is the state a stop asks for.
-                let _ = run_quiet("launchctl", &["bootout", &target]);
+                // Not loaded is the state a stop asks for, and a job that is leaving is waited for: a load while it is still
+                // there is refused.
+                let _ = launchd_app::unload(&launchd_app::Real, &launchd_app::Waits::REAL, &target);
             };
             let start = || {
-                // Loaded already is fine: the kick below starts it if it is not running.
-                let _ = run_quiet("launchctl", &["bootstrap", &domain, &path.to_string_lossy()]);
+                // Loaded already is fine: the kick below starts it if it is not running. A refused load is tried again.
+                let _ = launchd_app::load(&launchd_app::Real, &launchd_app::Waits::REAL, &domain, &target, &path, true);
                 run_quiet("launchctl", &["kickstart", &target])
             };
             match action {

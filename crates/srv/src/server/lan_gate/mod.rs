@@ -17,6 +17,7 @@ use std::sync::Arc;
 use crate::server::AppState;
 
 pub(crate) mod classify;
+pub(crate) mod fleet;
 pub(crate) mod jekt;
 pub(crate) mod layer;
 pub(crate) mod origin;
@@ -60,6 +61,19 @@ pub(crate) mod test_support {
     /// The origin a request from that peer has.
     pub(crate) fn origin(state: &AppState) -> LanOrigin {
         LanOrigin::Install(peer_id(state))
+    }
+
+    /// A machine as it is when a phone reads the fleet feed: it has an identity of its own and the grace of the gate (section 10) is running, so a
+    /// caller that holds only the `lan_key` is let through to the minimal feed.
+    pub(crate) fn fleet_state() -> AppState {
+        let state = crate::server::tests::test_state();
+        let dir = tempfile::tempdir().unwrap();
+        let wan = Arc::new(WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
+        wan.instance_ensure("test-host").unwrap();
+        state.mstore.set_wan_identity(wan);
+        // The store lives as long as the test process: its folder is not removed under it.
+        std::mem::forget(dir);
+        state
     }
 
     /// A request builder that carries that peer's envelope.

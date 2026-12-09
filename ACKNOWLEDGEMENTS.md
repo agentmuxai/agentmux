@@ -21,6 +21,7 @@ The shipped binaries include or link against, among others:
 - xterm.js — MIT
 - CodeMirror 6 — MIT
 - SolidJS — MIT
+- unbash — ISC, Copyright (c) Lars Kappert (parses a Bash command so the agent pane can lay it out for reading)
 - [Font Awesome Free](https://fontawesome.com) 6.7.2 — icons CC BY 4.0, fonts
   SIL OFL 1.1, CSS MIT. Copyright Fonticons, Inc. Shipped as web fonts in
   [`public/fontawesome/`](public/fontawesome) (licence: [`public/fontawesome/LICENSE.txt`](public/fontawesome/LICENSE.txt)). The

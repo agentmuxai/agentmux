@@ -135,7 +135,7 @@ My own agents' lookups (who hosts an agent, which key it signs with, what a mach
 
 The refusal of an unpaired jekt is answered with the reason ("not paired with this machine") so the sender's Swarm can show it, and is counted on the receiver: "<host> tried to reach you (3 times)" with **Pair** beside it. No agent is woken and no text of the refused message is kept.
 
-The two fleet routes (`fleet`, `fleet/events`) answer a caller that is not my own fleet with the names, where each runs and its state, which the mDNS record already shows, and nothing else.
+The two fleet routes (`fleet`, `fleet/events`) are gated like the others that name my agents. An install of my own fleet (`account`, `paired-own`, `legacy`) reads the whole feed. A device paired through the viewer pairing (a phone or a computer), which has no install key, reads the minimal feed (the names, where each runs and its state) when its request carries its viewer token, and loses that the moment it is unpaired. A `paired-person` install is told nothing is shared with it, until sharing filters the answer. Anyone else (an unpaired install, a request with no envelope and no paired device's token) is refused with the reason once the grace of section 10 has ended; until then it reads the minimal feed and the first such request of the day from each caller is logged with the reason, so the machine that still needs pairing or an upgrade can be found while it keeps working.
 
 ### 5.3 Both sides enforce it
 
