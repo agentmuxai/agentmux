@@ -1442,6 +1442,7 @@
     "agentNotice.openConnectors": "Open Connectors",
     "agentNotice.githubRefused": "GitHub access refused",
     "agentNotice.awsRefused": "AWS access refused",
+    "agentNotice.memoryLimit": "Memory limit reached",
     "statusBar.hostPanel.thisComputer": "This computer",
     "statusBar.hostPanel.lan": "LAN",
     "statusBar.hostPanel.publish": "Publish to my devices",
