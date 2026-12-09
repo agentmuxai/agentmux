@@ -27,7 +27,11 @@ static SEEN: LazyLock<Mutex<Seen>> = LazyLock::new(Default::default);
 /// Take the nonce of a request of `install_id` for its one use. `Err` is the sentence for the sender: the request was made before, or this
 /// install has made more than can be kept track of.
 pub(crate) fn first_use(install_id: &str, nonce: &str, now: i64) -> Result<(), &'static str> {
-    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    take(&mut SEEN.lock().unwrap_or_else(|e| e.into_inner()), install_id, nonce, now)
+}
+
+/// The same on a set of its own, so a test is not ordered by the other requests of the process (the clock of the last prune is shared).
+fn take(seen: &mut Seen, install_id: &str, nonce: &str, now: i64) -> Result<(), &'static str> {
     if now - seen.pruned_at >= PRUNE_EVERY_SECS {
         seen.pruned_at = now;
         seen.by_install.retain(|_, nonces| {
@@ -57,12 +61,13 @@ mod tests {
     fn a_nonce_is_good_once_per_install_and_for_a_little_over_ten_minutes() {
         let fresh = || uuid::Uuid::new_v4().simple().to_string();
         let (first, second) = (fresh(), fresh());
-        assert!(first_use("replay-a", &first, 1000).is_ok());
-        assert!(first_use("replay-a", &first, 1001).unwrap_err().contains("already made"));
-        assert!(first_use("replay-a", &second, 1001).is_ok());
-        assert!(first_use("replay-b", &first, 1001).is_ok(), "the same nonce from another install is another request");
+        let mut seen = Seen::default();
+        assert!(take(&mut seen, "replay-a", &first, 1000).is_ok());
+        assert!(take(&mut seen, "replay-a", &first, 1001).unwrap_err().contains("already made"));
+        assert!(take(&mut seen, "replay-a", &second, 1001).is_ok());
+        assert!(take(&mut seen, "replay-b", &first, 1001).is_ok(), "the same nonce from another install is another request");
         // Still refused while the envelope could pass the clock check, then forgotten (it cannot pass any more).
-        assert!(first_use("replay-a", &first, 1000 + 2 * MAX_SKEW_SECS).is_err());
-        assert!(first_use("replay-a", &first, 1000 + KEEP_SECS + PRUNE_EVERY_SECS + 1).is_ok());
+        assert!(take(&mut seen, "replay-a", &first, 1000 + 2 * MAX_SKEW_SECS).is_err());
+        assert!(take(&mut seen, "replay-a", &first, 1000 + KEEP_SECS + PRUNE_EVERY_SECS + 1).is_ok());
     }
 }
