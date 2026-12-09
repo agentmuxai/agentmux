@@ -1829,6 +1829,7 @@
     "vault.use.subject.currentKept": "The current value is kept for 7 days, and you can put it back from the Vault pane.",
     "vault.use.deny": "Deny",
     "vault.use.fillIn": "Fill it in",
+    "vault.requestCard.newEntry": "Nothing in the Vault fits this, so it is a new entry. The agent gets the entry's name to use, never its value.",
     "vault.use.allowOnce": "Allow once",
     "vault.activity.batchSecrets.one": "{{count}} secret",
     "vault.activity.batchSecrets.other": "{{count}} secrets",
