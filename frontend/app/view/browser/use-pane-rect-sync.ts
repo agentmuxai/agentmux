@@ -274,7 +274,7 @@ export function usePaneRectSync(params: PaneRectSyncParams): PaneRectSync {
         // band depth on the three window-edge sides (left/right/bottom; the top
         // edge is over the 33px header, already frontend) to expose the band.
         // SPEC_FLOATING_PANE_EDGE_RESIZE.
-        if (windowLabel.startsWith("floating-")) {
+        if (windowLabel.startsWith("floating-") && width > 0 && height > 0) { // an empty box stays hidden, not a 1x1 page
             const b = Math.round(FLOATER_BROWSER_EDGE_INSET * dpr);
             x += b;
             width = Math.max(1, width - 2 * b);
