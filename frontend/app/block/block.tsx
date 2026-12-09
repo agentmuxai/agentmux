@@ -54,6 +54,7 @@ import { blockViewToIcon, blockViewToName } from "./blockutil";
 import { paneTabCapability } from "@/app/store/pane-tab-registry";
 import { paneZoom } from "@/app/store/pane-zoom-local";
 import { PaneRequestModals } from "@/app/view/agent/pane-requests/PaneRequestDock";
+import { SshApprovalPanels } from "./ssh-approvals";
 import { useSubagentBackfillGate } from "@/app/view/agent/hooks/useSubagentBackfillGate";
 import { ModalLayer } from "@/element/ModalLayer";
 import { scaledMs } from "@/app/motion/motion";
@@ -243,6 +244,7 @@ function PaneModalHost(props: { blockId: string; paneZoom?: string; children: JS
         // instead of the chrome's, as every other dialog does.
         <ModalLayer scope="pane" fill style={props.paneZoom === undefined ? undefined : { "--pane-zoom": props.paneZoom } as JSX.CSSProperties}>
             <PaneRequestModals blockId={props.blockId} />
+            <SshApprovalPanels blockId={props.blockId} />
             {props.children}
         </ModalLayer>
     );
