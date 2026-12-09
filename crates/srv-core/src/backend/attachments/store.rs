@@ -852,11 +852,22 @@ impl Store {
         removed
     }
 
-    /// Delete attachment files unused for `retention` (or for
-    /// [`UNSENT_MAX_AGE`] when the attachment was never sent), and
+    /// Delete attachment files that were never sent and are older than
+    /// [`UNSENT_MAX_AGE`], session counters unused for `retention`, and
     /// `incoming/` leftovers older than an hour. Returns how many files were
-    /// removed.
+    /// removed. A sent attachment is never removed: see [`Self::sweep_counted`].
     pub fn sweep(&self, retention: Duration) -> usize {
+        self.sweep_counted(retention).0
+    }
+
+    /// [`Self::sweep`], with the number of files of sent attachments it left alone.
+    ///
+    /// Every send to an agent, a Chat message or a held message marks its attachment sent, and conversation
+    /// history names a sent file by its hash for as long as the history exists, so a sent attachment's blob,
+    /// derived files, named links and marker are kept whatever their age. That is the sweep turned off for sent
+    /// files until history can be searched for the hashes it still names (then a file nothing names can go);
+    /// only a file never sent (a draft, 7 days) and the housekeeping files are removed by age.
+    pub fn sweep_counted(&self, retention: Duration) -> (usize, usize) {
         let now = SystemTime::now();
         // Never before a message holding a file could expire (`jekt_held::HELD_TTL_MS`): a file sent with
         // a message held for an agent that can't work is delivered with it, up to a day later.
@@ -864,34 +875,36 @@ impl Store {
         let unsent = UNSENT_MAX_AGE.min(retention);
         let mut sent_cache: std::collections::HashMap<String, bool> =
             std::collections::HashMap::new();
-        let mut removed = 0;
+        let (mut removed, mut kept_sent) = (0, 0);
         for sub in ["blobs", "derived", "incoming", "sessions", "named", "unread"] {
             let dir = self.root.join(sub);
             let Ok(entries) = walk_files(&dir) else {
                 continue;
             };
             for path in entries {
+                // The attachment a file belongs to: named by its file (blobs, derived, unread), or by its
+                // folder (a named link is `named/<id>/<name>`).
+                let id = if sub == "incoming" || sub == "sessions" {
+                    None
+                } else if sub == "named" {
+                    path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()).filter(|id| is_valid_id(id)).map(str::to_string)
+                } else {
+                    path.file_name().and_then(|n| n.to_str()).and_then(|n| n.get(..64)).filter(|id| is_valid_id(id)).map(str::to_string)
+                };
+                // A named link is made when the file is sent, so one that exists is a sent file's.
+                let sent = id.as_ref().is_some_and(|id| sub == "named" || *sent_cache.entry(id.clone()).or_insert_with(|| self.is_sent(id)));
+                if sent {
+                    // History names this file by its hash: never by age.
+                    kept_sent += 1;
+                    continue;
+                }
                 let max_age = if sub == "incoming" {
                     INCOMING_MAX_AGE
-                } else if sub == "sessions" || sub == "named" {
-                    // Session counters are named by a hash; named links
-                    // exist only for sent attachments.
+                } else if sub == "sessions" || id.is_none() {
+                    // Session counters are named by a hash, and a file with no id has nothing to wait for.
                     retention
                 } else {
-                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                    match name.get(..64).filter(|id| is_valid_id(id)) {
-                        Some(id) => {
-                            let sent = *sent_cache
-                                .entry(id.to_string())
-                                .or_insert_with(|| self.is_sent(id));
-                            if sent {
-                                retention
-                            } else {
-                                unsent
-                            }
-                        }
-                        None => retention,
-                    }
+                    unsent
                 };
                 let old = std::fs::metadata(&path)
                     .and_then(|m| m.modified())
@@ -910,7 +923,7 @@ impl Store {
                 }
             }
         }
-        removed
+        (removed, kept_sent)
     }
 }
 
@@ -1326,7 +1339,7 @@ mod tests {
     }
 
     #[test]
-    fn never_sent_attachments_go_after_seven_days_sent_ones_after_retention() {
+    fn never_sent_attachments_go_after_seven_days_sent_ones_never() {
         let (dir, s) = store();
         let (draft, _) = ingest(&s, &png(dir.path(), "draft.png", 1)).unwrap();
         let (sent, _) = ingest(&s, &png(dir.path(), "sent.png", 2)).unwrap();
@@ -1337,13 +1350,31 @@ mod tests {
         assert_eq!(s.sweep(thirty), 4, "the draft's four files go");
         let fp = fingerprint(2000);
         assert!(s.meta(&draft, &fp).is_none());
-        assert!(
-            s.meta(&sent, &fp).is_some(),
-            "a sent attachment keeps the full window"
-        );
-        age_all(&s, &sent, 31);
-        assert_eq!(s.sweep(thirty), 5, "four files plus the sent marker");
-        assert!(s.meta(&sent, &fp).is_none());
+        assert!(s.meta(&sent, &fp).is_some());
+        // History names a sent file by its hash for as long as the history exists: no age takes it.
+        age_all(&s, &sent, 400);
+        assert_eq!(s.sweep_counted(thirty), (0, 5), "four files and the marker are kept, and counted");
+        assert!(s.meta(&sent, &fp).is_some(), "a year untouched, it still opens");
+        assert!(s.file(&sent, &fp, Kind::Original).is_some_and(|(p, _)| p.is_file()));
+    }
+
+    #[test]
+    fn a_named_link_and_an_unread_file_of_a_sent_attachment_are_never_swept() {
+        let (dir, s) = store();
+        let (id, _) = ingest(&s, &png(dir.path(), "kept.png", 3)).unwrap();
+        s.mark_sent(&id);
+        let link = s.root().join("named").join(&id).join("report.pdf");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::fs::write(&link, b"x").unwrap();
+        // A named link of an id with no marker is still a sent file's: the link is made at send time.
+        let other = "c".repeat(64);
+        let other_link = s.root().join("named").join(&other).join("a.txt");
+        std::fs::create_dir_all(other_link.parent().unwrap()).unwrap();
+        std::fs::write(&other_link, b"x").unwrap();
+        age_all(&s, &id, 400);
+        age_all(&s, &other, 400);
+        assert_eq!(s.sweep(Duration::from_secs(30 * 24 * 3600)), 0);
+        assert!(link.is_file() && other_link.is_file());
     }
 
     #[test]
@@ -1365,9 +1396,9 @@ mod tests {
     }
 
     /// A file sent with a message held for an agent that can't work is delivered with it up to a day
-    /// later, so a short retention setting never takes it before then.
+    /// later, and a sent file is never swept at all: a short retention setting takes nothing of it.
     #[test]
-    fn a_short_retention_never_sweeps_a_file_a_hold_could_still_need() {
+    fn a_short_retention_never_sweeps_a_sent_file() {
         let (dir, s) = store();
         let (id, _) = ingest(&s, &png(dir.path(), "held.png", 1)).unwrap();
         s.mark_sent(&id);
@@ -1382,10 +1413,9 @@ mod tests {
         let minute = Duration::from_secs(60);
         aged(23);
         assert_eq!(s.sweep(minute), 0, "23 h old: a held message could still be waiting for it");
-        assert!(s.meta(&id, &fingerprint(2000)).is_some());
         aged(26);
-        assert_eq!(s.sweep(minute), 5, "past the hold and its margin, the setting applies: four files and the sent marker");
-        assert!(s.meta(&id, &fingerprint(2000)).is_none());
+        assert_eq!(s.sweep(minute), 0, "past the hold, a sent file is still history's");
+        assert!(s.meta(&id, &fingerprint(2000)).is_some());
     }
 
     #[test]
