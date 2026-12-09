@@ -550,6 +550,29 @@ mod tests {
         assert_eq!(own_frames(vec!["OOPIF".to_string()], Some("OOPIF"), &owned), ["OOPIF"], "a target's session takes its own frame");
     }
 
+    /// The checks that gate a password (`w.origin === origin`, `w.top !== w`, visible, on top) read `window.origin` and
+    /// `window.top` of the field's document. A page can replace `window.origin` in its own (main) world, so they must
+    /// run in the isolated world, whose wrappers the page's scripts never touch: every element here is found by an
+    /// evaluation in a context made by `isolated_context`, and every later call is made on that element, so it runs in
+    /// that world. A call that evaluates by expression without a context, or in the page's world, would not.
+    #[test]
+    fn every_check_that_gates_a_password_runs_in_the_isolated_world() {
+        let source = include_str!("signin_fill.rs");
+        let code = source.split("#[cfg(test)]").next().unwrap();
+        // The one place a frame's context is made, and the one place an expression is evaluated, which names that context.
+        assert_eq!(code.matches("isolated_context(").count(), 1);
+        assert_eq!(code.matches("\"Runtime.evaluate\"").count(), 1);
+        assert!(code.contains(r#""contextId": ctx"#));
+        // Every field handed to the typing was found by `object(cdp, ctx, ..)` or on such an element.
+        for call in ["object(cdp, ctx, &find_password())", "object(cdp, ctx, &find_identifier())", "call_on_object(cdp, &password, &user_for())"] {
+            assert!(code.contains(call), "{call}");
+        }
+        // The origin and top-frame checks are the field's own document's, in the one function the typing goes through.
+        let set = check_and_set();
+        assert!(set.contains("this.ownerDocument.defaultView") && IN_ORIGIN.contains("this.ownerDocument.defaultView"));
+        assert!(!set.contains("globalThis") && !set.contains("self.origin") && !set.contains("location.origin"));
+    }
+
     #[test]
     fn after_a_user_name_page_the_password_goes_only_into_the_top_frame() {
         let frames = || vec!["TOP".to_string(), "IFRAME-SAME-ORIGIN".to_string()];
