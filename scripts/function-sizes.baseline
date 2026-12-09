@@ -224,7 +224,6 @@
 102 crates/srv/src/bootstrap/logging.rs::init_logging
 102 crates/srv/src/bootstrap/stores.rs::prepare_in_process
 113 crates/srv/src/bootstrap/watchers.rs::start_parent_watcher
-111 crates/srv/src/messaging/discord/gateway.rs::handle_dispatch
 104 crates/srv/src/sagas/agent_teardown.rs::close_cli
 101 crates/srv/src/sagas/delete_block.rs::run_inner
 102 crates/srv/src/sagas/redock_floating_pane.rs::run
