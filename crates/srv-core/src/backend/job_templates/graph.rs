@@ -162,6 +162,10 @@ pub fn credentials(graph: &DroneGraph, trigger: Option<&Value>) -> Vec<String> {
     }
     for node in &graph.nodes {
         vault_refs(&node.data, &format!("node {}", node.id), &mut out);
+        // A Run step's `secrets` name the Vault entries its command gets in its environment.
+        if let Some(secrets) = node.data.get("secrets").and_then(Value::as_object) {
+            out.extend(secrets.values().map(|entry| format!("node {}: {}", node.id, entry.as_str().map(str::to_string).unwrap_or_else(|| entry.to_string()))));
+        }
     }
     out
 }

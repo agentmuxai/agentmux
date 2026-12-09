@@ -694,6 +694,14 @@
         },
         {
           "choices": [],
+          "description": "Environment variables filled from the Vault: { \"NAME\": \"<entry id>\" }. The person is asked the first time. Only ever in the environment, never in the command; the output has the value taken out, which hides an accidental print and no more.",
+          "fixed": false,
+          "name": "secrets",
+          "required": false,
+          "title": "Secrets"
+        },
+        {
+          "choices": [],
           "description": "A directory inside the container.",
           "fixed": false,
           "name": "cwd",

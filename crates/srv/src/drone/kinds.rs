@@ -273,6 +273,7 @@ const RUN: &[Param] = &[
     p("command", Ty::List, "Command", "The program, then its arguments, as a list of text. No shell. A {{reference}} may not read text from outside.").req().default("[]"),
     p("where", Ty::Text, "Where", "container (the default). host needs a named allowance this build does not give yet.").choices(&["container", "host"]).trimmed(),
     p("env", Ty::Object, "Environment", "Environment variables: names and text."),
+    p("secrets", Ty::Object, "Secrets", "Environment variables filled from the Vault: { \"NAME\": \"<entry id>\" }. The person is asked the first time. Only ever in the environment, never in the command; the output has the value taken out, which hides an accidental print and no more."),
     p("cwd", Ty::Text, "Folder", "A directory inside the container."),
     p("image", Ty::Text, "Image", "The container image; this AgentMux's base image when left out. Written in the graph, not a {{reference}}.").fixed(),
     p("ok_exit_codes", Ty::List, "Good exit codes", "The exit codes that are not a failure ([0] when left out)."),
