@@ -105,7 +105,7 @@ cd "$REPO_ROOT"
 
 # The tools the runner image has to provide (node and task come from the workflow's own setup steps).
 . "$REPO_ROOT/scripts/need-tools.sh"
-need_tools git shasum tar ditto sips iconutil strip
+need_tools shasum tar ditto sips iconutil
 preflight_done
 
 FRESH=0
