@@ -48,7 +48,7 @@ export function createHermesDesktopAdapter(deps = {}) {
     let found = null;
 
     return {
-        describe: () => ({ id: "hermes-desktop", name: "Hermes Agent desktop", kind: "desktop", platforms: ["windows", "macos", "linux"], acceptsMockEndpoint: true, scriptable: false }),
+        describe: () => ({ id: "hermes-desktop", name: "Hermes Agent desktop", kind: "desktop", platforms: ["windows", "macos", "linux"], acceptsMockEndpoint: true, scriptable: false, agentReadyMarker: false }),
 
         /** What is installed: `{ package }` on Windows, `{ exe }` elsewhere (or when given), null when nothing is found. */
         async locate(ctx) {
