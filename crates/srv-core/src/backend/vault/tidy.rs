@@ -319,7 +319,7 @@ pub fn list(store: &Store) -> Result<Vec<ArchivedEntry>, String> {
             vault_id: row.vault_id,
             archived_at: info.archived_at,
             removed_at: info.archived_at + KEEP_MS,
-            by: history::actor_label(&info.by_actor),
+            by: history::agent_of(&info.by_actor).to_string(),
             reason: info.reason,
         })
         .collect())

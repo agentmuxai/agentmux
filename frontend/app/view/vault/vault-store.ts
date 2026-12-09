@@ -35,6 +35,19 @@ export interface KeptSecret {
     managed_in: string;
 }
 
+/** An entry an agent archived: kept sealed until `removed_at`. Never a value. */
+export interface ArchivedEntry {
+    id: string;
+    kind: string;
+    label: string;
+    vault_id: string;
+    archived_at: number;
+    removed_at: number;
+    /** The agent that archived it. */
+    by: string;
+    reason: string;
+}
+
 export interface NewVaultEntry {
     kind: string;
     label: string;
@@ -75,13 +88,14 @@ const store = createRoot(() => {
     const [requests, setRequests] = createSignal<VaultRequest[]>([]);
     const [uses, setUses] = createSignal<UseRequest[]>([]);
     const [changes, setChanges] = createSignal<AgentChange[]>([]);
+    const [archived, setArchived] = createSignal<ArchivedEntry[]>([]);
     const [problem, setProblem] = createSignal<string | null>(null);
     const [error, setError] = createSignal<string | null>(null);
     const [loading, setLoading] = createSignal(false);
     const [changedMs, setChangedMs] = createSignal(0);
     // The `changedMs` the list in `vaults` was read at; -1 until it is read.
     const [listAsOf, setListAsOf] = createSignal(-1);
-    return { entries, setEntries, vaults, setVaults, signinVaults, setSigninVaults, requests, setRequests, uses, setUses, changes, setChanges, problem, setProblem, error, setError, loading, setLoading, changedMs, setChangedMs, listAsOf, setListAsOf };
+    return { entries, setEntries, vaults, setVaults, signinVaults, setSigninVaults, requests, setRequests, uses, setUses, changes, setChanges, archived, setArchived, problem, setProblem, error, setError, loading, setLoading, changedMs, setChangedMs, listAsOf, setListAsOf };
 });
 
 export const vaultEntries = store.entries;
@@ -92,6 +106,8 @@ export const signinVaultOf = store.signinVaults;
 export const vaultRequests = store.requests;
 /** What agents changed that the person has not looked at, proposals and replaced values first. */
 export const vaultChanges = store.changes;
+/** The entries archived in the last 30 days, the latest first. */
+export const vaultArchived = store.archived;
 /** Agents' uses of an entry (filling a web form) waiting for the person to allow them. */
 export const vaultUses = store.uses;
 /** Why the values couldn't be opened, when they couldn't. */
@@ -153,6 +169,7 @@ export async function refreshVault(): Promise<void> {
             problem: string | null;
             requests: VaultRequest[];
             uses: UseRequest[];
+            archived?: ArchivedEntry[];
         }>("list");
         store.setEntries(data.entries);
         store.setVaults(data.vaults ?? []);
@@ -161,6 +178,7 @@ export async function refreshVault(): Promise<void> {
         store.setProblem(data.problem);
         store.setRequests(data.requests);
         store.setUses(data.uses ?? []);
+        store.setArchived(data.archived ?? []);
         store.setError(null);
         await refreshChanges();
     } catch (e) {
@@ -442,6 +460,8 @@ export const suggestPassphrase = () => call<{ passphrase: string }>("suggest_pas
 export const createEntry = (entry: NewVaultEntry) => call<{ id: string }>("create", { ...entry });
 export const updateEntry = (change: VaultEntryChange) => call<unknown>("update", { ...change });
 export const deleteEntry = (id: string) => call<unknown>("delete", { id });
+/** Puts an archived entry back where it was. */
+export const restoreArchived = (id: string) => call<unknown>("restore_archived", { id });
 
 /** The wire form of a Vault's agents setting (`VaultAgents` is the form srv sends back). */
 const agentsBody = (agents: VaultAgents) =>
