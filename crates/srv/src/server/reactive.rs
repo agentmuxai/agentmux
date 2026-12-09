@@ -520,9 +520,6 @@ pub(crate) async fn deliver(
     if let Some(answer) = super::jekt_hold::hold_for_refusal_here(state, auth_via, &req, &resp, &mut replay).await {
         return flow_notes::noted(state, &req, answer);
     }
-    if let Some(answer) = super::jekt_hold::hold_for_stopped_here(state, auth_via, &req, &resp, &mut replay).await {
-        return flow_notes::noted(state, &req, answer);
-    }
 
     // 2. On "agent not found", check cross-instance file registry and forward.
     let is_not_found = resp

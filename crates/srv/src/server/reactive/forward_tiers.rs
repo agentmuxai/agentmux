@@ -371,6 +371,23 @@ impl<'a> Tiers<'a> {
         unpaired
     }
 
+    /// The holds for a message to another machine's agent, before the relay and the hold for an absent local agent: a peer that
+    /// answers its polls but not this message is kept for and sent again by the replay (`peer_hold`, task #2512); and a verified
+    /// LAN peer's message for an agent defined here that is not running is kept here, once the same-machine and LAN tiers found
+    /// no live copy of it (`hold_for_stopped_here`).
+    async fn hold_for_peer_cases(&mut self, replay: &mut replay::Reservation) -> Option<serde_json::Value> {
+        let (state, req, auth_via, caller_uid, resp) = (self.state, self.req, self.auth_via, self.caller_uid, self.resp);
+        if self.candidate_seen {
+            return None;
+        }
+        if self.silent_peer {
+            if let Some(held) = peer_hold::hold_for_silent_peer(state, auth_via, req, resp, caller_uid).await {
+                return Some(held);
+            }
+        }
+        crate::server::jekt_hold::hold_for_stopped_here(state, auth_via, req, resp, &mut *replay).await
+    }
+
     async fn relay_or_hold(
         &mut self,
         replay: &mut replay::Reservation,
@@ -414,12 +431,8 @@ impl<'a> Tiers<'a> {
                 .await,
             );
         }
-        // A peer that answers its polls but not this message: kept here and sent again by the replay
-        // (`peer_hold`), not left to the relay's 30 minutes (task #2512).
-        if self.silent_peer && !self.candidate_seen {
-            if let Some(held) = peer_hold::hold_for_silent_peer(state, auth_via, req, resp, caller_uid).await {
-                return Some(held);
-            }
+        if let Some(held) = self.hold_for_peer_cases(&mut *replay).await {
+            return Some(held);
         }
         if !self.candidate_seen
             && route_for_absent(state, auth_via, req, resp).await == AbsentRoute::HoldHere

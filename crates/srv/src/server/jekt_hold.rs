@@ -39,7 +39,9 @@ pub(in crate::server) async fn hold_for_absent_target(
 /// here that is not running (this machine answered the sender's lookup for it, so it keeps the message; a peer never starts it,
 /// `jekt_start::may_start`). An agent defined nowhere here is left to the routing tiers (`route_for_absent`).
 fn peer_waits(reason: HoldReason, req: &InjectionRequest, resp: &crate::backend::reactive::types::InjectionResponse) -> bool {
-    matches!(reason, HoldReason::NeedsLogin | HoldReason::Limited | HoldReason::Starting | HoldReason::NotRunning) && hold_applies_to_peer(req, resp)
+    let waits = matches!(reason, HoldReason::NeedsLogin | HoldReason::Limited | HoldReason::Starting)
+        || (reason == HoldReason::NotRunning && req.delivery_tier.as_deref() == Some("lan"));
+    waits && hold_applies_to_peer(req, resp)
 }
 
 /// A message an agent of this instance could not take for a reason that passes on its own: its spawn
@@ -67,9 +69,9 @@ pub(in crate::server) async fn hold_for_refusal_here(
 }
 
 /// A message from a machine on the LAN that proved who it is, for an agent defined here that is not running: kept here, as for
-/// a local sender, instead of being routed on (to the relay, or back to another machine) as if the agent were nowhere. The
-/// sender chose this machine because it answered its lookup for the agent (`handle_reactive_agent`). `None` for any other
-/// message, and for a name defined nowhere here.
+/// a local sender, instead of being routed on to the relay as if the agent were nowhere. The sender chose this machine because it
+/// answered its lookup for the agent (`handle_reactive_agent`). Called once the same-machine and LAN tiers found no live copy.
+/// `None` for any other message, for a name defined nowhere here, and for an agent whose relay lease another install holds.
 pub(super) async fn hold_for_stopped_here(
     state: &AppState,
     auth_via: super::ReactiveAuthVia,
@@ -78,6 +80,11 @@ pub(super) async fn hold_for_stopped_here(
     replay: &mut replay::Reservation,
 ) -> Option<serde_json::Value> {
     if !lan_peer_asks_for_missing(req, resp) {
+        return None;
+    }
+    let (mstore, target) = (state.mstore.clone(), req.target_agent.clone());
+    let (_, slug) = tokio::task::spawn_blocking(move || defined_here(&mstore, &target)).await.ok().flatten()?;
+    if crate::muxbus::wan_lease::held_elsewhere(&slug).is_some() {
         return None;
     }
     hold_for_absent_target(state, auth_via, req, resp, HoldReason::NotRunning, replay).await
@@ -646,6 +653,10 @@ mod tests {
         assert!(!lan_peer_asks_for_missing(&lan, &answer("pane has no controller", "r1")));
         // The peer waits for a stopped agent as it does for one that is signed out or out of quota (`hold_applies_to_peer`).
         assert!(hold_applies_to_peer(&lan, &missing));
+        // A stopped agent is waited for over the LAN only; a WAN message to one has its own route.
+        assert!(peer_waits(HoldReason::NotRunning, &lan, &missing));
+        assert!(!peer_waits(HoldReason::NotRunning, &wan(WanInstanceStatus::Approved), &missing));
+        assert!(peer_waits(HoldReason::Limited, &wan(WanInstanceStatus::Approved), &missing));
     }
 
     #[test]

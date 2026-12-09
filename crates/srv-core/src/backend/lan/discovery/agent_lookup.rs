@@ -96,6 +96,8 @@ async fn ask_peers(peers: &[LanInstance], agent_id: &str, http: &reqwest::Client
     let peers = &super::super::envelope_send::permitted(peers, super::super::gate::Surface::Lookup).await;
     let mut inflight = query_peers_concurrently(peers, agent_id, http);
     let mut found: Vec<(String, String)> = Vec::new();
+    // Peers that have the agent defined but not running: tried only after the ones that run it.
+    let mut stopped: Vec<(String, String)> = Vec::new();
     let mut grace_ends: Option<tokio::time::Instant> = None;
     loop {
         let next = match grace_ends {
@@ -110,7 +112,9 @@ async fn ask_peers(peers: &[LanInstance], agent_id: &str, http: &reqwest::Client
             Ok(resp) if resp.status().is_success() => {
                 tracing::debug!(agent_id, peer_url = %peer_url, "LAN agent found on peer");
                 grace_ends.get_or_insert_with(|| tokio::time::Instant::now() + ALSO_FOUND_GRACE);
-                found.push((peer_url, auth_key));
+                let only_defined = resp.json::<serde_json::Value>().await.ok().and_then(|body| body.get("stopped").and_then(|v| v.as_bool())) == Some(true);
+                let into = if only_defined { &mut stopped } else { &mut found };
+                into.push((peer_url, auth_key));
             }
             Ok(resp) if resp.status() == reqwest::StatusCode::NOT_FOUND => {}
             Err(e) if e.is_timeout() => {
@@ -120,6 +124,7 @@ async fn ask_peers(peers: &[LanInstance], agent_id: &str, http: &reqwest::Client
             _ => unheard = true,
         }
     }
+    found.append(&mut stopped);
     if !found.is_empty() {
         Asked::Found(found)
     } else if unheard {

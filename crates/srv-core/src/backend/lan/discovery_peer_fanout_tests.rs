@@ -456,3 +456,15 @@ async fn a_second_copy_that_is_slow_does_not_hold_the_message_up() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(started.elapsed() < std::time::Duration::from_millis(1200), "took {:?}", started.elapsed());
 }
+
+/// A peer that has the agent defined but not running answers first: the peer that runs it is still tried before it.
+#[tokio::test]
+async fn a_peer_that_runs_the_agent_is_tried_before_one_that_only_has_it_defined() {
+    let stopped = mock_peer(std::time::Duration::from_millis(0), "200 OK", r#"{"stopped":true}"#).await;
+    let running = mock_peer(std::time::Duration::from_millis(60), "200 OK", "{}").await;
+    let http = reqwest::Client::new();
+    let c = controller();
+    *c.peers_for_test.lock().unwrap() = vec![peer_at(&stopped), peer_at(&running)];
+    let urls: Vec<String> = c.find_agent_all("vmer", &http).await.into_iter().map(|(url, _)| url).collect();
+    assert_eq!(urls, [format!("http://{running}"), format!("http://{stopped}")]);
+}
