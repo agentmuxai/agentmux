@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Native pre-splash for Windows: a borderless layered popup showing the
-//! AgentMux logo (pulsing) while startup runs, with a live startup
+//! AgentMux mark (the four blocks flipping, `logo_flip.rs`) while startup runs, with a live startup
 //! telemetry panel below the logo.
 //!
 //! ## Layout
@@ -11,7 +11,7 @@
 //! ┌─ SPLASH_W × SPLASH_H ────────────────────────────────┐
 //! │  solid BG_COLOR                                       │
 //! │   ┌─ BRAIN_W × BRAIN_H ─┐  ← logo region             │
-//! │   │ logo (pulsing)      │                             │
+//! │   │ mark (flipping)     │                             │
 //! │   └─────────────────────┘                             │
 //! │                                                       │
 //! │  Saga recovery          23ms                          │
@@ -137,50 +137,6 @@ const BORDER_B: u8 = 0x10;
 const BORDER_G: u8 = 0x0D;
 const BORDER_R: u8 = 0x0D;
 const BORDER_WIDTH: i32 = 2;
-
-static BRAIN_PNG: &[u8] = include_bytes!("../resources/logo.png");
-
-/// The logo as BGRA with pre-multiplied alpha, decoded from
-/// `BRAIN_PNG` on first use (the first splash frame).
-///
-/// Pre-multiplied alpha is what `UpdateLayeredWindow`'s BLENDFUNCTION
-/// (AC_SRC_ALPHA) wants: each channel is already `channel * alpha / 255`,
-/// so `composite` avoids that multiply for every pixel on every frame.
-/// If the PNG somehow fails to decode the logo is left fully transparent
-/// and the rest of the splash still draws; `brain_png_decodes` fails the
-/// build's tests in that case.
-fn brain_bgra() -> &'static [u8] {
-    static BRAIN: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-    BRAIN.get_or_init(|| {
-        decode_brain_bgra(BRAIN_PNG)
-            .unwrap_or_else(|| vec![0; (BRAIN_W * BRAIN_H * 4) as usize])
-    })
-}
-
-fn decode_brain_bgra(png_bytes: &[u8]) -> Option<Vec<u8>> {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(png_bytes))
-        .read_info()
-        .ok()?;
-    let mut buf = vec![0u8; reader.output_buffer_size()?];
-    let info = reader.next_frame(&mut buf).ok()?;
-    if info.color_type != png::ColorType::Rgba
-        || info.bit_depth != png::BitDepth::Eight
-        || (info.width, info.height) != (BRAIN_W as u32, BRAIN_H as u32)
-    {
-        return None;
-    }
-    buf.truncate(info.buffer_size());
-    // RGBA straight → BGRA pre-multiplied, in place.
-    for px in buf.chunks_exact_mut(4) {
-        let (r, g, b, a) = (px[0], px[1], px[2], px[3]);
-        let pre = |c: u8| ((c as u16 * a as u16 + 127) / 255) as u8;
-        px[0] = pre(b);
-        px[1] = pre(g);
-        px[2] = pre(r);
-        px[3] = a;
-    }
-    Some(buf)
-}
 
 struct SendHandle(HANDLE);
 unsafe impl Send for SendHandle {}
@@ -343,6 +299,8 @@ unsafe fn run_splash(
     let footer = info.footer_lines(max_chars);
 
     let start = Instant::now();
+    // The OS asks for less motion: the mark rests whole instead of turning.
+    let still = crate::logo_flip::os_reduced_motion();
     let splash_start = Instant::now();
     let mut timeline = StageTimeline::new();
 
@@ -371,8 +329,7 @@ unsafe fn run_splash(
             // stage that happens to complete in the exact tick dismiss also
             // fires. (codex P2 on PR #3222.)
             if deferred_this_tick {
-                let brain_alpha = brain_pulse_alpha(start.elapsed().as_secs_f32());
-                composite(dib_pixels, brain_alpha, &timeline.stages, None, &footer, restoring.then_some(RESTORING_HEADLINE));
+                composite(dib_pixels, mark_t(start, still), &timeline.stages, None, &footer, restoring.then_some(RESTORING_HEADLINE));
                 push_layered(hwnd, mem_dc, 255);
             }
 
@@ -413,8 +370,8 @@ unsafe fn run_splash(
             // See `StageTimeline::finalize_running`'s doc comment.
             timeline.finalize_running(Instant::now());
 
-            // Freeze: render final state with brain steady.
-            composite(dib_pixels, 200u8, &timeline.stages, Some(total_ms), &footer, restoring.then_some(RESTORING_HEADLINE));
+            // Freeze: render the final state with the mark at rest.
+            composite(dib_pixels, None, &timeline.stages, Some(total_ms), &footer, restoring.then_some(RESTORING_HEADLINE));
             push_layered(hwnd, mem_dc, 255);
 
             // Summary hold — 2 s default, shortened for very fast starts.
@@ -427,10 +384,7 @@ unsafe fn run_splash(
             break;
         }
 
-        // Animate brain alpha: fade-in over 200 ms, then sine pulse.
-        let brain_alpha = brain_pulse_alpha(start.elapsed().as_secs_f32());
-
-        composite(dib_pixels, brain_alpha, &timeline.stages, None, &footer, restoring.then_some(RESTORING_HEADLINE));
+        composite(dib_pixels, mark_t(start, still), &timeline.stages, None, &footer, restoring.then_some(RESTORING_HEADLINE));
         push_layered(hwnd, mem_dc, 255);
 
         std::thread::sleep(std::time::Duration::from_millis(16)); // ~60 fps
@@ -444,10 +398,11 @@ unsafe fn run_splash(
     CloseHandle(dismiss_ev);
 }
 
-/// Compose one frame into the DIB: BG fill → brain → stage list → separator → footer.
+/// Compose one frame into the DIB: BG fill → mark → stage list → separator → footer. `mark_t` is the seconds the
+/// mark has been animating, or None for it at rest (reduced motion, or the summary's frozen frame).
 fn composite(
     dib: &mut [u8],
-    brain_alpha: u8,
+    mark_t: Option<f32>,
     stages: &[StageEntry],
     total_ms: Option<u64>,
     footer: &[String],
@@ -461,27 +416,8 @@ fn composite(
         px[3] = 0xFF;
     }
 
-    // Brain glyph (pre-multiplied OVER onto BG).
-    let ba = brain_alpha as u16;
-    let brain = brain_bgra();
-    for y in 0..BRAIN_H {
-        let dib_row = ((BRAIN_Y + y) * SPLASH_W * 4) as usize;
-        let src_row = (y * BRAIN_W * 4) as usize;
-        for x in 0..BRAIN_W {
-            let di = dib_row + ((BRAIN_X + x) * 4) as usize;
-            let si = src_row + (x * 4) as usize;
-            let sa = brain[si + 3] as u16;
-            if sa == 0 { continue; }
-            let mb = (brain[si] as u16 * ba + 127) / 255;
-            let mg = (brain[si + 1] as u16 * ba + 127) / 255;
-            let mr = (brain[si + 2] as u16 * ba + 127) / 255;
-            let ma = (sa * ba + 127) / 255;
-            let inv = 255u16 - ma;
-            dib[di]     = ((dib[di] as u16 * inv / 255) + mb).min(255) as u8;
-            dib[di + 1] = ((dib[di + 1] as u16 * inv / 255) + mg).min(255) as u8;
-            dib[di + 2] = ((dib[di + 2] as u16 * inv / 255) + mr).min(255) as u8;
-        }
-    }
+    // The four-block mark, flipping (logo_flip.rs); at rest when `mark_t` is None.
+    crate::logo_flip::paint(dib, SPLASH_W, SPLASH_H, BRAIN_X as f32, BRAIN_Y as f32, BRAIN_W as f32, mark_t.unwrap_or(0.0), mark_t.is_none());
 
     // Stage telemetry list.
     draw_stages(dib, stages, total_ms, headline);
@@ -682,17 +618,11 @@ fn draw_stages(dib: &mut [u8], stages: &[StageEntry], total_ms: Option<u64>, hea
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-/// Brain-logo pulse alpha for elapsed seconds since the splash appeared:
-/// fade-in over 200ms, then a sine pulse. Shared by the normal per-tick
-/// paint and the one-extra-frame paint before a same-tick dismiss race (see
-/// the count-up note in `run_splash`'s loop) so both compute it identically.
-fn brain_pulse_alpha(t: f32) -> u8 {
-    if t < 0.2 {
-        (t / 0.2 * 220.0) as u8
-    } else {
-        let pulse = (((t - 0.2) * std::f32::consts::TAU * 1.1).sin() + 1.0) * 0.5;
-        (160.0 + pulse * 60.0) as u8
-    }
+/// The seconds the mark has been animating since `started`, or None when it rests (reduced motion). Shared by the normal
+/// per-tick paint and the one-extra-frame paint before a same-tick dismiss race (see the count-up note in
+/// `run_splash`'s loop) so both compute it identically.
+fn mark_t(started: Instant, still: bool) -> Option<f32> {
+    (!still).then(|| started.elapsed().as_secs_f32())
 }
 
 unsafe fn push_layered(hwnd: HWND, mem_dc: HDC, source_alpha: u8) {
@@ -728,6 +658,7 @@ unsafe fn show_updating(hwnd: HWND, mem_dc: HDC, pixels: &mut [u8], version: &st
     use crate::updating_window as uw;
     let max_chars = ((SPLASH_W - 24) / crate::splash_font::GLYPH_W as i32).max(8) as usize;
     let started = Instant::now();
+    let still = crate::logo_flip::os_reduced_motion();
     let mut script_ended_at: Option<Instant> = None;
     loop {
         if script_ended_at.is_none() && (script.is_null() || WaitForSingleObject(script, 0) == WAIT_OBJECT_0) {
@@ -743,7 +674,7 @@ unsafe fn show_updating(hwnd: HWND, mem_dc: HDC, pixels: &mut [u8], version: &st
             return;
         }
         let footer: Vec<String> = uw::footer(version, p).iter().map(|l| crate::splash_info::ellipsize(l, max_chars)).collect();
-        composite(pixels, brain_pulse_alpha(started.elapsed().as_secs_f32()), &[], None, &footer, Some(uw::headline(p)));
+        composite(pixels, mark_t(started, still), &[], None, &footer, Some(uw::headline(p)));
         push_layered(hwnd, mem_dc, 255);
         std::thread::sleep(std::time::Duration::from_millis(16));
     }
@@ -835,22 +766,6 @@ pub fn run_updating_window(version: &str, script_pid: u32, dir: &std::path::Path
     }
 }
 
-#[cfg(test)]
-mod brain_tests {
-    use super::*;
-
-    #[test]
-    fn brain_png_decodes() {
-        let px = decode_brain_bgra(BRAIN_PNG).expect("logo.png decodes as 8-bit RGBA at BRAIN_W x BRAIN_H");
-        assert_eq!(px.len(), (BRAIN_W * BRAIN_H * 4) as usize);
-        // Pre-multiplied: no colour channel may exceed its alpha.
-        assert!(px.chunks_exact(4).all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
-        // Not blank, and the transparent background survived.
-        assert!(px.chunks_exact(4).any(|p| p[3] == 255));
-        assert!(px.chunks_exact(4).any(|p| p[3] == 0));
-    }
-}
-
 /// The "Updating to <version>" window's frames, drawn the way the window draws them but into memory: nothing is
 /// shown on any screen.
 #[cfg(test)]
@@ -862,7 +777,7 @@ mod updating_window_frames {
         let mut dib = vec![0u8; (SPLASH_W * SPLASH_H * 4) as usize];
         let max_chars = ((SPLASH_W - 24) / crate::splash_font::GLYPH_W as i32).max(8) as usize;
         let lines: Vec<String> = footer(version, p).iter().map(|l| crate::splash_info::ellipsize(l, max_chars)).collect();
-        composite(&mut dib, 220, &[], None, &lines, Some(headline(p)));
+        composite(&mut dib, Some(0.4), &[], None, &lines, Some(headline(p)));
         dib
     }
 

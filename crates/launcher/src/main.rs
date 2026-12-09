@@ -92,6 +92,7 @@ mod splash_linux;
 mod splash_font;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod splash_text;
+mod logo_flip;
 mod splash_config;
 mod splash_core;
 mod splash_info;

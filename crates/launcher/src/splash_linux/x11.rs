@@ -29,7 +29,7 @@ use x11rb::wrapper::ConnectionExt as _;
 use x11rb::NONE;
 
 use super::{
-    fade_alpha, min_hold, pulse_alpha, render_frame, StageList, CARD_H, CARD_W, CORNER_RADIUS_PX,
+    fade_alpha, min_hold, mark_time, render_frame, StageList, CARD_H, CARD_W, CORNER_RADIUS_PX,
     DISMISS_TIMEOUT, FRAME_MS,
 };
 
@@ -153,12 +153,12 @@ pub(super) fn run(
             break;
         }
 
-        let brain_alpha = pulse_alpha(elapsed.as_secs_f32());
+        let mark_t = mark_time(elapsed);
         render_frame(
             &mut buf,
             w as i32,
             h as i32,
-            brain_alpha,
+            mark_t,
             window_alpha,
             radius,
             true,
