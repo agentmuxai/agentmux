@@ -101,6 +101,8 @@ export interface CreatedAgent {
     agentType: "host" | "container";
     model: string;
     slug: string;
+    /** The model server the agent was created with, empty for the provider's own. */
+    modelVendorBaseUrl: string;
 }
 
 interface AgentCreateFormProps {
@@ -304,6 +306,8 @@ function useSubmit(s: SubmitState) {
         const model = s.modelOptions().length > 0 ? draft.model() : "";
         s.setSubmitting(true);
         s.setError(null);
+        // Sent to be saved on the new definition, and handed on so the first launch uses it too.
+        const modelVendorBaseUrl = s.supportsCustomEndpoint() ? draft.modelVendorBaseUrl().trim() : "";
         try {
             const resp = await RpcApi.AgentDefCreateFromTemplateCommand(TabRpcClient, {
                 template_id: props.template.id,
@@ -316,7 +320,7 @@ function useSubmit(s: SubmitState) {
                 // Persisted on the new definition so later launches use it.
                 agent_type: agentType,
                 // Always sent: the form always has a concrete value.
-                model_vendor_base_url: s.supportsCustomEndpoint() ? draft.modelVendorBaseUrl().trim() : "",
+                model_vendor_base_url: modelVendorBaseUrl,
                 // Only the developer image is asked for; otherwise the agent keeps its template's image.
                 container_image: containerImageForChoice(agentType, draft.containerImage()),
                 // Absent: AgentMux's own copy of the CLI, as every agent made before had.
@@ -330,6 +334,7 @@ function useSubmit(s: SubmitState) {
                 agentType,
                 model,
                 slug: resp.slug,
+                modelVendorBaseUrl,
             });
         } catch (e) {
             s.setError(friendlySubmitError((e as Error)?.message ?? String(e), name));
