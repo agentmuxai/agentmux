@@ -369,6 +369,32 @@ fn calls_found_in_a_codex_file_are_counted_once_each_for_the_task_held_when_they
 }
 
 #[test]
+fn calls_the_deepseek_harness_logged_are_counted_for_the_task_held_and_filed_under_dsh() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    let call = |input, cache_read, output| CallUsage {
+        buckets: Buckets { uncached_input: input, cache_read, cache_write_5m: 0, cache_write_1h: 0, output, reasoning: 0 },
+        reasoning_reported: false,
+        model: Some("deepseek-v4-flash".to_string()),
+        message_id: None,
+        request_id: None,
+        kind: CallKind::Main,
+        source: Source::Dsh,
+    };
+    let found = [FoundCall { id: "dsh|s1|0".into(), at_ms: 3000, call: call(100, 900, 10) }, FoundCall { id: "dsh|s1|1".into(), at_ms: 3500, call: call(5, 995, 20) }];
+    assert_eq!(ledger.note_found(&s, "h", &same(), ZONE, &found), 2);
+    ledger.flush(&s);
+    let t = tokens(&s);
+    assert_eq!((t.calls, t.fresh_input, t.cache_read, t.output), (2, 105, 1895, 30));
+    {
+        let conn = s.conn().lock().unwrap();
+        let got: (String, String, String) = conn.query_row("SELECT provider, model, basis FROM db_work_spend", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!(got, ("dsh".to_string(), "deepseek-v4-flash".to_string(), "held".to_string()));
+    }
+    assert_eq!(Ledger::default().note_found(&s, "h", &same(), ZONE, &found), 0, "read again after a restart, nothing is added");
+}
+
+#[test]
 fn a_codex_call_read_at_the_end_of_its_turn_keeps_the_stage_the_task_was_in_when_it_was_made() {
     let (_d, s) = store_with_task("claimed");
     // The task moved on while the turn ran: a pull request at 3500, its merge at 4500, its release at 5500.

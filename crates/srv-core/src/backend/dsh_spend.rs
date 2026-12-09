@@ -15,11 +15,13 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 use crate::agents::types::TokenCounts;
 use crate::backend::model_gateway::spend::Spend;
+use crate::backend::token_ledger::FoundCall;
+use crate::backend::usage_of::{Buckets, CallKind, CallUsage, Source};
 
 /// The route id the agent's day is filed under in the spend table.
 pub const ROUTE: &str = "dsh";
@@ -152,30 +154,31 @@ fn logs_touched_today(dsh_home: &Path, now_ms: i64) -> Vec<(PathBuf, SystemTime,
     found
 }
 
-/// What one log read: its folder and its day, kept until the file changes.
-type Seen = (SystemTime, u64, i64, Option<String>, Spend);
+/// What one log read: its folder, its day and its calls, kept until the file changes.
+type Seen = (SystemTime, u64, i64, Option<String>, Spend, Arc<Vec<Call>>);
 
 fn seen() -> &'static Mutex<HashMap<PathBuf, Seen>> {
     static SEEN: OnceLock<Mutex<HashMap<PathBuf, Seen>>> = OnceLock::new();
     SEEN.get_or_init(Default::default)
 }
 
-/// One log's folder and day, read again only when the file has changed. A log that cannot be read now (it is being
-/// written) keeps what was read of it before.
-fn read_one(path: &Path, modified: SystemTime, len: u64, now_ms: i64) -> Option<(Option<String>, Spend)> {
+/// One log's folder, day and calls, read again only when the file has changed. A log that cannot be read now (it is
+/// being written) keeps what was read of it before.
+fn read_one(path: &Path, modified: SystemTime, len: u64, now_ms: i64) -> Option<(Option<String>, Spend, Arc<Vec<Call>>)> {
     let day = now_ms.div_euclid(DAY_MS);
-    if let Some((m, l, d, cwd, spend)) = seen().lock().unwrap().get(path) {
+    if let Some((m, l, d, cwd, spend, calls)) = seen().lock().unwrap().get(path) {
         if *m == modified && *l == len && *d == day {
-            return Some((cwd.clone(), spend.clone()));
+            return Some((cwd.clone(), spend.clone(), calls.clone()));
         }
     }
     let read = std::fs::File::open(path).and_then(zstd::decode_all).ok().map(|bytes| parse_log(&String::from_utf8_lossy(&bytes)));
     // A log that cannot be decoded now (it is being written) keeps what was read of it, but only for the same day: a day
     // read yesterday is not today's.
-    let Some(log) = read else { return seen().lock().unwrap().get(path).filter(|s| s.2 == day).map(|s| (s.3.clone(), s.4.clone())) };
+    let Some(log) = read else { return seen().lock().unwrap().get(path).filter(|s| s.2 == day).map(|s| (s.3.clone(), s.4.clone(), s.5.clone())) };
     let spend = day_of(&log, now_ms);
-    seen().lock().unwrap().insert(path.to_path_buf(), (modified, len, day, log.cwd.clone(), spend.clone()));
-    Some((log.cwd, spend))
+    let calls = Arc::new(log.calls);
+    seen().lock().unwrap().insert(path.to_path_buf(), (modified, len, day, log.cwd.clone(), spend.clone(), calls.clone()));
+    Some((log.cwd, spend, calls))
 }
 
 /// What the agent whose working folder is `cwd` has used today: every call of every session log under `dsh_home` that ran
@@ -183,7 +186,7 @@ fn read_one(path: &Path, modified: SystemTime, len: u64, now_ms: i64) -> Option<
 pub fn today(dsh_home: &Path, cwd: &str, now_ms: i64) -> Spend {
     let mut sum = Spend::default();
     for (path, modified, len) in logs_touched_today(dsh_home, now_ms) {
-        let Some((log_cwd, spend)) = read_one(&path, modified, len, now_ms) else { continue };
+        let Some((log_cwd, spend, _)) = read_one(&path, modified, len, now_ms) else { continue };
         if !log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)) {
             continue;
         }
@@ -195,6 +198,54 @@ pub fn today(dsh_home: &Path, cwd: &str, now_ms: i64) -> Spend {
         sum.tokens.cache_read += spend.tokens.cache_read;
     }
     sum
+}
+
+/// What the call counts as for the per-task token ledger: the harness's four counts, in the ledger's buckets. The
+/// harness reports no reasoning apart from output.
+fn usage_of_call(call: &Call) -> CallUsage {
+    CallUsage {
+        buckets: Buckets { uncached_input: call.tokens.input, cache_read: call.tokens.cache_read, cache_write_5m: call.tokens.cache_creation, cache_write_1h: 0, output: call.tokens.output, reasoning: 0 },
+        reasoning_reported: false,
+        model: Some(call.model.clone()).filter(|m| !m.is_empty()),
+        message_id: None,
+        request_id: None,
+        kind: CallKind::Main,
+        source: Source::Dsh,
+    }
+}
+
+/// How many calls of each session log were handed out by [`found_today`], so that a minute later only the calls the log
+/// has gained are.
+fn handed_out() -> &'static Mutex<HashMap<PathBuf, usize>> {
+    static HANDED: OnceLock<Mutex<HashMap<PathBuf, usize>>> = OnceLock::new();
+    HANDED.get_or_init(Default::default)
+}
+
+/// The calls the session logs under `dsh_home` that ran in `cwd` have gained since the last call of this, made on the UTC
+/// day of `now_ms`, for the Kanban's token tally (`token_ledger::note_found`). A call's id is its session and its place in
+/// the log, which only grows, so a restart (which forgets what was handed out) counts nothing twice: the ledger keeps each
+/// id it counted. Earlier days are not read: the tally starts the day the reader does.
+pub fn found_today(dsh_home: &Path, cwd: &str, now_ms: i64) -> Vec<FoundCall> {
+    let day = now_ms.div_euclid(DAY_MS);
+    let mut found = Vec::new();
+    for (path, modified, len) in logs_touched_today(dsh_home, now_ms) {
+        let Some((log_cwd, _, calls)) = read_one(&path, modified, len, now_ms) else { continue };
+        if !log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)) {
+            continue;
+        }
+        // The session's folder names it: `<home>/sessions/<folder>/<session id>/session.v4.jsonl.zstd`.
+        let session = path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let from = {
+            let mut handed = handed_out().lock().unwrap();
+            let from = handed.get(&path).copied().unwrap_or(0).min(calls.len());
+            handed.insert(path.clone(), calls.len());
+            from
+        };
+        for (n, call) in calls.iter().enumerate().skip(from).filter(|(_, c)| c.at_ms.div_euclid(DAY_MS) == day) {
+            found.push(FoundCall { id: format!("dsh|{session}|{n}"), at_ms: call.at_ms, call: usage_of_call(call) });
+        }
+    }
+    found
 }
 
 #[cfg(test)]
