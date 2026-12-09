@@ -32,6 +32,7 @@ use crate::server::AppState;
 pub(crate) use crate::backend::lan::pairing::record::{clean, peer_of};
 
 pub(crate) mod legacy;
+pub(crate) mod lists;
 pub(crate) mod ops;
 pub(crate) mod peer;
 pub(crate) mod person;

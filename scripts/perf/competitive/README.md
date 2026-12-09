@@ -53,7 +53,9 @@ The macOS driver compiles `platform/macos/probe.swift` once on the host (`xcrun 
 
 The Linux driver reads processes and the proportional set size (PSS, from `smaps_rollup`) straight from /proc, and watches the product's window on an X11 display with `platform/linux/probe.py`, which needs only Python 3 and the system's libX11 and libXtst. A window belongs to the product when its `_NET_WM_PID` is in the tree. The host needs a real X session (a Wayland-only session is a separate run, and the helper says so); typing needs the XTEST extension and a window manager that lets the helper give the window the keyboard focus. The quiet-host check fails while any AgentMux or agent CLI process runs. The helper was checked end to end on a virtual X display with a terminal window (window, content, typed echo, pictures); a real desktop session is the self-check's job.
 
-## Command-line products
+## Command-line products (not measured)
+
+The benchmark covers desktop apps only, so the products file lists no command-line product and `selfcheck.mjs --product` and `campaign.mjs` refuse one. What follows describes the terminal launch mode and the command-line adapters that were built before that scope was set. They are kept, unused, so a later command-line comparison would start from working code: to use one, give its product a row in `config/products.json` again.
 
 A command-line product has no window, so it is started inside a pseudo-terminal (`platform/pty/ptyrun.py`, macOS and Linux; a Windows terminal is not built yet) and its launch markers are read from the terminal, against the mock model, which answers at once so the numbers are the product's own:
 

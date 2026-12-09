@@ -1647,5 +1647,15 @@
 // A line that points at the status bar's network panel, where machines are paired.
 .swarm-pairing-link {
     display: flex;
+    min-width: 0;
     padding: 4px 8px;
+
+    // The link wraps inside a narrow pane: a button is nowrap by default, which cut the words at the pane's edge.
+    .ui-button {
+        min-width: 0;
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-align: start;
+    }
 }

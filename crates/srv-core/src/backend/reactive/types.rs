@@ -155,6 +155,15 @@ pub struct InjectionRequest {
     #[serde(skip)]
     pub marker_target: Option<String>,
     pub message: String,
+    /// What a checked Jekt v2 envelope proved (kind, reply, priority, expiry): the marker says `V=2` and shows it. Set only by
+    /// srv, once it has opened an envelope carried in `message`. `skip` keeps it out of both directions, so no request body
+    /// can claim it and it never travels or is held.
+    #[serde(skip)]
+    pub v2: Option<crate::backend::jekt_v2::Delivery>,
+    /// The public key a LAN signature was checked against, kept so the envelope in the message can be checked with it. srv sets
+    /// it; `skip` as for `v2`.
+    #[serde(skip)]
+    pub lan_signer_key: Option<Vec<u8>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
