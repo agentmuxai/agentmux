@@ -2864,7 +2864,7 @@
     "filesView.err.notDir": "This is a file, not a folder.",
     "filesView.err.denied": "You don't have permission to open this folder.",
     "filesView.err.osBlocked": "macOS blocked AgentMux from reading {{place}}. Open System Settings → Privacy & Security → Files & Folders, turn AgentMux on, then try again.",
-    "filesView.err.other": "Couldn't open this folder: {{message}}",
+    "filesView.err.generic": "Couldn't open this folder: {{message}}",
     "filesView.err.unknown": "unknown error",
     "filesView.listAria": "Files",
     "filesView.gated": "macOS will ask to let AgentMux open your {{place}} folder. That's so it can show what's inside. It asks again after each AgentMux update.",

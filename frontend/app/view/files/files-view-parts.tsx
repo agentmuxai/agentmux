@@ -336,7 +336,7 @@ export function errorMessage(kind: string | undefined, message: string | undefin
         case "os_blocked":
             return t("filesView.err.osBlocked", { place });
         default:
-            return t("filesView.err.other", { message: message ?? t("filesView.err.unknown") });
+            return t("filesView.err.generic", { message: message ?? t("filesView.err.unknown") });
     }
 }
 
