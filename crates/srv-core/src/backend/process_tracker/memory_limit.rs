@@ -13,8 +13,9 @@
 //!
 //! The setting is `agent:jobmemorylimitgb`, a number of GB. `0` turns the
 //! limit off. When it is not set the limit is a share of what the machine can
-//! commit (RAM plus page file on Windows, RAM plus swap on Linux), so a normal
-//! build is not cut off but one agent cannot take the whole machine.
+//! commit (RAM plus page file on Windows, RAM plus swap on Linux), at least 24 GB
+//! and at most three quarters of it, so a normal build is not cut off but one agent
+//! cannot take the whole machine.
 //!
 //! macOS has no enforcement.
 
@@ -26,8 +27,17 @@ const GB: u64 = 1024 * 1024 * 1024;
 /// The share of the machine's commit limit an agent may use when the setting is not set.
 const DEFAULT_SHARE_PERCENT: u64 = 30;
 
-/// The smallest default limit, so a small machine is not given one a normal build cannot live in.
-const DEFAULT_FLOOR: u64 = 8 * GB;
+/// The smallest default limit, so a normal Rust build of our own repo fits. Measured on a 36.7 GB
+/// commit limit: a warm test build of `agentmux-srv-core` passed under 18 GB and was ended under 11 GB;
+/// a cold one (the srv-core incremental cache empty) ran out of memory under 18 GB too, with the
+/// rustc and cargo tree at 16.6 GB of commit just before it failed, and the job's other processes
+/// about 1.5 GB more. 24 GB is the floor.
+const DEFAULT_FLOOR: u64 = 24 * GB;
+
+/// The most the default may be of what the machine can commit, as a fraction (three quarters), so the
+/// floor on a small machine is never a limit the machine itself would hit first (and take AgentMux's own
+/// processes down). A fraction, not a percent, so the division is exact for a whole number of GB.
+const DEFAULT_CEILING: (u64, u64) = (3, 4);
 
 /// The limit in bytes for one agent's processes, or `None` for no limit.
 ///
@@ -38,7 +48,7 @@ pub fn limit_bytes(setting: Option<f64>, commit_limit: Option<u64>) -> Option<u6
         Some(gb) if gb == 0.0 => None,
         Some(gb) if gb.is_finite() && gb > 0.0 => Some((gb * GB as f64) as u64),
         // Unset, negative, not a number: the default.
-        _ => commit_limit.map(|c| (c / 100 * DEFAULT_SHARE_PERCENT).max(DEFAULT_FLOOR)),
+        _ => commit_limit.map(|c| (c / 100 * DEFAULT_SHARE_PERCENT).max(DEFAULT_FLOOR).min(c / DEFAULT_CEILING.1 * DEFAULT_CEILING.0)),
     }
 }
 
@@ -108,8 +118,21 @@ mod tests {
     }
 
     #[test]
-    fn a_small_machine_is_given_the_floor() {
-        assert_eq!(limit_bytes(None, Some(16 * GB)), Some(8 * GB));
+    fn a_machine_whose_share_is_small_is_given_the_floor() {
+        // 30% of 36.7 GB is 11 GB: the limit that ended a srv-core test build.
+        assert_eq!(limit_bytes(None, Some(37 * GB)), Some(24 * GB));
+        assert_eq!(limit_bytes(None, Some(64 * GB)), Some(24 * GB));
+    }
+
+    #[test]
+    fn the_floor_never_passes_three_quarters_of_a_small_machine() {
+        assert_eq!(limit_bytes(None, Some(16 * GB)), Some(12 * GB));
+        assert_eq!(limit_bytes(None, Some(8 * GB)), Some(6 * GB));
+    }
+
+    #[test]
+    fn a_big_machine_is_given_its_share() {
+        assert_eq!(limit_bytes(None, Some(100 * GB)), Some(30 * GB));
     }
 
     #[test]

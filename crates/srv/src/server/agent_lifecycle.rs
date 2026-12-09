@@ -255,6 +255,8 @@ pub(crate) fn install(state: &AppState) {
     super::agent_wanted_running::install(state.broker.clone(), state.mstore.clone(), state.event_bus.clone());
     // A turn the harness cancelled mid-task is resumed once when the agent still holds a claimed task.
     super::agent_cancelled::install(state.broker.clone(), state.clone());
+    // An agent whose processes reach their memory limit is told, in a note and in its pane.
+    super::agent_memory_limit::install(state);
     let state = state.clone();
     tokio::spawn(async move {
         loop {

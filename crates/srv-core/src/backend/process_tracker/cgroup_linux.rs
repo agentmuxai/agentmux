@@ -531,9 +531,18 @@ system_usec 234567
 
     /// A process whose memory passes its agent's `memory.max` is ended by the
     /// kernel: the enforcement Linux gets, instead of Windows' refused allocation.
+    ///
+    /// It makes the kernel OOM-kill a process on purpose, which a desktop that watches the kernel
+    /// log (Omarchy's `omarchy-crash-watch`) shows as "Out of memory — Stopped a process to free
+    /// memory". So it runs only where `AGENTMUX_TEST_OOM_KILL` is set (a machine nobody sits at),
+    /// not in an ordinary local run.
     #[tokio::test]
     async fn a_process_past_the_agents_memory_limit_is_killed() {
         use std::os::unix::process::ExitStatusExt as _;
+        if std::env::var_os("AGENTMUX_TEST_OOM_KILL").is_none_or(|v| v.is_empty() || v == "0") {
+            eprintln!("skipped: set AGENTMUX_TEST_OOM_KILL=1 to run it (it triggers a kernel OOM kill, which a desktop shows as an alert)");
+            return;
+        }
         let Some(root) = test_root().await else {
             eprintln!("skipped: no delegated cgroup here");
             return;

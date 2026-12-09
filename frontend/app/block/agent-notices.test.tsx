@@ -243,6 +243,34 @@ describe("a container agent refused a credential", () => {
     });
 });
 
+describe("an agent at its memory limit", () => {
+    const LIMIT: NoticeView = {
+        ...LINE,
+        id: "m1",
+        kind: "memorylimit",
+        headline: "Posa's processes reached their memory limit (11.0 of 11.0 GB). Raise `agent:jobmemorylimitgb` in Settings.",
+        body: "",
+        quote: "",
+    };
+
+    it("stays in the pane, named by what it is about in the dock's \"N more\" row", () => {
+        onEvent!(LIMIT);
+        vi.advanceTimersByTime(LINE_SHOWN_MS * 10);
+        expect(requestOf("agent-notice-line"), "a sentence to read, not a note that goes by").toBeTruthy();
+        expect(paneRequests.of("b1").map((r) => r.summary)).toEqual(["Memory limit reached"]);
+    });
+
+    it("says srv's sentence with no Connectors link, and can be dismissed", () => {
+        onEvent!(LIMIT);
+        const r = requestOf("agent-notice-line")!;
+        const Line = r.Component;
+        render(() => <Line {...r.props} close={vi.fn()} />);
+        expect(screen.getByText(/reached their memory limit/)).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Open Connectors" })).toBeNull();
+        expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+    });
+});
+
 describe("an event with no pane", () => {
     it("shows nothing: there is no pane to put it in", () => {
         onEvent!({ ...CARD, id: "n9", block_id: "" });
