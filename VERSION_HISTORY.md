@@ -1,5 +1,32 @@
 # AgentMux Version History
 
+## 0.60.68 — 2026-12-09
+
+- LAN gate: the fleet feed is read only by my own fleet and by a device paired through the viewer pairing once the Dec 15 grace ends; before it, an unpaired caller keeps the minimal feed and is logged
+- Omarchy: the New Agent picker preselects the person's Omarchy default agent and says how to choose one when there is none
+- Drone: a job's drone can run on another machine (run_on, by name or operating system): that machine's own drone of the same name, followed here until it ends
+- A jekt relayed through the cloud to an install that opens Jekt v2 envelopes carries a signed envelope the receiver checks
+- An agent whose processes reach their memory limit is now told (a note and a pane line); the default limit has a 24 GB floor; the kernel OOM-kill test runs only when asked
+- fix(accounts): a switch no longer asks an idle agent on a full account to prepare, and a run on another account drops the old account's limit
+- Leaving a pane that runs in tmux no longer types Enter and Ctrl-D into its session, which could log the shell out and end the session the pane meant to keep
+- Omarchy: the picker's group heading names Omarchy's version, read from pacman's record of it
+- Hermes Agent (groundwork): its models are read from the older models block and switched with session/set_model, and an agent's OPENAI_BASE_URL is written as a model block into its own config.yaml, never over the person's own
+- Jobs: an app_event job can start when a LAN peer comes online or goes away (peer.online, peer.offline)
+- LAN: a paired machine that is not seen for a minute is reported away, and back when it returns, as a lan:pairing event
+- Competitive benchmark: memory is sampled once the tree's memory is steady, and a window launch counts an echo only when erasing the typed character puts the cells back
+- Competitive benchmark: the Emdash desktop adapter (built from its source; first run on a Windows host pending)
+- Links open in the person's browser on Linux and Omarchy: one opener tries Omarchy's launcher, xdg-open and gio, strips AgentMux's AppImage environment, and says why when none opened; the sign-in shows its link with Copy
+- Pairing: the network panel's Pair block offers Pair a computer and Pair a mobile device as two clear choices, the trust step says what each answer allows, and the pairing entry takes the accent colour while a computer waits
+- A signed pacman repository for Arch and Omarchy: the database, signatures, publishing and pruning (Arch-2)
+- Hermes Agent (Nous Research) is a new agent harness over ACP: installed from a pinned, hash-locked wheel into a private Python environment, started as hermes acp only, with a card in the picker
+- AgentMux on Arch Linux upgrades from the app: the install helper installs the repository-signed Arch package with pacman (Arch-3b)
+- competitive benchmark: the Warp desktop adapter, sharing one body with the Emdash adapter
+- A Browser pane's loading mark no longer turns while it is not lit or its tab is hidden, which removed a steady per-frame style and layout pass
+- Pairing: the trust step leads with My own computer, and says why, when the other computer proves it holds the same account
+- The Linux doc and the release skill's channel check name the pacman repository: its section, key and signature (Arch-4)
+- Showing or hiding a window tab no longer restyles every element in it: an inactive tab hides with opacity alone, and the agent watermark property no longer inherits
+- The Windows portable build no longer needs unzip on the CI runner: it falls back to 7z, then to .NET's zip reader (the hosted Windows image dropped unzip, which failed the 0.60.67 release's Windows build)
+
 ## 0.60.67 — 2026-12-09
 
 - A change of AgentMux Headless's macOS service file waits for the old job to leave and puts the old file back if the new one will not load, the service names the AgentMux Headless app once a package carries it (so a Local Network permission survives an upgrade), and the LAN memory and browser sign-ins carry into a new version

@@ -226,6 +226,7 @@ describe("AgentCreateForm", () => {
             // claude's catalog default.
             model: "sonnet",
             slug: "mary",
+            modelVendorBaseUrl: "",
         });
     });
 

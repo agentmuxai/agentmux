@@ -508,7 +508,7 @@ fn enveloped(name_private: &[u8; 32], envelope_seed: &[u8; 32]) -> InjectionRequ
         created: ts,
         text: "the words",
         priority: Some("urgent"),
-        reply_none: true,
+        terms: crate::backend::jekt_v2::Terms { reply: Some("none"), ..Default::default() },
         in_reply_to: None,
     };
     let text = crate::backend::jekt_v2::wrap(&outgoing, envelope_seed).unwrap();

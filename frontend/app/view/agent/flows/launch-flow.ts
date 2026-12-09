@@ -55,6 +55,7 @@ import type { LaunchPhase } from "../../../agent-model/launch-phase";
 import { checkCliAuth, linkedAccountFor, resolveProviderCli } from "./login-and-confirm";
 import type { CheckCliAuthResult } from "@/types/rpc/CheckCliAuthResult";
 import { isKeyAccount } from "../failure/key-accounts";
+import { usesOwnModelServer } from "../providers/vendor-env";
 import { registerController } from "./register-controller";
 import { markLaunchBlockedOnSignIn } from "./launch-blocked";
 import type { ProviderDefinition } from "../providers";
@@ -210,6 +211,16 @@ function beginCliResolve(
     return { done, unsubscribe };
 }
 
+/**
+ * Stands in for the CLI's own sign-in check when the launch uses no sign-in: a bound key, or Claude Code
+ * pointed at its own model server (srv takes the Claude sign-in out of such a spawn).
+ */
+function noSignInResult(provider: ProviderDefinition, blockId: string, onKey: boolean): CheckCliAuthResult | undefined {
+    const own = usesOwnModelServer(provider.baseUrlEnvVar, blockEnv(blockId));
+    const method = own ? "own model server" : onKey ? "api key" : undefined;
+    return method ? { authenticated: true, email: null, auth_method: method } as CheckCliAuthResult : undefined;
+}
+
 export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlowResult> {
     const { blockId, provider, log } = opts;
     const setPhase = opts.setLaunchPhase ?? (() => {});
@@ -304,7 +315,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
                 meta: { "cmd:env": { ...blockEnv(blockId), ...effectiveAuthEnv } },
             });
         }
-        if (provider.authType === "oauth" && !linkedAccountId) {
+        if (provider.authType === "oauth" && !linkedAccountId && !noSignInResult(provider, blockId, false)) {
             setPhase({ kind: "first-login" });
             notify(`${provider.displayName} needs you to sign in before this agent can start. Click "Log in" to continue.`, "info", "sign-in");
             log("auth", "no account linked: waiting for the user to start a login");
@@ -369,7 +380,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     log("auth", `checking ${provider.cliCommand} authentication...`);
     let needsLogin = false;
     try {
-        const authResult = onKey ? { authenticated: true, email: null, auth_method: "api key" } as CheckCliAuthResult : await checkCliAuth(cliResult.cli_path, provider.authCheckCommand, effectiveAuthEnv, 30000);
+        const authResult = noSignInResult(provider, blockId, onKey) ?? await checkCliAuth(cliResult.cli_path, provider.authCheckCommand, effectiveAuthEnv, 30000);
         if (authResult.authenticated || (await signedInOnRecheck(cliResult.cli_path, provider, effectiveAuthEnv, log))) {
             const emailPart = authResult.email ? ` as ${authResult.email}` : "";
             const methodPart = authResult.auth_method ? ` (${authResult.auth_method})` : "";

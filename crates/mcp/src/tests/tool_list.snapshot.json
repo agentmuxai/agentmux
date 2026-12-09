@@ -2718,6 +2718,10 @@
           "description": "post: a branch it is about; read: only posts about this branch (or none)",
           "type": "string"
         },
+        "expires_in": {
+          "description": "send: seconds from now after which the message must not be delivered (1 to 604800, seven days). Left out, the transport's own holding limits apply.",
+          "type": "integer"
+        },
         "expires_minutes": {
           "description": "bulletin: how long it stays (default 1440, at most 10080)",
           "type": "integer"
@@ -2730,11 +2734,22 @@
           "type": "array"
         },
         "in_reply_to": {
-          "description": "send: the id (MSGID) of the message you are answering. If that message asked for no reply, nothing is sent.",
+          "description": "send: the id (MSGID) of the message you are answering. If that message asked for no reply, nothing is sent, unless this one is a question that needs an answer (kind question, reply required).",
           "type": "string"
         },
         "key": {
           "description": "bulletin: a name for a standing post (mode, priorities); a later post under the same key replaces it",
+          "type": "string"
+        },
+        "kind": {
+          "description": "send: what the message is. Left out, it is info when reply is none and work otherwise.",
+          "enum": [
+            "work",
+            "question",
+            "info",
+            "status",
+            "result"
+          ],
           "type": "string"
         },
         "limit": {
@@ -2773,12 +2788,18 @@
           "type": "string"
         },
         "reply": {
-          "description": "send, broadcast: \"none\" when the message needs no answer (a status, a mode change, an FYI). The receiver's marker says REPLY=none, and a reply to it is refused. Set it on every informational message.",
+          "description": "send, broadcast: whether the message wants an answer. \"none\" when it needs no answer (a status, a mode change, an FYI): the receiver's marker says REPLY=none, and a reply to it is refused. \"required\" when you must have an answer (with reply_within for when). Left out, it follows kind: question asks for a reply, work allows one, info, status and result want none. Set none on every informational message.",
           "enum": [
             "none",
+            "optional",
+            "required",
             "ok"
           ],
           "type": "string"
+        },
+        "reply_within": {
+          "description": "send: seconds from now by which you need the answer. Only with reply required.",
+          "type": "integer"
         },
         "repo": {
           "description": "post, read: owner/repo or a remote URL (default: the repository you are in)",
@@ -2794,6 +2815,14 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "task": {
+          "description": "send: the task the message is about, for example #12 (1 to 64 characters).",
+          "type": "string"
+        },
+        "thread": {
+          "description": "send: the id of the first message of the conversation this belongs to.",
+          "type": "string"
         },
         "to": {
           "description": "send: the agent's name (its AGENTMUX_AGENT_ID), or chat:<conversation id> to post to a Chat conversation you are a member of (the same as Chat post)",
