@@ -26,6 +26,7 @@
 
 import { hoverPanelMayOpen, onHoverPanelsBlocked } from "@/app/drag/drag-session";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
+import { splitTip } from "@/app/element/tip-text";
 import { createSignal, onCleanup, Show, type JSX } from "solid-js";
 import "./StatusBarTip.scss";
 
@@ -49,7 +50,14 @@ const TipBalloon = (props: TipBalloonProps): JSX.Element => (
         class="status-bar-tip-balloon"
         shellClass="status-bar-tip-shell"
     >
-        {props.text}
+        <Show when={splitTip(props.text)} fallback={props.text}>
+            {(parts) => (
+                <>
+                    <div class="tip-title">{parts().title}</div>
+                    <div class="tip-body">{parts().body}</div>
+                </>
+            )}
+        </Show>
     </AnchoredPopover>
 );
 
