@@ -158,7 +158,7 @@ fn credential_folder(source: &str, home: &str) -> Option<&'static str> {
 }
 
 /// A path the way a container runtime is given it: forward slashes, and no `\\?\` prefix the disk adds on Windows.
-fn docker_path(path: &Path) -> String {
+pub(super) fn docker_path(path: &Path) -> String {
     let text = path.to_string_lossy().replace('\\', "/");
     text.strip_prefix("//?/").map(str::to_string).unwrap_or(text)
 }

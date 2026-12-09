@@ -15,6 +15,10 @@
 //!                container at `to`, read-only unless `write` is `true`; nothing else of the host is. Not the home folder, AgentMux's
 //!                own data, a system folder or a credential folder (`run_mounts`). A step that writes is listed with the graph's
 //!                writes outside AgentMux, which is what the person sees when they turn the drone on.
+//!   * `pin`      optional, up to 8 files inside the `mounts` that must be exactly what the step was written against:
+//!                `[{ "path": "/work/build.sh", "sha256": "<64 lowercase hex>" }]`. The file is read once, hashed, and a private
+//!                read-only copy of those same bytes is what the container is given in its place (`run_pin`); a different file
+//!                stops the step before it starts.
 //!   * `cwd`      optional, a directory inside the container.
 //!   * `image`    optional, the container image; this AgentMux's base image when absent.
 //!   * `where`    `"container"` (the default). `"host"` is refused: it needs a named allowance that
@@ -48,6 +52,7 @@ use crate::drone::data_flow::ExecutionScope;
 use crate::drone::types::FlowNode;
 
 use super::run_mounts::{self, MountSpec};
+use super::run_pin::{self, PinSpec};
 
 /// The longest a Run block may be given, in seconds.
 pub const MAX_TIMEOUT_SECONDS: u64 = 3_600;
@@ -68,6 +73,8 @@ pub(crate) struct RunSpec {
     pub secrets: Vec<(String, String)>,
     /// The host folders it is given, as written (looked at on the disk when it runs).
     pub mounts: Vec<MountSpec>,
+    /// The files that must be the bytes they were pinned to.
+    pub pins: Vec<PinSpec>,
     pub cwd: Option<String>,
     pub ok_exit_codes: Vec<i64>,
 }
@@ -133,6 +140,7 @@ pub(crate) fn parse(node: &FlowNode) -> Result<RunSpec, String> {
         Some(_) => return Err("run block: `secrets` must be an object of variable names and Vault entries".to_string()),
     };
     let mounts = run_mounts::parse(data.get("mounts"))?;
+    let pins = run_pin::parse(data.get("pin"), &mounts)?;
     let cwd = match data.get("cwd") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) if s.trim().is_empty() => None,
@@ -158,7 +166,7 @@ pub(crate) fn parse(node: &FlowNode) -> Result<RunSpec, String> {
             return Err(format!("run block: `timeout_seconds` is at most {MAX_TIMEOUT_SECONDS} (60 minutes)"));
         }
     }
-    Ok(RunSpec { image, command, env, secrets, mounts, cwd, ok_exit_codes })
+    Ok(RunSpec { image, command, env, secrets, mounts, pins, cwd, ok_exit_codes })
 }
 
 /// The block is set rightly. Called when a graph is checked.
@@ -197,9 +205,12 @@ pub(crate) fn compose(node: &FlowNode, scope: &ExecutionScope) -> Result<(OneSho
 pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, String> {
     let (mut one, ok_codes) = compose(node, scope)?;
     let state = crate::drone::host::state()?;
-    let mounts = parse(node)?.mounts;
-    run_mounts::check_run_author(state, &scope.drone_id, node, &mounts).map_err(|e| format!("run block: {e}"))?;
-    one.mounts = run_mounts::resolve(&mounts)?;
+    let spec = parse(node)?;
+    run_mounts::check_run_author(state, &scope.drone_id, node, &spec.mounts).map_err(|e| format!("run block: {e}"))?;
+    one.mounts = run_mounts::resolve(&spec.mounts)?;
+    // Each pinned file is read once and checked; the container is given the checked bytes, not the live file. Kept until the step ends.
+    let pinned = run_pin::apply(&spec.pins, &spec.mounts, &one.mounts)?;
+    one.mounts.extend(pinned.mounts.iter().cloned());
     // The values are read now, for this one run, after the person has said yes (or an "Always" covers it).
     let (secrets, scrubber) = secrets_for(&state, node, scope, &one.argv[0]).await?;
     one.env.extend(secrets);
