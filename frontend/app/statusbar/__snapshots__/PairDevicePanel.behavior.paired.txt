@@ -3,8 +3,8 @@
   <div class="status-bar-pair" data-testid="pair-device">
     <div class="status-bar-popover-row" style="padding-left:12px">
       <span data-stand="Button" data-density="compact" data-disabled="false">
-        "Pair a device"
-Button "Pair a device" click
+        "Show the QR code"
+Button "Show the QR code" click
 ViewerPairStartCommand
 toCanvas canvas agentmux://pair?v=1&host=198.51.100.7&code=ABCDEFGH23 {"width":176,"margin":1}
 -- paired while the code was up
@@ -12,13 +12,13 @@ toCanvas canvas agentmux://pair?v=1&host=198.51.100.7&code=ABCDEFGH23 {"width":1
   <div class="status-bar-pair" data-testid="pair-device">
     <div class="status-bar-popover-row" style="padding-left:12px">
       <span data-stand="Button" data-density="compact" data-disabled="false">
-        "Pair a device"
+        "Show the QR code"
     <div class="status-bar-pair-note" role="status">
       "Paired Pat's phone."
       <a class="place-link" data-place="agentmux://settings/devices" data-hover-tip="Settings › Paired devices" aria-description="Settings › Paired devices">
         "Settings › Paired devices"
       "lists it."
-Button "Pair a device" click
+Button "Show the QR code" click
 ViewerPairStartCommand
 toCanvas canvas agentmux://pair?v=1&host=198.51.100.7&code=ABCDEFGH23 {"width":176,"margin":1}
 -- a new code: the note is gone
@@ -42,6 +42,6 @@ toCanvas canvas agentmux://pair?v=1&host=198.51.100.7&code=ABCDEFGH23 {"width":1
   <div class="status-bar-pair" data-testid="pair-device">
     <div class="status-bar-popover-row" style="padding-left:12px">
       <span data-stand="Button" data-density="compact" data-disabled="true">
-        "Pair a device"
+        "Show the QR code"
     <div class="status-bar-pair-note">
-      "Turn on LAN discovery to pair a device: AgentMux Mobile connects to this computer over your local network."
+      "Turn on LAN discovery to pair a mobile device: AgentMux Mobile connects to this computer over your local network."

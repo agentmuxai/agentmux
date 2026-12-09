@@ -3,24 +3,24 @@
   <div class="status-bar-pair" data-testid="pair-device">
     <div class="status-bar-popover-row" style="padding-left:12px">
       <span data-stand="Button" data-density="compact" data-disabled="true">
-        "Pair a device"
+        "Show the QR code"
     <div class="status-bar-pair-note">
-      "Turn on LAN discovery to pair a device: AgentMux Mobile connects to this computer over your local network."
+      "Turn on LAN discovery to pair a mobile device: AgentMux Mobile connects to this computer over your local network."
 -- LAN discovery on
 <div>
   <div class="status-bar-pair" data-testid="pair-device">
     <div class="status-bar-popover-row" style="padding-left:12px">
       <span data-stand="Button" data-density="compact" data-disabled="false">
-        "Pair a device"
-Button "Pair a device" click
+        "Show the QR code"
+Button "Show the QR code" click
 ViewerPairStartCommand
 -- asking for a code
 <div>
   <div class="status-bar-pair" data-testid="pair-device">
     <div class="status-bar-popover-row" style="padding-left:12px">
       <span data-stand="Button" data-density="compact" data-disabled="true">
-        "Pair a device"
-Button "Pair a device" click
+        "Show the QR code"
+Button "Show the QR code" click
 toCanvas canvas agentmux://pair?v=1&host=198.51.100.7&code=ABCDEFGH23 {"width":176,"margin":1}
 -- the code is up
 <div>

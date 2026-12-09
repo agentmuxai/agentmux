@@ -301,6 +301,7 @@ describe("Host popover panel: LAN", () => {
 
     it("hands the pairing panel whether discovery is on, as it changes", () => {
         const c = mount();
+        (host.querySelector("[data-testid=pair-choice-mobile]") as HTMLButtonElement).click();
         log(`pair: ${host.querySelector("[data-pair-device]")!.getAttribute("data-lan")}`);
         c.setLanOn(true);
         log(`pair: ${host.querySelector("[data-pair-device]")!.getAttribute("data-lan")}`);

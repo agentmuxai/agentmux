@@ -94,13 +94,19 @@ function WhoseMachine(props: { s: PairSession; actor: PairingActor }): JSX.Eleme
                     <div class="lan-pair-note">{theirs() === "own" ? t("lanPairing.theySaidOwn") : t("lanPairing.theySaidOther")}</div>
                 )}
             </Show>
-            <div class="lan-pair-actions">
-                <Button tone="accent" disabled={props.actor.busy()} onClick={() => answer("own")}>
-                    {t("lanPairing.myOwn")}
-                </Button>
-                <Button disabled={props.actor.busy()} onClick={() => answer("other")}>
-                    {t("lanPairing.anotherPersons")}
-                </Button>
+            <div class="lan-pair-choices">
+                <div class="lan-pair-choice">
+                    <Button tone="accent" disabled={props.actor.busy()} onClick={() => answer("own")}>
+                        {t("lanPairing.myOwn")}
+                    </Button>
+                    <div class="lan-pair-note" data-testid="lan-pair-own-line">{t("lanPairing.myOwnLine")}</div>
+                </div>
+                <div class="lan-pair-choice">
+                    <Button disabled={props.actor.busy()} onClick={() => answer("other")}>
+                        {t("lanPairing.anotherPersons")}
+                    </Button>
+                    <div class="lan-pair-note" data-testid="lan-pair-other-line">{t("lanPairing.anotherPersonsLine")}</div>
+                </div>
             </div>
             <div class="lan-pair-note">{t("lanPairing.lowerAnswer")}</div>
         </div>

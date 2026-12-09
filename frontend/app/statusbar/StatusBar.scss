@@ -936,3 +936,61 @@
     font-weight: 600;
     border: 1px solid var(--accent-color);
 }
+
+// ── "Pair" (PairChooser.tsx): a computer or a mobile device, each with one line saying what it is ──
+.status-bar-pair-choice {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: var(--space-2) var(--space-3);
+    border-top: 1px solid var(--border-color);
+}
+
+.status-bar-pair-choice-heading {
+    font-size: var(--text-xs);
+    color: var(--secondary-text-color);
+}
+
+.status-bar-pair-choice-option {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
+    min-width: 0;
+
+    .status-bar-pair-note {
+        padding: 0;
+        overflow-wrap: anywhere;
+    }
+}
+
+.status-bar-pair-choice-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    max-width: 100%;
+    min-width: 0;
+}
+
+.status-bar-pair-count {
+    font-size: var(--text-xs);
+    color: var(--accent-color);
+    overflow-wrap: anywhere;
+}
+
+// A button here wraps its label rather than running past the panel.
+.status-bar-pair-choice .ui-button {
+    max-width: 100%;
+    white-space: normal;
+    text-align: left;
+}
+
+.status-bar-pair-flow {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    width: 100%;
+    min-width: 0;
+}

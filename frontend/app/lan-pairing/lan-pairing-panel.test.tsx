@@ -78,7 +78,7 @@ describe("the pairing section", () => {
         const { calls } = machine({ sessions: [session()] });
         const request = await screen.findByTestId("lan-pair-request");
         expect(request.textContent).toContain("Pat (claimed) on pats-laptop wants to pair");
-        expect(request.textContent).toContain("only what that machine says");
+        expect(request.textContent).toContain("only what that computer says");
         expect(did(calls, "accept")).toBeUndefined();
         fireEvent.click(screen.getByRole("button", { name: "Pair" }));
         await waitFor(() => expect(did(calls, "accept")).toMatchObject({ sid: "s1" }));
@@ -125,10 +125,10 @@ describe("the pairing section", () => {
     it("asks whose machine it is once the code matched, saying what the other person answered", async () => {
         const { calls } = machine({ sessions: [session({ role: "asking", phase: "relation", their_relation: "other" })] });
         const panel = await screen.findByTestId("lan-pair-session");
-        expect(panel.textContent).toContain("this is another person's machine");
-        fireEvent.click(screen.getByRole("button", { name: "My own machine" }));
+        expect(panel.textContent).toContain("this is another person's computer");
+        fireEvent.click(screen.getByRole("button", { name: "My own computer" }));
         await waitFor(() => expect(did(calls, "answer")).toMatchObject({ sid: "s1", relation: "own" }));
-        fireEvent.click(screen.getByRole("button", { name: "Another person's" }));
+        fireEvent.click(screen.getByRole("button", { name: "Another person's computer" }));
         await waitFor(() => expect(calls.filter((c) => c.action === "answer").pop()).toMatchObject({ relation: "other" }));
     });
 
@@ -144,29 +144,12 @@ describe("the pairing section", () => {
         expect((await screen.findByTestId("lan-pair-refused")).textContent).toContain("pats-laptop tried to reach you (3 times)");
     });
 
-    it("lists the machines that can be asked behind a toggle and asks the one the person presses", async () => {
-        const { calls } = machine({ pairings: [pairing()] }, [
-            { install_id: "amx-new", hostname: "newbox", address: "10.0.0.9", os: "linux" },
-            { install_id: "amx-pat", hostname: "pats-laptop", address: "10.0.0.5" },
-            { install_id: "", hostname: "old-host", address: "10.0.0.7" },
-        ]);
-        fireEvent.click(await screen.findByRole("button", { name: "Pair a machine (1 on this network)" }));
-        const rows = screen.getAllByTestId("lan-pair-askable");
-        expect(rows).toHaveLength(1);
-        fireEvent.click(screen.getByRole("button", { name: "Pair with newbox" }));
-        await waitFor(() => expect(did(calls, "ask")).toMatchObject({ install_id: "amx-new" }));
-    });
-
-    it("tells two machines of one name apart by version, and by channel when it is not stable", async () => {
-        machine({}, [
-            { install_id: "amx-a", hostname: "charlie", address: "10.0.0.2", os: "linux", version: "0.60.65", channel: "stable" },
-            { install_id: "amx-b", hostname: "charlie", address: "10.0.0.2", os: "linux", version: "0.60.63", channel: "dev" },
-        ]);
-        fireEvent.click(await screen.findByRole("button", { name: "Pair a machine (2 on this network)" }));
-        const rows = screen.getAllByTestId("lan-pair-askable").map((r) => r.textContent);
-        expect(rows[0]).toContain("linux · v0.60.65");
-        expect(rows[0]).not.toContain("stable");
-        expect(rows[1]).toContain("linux · v0.60.63 · dev");
+    it("says what each answer to whose computer it is allows, in one line under it", async () => {
+        machine({ sessions: [session({ role: "asking", phase: "relation" })] });
+        expect((await screen.findByTestId("lan-pair-own-line")).textContent).toBe(
+            "Your agents on both computers see and message each other and run work across them, like one fleet."
+        );
+        expect(screen.getByTestId("lan-pair-other-line").textContent).toBe("Only the agents you choose to share. Nothing else is visible to them.");
     });
 
     it("names the machine a waiting pairing is with, from the network, until the session says its own name", async () => {
@@ -208,7 +191,7 @@ describe("a paired machine", () => {
         machine({ pairings: [pairing({ nickname: "Pat's laptop", shared: ["clare"], shared_with_me: ["iris"] })] });
         const row = await screen.findByTestId("lan-pair-row");
         expect(row.textContent).toContain("Pat's laptop");
-        expect(row.textContent).toContain("Pat's machine");
+        expect(row.textContent).toContain("Pat's computer");
         expect(screen.getByTestId("lan-pair-shared").textContent).toContain("You share: clare");
         expect(screen.getByTestId("lan-pair-shared").textContent).toContain("They share: iris@Pat's laptop");
     });
@@ -225,7 +208,7 @@ describe("a paired machine", () => {
     it("says an own machine is mine and offers no Share", async () => {
         machine({ pairings: [pairing({ relation: "own" })] });
         const row = await screen.findByTestId("lan-pair-row");
-        expect(row.textContent).toContain("my machine");
+        expect(row.textContent).toContain("my computer");
         expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
     });
 
@@ -273,14 +256,14 @@ describe("a paired machine", () => {
     it("offers no Save when this machine has no agents to share and none is shared", async () => {
         machine({ pairings: [pairing()] }, [], []);
         fireEvent.click(await screen.findByRole("button", { name: "Share" }));
-        expect(screen.getByText("This machine has no agents to share.")).toBeTruthy();
+        expect(screen.getByText("This computer has no agents to share.")).toBeTruthy();
         expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
     });
 
     it("keeps a nickname for itself", async () => {
         const { calls } = machine({ pairings: [pairing()] });
         fireEvent.click(await screen.findByRole("button", { name: "Name" }));
-        fireEvent.input(screen.getByLabelText("Your name for this machine"), { target: { value: "pat-2" } });
+        fireEvent.input(screen.getByLabelText("Your name for this computer"), { target: { value: "pat-2" } });
         fireEvent.click(screen.getByRole("button", { name: "Save" }));
         await waitFor(() => expect(did(calls, "nickname")).toMatchObject({ install_id: "amx-pat", nickname: "pat-2" }));
     });
@@ -290,7 +273,7 @@ describe("the first-start panel", () => {
     it("lists a machine trusted before pairing with its agents and the day its grace ends, and takes the person's word", async () => {
         const { calls } = machine({ legacy: [legacy()] });
         const panel = await screen.findByTestId("lan-pair-legacy");
-        expect(panel.textContent).toContain("1 machine was trusted before pairing existed");
+        expect(panel.textContent).toContain("1 computer was trusted before pairing existed");
         expect(panel.textContent).toContain("starpower");
         expect(panel.textContent).toContain("agents: clare");
         expect(panel.textContent).toContain("keeps working as before until");

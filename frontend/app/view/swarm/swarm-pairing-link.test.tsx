@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { pairKind } from "@/app/lan-pairing/pair-choice";
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -21,11 +22,12 @@ describe("SwarmPairingLink", () => {
     it("points at the network panel and asks the status bar to open it", () => {
         render(() => <SwarmPairingLink />);
         const before = hostPopoverOpenRequests();
-        fireEvent.click(screen.getByRole("button", { name: "Pair a machine: open the network panel" }));
+        fireEvent.click(screen.getByRole("button", { name: "Pair a computer: open the network panel" }));
         expect(hostPopoverOpenRequests()).toBe(before + 1);
+        expect(pairKind()).toBe("computer");
     });
 
-    it("is not there where the window cannot pair, or with no other machine on the network", () => {
+    it("is not there where the window cannot pair, or with no other computer on the network", () => {
         world.canPair = false;
         render(() => <SwarmPairingLink />);
         expect(screen.queryByTestId("swarm-pairing-link")).toBeNull();

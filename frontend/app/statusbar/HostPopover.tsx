@@ -16,7 +16,7 @@ import { currentLanIndicator } from "./lan-indicator-current";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { useMuxBusStatus } from "@/app/view/accounts/AgentMuxConnectPanel";
 import { LanDiamond, MuxBusDot } from "./ConnectIndicators";
-import { PairDevicePanel } from "./PairDevicePanel";
+import { PairChooser } from "./PairChooser";
 import { PairingBadge, PairingRows, usePillPairing } from "./host-popover-pairing";
 import { sameMachine } from "./same-machine";
 import { StatusChip } from "./StatusChip";
@@ -67,15 +67,15 @@ const HostPopoverPanel = (props: HostPopoverPanelProps): JSX.Element => {
                 <PairingRows p={props} />
             </Show>
 
-            {/* Pairing a device with this computer's viewer: a QR with a
-                one-time code and the certificate's fingerprint, never the
-                instance key (agentmux-mobile's
-                SPEC_AGENT_STATUS_AND_LIVE_PANE_FEED_2026_10_07 §13.2). It
-                replaces the old `agentmux://connect` QR, which carried the
-                instance's full auth key. */}
-            <Show when={props.hostInfo()}>
-                <PairDevicePanel lanDiscoveryEnabled={props.lanDiscoveryEnabled} />
-            </Show>
+            {/* Pairing: a computer running AgentMux (six-digit code) or a mobile device with the app (a QR code with a
+                one-time code and the certificate's fingerprint, never the instance key: agentmux-mobile's
+                SPEC_AGENT_STATUS_AND_LIVE_PANE_FEED_2026_10_07 §13.2). Two choices, so one is not taken for the other. */}
+            <PairChooser
+                pairing={serverCapIs("lan.discovery", "never") ? undefined : props.pairing}
+                lanInstances={props.lanInstances}
+                canPairMobile={() => !!props.hostInfo()}
+                lanDiscoveryEnabled={props.lanDiscoveryEnabled}
+            />
 
             <PublishPresenceRow p={props} />
             <MuxBusCloud p={props} t={t} />

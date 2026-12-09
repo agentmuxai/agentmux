@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * PairDevicePanel ("Pair a device" in the host popover), pinned as a whole ahead of splitting it into a state object
+ * PairDevicePanel (the mobile device pairing in the host popover), pinned as a whole ahead of splitting it into a state object
  * and view parts: each scenario mounts the real panel over stand-ins for the kit's button, the pairing RPC, the
  * clipboard, the paired-device signal and the QR library, on a fake clock, drives the buttons and the clock, and logs
  * the panel as an indented tree and, in order, every call it makes (the pairing it starts, the code it draws, the
@@ -141,9 +141,9 @@ describe("PairDevicePanel, pinned", () => {
         look("LAN discovery on");
         const out = defer<any>();
         h.start = () => out.promise;
-        click("Pair a device");
+        click("Show the QR code");
         look("asking for a code");
-        click("Pair a device");
+        click("Show the QR code");
         out.resolve({ url: URL_, expires_ms: Date.now() + 120_000 });
         await flush();
         look("the code is up");
@@ -158,7 +158,7 @@ describe("PairDevicePanel, pinned", () => {
 
     it("hides the code, asks for a new one, copies the link (and says so, until a new code), and refuses to copy an expired code or when the clipboard fails", async () => {
         mount();
-        click("Pair a device");
+        click("Show the QR code");
         await flush();
         click("Copy link");
         await flush();
@@ -174,7 +174,7 @@ describe("PairDevicePanel, pinned", () => {
         look("the clipboard failed");
         click("Hide");
         look("hidden, the error stays");
-        click("Pair a device");
+        click("Show the QR code");
         await flush();
         look("a code again, the error cleared");
         tick(121);
@@ -188,17 +188,17 @@ describe("PairDevicePanel, pinned", () => {
             throw new Error("viewer is off");
         };
         mount();
-        click("Pair a device");
+        click("Show the QR code");
         await flush();
         look("an error");
         h.start = async () => {
             throw "plain refusal";
         };
-        click("Pair a device");
+        click("Show the QR code");
         await flush();
         look("plain text");
         h.start = async () => ({ url: URL_, expires_ms: Date.now() + 120_000 });
-        click("Pair a device");
+        click("Show the QR code");
         await flush();
         look("working again");
         return snapshot("errors");
@@ -209,11 +209,11 @@ describe("PairDevicePanel, pinned", () => {
         mount(lan);
         setPaired({ deviceId: "d0", deviceName: "Early phone" });
         look("a device paired with no code up: nothing");
-        click("Pair a device");
+        click("Show the QR code");
         await flush();
         setPaired({ deviceId: "d1", deviceName: "Pat's phone" });
         look("paired while the code was up");
-        click("Pair a device");
+        click("Show the QR code");
         await flush();
         look("a new code: the note is gone");
         setLan(false);
@@ -224,7 +224,7 @@ describe("PairDevicePanel, pinned", () => {
     it("loads the QR library with the first code, says so when it can't draw or can't load, offers to try again", async () => {
         h.qr = (cb: (err?: Error) => void) => cb(new Error("canvas is gone"));
         mount();
-        click("Pair a device");
+        click("Show the QR code");
         await flush();
         look("the draw failed");
         cleanup();
@@ -233,7 +233,7 @@ describe("PairDevicePanel, pinned", () => {
             throw new Error("no such chunk");
         };
         mount();
-        click("Pair a device");
+        click("Show the QR code");
         await flush();
         look("the library failed");
         h.qr = (cb: (err?: Error) => void) => cb();

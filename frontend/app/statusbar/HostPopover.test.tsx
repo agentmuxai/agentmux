@@ -210,25 +210,27 @@ describe("HostPopoverPanel — Instance row and Data-path link", () => {
     });
 });
 
-describe("HostPopoverPanel — pairing a device", () => {
+describe("HostPopoverPanel — pairing a mobile device", () => {
     afterEach(() => {
         cleanup();
     });
 
     // The old QR carried the instance's full auth key in an
-    // `agentmux://connect` link; "Pair a device" replaces it (agentmux-mobile's
+    // `agentmux://connect` link; "Pair a mobile device" replaces it (agentmux-mobile's
     // SPEC_AGENT_STATUS_AND_LIVE_PANE_FEED_2026_10_07 §13.2).
-    it("offers Pair a device and no longer shows the auth-key QR", () => {
+    it("offers Pair a mobile device and no longer shows the auth-key QR", () => {
         renderPanel(muxbus, { lanDiscoveryEnabled: () => true });
-        expect(screen.getByRole("button", { name: "Pair a device" })).toBeEnabled();
+        fireEvent.click(screen.getByRole("button", { name: "Pair a mobile device" }));
+        expect(screen.getByRole("button", { name: "Show the QR code" })).toBeEnabled();
         expect(screen.queryByRole("button", { name: "Show QR code" })).not.toBeInTheDocument();
         expect(document.body.innerHTML).not.toContain("agentmux://connect");
     });
 
     it("explains that pairing needs LAN discovery while it is off", () => {
         renderPanel();
-        expect(screen.getByRole("button", { name: "Pair a device" })).toBeDisabled();
-        expect(screen.getByText(/Turn on LAN discovery to pair a device/)).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Pair a mobile device" }));
+        expect(screen.getByRole("button", { name: "Show the QR code" })).toBeDisabled();
+        expect(screen.getByText(/Turn on LAN discovery to pair a mobile device/)).toBeInTheDocument();
     });
 });
 
@@ -301,7 +303,7 @@ describe("MuxBus Cloud visibility setting", () => {
         expect(screen.queryByRole("button", { name: "Disconnect" })).not.toBeInTheDocument();
         // The Ports section and the LAN part are untouched.
         expect(screen.getByText("IPC")).toBeInTheDocument();
-        expect(screen.getByText("Pair a device")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Pair a mobile device" })).toBeInTheDocument();
     });
 
     it("panel: hides the sign-in prompt and the keychain notice for a signed-out user", () => {

@@ -48,7 +48,15 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
     <div class="status-bar-popover-row" style="padding-left:12px;opacity:0.5;font-size:0.85em">
       <span>
         "Searching for peers…"
-    <div data-pair-device="" data-lan="true">
+    <section class="status-bar-pair-choice" data-testid="pair-choice" aria-label="Pair">
+      <div class="status-bar-pair-choice-heading">
+        "Pair"
+      <div class="status-bar-pair-choice-option">
+        <button data-testid="pair-choice-mobile" type="button" class="ui-button ui-tone-neutral" aria-pressed="false">
+          <i aria-hidden="true" class="fa-solid fa-mobile-screen">
+          "Pair a mobile device"
+        <div class="status-bar-pair-note">
+          "A phone or tablet with the AgentMux app. It scans a QR code and can then watch this computer's agents, read-only."
     <div class="status-bar-popover-divider">
     <div class="status-bar-popover-row">
       <span class="status-bar-popover-label">
@@ -132,7 +140,15 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
         "1 peer"
     <div class="host-popover-peers" data-testid="lan-peers-scroll">
       <ul data-peers="[\"one\"]" data-self="narko">
-    <div data-pair-device="" data-lan="true">
+    <section class="status-bar-pair-choice" data-testid="pair-choice" aria-label="Pair">
+      <div class="status-bar-pair-choice-heading">
+        "Pair"
+      <div class="status-bar-pair-choice-option">
+        <button data-testid="pair-choice-mobile" type="button" class="ui-button ui-tone-neutral" aria-pressed="false">
+          <i aria-hidden="true" class="fa-solid fa-mobile-screen">
+          "Pair a mobile device"
+        <div class="status-bar-pair-note">
+          "A phone or tablet with the AgentMux app. It scans a QR code and can then watch this computer's agents, read-only."
     <div class="status-bar-popover-divider">
     <div class="status-bar-popover-row">
       <span class="status-bar-popover-label">
@@ -216,7 +232,15 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
         "2 peers"
     <div class="host-popover-peers" data-testid="lan-peers-scroll">
       <ul data-peers="[\"one\",\"two\"]" data-self="narko">
-    <div data-pair-device="" data-lan="true">
+    <section class="status-bar-pair-choice" data-testid="pair-choice" aria-label="Pair">
+      <div class="status-bar-pair-choice-heading">
+        "Pair"
+      <div class="status-bar-pair-choice-option">
+        <button data-testid="pair-choice-mobile" type="button" class="ui-button ui-tone-neutral" aria-pressed="false">
+          <i aria-hidden="true" class="fa-solid fa-mobile-screen">
+          "Pair a mobile device"
+        <div class="status-bar-pair-note">
+          "A phone or tablet with the AgentMux app. It scans a QR code and can then watch this computer's agents, read-only."
     <div class="status-bar-popover-divider">
     <div class="status-bar-popover-row">
       <span class="status-bar-popover-label">
@@ -293,7 +317,15 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
       <span class="status-bar-toggle" style="margin-left:auto" data-tip="Enable (may prompt Windows Firewall)">
         <button type="button" role="switch" class="ui-switch ui-density-compact" aria-checked="false" aria-label="LAN discovery">
           <span class="ui-switch-thumb">
-    <div data-pair-device="" data-lan="false">
+    <section class="status-bar-pair-choice" data-testid="pair-choice" aria-label="Pair">
+      <div class="status-bar-pair-choice-heading">
+        "Pair"
+      <div class="status-bar-pair-choice-option">
+        <button data-testid="pair-choice-mobile" type="button" class="ui-button ui-tone-neutral" aria-pressed="false">
+          <i aria-hidden="true" class="fa-solid fa-mobile-screen">
+          "Pair a mobile device"
+        <div class="status-bar-pair-note">
+          "A phone or tablet with the AgentMux app. It scans a QR code and can then watch this computer's agents, read-only."
     <div class="status-bar-popover-divider">
     <div class="status-bar-popover-row">
       <span class="status-bar-popover-label">
@@ -374,7 +406,15 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
       <span>
         "⚠"
         "Failed to update setting: boom"
-    <div data-pair-device="" data-lan="true">
+    <section class="status-bar-pair-choice" data-testid="pair-choice" aria-label="Pair">
+      <div class="status-bar-pair-choice-heading">
+        "Pair"
+      <div class="status-bar-pair-choice-option">
+        <button data-testid="pair-choice-mobile" type="button" class="ui-button ui-tone-neutral" aria-pressed="false">
+          <i aria-hidden="true" class="fa-solid fa-mobile-screen">
+          "Pair a mobile device"
+        <div class="status-bar-pair-note">
+          "A phone or tablet with the AgentMux app. It scans a QR code and can then watch this computer's agents, read-only."
     <div class="status-bar-popover-divider">
     <div class="status-bar-popover-row">
       <span class="status-bar-popover-label">

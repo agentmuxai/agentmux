@@ -105,7 +105,7 @@ describe("DevicesSection", () => {
         fireEvent.click(within(row).getByRole("button", { name: "Revoke" }));
         await waitFor(() => expect(screen.queryByText("Pixel 9")).not.toBeInTheDocument());
         expect(revoke).toHaveBeenCalledWith({}, { device_id: "d1" });
-        expect(screen.getByText(/No devices paired/)).toBeInTheDocument();
+        expect(screen.getByText(/No mobile devices paired/)).toBeInTheDocument();
     });
 
     it("keeps the device and says so when Revoke fails", async () => {
@@ -166,7 +166,7 @@ describe("DevicesSection", () => {
     it("says how to pair when nothing is paired", async () => {
         listDevices.mockResolvedValue({ devices: [] });
         render(() => <DevicesSection />);
-        expect(await screen.findByText(/No devices paired/)).toBeInTheDocument();
+        expect(await screen.findByText(/No mobile devices paired/)).toBeInTheDocument();
     });
 
     it("says what Windows Firewall does to other computers, with the setup button, only when it is a problem", async () => {
