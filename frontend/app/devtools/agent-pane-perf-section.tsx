@@ -22,6 +22,7 @@ import {
     type AgentPerfSnapshot,
 } from "@/app/agent-model/perf-probe";
 import { createPerfSnapshot } from "./agent-pane-perf-section-state";
+import { t } from "@/app/i18n/i18n";
 
 function formatMs(n: number | undefined): string {
     if (n == null) return "—";
@@ -47,17 +48,17 @@ function RowMountTable(props: { snap: Accessor<AgentPerfSnapshot> }): JSX.Elemen
         <Show when={snap().rowMountByKind.size > 0}>
             <div style={{ "margin-bottom": "6px" }}>
                 <div style={{ color: "#aaa", "font-size": "10px", "margin-bottom": "2px" }}>
-                    Row mount duration (last 64 per kind)
+                    {t("devPerf.rowMount.title")}
                 </div>
                 <table style={{ "font-size": "10px", "border-collapse": "collapse", width: "100%" }}>
                     <thead>
                         <tr style={{ color: "#888" }}>
-                            <th style={{ "text-align": "left", padding: "1px 4px" }}>kind</th>
-                            <th style={{ "text-align": "right", padding: "1px 4px" }}>p50</th>
-                            <th style={{ "text-align": "right", padding: "1px 4px" }}>p95</th>
-                            <th style={{ "text-align": "right", padding: "1px 4px" }}>max</th>
-                            <th style={{ "text-align": "right", padding: "1px 4px" }}>n</th>
-                            <th style={{ "text-align": "right", padding: "1px 4px" }}>est-miss</th>
+                            <th style={{ "text-align": "left", padding: "1px 4px" }}>{t("devPerf.col.kind")}</th>
+                            <th style={{ "text-align": "right", padding: "1px 4px" }}>{t("devPerf.col.p50")}</th>
+                            <th style={{ "text-align": "right", padding: "1px 4px" }}>{t("devPerf.col.p95")}</th>
+                            <th style={{ "text-align": "right", padding: "1px 4px" }}>{t("devPerf.col.max")}</th>
+                            <th style={{ "text-align": "right", padding: "1px 4px" }}>{t("devPerf.col.n")}</th>
+                            <th style={{ "text-align": "right", padding: "1px 4px" }}>{t("devPerf.col.estMiss")}</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -96,7 +97,7 @@ function RowMountTable(props: { snap: Accessor<AgentPerfSnapshot> }): JSX.Elemen
                     </tbody>
                 </table>
                 <div style={{ color: "#666", "font-size": "9px", "margin-top": "2px" }}>
-                    est-miss = pct measured outside ±{formatPct(ESTIMATOR_MISS_THRESHOLD)} of estimate
+                    {t("devPerf.estMissNote", { pct: formatPct(ESTIMATOR_MISS_THRESHOLD) })}
                 </div>
             </div>
         </Show>
@@ -114,15 +115,15 @@ function DispatchTable(props: { snap: Accessor<AgentPerfSnapshot> }): JSX.Elemen
         <Show when={snap().dispatchByKind.size > 0}>
             <div style={{ "margin-bottom": "6px" }}>
                 <div style={{ color: "#aaa", "font-size": "10px", "margin-bottom": "2px" }}>
-                    Store dispatch duration (last 64 per kind)
+                    {t("devPerf.dispatch.title")}
                 </div>
                 <table style={{ "font-size": "10px", "border-collapse": "collapse", width: "100%" }}>
                     <thead>
                         <tr style={{ color: "#888" }}>
-                            <th style={{ "text-align": "left", padding: "1px 4px" }}>kind</th>
-                            <th style={{ "text-align": "right", padding: "1px 4px" }}>p50</th>
-                            <th style={{ "text-align": "right", padding: "1px 4px" }}>max</th>
-                            <th style={{ "text-align": "right", padding: "1px 4px" }}>n</th>
+                            <th style={{ "text-align": "left", padding: "1px 4px" }}>{t("devPerf.col.kind")}</th>
+                            <th style={{ "text-align": "right", padding: "1px 4px" }}>{t("devPerf.col.p50")}</th>
+                            <th style={{ "text-align": "right", padding: "1px 4px" }}>{t("devPerf.col.max")}</th>
+                            <th style={{ "text-align": "right", padding: "1px 4px" }}>{t("devPerf.col.n")}</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -161,15 +162,27 @@ function CursorList(props: { snap: Accessor<AgentPerfSnapshot> }): JSX.Element {
         <Show when={snap().transcriptCursors.length > 0}>
             <div style={{ "margin-bottom": "6px" }}>
                 <div style={{ color: "#aaa", "font-size": "10px", "margin-bottom": "2px" }}>
-                    Transcript cursors
+                    {t("devPerf.cursors.title")}
                 </div>
                 <For each={snap().transcriptCursors}>
                     {({ blockId, stats: c }) => (
                         <div style={{ "font-size": "10px", color: "#bbb", "padding-left": "8px" }}>
-                            {blockId.slice(0, 8)}: {c.delivered} delivered, {c.duplicates} dup, {c.echoes} echo,
-                            gaps {c.gapsFilled} ({c.gapLinesFilled} lines)
+                            {t("devPerf.cursors.placed", {
+                                id: blockId.slice(0, 8),
+                                delivered: String(c.delivered),
+                                duplicates: String(c.duplicates),
+                                echoes: String(c.echoes),
+                                gaps: String(c.gapsFilled),
+                                lines: String(c.gapLinesFilled),
+                            })}
                             <span style={{ color: c.linesSkipped + c.unpositioned + c.genChanges > 0 ? "#fa6" : "#6c8" }}>
-                                {" "}· skipped {c.linesSkipped}, unpositioned {c.unpositioned}, gen changes {c.genChanges}, own echoes dropped {c.ownEchoesDropped}
+                                {" "}
+                                {t("devPerf.cursors.skipped", {
+                                    skipped: String(c.linesSkipped),
+                                    unpositioned: String(c.unpositioned),
+                                    genChanges: String(c.genChanges),
+                                    ownEchoes: String(c.ownEchoesDropped),
+                                })}
                             </span>
                         </div>
                     )}
@@ -186,14 +199,14 @@ function LayoutShifts(props: { snap: Accessor<AgentPerfSnapshot> }): JSX.Element
         <Show when={snap().recentLayoutShifts.length > 0}>
             <div style={{ "margin-bottom": "6px" }}>
                 <div style={{ color: "#aaa", "font-size": "10px" }}>
-                    Layout shifts in agent pane (last {snap().recentLayoutShifts.length})
+                    {t("devPerf.shifts.title", { total: String(snap().recentLayoutShifts.length) })}
                 </div>
                 <For each={snap().recentLayoutShifts.slice(0, 5)}>
                     {(s) => {
                         const now = performance.now();
                         return (
                             <div style={{ "font-size": "10px", color: "#bbb", "padding-left": "8px" }}>
-                                {ageMs(now, s.timestamp)} ago: {s.value.toFixed(4)}
+                                {t("devPerf.shifts.line", { age: ageMs(now, s.timestamp), value: s.value.toFixed(4) })}
                             </div>
                         );
                     }}
@@ -210,16 +223,20 @@ function EstimatorMisses(props: { snap: Accessor<AgentPerfSnapshot> }): JSX.Elem
         <Show when={snap().recentEstimatorMisses.length > 0}>
             <div>
                 <div style={{ color: "#aaa", "font-size": "10px" }}>
-                    Recent estimator misses (last {snap().recentEstimatorMisses.length})
+                    {t("devPerf.misses.title", { total: String(snap().recentEstimatorMisses.length) })}
                 </div>
                 <For each={snap().recentEstimatorMisses.slice(0, 5)}>
                     {(s) => {
                         const now = performance.now();
                         return (
                             <div style={{ "font-size": "10px", color: "#bbb", "padding-left": "8px" }}>
-                                {ageMs(now, s.timestamp)} ago: {s.kind} —
-                                est {s.estimated.toFixed(0)}px, actual {s.actual.toFixed(0)}px
-                                ({formatPct(s.errorPct)})
+                                {t("devPerf.misses.line", {
+                                    age: ageMs(now, s.timestamp),
+                                    kind: s.kind,
+                                    estimated: s.estimated.toFixed(0),
+                                    actual: s.actual.toFixed(0),
+                                    pct: formatPct(s.errorPct),
+                                })}
                             </div>
                         );
                     }}
@@ -242,7 +259,7 @@ export function AgentPanePerfSection(): JSX.Element {
                 }}
             >
                 <div style={{ "font-weight": "bold", color: "#7af", "margin-bottom": "4px" }}>
-                    📊 Agent Pane Perf
+                    {t("devPerf.title")}
                 </div>
 
                 <RowMountTable snap={snapshot} />
