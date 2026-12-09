@@ -360,7 +360,7 @@ pub fn prune(paths: &DataPaths, plan: &Plan, in_use: &dyn Fn() -> InUse) -> Repo
 pub fn current_pins() -> Vec<(String, String)> {
     crate::backend::providers::all_providers()
         .filter(|p| !p.pinned_version.is_empty())
-        .map(|p| (p.id.to_string(), p.pinned_version.to_string()))
+        .map(|p| (p.id.to_string(), crate::backend::cli_install::install_key(p.id, p.pinned_version)))
         .collect()
 }
 
