@@ -433,6 +433,23 @@ async fn a_delivery_with_no_pane_closes_at_once() {
     assert!(r.ended_at_ms.is_some());
 }
 
+/// A job's drone that runs on another machine: its row runs from the start (so its timeout applies) and links to the
+/// remote run, and stays open until something closes it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_on_row_runs_and_links_to_the_remote_run_until_it_is_closed() {
+    let rig = rig();
+    let job = rig.job("j-run-on", CATCH_UP_SKIP);
+    let Begin::Run(id) = rig.ledger.begin_cron(&job, TRIGGER_SCHEDULE, Some(1_800_000_000_000), BY_SCHEDULER) else { panic!() };
+    rig.ledger.run_on_attached(&id, "charlie", "r-9", 1_800_000_001_000);
+    let r = rig.store.job_run_get(&id).unwrap().unwrap();
+    assert_eq!(r.state, state::RUNNING);
+    assert_eq!(r.started_at_ms, 1_800_000_001_000);
+    assert_eq!(r.links["run_on"], json!({ "host": "charlie", "run_id": "r-9" }));
+    assert!(rig.ledger.run_is_open(&id));
+    rig.ledger.turn_finished(&id, infra::OK, None, "the run on charlie ended done");
+    assert!(!rig.ledger.run_is_open(&id));
+}
+
 /// Two schedulers sharing one identity store fire a slot once.
 #[tokio::test(flavor = "multi_thread")]
 async fn two_schedulers_sharing_the_store_fire_a_slot_once() {
