@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import clsx from "clsx";
 import { type JSX, Show } from "solid-js";
 import { Button } from "./Button";
@@ -53,7 +54,7 @@ export function Notice(props: NoticeProps): JSX.Element {
                     <Show when={props.onDismiss}>
                         {(dismiss) => (
                             <Button tone="quiet" onClick={() => dismiss()()}>
-                                Dismiss
+                                {t("notice.dismiss")}
                             </Button>
                         )}
                     </Show>
