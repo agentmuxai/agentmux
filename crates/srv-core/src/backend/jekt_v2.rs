@@ -18,6 +18,9 @@ use jekt_core::{keys, Refusal};
 /// What starts a message that is a v2 envelope.
 pub const PREFIX: &str = "amx-jekt-v2:";
 
+/// The lease feature an install advertises through the cloud relay when it opens Jekt v2 envelopes.
+pub const FEATURE: &str = "jekt-v2";
+
 /// The Jekt versions this build speaks, as a peer advertises them (`jekt_versions`).
 pub const VERSIONS: [u64; 2] = [1, 2];
 
