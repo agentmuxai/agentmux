@@ -13,12 +13,15 @@ use crate::backend::chat::{
     local_person, ChatConversation, ChatConversationKind, ChatError, ChatMessage, ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatReadResult, CommandChatReadData,
 };
 use crate::backend::reactive::sanitize::{post_refusal_help, post_refusal_reason};
+use crate::backend::storage::bulletins::Bulletin;
 use crate::backend::storage::coord_posts::{CoordPost, RETENTION_MS};
 use crate::server::AppState;
 use agentmux_common::time::now_ms;
 
 /// What a repository's conversation is named after in `system_ref`.
 const REPO_PREFIX: &str = "repo:";
+/// The System feed's `system_ref`: the bulletins for the whole fleet, read-only.
+const FEED_REF: &str = "feed:system";
 /// Marks a post made from the Chat pane (as the signed-in person) among the channel's posts, which an agent's never carries.
 const FROM_CHAT: &str = "chat:person";
 /// How many days a repository's channel keeps its posts.
@@ -35,9 +38,18 @@ pub(crate) fn repo_of(conversation: &ChatConversation) -> Option<&str> {
     conversation.system_ref.as_deref()?.strip_prefix(REPO_PREFIX)
 }
 
-/// Make the conversation of every repository that has posts (before the list is read), and return nothing: a failing store is not the list's trouble.
+/// Whether `conversation` is the System feed.
+pub(crate) fn is_feed(conversation: &ChatConversation) -> bool {
+    conversation.kind == ChatConversationKind::System && conversation.system_ref.as_deref() == Some(FEED_REF)
+}
+
+/// Make the conversation of every repository that has posts, and the System feed when a bulletin for the whole fleet is live (before the list is
+/// read), and return nothing: a failing store is not the list's trouble.
 pub(crate) fn ensure_repo_channels(state: &AppState) {
     let now = now_ms();
+    if state.work_store.bulletins_fleet(now).is_ok_and(|b| !b.is_empty()) {
+        let _ = state.mstore.chat_system_ensure(FEED_REF, "System", KEEP_DAYS, now);
+    }
     for repo in state.work_store.coord_repos_posted(now).unwrap_or_default() {
         let _ = state.mstore.chat_system_ensure(&format!("{REPO_PREFIX}{repo}"), &format!("#{repo}"), KEEP_DAYS, now);
     }
@@ -62,17 +74,48 @@ fn post_id_of(view: &str) -> Option<&str> {
     (at.len() == 13 && at.bytes().all(|b| b.is_ascii_digit()) && !id.is_empty()).then_some(id)
 }
 
-/// A channel's post by the id Chat gave it: the message, in the repository's conversation. None for an id that is no post of a channel.
+/// A channel's post or a fleet bulletin by the id Chat gave it: the message, in its conversation. None for an id that is neither.
 pub(crate) fn message(state: &AppState, view: &str) -> Option<ChatMessage> {
-    let now = now_ms();
-    let post = state.work_store.coord_post_by_id(post_id_of(view)?, now).ok().flatten().filter(|p| p.kind == "post")?;
-    let conversation = state.mstore.chat_system_ensure(&format!("{REPO_PREFIX}{}", post.repo), &format!("#{}", post.repo), KEEP_DAYS, now).ok()?;
-    Some(message_of(&conversation, &post))
+    let (now, id) = (now_ms(), post_id_of(view)?);
+    if let Some(post) = state.work_store.coord_post_by_id(id, now).ok().flatten().filter(|p| p.kind == "post") {
+        let conversation = state.mstore.chat_system_ensure(&format!("{REPO_PREFIX}{}", post.repo), &format!("#{}", post.repo), KEEP_DAYS, now).ok()?;
+        return Some(message_of(&conversation, &post));
+    }
+    let bulletin = state.work_store.bulletin_fleet_get(id, now).ok().flatten()?;
+    let conversation = state.mstore.chat_system_ensure(FEED_REF, "System", KEEP_DAYS, now).ok()?;
+    Some(bulletin_message(&conversation, &bulletin))
 }
 
-/// Whether `message_id` is a post of a repository's channel: a post is not edited, deleted or reacted to.
+/// Whether `message_id` is a post of a repository's channel or a bulletin of the System feed: neither is edited, deleted or reacted to.
 pub(crate) fn is_channel_post(state: &AppState, message_id: &str) -> bool {
-    post_id_of(message_id).is_some_and(|id| state.work_store.coord_post_by_id(id, now_ms()).ok().flatten().is_some_and(|p| p.kind == "post"))
+    let (now, Some(id)) = (now_ms(), post_id_of(message_id)) else { return false };
+    state.work_store.coord_post_by_id(id, now).ok().flatten().is_some_and(|p| p.kind == "post") || state.work_store.bulletin_fleet_get(id, now).ok().flatten().is_some()
+}
+
+/// A bulletin for the whole fleet was just posted: the System feed is made if it is the first, and the windows are told which message to read.
+pub(crate) fn feed_posted(state: &AppState, bulletin: &Bulletin) {
+    if !bulletin.targets.is_empty() {
+        return;
+    }
+    if let Ok(id) = state.mstore.chat_system_ensure(FEED_REF, "System", KEEP_DAYS, now_ms()) {
+        crate::server::chat_handlers::ChatHandle::new(state).changed(&local_person(), &id, Some(&bulletin_view_id(bulletin)), true);
+    }
+}
+
+fn bulletin_view_id(bulletin: &Bulletin) -> String {
+    format!("{:013}-{}", bulletin.created_at.max(0), bulletin.id)
+}
+
+/// A bulletin as a Chat message: the agent that posted it, and the standing key it is posted under when it has one.
+fn bulletin_message(conversation: &str, bulletin: &Bulletin) -> ChatMessage {
+    let id = crate::backend::reactive::sanitize::route_name(&bulletin.author).unwrap_or_default().to_ascii_lowercase();
+    let mut message = message_of(
+        conversation,
+        &CoordPost { id: bulletin.id.clone(), created_at: bulletin.created_at, author: bulletin.author.clone(), body: bulletin.body.clone(), topic: Some(bulletin.key.clone()).filter(|k| !k.is_empty()), ..Default::default() },
+    );
+    message.id = bulletin_view_id(bulletin);
+    message.author.id = if id.is_empty() { "agent".to_string() } else { id };
+    message
 }
 
 /// A post as a Chat message: the person's own from the pane is theirs; any other is an agent's (named as it signed), and says what it is about.
@@ -114,28 +157,37 @@ fn about(post: &CoordPost) -> String {
     }
 }
 
-/// A page of the channel for `chat.read`: its posts (not claims or releases), oldest first like any conversation, around the cursor the caller gives.
-pub(crate) fn read(state: &AppState, conversation: &str, repo: &str, cmd: &CommandChatReadData) -> Result<ChatReadResult, ChatError> {
+/// A page of a system conversation for `chat.read`, when `conversation` is one Chat reads from elsewhere (a repository's channel, or the System feed):
+/// its messages oldest first like any conversation, around the cursor the caller gives. None for any other conversation.
+pub(crate) fn read_system(state: &AppState, conversation: &ChatConversation, cmd: &CommandChatReadData) -> Option<Result<ChatReadResult, ChatError>> {
     let now = now_ms();
-    let mut posts = state.work_store.coord_posts_in(repo, now - RETENTION_MS, now).map_err(|e| ChatError::Store(e.to_string()))?;
-    posts.retain(|p| p.kind == "post");
-    posts.reverse();
-    Ok(page_of(conversation, &posts, cmd))
+    let store_error = |e: crate::backend::storage::StoreError| ChatError::Store(e.to_string());
+    if let Some(repo) = repo_of(conversation) {
+        return Some(state.work_store.coord_posts_in(repo, now - RETENTION_MS, now).map_err(store_error).map(|mut posts| {
+            posts.retain(|p| p.kind == "post");
+            posts.reverse();
+            page_of(&conversation.id, &posts, cmd)
+        }));
+    }
+    is_feed(conversation).then(|| {
+        state.work_store.bulletins_fleet(now).map_err(store_error).map(|bulletins| page_of_messages(bulletins.iter().map(|b| bulletin_message(&conversation.id, b)).collect(), cmd))
+    })
 }
 
 fn page_of(conversation: &str, posts: &[CoordPost], cmd: &CommandChatReadData) -> ChatReadResult {
+    page_of_messages(posts.iter().map(|p| message_of(conversation, p)).collect(), cmd)
+}
+
+fn page_of_messages(messages: Vec<ChatMessage>, cmd: &CommandChatReadData) -> ChatReadResult {
     let limit = cmd.limit.map_or(DEFAULT_PAGE, |l| l as usize).clamp(1, MAX_PAGE);
-    let position = |id: &str| posts.iter().position(|p| view_id(p) == id);
+    let position = |id: &str| messages.iter().position(|m| m.id == id);
     let (start, end) = match (cmd.before.as_deref().and_then(position), cmd.after.as_deref().and_then(position)) {
         (Some(before), _) => (before.saturating_sub(limit), before),
-        (None, Some(after)) => (after + 1, (after + 1 + limit).min(posts.len())),
-        _ => (posts.len().saturating_sub(limit), posts.len()),
+        (None, Some(after)) => (after + 1, (after + 1 + limit).min(messages.len())),
+        _ => (messages.len().saturating_sub(limit), messages.len()),
     };
-    ChatReadResult {
-        messages: posts[start..end].iter().map(|p| message_of(conversation, p)).collect(),
-        has_older: start > 0,
-        has_newer: end < posts.len(),
-    }
+    let (has_older, has_newer) = (start > 0, end < messages.len());
+    ChatReadResult { messages: messages[start..end].to_vec(), has_older, has_newer }
 }
 
 /// The person posts to a repository's channel from the pane: as `PostToChannel` posts, with its cleaning and its guard against credentials and
