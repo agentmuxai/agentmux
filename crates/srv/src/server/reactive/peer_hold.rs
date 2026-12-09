@@ -135,7 +135,10 @@ async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &Injectio
     let mut held = crate::server::jekt_hold::held_row(req, resp.request_id.clone(), agentmux_common::time::now_ms());
     held.target_uid = peer_key(name);
     let mstore = state.mstore.clone();
-    let outcome = tokio::task::spawn_blocking(move || mstore.jekt_held_insert(&held)).await.ok()?;
+    let Ok(outcome) = tokio::task::spawn_blocking(move || mstore.jekt_held_insert(&held)).await else {
+        // The relay copy is already sent: answer with it, not with nothing (a `None` here would send it a second time).
+        return relayed;
+    };
     let target = &req.target_agent;
     match outcome {
         Ok(HoldOutcome::Held | HoldOutcome::AlreadyHeld) => {
@@ -164,7 +167,7 @@ async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &Injectio
         })),
         Err(e) => {
             tracing::warn!(error = %e, target = %target, "peer jekt: hold failed");
-            None
+            relayed
         }
     }
 }
