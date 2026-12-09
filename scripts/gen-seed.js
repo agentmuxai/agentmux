@@ -125,15 +125,6 @@ const CLI_DEFS = [
         bus: "muse",
         containerSupported: false,
     },
-    {
-        id: "hermes",
-        name: "Hermes Agent",
-        provider: "hermes",
-        icon: "H",
-        description: "Nous Research's open-source agent",
-        bus: "hermes",
-        containerSupported: false,
-    },
 ];
 
 // ── Seeded bundles ─────────────────────────────────────────────────────
