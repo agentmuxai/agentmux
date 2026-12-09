@@ -89,203 +89,258 @@ pub fn run_srv_ipc_server(
 }
 
 #[cfg(target_os = "windows")]
+type PipeWriter = Arc<Mutex<tokio::io::WriteHalf<NamedPipeServer>>>;
+
+/// What one connection knows about itself between lines: its id, and who it
+/// registered as (both `None` until a `Register` the reducer accepted).
+#[cfg(target_os = "windows")]
+struct ConnState {
+    conn_id: u64,
+    registered_kind: Option<ClientKind>,
+    registered_pid: Option<u32>,
+}
+
+/// Whether the read loop goes on after a line, or the connection is done.
+#[cfg(target_os = "windows")]
+enum Flow {
+    Continue,
+    Close,
+}
+
+#[cfg(target_os = "windows")]
 async fn handle_connection(stream: NamedPipeServer, ctx: Arc<ServerCtx>) {
     let (read_half, write_half) = tokio::io::split(stream);
-    let writer = Arc::new(Mutex::new(write_half));
+    let writer: PipeWriter = Arc::new(Mutex::new(write_half));
     let reader = BufReader::new(read_half);
     let mut lines = reader.lines();
 
-    let mut registered_kind: Option<ClientKind> = None;
-    let mut registered_pid: Option<u32> = None;
-    let conn_id = NEXT_CONN_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-
-    // Per-connection fanout task — subscribed BEFORE we start reading
-    // commands so concurrent broadcasts aren't lost in the pre-recv
-    // window. Same pattern as launcher's server.
-    let fanout_handle = {
-        let writer = Arc::clone(&writer);
-        let mut events_rx = ctx.events_tx.subscribe();
-        tokio::spawn(async move {
-            loop {
-                match events_rx.recv().await {
-                    Ok(event) => {
-                        // Identity is patched at the publisher
-                        // (before log + bus); no re-patch here.
-                        if send_event(&writer, event).await.is_err() {
-                            return;
-                        }
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                        tracing::warn!(target: "srv-ipc", "[srv-ipc] conn_id={} lagged event bus, missed {} events", conn_id, n);
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
-                }
-            }
-        })
+    let mut conn = ConnState {
+        conn_id: NEXT_CONN_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        registered_kind: None,
+        registered_pid: None,
     };
+
+    let fanout_handle = spawn_fanout(&writer, &ctx, conn.conn_id);
 
     loop {
         let line = match lines.next_line().await {
             Ok(Some(l)) => l,
             Ok(None) => {
-                tracing::info!(target: "srv-ipc", "[srv-ipc] connection conn_id={} closed (kind={:?}, pid={:?})", conn_id, registered_kind, registered_pid);
+                tracing::info!(target: "srv-ipc", "[srv-ipc] connection conn_id={} closed (kind={:?}, pid={:?})", conn.conn_id, conn.registered_kind, conn.registered_pid);
                 // Phase E.1b — synthetic Goodbye on ungraceful
                 // disconnect so the reducer marks the PID Exited;
                 // otherwise reconnect-from-same-PID hits
                 // AlreadyRegistered. (codex P1 #610.)
-                dispatch_synthetic_goodbye(&ctx, conn_id, registered_pid).await;
+                dispatch_synthetic_goodbye(&ctx, conn.conn_id, conn.registered_pid).await;
                 fanout_handle.abort();
                 return;
             }
             Err(e) => {
-                tracing::warn!(target: "srv-ipc", "[srv-ipc] read error conn_id={}: {}", conn_id, e);
-                dispatch_synthetic_goodbye(&ctx, conn_id, registered_pid).await;
+                tracing::warn!(target: "srv-ipc", "[srv-ipc] read error conn_id={}: {}", conn.conn_id, e);
+                dispatch_synthetic_goodbye(&ctx, conn.conn_id, conn.registered_pid).await;
                 fanout_handle.abort();
                 return;
             }
         };
 
-        if line.trim().is_empty() {
-            continue;
-        }
-
-        let cmd = match serde_json::from_str::<Command>(&line) {
-            Ok(c) => c,
-            Err(e) => {
-                // Phase E.1b — parse errors are connection-private
-                // (sent only to the offender, not broadcast, not
-                // appended to the event log). Don't bump the global
-                // event_version: other subscribers would see version
-                // gaps and treat them as missed events. Use 0 as a
-                // sentinel for "not part of the ordered stream."
-                // (codex P2 #610.)
-                let _ = send_event(
-                    &writer,
-                    Event::Error {
-                        code: ErrorCode::InvalidCommand,
-                        message: format!("parse failed: {}", e),
-                        fatal: false,
-                        version: 0,
-                    },
-                )
-                .await;
-                continue;
-            }
-        };
-
-        // Enforce Register-first at the connection level.
-        if let Some(reply) = enforce_register_first(&cmd, &registered_kind).await {
-            let close = matches!(&reply, Event::Error { fatal: true, .. });
-            let _ = send_event(&writer, reply).await;
-            if close {
-                fanout_handle.abort();
-                return;
-            }
-            continue;
-        }
-        if let Command::Register { .. } = &cmd {
-            if registered_kind.is_some() {
-                // Phase E.1b — connection-private error; sentinel
-                // version=0 (codex P2 #610).
-                let _ = send_event(
-                    &writer,
-                    Event::Error {
-                        code: ErrorCode::AlreadyRegistered,
-                        message: "Register sent twice on the same connection".into(),
-                        fatal: false,
-                        version: 0,
-                    },
-                )
-                .await;
-                continue;
-            }
-        }
-
-        let pre_register = if let Command::Register { kind, pid, .. } = &cmd {
-            Some((*kind, *pid))
-        } else {
-            None
-        };
-
-        // Phase D.3 — `GetEvents` is intercepted before the reducer
-        // (log query is I/O-adjacent; reducer stays pure).
-        //
-        // The reply (`Event::EventList`) is sent DIRECTLY to the
-        // requesting connection — NOT broadcast on the shared bus.
-        // EventList is request/response, not a state transition;
-        // broadcasting it would force every subscriber to process
-        // foreign replay payloads (potentially treating them as their
-        // own catch-up data, duplicating state application). (codex
-        // P1 #610.)
-        if let Command::GetEvents { since } = &cmd {
-            // Phase E.1b — read the current version WITHOUT bumping
-            // (codex P2 #610). EventList is connection-private; the
-            // version it carries is the "as-of" point for the
-            // requester's next resync, not a new state-transition
-            // marker. Bumping would create a global gap that other
-            // subscribers see as missed events.
-            let v = {
-                let state = ctx.state.lock().await;
-                state.event_version
-            };
-            let replay = ctx.event_log.events_since(*since);
-            if ctx.event_log.replay_truncated(*since) {
-                tracing::warn!(target: "srv-ipc", "[srv-ipc] conn_id={} GetEvents since={} truncated", conn_id, since);
-            }
-            let _ = send_event(
-                &writer,
-                Event::EventList {
-                    events: replay,
-                    version: v,
-                },
-            )
-            .await;
-            continue;
-        }
-
-        let events = {
-            let mut state = ctx.state.lock().await;
-            let rctx = reducer::Ctx::new(registered_pid);
-            reducer::update(&mut state, cmd.clone(), &rctx)
-        };
-
-        if let Some((kind, pid)) = pre_register {
-            let rejected = events
-                .iter()
-                .any(|e| matches!(e, Event::Error { code: ErrorCode::AlreadyRegistered, .. }));
-            if !rejected {
-                registered_kind = Some(kind);
-                registered_pid = Some(pid);
-            }
-        }
-
-        let goodbye = matches!(cmd, Command::Goodbye);
-        for event in events {
-            // Phase E.1b — patch sentinel identity BEFORE log + bus
-            // (per launcher's E.1a fix for codex P2 #608: replay must
-            // match live broadcast).
-            let event = patch_srv_identity(event, &ctx);
-            // Append to the in-memory ring before broadcasting so a
-            // concurrent GetEvents query sees consistent results.
-            // Snapshot / EventList / Error are excluded — meta-events
-            // not state transitions.
-            if !matches!(
-                event,
-                Event::Snapshot { .. }
-                    | Event::EventList { .. }
-                    | Event::SrvSnapshot { .. }
-                    | Event::Error { .. }
-            ) {
-                ctx.event_log.append(event.clone());
-            }
-            let _ = ctx.events_tx.send(event);
-        }
-        if goodbye {
-            tracing::info!(target: "srv-ipc", "[srv-ipc] goodbye from conn_id={} kind={:?} pid={:?}", conn_id, registered_kind, registered_pid);
+        if let Flow::Close = handle_line(&line, &mut conn, &writer, &ctx).await {
             fanout_handle.abort();
             return;
         }
     }
+}
+
+/// Per-connection fanout task — subscribed BEFORE the caller starts reading
+/// commands so concurrent broadcasts aren't lost in the pre-recv window.
+/// Same pattern as launcher's server.
+#[cfg(target_os = "windows")]
+fn spawn_fanout(
+    writer: &PipeWriter,
+    ctx: &Arc<ServerCtx>,
+    conn_id: u64,
+) -> tokio::task::JoinHandle<()> {
+    let writer = Arc::clone(writer);
+    let mut events_rx = ctx.events_tx.subscribe();
+    tokio::spawn(async move {
+        loop {
+            match events_rx.recv().await {
+                Ok(event) => {
+                    // Identity is patched at the publisher
+                    // (before log + bus); no re-patch here.
+                    if send_event(&writer, event).await.is_err() {
+                        return;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                    tracing::warn!(target: "srv-ipc", "[srv-ipc] conn_id={} lagged event bus, missed {} events", conn_id, n);
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    })
+}
+
+/// One line of input: parse it, enforce Register-first, answer the
+/// connection-private commands, and hand the rest to the reducer.
+#[cfg(target_os = "windows")]
+async fn handle_line(
+    line: &str,
+    conn: &mut ConnState,
+    writer: &PipeWriter,
+    ctx: &Arc<ServerCtx>,
+) -> Flow {
+    if line.trim().is_empty() {
+        return Flow::Continue;
+    }
+
+    let cmd = match serde_json::from_str::<Command>(line) {
+        Ok(c) => c,
+        Err(e) => {
+            // Phase E.1b — parse errors are connection-private
+            // (sent only to the offender, not broadcast, not
+            // appended to the event log). Don't bump the global
+            // event_version: other subscribers would see version
+            // gaps and treat them as missed events. Use 0 as a
+            // sentinel for "not part of the ordered stream."
+            // (codex P2 #610.)
+            let _ = send_event(
+                writer,
+                Event::Error {
+                    code: ErrorCode::InvalidCommand,
+                    message: format!("parse failed: {}", e),
+                    fatal: false,
+                    version: 0,
+                },
+            )
+            .await;
+            return Flow::Continue;
+        }
+    };
+
+    // Enforce Register-first at the connection level.
+    if let Some(reply) = enforce_register_first(&cmd, &conn.registered_kind).await {
+        let close = matches!(&reply, Event::Error { fatal: true, .. });
+        let _ = send_event(writer, reply).await;
+        return if close { Flow::Close } else { Flow::Continue };
+    }
+    if let Command::Register { .. } = &cmd {
+        if conn.registered_kind.is_some() {
+            // Phase E.1b — connection-private error; sentinel
+            // version=0 (codex P2 #610).
+            let _ = send_event(
+                writer,
+                Event::Error {
+                    code: ErrorCode::AlreadyRegistered,
+                    message: "Register sent twice on the same connection".into(),
+                    fatal: false,
+                    version: 0,
+                },
+            )
+            .await;
+            return Flow::Continue;
+        }
+    }
+
+    // Phase D.3 — `GetEvents` is intercepted before the reducer
+    // (log query is I/O-adjacent; reducer stays pure).
+    if let Command::GetEvents { since } = &cmd {
+        reply_get_events(*since, conn.conn_id, writer, ctx).await;
+        return Flow::Continue;
+    }
+
+    run_reducer_command(cmd, conn, ctx).await
+}
+
+/// The reply (`Event::EventList`) is sent DIRECTLY to the requesting
+/// connection — NOT broadcast on the shared bus. EventList is
+/// request/response, not a state transition; broadcasting it would force
+/// every subscriber to process foreign replay payloads (potentially treating
+/// them as their own catch-up data, duplicating state application). (codex
+/// P1 #610.)
+#[cfg(target_os = "windows")]
+async fn reply_get_events(since: u64, conn_id: u64, writer: &PipeWriter, ctx: &Arc<ServerCtx>) {
+    // Phase E.1b — read the current version WITHOUT bumping
+    // (codex P2 #610). EventList is connection-private; the
+    // version it carries is the "as-of" point for the
+    // requester's next resync, not a new state-transition
+    // marker. Bumping would create a global gap that other
+    // subscribers see as missed events.
+    let v = {
+        let state = ctx.state.lock().await;
+        state.event_version
+    };
+    let replay = ctx.event_log.events_since(since);
+    if ctx.event_log.replay_truncated(since) {
+        tracing::warn!(target: "srv-ipc", "[srv-ipc] conn_id={} GetEvents since={} truncated", conn_id, since);
+    }
+    let _ = send_event(
+        writer,
+        Event::EventList {
+            events: replay,
+            version: v,
+        },
+    )
+    .await;
+}
+
+/// Run a command through the reducer, remember who registered, and publish
+/// what the reducer emitted. `Close` after a `Goodbye`.
+#[cfg(target_os = "windows")]
+async fn run_reducer_command(cmd: Command, conn: &mut ConnState, ctx: &Arc<ServerCtx>) -> Flow {
+    let pre_register = if let Command::Register { kind, pid, .. } = &cmd {
+        Some((*kind, *pid))
+    } else {
+        None
+    };
+
+    let events = {
+        let mut state = ctx.state.lock().await;
+        let rctx = reducer::Ctx::new(conn.registered_pid);
+        reducer::update(&mut state, cmd.clone(), &rctx)
+    };
+
+    if let Some((kind, pid)) = pre_register {
+        let rejected = events
+            .iter()
+            .any(|e| matches!(e, Event::Error { code: ErrorCode::AlreadyRegistered, .. }));
+        if !rejected {
+            conn.registered_kind = Some(kind);
+            conn.registered_pid = Some(pid);
+        }
+    }
+
+    let goodbye = matches!(cmd, Command::Goodbye);
+    for event in events {
+        publish_event(event, ctx);
+    }
+    if goodbye {
+        tracing::info!(target: "srv-ipc", "[srv-ipc] goodbye from conn_id={} kind={:?} pid={:?}", conn.conn_id, conn.registered_kind, conn.registered_pid);
+        return Flow::Close;
+    }
+    Flow::Continue
+}
+
+/// Patch the sentinel identity, append to the log and put on the bus.
+#[cfg(target_os = "windows")]
+fn publish_event(event: Event, ctx: &Arc<ServerCtx>) {
+    // Phase E.1b — patch sentinel identity BEFORE log + bus
+    // (per launcher's E.1a fix for codex P2 #608: replay must
+    // match live broadcast).
+    let event = patch_srv_identity(event, ctx);
+    // Append to the in-memory ring before broadcasting so a
+    // concurrent GetEvents query sees consistent results.
+    // Snapshot / EventList / Error are excluded — meta-events
+    // not state transitions.
+    if !matches!(
+        event,
+        Event::Snapshot { .. }
+            | Event::EventList { .. }
+            | Event::SrvSnapshot { .. }
+            | Event::Error { .. }
+    ) {
+        ctx.event_log.append(event.clone());
+    }
+    let _ = ctx.events_tx.send(event);
 }
 
 /// Phase E.1b — synthetic Goodbye dispatch for ungraceful disconnects
@@ -313,17 +368,7 @@ async fn dispatch_synthetic_goodbye(
         reducer::update(&mut state, Command::Goodbye, &rctx)
     };
     for event in events {
-        let event = patch_srv_identity(event, ctx);
-        if !matches!(
-            event,
-            Event::Snapshot { .. }
-                | Event::EventList { .. }
-                | Event::SrvSnapshot { .. }
-                | Event::Error { .. }
-        ) {
-            ctx.event_log.append(event.clone());
-        }
-        let _ = ctx.events_tx.send(event);
+        publish_event(event, ctx);
     }
 }
 
@@ -410,3 +455,6 @@ async fn send_event(
     w.flush().await?;
     Ok(())
 }
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests;
