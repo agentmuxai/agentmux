@@ -137,6 +137,141 @@ async fn deliver(state: &AppState, block_id: &str, text: &str) -> Result<Sent, R
     }
 }
 
+/// The device behind `caller`, once it may send: the owner's grant, a key made at pairing, and a signature over
+/// this request that verifies. Every refusal is the answer; the Audit row says why.
+fn authorize_send(
+    state: &AppState,
+    caller: &ViewerCaller,
+    name: &str,
+    (path, headers, body): (&str, &axum::http::HeaderMap, &[u8]),
+) -> Result<crate::backend::storage::viewer_devices::ViewerDevice, Response> {
+    let device = match state.mstore.viewer_device_get(&caller.device_id) {
+        Ok(Some(device)) => device,
+        // Revoked between the token check and here.
+        Ok(None) => return Err(super::auth::unauthorized()),
+        Err(e) => {
+            tracing::warn!(error = %e, "viewer input: could not read the device");
+            return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, None, "could not read the device"));
+        }
+    };
+    if !device.can_send {
+        audit::record(&ViewerActor::of(&device, None), "send", name, Proof::Token, None, Some("sending is off for this device"));
+        return Err(refuse(
+            StatusCode::FORBIDDEN,
+            Some("send_off"),
+            "sending is off for this device: turn it on in AgentMux › Settings › Paired devices",
+        ));
+    }
+    let Ok(key) = DeviceKey::parse(&device.device_key) else {
+        audit::record(&ViewerActor::of(&device, None), "send", name, Proof::Token, None, Some("the device has no key"));
+        return Err(refuse(StatusCode::FORBIDDEN, Some("pair_again"), "this device has no key: pair it again to send"));
+    };
+
+    // The signature, before anything in the body is trusted.
+    if let Err((reason, error)) = check_signed(&key, path, headers, body) {
+        audit::record(&ViewerActor::of(&device, None), "send", name, Proof::Token, None, Some(error));
+        return Err(refuse(StatusCode::FORBIDDEN, Some(reason), error));
+    }
+    Ok(device)
+}
+
+/// The signed body as an `InputBody`, once its message is non-empty, within `MAX_MESSAGE_LENGTH` and its id a UUID.
+fn parse_input(body: &[u8]) -> Result<InputBody, Response> {
+    let Ok(input) = serde_json::from_slice::<InputBody>(body) else {
+        return Err(refuse(StatusCode::BAD_REQUEST, None, "expected {message, message_id}"));
+    };
+    let message = input.message.trim_end();
+    if message.trim().is_empty() {
+        return Err(refuse(StatusCode::BAD_REQUEST, None, "the message is empty"));
+    }
+    if message.len() > MAX_MESSAGE_LENGTH {
+        return Err(refuse(StatusCode::PAYLOAD_TOO_LARGE, None, &format!("a message is at most {MAX_MESSAGE_LENGTH} bytes")));
+    }
+    if uuid::Uuid::parse_str(&input.message_id).is_err() {
+        return Err(refuse(StatusCode::BAD_REQUEST, None, "message_id must be a UUID"));
+    }
+    Ok(input)
+}
+
+/// The block and agent id of the agent `name`; a missing or hidden one is a 404 (hidden agents are not even named,
+/// as in the list and the feed).
+fn find_agent(state: &AppState, name: &str) -> Result<(String, String), Response> {
+    let Some(agent) = state.reactive_handler.get_agent(name) else {
+        return Err(refuse(StatusCode::NOT_FOUND, None, "no such agent"));
+    };
+    if agent_hidden(state, &agent.block_id) {
+        return Err(refuse(StatusCode::NOT_FOUND, None, "no such agent"));
+    }
+    Ok((agent.block_id.clone(), agent.agent_id.clone()))
+}
+
+/// Ask the send ledger about `message_id`: a new one goes on, and a repeat, one in flight or a device over its
+/// limit is the answer.
+fn admit_send(state: &AppState, device_id: &str, message_id: &str) -> Result<(), Response> {
+    let admitted = state.viewer.sends.lock().admit(device_id, message_id, std::time::Instant::now());
+    match admitted {
+        Admit::New => Ok(()),
+        Admit::Duplicate(sent) => Err((
+            StatusCode::ACCEPTED,
+            Json(json!({ "message_id": message_id, "state": sent.as_str(), "duplicate": true })),
+        )
+            .into_response()),
+        Admit::InFlight => Err(refuse(StatusCode::CONFLICT, Some("in_flight"), "this message is being sent; try again in a moment")),
+        Admit::RateLimited(wait) => {
+            let secs = wait.as_secs().max(1).to_string();
+            let mut resp = refuse(StatusCode::TOO_MANY_REQUESTS, None, "too many messages; wait a moment");
+            if let Ok(v) = axum::http::HeaderValue::from_str(&secs) {
+                resp.headers_mut().insert(header::RETRY_AFTER, v);
+            }
+            Err(resp)
+        }
+    }
+}
+
+/// Deliver `message` to the agent as its next user turn and answer 202, or the refusal.
+async fn send_and_reply(
+    state: &AppState,
+    device: &crate::backend::storage::viewer_devices::ViewerDevice,
+    name: &str,
+    (block_id, agent_id): (String, String),
+    input: InputBody,
+) -> Response {
+    // Delivered and recorded in a task of its own: a phone that drops the
+    // connection mid-request must not leave the id in flight (a retry would
+    // get `in_flight` for 10 minutes) or a delivery half done.
+    let text = device_turn_message(input.message.trim_end());
+    let message_id = input.message_id.clone();
+    let task = tokio::spawn({
+        let state = state.clone();
+        let device_id = device.device_id.clone();
+        let block_id = block_id.clone();
+        let agent_id = agent_id.clone();
+        let sender = (ViewerActor::of(device, input.user.as_deref()), agent_id.clone());
+        let origin = DeviceOrigin { device: device.device_name.clone(), message_id: message_id.clone(), sender: Some(sender) };
+        let message_id = message_id.clone();
+        async move {
+            origin::expect(&block_id, &text, origin);
+            let outcome = deliver(&state, &block_id, &text).await;
+            settle(&state, (&device_id, &agent_id), &block_id, &message_id, outcome.as_ref().ok().copied());
+            outcome
+        }
+    });
+    match task.await {
+        Ok(Ok(sent)) => {
+            tracing::info!(device = %device.device_id, agent = %name, state = sent.as_str(), "viewer input: sent");
+            (StatusCode::ACCEPTED, Json(json!({ "message_id": message_id, "state": sent.as_str() }))).into_response()
+        }
+        Ok(Err(resp)) => resp,
+        Err(e) => {
+            // The task panicked: nothing recorded it as sent, so a retry tries again.
+            tracing::warn!(error = %e, "viewer input: delivery task failed");
+            state.viewer.sends.lock().finish(&device.device_id, &message_id, None);
+            forgotten(&block_id, &message_id);
+            refuse(StatusCode::INTERNAL_SERVER_ERROR, Some("failed"), "delivery failed")
+        }
+    }
+}
+
 /// `POST /agentmux/viewer/agents/:name/input`: `{message, message_id}`,
 /// signed; `202 {message_id, state}`. See the module comment and the spec's
 /// §5.2.1 for every refusal.
@@ -151,112 +286,22 @@ pub(crate) async fn handle_viewer_input(
     let Ok(body) = body else {
         return refuse(StatusCode::PAYLOAD_TOO_LARGE, None, "the request is too large");
     };
-    let device = match state.mstore.viewer_device_get(&caller.device_id) {
-        Ok(Some(device)) => device,
-        // Revoked between the token check and here.
-        Ok(None) => return super::auth::unauthorized(),
-        Err(e) => {
-            tracing::warn!(error = %e, "viewer input: could not read the device");
-            return refuse(StatusCode::INTERNAL_SERVER_ERROR, None, "could not read the device");
-        }
+    let device = match authorize_send(&state, &caller, &name, (uri.0.path(), &headers, &body)) {
+        Ok(device) => device,
+        Err(resp) => return resp,
     };
-    if !device.can_send {
-        audit::record(&ViewerActor::of(&device, None), "send", &name, Proof::Token, None, Some("sending is off for this device"));
-        return refuse(
-            StatusCode::FORBIDDEN,
-            Some("send_off"),
-            "sending is off for this device: turn it on in AgentMux › Settings › Paired devices",
-        );
-    }
-    let Ok(key) = DeviceKey::parse(&device.device_key) else {
-        audit::record(&ViewerActor::of(&device, None), "send", &name, Proof::Token, None, Some("the device has no key"));
-        return refuse(StatusCode::FORBIDDEN, Some("pair_again"), "this device has no key: pair it again to send");
+    let input = match parse_input(&body) {
+        Ok(input) => input,
+        Err(resp) => return resp,
     };
-
-    // The signature, before anything in the body is trusted.
-    if let Err((reason, error)) = check_signed(&key, uri.0.path(), &headers, &body) {
-        audit::record(&ViewerActor::of(&device, None), "send", &name, Proof::Token, None, Some(error));
-        return refuse(StatusCode::FORBIDDEN, Some(reason), error);
-    }
-
-    let Ok(input) = serde_json::from_slice::<InputBody>(&body) else {
-        return refuse(StatusCode::BAD_REQUEST, None, "expected {message, message_id}");
+    let agent = match find_agent(&state, &name) {
+        Ok(agent) => agent,
+        Err(resp) => return resp,
     };
-    let message = input.message.trim_end();
-    if message.trim().is_empty() {
-        return refuse(StatusCode::BAD_REQUEST, None, "the message is empty");
+    if let Err(resp) = admit_send(&state, &device.device_id, &input.message_id) {
+        return resp;
     }
-    if message.len() > MAX_MESSAGE_LENGTH {
-        return refuse(StatusCode::PAYLOAD_TOO_LARGE, None, &format!("a message is at most {MAX_MESSAGE_LENGTH} bytes"));
-    }
-    if uuid::Uuid::parse_str(&input.message_id).is_err() {
-        return refuse(StatusCode::BAD_REQUEST, None, "message_id must be a UUID");
-    }
-
-    let Some(agent) = state.reactive_handler.get_agent(&name) else {
-        return refuse(StatusCode::NOT_FOUND, None, "no such agent");
-    };
-    // Hidden agents are 404, as in the list and the feed: not even named.
-    if agent_hidden(&state, &agent.block_id) {
-        return refuse(StatusCode::NOT_FOUND, None, "no such agent");
-    }
-
-    let admitted = state.viewer.sends.lock().admit(&device.device_id, &input.message_id, std::time::Instant::now());
-    match admitted {
-        Admit::New => {}
-        Admit::Duplicate(sent) => {
-            return (
-                StatusCode::ACCEPTED,
-                Json(json!({ "message_id": input.message_id, "state": sent.as_str(), "duplicate": true })),
-            )
-                .into_response()
-        }
-        Admit::InFlight => {
-            return refuse(StatusCode::CONFLICT, Some("in_flight"), "this message is being sent; try again in a moment")
-        }
-        Admit::RateLimited(wait) => {
-            let secs = wait.as_secs().max(1).to_string();
-            let mut resp = refuse(StatusCode::TOO_MANY_REQUESTS, None, "too many messages; wait a moment");
-            if let Ok(v) = axum::http::HeaderValue::from_str(&secs) {
-                resp.headers_mut().insert(header::RETRY_AFTER, v);
-            }
-            return resp;
-        }
-    }
-
-    // Delivered and recorded in a task of its own: a phone that drops the
-    // connection mid-request must not leave the id in flight (a retry would
-    // get `in_flight` for 10 minutes) or a delivery half done.
-    let text = device_turn_message(message);
-    let block_id = agent.block_id.clone();
-    let message_id = input.message_id.clone();
-    let task = tokio::spawn({
-        let state = state.clone();
-        let device_id = device.device_id.clone();
-        let sender = (ViewerActor::of(&device, input.user.as_deref()), agent.agent_id.clone());
-        let origin = DeviceOrigin { device: device.device_name.clone(), message_id: message_id.clone(), sender: Some(sender) };
-        let (message_id, agent_name) = (message_id.clone(), agent.agent_id.clone());
-        async move {
-            origin::expect(&block_id, &text, origin);
-            let outcome = deliver(&state, &block_id, &text).await;
-            settle(&state, (&device_id, &agent_name), &block_id, &message_id, outcome.as_ref().ok().copied());
-            outcome
-        }
-    });
-    match task.await {
-        Ok(Ok(sent)) => {
-            tracing::info!(device = %device.device_id, agent = %name, state = sent.as_str(), "viewer input: sent");
-            (StatusCode::ACCEPTED, Json(json!({ "message_id": message_id, "state": sent.as_str() }))).into_response()
-        }
-        Ok(Err(resp)) => resp,
-        Err(e) => {
-            // The task panicked: nothing recorded it as sent, so a retry tries again.
-            tracing::warn!(error = %e, "viewer input: delivery task failed");
-            state.viewer.sends.lock().finish(&device.device_id, &message_id, None);
-            forgotten(&agent.block_id, &message_id);
-            refuse(StatusCode::INTERNAL_SERVER_ERROR, Some("failed"), "delivery failed")
-        }
-    }
+    send_and_reply(&state, &device, &name, agent, input).await
 }
 
 #[cfg(test)]
