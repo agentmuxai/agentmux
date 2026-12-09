@@ -7,6 +7,7 @@
  * `omarchy.detect` runs, and only on Omarchy; elsewhere the list is empty and nothing shows. Nothing here starts a model.
  */
 
+// reactive-coverage: one-shot the form reads the list once when it opens; a model started afterwards shows the next time it opens
 import { createResource, For, Show, type Accessor, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
