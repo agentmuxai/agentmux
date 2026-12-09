@@ -18,6 +18,7 @@
 
 import { Show, type Accessor, type JSX } from "solid-js";
 import type { InitPhase } from "@/app/store/agent-pane-state/types";
+import { t } from "@/app/i18n/i18n";
 
 interface HistoryLoadFailedBannerProps {
     /** The pane's init phase, e.g. `() => paneModel.state.initPhase`. */
@@ -42,8 +43,7 @@ export const HistoryLoadFailedBanner = (props: HistoryLoadFailedBannerProps): JS
                             {"⚠"}
                         </span>
                         <span class="fork-provider-fallback-banner-message">
-                            Couldn't load this conversation's earlier messages ({phase().reason}). New messages still
-                            work. Close and reopen the pane to try again.
+                            {t("historyBanner.failed", { reason: phase().reason })}
                         </span>
                     </div>
                 )}
@@ -54,8 +54,7 @@ export const HistoryLoadFailedBanner = (props: HistoryLoadFailedBannerProps): JS
                         {"⚠"}
                     </span>
                     <span class="fork-provider-fallback-banner-message">
-                        Earlier history couldn't be loaded: the saved copy is damaged. The agent's own conversation is
-                        intact, and new messages are saved.
+                        {t("historyBanner.damaged")}
                     </span>
                 </div>
             </Show>
