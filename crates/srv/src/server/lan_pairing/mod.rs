@@ -36,6 +36,7 @@ pub(crate) mod lists;
 pub(crate) mod ops;
 pub(crate) mod peer;
 pub(crate) mod person;
+pub(crate) mod presence;
 
 #[cfg(test)]
 mod tests;
