@@ -15,6 +15,8 @@
 
 import { createSignal, onCleanup, Show, type JSX } from "solid-js";
 import { showTextInputContextMenu } from "@/app/store/contextmenu";
+import { t } from "@/app/i18n/i18n";
+import { PlaceText } from "@/app/element/PlaceLink";
 import { BundleSkillModel } from "./bundle-skill-model";
 import "./BundlePrimitiveSection.scss";
 import { Button, Card, CardGrid, TextArea, TextInput } from "@/app/element/ui";
@@ -25,7 +27,7 @@ interface BundleSkillsSectionProps {
     bundleId: string;
 }
 
-const unbindWord = (skill: SkillBundleListItem) => (skill.is_global ? "Unbind" : "Remove");
+const unbindWord = (skill: SkillBundleListItem) => (skill.is_global ? t("bundleSkills.unbind") : t("bundleSkills.remove"));
 
 /** One bound skill as a card: its name, description and kind, with Unbind (or Remove, for a private one). */
 function skillCard(model: BundleSkillModel, skill: SkillBundleListItem): JSX.Element {
@@ -35,7 +37,7 @@ function skillCard(model: BundleSkillModel, skill: SkillBundleListItem): JSX.Ele
             icon={<i class="fa-solid fa-wand-magic-sparkles" />}
             title={skill.name}
             subtitle={skill.description || undefined}
-            meta={[<span>{skill.is_global ? "Global skill" : "Private to this bundle"}</span>]}
+            meta={[<span>{skill.is_global ? t("bundleSkills.globalSkill") : t("bundleSkills.private")}</span>]}
             selected={model.selectedIdAtom() === skill.id}
             onSelect={() => model.setSelectedId(model.selectedIdAtom() === skill.id ? null : skill.id)}
             actions={
@@ -55,11 +57,9 @@ function skillCard(model: BundleSkillModel, skill: SkillBundleListItem): JSX.Ele
 function skillDetail(skill: SkillBundleListItem): JSX.Element {
     return (
         <div class="bundle-skill-detail">
-            <pre class="bundle-skill-content">{skill.content || "(no content)"}</pre>
+            <pre class="bundle-skill-content">{skill.content || t("bundleSkills.noContent")}</pre>
             <p class="bundle-primitive-section-empty">
-                {skill.is_global
-                    ? "A global skill: edit it in Memory > Skills."
-                    : "A private skill belongs to this bundle: remove it to delete it."}
+                {skill.is_global ? <PlaceText k="bundleSkills.globalHint" /> : t("bundleSkills.privateHint")}
             </p>
         </div>
     );
@@ -70,9 +70,9 @@ function BoundSkills(props: { model: BundleSkillModel }): JSX.Element {
     const model = props.model;
     const bound = () => model.skillsAtom().filter((s) => s.bound_to_bundle);
     return (
-        <Show when={bound().length > 0} fallback={<p class="bundle-primitive-section-empty">No skills yet</p>}>
+        <Show when={bound().length > 0} fallback={<p class="bundle-primitive-section-empty">{t("bundleSkills.empty")}</p>}>
             <CardGrid
-                ariaLabel="Skills in this bundle"
+                ariaLabel={t("bundleSkills.boundAria")}
                 items={bound()}
                 keyOf={(skill) => skill.id}
                 renderCard={(skill) => skillCard(model, skill)}
@@ -90,10 +90,10 @@ function BindableSkills(props: { model: BundleSkillModel }): JSX.Element {
     const available = () => model.skillsAtom().filter((s) => s.is_global && !s.bound_to_bundle);
     return (
         <Show when={available().length > 0}>
-            <p class="bundle-primitive-section-hint">Bind a global skill:</p>
+            <p class="bundle-primitive-section-hint">{t("bundleSkills.bindLabel")}</p>
             <CardGrid
                 size="chip"
-                ariaLabel="Global skills to bind"
+                ariaLabel={t("bundleSkills.bindAria")}
                 items={available()}
                 keyOf={(skill) => skill.id}
                 renderCard={(skill) => (
@@ -102,8 +102,8 @@ function BindableSkills(props: { model: BundleSkillModel }): JSX.Element {
                         class="bundle-skill-chip"
                         icon={<i class="fa-solid fa-plus" />}
                         title={skill.name}
-                        subtitle="Bind"
-                        aria-label={`Bind ${skill.name}`}
+                        subtitle={t("bundleSkills.bind")}
+                        aria-label={t("bundleSkills.bindName", { name: skill.name })}
                         onSelect={() => void model.bind(skill.id)}
                     />
                 )}
@@ -135,21 +135,19 @@ function AddPrivateSkill(props: { model: BundleSkillModel }): JSX.Element {
     return (
         <>
             <p class="bundle-primitive-section-caveat">
-                Binding a global skill here gives it to every agent with this bundle. A
-                global skill nothing is bound to reaches no agent. Add a new private skill
-                below to give this bundle its own skill.
+                {t("bundleSkills.caveat")}
             </p>
             <form class="bundle-primitive-section-add" onSubmit={handleAdd}>
                 <TextInput variant="plain"
                     class="bundle-primitive-section-add-input"
-                    placeholder="Skill name"
+                    placeholder={t("bundleSkills.namePlaceholder")}
                     value={newName()}
                     onInput={(e) => setNewName(e.currentTarget.value)}
                     onContextMenu={showTextInputContextMenu}
                 />
                 <TextArea variant="plain"
                     class="bundle-primitive-section-add-textarea"
-                    placeholder="Skill content / prompt"
+                    placeholder={t("bundleSkills.contentPlaceholder")}
                     rows={3}
                     value={newContent()}
                     onInput={(e) => setNewContent(e.currentTarget.value)}
@@ -161,7 +159,7 @@ function AddPrivateSkill(props: { model: BundleSkillModel }): JSX.Element {
                     class="bundle-primitive-section-add-btn"
                     disabled={model.addingAtom() || !newName().trim()}
                 >
-                    {model.addingAtom() ? "Adding…" : "+ Add private skill"}
+                    {model.addingAtom() ? t("bundleSkills.adding") : t("bundleSkills.addPrivate")}
                 </Button>
             </form>
         </>
@@ -173,7 +171,7 @@ export const BundleSkillsSection = (props: BundleSkillsSectionProps): JSX.Elemen
     onCleanup(() => model.dispose());
 
     return (
-        <BundleCategory title="Skills">
+        <BundleCategory title={t("bundleSkills.title")}>
             <div class="bundle-primitive-section">
                 <Show when={model.errorAtom()}>
                     <div class="bundle-primitive-section-error">{model.errorAtom()}</div>

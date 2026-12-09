@@ -108,7 +108,22 @@ function settle(list: ChatMessage[], stored: ChatMessage, client_id: string): Ch
     );
 }
 
+/** The System feed's own reference: its bulletins are replaced under their key, so a change to it is read again, not merged. */
+const FEED_REF = "feed:system";
+
+/** Reads the newest page of the System feed again, in place of what was cached: a bulletin replaced by a newer one is gone from it. */
+async function reloadFeed(conversation: string): Promise<void> {
+    const page = await client()?.read({ conversation, limit: CHAT_PAGE });
+    if (!page) return;
+    batch(() => {
+        setMessages((all) => (all[conversation] ? { ...all, [conversation]: page } : all));
+        setMore((m) => ({ ...m, [conversation]: page.length >= CHAT_PAGE }));
+    });
+}
+
 function onChanged(event: ChatChanged): void {
+    const feed = conversations().find((c) => c.id === event.conversation)?.system_ref === FEED_REF;
+    if (feed && event.conversation_changed && messages()[event.conversation]) void reloadFeed(event.conversation);
     batch(() => {
         const known = conversations().some((c) => c.id === event.conversation);
         if (!known || event.conversation_changed) {

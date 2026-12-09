@@ -12,13 +12,9 @@ agentPerfStore.snapshot
       "📊 Agent Pane Perf"
     <div style="margin-bottom:6px">
       <div style="color:#aaa;font-size:10px">
-        "Layout shifts in agent pane (last"
-        "1"
-        ")"
+        "Layout shifts in agent pane (last 1)"
       <div style="font-size:10px;color:#bbb;padding-left:8px">
-        "500ms"
-        "ago:"
-        "0.0123"
+        "500ms ago: 0.0123"
 poll x1
 agentPerfStore.snapshot
 -- data gone, next poll: hidden again

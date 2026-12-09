@@ -48,7 +48,7 @@ import {
     workflowRetireSignal,
 } from "./swarm-model";
 import { PARKED_ROW_TITLE } from "./swarm-open-parked";
-import { REMOTE_PROVIDER_UNKNOWN, SwarmProviderIcon } from "./swarm-provider-icon";
+import { remoteProviderUnknown, SwarmProviderIcon } from "./swarm-provider-icon";
 import { remoteChip, remoteLine, seenAgo, type RemoteRow } from "./swarm-remote";
 import { swarmRowColors } from "./swarm-row-colors";
 import { UnavailableChip } from "./swarm-row-notes";
@@ -138,7 +138,7 @@ export function RemoteAgentRow(props: { model: SwarmViewModel; row: RemoteRow })
                             : t("swarm.select.fleet")
                     }
                 />
-                <SwarmProviderIcon provider={props.row.agent.provider} unknownTitle={REMOTE_PROVIDER_UNKNOWN} />
+                <SwarmProviderIcon provider={props.row.agent.provider} unknownTitle={remoteProviderUnknown()} />
                 <span class="swarm-remote-agent-name">
                     <RemoteOpenName row={props.row} open={open}>
                         <Highlight text={props.row.agent.name} words={highlightWords(props.model, "name")} />

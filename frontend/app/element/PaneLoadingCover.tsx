@@ -57,7 +57,7 @@ export function PaneLoadingCover(props: PaneLoadingCoverProps): JSX.Element {
                     "is-reduced-motion": shouldReduceMotion("transition"),
                 }}
             >
-                <BrainSpinner fading={fading()} />
+                <BrainSpinner fading={fading()} still />
             </div>
         </Show>
     );

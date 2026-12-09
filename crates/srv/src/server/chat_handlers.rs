@@ -74,7 +74,9 @@ impl ChatHandle {
 
     pub(crate) fn list(&self, me: &ChatPrincipal) -> Result<ChatListResult, ChatError> {
         super::chat_system::ensure_repo_channels(&self.state);
-        Ok(ChatListResult { me: me.clone(), conversations: self.store.chat_conversations(me)? })
+        let mut conversations = self.store.chat_conversations(me)?;
+        super::chat_system::hide_idle_feed(&self.state, &mut conversations);
+        Ok(ChatListResult { me: me.clone(), conversations })
     }
 
     pub(crate) fn create(&self, me: &ChatPrincipal, cmd: CommandChatCreateData) -> Result<ChatConversation, ChatError> {

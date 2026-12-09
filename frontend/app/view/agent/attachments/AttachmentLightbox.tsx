@@ -12,6 +12,7 @@
  */
 
 import { Modal } from "@/app/element/modal";
+import { t } from "@/app/i18n/i18n";
 import { LightboxBar, LightboxBody } from "./attachment-lightbox-parts";
 import { createLightbox, type LightboxItem, type LightboxProps } from "./attachment-lightbox-state";
 
@@ -28,7 +29,10 @@ export function AttachmentLightbox(props: LightboxProps) {
             size="fit"
             panelClass="agent-attachment-lightbox__panel agent-attachment-lightbox__panel--fit"
             onClose={props.onClose}
-            ariaLabel={`${s.kind() === "image" ? "Image" : "File"} ${s.item()?.number}: ${s.item()?.name}`}
+            ariaLabel={t(s.kind() === "image" ? "attachmentLightbox.imageLabel" : "attachmentLightbox.fileLabel", {
+                number: String(s.item()?.number),
+                name: String(s.item()?.name),
+            })}
             initialFocus={() => s.dialog() ?? null}
         >
             <div

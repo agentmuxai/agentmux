@@ -621,6 +621,7 @@ pub(crate) async fn restore_at_launch(state: &AppState) -> Result<Option<Restore
                         super::session_closed::restore_closed(state, &own, &main.0, &shown).await;
                     }
                 }
+                super::session_closed::list_orphaned(store, &main.0);
                 return Ok(Some(Restored { main, loaded: record, from }));
             }
             Ok(None) => tracing::warn!(copy = ?from, "user_workspace: nothing came back from a saved copy"),
@@ -630,6 +631,8 @@ pub(crate) async fn restore_at_launch(state: &AppState) -> Result<Option<Restore
             }
         }
     }
+    // Nothing restored: the default seed follows. Workspaces with tabs and no window still come back as closed windows.
+    super::session_closed::list_orphaned(store, "");
     match first_err {
         Some(e) => Err(e),
         None => Ok(None),

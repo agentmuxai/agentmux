@@ -7,6 +7,7 @@ import { Show, type Accessor, type JSX } from "solid-js";
 import { MessagesUnreadChip } from "@/app/block/MessagesUnreadChip";
 import { UnseenTurnsDot } from "@/app/block/UnseenTurnsDot";
 import { Tag } from "@/app/element/ui/Tag";
+import { t } from "@/app/i18n/i18n";
 import { tip } from "@/app/element/tip";
 import { HeldTaskChip } from "@/app/view/kanban/kanban-held";
 import { formatCompactNumber } from "@/util/format-count";
@@ -18,7 +19,7 @@ import { highlightWords } from "./swarm-filter-state";
 import { lastActiveTitle } from "./swarm-last-active";
 import type { LongRunningToolRow } from "./swarm-longrunning";
 import type { AgentTreeNode, SwarmViewModel } from "./swarm-model";
-import { LOCAL_PROVIDER_UNKNOWN, SwarmProviderIcon } from "./swarm-provider-icon";
+import { localProviderUnknown, SwarmProviderIcon } from "./swarm-provider-icon";
 import { SpendChip } from "@/app/view/agent/components/SpendChip";
 import { BuildSlotNote, LongToolNote, RowStateNotes, UnavailableChip } from "./swarm-row-notes";
 import { RegistrationBadge, type RegistrationFlag } from "./swarm-row-registration";
@@ -96,7 +97,7 @@ export function AgentCardHead(props: AgentCardHeadProps): JSX.Element {
                 />
             </Show>
             <span class="swarm-agent-icon">
-                <SwarmProviderIcon provider={node().agentProvider} meta={blockMeta()} unknownTitle={LOCAL_PROVIDER_UNKNOWN} />
+                <SwarmProviderIcon provider={node().agentProvider} meta={blockMeta()} unknownTitle={localProviderUnknown()} />
             </span>
             <span class="swarm-agent-label">
                 <Highlight text={node().agentName} words={highlightWords(model, "name")} />
@@ -106,8 +107,8 @@ export function AgentCardHead(props: AgentCardHeadProps): JSX.Element {
                 mark My Agents puts on its row; a click on the row opens its pane. */}
             <Show when={isParked()}>
                 <span class="swarm-nopane-slot">
-                    <Tag tone="ok" title="Running with no pane. Click to open.">
-                        No pane
+                    <Tag tone="ok" title={t("swarm.card.noPaneTip")}>
+                        {t("swarm.card.noPane")}
                     </Tag>
                 </span>
             </Show>

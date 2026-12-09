@@ -240,7 +240,6 @@
 111 crates/srv/src/server/service/tear_off.rs::handle_tear_off_block
 107 crates/srv/src/server/ui_handlers.rs::handle_host_browser_popup
 120 crates/srv/src/server/vault_rotate.rs::handle_vault_rotate
-111 crates/srv/src/server/widget_agent_handlers.rs::handle_widgets_install
 104 crates/srv/src/server/work_queue.rs::enqueue_core
 198 crates/srv/src/srv_ipc/server.rs::handle_connection
 213 frontend/app-init.ts::initAppInner
@@ -330,7 +329,7 @@
 101 frontend/app/view/browser/browser-profile-menu.tsx::BrowserProfileButton
 139 frontend/app/view/browser/use-browser-auth.ts::useBrowserAuth
 367 frontend/app/view/browser/use-pane-rect-sync.ts::usePaneRectSync
-118 frontend/app/view/bundle/components/BundleImportConfirmModal.tsx::BundleImportConfirmModalPanel
+108 frontend/app/view/bundle/components/BundleImportConfirmModal.tsx::BundleImportConfirmModalPanel
 282 frontend/app/view/editor/editor-model.ts::EditorViewModel::constructor
 118 frontend/app/view/global-bundle/GlobalMemoryFullView.tsx::EntryView
 143 frontend/app/view/memory-editor/MemoryHistory.tsx::MemoryHistory
