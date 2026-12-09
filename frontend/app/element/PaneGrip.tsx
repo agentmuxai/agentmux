@@ -11,6 +11,7 @@
  * See docs/specs/SPEC_DRAG_SPACE_AFFORDANCE_2026_10_13.md §5.2, §5.8.
  */
 
+import { t } from "@/app/i18n/i18n";
 import type { JSX } from "solid-js";
 import { GripDots } from "./GripDots";
 import "./PaneGrip.scss";
@@ -50,9 +51,9 @@ export const PaneGrip = (props: {
         classList={{ "pane-grip--no-drag": !!props.dragDisabled }}
         role="button"
         tabIndex={0}
-        aria-label={props.dragDisabled ? "Pane actions" : "Move pane / pane actions"}
+        aria-label={props.dragDisabled ? t("paneGrip.actions") : t("paneGrip.moveOrActions")}
         aria-haspopup="menu"
-        {...tip(props.dragDisabled ? "Pane actions" : "Drag to move this pane. Click for pane actions.")}
+        {...tip(props.dragDisabled ? t("paneGrip.actions") : t("paneGrip.dragTip"))}
         onPointerDown={(e) => {
             gripPress = { x: e.screenX, y: e.screenY };
         }}

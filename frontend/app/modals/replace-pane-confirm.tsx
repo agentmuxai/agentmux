@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { ConfirmModal } from "@/app/element/confirm-modal";
 import type { PaneRequestProps } from "@/app/store/pane-requests";
 import type { JSX } from "solid-js";
@@ -14,9 +15,9 @@ export function ReplacePaneConfirm(props: { onConfirm: () => void } & PaneReques
         <ConfirmModal
             open={true}
             scope="pane"
-            title="Replace this pane with Shortcuts?"
-            description="What's in this pane closes. Pick a new pane type from Shortcuts."
-            confirmLabel="Replace"
+            title={t("replacePane.title")}
+            description={t("replacePane.description")}
+            confirmLabel={t("replacePane.confirm")}
             destructive
             onConfirm={() => {
                 props.close();

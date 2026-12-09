@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { writeText as clipboardWriteText } from "@/util/clipboard";
 import { cn } from "@/util/util";
 import { Button } from "@/element/ui";
@@ -49,10 +50,10 @@ export function TableBlock(props: TableBlockProps): JSX.Element {
                 )}
                 style={{ "--ui-bg": "var(--color-panel)", ...(copied() ? { "--ui-fg": "var(--success-text-color)" } : {}) }}
                 onClick={handleCopy}
-                title="Copy as CSV"
+                title={t("tableBlock.copyCsv")}
             >
                 <Show when={copied()} fallback="CSV">
-                    ✓ copied
+                    {t("tableBlock.copied")}
                 </Show>
             </Button>
             <table ref={tableRef} class={cn("w-full border-collapse", props.class)}>

@@ -22,6 +22,7 @@
  * Spec: docs/specs/SPEC_PANE_TAB_STRIP_AGENT_TERMINAL_2026_07_20.md §3.1.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { landedTab, markLanded } from "./pane-tab-landing";
 export { LANDING_BOUNCE_MS } from "./pane-tab-landing";
 import { createEffect, For, on, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
@@ -349,11 +350,11 @@ function StripTabs<T>(props: { strip: PaneTabStripProps<T> }): JSX.Element {
 function AddButton<T>(props: { strip: PaneTabStripProps<T> }): JSX.Element {
     const p = props.strip;
     return (
-        <Tooltip divClassName="pane-tab-strip-add-tip" content={p.addTitle ?? "New tab"} delayMs={0}>
+        <Tooltip divClassName="pane-tab-strip-add-tip" content={p.addTitle ?? t("paneTabStrip.newTab")} delayMs={0}>
             <button
                 type="button"
                 class={`pane-tab-strip-add${p.addLabel ? " pane-tab-strip-add-labeled" : ""}`}
-                aria-label={p.addLabel ?? p.addTitle ?? "New tab"}
+                aria-label={p.addLabel ?? p.addTitle ?? t("paneTabStrip.newTab")}
                 onClick={(e) => p.onAdd!(e)}
             >
                 {/* Drawn, not a "+" character: a glyph is centred by its
@@ -567,7 +568,7 @@ function PillContent<T>(p: PillContentProps<T>): JSX.Element {
             </Show>
             <Show when={item.selection?.isSelected(p.id())}>
                 {/* The non-colour cue for "selected"; the label is what a screen reader reads. */}
-                <span class="pane-tab-selected-mark" role="img" aria-label="Selected">
+                <span class="pane-tab-selected-mark" role="img" aria-label={t("paneTabStrip.selected")}>
                     <i class="fa-solid fa-circle-check" aria-hidden="true" />
                 </span>
             </Show>
@@ -584,8 +585,8 @@ function PillContent<T>(p: PillContentProps<T>): JSX.Element {
                     size="tab"
                     class="pane-tab-close"
                     tooltip={false}
-                    {...tip(p.closing() ? "Closing…" : p.attention() ? "Close (unsaved changes)" : "Close")}
-                    label={p.closing() ? "Closing tab" : "Close tab"}
+                    {...tip(p.closing() ? t("paneTabStrip.closing") : p.attention() ? t("paneTabStrip.closeUnsaved") : t("paneTabStrip.close"))}
+                    label={p.closing() ? t("paneTabStrip.closingTab") : t("paneTabStrip.closeTab")}
                     busy={p.closing()}
                     onClick={p.onCloseClick}
                 />
