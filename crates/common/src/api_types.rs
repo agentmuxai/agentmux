@@ -507,20 +507,29 @@ pub struct InjectRequest {
     /// an answer to a message that asked for none. Not part of any signature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_reply_to: Option<String>,
-    /// What the message is (`Message` `kind`): `work`, `question`, `info`, `status` or `result`. The sender's srv fills it
-    /// when absent and refuses any other value. Carried in a Jekt v2 envelope; not part of any other signature.
+    /// What the sender asked of the message beyond its words (`Message` `kind`, `reply_within`, `expires_in`, `task`,
+    /// `thread`); absent when it asked for none. Boxed so a request that carries none stays small.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms: Option<Box<MessageTerms>>,
+}
+
+/// What a sending agent asked of a message beyond its words (Jekt v2 draft, section 7.5): the sender's srv fills what is left
+/// out and refuses what the draft does not allow (`jekt_v2::settle`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageTerms {
+    /// `work`, `question`, `info`, `status` or `result`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    /// Seconds from sending by which a reply is wanted (`Message` `reply_within`); only with `reply: "required"`.
+    /// Seconds from sending by which a reply is wanted; only with `reply: "required"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_within: Option<u64>,
-    /// Seconds from sending after which the message must not be delivered (`Message` `expires_in`); at most seven days.
+    /// Seconds from sending after which the message must not be delivered; at most seven days.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_in: Option<u64>,
-    /// The task the message is about (`Message` `task`).
+    /// The task the message is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
-    /// The thread the message belongs to (`Message` `thread`).
+    /// The thread the message belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
 }

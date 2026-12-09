@@ -60,13 +60,14 @@ pub struct Terms<'a> {
 
 impl<'a> Terms<'a> {
     pub fn of(req: &'a crate::backend::reactive::types::InjectionRequest) -> Terms<'a> {
+        let asked = req.terms.as_deref();
         Terms {
-            kind: req.kind.as_deref(),
+            kind: asked.and_then(|t| t.kind.as_deref()),
             reply: req.reply.as_deref(),
-            reply_within: req.reply_within,
-            expires_in: req.expires_in,
-            task: req.task.as_deref(),
-            thread: req.thread.as_deref(),
+            reply_within: asked.and_then(|t| t.reply_within),
+            expires_in: asked.and_then(|t| t.expires_in),
+            task: asked.and_then(|t| t.task.as_deref()),
+            thread: asked.and_then(|t| t.thread.as_deref()),
         }
     }
 }

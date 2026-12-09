@@ -31,6 +31,18 @@ fn text_arg(arguments: &Value, name: &str, max: usize) -> Option<String> {
     (!text.is_empty()).then(|| text.chars().take(max + 1).collect())
 }
 
+/// The `kind`, `reply_within`, `expires_in`, `task` and `thread` of a send, when it names any.
+fn terms_arg(arguments: &Value) -> Option<Box<agentmux_common::api_types::MessageTerms>> {
+    let terms = agentmux_common::api_types::MessageTerms {
+        kind: kind_arg(arguments),
+        reply_within: seconds_arg(arguments, "reply_within"),
+        expires_in: seconds_arg(arguments, "expires_in"),
+        task: text_arg(arguments, "task", 64),
+        thread: text_arg(arguments, "thread", 64),
+    };
+    (terms != Default::default()).then(|| Box::new(terms))
+}
+
 /// A whole number of seconds (`reply_within`, `expires_in`); any other value is left out.
 fn seconds_arg(arguments: &Value, name: &str) -> Option<u64> {
     arguments.get(name)?.as_u64()
@@ -98,11 +110,7 @@ async fn run_send_message(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
     req.priority = urgent_priority(arguments);
     req.reply = reply_arg(arguments);
     req.in_reply_to = in_reply_to_arg(arguments);
-    req.kind = kind_arg(arguments);
-    req.reply_within = seconds_arg(arguments, "reply_within");
-    req.expires_in = seconds_arg(arguments, "expires_in");
-    req.task = text_arg(arguments, "task", 64);
-    req.thread = text_arg(arguments, "thread", 64);
+    req.terms = terms_arg(arguments);
 
     let resp = client
         .post(&url)
@@ -704,6 +712,8 @@ mod urgent_tests {
         assert_eq!(super::seconds_arg(&terms, "expires_in"), None, "a fraction is not a number of seconds");
         assert_eq!(super::text_arg(&terms, "task", 64), Some("#49653".to_string()));
         assert_eq!(super::text_arg(&terms, "thread", 64), None);
+        assert_eq!(super::terms_arg(&json!({ "message": "hi" })), None, "no terms named, none carried");
+        assert_eq!(super::terms_arg(&terms).unwrap().reply_within, Some(300));
         assert_eq!(super::text_arg(&json!({ "task": "t".repeat(500) }), "task", 64).unwrap().chars().count(), 65);
         assert_eq!(reply_arg(&json!({})), None);
         assert_eq!(in_reply_to_arg(&json!({ "in_reply_to": " m-1 " })), Some("m-1".to_string()));

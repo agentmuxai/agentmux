@@ -176,21 +176,10 @@ pub struct InjectionRequest {
     /// The MSGID this message answers; a reply to a `reply: none` message is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_reply_to: Option<String>,
-    /// `work`, `question`, `info`, `status` or `result` (`Message` `kind`); filled by the sender's srv (`jekt_v2::settle`).
+    /// What the sender asked of the message beyond its words (kind, reply-by, lifetime, task, thread), settled by the sender's
+    /// srv (`jekt_v2::settle`). Boxed: it is mostly absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<String>,
-    /// Seconds from sending by which a reply is wanted; only with `reply: required`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reply_within: Option<u64>,
-    /// Seconds from sending after which the message is not delivered; at most seven days.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expires_in: Option<u64>,
-    /// The task the message is about.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task: Option<String>,
-    /// The thread the message belongs to.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thread: Option<String>,
+    pub terms: Option<Box<agentmux_common::api_types::MessageTerms>>,
     /// Sensitivity tier declared by the sender. When absent, defaults to `Coord`.
     /// The handler may escalate to `Sensitive` based on keyword scanning.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_tier")]

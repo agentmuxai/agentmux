@@ -45,19 +45,20 @@ pub(super) fn settle_terms(auth_via: super::auth::ReactiveAuthVia, req: &mut Inj
 
 /// Whether `req` asks a question that needs an answer: such a message may be sent in reply to one that wanted no reply (draft 7.3 item 1).
 pub(super) fn needs_an_answer(req: &InjectionRequest) -> bool {
-    req.kind.as_deref() == Some("question") && req.reply.as_deref() == Some("required")
+    req.terms.as_deref().and_then(|t| t.kind.as_deref()) == Some("question") && req.reply.as_deref() == Some("required")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agentmux_common::api_types::MessageTerms;
 
     fn request(kind: Option<&str>, reply: Option<&str>) -> InjectionRequest {
         InjectionRequest {
             target_agent: "jack-target".into(),
             source_agent: Some("jack-sender".into()),
             delivery_tier: Some("host".into()),
-            kind: kind.map(str::to_string),
+            terms: kind.map(|k| Box::new(MessageTerms { kind: Some(k.to_string()), ..Default::default() })),
             reply: reply.map(str::to_string),
             ..Default::default()
         }
@@ -81,10 +82,10 @@ mod tests {
     #[test]
     fn a_message_breaking_a_rule_is_refused_with_the_reason() {
         let mut bad = request(Some("info"), None);
-        bad.reply_within = Some(30);
+        bad.terms.as_mut().unwrap().reply_within = Some(30);
         assert!(apply(&mut bad).unwrap_err().contains("reply_within"));
         let mut long = request(None, None);
-        long.expires_in = Some(crate::backend::jekt_v2::MAX_LIFETIME_SECS + 1);
+        long.terms = Some(Box::new(MessageTerms { expires_in: Some(crate::backend::jekt_v2::MAX_LIFETIME_SECS + 1), ..Default::default() }));
         assert!(apply(&mut long).is_err());
     }
 
