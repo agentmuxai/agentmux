@@ -13,6 +13,7 @@
 import { Show, type JSX } from "solid-js";
 
 import { CloseButton } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 
 import { AgentStrip, BoardArea, KanbanToolbar, OpenDrawer } from "./kanban-section-parts";
 import { placedProps, withKanbanPlace } from "./kanban-place";
@@ -38,7 +39,7 @@ export const KanbanSection = (props: SectionProps): JSX.Element => {
                     {(e) => (
                         <div class="warden-manager-error kanban-error" role="alert">
                             {e()}
-                            <CloseButton label="Dismiss" onClick={() => s.model.dismissError()} />
+                            <CloseButton label={t("kanban.prs.dismiss")} onClick={() => s.model.dismissError()} />
                         </div>
                     )}
                 </Show>

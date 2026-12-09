@@ -12,6 +12,7 @@ import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from 
 import { Button, CloseButton, MenuTrigger, Pill, TextInput, type MenuEntry } from "@/app/element/ui";
 import { tip } from "@/app/element/tip";
 import { useTick } from "@/app/hook/useTick";
+import { t } from "@/app/i18n/i18n";
 
 import { secondsLeft, tierOf } from "./kanban-boards";
 import type { KanbanSectionState } from "./kanban-section-state";
@@ -26,15 +27,15 @@ export function agentChoices(running: readonly string[], named: readonly string[
 export function agentEntries(choices: readonly string[], seen: readonly string[], onChange: (agents: string[]) => void): MenuEntry[] {
     const toggle = (name: string) => onChange(seen.includes(name) ? seen.filter((n) => n !== name) : [...seen, name]);
     return [
-        { label: "All agents", type: "radio", checked: seen.length === 0, onSelect: () => onChange([]) },
+        { label: t("kanbanBoard.boards.allAgents"), type: "radio", checked: seen.length === 0, onSelect: () => onChange([]) },
         { label: "", divider: true },
         ...choices.map((name) => ({ label: name, type: "checkbox" as const, checked: seen.includes(name), onSelect: () => toggle(name) })),
     ];
 }
 
 function agentsWords(seen: readonly string[]): string {
-    if (seen.length === 0) return "All agents";
-    return seen.length <= 2 ? seen.join(", ") : `${seen.length} agents`;
+    if (seen.length === 0) return t("kanbanBoard.boards.allAgents");
+    return seen.length <= 2 ? seen.join(", ") : t("kanbanBoard.boards.nAgents", { n: seen.length });
 }
 
 function BoardRow(props: { s: KanbanSectionState; b: KanbanBoardInfo; now: number }): JSX.Element {
@@ -56,37 +57,37 @@ function BoardRow(props: { s: KanbanSectionState; b: KanbanBoardInfo; now: numbe
             <div class="kanban-boards__main">
                 <TextInput
                     density="compact"
-                    aria-label={`Name of board ${b.slug}`}
+                    aria-label={t("kanbanBoard.boards.nameOf", { slug: b.slug })}
                     value={name()}
                     onInput={(e) => setName(e.currentTarget.value)}
                     onBlur={rename}
                     onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
                 />
-                <code class="kanban-boards__slug" {...tip("What a ref says: slug#number")}>{b.slug}#</code>
+                <code class="kanban-boards__slug" {...tip(t("kanbanBoard.boards.refTip"))}>{b.slug}#</code>
                 <Show when={b.default}>
-                    <Pill tone="accent">default</Pill>
+                    <Pill tone="accent">{t("kanbanBoard.picker.default")}</Pill>
                 </Show>
                 <Show when={b.archived}>
-                    <Pill>archived</Pill>
+                    <Pill>{t("kanbanBoard.boards.archived")}</Pill>
                 </Show>
                 <span class="kanban-boards__count" {...tip(tierOf(b.tier).label)}>
-                    {b.open} open · {b.total} in all
+                    {t("kanbanBoard.boards.counts", { open: String(b.open), total: String(b.total) })}
                 </span>
             </div>
             <div class="kanban-boards__actions">
-                <MenuTrigger items={agentEntries(choices(), b.agents, (agents) => void act("board_edit", { agents }))} aria-label={`Agents that see ${b.name}`}>
-                    <Button density="compact" tone="quiet" icon="user-group" {...tip("Which agents see this board")}>
+                <MenuTrigger items={agentEntries(choices(), b.agents, (agents) => void act("board_edit", { agents }))} aria-label={t("kanbanBoard.boards.agentsSee", { name: b.name })}>
+                    <Button density="compact" tone="quiet" icon="user-group" {...tip(t("kanbanBoard.boards.whichAgents"))}>
                         {agentsWords(b.agents)}
                     </Button>
                 </MenuTrigger>
                 <Show when={!b.default && !b.archived}>
                     <Button density="compact" tone="quiet" onClick={() => act("board_default")}>
-                        Make default
+                        {t("kanbanBoard.boards.makeDefault")}
                     </Button>
                 </Show>
                 <Show when={!b.default}>
                     <Button density="compact" tone="quiet" onClick={() => act(b.archived ? "board_unarchive" : "board_archive")}>
-                        {b.archived ? "Unarchive" : "Archive"}
+                        {b.archived ? t("kanbanBoard.boards.unarchive") : t("kanbanBoard.boards.archive")}
                     </Button>
                 </Show>
                 <Show when={b.archived && !b.default && !b.pending_delete_at}>
@@ -94,15 +95,17 @@ function BoardRow(props: { s: KanbanSectionState; b: KanbanBoardInfo; now: numbe
                         density="compact"
                         tone="danger"
                         icon="trash"
-                        {...tip(b.total > 0 ? `Deletes the board and its ${b.total} task(s), after a 15 second countdown you can stop` : "Deletes the board")}
+                        {...tip(
+                            b.total > 0 ? t("kanbanBoard.boards.deleteTasksTip", { n: String(b.total) }) : t("kanbanBoard.boards.deleteTip")
+                        )}
                         onClick={() => act("board_delete")}
                     >
-                        Delete
+                        {t("kanbanBoard.boards.delete")}
                     </Button>
                 </Show>
                 <Show when={b.pending_delete_at}>
                     <Button density="compact" tone="accent" icon="rotate-left" onClick={() => act("board_cancel_delete")}>
-                        Keep it ({left()} s)
+                        {t("kanbanBoard.boards.keepIt", { s: left() })}
                     </Button>
                 </Show>
             </div>
@@ -130,17 +133,17 @@ function NewBoard(props: { s: KanbanSectionState }): JSX.Element {
         <form class="kanban-boards__new" onSubmit={(e) => void submit(e)}>
             <TextInput
                 density="compact"
-                placeholder="New board's name"
-                aria-label="New board's name"
+                placeholder={t("kanbanBoard.boards.newName")}
+                aria-label={t("kanbanBoard.boards.newName")}
                 value={name()}
                 onInput={(e) => setName(e.currentTarget.value)}
                 autofocus={s.managing() === "new"}
             />
-            <span class="kanban-boards__share" {...tip("Sharing a board with your other machines comes with sync")}>
+            <span class="kanban-boards__share" {...tip(t("kanbanBoard.boards.shareTip"))}>
                 {tierOf("local").label}
             </span>
             <Button type="submit" density="compact" tone="accent" icon="plus" busy={busy()} disabled={!name().trim()}>
-                Create board
+                {t("kanbanBoard.boards.create")}
             </Button>
         </form>
     );
@@ -151,10 +154,10 @@ export function KanbanBoardsPanel(props: { s: KanbanSectionState }): JSX.Element
     const tick = useTick(1000);
     const now = createMemo(() => (tick(), Date.now()));
     return (
-        <section class="kanban-boards" aria-label="Boards">
+        <section class="kanban-boards" aria-label={t("kanbanBoard.picker.boards")}>
             <div class="kanban-boards__head">
-                <strong>Boards</strong>
-                <CloseButton label="Close" onClick={() => s.setManaging(false)} />
+                <strong>{t("kanbanBoard.picker.boards")}</strong>
+                <CloseButton label={t("kanbanBoard.boards.close")} onClick={() => s.setManaging(false)} />
             </div>
             <ul class="kanban-boards__list">
                 <For each={s.boards()}>{(b) => <BoardRow s={s} b={b} now={now()} />}</For>

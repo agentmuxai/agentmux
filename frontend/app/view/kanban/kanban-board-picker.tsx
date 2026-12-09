@@ -19,7 +19,7 @@ import type { KanbanBoardInfo } from "./kanban-types";
 
 function needsPill(n: number): JSX.Element | undefined {
     return n > 0 ? (
-        <Pill tone="warn" title={`${n} waiting for you on this board`}>
+        <Pill tone="warn" title={tr("kanbanBoard.picker.needsHere", { n })}>
             {n}
         </Pill>
     ) : undefined;
@@ -32,7 +32,7 @@ function boardEntry(b: KanbanBoardInfo, selected: string, needs: number, onSelec
         icon: tierOf(b.tier).icon,
         type: "radio",
         checked: b.slug === selected,
-        sublabel: b.default ? "default" : undefined,
+        sublabel: b.default ? tr("kanbanBoard.picker.default") : undefined,
         trailing: needsPill(needs),
         onSelect,
         testId: `kanban-board-${b.slug}`,
@@ -45,13 +45,13 @@ export function pickerEntries(s: KanbanSectionState): MenuEntry[] {
     const archived = s.boards().filter((b) => b.archived);
     const entries: MenuEntry[] = live.map((b) => boardEntry(b, s.selectedSlug(), s.needsOn()[b.slug] ?? 0, () => s.selectBoard(b.slug)));
     entries.push({ label: "", divider: true });
-    entries.push({ label: "New board", icon: "plus", onSelect: () => s.setManaging("new"), testId: "kanban-board-new" });
-    entries.push({ label: "Manage boards…", icon: "gear", onSelect: () => s.setManaging("manage"), testId: "kanban-board-manage" });
+    entries.push({ label: tr("kanbanBoard.picker.newBoard"), icon: "plus", onSelect: () => s.setManaging("new"), testId: "kanban-board-new" });
+    entries.push({ label: tr("kanbanBoard.picker.manage"), icon: "gear", onSelect: () => s.setManaging("manage"), testId: "kanban-board-manage" });
     entries.push({ label: tr("kanban.prs.unmatchedMenu"), icon: "code-pull-request", onSelect: () => s.setManaging("prs"), testId: "kanban-board-unmatched-prs" });
     if (archived.length > 0) {
         entries.push({ label: "", divider: true });
         entries.push({
-            label: `Archived (${archived.length})`,
+            label: tr("kanbanBoard.picker.archived", { n: archived.length }),
             icon: "box-archive",
             submenu: archived.map((b) => boardEntry(b, s.selectedSlug(), s.needsOn()[b.slug] ?? 0, () => s.selectBoard(b.slug))),
         });
@@ -63,20 +63,20 @@ export function pickerEntries(s: KanbanSectionState): MenuEntry[] {
 export function moveEntries(boards: readonly KanbanBoardInfo[], from: string, onMove: (b: KanbanBoardInfo) => void): MenuEntry[] {
     return boards
         .filter((b) => !b.archived && b.slug !== from)
-        .map((b) => ({ label: b.name, icon: tierOf(b.tier).icon, sublabel: b.default ? "default" : undefined, onSelect: () => onMove(b) }));
+        .map((b) => ({ label: b.name, icon: tierOf(b.tier).icon, sublabel: b.default ? tr("kanbanBoard.picker.default") : undefined, onSelect: () => onMove(b) }));
 }
 
 export function KanbanBoardPicker(props: { s: KanbanSectionState }): JSX.Element {
     const s = props.s;
     return (
         <Show when={s.boards().length > 0}>
-            <MenuTrigger items={pickerEntries(s)} aria-label="Boards" placement="bottom-start" testId="kanban-board-menu">
+            <MenuTrigger items={pickerEntries(s)} aria-label={tr("kanbanBoard.picker.boards")} placement="bottom-start" testId="kanban-board-menu">
                 <Button
                     density="compact"
                     icon={tierOf(s.selectedInfo()?.tier ?? "local").icon}
                     class="kanban-board-picker"
-                    aria-label={`Board: ${s.selectedInfo()?.name ?? ""}`}
-                    title={`Board: ${s.selectedInfo()?.name ?? ""} (${tierOf(s.selectedInfo()?.tier ?? "local").label})`}
+                    aria-label={tr("kanbanBoard.picker.board", { name: s.selectedInfo()?.name ?? "" })}
+                    title={tr("kanbanBoard.picker.boardTier", { name: s.selectedInfo()?.name ?? "", tier: tierOf(s.selectedInfo()?.tier ?? "local").label })}
                     data-testid="kanban-board-picker"
                 >
                     <span class="kanban-board-picker__name">{s.selectedInfo()?.name}</span>
