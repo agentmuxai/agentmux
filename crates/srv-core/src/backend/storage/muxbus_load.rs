@@ -313,7 +313,8 @@ impl Store {
         if legacy.has_tokens() {
             return Ok(self.adopt_plaintext_columns(&ns, allow_migration, &legacy));
         }
-        if ns != GLOBAL_KEYCHAIN_NS {
+        // Never for another gateway: the host-wide set is production's, and another gateway is not offered it.
+        if ns != GLOBAL_KEYCHAIN_NS && crate::muxbus::gateway::sign_in_scope().is_none() {
             if let Some(tokens) = adopt_host_wide_session(&ns, user_sub, allow_migration)? {
                 return Ok(tokens);
             }

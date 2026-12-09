@@ -54,10 +54,7 @@ const RELAY_TIMEOUT_SECS: u64 = 10;
 /// resolution and two copies of "where is the cloud" is exactly the drift this
 /// report set out to remove.
 pub fn rest_base_url() -> String {
-    std::env::var("AGENTMUX_MUXBUS_REST_URL")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| crate::muxbus::cloud_subscriber::MUXBUS_REST_URL.to_string())
+    crate::muxbus::gateway::rest_base_url()
 }
 
 /// What the desktop's relay calls send as `User-Agent`, so the relay can tell

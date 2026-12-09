@@ -1290,6 +1290,7 @@ declare global {
         "network:remote_ops"?: boolean;
         "jekt:tokenless_sends"?: boolean;
         "cloud:publishpresence"?: boolean;
+        "cloud:gateway"?: string;
         "swarm:sharesummaries"?: boolean;
         "voice:enabled"?: boolean;
         "voice:engine"?: string;

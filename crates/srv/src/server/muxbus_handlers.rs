@@ -191,7 +191,7 @@ fn cloud_config(discovered: Option<crate::muxbus::discovery::CloudSettings>, res
         None => MuxBusCloudConfigResp {
             source: MuxBusCloudConfigSource::Default,
             api: rest_base,
-            ws: crate::muxbus::cloud_subscriber::MUXBUS_WS_URL.to_string(),
+            ws: crate::muxbus::discovery::fallback_ws_url(),
             console: String::new(),
             cognito_domain: String::new(),
             client_id: String::new(),
