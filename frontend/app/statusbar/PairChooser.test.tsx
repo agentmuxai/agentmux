@@ -34,11 +34,13 @@ const PAT: Pairing = {
     shared_with_me: [],
 };
 
-function chooser(opts: { peers?: Partial<LanInstance>[]; pairings?: Pairing[]; mobile?: boolean; computers?: boolean } = {}) {
+function chooser(opts: { peers?: Partial<LanInstance>[]; pairings?: Pairing[]; mobile?: boolean; computers?: boolean; list?: "pending" | "fails" } = {}) {
     const list: PairingList = { me: ME, sessions: [], pairings: opts.pairings ?? [], refusals: [], legacy: [] };
     const calls: PairingAction[] = [];
     const act = vi.fn(async (args: PairingAction) => {
         calls.push(args);
+        if (args.action === "list" && opts.list === "pending") return new Promise(() => {});
+        if (args.action === "list" && opts.list === "fails") throw new Error("srv is down");
         return args.action === "list" ? list : {};
     });
     const pairing = opts.computers === false ? undefined : createPairingState(act, false);
@@ -87,6 +89,22 @@ describe("the Pair block", () => {
         expect(screen.getAllByTestId("lan-pair-askable")).toHaveLength(1);
         fireEvent.click(screen.getByRole("button", { name: "Pair with newbox" }));
         await waitFor(() => expect(calls.find((c) => c.action === "ask")).toMatchObject({ install_id: "amx-new" }));
+    });
+
+    it("offers no Pair button, and does not say the network is empty, before the list of pairings has been read", async () => {
+        chooser({ peers: [NEW_BOX, { install_id: "amx-pat", hostname: "pats-laptop", address: "192.0.2.5" }], pairings: [PAT], list: "pending" });
+        fireEvent.click(await screen.findByRole("button", { name: "Pair a computer" }));
+        expect(screen.queryByTestId("lan-pair-askable")).toBeNull();
+        expect(screen.queryByTestId("lan-pair-none")).toBeNull();
+        expect(screen.getByTestId("pair-choice-computer").hasAttribute("data-waiting")).toBe(false);
+    });
+
+    it("offers no Pair button, and says it is unavailable, when the list of pairings cannot be read", async () => {
+        chooser({ peers: [NEW_BOX], list: "fails" });
+        fireEvent.click(await screen.findByRole("button", { name: "Pair a computer" }));
+        expect((await screen.findByRole("alert")).textContent).toContain("not available");
+        expect(screen.queryByTestId("lan-pair-askable")).toBeNull();
+        expect(screen.queryByTestId("lan-pair-none")).toBeNull();
     });
 
     it("says so when no other computer is on the network", async () => {

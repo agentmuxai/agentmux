@@ -19,9 +19,18 @@ export function askableNow(state: PairingState | undefined, peers: () => readonl
 }
 
 export function AskRows(props: { state: PairingState; actor: PairingActor; peers: () => readonly LanInstance[]; onAsked: () => void }): JSX.Element {
-    const peers = createMemo(() => askable(props.peers(), props.state.list()));
+    // Only from a list that was read: before the first answer, or after a failed one, the list is empty and every paired computer would look askable.
+    const peers = createMemo(() => askableNow(props.state, props.peers));
+    const known = () => props.state.loaded() && !props.state.error();
     return (
-        <Show when={peers().length > 0} fallback={<div class="lan-pair-note" data-testid="lan-pair-none">{t("lanPairing.noneToAsk")}</div>}>
+        <Show
+            when={peers().length > 0}
+            fallback={
+                <Show when={known()}>
+                    <div class="lan-pair-note" data-testid="lan-pair-none">{t("lanPairing.noneToAsk")}</div>
+                </Show>
+            }
+        >
             <div class="lan-pair-ask-list">
                 <For each={peers()}>
                     {(peer) => (
