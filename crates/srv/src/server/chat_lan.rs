@@ -109,6 +109,9 @@ impl Change {
 /// that hold a copy are told; in a copy, the machine that keeps the conversation is asked first and the change is made here only when it took it,
 /// so the two never differ. A home that does not answer is an error to read, not a change that waits.
 pub(crate) async fn change(state: &AppState, handle: &crate::server::chat_handlers::ChatHandle, message_id: &str, change: Change) -> Result<ChatMessage, ChatError> {
+    if crate::server::chat_system::is_channel_post(state, message_id) {
+        return Err(ChatError::Forbidden("a post in a repository's channel is not edited, deleted or reacted to".to_string()));
+    }
     let me = local_person();
     let message = state.mstore.chat_message(message_id, &me)?;
     let Some(home) = state.mstore.chat_home(&message.conversation)? else {

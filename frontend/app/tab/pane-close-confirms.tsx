@@ -7,6 +7,7 @@
 // that stays tab-wide: `tab-close-confirm-modal.tsx`.)
 // docs/specs/SPEC_PANE_MODALS_NOT_WINDOW_MODALS_2026_11_02.md row 10.
 
+import { t } from "@/app/i18n/i18n";
 import { For } from "solid-js";
 import type { JSX } from "solid-js";
 
@@ -30,9 +31,9 @@ export function CloseBusyConfirm(props: { busy: BusyMember[] } & Answer): JSX.El
         <ConfirmModal
             open={true}
             scope="pane"
-            title="Close this pane?"
-            description="Closing stops these agents. A turn in progress is interrupted, and processes they started are stopped."
-            confirmLabel="Shut down"
+            title={t("paneClose.title")}
+            description={t("paneClose.busyDescription")}
+            confirmLabel={t("paneClose.shutDown")}
             destructive
             onConfirm={() => answer(true)}
             onCancel={() => answer(false)}
@@ -50,10 +51,10 @@ export function LeaveSiteConfirm(props: { leaving: LeavePrompt[] } & Answer): JS
         <ConfirmModal
             open={true}
             scope="pane"
-            title="Close this pane?"
+            title={t("paneClose.title")}
             description={describeLeave(props.leaving)}
-            confirmLabel="Close anyway"
-            cancelLabel="Keep open"
+            confirmLabel={t("paneClose.closeAnyway")}
+            cancelLabel={t("paneClose.keepOpen")}
             destructive
             onConfirm={() => answer(true)}
             onCancel={() => answer(false)}

@@ -18,6 +18,7 @@
  * Spec: docs/specs/SPEC_PANE_TAB_STRIP_COMPACT_SIZING_AND_RENAME_2026_07_22.md §3.3.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { createSignal, onMount, type JSX } from "solid-js";
 
 export interface PaneTabRenameInputProps {
@@ -57,7 +58,7 @@ export function PaneTabRenameInput(props: PaneTabRenameInputProps): JSX.Element 
     return (
         <input
             ref={inputRef}
-            class="pane-tab-label pane-tab-rename-input" aria-label="Tab name"
+            class="pane-tab-label pane-tab-rename-input" aria-label={t("paneTabRename.aria")}
             data-raw-text-field="the tab's inline rename: it takes the label's place and ends on Enter, Escape or blur, not a form field"
             type="text"
             value={value()}

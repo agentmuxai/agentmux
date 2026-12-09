@@ -29,6 +29,7 @@ import { muxbusNeedsSignInAgain } from "./muxbus-session";
 import { CloseButton } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
+import type { MuxBusGatewayStatus } from "@/types/rpc/MuxBusGatewayStatus";
 import { acceptMuxbusDelivery, type MuxBusDeliveryStatus } from "@/store/muxbus-delivery";
 import { MuxBusSignInChoices, type MuxBusIdentityProvider } from "./muxbus-sign-in-choices";
 import { MuxBusSignOutButton } from "./muxbus-sign-out";
@@ -57,6 +58,8 @@ interface MuxBusStatus {
     needsReauth: boolean;
     /** Whether cloud messages reach the agents (`@/store/muxbus-delivery`). */
     delivery?: MuxBusDeliveryStatus;
+    /** Which AgentMux Cloud gateway srv uses and what is pending (`cloud:gateway`). */
+    gateway?: MuxBusGatewayStatus;
 }
 
 const DISCONNECTED: MuxBusStatus = {

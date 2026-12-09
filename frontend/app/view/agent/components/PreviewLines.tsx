@@ -20,6 +20,7 @@ import { LinkifiedText } from "@/app/element/linkified-text";
 import "@/app/element/shiki-themed.scss";
 import clsx from "clsx";
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import { highlightDoc, type CodeToken } from "../preview-text/highlight";
 import { keepLines } from "../preview-text/keep-lines";
 import type { PreviewDoc, PreviewLine, PreviewMode } from "../preview-text/types";
@@ -125,8 +126,8 @@ export function TruncatedMarker(props: { kept: "head" | "tail" }): JSX.Element {
     return (
         <div class="agent-output-hidden-marker agent-preview-truncated">
             {props.kept === "tail"
-                ? "… earlier text cut: over a million characters"
-                : "… text cut here: over a million characters"}
+                ? t("previewLines.cutEarlier")
+                : t("previewLines.cutHere")}
         </div>
     );
 }

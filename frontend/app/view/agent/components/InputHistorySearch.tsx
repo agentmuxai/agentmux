@@ -10,6 +10,7 @@
  */
 
 import type { JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import { EntryList, SearchField, SearchFooter } from "./input-history-search-parts";
 import { createInputHistorySearch, type InputHistorySearchProps } from "./input-history-search-state";
 
@@ -17,7 +18,7 @@ export function InputHistorySearch(props: InputHistorySearchProps): JSX.Element 
     const s = createInputHistorySearch(props);
 
     return (
-        <div class="input-history-search" role="dialog" aria-label="Search what you typed to this agent">
+        <div class="input-history-search" role="dialog" aria-label={t("inputHistory.dialogLabel")}>
             <SearchField s={s} onDone={props.onDone} />
             <EntryList s={s} onDone={props.onDone} />
             <SearchFooter s={s} />
