@@ -70,20 +70,32 @@ export function agentTone(state: KanbanAgentState | undefined): StatusTone {
     }
 }
 
-const STATE_WORDS: Record<KanbanAgentState, string> = {
-    working: "working",
-    waiting: "waiting on a question",
-    idle: "idle",
-    stopped: "stopped",
-    error: "errored",
-    limited: "out of quota",
-    signed_out: "signed out",
-    gone: "closed",
-};
+function knownStateWords(state: KanbanAgentState): string | undefined {
+    switch (state) {
+        case "working":
+            return tr("kanbanBoard.agentState.working");
+        case "waiting":
+            return tr("kanbanBoard.agentState.waiting");
+        case "idle":
+            return tr("kanbanBoard.agentState.idle");
+        case "stopped":
+            return tr("kanbanBoard.agentState.stopped");
+        case "error":
+            return tr("kanbanBoard.agentState.error");
+        case "limited":
+            return tr("kanbanBoard.agentState.limited");
+        case "signed_out":
+            return tr("kanbanBoard.agentState.signedOut");
+        case "gone":
+            return tr("kanbanBoard.agentState.gone");
+        default:
+            return undefined;
+    }
+}
 
 export function agentStateWords(state: KanbanAgentState | undefined): string {
     // A state srv added that this build doesn't word yet reads as itself.
-    return state ? (STATE_WORDS[state] ?? state) : "not here";
+    return state ? (knownStateWords(state) ?? state) : tr("kanbanBoard.agentState.notHere");
 }
 
 /** An agent's name with its live state, the name in its colour when it has one. */
@@ -223,7 +235,7 @@ export function KanbanCard(props: KanbanCardProps): JSX.Element {
             style={stripe() ? { "--kanban-agent-color": stripe() } : undefined}
             role="button"
             tabindex={0}
-            aria-label={`Task ${t().card.num}: ${t().title}`}
+            aria-label={tr("kanbanBoard.card.taskLabel", { num: String(t().card.num), title: t().title })}
             onClick={open}
             onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
@@ -260,8 +272,8 @@ export function KanbanCard(props: KanbanCardProps): JSX.Element {
             </div>
             <PrFlowLine card={t().card} />
             <div class="kanban-card__foot">
-                <span>from {requestedBy(t())}</span>
-                <span {...tip("Since it last moved")}>{formatAge(Math.max(0, props.now - t().updated_at))}</span>
+                <span>{tr("kanbanBoard.card.from", { who: requestedBy(t()) })}</span>
+                <span {...tip(tr("kanbanBoard.card.sinceMoved"))}>{formatAge(Math.max(0, props.now - t().updated_at))}</span>
             </div>
         </div>
     );
@@ -324,7 +336,7 @@ function LinkPills({ s }: { s: CardState }) {
     return (
         <>
             <Show when={t().state === "held"}>
-                <Pill icon="pause">on hold</Pill>
+                <Pill icon="pause">{tr("kanbanBoard.state.held")}</Pill>
             </Show>
             <QuietPill s={s} />
             {/* Its spec: "spec #1103 · in review", then "· accepted" once it is Spec'd. */}
@@ -343,15 +355,19 @@ function LinkPills({ s }: { s: CardState }) {
             >
                 <Pill
                     icon="hourglass-half"
-                    title={`Starts after ${waitingOn(t())
-                        .filter((a) => !isResearchKind(a.kind))
-                        .map((a) => `#${a.num} ${a.title}`)
-                        .join(", ")}: nobody takes it until then`}
+                    title={tr("kanbanBoard.card.startsAfterTip", {
+                        tasks: waitingOn(t())
+                            .filter((a) => !isResearchKind(a.kind))
+                            .map((a) => `#${a.num} ${a.title}`)
+                            .join(", "),
+                    })}
                 >
-                    {`after #${waitingOn(t())
-                        .filter((a) => !isResearchKind(a.kind))
-                        .map((a) => a.num)
-                        .join(", #")}`}
+                    {tr("kanbanBoard.card.after", {
+                        nums: waitingOn(t())
+                            .filter((a) => !isResearchKind(a.kind))
+                            .map((a) => a.num)
+                            .join(", #"),
+                    })}
                 </Pill>
             </Show>
             {/* A spec's build: what accepting it unlocks. */}
@@ -359,7 +375,7 @@ function LinkPills({ s }: { s: CardState }) {
                 <For each={t().card.followers ?? []}>
                     {(f) => (
                         <Pill icon="arrow-right" title={`#${f.num} ${f.title}: ${linkWord(f)}`}>
-                            {`build #${f.num}`}
+                            {tr("kanbanBoard.card.build", { num: String(f.num) })}
                         </Pill>
                     )}
                 </For>
@@ -374,22 +390,22 @@ function StatusPills({ s }: { s: CardState }) {
     return (
         <>
             <Show when={column() === "needs" || column() === "review"}>
-                <Pill title="What this task is">{stageWord(t())}</Pill>
+                <Pill title={tr("kanbanBoard.card.whatItIs")}>{stageWord(t())}</Pill>
             </Show>
             <Show when={t().card.pr?.released_in}>
                 {(tag) => (
-                    <Pill icon="box" tone="ok" title="Shipped in this release">
+                    <Pill icon="box" tone="ok" title={tr("kanbanBoard.card.shipped")}>
                         {tag()}
                     </Pill>
                 )}
             </Show>
             <Show when={column() === "merged" && t().card.pr?.merged_at}>
-                <Pill icon="code-merge" title="Its PR merged">
-                    merged
+                <Pill icon="code-merge" title={tr("kanbanBoard.card.prMerged")}>
+                    {tr("kanbanBoard.card.merged")}
                 </Pill>
             </Show>
             <Show when={t().state === "cancelled"}>
-                <Pill icon="ban">cancelled</Pill>
+                <Pill icon="ban">{tr("kanbanBoard.state.cancelled")}</Pill>
             </Show>
         </>
     );
@@ -402,8 +418,8 @@ function FactPills({ s }: { s: CardState }) {
         <>
             <Show when={t().accepted_by}>
                 {(a) => (
-                    <Pill icon="user-check" title={`Accepted by ${a().name}.${a().said ? ` ${a().said}` : ""}`}>
-                        {`accepted by ${a().name}`}
+                    <Pill icon="user-check" title={a().said ? tr("kanbanBoard.card.acceptedSaid", { name: a().name, said: a().said }) : tr("kanbanBoard.card.acceptedBy", { name: a().name })}>
+                        {tr("kanbanBoard.card.acceptedChip", { name: a().name })}
                     </Pill>
                 )}
             </Show>
@@ -421,8 +437,8 @@ function FactPills({ s }: { s: CardState }) {
                 <PrChip card={t().card} />
             </Show>
             <Show when={t().attempts > 1}>
-                <Pill title={`Taken ${t().attempts} times; it is parked as failed after ${t().max_attempts} attempts`}>
-                    {`attempt ${t().attempts}/${t().max_attempts}`}
+                <Pill title={tr("kanbanBoard.card.attemptsTip", { n: String(t().attempts), max: String(t().max_attempts) })}>
+                    {tr("kanbanBoard.card.attempt", { n: String(t().attempts), max: String(t().max_attempts) })}
                 </Pill>
             </Show>
             <Show when={t().card.repo}>
@@ -442,7 +458,7 @@ export function UntrackedCard(props: {
     const summary = createMemo(() => {
         const m = meta() as Record<string, unknown>;
         const pick = (k: string) => (typeof m[k] === "string" ? (m[k] as string).trim() : "");
-        return pick("term:ambient_summary") || pick("term:last_prompt") || "working";
+        return pick("term:ambient_summary") || pick("term:last_prompt") || tr("kanbanBoard.agentState.working");
     });
     return (
         <div class="kanban-card kanban-card--untracked">
@@ -451,11 +467,11 @@ export function UntrackedCard(props: {
             </div>
             <div class="kanban-card__meta">
                 <AgentChip name={props.agent.name} agent={props.agent} />
-                <span class="kanban-card__untracked-label">untracked</span>
+                <span class="kanban-card__untracked-label">{tr("kanbanBoard.card.untracked")}</span>
             </div>
             <div class="kanban-card__actions">
                 <Button density="compact" icon="thumbtack" onClick={() => props.onTrack(props.agent)}>
-                    Track
+                    {tr("kanbanBoard.card.track")}
                 </Button>
                 <Button
                     density="compact"
@@ -463,7 +479,7 @@ export function UntrackedCard(props: {
                     icon="arrow-up-right-from-square"
                     onClick={() => props.onOpenAgent(props.agent)}
                 >
-                    Open
+                    {tr("kanban.drawer.open")}
                 </Button>
             </div>
         </div>

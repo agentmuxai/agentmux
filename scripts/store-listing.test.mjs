@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { applyImages, buildZip, collectAssets, crc32, packageUploads, pngSize, pricingOk, uploadExpired, validateAssets, zipName } from "./store-listing.mjs";
+import { applyImages, applyText, buildZip, collectAssets, collectText, crc32, packageUploads, pngSize, pricingOk, uploadExpired, validateAssets, zipName } from "./store-listing.mjs";
 
 /** The first 33 bytes of a PNG of the given size: signature and IHDR, which is all the script reads. */
 function png(width, height, extra = 0) {
@@ -140,6 +140,51 @@ describe("applyImages", () => {
     });
     it("names a file inside the ZIP after the listing's own key", () => {
         expect(zipName("en-us", a("Icon", "x.png"))).toBe("en-us/Icon_x.png");
+    });
+});
+
+describe("collectText", () => {
+    it("reads <language>.json and ignores the README and image folders", () => {
+        const root = tree({
+            "README.md": "x",
+            "en-us/Icon/icon.png": png(300, 300),
+            "en-us.json": JSON.stringify({ description: "  Long text.  ", shortDescription: "Short." }),
+        });
+        expect(collectText(root)).toEqual([{ language: "en-us", fields: { description: "Long text.", shortDescription: "Short." } }]);
+    });
+    it("is empty when there is no text file", () => {
+        expect(collectText(tree({ "README.md": "x" }))).toEqual([]);
+    });
+    it("refuses a field it does not set, an empty one, one that is too long and a file that is not JSON", () => {
+        expect(() => collectText(tree({ "en-us.json": JSON.stringify({ title: "x" }) }))).toThrow(/"title" is not a field this script sets/);
+        expect(() => collectText(tree({ "en-us.json": JSON.stringify({ description: " " }) }))).toThrow(/must be text that is not empty/);
+        expect(() => collectText(tree({ "en-us.json": JSON.stringify({ shortDescription: "x".repeat(1001) }) }))).toThrow(/1001 characters, the Store takes 1000/);
+        expect(() => collectText(tree({ "en-us.json": "{nope" }))).toThrow(/not JSON/);
+    });
+});
+
+describe("applyText", () => {
+    const submission = () => ({ listings: { "en-US": { baseListing: { description: "old", shortDescription: "", images: [] } } } });
+    const t = (fields, language = "en-us") => [{ language, fields }];
+
+    it("sets the text on the listing, matching the language case-insensitively, and leaves the input alone", () => {
+        const before = submission();
+        const { submission: after, lines } = applyText(before, t({ description: "new", shortDescription: "short" }));
+        expect(after.listings["en-US"].baseListing).toEqual({ description: "new", shortDescription: "short", images: [] });
+        expect(lines).toEqual(["en-US description: set (3 characters)", "en-US shortDescription: set (5 characters)"]);
+        expect(before).toEqual(submission());
+    });
+    it("leaves a text that is already the draft's", () => {
+        expect(applyText(submission(), t({ description: "old" })).lines).toEqual(["en-US description: already this text"]);
+    });
+    it("skips shortDescription when the draft's listing does not have the field, but still sets the description", () => {
+        const s = { listings: { "en-US": { baseListing: { description: "old" } } } };
+        const { submission: after, lines } = applyText(s, t({ description: "new", shortDescription: "short" }));
+        expect(after.listings["en-US"].baseListing).toEqual({ description: "new" });
+        expect(lines[1]).toMatch(/shortDescription: skipped/);
+    });
+    it("stops when the submission has no listing in that language", () => {
+        expect(() => applyText(submission(), t({ description: "x" }, "fr-fr"))).toThrow(/no "fr-fr" listing/);
     });
 });
 

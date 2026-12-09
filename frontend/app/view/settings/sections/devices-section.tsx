@@ -18,6 +18,7 @@ import { LanFirewallNotice } from "@/app/statusbar/LanFirewallNotice";
 import { settingsAtom } from "@/app/store/global";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 import { SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
+import { CLOUD_GATEWAY_SETTING, CloudGateway } from "./cloud-gateway";
 import { CLOUD_PRESENCE_SETTING, CloudPresence } from "./cloud-presence";
 import { createDevices } from "./devices-section-state";
 import { PairedDevices } from "./devices-section-parts";
@@ -73,6 +74,7 @@ export const DEVICES_SETTINGS = {
     hiddenAgents: HIDDEN_AGENTS_SETTING,
     muxbus: MUXBUS_SIGN_IN_SETTING,
     cloudPresence: CLOUD_PRESENCE_SETTING,
+    cloudGateway: CLOUD_GATEWAY_SETTING,
     pinnedSenders: PINNED_SENDERS_SETTING,
     pairedMachines: PAIRED_MACHINES_SETTING,
     publishPresence: settingEntry({
@@ -209,6 +211,8 @@ export function DevicesSection(): JSX.Element {
             <HiddenAgents />
             <SectionHeader label={DEVICES_SETTINGS.muxbus.label} />
             <MuxBusSignIn />
+            <SectionHeader label={DEVICES_SETTINGS.cloudGateway.label} />
+            <CloudGateway />
             <SectionHeader label={DEVICES_SETTINGS.cloudPresence.label} />
             <CloudPresence />
             <PairedMachinesBlock />

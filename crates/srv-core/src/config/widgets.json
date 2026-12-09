@@ -22,7 +22,7 @@
         "display:pinned": true,
         "icon": "people-group",
         "label": "Swarm",
-        "description": "Multi-agent orchestration",
+        "description": "See every agent and what it is doing",
         "blockdef": {
             "meta": {
                 "view": "swarm"

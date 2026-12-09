@@ -12,6 +12,7 @@
 import { preventUnhandled } from "@atlaskit/pragmatic-drag-and-drop/prevent-unhandled";
 import clsx from "clsx";
 import { createSignal } from "solid-js";
+import { notifyPaneReflow } from "@/app/platform/pane-anim";
 import type { JSX } from "solid-js";
 import { debounce, throttle } from "throttle-debounce";
 import { createTileLayout, type ResizeHandleComponentProps, type TileLayoutPlatform } from "./TileLayout.core";
@@ -76,6 +77,11 @@ const darwin: TileLayoutPlatform = {
     animateDelayMs: 50,
     boundsCheckRequiresTileDrag: false,
     clearDraggingWhenInactive: false,
+
+    // Native browser panes re-sample their placeholder per frame for a moment after a layout change, so a pane that
+    // only moves (a swap, a neighbour closing) follows within a frame instead of waiting for the 200 ms safety
+    // poll, which drew the page off its chrome until it ran. The same hook Linux and Windows have.
+    onLeafGeometryChange: notifyPaneReflow,
 
     beforeDragStart: () => {
         // Suppress WebKit's "drop rejected" snapback: a pane

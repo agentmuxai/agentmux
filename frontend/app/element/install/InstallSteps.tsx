@@ -11,6 +11,7 @@
  * the only signal.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { For, Show, type JSX } from "solid-js";
 
 import type { InstallStep, InstallStepStatus } from "./install-types";
@@ -24,16 +25,23 @@ const ICON: Record<InstallStepStatus, string> = {
     skipped: "–",
 };
 
-const STATUS_NAME: Record<InstallStepStatus, string> = {
-    pending: "Not started",
-    active: "In progress",
-    done: "Done",
-    failed: "Failed",
-    skipped: "Skipped",
+const statusName = (status: InstallStepStatus): string => {
+    switch (status) {
+        case "pending":
+            return t("installSteps.status.pending");
+        case "active":
+            return t("installSteps.status.active");
+        case "done":
+            return t("installSteps.status.done");
+        case "failed":
+            return t("installSteps.status.failed");
+        case "skipped":
+            return t("installSteps.status.skipped");
+    }
 };
 
 export const InstallSteps = (props: { steps: InstallStep[] }): JSX.Element => (
-    <ol class="install-steps" aria-label="Install steps">
+    <ol class="install-steps" aria-label={t("installSteps.aria")}>
         <For each={props.steps}>
             {(step) => (
                 <li
@@ -41,7 +49,7 @@ export const InstallSteps = (props: { steps: InstallStep[] }): JSX.Element => (
                     data-status={step.status}
                     aria-current={step.status === "active" ? "step" : undefined}
                 >
-                    <span class="install-step-icon" role="img" aria-label={STATUS_NAME[step.status]}>
+                    <span class="install-step-icon" role="img" aria-label={statusName(step.status)}>
                         {ICON[step.status]}
                     </span>
                     <span class="install-step-label">{step.label}</span>

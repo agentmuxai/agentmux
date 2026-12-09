@@ -14,6 +14,7 @@
  */
 
 import { type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import { For } from "solid-js/web";
 import type { SlashCommand } from "../commands/types";
 
@@ -26,7 +27,7 @@ interface SlashAutocompleteProps {
 
 export function SlashAutocomplete(props: SlashAutocompleteProps): JSX.Element {
     return (
-        <div class="slash-autocomplete" role="listbox" aria-label="Slash command suggestions">
+        <div class="slash-autocomplete" role="listbox" aria-label={t("slashAutocomplete.label")}>
             <For each={props.completions}>
                 {(cmd, idx) => (
                     <div
@@ -50,8 +51,8 @@ export function SlashAutocomplete(props: SlashAutocompleteProps): JSX.Element {
             </For>
             <div class="slash-autocomplete__hint">
                 <span>↑↓</span>
-                <span>Tab/↵ accept</span>
-                <span>Esc dismiss</span>
+                <span>{t("slashAutocomplete.accept")}</span>
+                <span>{t("slashAutocomplete.dismiss")}</span>
             </div>
         </div>
     );

@@ -7,6 +7,7 @@
 // trusted-widget warning. Shown in Settings → Widgets and in the prompt an
 // agent's install request opens, so both say exactly the same.
 
+import { t } from "@/app/i18n/i18n";
 import { For, Show, type JSX } from "solid-js";
 
 import type { WidgetKind, WidgetSignatureInfo } from "@/app/store/rpc-api/widgets";
@@ -26,8 +27,8 @@ export interface WidgetApprovalFacts {
 
 /** The prompt's Install button: "Install anyway" when the publisher's
  *  pinned key didn't sign it. */
-export function installLabel(pkg: WidgetApprovalFacts, label = "Install"): string {
-    return pkg.signature?.state === "key_changed" ? `${label} anyway` : label;
+export function installLabel(pkg: WidgetApprovalFacts, label = t("settingsWidgetApproval.install")): string {
+    return pkg.signature?.state === "key_changed" ? t("settingsWidgetApproval.anyway", { label }) : label;
 }
 
 export function WidgetApprovalDetails(props: { pkg: WidgetApprovalFacts }): JSX.Element {
@@ -35,10 +36,10 @@ export function WidgetApprovalDetails(props: { pkg: WidgetApprovalFacts }): JSX.
         <div class="widget-approval-details">
             <div class="widget-approval-meta">
                 {props.pkg.version}
-                <Show when={props.pkg.author}> · by {props.pkg.author}</Show>
+                <Show when={props.pkg.author}>{" "}{t("settingsWidgetApproval.byAuthor", { author: props.pkg.author ?? "" })}</Show>
                 {" · "}
-                {props.pkg.kind === "trusted" ? "trusted" : "sandboxed"}
-                <Show when={props.pkg.implied}> · from widgets.json</Show>
+                {props.pkg.kind === "trusted" ? t("settingsWidgetApproval.trusted") : t("settingsWidgetApproval.sandboxed")}
+                <Show when={props.pkg.implied}>{" "}{t("settingsWidgetApproval.fromWidgetsJson")}</Show>
             </div>
             <Show when={props.pkg.description}>
                 <div class="widget-approval-description">{props.pkg.description}</div>
@@ -61,8 +62,8 @@ export function WidgetApprovalDetails(props: { pkg: WidgetApprovalFacts }): JSX.
                 }
             >
                 <div class="widget-approval-permissions">
-                    <Show when={props.pkg.permissions.length > 0} fallback={<div>It asks for no permissions.</div>}>
-                        <div>It can:</div>
+                    <Show when={props.pkg.permissions.length > 0} fallback={<div>{t("settingsWidgetApproval.noPermissions")}</div>}>
+                        <div>{t("settingsWidgetApproval.itCan")}</div>
                         <ul>
                             <For each={props.pkg.permissions}>
                                 {(p) => {

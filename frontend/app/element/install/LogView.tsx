@@ -19,6 +19,7 @@
  * (SPEC_AGENT_PANE_SCROLL_FOLLOW_STATE_MACHINE_2026_09_24.md Phase 3).
  */
 
+import { t } from "@/app/i18n/i18n";
 import type { JSX } from "solid-js";
 
 import { LogRows } from "./log-view-parts";
@@ -35,7 +36,7 @@ export const LogView = (props: LogViewProps): JSX.Element => {
             class="install-log"
             ref={s.setEl}
             role="log"
-            aria-label="Install output"
+            aria-label={t("logView.aria")}
             tabIndex={0}
             onScroll={s.onScroll}
             onContextMenu={s.onContextMenu}

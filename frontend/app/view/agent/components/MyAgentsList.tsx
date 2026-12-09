@@ -40,6 +40,7 @@
  * dashed border and a "no pane" tag, so it doesn't look like any idle card.
  */
 import { createMemo, onCleanup, For, Show, type Accessor, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import { TransitionGroup } from "solid-transition-group";
 import { Button } from "@/app/element/ui";
 import { shouldReduceMotion } from "@/app/motion/motion";
@@ -210,7 +211,7 @@ export const MyAgentsList = (props: MyAgentsListProps): JSX.Element => {
                                 onClick={() => void refetch()}
                                 data-testid="agent-my-agents-retry"
                             >
-                                Retry
+                                {t("myAgentsList.retry")}
                             </Button>
                         </div>
                     </Show>

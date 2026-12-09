@@ -101,7 +101,7 @@ board#5 mounted
 <i aria-hidden="true" class="fa-solid fa-chevron-down">
 </i>
 <span class="kanban-lane__name">a5af/other</span>
-<span class="warden-manager-dim">2 open · 1<!----> need you</span>
+<span class="warden-manager-dim">2 open · 1 need you</span>
 </button>
 <div class="stub-board" data-id="3">
 <pre>{"tasks":["w4","w6"],"untracked":[],"agents":3,"now":"number","holdingCamper":"w3","holdingKorp":null,"reviewLimit":0,"reviewTotal":2,"colors":{"u-gone":"#112233"},"narrow":false,"collapsed":[]}</pre>
@@ -118,7 +118,7 @@ board#5 mounted
 <i aria-hidden="true" class="fa-solid fa-chevron-down">
 </i>
 <span class="kanban-lane__name">agentmuxai/agentmux</span>
-<span class="warden-manager-dim">3 open · 1<!----> need you</span>
+<span class="warden-manager-dim">3 open · 1 need you</span>
 </button>
 <div class="stub-board" data-id="4">
 <pre>{"tasks":["w1","w2","w3"],"untracked":[],"agents":3,"now":"number","holdingCamper":"w3","holdingKorp":null,"reviewLimit":0,"reviewTotal":2,"colors":{"u-gone":"#112233"},"narrow":false,"collapsed":[]}</pre>
@@ -135,7 +135,7 @@ board#5 mounted
 <i aria-hidden="true" class="fa-solid fa-chevron-down">
 </i>
 <span class="kanban-lane__name">No repository</span>
-<span class="warden-manager-dim">1 open · 0<!----> need you</span>
+<span class="warden-manager-dim">1 open · 0 need you</span>
 </button>
 <div class="stub-board" data-id="5">
 <pre>{"tasks":["w5"],"untracked":[],"agents":3,"now":"number","holdingCamper":"w3","holdingKorp":null,"reviewLimit":0,"reviewTotal":2,"colors":{"u-gone":"#112233"},"narrow":false,"collapsed":[]}</pre>
@@ -244,7 +244,7 @@ board#3 unmounted
 <i aria-hidden="true" class="fa-solid fa-chevron-right">
 </i>
 <span class="kanban-lane__name">a5af/other</span>
-<span class="warden-manager-dim">2 open · 1<!----> need you</span>
+<span class="warden-manager-dim">2 open · 1 need you</span>
 </button>
 </section>
 <section class="kanban-lane" aria-label="agentmuxai/agentmux">
@@ -252,7 +252,7 @@ board#3 unmounted
 <i aria-hidden="true" class="fa-solid fa-chevron-down">
 </i>
 <span class="kanban-lane__name">agentmuxai/agentmux</span>
-<span class="warden-manager-dim">3 open · 1<!----> need you</span>
+<span class="warden-manager-dim">3 open · 1 need you</span>
 </button>
 <div class="stub-board" data-id="4">
 <pre>{"tasks":["w1","w2","w3"],"untracked":[],"agents":3,"now":"number","holdingCamper":"w3","holdingKorp":null,"reviewLimit":0,"reviewTotal":2,"colors":{"u-gone":"#112233"},"narrow":false,"collapsed":[]}</pre>
@@ -269,7 +269,7 @@ board#3 unmounted
 <i aria-hidden="true" class="fa-solid fa-chevron-down">
 </i>
 <span class="kanban-lane__name">No repository</span>
-<span class="warden-manager-dim">1 open · 0<!----> need you</span>
+<span class="warden-manager-dim">1 open · 0 need you</span>
 </button>
 <div class="stub-board" data-id="5">
 <pre>{"tasks":["w5"],"untracked":[],"agents":3,"now":"number","holdingCamper":"w3","holdingKorp":null,"reviewLimit":0,"reviewTotal":2,"colors":{"u-gone":"#112233"},"narrow":false,"collapsed":[]}</pre>
@@ -378,7 +378,7 @@ board#6 mounted
 <i aria-hidden="true" class="fa-solid fa-chevron-down">
 </i>
 <span class="kanban-lane__name">a5af/other</span>
-<span class="warden-manager-dim">2 open · 1<!----> need you</span>
+<span class="warden-manager-dim">2 open · 1 need you</span>
 </button>
 <div class="stub-board" data-id="6">
 <pre>{"tasks":["w4","w6"],"untracked":[],"agents":3,"now":"number","holdingCamper":"w3","holdingKorp":null,"reviewLimit":0,"reviewTotal":2,"colors":{"u-gone":"#112233"},"narrow":false,"collapsed":[]}</pre>
@@ -395,7 +395,7 @@ board#6 mounted
 <i aria-hidden="true" class="fa-solid fa-chevron-down">
 </i>
 <span class="kanban-lane__name">agentmuxai/agentmux</span>
-<span class="warden-manager-dim">3 open · 1<!----> need you</span>
+<span class="warden-manager-dim">3 open · 1 need you</span>
 </button>
 <div class="stub-board" data-id="4">
 <pre>{"tasks":["w1","w2","w3"],"untracked":[],"agents":3,"now":"number","holdingCamper":"w3","holdingKorp":null,"reviewLimit":0,"reviewTotal":2,"colors":{"u-gone":"#112233"},"narrow":false,"collapsed":[]}</pre>
@@ -412,7 +412,7 @@ board#6 mounted
 <i aria-hidden="true" class="fa-solid fa-chevron-down">
 </i>
 <span class="kanban-lane__name">No repository</span>
-<span class="warden-manager-dim">1 open · 0<!----> need you</span>
+<span class="warden-manager-dim">1 open · 0 need you</span>
 </button>
 <div class="stub-board" data-id="5">
 <pre>{"tasks":["w5"],"untracked":[],"agents":3,"now":"number","holdingCamper":"w3","holdingKorp":null,"reviewLimit":0,"reviewTotal":2,"colors":{"u-gone":"#112233"},"narrow":false,"collapsed":[]}</pre>
