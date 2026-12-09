@@ -99,6 +99,7 @@
         "crates/srv/src/server/http_health.rs",
         "crates/srv/src/server/jekt_start.rs",
         "crates/srv/src/server/muxspect_conversations.rs",
+        "crates/srv/src/server/muxspect_find.rs",
         "crates/srv/src/server/muxspect_handlers.rs",
         "crates/srv/src/server/reactive.rs",
         "crates/srv/src/server/reactive/channel_v2.rs",
