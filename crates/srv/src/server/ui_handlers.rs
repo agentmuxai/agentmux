@@ -211,7 +211,18 @@ pub(crate) async fn proxy_to_host_timeout(
     body: serde_json::Value,
     timeout: Option<std::time::Duration>,
 ) -> Result<serde_json::Value, String> {
-    super::browser_hibernation::post_to_host_awake(state, host, route, body, timeout).await
+    let pane = body.get("block_id").and_then(|v| v.as_str()).map(str::to_string);
+    let mut answer = super::browser_hibernation::post_to_host_awake(state, host, route, body, timeout).await?;
+    // A pane no window draws is told as that, not as the host's "unknown block" (#49722): every browser call comes through here.
+    if answer.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        if let Some(error) = answer.get("error").and_then(|v| v.as_str()) {
+            let said = crate::server::browser_hidden_pane::explain_unknown_block(&state.mstore, pane.as_deref(), error.to_string());
+            if said != error {
+                answer["error"] = serde_json::Value::String(said);
+            }
+        }
+    }
+    Ok(answer)
 }
 
 pub(crate) fn err_response(status: StatusCode, e: String) -> Response {
@@ -773,6 +784,12 @@ pub(crate) async fn handle_ui_browser_open(
         agent_id = %req.auth.agent_id, own_block = %own, pane = %result.block_id, url = %url, browsing_as = %browsing_as, from_container = grant.is_some(),
         "[ui-automation] browser open (agent-owned)"
     );
+    // An id is only returned for a pane a window drew: one docked in a tab nobody shows has no page, and every call on it fails (#49722).
+    if !result.queued {
+        if let Some(refusal) = crate::server::browser_open_probe::refusal_if_not_drawn(&state, &result.block_id).await {
+            return err_response(StatusCode::CONFLICT, refusal);
+        }
+    }
     let mut data = crate::server::app_api::floater_place::open_answer(&result, &browsing_as, floated_behind);
     if let (false, Some(o)) = (already.is_empty(), data.as_object_mut()) {
         o.insert("already_on_site".to_string(), json!(already));

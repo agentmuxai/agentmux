@@ -196,7 +196,8 @@ impl StdoutReader {
     /// route: the harness prices its tokens with Claude's rates, which on a
     /// route are wrong by orders of magnitude, so the provider's own session
     /// total replaces both totals the frame reports (#30143). `None` for any
-    /// other frame, and for an agent whose responses never carried a charge.
+    /// other frame, and for an agent whose responses never carried a charge. An
+    /// agent on its own model server (`spawn_env::endpoint`) loses the estimate.
     fn route_cost_frame(&self, line: &str, parsed: &serde_json::Value) -> Option<String> {
         if parsed.get("type").and_then(serde_json::Value::as_str) != Some("result") {
             return None;
@@ -205,7 +206,12 @@ impl StdoutReader {
         let agent = crate::identity::resolver::block_agent_id(mstore, &self.block_id_read)?;
         // The pane's own record of a route launch (`launch::carry_for_block`): the agent is on one before any response of its
         // has been counted.
-        let on_route = mstore.get::<crate::backend::obj::Block>(&self.block_id_read).ok().flatten().is_some_and(|b| b.meta.get(crate::backend::model_gateway::launch::BLOCK_META_KEY).is_some_and(|m| !m.is_null()));
+        let block = mstore.get::<crate::backend::obj::Block>(&self.block_id_read).ok().flatten();
+        let on_route = block.as_ref().is_some_and(|b| b.meta.get(crate::backend::model_gateway::launch::BLOCK_META_KEY).is_some_and(|m| !m.is_null()));
+        // On a model server of its own there is no charge to read, so the estimate is dropped, not replaced.
+        if !on_route && block.is_some_and(|b| crate::backend::spawn_env::endpoint::own_claude_endpoint_of(&b.meta)) {
+            return crate::backend::spawn_env::endpoint::without_cost_estimate(line);
+        }
         crate::backend::model_gateway::spend::rewrite_result_total(line, &agent, on_route)
     }
 

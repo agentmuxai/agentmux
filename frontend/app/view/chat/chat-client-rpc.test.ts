@@ -96,11 +96,24 @@ describe("the title of a direct message", () => {
             conversations: [
                 dm({ members: [{ principal: me, role: "owner", joined: 1 }, { principal: { ...jory, name: "" }, role: "member", joined: 1 }] }),
                 dm({ id: "d2", name: "Ops" }),
-                { ...wireConversation, id: "g1", kind: "group", name: "" },
+                { ...wireConversation, id: "c9", kind: "channel", name: "" },
             ],
         });
         const names = (await createRpcChatClient().list()).map((c) => c.name);
         expect(names).toEqual(["jory", "Ops", ""]);
+    });
+
+    it("titles a group that was given no name with the others in it, and keeps a group's own name", async () => {
+        const other = { kind: "agent" as const, id: "tess", name: "Tess" };
+        const members = [me, jory, other].map((principal) => ({ principal, role: "member", joined: 1 }));
+        h.list.mockResolvedValue({
+            me,
+            conversations: [
+                { ...wireConversation, id: "g1", kind: "group", name: "", members },
+                { ...wireConversation, id: "g2", kind: "group", name: "Release crew", members },
+            ],
+        });
+        expect((await createRpcChatClient().list()).map((c) => c.name)).toEqual(["Jory, Tess", "Release crew"]);
     });
 
     it("titles a direct message the pane has just started, from who the list said you are", async () => {

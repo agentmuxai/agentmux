@@ -34,6 +34,11 @@ case "$OS" in linux | macos | windows) ;; *) die "--os is linux, macos or window
 case "$ARCH" in x64 | arm64) ;; *) die "--arch is x64 or arm64" ;; esac
 # Windows is x64 only (docs/specs/SPEC_HEADLESS_RENAME_AND_PER_PLATFORM_2026_11_16.md 5.1, 8): a .zip of .exe files.
 [ "$OS" != windows ] || [ "$ARCH" = x64 ] || die "Windows is x64 only"
+# The tools the runner image has to provide (node comes from the workflow's own setup step): the check names them all at once.
+. "$(dirname "$0")/need-tools.sh"
+need_one_of sha256sum shasum
+[ "$OS" = windows ] || need_tools tar gzip
+preflight_done
 [ -z "$APP_DIR" ] || [ "$OS" = macos ] || die "--app-dir is for macOS only"
 [ -z "$APP_DIR" ] || [ -d "$APP_DIR/Contents/MacOS" ] || die "--app-dir must be the app folder (AgentMux Headless.app)"
 EXE=""

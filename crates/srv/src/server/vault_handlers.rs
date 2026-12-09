@@ -285,6 +285,11 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
             vault::agent_changes::undo(store, body.get("seq").and_then(Value::as_i64).ok_or("undo needs the change's seq")?)?;
             Ok((json!({}), true))
         }
+        // The person puts an entry an agent archived back (the Recently archived list).
+        "restore_archived" => {
+            vault::tidy::restore(store, &s("id"))?;
+            Ok((json!({}), true))
+        }
         "proposal_accept" => {
             let shown = body.get("at").and_then(Value::as_i64).ok_or("accept needs the time of the proposal that was shown")?;
             vault::proposals::accept_shown(store, &s("id"), &s("field"), Some(shown))?;
@@ -367,7 +372,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
             vault::delete(store, body.get("id").and_then(Value::as_str).unwrap_or(""))?;
             Ok((json!({}), true))
         }
-        "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "history" | "history_check" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" => entry_ops(state, op, &body),
+        "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "history" | "history_check" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" | "restore_archived" => entry_ops(state, op, &body),
         "decline_request" => op_decline_request(store, &body),
         "requests" => Ok((json!({ "requests": requests::requests().list(), "uses": vault::uses::uses().list() }), false)),
         "answer_use" => op_answer_use(&body),
@@ -404,6 +409,7 @@ fn op_list(store: &Store) -> OpResult {
             "problem": problem,
             "requests": requests::requests().list(),
             "uses": vault::uses::uses().list(),
+            "archived": vault::tidy::list(store)?,
             "backend": crate::identity::secret_store::backend_name(),
         }),
         false,
