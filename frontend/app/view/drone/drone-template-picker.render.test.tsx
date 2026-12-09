@@ -133,16 +133,14 @@ describe("New from a template", () => {
         const { container } = render(() => <DroneTemplatePicker model={model!} onClose={onClose} />);
         await waitFor(() => expect(button(container, "Use")).toBeTruthy());
         fireEvent.click(button(container, "Use"));
-        const nameInput = container.querySelector(".drone-templates-form input") as HTMLInputElement;
-        expect(nameInput.value).toBe("Check and file");
-        fireEvent.input(nameInput, { target: { value: "  My check  " } });
+        // The card asks for its settings, not for the drone's name: the drone takes the template's, and is renamed later.
+        expect(container.querySelector(".drone-templates-form input")).toBeNull();
         fireEvent.click(button(container, "Make the drone"));
         await waitFor(() => expect(onClose).toHaveBeenCalled());
         expect(rpc.makeDrone).toHaveBeenCalledWith({
             id: approved.id,
             version: approved.manifest!.version,
             params: {},
-            name: "My check",
         });
         expect(open).toHaveBeenCalledWith("d-new");
         expect(refresh).toHaveBeenCalled();

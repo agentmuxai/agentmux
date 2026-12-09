@@ -64,6 +64,8 @@ pub(crate) async fn act(state: &AppState, a: Action) -> Response {
     };
     match a.action.as_str() {
         "list" => list(state, &me).await,
+        "people" => ok(json!({ "people": super::lists::people_now(state) })),
+        "peers" => ok(json!({ "peers": super::lists::peers_now(state).await })),
         "legacy_mine" => super::legacy::confirm(state, &me, &a.install_id, Relation::Own).await,
         "legacy_other" => super::legacy::confirm(state, &me, &a.install_id, Relation::Other).await,
         "legacy_unpair" => super::legacy::forget(state, &a.install_id),

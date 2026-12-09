@@ -640,7 +640,7 @@
         },
         "window:lighttabshow": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "description": "Switch to a window tab with less work up front: an agent pane waits until the tab is drawn before it measures its transcript, and the live end of a transcript skips drawing the rows that are off screen.",
           "x-section": "Window"
         },

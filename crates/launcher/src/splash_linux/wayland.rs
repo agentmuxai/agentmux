@@ -40,7 +40,7 @@ use smithay_client_toolkit::reexports::client::{
 };
 
 use super::{
-    fade_alpha, min_hold, pulse_alpha, render_frame, StageList, CARD_H, CARD_W, CORNER_RADIUS_PX,
+    fade_alpha, min_hold, mark_time, render_frame, StageList, CARD_H, CARD_W, CORNER_RADIUS_PX,
     DISMISS_TIMEOUT,
 };
 
@@ -164,14 +164,14 @@ impl SplashState {
             }
         };
 
-        let brain_alpha = pulse_alpha(self.start.elapsed().as_secs_f32());
+        let mark_t = mark_time(self.start.elapsed());
         let stage_lines = self.stage_list.lines();
         // wl_shm ARGB8888 is native-endian 0xAARRGGBB → pre-multiplied B,G,R,A on LE.
         render_frame(
             canvas,
             w,
             h,
-            brain_alpha,
+            mark_t,
             window_alpha,
             CORNER_RADIUS_PX,
             /* bgr = */ true,

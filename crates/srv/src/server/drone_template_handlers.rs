@@ -17,6 +17,7 @@ use serde_json::{Map, Value};
 
 use crate::backend::job_templates::{self as jt, manifest::JobTemplateKind};
 use crate::backend::rpc::engine::WshRpcEngine;
+use crate::backend::storage::drone_store::DroneStore;
 use crate::drone::types::{DroneDefinition, DroneViewport};
 use crate::server::AppState;
 
@@ -76,8 +77,21 @@ pub(crate) fn build(svc: &jt::JobTemplates, req: &MakeDroneReq) -> Result<(Drone
     Ok((drone, approved.version, approved.hash))
 }
 
+/// `wanted` when no drone has that name, else `wanted 2`, `wanted 3` and so on: a drone made from a template without a name of
+/// its own takes the template's, and two with one name could not be told apart in a list.
+fn free_name(state: &AppState, wanted: &str) -> String {
+    let taken: std::collections::HashSet<String> = state.id_store.drone_list().map(|l| l.into_iter().map(|d| d.name).collect()).unwrap_or_default();
+    if !taken.contains(wanted) {
+        return wanted.to_string();
+    }
+    (2u32..).map(|n| format!("{wanted} {n}")).find(|c| !taken.contains(c)).unwrap_or_else(|| wanted.to_string())
+}
+
 pub(crate) fn make_drone(state: &AppState, svc: &jt::JobTemplates, req: &MakeDroneReq) -> Result<MakeDroneResult, String> {
-    let (drone, template_version, template_hash) = build(svc, req)?;
+    let (mut drone, template_version, template_hash) = build(svc, req)?;
+    if req.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).is_none() {
+        drone.name = free_name(state, &drone.name);
+    }
     let drone = super::drone_handlers::upsert_drone(state, drone)?;
     tracing::info!(template = %req.id, drone = %drone.id, "drone made from a template");
     Ok(MakeDroneResult { drone, template_version, template_hash })
@@ -148,6 +162,21 @@ mod tests {
         let other = make_drone(&state, &svc, &MakeDroneReq { name: Some("Mine".into()), ..r.clone() }).unwrap();
         assert_ne!(other.drone.id, made.drone.id, "each use makes its own drone");
         assert_eq!(other.drone.name, "Mine");
+    }
+
+    #[tokio::test]
+    async fn a_drone_made_without_a_name_takes_the_templates_and_a_number_when_that_is_taken() {
+        let state = crate::server::tests::test_state();
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = service(tmp.path());
+        let hash = svc.get("acme.report").unwrap().0.hash;
+        svc.approve("acme.report", &hash, "").unwrap();
+        let r = req(json!({ "repo": "acme/site" }));
+        let names: Vec<String> = (0..3).map(|_| make_drone(&state, &svc, &r).unwrap().drone.name).collect();
+        assert_eq!(names, ["Report", "Report 2", "Report 3"]);
+        // A name the caller gives is kept as given.
+        let named = make_drone(&state, &svc, &MakeDroneReq { name: Some("Report".into()), ..r.clone() }).unwrap();
+        assert_eq!(named.drone.name, "Report");
     }
 
     #[tokio::test]
