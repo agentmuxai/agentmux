@@ -9,6 +9,7 @@
 // request for auto-approve can add one when the person answers "Always".
 
 import { Notice } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { Show, type JSX } from "solid-js";
 
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
@@ -29,7 +30,7 @@ export function AgentSiteGrants(): JSX.Element {
     return (
         <div id={`setting-${AGENT_SITE_GRANTS_SETTING.id}`} class="setting-row agent-site-grants">
             <div class="setting-devices-description">{AGENT_SITE_GRANTS_SETTING.description}</div>
-            <Notice tone="warning" title={<>One limit of the Terminal power</>}>
+            <Notice tone="warning" title={<>{t("settingsGrants.limitTitle")}</>}>
                 {LATE_PROMPT_LIMIT}
             </Notice>
             <Show when={s.error()}>
@@ -41,7 +42,7 @@ export function AgentSiteGrants(): JSX.Element {
                 when={s.data()}
                 fallback={
                     <Show when={!s.error()}>
-                        <div class="setting-devices-empty">Loading…</div>
+                        <div class="setting-devices-empty">{t("settingsGrants.loading")}</div>
                     </Show>
                 }
             >

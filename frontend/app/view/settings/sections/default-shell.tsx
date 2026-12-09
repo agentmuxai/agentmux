@@ -5,6 +5,7 @@
 // terminals open with, and a way to pick another
 // (docs/specs/SPEC_DEFAULT_SHELL_SETTING_2026_10_13.md).
 
+import { t } from "@/app/i18n/i18n";
 import { Button, Select, TextInput } from "@/app/element/ui";
 import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
 
@@ -55,14 +56,14 @@ export function DefaultShellSetting(): JSX.Element {
                         </option>
                     )}
                 </For>
-                <option value={CUSTOM}>Custom…</option>
+                <option value={CUSTOM}>{t("settingsShell.custom")}</option>
             </Select>
             <Show when={entry() === CUSTOM}>
                 <TextInput
                     class="setting-text"
                     type="text"
                     value={setting()}
-                    placeholder="Full path, or a name on PATH (nu, pwsh)"
+                    placeholder={t("settingsShell.pathPlaceholder")}
                     onBlur={(e) => {
                         const path = e.currentTarget.value.trim();
                         if (path) setCustomOpen(false);
@@ -73,7 +74,7 @@ export function DefaultShellSetting(): JSX.Element {
                     class="setting-text"
                     type="text"
                     value={opts()}
-                    placeholder="Arguments, separated by spaces (optional)"
+                    placeholder={t("settingsShell.argsPlaceholder")}
                     onBlur={(e) => {
                         const args = e.currentTarget.value.trim().split(/\s+/).filter(Boolean);
                         set("term:localshellopts", args.length ? args : null);
@@ -88,7 +89,7 @@ export function DefaultShellSetting(): JSX.Element {
                 )}
             </Show>
             <Button onClick={() => void createBlock({ meta: { view: "term", controller: "shell" } })}>
-                Open a terminal with it
+                {t("settingsShell.open")}
             </Button>
         </div>
     );
