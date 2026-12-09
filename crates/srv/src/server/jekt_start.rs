@@ -127,11 +127,11 @@ pub(super) fn make_addressable(state: &AppState, uid: &str, block_id: &str, nonc
 }
 
 /// Whether the sender may start an agent: not one whose signature failed (`sig_verified` is `Some(false)`
-/// only for a sender that has a key and did not prove it). The hold's own test (`hold_applies`) has
-/// already kept LAN and WAN callers out.
+/// only for a sender that has a key and did not prove it). A message from another machine on the LAN never starts one: this
+/// machine holds it (`jekt_hold::peer_waits`), and the agent's own machine decides when it runs.
 fn may_start(req: &InjectionRequest) -> bool {
     // An unproven message never starts or wakes a stopped agent: it waits for the agent's next turn.
-    !req.unproven && req.sig_verified != Some(false)
+    !req.unproven && req.sig_verified != Some(false) && req.delivery_tier.as_deref() != Some("lan")
 }
 
 /// Whose starts per minute a message-started agent counts against: the sender's uid, which its token
