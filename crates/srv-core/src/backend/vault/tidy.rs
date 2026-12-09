@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use agentmux_common::time::now_ms;
 
-use super::signins::{fields_of, same_site, PROXY, REALM, SITE, USERNAME};
+use super::signins::{fields_of, same_site, PROFILE, PROXY, REALM, SITE, USERNAME};
 use super::{expiry, history, inspect, record, record_line, requests, shares, Line, PERSON};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::VaultRow;
@@ -86,7 +86,7 @@ pub struct Done {
 }
 
 fn message(what: &str) -> String {
-    format!("{what} It leaves every list, use and share, is kept sealed for 30 days, and the person can restore it from the Vault pane or the strip's Undo; after that the Vault deletes it.")
+    format!("{what} It leaves every list, use and share, is kept sealed for 30 days, and the person can restore it (the strip of agent changes has Undo); after that the Vault deletes it.")
 }
 
 /// The agents `row` is shared with other than the asking one (`uid`), as a phrase each; none when it is shared with no one else.
@@ -149,8 +149,20 @@ pub fn archive(store: &Store, req: &ArchiveRequest, agent: &str, uid: Option<&st
     Ok(Done { message: message(&format!("{} is archived.", entry.label)), entry })
 }
 
-/// What makes two logins the same account: the site, the user name, and the realm and proxy of an HTTP prompt.
-fn account_of(row: &VaultRow) -> Result<(String, String, String, String), String> {
+/// What makes two logins the same account: the site, the user name, the realm and proxy of an HTTP prompt, and where the
+/// login is offered (its browser profile and its Vault): a duplicate in another profile or Vault is not one, because
+/// merging would take its sign-in away from that profile.
+#[derive(PartialEq)]
+struct Account {
+    site: String,
+    user: String,
+    realm: String,
+    proxy: String,
+    profile: String,
+    vault: String,
+}
+
+fn account_of(row: &VaultRow) -> Result<Account, String> {
     if row.kind != "login" {
         return Err(format!("{} is not a login: only logins are merged", row.label));
     }
@@ -160,11 +172,12 @@ fn account_of(row: &VaultRow) -> Result<(String, String, String, String), String
     if site.is_empty() || user.is_empty() {
         return Err(format!("{} has no site or no user name: set them (update) before it can be matched with another login", row.label));
     }
-    Ok((site, user.to_lowercase(), get(REALM), get(PROXY)))
+    Ok(Account { site, user: user.to_lowercase(), realm: get(REALM), proxy: get(PROXY), profile: get(PROFILE), vault: row.vault_id.clone() })
 }
 
-fn same_account(a: &(String, String, String, String), b: &(String, String, String, String)) -> bool {
-    same_site(&a.0, &b.0) && a.1 == b.1 && a.2 == b.2 && a.3 == b.3
+/// Whether two logins are one account. The sites are compared as origins, the rest as written.
+fn same_account(a: &Account, b: &Account) -> bool {
+    same_site(&a.site, &b.site) && a.user == b.user && a.realm == b.realm && a.proxy == b.proxy && a.profile == b.profile && a.vault == b.vault
 }
 
 fn tags_of(row: &VaultRow) -> Vec<String> {
@@ -195,7 +208,7 @@ pub fn merge(store: &Store, req: &MergeRequest, agent: &str, extra: &HashMap<Str
     let accounts: Vec<_> = rows.iter().map(account_of).collect::<Result<_, _>>()?;
     if let Some(other) = accounts.iter().position(|a| !same_account(&accounts[0], a)) {
         return Err(format!(
-            "{} and {} are not the same account: logins merge only with the same site and the same user name (different user names are different accounts)",
+            "{} and {} are not the same account: logins merge only with the same site, the same user name, the same browser profile and the same Vault (different user names are different accounts)",
             rows[0].label, rows[other].label
         ));
     }

@@ -196,6 +196,12 @@ fn keep_names_the_login_that_stays_and_other_user_names_never_merge() {
     assert!(merge(&s, &merge_req(&[&c, &prompt], None, false), "builder", &none()).is_err(), "an HTTP prompt login is another account");
     assert!(s.vault_get(&c).unwrap().is_some() && s.vault_get(&d).unwrap().is_some() && s.vault_get(&other_site).unwrap().is_some(), "nothing was archived by a refusal");
     assert!(merge(&s, &merge_req(&[&c], None, false), "builder", &none()).is_err(), "one entry is nothing to merge");
+    let (p1, p2) = (login_in(&s, "P1", "https://p.example.com", "pat", &[], &[(signins::PROFILE, "personal")], "personal"), login_in(&s, "P2", "https://p.example.com", "pat", &[], &[(signins::PROFILE, "profile:agent-builder-0123abcd")], "personal"));
+    assert!(merge(&s, &merge_req(&[&p1, &p2], None, false), "builder", &none()).unwrap_err().contains("browser profile"), "a login for another browser profile is another sign-in");
+    let fleet = vaults::create(&s, "Fleet", VaultAgents::All).unwrap();
+    let elsewhere = login_in(&s, "P3", "https://p.example.com", "pat", &[], &[(signins::PROFILE, "personal")], &fleet.id);
+    assert!(merge(&s, &merge_req(&[&p1, &elsewhere], None, false), "builder", &none()).is_err(), "nor is one in another Vault");
+    assert!(s.vault_get(&p1).unwrap().is_some() && s.vault_get(&p2).unwrap().is_some() && s.vault_get(&elsewhere).unwrap().is_some());
 }
 
 #[test]
