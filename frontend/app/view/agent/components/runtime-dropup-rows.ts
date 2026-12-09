@@ -25,6 +25,7 @@ import {
     BACK_VALUE,
     disclosureRow,
     disclosureValue,
+    FREE_GROUP_NOTE,
     freshRow,
     FRESH_VALUE,
     parseCompactValue,
@@ -115,10 +116,14 @@ function addRoutesSection(s: DropupState, rows: Row[], options: OptionRow[]) {
     if (!panel) return;
     const add = adder(rows, options);
     add(freshRow(s.routes.fresh()));
-    for (const { route, rows: routeModels } of routeRows(panel, s.props.contextTokens)) {
+    for (const { route, rows: routeModels, firstFree } of routeRows(panel, s.props.contextTokens)) {
         const expanded = s.routes.isExpanded(route.id);
         add(disclosureRow(route, expanded));
-        if (expanded) routeModels.forEach(add);
+        if (!expanded) continue;
+        routeModels.forEach((row, i) => {
+            if (i === firstFree) rows.push({ kind: "note", section: "model", text: FREE_GROUP_NOTE });
+            add(row);
+        });
     }
 }
 

@@ -112,18 +112,25 @@ export function routeModelNote(m: AgentModelPanelModel, conversationTokens: numb
     if (m.unavailable) return m.unavailable;
     if (m.compact_first) return `${m.compact_first}: compacts it first, then switches`;
     const abilities = [m.tools && "tools", m.thinking && "thinking", m.images && "images"].filter(Boolean).join(", ");
-    const line = `${tokens(m.context)} context · ${money(m.price_in)} in / ${money(m.price_out)} out per million${abilities ? ` · ${abilities}` : ""}`;
-    return !m.current && m.reread_cost_usd != null && conversationTokens
+    const price = m.free ? "free: limited requests per day" : `${money(m.price_in)} in / ${money(m.price_out)} out per million`;
+    const line = `${tokens(m.context)} context · ${price}${abilities ? ` · ${abilities}` : ""}`;
+    return !m.current && !m.free && m.reread_cost_usd != null && conversationTokens
         ? `${line} · about ${money(m.reread_cost_usd)} to re-read ${tokens(conversationTokens)} on this model`
         : line;
 }
 
-/** The models a route's list shows: the first `TOP_ROUTE_MODELS` in the route's order, and the model the agent is on even when it lies further down. */
+/**
+ * The models a route's list shows: the first `TOP_ROUTE_MODELS` paid ones in the route's order, then all of the free ones (the
+ * Free group is short and is the reason to open the list), and the model the agent is on even when it lies further down.
+ */
 export function topRouteModels(models: ReadonlyArray<AgentModelPanelModel>): AgentModelPanelModel[] {
-    const top = models.slice(0, TOP_ROUTE_MODELS);
+    const top = [...models.filter((m) => !m.free).slice(0, TOP_ROUTE_MODELS), ...models.filter((m) => m.free)];
     const current = models.find((m) => m.current);
     return current && !top.includes(current) ? [...top, current] : top;
 }
+
+/** The line above a route's free models: what the person gives up, since they cost nothing. */
+export const FREE_GROUP_NOTE = "Free models: no charge, limited requests per minute and per day";
 
 /** The route's own row at the bottom of the panel: it names the route and who pays, and says which of its models the agent is on while the list is closed. */
 export function disclosureRow(route: AgentModelPanelRoute, expanded: boolean): OptionRow {
@@ -141,21 +148,26 @@ export function disclosureRow(route: AgentModelPanelRoute, expanded: boolean): O
 
 /** The option rows of one route, as its list shows them. */
 export function routeRows(panel: AgentModelPanel, conversationTokens: number | null | undefined) {
-    return panel.routes.map((route) => ({
-        route,
-        rows: topRouteModels(route.models).map(
-            (m): OptionRow => ({
-                section: "model",
-                value: m.compact_first ? compactValue(route.id, m.id) : routeValue(route.id, m.id),
-                label: m.compact_first ? `${m.label} · Compact, then switch` : m.label,
-                description: routeModelNote(m, conversationTokens),
-                detail: m.unavailable ?? undefined,
-                current: m.current,
-                disabled: m.unavailable != null,
-                nested: true,
-            })
-        ),
-    }));
+    return panel.routes.map((route) => {
+        const shown = topRouteModels(route.models);
+        return {
+            route,
+            /** Where the free models start in `rows`, or -1 when the route has none: the list says so on a line above them. */
+            firstFree: shown.findIndex((m) => m.free),
+            rows: shown.map(
+                (m): OptionRow => ({
+                    section: "model",
+                    value: m.compact_first ? compactValue(route.id, m.id) : routeValue(route.id, m.id),
+                    label: m.compact_first ? `${m.label} · Compact, then switch` : m.label,
+                    description: routeModelNote(m, conversationTokens),
+                    detail: m.unavailable ?? undefined,
+                    current: m.current,
+                    disabled: m.unavailable != null,
+                    nested: true,
+                })
+            ),
+        };
+    });
 }
 
 /** The Back row: where the agent was before its last change. */

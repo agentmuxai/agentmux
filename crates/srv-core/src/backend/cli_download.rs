@@ -276,14 +276,17 @@ impl std::fmt::Display for DownloadError {
     }
 }
 
-/// Whether AgentMux installs `provider_id` itself without npm: a pinned release download.
+/// Whether AgentMux installs `provider_id` itself without npm: a pinned release
+/// download (Grok, Muse) or a hash-locked Python venv through uv (Hermes).
 pub fn is_managed_install(provider_id: &str) -> bool {
-    download_spec(provider_id).is_some()
+    download_spec(provider_id).is_some() || crate::backend::cli_uv::uv_spec(provider_id).is_some()
 }
 
 /// The pin a managed install of `provider_id` is keyed by.
 fn managed_version(provider_id: &str) -> Option<&'static str> {
-    download_spec(provider_id).map(|s| s.version)
+    download_spec(provider_id)
+        .map(|s| s.version)
+        .or_else(|| crate::backend::cli_uv::uv_spec(provider_id).map(|s| s.version))
 }
 
 /// Install `provider_id`'s pinned copy, **async**: take the cross-instance
@@ -324,6 +327,9 @@ pub async fn install_managed_into(
     on_line: &(dyn Fn(&'static str, &str) + Sync),
     cancel: &AtomicBool,
 ) -> Result<InstallOutcome, DownloadError> {
+    if let Some(spec) = crate::backend::cli_uv::uv_spec(provider_id) {
+        return crate::backend::cli_uv::install_into(paths, spec, cli_command, on_line, cancel).await;
+    }
     let spec = download_spec(provider_id).ok_or_else(|| DownloadError::NoSource(provider_id.to_string()))?;
     install_into(paths, spec, cli_command, on_line, cancel).await
 }

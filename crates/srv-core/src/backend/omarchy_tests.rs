@@ -58,7 +58,7 @@ fn only_the_agents_agentmux_can_run_are_in_the_list() {
     for (id, provider) in OMARCHY_AGENTS {
         assert!(crate::backend::providers::get_provider(provider).is_some(), "{id} maps to a harness AgentMux has");
     }
-    for not_runnable in ["agy", "hermes", "openclaw", "cursor", "kilo", "devin", "amp", "local", "gemini"] {
+    for not_runnable in ["agy", "openclaw", "cursor", "kilo", "devin", "amp", "local", "gemini"] {
         assert!(!ids.contains(&not_runnable), "{not_runnable} is not listed");
     }
 }
