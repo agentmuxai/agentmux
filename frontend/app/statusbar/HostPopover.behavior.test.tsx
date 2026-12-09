@@ -140,6 +140,7 @@ function mount(initial: Record<string, any> = {}) {
         isConfigured: configured,
         refresh: async () => void log("muxbus refresh"),
         connect: async () => void log("muxbus connect"),
+        signInUrl: () => null as string | null,
         cancel: () => void log("muxbus cancel"),
         disconnect: async () => void log("muxbus disconnect"),
     } as any;

@@ -80,47 +80,9 @@ pub const PANE_ENV_KEEP: &[&str] = &[
     "AGENTMUX_INSTANCE_SLUG",
 ];
 
-/// What AppRun's start sets for this AgentMux's own files, which nothing a pane
-/// starts should inherit: `APPIMAGE`, `APPDIR`, `OWD` and `ARGV0` name this
-/// AppImage (another build started from the pane would think it is it, and
-/// `update::install` would take it for this AppImage), and `LD_LIBRARY_PATH`
-/// carries this version's `usr/bin`, whose `libcef.so` any program started
-/// there would load. Both AppRun and the tarball's `agentmux.sh` only *prepend*
-/// to the user's own `LD_LIBRARY_PATH`, so only that entry is removed.
-const APPIMAGE_ENV: &[&str] = &["APPIMAGE", "APPDIR", "OWD", "ARGV0"];
-
-/// The environment changes that take AgentMux's own launch settings out of a
-/// child's: `(key, new value)`, `None` removing the variable. `var` reads this
-/// process's environment; `own_bin` is where its binaries are (`usr/bin`).
-fn launch_env_edits_for(var: &dyn Fn(&str) -> Option<String>, own_bin: &[std::path::PathBuf]) -> Vec<(String, Option<String>)> {
-    let mut edits = Vec::new();
-    if var("APPIMAGE").is_some_and(|v| !v.is_empty()) {
-        edits.extend(APPIMAGE_ENV.iter().map(|k| (k.to_string(), None)));
-    }
-    if let Some(paths) = var("LD_LIBRARY_PATH") {
-        let own: Vec<String> = own_bin.iter().map(|p| p.to_string_lossy().trim_end_matches('/').to_string()).collect();
-        let kept: Vec<&str> = paths.split(':').filter(|e| !own.iter().any(|o| e.trim_end_matches('/') == o)).collect();
-        if kept.len() != paths.split(':').count() {
-            let kept: Vec<&str> = kept.into_iter().filter(|e| !e.is_empty()).collect();
-            edits.push(("LD_LIBRARY_PATH".to_string(), (!kept.is_empty()).then(|| kept.join(":"))));
-        }
-    }
-    edits
-}
-
-/// [`launch_env_edits_for`] for this process: its binaries are in its own
-/// folder, and in `$APPDIR` or AppRun's extraction under `usr/bin`.
-fn launch_env_edits() -> Vec<(String, Option<String>)> {
-    let mut own_bin: Vec<std::path::PathBuf> = std::env::current_exe().ok().and_then(|e| e.parent().map(std::path::Path::to_path_buf)).into_iter().collect();
-    for root in ["APPDIR", "AGENTMUX_EXTRACTED_RUN"] {
-        own_bin.extend(std::env::var_os(root).filter(|r| !r.is_empty()).map(|r| std::path::PathBuf::from(r).join("usr/bin")));
-    }
-    let mut edits = launch_env_edits_for(&|k| std::env::var(k).ok(), &own_bin);
-    // What a read of the login shell's PATH found after start (a tool the person installed since): what every program srv
-    // starts gets, so an agent CLI installs and runs without a restart. A pane that set its own PATH keeps it.
-    edits.extend(agentmux_common::refreshed_path().map(|path| ("PATH".to_string(), Some(path))));
-    edits
-}
+// What AppRun's start puts in this process's environment, and the edits that keep it out of a child's, live in
+// `agentmux_common::external_env`: the browser opens (crates/common/src/open_url.rs) need the same edits.
+use agentmux_common::external_env::launch_env_edits;
 
 /// The nesting sentinel. Presence tells a launcher started from a pane to
 /// ignore ambient `AGENTMUX_*` and re-derive from its own exe path
@@ -459,8 +421,6 @@ mod spawn_site_coverage {
          "probe: `agentmux setup --check` asks each program a first run needs (git, node, npm, the container engine's command) for its version (`<program> --version`), to say what a fresh machine still lacks; no input, output parsed then discarded, no agent code runs through it"),
         ("src/agentmux_cli/process.rs", "\"ps\"", 1,
          "probe: names the program of one process id on macOS (`ps -o comm= -p <pid>`), to check it is the server before it is signalled; no input but the id, no environment passed on"),
-        ("src/open_cli.rs", "\"xdg-open\"", 1,
-         "sanitized: `agentmux-srv open` starts the person's browser (Linux) at the sign-in line, sanitize_external_std_command"),
         ("src/server/files_root.rs", "\"cmd\"", 1,
          "test: Windows only; makes a junction in a temp folder with mklink /J to prove a link swapped in after a pane opened is refused"),
         ("src/server/agent_folder_open.rs", "\"cmd\"", 1,
@@ -731,8 +691,6 @@ mod spawn_site_coverage {
          "mixed: one is open_browser's sanitized Windows branch; two are in this file's own #[cfg(test)] module"),
         ("src/util.rs", "\"open\"", 1,
          "sanitized: browser launch, strict policy (I7 fix, this PR)"),
-        ("src/util.rs", "\"xdg-open\"", 1,
-         "sanitized: browser launch, strict policy (I7 fix, this PR)"),
     ];
 
     fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -894,6 +852,7 @@ mod spawn_site_coverage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agentmux_common::external_env::launch_env_edits_for;
 
     fn edits(env: &[(&str, &str)], own: &[&str]) -> Vec<(String, Option<String>)> {
         let own: Vec<std::path::PathBuf> = own.iter().map(std::path::PathBuf::from).collect();

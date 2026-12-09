@@ -578,11 +578,15 @@ impl TmuxClient {
             crate::backend::remote::link::pane_ended(&self.conn, None);
         }
         let _ = writer.flush();
-        drop(writer);
+        // The writer is dropped only once the client is dead (or has ended by itself), never before: dropping a
+        // pty writer types a newline and the terminal's end-of-file character (Ctrl-D) into the pty, and a tmux
+        // client that is still alive passes them on to the session's shell, which logs out and takes the session
+        // with it. That is how a detach ended the session it was meant to leave.
         if store_failed {
             // The pane's terminal could not be written: drop this client and reconnect, which
             // asks tmux for the screen again (the helper path drops its ssh on the same failure).
             let _ = child.kill();
+            drop(writer);
             // The pty goes before the wait, as below.
             drop(master);
             let _ = tokio::task::spawn_blocking(move || child.wait()).await;
@@ -595,6 +599,7 @@ impl TmuxClient {
         }
         if let Some(how) = left {
             let _ = child.kill();
+            drop(writer);
             // The pty goes before the wait: with output still unread on it, a client that is closing its
             // end of the pty waits for that output to be taken (macOS does), and nothing reads it now.
             drop(master);
@@ -606,6 +611,7 @@ impl TmuxClient {
                 Ended::Left
             };
         }
+        drop(writer);
         let status = tokio::task::spawn_blocking(move || child.wait())
             .await
             .ok()

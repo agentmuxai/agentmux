@@ -939,6 +939,16 @@ $browser-nav-stack-below: 388px;
         height: 18px;
         opacity: 1;
     }
+
+    // The blocks turn only while `is-turning` (browser-nav-parts.tsx's LoadMark). Paused, no frame is drawn for them: the
+    // always-running turn cost a style recalculation and a layout every frame, whatever the tab and the opacity.
+    .brain-spinner svg rect {
+        animation-play-state: paused;
+    }
+
+    &.is-turning .brain-spinner svg rect {
+        animation-play-state: running;
+    }
 }
 
 // A bar too narrow for its buttons plus the mark would wrap its first row (the Home button on a line of its own, 40px

@@ -152,6 +152,19 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         containerSupported: false,
     },
     {
+        provider: "hermes",
+        displayName: "Hermes Agent",
+        icon: "H",
+        blurb: "Nous Research's open-source agent",
+        primaryContextFile: "AGENTS.md",
+        mcpSupport: "stdio+http",
+        popoverMarkdown:
+            "Nous Research's open-source agent. AgentMux installs it for you; then sign in with `hermes setup` (your own Nous Portal account or a provider key such as OpenRouter), or name an OpenAI-compatible endpoint in the agent's environment (`OPENAI_BASE_URL`, and `HERMES_MODEL` for the model it serves). Only its coding agent runs: its messaging gateway, cron and Kanban are never started.",
+        hostSupported: true,
+        // ACP runs on the host only (no container ACP path yet).
+        containerSupported: false,
+    },
+    {
         provider: "dsh",
         displayName: "DeepSeek Harness",
         icon: "D",

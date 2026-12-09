@@ -55,7 +55,7 @@ pub fn version_in(pacman_local: &Path) -> Option<String> {
 
 /// An agent Omarchy can install that AgentMux can run: Omarchy's name for it (also the name of its command) and
 /// AgentMux's harness for it. Agents AgentMux cannot run (Antigravity, OpenClaw, Cursor, Kilo, Devin, Amp,
-/// a local model, ...) are not here, so they are never listed. Hermes Agent joins this list with its picker entry (SPEC_HERMES_AGENT_HARNESS_2026_12_09.md). Antigravity (`agy`) is not the Gemini CLI.
+/// a local model, ...) are not here, so they are never listed. Antigravity (`agy`) is not the Gemini CLI.
 pub const OMARCHY_AGENTS: &[(&str, &str)] = &[
     ("claude", "claude"),
     ("codex", "codex"),
@@ -65,6 +65,7 @@ pub const OMARCHY_AGENTS: &[(&str, &str)] = &[
     ("opencode", "opencode"),
     ("dsh", "dsh"),
     ("muse", "muse"),
+    ("hermes", "hermes"),
 ];
 
 const MAX_USAGE_BYTES: u64 = 256 * 1024;
