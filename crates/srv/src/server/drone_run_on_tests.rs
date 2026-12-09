@@ -7,7 +7,7 @@ use crate::server::remote_ops::op::RemoteOpResult;
 fn peer(name: &str, os: &str, port: u16) -> LanInstance {
     serde_json::from_value(json!({
         "instance_id": format!("i-{name}"), "hostname": name, "version": "0.60.66", "os": os,
-        "address": "peer.example", "port": port, "agents": [],
+        "address": "peer.example", "port": port, "agents": [], "first_seen": 1, "last_seen": 1, "other_ttl_secs": 120,
     }))
     .unwrap()
 }

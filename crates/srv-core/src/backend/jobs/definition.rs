@@ -429,7 +429,7 @@ fn action_keys(kind: &str) -> &'static [&'static str] {
         action_kind::MESSAGE => &["kind", "to", "brief"],
         action_kind::TASK => &["kind", "title", "payload", "target"],
         action_kind::SPAWN => &["kind", "leader", "brief", "model", "account", "keep_worker"],
-        action_kind::DRONE => &["kind", "drone_id"],
+        action_kind::DRONE => &["kind", "drone_id", "run_on"],
         _ => &["kind"],
     }
 }
