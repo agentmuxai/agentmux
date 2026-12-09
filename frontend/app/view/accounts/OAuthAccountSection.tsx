@@ -32,6 +32,7 @@ import { GITHUB_APP_CAN, GITHUB_APP_CANNOT } from "./github-account-copy";
 import { GithubInstallationsSection } from "./GithubInstallationsSection";
 import { GoogleServicesSection } from "./GoogleServicesSection";
 import { OAuthConnectPanel } from "./OAuthConnectPanel";
+import { t } from "@/app/i18n/i18n";
 
 export function OAuthAccountSection(props: { account: Account }): JSX.Element {
     return (
@@ -69,16 +70,16 @@ function SignInDetails(props: { account: Account }): JSX.Element {
 
     return (
         <>
-            <div class="identity-detail-section">{provider()} sign-in</div>
+            <div class="identity-detail-section">{t("oauthAccount.signIn", { provider: provider() })}</div>
             <Show when={githubConnectedAs(a())}>
-                {(who) => <Field label="Connected as" value={who()} />}
+                {(who) => <Field label={t("oauthAccount.connectedAs")} value={who()} />}
             </Show>
-            <Field label="Client" value={clientModeTag(a()) ?? "AgentMux"} />
+            <Field label={t("oauthAccount.client")} value={clientModeTag(a()) ?? "AgentMux"} />
             <Show when={a().context.oauth_client?.client_id}>
-                {(id) => <Field label="Client ID" value={id()} />}
+                {(id) => <Field label={t("oauthAccount.clientId")} value={id()} />}
             </Show>
             <Show when={granted().length > 0}>
-                <Field label="Allowed" value={granted().join(", ")} />
+                <Field label={t("oauthAccount.allowed")} value={granted().join(", ")} />
             </Show>
             <Show when={partlyGrantedLine(note()?.missingScopes ?? [])}>
                 {(line) => <div class="identity-form-warning">{line()}</div>}
@@ -86,14 +87,14 @@ function SignInDetails(props: { account: Account }): JSX.Element {
             <Show when={note()?.blocked}>
                 {(error) => (
                     <div class="identity-form-error" role="alert">
-                        <div class="oauth-error-title">Blocked by your organization</div>
+                        <div class="oauth-error-title">{t("oauthConnect.blocked")}</div>
                         {error()}
                     </div>
                 )}
             </Show>
             <Show when={a().status === "needs_reauth" && !note()?.blocked}>
                 <div class="identity-form-warning">
-                    Reconnect needed: {provider()} no longer accepts this sign-in. Reconnect to keep using it.
+                    {t("oauthAccount.reconnectNeeded", { provider: provider() })}
                 </div>
             </Show>
             <Show
@@ -102,7 +103,7 @@ function SignInDetails(props: { account: Account }): JSX.Element {
                     <Show when={canReconnect(a())}>
                         <div class="identity-key-actions">
                             <Button tone="accent" icon="rotate-right" onClick={() => setReconnecting(true)}>
-                                Reconnect
+                                {t("oauthAccount.reconnect")}
                             </Button>
                         </div>
                     </Show>

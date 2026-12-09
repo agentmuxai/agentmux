@@ -12,6 +12,8 @@ import { Button } from "@/app/element/ui";
 import { openLink } from "@/app/store/global";
 import { For, Show, type JSX } from "solid-js";
 import { shown, sourceTip, type ConnectOption, type Fact, type ProviderGuide } from "./provider-guide";
+import { t } from "@/app/i18n/i18n";
+import { Rich } from "@/app/i18n/rich";
 
 function Line(props: { label: string; fact: Fact<string> | undefined }): JSX.Element {
     return (
@@ -33,13 +35,15 @@ function KeyLines(props: { option: ConnectOption }): JSX.Element {
         <Show when={props.option.key}>
             {(k) => (
                 <div class="accounts-guide-line">
-                    <span class="accounts-guide-label">The key</span>
+                    <span class="accounts-guide-label">{t("providerGuide.theKey")}</span>
                     <span class="accounts-guide-value">
-                        Called "{k().calledOnVendorSite}" on the vendor's site
-                        <Show when={shown(k().prefix)}>
+                        <Show
+                            when={shown(k().prefix)}
+                            fallback={t("providerGuide.called", { name: k().calledOnVendorSite })}
+                        >
                             {(p) => (
                                 <span {...tip(sourceTip(p()))}>
-                                    , starting <code>{p().value}</code>
+                                    <Rich k="providerGuide.calledStarting" params={{ name: k().calledOnVendorSite, prefix: p().value }} />
                                 </span>
                             )}
                         </Show>
@@ -47,7 +51,7 @@ function KeyLines(props: { option: ConnectOption }): JSX.Element {
                         <Show when={shown(k().createAt)}>
                             {(u) => (
                                 <Button density="compact" tone="quiet" icon="arrow-up-right-from-square" onClick={() => openLink(u().value)}>
-                                    Make one
+                                    {t("providerGuide.makeOne")}
                                 </Button>
                             )}
                         </Show>
@@ -63,22 +67,22 @@ function OptionDetails(props: { option: ConnectOption }): JSX.Element {
     return (
         <section class="accounts-guide-option">
             <h4 class="accounts-guide-title">{o().title}</h4>
-            <Line label="What it is" fact={o().what} />
+            <Line label={t("providerGuide.whatItIs")} fact={o().what} />
             <Show when={shown(o().plans)}>
                 {(p) => (
                     <div class="accounts-guide-line">
-                        <span class="accounts-guide-label">Works with</span>
+                        <span class="accounts-guide-label">{t("providerGuide.worksWith")}</span>
                         <span class="accounts-guide-value" {...tip(sourceTip(p()))}>
                             {p().value.join(", ")}
                         </span>
                     </div>
                 )}
             </Show>
-            <Line label="Also" fact={o().plansNote} />
-            <Line label="Costs" fact={o().billedAgainst} />
+            <Line label={t("providerGuide.also")} fact={o().plansNote} />
+            <Line label={t("providerGuide.costs")} fact={o().billedAgainst} />
             <Show when={o().drives?.length}>
                 <div class="accounts-guide-line">
-                    <span class="accounts-guide-label">Runs</span>
+                    <span class="accounts-guide-label">{t("providerGuide.runs")}</span>
                     <span class="accounts-guide-value">{o().drives?.join(", ")}</span>
                 </div>
             </Show>
@@ -86,7 +90,7 @@ function OptionDetails(props: { option: ConnectOption }): JSX.Element {
             <Show when={o().pickWhen}>
                 {(when) => (
                     <div class="accounts-guide-line">
-                        <span class="accounts-guide-label">Pick it when</span>
+                        <span class="accounts-guide-label">{t("providerGuide.pickWhen")}</span>
                         <span class="accounts-guide-value">{when()}</span>
                     </div>
                 )}
@@ -126,7 +130,7 @@ export function ProviderGuideDetails(props: { guide: ProviderGuide }): JSX.Eleme
     return (
         <Show when={choices(props.guide).length > 0}>
             <details class="accounts-guide">
-                <summary class="accounts-guide-summary">Which one should I pick?</summary>
+                <summary class="accounts-guide-summary">{t("providerGuide.whichOne")}</summary>
                 <For each={choices(props.guide)}>{(o) => <OptionDetails option={o} />}</For>
                 <Pointers guide={props.guide} />
             </details>

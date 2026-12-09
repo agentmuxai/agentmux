@@ -11,6 +11,7 @@ import type { AuditPeerRows } from "@/types/rpc/AuditPeerRows";
 import type { createAuditSounds } from "./audit-sound";
 import { AuditRow } from "./audit-row";
 import { sectionsOf } from "./audit-shared";
+import { t } from "@/app/i18n/i18n";
 
 const sameKeys = (a: string[], b: string[]) => a.length === b.length && a.every((k, i) => k === b[i]);
 
@@ -43,7 +44,7 @@ export const AuditFeed = (props: {
     return (
         <Show when={props.sectioned} fallback={rows(() => props.entries)}>
             <Show when={notes().length > 0}>
-                <div class="warden-manager-summary">Not listed: {notes().join("; ")}</div>
+                <div class="warden-manager-summary">{t("auditFeed.notListed", { notes: notes().join("; ") })}</div>
             </Show>
             <For each={keys()}>
                 {(key) => {
