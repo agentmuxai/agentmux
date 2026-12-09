@@ -70,6 +70,8 @@ pub(crate) struct CarriedRow {
     pub wan_source_channel: Option<String>,
     pub wan_key_fp: Option<String>,
     pub sender_same_account: Option<bool>,
+    /// The row's `priority`, as the relay passed it on (a v2 signature covers it).
+    pub priority: Option<String>,
 }
 
 /// The §2.3 outcome, ready to copy onto the `InjectionRequest`.
@@ -537,6 +539,8 @@ pub(crate) async fn verify(
         source_host,
         source_channel,
         key_fp,
+        priority: row.priority.as_deref().unwrap_or("normal"),
+        reply: "",
     };
     if let Err(f) = jekt_sign::check_wan_envelope(&carried, row_source_agent, polled_agent_id, now) {
         return WanVerdict::from_failure(f);

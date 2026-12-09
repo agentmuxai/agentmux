@@ -142,6 +142,7 @@ pub fn wan_sign_at_origin(
     directory: Option<&str>,
     local_channel: &str,
     now_secs: i64,
+    priority_signed: bool,
 ) -> Result<WanCarried, &'static str> {
     use crate::backend::reactive::sanitize::validate_agent_id;
 
@@ -179,16 +180,17 @@ pub fn wan_sign_at_origin(
     }
     let public = key.public_key_bytes().ok_or("malformed key")?;
     let private = agentmux_common::jekt_sign::decode_key(&key.private_key).ok_or("malformed key")?;
-    let sig = agentmux_common::jekt_sign::sign_wan_jekt(
-        &private,
-        msg_id,
-        source,
-        &instance.instance_id,
-        local_channel,
-        &req.target_agent,
-        now_secs,
-        &req.message,
-    )
+    let sig = if priority_signed {
+        // The priority the body carries (`relay_inject`), and no reply: the relay doesn't carry one.
+        let priority = req.priority.as_deref().unwrap_or("normal");
+        agentmux_common::jekt_sign::sign_wan_jekt_v2(
+            &private, msg_id, source, &instance.instance_id, local_channel, &req.target_agent, now_secs, priority, "", &req.message,
+        )
+    } else {
+        agentmux_common::jekt_sign::sign_wan_jekt(
+            &private, msg_id, source, &instance.instance_id, local_channel, &req.target_agent, now_secs, &req.message,
+        )
+    }
     .ok_or("malformed key")?;
     if sig.len() > MAX_CARRIED_SIG_CHARS {
         return Err("over the cloud's caps");
@@ -789,7 +791,7 @@ mod tests {
     #[test]
     fn srv_signs_for_the_agent_its_token_names_and_a_receiver_can_check_it() {
         let (_dir, wan, req) = origin_request();
-        let carried = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW)
+        let carried = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, false)
             .expect("every condition holds");
         let instance = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).unwrap();
         let key = wan.agent_key_load("camper").unwrap().unwrap();
@@ -814,6 +816,8 @@ mod tests {
             source_host: &carried.wan_source_host,
             source_channel: &carried.wan_source_channel,
             key_fp: &carried.wan_key_fp,
+            priority: "normal",
+            reply: "",
         };
         assert_eq!(agentmux_common::jekt_sign::verify_wan_against_record(&view, &record, "hello"), Ok(()));
         assert!(
@@ -822,13 +826,70 @@ mod tests {
         );
     }
 
+    /// What a receiver reconstructs from the carried tuple and the row's priority.
+    fn check(carried: &WanCarried, record: &agentmux_common::jekt_sign::WanKeyRecord, priority: &str) -> bool {
+        let view = agentmux_common::jekt_sign::WanCarried {
+            sig: &carried.wan_sig,
+            msg_id: &carried.wan_msg_id,
+            ts_secs: carried.wan_ts_secs,
+            source_agent: &carried.wan_source_agent,
+            target_agent: &carried.wan_target_agent,
+            source_host: &carried.wan_source_host,
+            source_channel: &carried.wan_source_channel,
+            key_fp: &carried.wan_key_fp,
+            priority,
+            reply: "",
+        };
+        agentmux_common::jekt_sign::verify_wan_against_record(&view, record, "hello").is_ok()
+    }
+
+    #[test]
+    fn a_signature_that_covers_the_priority_fails_when_the_priority_changes_on_the_way() {
+        let (_dir, wan, mut req) = origin_request();
+        let instance = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).unwrap();
+        let key = wan.agent_key_load("camper").unwrap().unwrap();
+        let record = crate::muxbus::wan_publish::certify(&instance, "camper", "stable", &key).unwrap();
+
+        req.priority = Some("normal".into());
+        let covered = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, true).unwrap();
+        assert!(check(&covered, &record, "normal"), "the priority the body carries");
+        assert!(!check(&covered, &record, "urgent"), "raised on the way");
+        req.priority = Some("urgent".into());
+        let urgent = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, true).unwrap();
+        assert!(check(&urgent, &record, "urgent") && !check(&urgent, &record, "normal"), "lowered on the way");
+        // No priority named is `normal`, the value the body carries.
+        req.priority = None;
+        let unnamed = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, true).unwrap();
+        assert!(check(&unnamed, &record, "normal"));
+    }
+
+    #[test]
+    fn a_signature_made_for_a_receiver_that_does_not_know_v2_is_the_one_it_always_was() {
+        let (_dir, wan, req) = origin_request();
+        let instance = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).unwrap();
+        let key = wan.agent_key_load("camper").unwrap().unwrap();
+        let record = crate::muxbus::wan_publish::certify(&instance, "camper", "stable", &key).unwrap();
+        let v1 = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, false).unwrap();
+        // A receiver that checks v1 only reads it as before (and does not look at the priority).
+        let public = key.public_key_bytes().unwrap();
+        assert!(agentmux_common::jekt_sign::verify_wan_jekt(
+            &public, &v1.wan_msg_id, &v1.wan_source_agent, &v1.wan_source_host, &v1.wan_source_channel, &v1.wan_target_agent, v1.wan_ts_secs, "hello", &v1.wan_sig,
+        ));
+        assert!(check(&v1, &record, "normal") && check(&v1, &record, "urgent"));
+        // A v2 signature is not one an older receiver can read: it is why a sender signs v2 only for a lease that says it can.
+        let v2 = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, true).unwrap();
+        assert!(!agentmux_common::jekt_sign::verify_wan_jekt(
+            &public, &v2.wan_msg_id, &v2.wan_source_agent, &v2.wan_source_host, &v2.wan_source_channel, &v2.wan_target_agent, v2.wan_ts_secs, "hello", &v2.wan_sig,
+        ));
+    }
+
     #[test]
     fn a_request_with_no_id_is_signed_under_a_fresh_one() {
         // `muxsh agent send` sends none.
         let (_dir, wan, mut req) = origin_request();
         req.request_id = None;
-        let a = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW).unwrap();
-        let b = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW).unwrap();
+        let a = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, false).unwrap();
+        let b = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, false).unwrap();
         assert!(!a.wan_msg_id.is_empty());
         assert_ne!(a.wan_msg_id, b.wan_msg_id, "unique per send, so the receiver's replay check passes");
     }
@@ -842,7 +903,7 @@ mod tests {
         req.wan_source_host = Some("another-instance".into());
         req.source_channel = Some("beta".into());
         req.ts_secs = Some(1);
-        let carried = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW).unwrap();
+        let carried = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, false).unwrap();
         assert_ne!(carried.wan_sig, "forged");
         assert_ne!(carried.wan_source_host, "another-instance");
         assert_eq!((carried.wan_source_channel.as_str(), carried.wan_ts_secs), ("stable", NOW));
@@ -851,7 +912,7 @@ mod tests {
     #[test]
     fn each_condition_failing_in_turn_sends_the_message_unsigned() {
         let sign = |req: &InjectionRequest, signer: Option<&str>, wan: Option<&WanIdentityStore>, dir: Option<&str>| {
-            wan_sign_at_origin(req, signer, wan, dir, "stable", NOW).err()
+            wan_sign_at_origin(req, signer, wan, dir, "stable", NOW, false).err()
         };
         let (_dir, wan, req) = origin_request();
         // 1: no token (a terminal's muxsh, a script, a forwarded hop) ...
@@ -886,7 +947,7 @@ mod tests {
     async fn the_carried_tuple_rides_the_body_and_its_absence_keeps_the_old_shape() {
         let (url, seen, _g) = stub_relay(axum::http::StatusCode::OK, r#"{"success":true}"#).await;
         let (_dir, wan, req) = origin_request();
-        let carried = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW).unwrap();
+        let carried = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, false).unwrap();
         let _ = relay_inject(&url, &reqwest::Client::new(), "tok", "camper", "agent2", "hello", "normal", Some(&carried), None, None, None)
             .await;
         {
