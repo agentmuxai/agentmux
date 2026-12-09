@@ -9,8 +9,8 @@
 //! password**, and it's called exactly once per approved use, at the
 //! moment the host is about to hand the credential to CEF's
 //! `AuthCallback::cont()`. `Lookup` deliberately returns only a masked
-//! username — the credential-approval window (agentmux-cef,
-//! `open_subwindow`-based, see `credential_broker` there) uses `Lookup`
+//! username — the browser pane's sign-in question (agentmux-cef,
+//! see `credential_broker` there) uses `Lookup`
 //! to decide what to *display*, and must never receive the real password
 //! even transiently.
 //!

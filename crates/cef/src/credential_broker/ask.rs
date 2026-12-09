@@ -150,16 +150,10 @@ fn panel_json(block_id: &str, panel: &Panel) -> serde_json::Value {
     })
 }
 
-/// Close the surface that asked. A pane panel is not a window: clearing
-/// it tells the pane to take the question down. An older approval window
-/// is still closed by its label.
+/// Take down the question that asked: clearing a pane panel tells the pane to remove it.
 pub fn close_surface(state: &Arc<AppState>, window_id: &str) {
     if let Some(approval_id) = window_id.strip_prefix(PANEL_PREFIX) {
         emit_clear(state, approval_id);
-        return;
-    }
-    if let Err(e) = crate::commands::window::close_window_by_label(state, &serde_json::json!({ "label": window_id })) {
-        tracing::warn!("[credential-broker] failed to close approval window {window_id}: {e}");
     }
 }
 
