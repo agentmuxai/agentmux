@@ -43,6 +43,8 @@ use crate::startup_events::{StartupEvent, StartupStatus};
 
 /// Pixels across the mark's bitmap: twice its size on screen, so it is sharp on a Retina display.
 const MARK_IMG_PX: usize = 300;
+/// The least time between two frames of the mark (~30 fps).
+const MARK_FRAME_GAP: Duration = Duration::from_millis(33);
 
 const BRAIN_PX: f64 = 150.0; // displayed brain size
 const PAD_PX: f64 = 35.0; // backdrop padding around the brain
@@ -889,6 +891,18 @@ fn mark_time(t: f64) -> Option<f64> {
 /// Draw the mark's frame `t` seconds into its flip (None: at rest) into `image_view`: `logo_flip` paints a pre-multiplied
 /// BGRA bitmap, CoreGraphics makes an image of it. Inside its own autorelease pool, like the tray tick.
 unsafe fn set_mark_frame(image_view: id, t: Option<f64>) {
+    // At most ~30 frames a second, and a mark at rest once: the run loops tick every 10 to 25 ms, and a frame is a
+    // bitmap, a CoreGraphics image and an NSImage, which costs a few percent of a core at that rate.
+    static LAST_PAINT: std::sync::Mutex<Option<(Instant, bool)>> = std::sync::Mutex::new(None);
+    {
+        let mut last = LAST_PAINT.lock().unwrap_or_else(|e| e.into_inner());
+        let rest = t.is_none();
+        match *last {
+            Some((_, was_rest)) if rest && was_rest => return,
+            Some((at, _)) if !rest && at.elapsed() < MARK_FRAME_GAP => return,
+            _ => *last = Some((Instant::now(), rest)),
+        }
+    }
     let pool = send(class(b"NSAutoreleasePool\0"), sel(b"alloc\0"));
     let pool = send(pool, sel(b"init\0"));
     let mut buf = vec![0u8; MARK_IMG_PX * MARK_IMG_PX * 4];
