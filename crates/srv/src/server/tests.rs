@@ -7773,7 +7773,7 @@ async fn next_body_chunk(stream: &mut (impl futures_util::Stream<Item = Result<a
 
 #[tokio::test]
 async fn fleet_snapshot_is_names_only_sorted_and_deduplicated() {
-    let state = test_state();
+    let state = crate::server::lan_gate::test_support::fleet_state();
     state.fleet_feed.observe(["Clamk", "AgentY", "agenty"].map(String::from));
     let epoch = state.fleet_feed.epoch().to_string();
     let resp = build_router(state)
@@ -7807,7 +7807,7 @@ async fn fleet_snapshot_is_names_only_sorted_and_deduplicated() {
 
 #[tokio::test]
 async fn fleet_snapshot_answers_304_to_a_matching_if_none_match() {
-    let state = test_state();
+    let state = crate::server::lan_gate::test_support::fleet_state();
     let etag = format!("\"{}\"", state.fleet_feed.event_id_as(&state.fleet_feed.snapshot(), true));
     let app = build_router(state.clone());
     let resp = app
@@ -7833,13 +7833,13 @@ async fn fleet_snapshot_answers_304_to_a_matching_if_none_match() {
 async fn fleet_routes_take_the_lan_key_and_refuse_anything_else() {
     for uri in ["/agentmux/fleet", "/agentmux/fleet/events"] {
         for key in ["test-lan-key", "test-secret-key"] {
-            let resp = test_router().oneshot(fleet_request(uri, Some(key), &[])).await.unwrap();
+            let resp = build_router(crate::server::lan_gate::test_support::fleet_state()).oneshot(fleet_request(uri, Some(key), &[])).await.unwrap();
             assert_eq!(resp.status(), StatusCode::OK, "{uri} with {key}");
         }
-        let resp = lan_router().oneshot(fleet_request(uri, Some("test-lan-key"), &[])).await.unwrap();
+        let resp = build_routers(crate::server::lan_gate::test_support::fleet_state()).lan.oneshot(fleet_request(uri, Some("test-lan-key"), &[])).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK, "{uri} on the LAN router");
         for key in [Some("not-a-real-key"), None] {
-            let resp = test_router().oneshot(fleet_request(uri, key, &[])).await.unwrap();
+            let resp = build_router(crate::server::lan_gate::test_support::fleet_state()).oneshot(fleet_request(uri, key, &[])).await.unwrap();
             assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "{uri} with {key:?}");
         }
     }
@@ -7847,7 +7847,7 @@ async fn fleet_routes_take_the_lan_key_and_refuse_anything_else() {
 
 #[tokio::test]
 async fn fleet_events_start_with_retry_and_the_snapshot() {
-    let state = test_state();
+    let state = crate::server::lan_gate::test_support::fleet_state();
     state.fleet_feed.observe(["AgentY".to_string()]);
     let feed = state.fleet_feed.clone();
     let resp = build_router(state)
@@ -7882,7 +7882,7 @@ async fn fleet_events_start_with_retry_and_the_snapshot() {
 
 #[tokio::test]
 async fn fleet_events_resume_quietly_and_then_follow_changes() {
-    let state = test_state();
+    let state = crate::server::lan_gate::test_support::fleet_state();
     let feed = state.fleet_feed.clone();
     let current = feed.event_id_as(&feed.snapshot(), true);
     let resp = build_router(state)
@@ -7906,7 +7906,7 @@ async fn fleet_events_resume_quietly_and_then_follow_changes() {
 
 #[tokio::test]
 async fn fleet_events_refuse_a_stream_past_the_cap() {
-    let state = test_state();
+    let state = crate::server::lan_gate::test_support::fleet_state();
     let held: Vec<_> = (0..crate::backend::fleet_feed::MAX_STREAMS)
         .map(|_| state.fleet_feed.open_stream(None).unwrap())
         .collect();

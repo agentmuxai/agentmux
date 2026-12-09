@@ -26,7 +26,7 @@ use crate::server::{AppState, ReactiveAuthVia};
 pub(crate) struct OriginExt(pub LanOrigin);
 
 /// Which view of the fleet feed a caller gets: the whole one for my own fleet, the minimal one (names, where each runs and each one's
-/// state) for everyone else until the feed is gated for good.
+/// state) for a paired device and, in the grace, for a caller that would otherwise be refused (`super::fleet`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FleetView {
     pub minimal: bool,
@@ -164,7 +164,10 @@ pub(crate) async fn gate(State(state): State<AppState>, req: Request<Body>, next
         }
     }
     if route.fleet {
-        parts.extensions.insert(FleetView { minimal: !classified.state.is_own_fleet() });
+        match super::fleet::view_for(&state, &origin, &classified, peer_ip, &parts.headers) {
+            Ok(view) => parts.extensions.insert(view),
+            Err(refused) => return refused,
+        };
     }
     // A body that is not read here is bound by the hash the envelope signed; the handler that reads its first part checks it.
     if !route.buffered && proven.is_some() {
