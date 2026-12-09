@@ -25,6 +25,8 @@ export interface FakeChat extends ChatClient {
     refuseAction: string | null;
     /** How many handlers listen. */
     listeners(): number;
+    /** Pushes an event as srv does when it names no message, or says the conversation itself changed. */
+    emit(event: ChatChanged): void;
 }
 
 export const ME: ChatPrincipal = { kind: "person", id: "me", name: "You" };
@@ -158,6 +160,9 @@ export function createFakeChat(conversations: ChatConversation[] = []): FakeChat
             return { ...message };
         },
         listeners: () => handlers.size,
+        emit(event) {
+            for (const h of [...handlers]) h(event);
+        },
     };
     return fake;
 }

@@ -120,7 +120,11 @@ pub(crate) async fn handle_set_quota_mode(
     .await;
     let mut answer = current(&state);
     match reached {
-        Ok(Ok(n)) => answer["bulletin_reached_running_agents"] = json!(n),
+        Ok(Ok(n)) => {
+            answer["bulletin_reached_running_agents"] = json!(n);
+            // It shows in Chat's System feed, and replaces the last one under its key there.
+            super::chat_system::feed_posted(&state, &post);
+        }
         Ok(Err(e)) => {
             tracing::warn!("quota mode: the bulletin was not stored: {e}");
             answer["bulletin_error"] = json!(format!("the mode is set but the bulletin was not posted: {e}; tell the agents yourself"));
