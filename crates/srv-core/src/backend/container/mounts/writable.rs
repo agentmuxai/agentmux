@@ -117,7 +117,7 @@ mod tests {
     #[test]
     fn an_agents_folders_are_its_workspace_and_its_host_volumes_in_the_mode_each_is_bound() {
         let volumes = r#"["/data/shared:/data","/data/docs:/docs:ro","cache:/cache","broken"]"#;
-        let got: Vec<(String, bool)> = agent_folders("/w/aria", volumes).iter().map(|f| (f.host.to_string_lossy().replace('', "/"), f.writable)).collect();
+        let got: Vec<(String, bool)> = agent_folders("/w/aria", volumes).iter().map(|f| (f.host.to_string_lossy().replace('\\', "/"), f.writable)).collect();
         assert_eq!(got, vec![("/w/aria".to_string(), true), ("/data/shared".to_string(), true), ("/data/docs".to_string(), false)]);
         assert!(agent_folders(" ", "[]").is_empty());
         assert!(agent_folders("/w", "not json").len() == 1, "a list that is not read gives the workspace only");

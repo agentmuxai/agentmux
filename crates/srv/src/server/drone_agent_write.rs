@@ -352,6 +352,7 @@ pub(super) fn apply_change(state: &AppState, slug: &str, drone: &DroneDefinition
     match change {
         Change::Update(next) => {
             refuse_host_run(&next.graph)?;
+            refuse_foreign_folders(state, &next.graph, slug)?;
             refuse_unusable_vault(state, &next.graph, slug)?;
             let report = check_graph(state, &next.graph, &payload_fields(state, &drone.id), Some(&drone.id));
             if !report.ok() {
