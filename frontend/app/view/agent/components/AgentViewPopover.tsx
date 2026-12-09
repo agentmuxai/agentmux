@@ -8,6 +8,7 @@
  * control row and the palette; every change applies at once and the panel stays open.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { For, Show, type JSX } from "solid-js";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { tip } from "@/app/element/tip";
@@ -49,15 +50,15 @@ export function AgentViewPopover(props: AgentViewPopoverProps): JSX.Element {
             shellClass="anchored-popover--menu"
             class="menu agent-view-popover"
             role="dialog"
-            aria-label="Agent view"
+            aria-label={t("agentView.label")}
             // Its tips sit beside the panel, level with the control, so none covers another row (title-tooltip.ts).
             ref={(el) => el.setAttribute("data-hover-tip-beside", "")}
             onDismiss={() => controls.setPopoverOpen(false)}
         >
-            <div class="agent-view-popover-title">View</div>
+            <div class="agent-view-popover-title">{t("agentView.title")}</div>
             <SegmentedControl
                 class="agent-view-popover-presets"
-                ariaLabel="Preset"
+                ariaLabel={t("agentView.preset")}
                 density="compact"
                 options={PRESET_OPTIONS}
                 value={presetOf(view())}
@@ -80,10 +81,10 @@ export function AgentViewPopover(props: AgentViewPopoverProps): JSX.Element {
             <div class="agent-view-popover-foot">
                 <Show
                     when={!followsDefault()}
-                    fallback={<span class="agent-view-popover-note">Follows the default</span>}
+                    fallback={<span class="agent-view-popover-note">{t("agentView.follows")}</span>}
                 >
                     <Button variant="link" {...tip(FOLLOW_DEFAULT_TIP, { instant: true })} onClick={() => controls.followDefault()}>
-                        Follow default
+                        {t("agentView.follow")}
                     </Button>
                 </Show>
                 {/* Not `disabled`: a disabled button gets no hover or focus, and its tip says why there is nothing to do. */}
@@ -93,7 +94,7 @@ export function AgentViewPopover(props: AgentViewPopoverProps): JSX.Element {
                     {...tip(nothingToMake() ? MAKE_DEFAULT_DONE_TIP : MAKE_DEFAULT_TIP, { instant: true })}
                     onClick={() => !nothingToMake() && controls.makeDefault()}
                 >
-                    Make this the default
+                    {t("agentView.makeDefault")}
                 </Button>
             </div>
         </AnchoredPopover>
