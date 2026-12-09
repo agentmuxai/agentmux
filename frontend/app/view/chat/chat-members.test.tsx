@@ -126,5 +126,10 @@ describe("the members of a conversation", () => {
         await open(group({ kind: "channel", system_ref: "repo:acme/web" }));
         expect(screen.queryByRole("button", { name: "Add someone" })).toBeNull();
         expect(screen.queryByRole("button", { name: "Leave" })).toBeNull();
+        cleanup();
+        release();
+        await open(group({ kind: "system" }));
+        expect(screen.queryByRole("button", { name: "Add someone" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Leave" })).toBeNull();
     });
 });
