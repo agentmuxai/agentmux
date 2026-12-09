@@ -311,7 +311,13 @@ pub struct AgentProcessRegistry {
     /// Live settings, read per spawn so a settings.json change applies to the
     /// next agent spawn. `None` in tests and before bootstrap wires it.
     config: Mutex<Option<Arc<crate::backend::wconfig::ConfigState>>>,
+    /// Told when an agent's processes reach their memory limit (see [`MemoryLimitHook`]).
+    limit_hook: Mutex<Option<MemoryLimitHook>>,
 }
+
+/// Called with `(block_id, peak_bytes, limit_bytes)` when an agent block's tree reaches its memory
+/// limit, outside the registry's locks. It runs on the poll task, so it must only hand off.
+pub type MemoryLimitHook = Arc<dyn Fn(&str, u64, u64) + Send + Sync>;
 
 struct RegistryEntry {
     tracker: Arc<dyn TrackerHandle>,
@@ -337,7 +343,13 @@ impl AgentProcessRegistry {
             inner: Mutex::new(HashMap::new()),
             broker,
             config: Mutex::new(None),
+            limit_hook: Mutex::new(None),
         }
+    }
+
+    /// Set what is told when an agent's processes reach their memory limit (srv: the agent's note and pane line).
+    pub fn set_memory_limit_hook(&self, hook: MemoryLimitHook) {
+        *self.limit_hook.lock() = Some(hook);
     }
 
     /// Attach the live settings (bootstrap).
@@ -599,6 +611,7 @@ impl AgentProcessRegistry {
     pub fn poll_and_emit(&self) {
         #[cfg(unix)]
         super::roots_file::prune();
+        let mut hits: Vec<(String, u64, u64)> = Vec::new();
         let mut map = self.inner.lock();
         for (block_id, entry) in map.iter_mut() {
             let members = entry.tracker.list_members();
@@ -622,7 +635,21 @@ impl AgentProcessRegistry {
             }
 
             entry.last_pids = current_pids;
-            report_memory_limit(block_id, entry);
+            if let Some((peak, limit)) = report_memory_limit(block_id, entry) {
+                if entry.agent {
+                    hits.push((block_id.clone(), peak, limit));
+                }
+            }
+        }
+        drop(map);
+        if hits.is_empty() {
+            return;
+        }
+        let hook = self.limit_hook.lock().clone();
+        if let Some(hook) = hook {
+            for (block_id, peak, limit) in hits {
+                hook(&block_id, peak, limit);
+            }
         }
     }
 
@@ -636,15 +663,16 @@ fn limit_report_due(reported_peak: Option<u64>, peak: u64) -> bool {
 /// How often a block's memory limit being reached is reported.
 const LIMIT_REPORT_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
 
-/// Says in the log, once an hour per agent, that its processes reached their memory limit.
-fn report_memory_limit(block_id: &str, entry: &mut RegistryEntry) {
+/// Says in the log, once an hour per agent, that its processes reached their memory limit, and
+/// returns `(peak, limit)` when it did so the agent can be told too.
+fn report_memory_limit(block_id: &str, entry: &mut RegistryEntry) -> Option<(u64, u64)> {
     if entry.limit_reported.is_some_and(|(at, _)| at.elapsed() < LIMIT_REPORT_EVERY) {
-        return;
+        return None;
     }
-    let Some((peak, limit)) = entry.tracker.memory_limit_reached() else { return };
+    let (peak, limit) = entry.tracker.memory_limit_reached()?;
     // The job's peak never goes down: say it again only if it has gone up since.
     if !limit_report_due(entry.limit_reported.map(|(_, p)| p), peak) {
-        return;
+        return None;
     }
     entry.limit_reported = Some((std::time::Instant::now(), peak));
     let gb = |b: u64| format!("{:.1}", b as f64 / (1024.0 * 1024.0 * 1024.0));
@@ -655,6 +683,7 @@ fn report_memory_limit(block_id: &str, entry: &mut RegistryEntry) {
         "[process-tracker] agent job memory limit reached: past it the agent's own processes are refused memory or ended; the limit is the `{}` setting (0 turns it off)",
         super::memory_limit::SETTING_AGENT_JOB_MEMORY_LIMIT_GB
     );
+    Some((peak, limit))
 }
 
 /// Spawn the polling task. It holds the registry weakly and ends once the

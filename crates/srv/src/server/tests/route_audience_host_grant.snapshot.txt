@@ -222,6 +222,7 @@
 /api/v1/github/pr-merge	open
 /api/v1/github/push-scan	open
 /api/v1/github/token	open
+/api/v1/github/workflow-grant	open
 /api/v1/google/calendar	open
 /api/v1/google/connect	open
 /api/v1/google/connect/cancel	open

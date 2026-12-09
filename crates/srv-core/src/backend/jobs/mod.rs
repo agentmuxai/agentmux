@@ -597,6 +597,24 @@ impl RunLedger {
         self.run_changed(run_id);
     }
 
+    /// A job's `drone` action with `run_on` started a run on another machine: the job's row runs from `now` (so its timeout
+    /// applies) and links to the remote run. The row is closed by whoever follows that run.
+    pub fn run_on_attached(&self, run_id: &str, host: &str, remote_run: &str, now: i64) {
+        if let Err(e) = self.store.job_run_mark_running(run_id, "", "", "", "", now) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't mark a run_on run running");
+            return;
+        }
+        if let Err(e) = self.store.job_run_add_links(run_id, &json!({ "run_on": { "host": host, "run_id": remote_run } })) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't link a run_on run");
+        }
+        self.run_changed(run_id);
+    }
+
+    /// Whether the job's row `run_id` is still open (not ended). A row that can't be read counts as open.
+    pub fn run_is_open(&self, run_id: &str) -> bool {
+        !matches!(self.store.job_run_get(run_id), Ok(Some(r)) if r.ended_at_ms.is_some())
+    }
+
     /// A Drone run ended: `ok` and the summed cost of its Agent blocks, or
     /// `error` with its message.
     pub fn drone_finished(

@@ -157,6 +157,55 @@ export interface PaneRectSyncParams {
      * go through (a tab switched under the drag); the real rect is sent once this turns false.
      */
     held?: Accessor<boolean>;
+    /**
+     * While `held` and this is true (a window resize), the page is not left where it was: each rect it is sent
+     * is the held rect cut to where its pane is now, so it is never drawn outside its pane, and is hidden when
+     * the two no longer meet. An in-app drag leaves this off: its hole hides the page before its tile moves.
+     */
+    keepInside?: Accessor<boolean>;
+}
+
+/** The part of `a` that is also in `b` (device px); an empty box when they do not meet. */
+export function intersectRects(a: PaneRect, b: PaneRect): PaneRect {
+    const left = Math.max(a.x, b.x);
+    const top = Math.max(a.y, b.y);
+    const right = Math.min(a.x + a.width, b.x + b.width);
+    const bottom = Math.min(a.y + a.height, b.y + b.height);
+    if (right <= left || bottom <= top) return { x: 0, y: 0, width: 0, height: 0 };
+    return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+/**
+ * What the page is sent while it is held. Not held: the pane's rect. Held and kept inside (a window resize):
+ * the rect it had when the hold began, cut to the pane's rect now. Held otherwise (an in-app drag): nothing
+ * (`null`), the page stays where it is. A page with no real rect yet is sent the pane's rect, held or not.
+ * `onRelease` is called when a cut hold ends, so the caller sends the pane's rect even if it equals the last one cut to.
+ */
+export function createPageHold(keepInside: () => boolean, onRelease: () => void = () => {}) {
+    let start: PaneRect | null = null;
+    const release = (): void => {
+        if (start != null) onRelease(); // the cut page is not at its pane's rect: the next sync must send it
+        start = null;
+    };
+    return {
+        /** True while a held page is being cut to its pane: the host is not told a new place for its hole. */
+        holding: (): boolean => start != null,
+        rect(held: boolean, paneRect: () => PaneRect, lastSent: PaneRect | null): PaneRect | null {
+            if (!held) {
+                release();
+                return paneRect();
+            }
+            if (!keepInside()) {
+                release();
+                return lastSent && lastSent.width > 0 && lastSent.height > 0 ? null : paneRect();
+            }
+            if (start == null) {
+                if (!lastSent || lastSent.width <= 0 || lastSent.height <= 0) return paneRect();
+                start = lastSent;
+            }
+            return intersectRects(start, paneRect());
+        },
+    };
 }
 
 /**
@@ -231,6 +280,7 @@ function closeOwnedPage(model: BrowserViewModel, windowLabel: string, rects: { f
 export function usePaneRectSync(params: PaneRectSyncParams): PaneRectSync {
     const { model, placeholderRef, windowLabel, diag } = params;
     const held = params.held ?? (() => false);
+    const pageHold = createPageHold(params.keepInside ?? (() => false), () => { lastSentRect = null; });
     const [pageRectCss, setPageRectCss] = createSignal<{ x: number; y: number; w: number; h: number } | undefined>(undefined);
     // A memo, so the sleep effect below runs when the pane goes to sleep or
     // wakes, not each time the sleep record is rewritten (marking it kept).
@@ -248,12 +298,10 @@ export function usePaneRectSync(params: PaneRectSyncParams): PaneRectSync {
     // safety-net interval fired browser_pane_resize 5x/sec even when the
     // pane was steady, visible as a 200ms DOM blink on every tick.
     let lastSentRect: PaneRect | null = null;
-    // The last rect the page was laid out at with a real size, and whether it
-    // is parked offscreen at that size for a discard (sync holds off).
+    // The last real-size rect the page was laid out at; and whether it is parked offscreen at it for a discard.
     let lastRealRect: PaneRect | null = null;
     let parkedForDiscard = false;
-    // SolidJS signal — must be reactive so <Show when={!paneCreated()}> re-runs
-    // when the pane is created and hides the empty-state placeholder.
+    // Reactive, so <Show when={!paneCreated()}> re-runs when the pane is created and hides the empty state.
     const [paneCreated, setPaneCreated] = createSignal(false);
 
     // getBoundingClientRect() returns CSS pixels (device-INdependent); CEF
@@ -322,8 +370,8 @@ export function usePaneRectSync(params: PaneRectSyncParams): PaneRectSync {
         // `visibility`, which doesn't change this rect). Without this its
         // native page stayed drawn over whichever tab was active in the pane.
         const shown = visibility() === "active";
-        if (shown && held() && lastSentRect && lastSentRect.width > 0 && lastSentRect.height > 0) return;
-        const rect = shown ? paneRect() : { x: 0, y: 0, width: 0, height: 0 };
+        const rect = shown ? pageHold.rect(held(), paneRect, lastSentRect) : { x: 0, y: 0, width: 0, height: 0 };
+        if (rect == null) return; // held: the page stays where it is
         if (
             lastSentRect &&
             lastSentRect.x === rect.x &&
@@ -334,6 +382,7 @@ export function usePaneRectSync(params: PaneRectSyncParams): PaneRectSync {
             return;
         }
         lastSentRect = rect;
+        if (pageHold.holding()) return void rects.set(model.blockId, rect); // the hole stays where it was cut
         if (rect.width > 0 && rect.height > 0) lastRealRect = rect;
         rects.set(model.blockId, rect);
         // Keep the overlay-clip short-circuit registry in sync with the

@@ -1,5 +1,58 @@
 # AgentMux Version History
 
+## 0.60.67 — 2026-12-09
+
+- A change of AgentMux Headless's macOS service file waits for the old job to leave and puts the old file back if the new one will not load, the service names the AgentMux Headless app once a package carries it (so a Local Network permission survives an upgrade), and the LAN memory and browser sign-ins carry into a new version
+- i18n batch: window controls, workspace modals and developer panels read their text from the language files
+- The Swarm has one line that opens the status bar's network panel, where machines are paired; the pairing spec says the network panel
+- An install now publishes its sealing key with its presence, so a body can be sealed to that install
+- Agent pane: the context stats popover uses two type sizes and bold (heading and the context figure bold, explanation a step smaller in the secondary colour), like the CPU and memory tooltip
+- Editor, Files and Browser panes read their text from the language files
+- A container agent's pane no longer shows Working forever when Docker answers the launch check slowly after a restart
+- Bundles, Global Memory and Swarm read their text from the language files
+- Chat: the cloud tier's core: active pairs with pinned sealing keys, Chat's own seal domain, replay refusal and a size bucket (no relay route yet)
+- Split the viewer feed stream into smaller functions (no behaviour change)
+- Split handle_vault_rotate into smaller functions (no behaviour change)
+- Split handle_tear_off_block into smaller functions (no behaviour change)
+- LAN pairing: the person route lists the paired people with the agents they share and every machine on the network with its pairing state; agents are told how to read another person's marker
+- Split pending_shutdown request_within into smaller functions (no behaviour change)
+- CI: the crypto crates are built optimised in dev and test builds, and a hung test is killed after 2 minutes with its name
+- Hover tips can have a title and an explanation (title, blank line, text): the title bold and larger, the explanation smaller in the secondary colour; the settings info tips and six explanation tips use it
+- Split the Discord gateway handle_dispatch into one function per event (no behaviour change)
+- Split the receiving half of remote operations into named checks; behaviour unchanged
+- CI: SQLite, zstd, the regex engine and the cipher loops run optimised in test builds; the Windows build asks for the same targets in every step so the server's tests are built once; Windows tests skip Defender for the temp folder
+- Split opening a layout file into named steps; behaviour unchanged
+- Split the host's browser-popup handler into named steps; behaviour unchanged
+- Split srv's Windows pipe handle_connection into small functions, with pipe tests pinning its behaviour (no behaviour change)
+- Split the memory write into named steps; behaviour unchanged
+- CI: the macOS compile check's time limit is 50 minutes, and its run summary says which runner it had and how long it took
+- Split the agent bundle exports into named steps; behaviour unchanged
+- Browser panes: a pane parked far off screen is no longer reported as misplaced and put back each time (the system holds a window's position to 16 bits)
+- Windows setup removes the earlier versions' program files from runtime\ on a per-user upgrade too, keeping the newest older one
+- The launcher's startup and upgrade splash plays the same four-block flip as the app instead of fading the mark in and out
+- Split the macOS parent watcher in srv into small functions, with tests (no behaviour change)
+- Browser panes: while the window is being resized the page is hidden behind a still picture of itself and shown again once the final rect is placed, so it is never drawn outside its pane
+- Switching window tabs is now lighter by default (window:lighttabshow is on): an agent pane measures its transcript after the tab is drawn and the live end of a transcript skips drawing rows that are off screen. Settings > Window has a row for it; set it to false for the old behaviour
+- The widget bar's overflow menu scrolls inside the window when it is taller than the room, so every entry stays reachable at 200% chrome zoom
+- A message's marker now says its version (V=1), always states REPLY, and shows PRIORITY as normal or urgent
+- Drone template cards no longer repeat the template's name as a field, a drone made from one takes the template's name, and the Drone pane says an agent can make a drone and shows its key words in bold and colour
+- Competitive benchmark scope: desktop apps only (the command-line products leave the products file; the spec's field section is re-checked against each product's own pages)
+- Settings: widget colour rows keep their label readable (the control wraps under it), and a tab dragged over a pane's first tab shows its insertion line
+- Split filing a task into named steps; behaviour unchanged
+- The Swarm's pairing link wraps in a narrow pane instead of being cut at the edge
+- OpenRouter route: a Free group of the best free models, listed last in the model picker with the request limits, and a clear message when a free model's request limit is reached
+- Groundwork for a Python-based agent harness: the pinned, hash-locked uv install route is back and a `hermes` provider is registered; nothing is offered in the picker yet
+- Drone: an agent can fire a drone on another machine (Drone fire with host); the receiving machine asks the drone's owner first and applies its own check and caps
+- Competitive benchmark: a window launch is valid without T4 when the product has no agent-ready detector yet
+- Gemini 4 models work on pi agents: the pinned pi is raised to 1.8.0, and a changed companion pin gets its own install folder so existing installs pick it up
+- A jekt between two LAN installs that both speak Jekt v2 is carried as a signed envelope: the receiver checks it with the sender's key and its marker says V=2 with the message's KIND, REPLY, PRIORITY and EXPIRES (the Jekt v2 draft, part A1a)
+- AgentMux Headless's update and rollback refusals now say the right thing about a desktop beside it: going back needs both on the same version, and a desktop that is already newer is named as such
+- Swarm rows: the seat and model chips flow on one line, wrapping only when the row is too narrow
+- Attachments: the unused-file sweep never removes a file that was sent to an agent or a chat, so no history loses a file by age
+- Sending files to another machine's agent now says why when fewer files arrived than were sent.
+- A container agent can ask, with a reason, to push one repository's workflow files for ten minutes (gh push-workflows), and a push that changes them says how
+- The agent pane's hover card shows a Bash command laid out for reading: one command per line, bodies indented, long lines wrapped
+
 ## 0.60.66 — 2026-12-09
 
 - Shrink the muxspect find handler in srv by splitting it into a host tier and a cross-channel tier

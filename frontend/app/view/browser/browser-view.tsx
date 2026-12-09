@@ -3,6 +3,7 @@
 
 import { createSignal, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import { ELEMENT_DRAG_KINDS, isAnyUnderway } from "@/app/drag/drag-session";
+import { installWindowResizeTracking, windowResizing } from "@/app/platform/window-resize";
 import { beginPageCut } from "@/app/drag/page-cut-gate";
 import { hostHas } from "@/util/host-caps";
 import { getApi } from "@/util/app-api";
@@ -234,7 +235,7 @@ function BrowserViewInner(props: { model: BrowserViewModel }): JSX.Element {
         diag,
         asleep: () => sl.sleeping() && !sl.wakeRequested(),
         onWakeWithoutLoad: () => sl.wakeWithoutLoad(),
-        held: () => isAnyUnderway(ELEMENT_DRAG_KINDS),
+        held: pageCutAway, keepInside: windowResizing,
     });
     const freeze = useFreezeFrame({
         model,
@@ -319,6 +320,16 @@ function BlankPageLogo(): JSX.Element {
     );
 }
 
+/**
+ * The page is cut away behind its picture while an element is dragged and while the window is resized: in both the
+ * rectangle it was last given is not where its pane is for the length of a frame or more, and the page would be
+ * drawn outside its chrome. It is shown again once the final rect is placed (`held` in use-pane-rect-sync.ts).
+ */
+export function pageCutAway(): boolean {
+    installWindowResizeTracking(); // idempotent; a floating window does not mount the workspace that installs it
+    return isAnyUnderway(ELEMENT_DRAG_KINDS) || windowResizing();
+}
+
 /** What is drawn inside the page's placeholder: the empty state, the freeze snapshot, the sleep card, the loading overlay and the drag catcher. */
 function BrowserPageOverlays(props: {
     model: BrowserViewModel;
@@ -380,7 +391,7 @@ function BrowserPageOverlays(props: {
                     <BrainSpinner />
                 </div>
             </Show>
-            <Show when={isAnyUnderway(ELEMENT_DRAG_KINDS)}>
+            <Show when={pageCutAway()}>
                 <BrowserDragCatcher takeSnapshot={props.takeSnapshot} pageRect={props.pageRect} />
             </Show>
         </>

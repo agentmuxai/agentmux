@@ -47,7 +47,14 @@ function show(n: NoticeView): void {
             Component: AgentNoticeLine,
             props: { notice: n },
             // A refused credential's headline is a whole sentence: the dock's "N more:" row names it by what it is about.
-            summary: n.kind === "github" ? t("agentNotice.githubRefused") : n.kind === "aws" ? t("agentNotice.awsRefused") : n.headline,
+            summary:
+                n.kind === "github"
+                    ? t("agentNotice.githubRefused")
+                    : n.kind === "aws"
+                      ? t("agentNotice.awsRefused")
+                      : n.kind === "memorylimit"
+                        ? t("agentNotice.memoryLimit")
+                        : n.headline,
             waits: false,
         });
         // A refused credential stays until srv says it works again (`cleared`) or the person dismisses it.

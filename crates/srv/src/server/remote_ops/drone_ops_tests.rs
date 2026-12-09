@@ -63,3 +63,13 @@ async fn a_payload_that_is_not_an_object_or_a_missing_drone_is_refused_with_a_co
     let err = fire(&state, &caller("rop"), json!({})).await.unwrap_err();
     assert_eq!(err.code, "invalid_arg", "{err:?}");
 }
+
+#[tokio::test]
+async fn a_runs_status_is_read_by_its_id_and_a_missing_one_is_refused() {
+    assert!(!lookup("drone.run_status").expect("registered").changes_state);
+    let state = test_state();
+    let err = run_status(&state, &caller("rop"), json!({})).await.unwrap_err();
+    assert_eq!(err.code, "invalid_arg", "{err:?}");
+    let err = run_status(&state, &caller("rop"), json!({ "run_id": "no-such-run" })).await.unwrap_err();
+    assert_eq!(err.code, "not_found", "{err:?}");
+}

@@ -100,7 +100,7 @@ fn resume_plan_for(state: &super::AppState, block_id: &str, now_ms: u64) -> Opti
 }
 
 /// The pane target the resume goes to: the agent's live registration for this block.
-fn note_target(state: &super::AppState, block_id: &str) -> Option<String> {
+pub(super) fn note_target(state: &super::AppState, block_id: &str) -> Option<String> {
     state
         .reactive_handler
         .list_agents()

@@ -245,6 +245,14 @@ fn push_diff(dir: Option<&Path>, remote: &str, local: &str, remote_sha: &str) ->
     log(vec![format!("{remote_sha}..{local}")]).or_else(whole_branch)
 }
 
+/// What a container agent is told when its push changes workflow files: GitHub refuses that for a token without workflows write.
+const WORKFLOW_HINT: &str = "agentmux: this push changes .github/workflows. GitHub refuses that unless you ask first: run `gh push-workflows --reason \"<what and why>\"` (this repository, ten minutes, recorded), then push again.";
+
+/// Whether a `git log -p` text adds, changes or removes a file under `.github/workflows/`.
+fn diff_touches_workflows(diff: &str) -> bool {
+    diff.lines().any(|l| matches!(l.strip_prefix("+++ b/").or_else(|| l.strip_prefix("--- a/")), Some(path) if path.starts_with(".github/workflows/")))
+}
+
 /// `pre-push <remote> <url>`, the refs on stdin.
 fn pre_push(args: &[String]) -> i32 {
     let mut input = Vec::new();
@@ -257,6 +265,7 @@ fn pre_push(args: &[String]) -> i32 {
     }
     let remote = args.first().map(String::as_str).unwrap_or("");
     let mut findings: Vec<Finding> = Vec::new();
+    let mut touches_workflows = false;
     for line in String::from_utf8_lossy(&input).lines() {
         let mut f = line.split_whitespace();
         let (Some(_), Some(local), Some(_), Some(remote_sha)) = (f.next(), f.next(), f.next(), f.next()) else { continue };
@@ -269,6 +278,7 @@ fn pre_push(args: &[String]) -> i32 {
             eprintln!("agentmux: this push is refused: git couldn't list what it adds, so it can't be scanned.");
             return 1;
         };
+        touches_workflows |= diff_touches_workflows(&diff);
         for found in scan_diff(&diff) {
             if !findings.contains(&found) {
                 findings.push(found);
@@ -276,6 +286,9 @@ fn pre_push(args: &[String]) -> i32 {
         }
     }
     if findings.is_empty() {
+        if touches_workflows && std::env::var("AGENTMUX_IN_CONTAINER").as_deref() == Ok("1") {
+            eprintln!("{WORKFLOW_HINT}");
+        }
         // Then the host's publish guard, where the machine has one (`publish_scan.rs`).
         return crate::publish_scan::check_push(remote, args.get(1).map(String::as_str).unwrap_or(""), &String::from_utf8_lossy(&input));
     }
@@ -367,6 +380,15 @@ mod tests {
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_push_that_changes_a_workflow_file_is_noticed_and_nothing_else_is() {
+        let touching = "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1 +1 @@\n+on: push\n";
+        assert!(diff_touches_workflows(touching));
+        assert!(diff_touches_workflows("--- a/.github/workflows/old.yml\n+++ /dev/null\n"), "a removed workflow too");
+        assert!(!diff_touches_workflows("--- a/src/main.rs\n+++ b/src/main.rs\n+// see .github/workflows/ci.yml\n"));
+        assert!(!diff_touches_workflows("+++ b/docs/.github/workflows/x.md\n"), "only the repository's own folder");
     }
 
     #[test]

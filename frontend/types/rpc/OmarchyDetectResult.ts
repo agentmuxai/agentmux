@@ -12,4 +12,9 @@ present: boolean,
 /**
  * The agents Omarchy installed that AgentMux can run, in [`OMARCHY_AGENTS`] order. Empty when not present.
  */
-agents: Array<OmarchyAgent>, };
+agents: Array<OmarchyAgent>, 
+/**
+ * Omarchy's default agent as Omarchy names it ("claude", "amp"), whether or not AgentMux can run it; `None` when the
+ * person has not chosen one (Omarchy ships with none). The picker preselects it, or says how to choose one.
+ */
+defaultAgent: string | null, };

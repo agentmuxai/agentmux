@@ -111,6 +111,36 @@ pub struct WanCarried {
 const MAX_CARRIED_SIG_CHARS: usize = 128;
 const MAX_CARRIED_ID_CHARS: usize = 256;
 
+/// What a Jekt v2 envelope for a WAN message is signed with: the sending agent's WAN key, and the instance it is certified under.
+#[derive(Debug, Clone)]
+pub struct EnvelopeSigner {
+    pub seed: [u8; 32],
+    pub instance_id: String,
+}
+
+/// The key a WAN message's envelope is signed with, when the WAN signature that follows it can be made: conditions 1 and 2 of
+/// [`wan_sign_at_origin`] (the request's token names the sender; its key is in `wan.db` and published to `directory`). `None`
+/// otherwise, and the message goes as it is.
+pub fn wan_envelope_signer(
+    req: &crate::backend::reactive::types::InjectionRequest,
+    signer: Option<&str>,
+    wan: Option<&crate::backend::storage::wan_identity::WanIdentityStore>,
+    directory: Option<&str>,
+) -> Option<EnvelopeSigner> {
+    let wan = wan?;
+    let source = req.source_agent.as_deref().filter(|s| !s.is_empty())?;
+    if signer != Some(source) {
+        return None;
+    }
+    let key = wan.agent_key_load(source).ok().flatten()?;
+    if !wan.agent_key_is_published_to(source, &key, directory?).unwrap_or(false) {
+        return None;
+    }
+    let seed = agentmux_common::jekt_sign::decode_key(&key.private_key)?.try_into().ok()?;
+    let instance = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok()?;
+    Some(EnvelopeSigner { seed, instance_id: instance.instance_id })
+}
+
 /// Sign a WAN jekt at the instance that relays it, for the agent its token
 /// names (`docs/specs/SPEC_WAN_JEKT_SIGNED_BY_SRV_2026_10_14.md` §3). The
 /// tuple rides the relay only if **every** condition holds; otherwise the
