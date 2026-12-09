@@ -3023,7 +3023,7 @@
     "endpointNotice.aria": "A model server was changed",
     "endpointNotice.note": "It applies at the agent's next launch, on a conversation of its own. Your Claude sign-in is sent only to Anthropic, never to that server. Recorded in the Audit.",
     "endpointNotice.keep": "Keep it",
-    "endpointNotice.undo": "Undo ({{seconds}} s)",
+    "endpointNotice.undoIn": "Undo ({{seconds}} s)",
     "agentHistory.title": "Agent History",
     "agentHistory.jumpLatest": "Newer turns — jump to latest",
     "messagesHeader.needsYou": "Needs you",

@@ -65,7 +65,7 @@ function ToolElapsedTicker(props: { startMs: number }): JSX.Element {
     // rather than hiding: a stalled-looking "0s…" is honest about having lost the reference
     // point, where a negative is just wrong.
     const elapsed = createMemo(() => (tick(), Math.max(0, Math.floor((Date.now() - props.startMs) / 1000))));
-    return <>{t("toolBlock.elapsedLive", { seconds: elapsed() })}</>;
+    return <>{t("toolBlock.elapsedLive", { seconds: String(elapsed()) })}</>;
 }
 
 export const isBashTool = (node: ToolNode): boolean => node.tool.toLowerCase() === "bash";

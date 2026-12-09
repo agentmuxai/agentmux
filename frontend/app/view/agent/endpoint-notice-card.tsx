@@ -49,7 +49,7 @@ export function EndpointNoticeCard(props: { notice: EndpointNoticeEvent } & Pane
                 <Button onClick={() => props.close()}>{t("endpointNotice.keep")}</Button>
                 <Show when={canUndoEndpoint(props.notice, now())}>
                     <Button tone="attention" busy={busy()} disabled={busy()} onClick={() => undo()}>
-                        {t("endpointNotice.undo", { seconds: left() })}
+                        {t("endpointNotice.undoIn", { seconds: left() })}
                     </Button>
                 </Show>
             </div>
