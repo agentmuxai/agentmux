@@ -111,11 +111,8 @@
     }
 }
 
-// Narrower still: the name's own chips keep wrapping rather than going away, so the row grows to the lines they
-// take and never wider than the pane.
-
-// A pane too narrow for the row's fixed parts and the name's least width: the name goes down to nothing, the
-// chips at the row's end clip, and the row never grows past the pane.
+// A pane too narrow for the row's fixed parts and the name's least width: the name goes down to nothing, and the
+// row never grows past the pane.
 @container swarm-tree (max-width: 200px) {
     .swarm-agent-row {
         overflow: hidden;
@@ -229,16 +226,12 @@
         column-gap: 5px;
         row-gap: 2px;
         flex: 1 1 auto;
-        flex-shrink: 10000000000000000000000000;
+        flex-shrink: 100000000000000000000000000;
         min-width: 0;
     }
 
-    // The seat badge's auto margin puts the remote row's other parts at its end; in this group it sits right after
-    // the name, with the model chip beside it. A chip gives its words up (with an ellipsis, down to 4ch) only when
-    // a line is narrower than the chip itself; otherwise it moves whole to the next line.
+    // In the chip group the slot may use the whole line: a chip too wide for a line goes whole onto the next one.
     .swarm-row-chips .swarm-seat-slot {
-        flex: 0 1 auto;
-        margin-right: 0;
         max-width: 100%;
     }
 
@@ -277,17 +270,16 @@
         align-items: center;
     }
 
-    // When the row's parts do not fit, at any width, they give way in turn and nothing leaves the card: what
-    // only decorates the row first (the age, then the context size, then the "No pane" mark), then the seat
-    // badge, then the name down to its least width, then the status chip from its end, its seconds first. Who an
-    // agent is (its name and role) outlasts when it last spoke and what its context holds. The "No pane" mark
-    // and the seat badge go whole (swarm-seats.scss), so a row short of room never spends it on a stub of one.
-    // Flex shares a shortfall by these weights, so each is far enough from the next that the later part loses
-    // less than a layout unit, and gets no ellipsis, while the earlier one still shrinks.
+    // When the name and its chips no longer fit, the chip group gives way first, by wrapping: a chip moves to the
+    // next line, whole, and the row grows to the lines they take (#49688). Only once a line cannot hold even one
+    // chip do the row's other parts give way in turn: the age, then the context size, then the "No pane" mark, then
+    // the name down to its least width, then the status chip from its end. So the chips never cost the state word
+    // its room. Flex shares what is left by these weights, so each part is far enough from the next that the later
+    // one loses less than a layout unit while the earlier one still shrinks.
     //
-    // The name is as wide as its words, so it has a width to give up, and its chip group takes the room that is
-    // left, which keeps the row's other parts at its end. Its least width is 6ch, or its words when they are
-    // shorter, so a short name is not padded out to 6ch before its seat badge.
+    // The name is as wide as its words, so it has a width to give up inside the group, and its chip group takes the
+    // room that is left, which keeps the row's other parts at its end. Its least width is 6ch, or its words when
+    // they are shorter, so a short name is not padded out to 6ch before its seat badge.
     .swarm-agent-label {
         flex: 0 1 auto;
         max-width: 100%;
@@ -1431,6 +1423,11 @@
     padding: 2px 10px;
     font-size: var(--text-sm);
     color: var(--secondary-text-color);
+
+    // The seat badge's auto margin keeps the "where" tag and the state at the row's end.
+    .swarm-seat-slot {
+        margin-right: auto;
+    }
 }
 
 // As a local row's name; the "where" tag after it gives way first.
