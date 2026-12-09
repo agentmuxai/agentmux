@@ -247,6 +247,9 @@ fn activity_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<VaultActivityRow> {
     })
 }
 
+/// The test that leaves archived entries out (`vault_archive`): every read of the Vault for use goes through it.
+pub(super) const NOT_ARCHIVED: &str = "id NOT IN (SELECT entry_id FROM db_vault_archived)";
+
 pub(super) const COLUMNS: &str = "id, kind, label, fields, tags, sealed, created_at, updated_at, last_used_at, vault_id";
 
 pub(super) fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<VaultRow> {
@@ -326,6 +329,7 @@ impl Store {
                 return Ok(false);
             }
         }
+        tx.execute("DELETE FROM db_vault_archived WHERE entry_id = ?1", params![id])?;
         tx.execute("DELETE FROM db_vault_grants WHERE entry_id = ?1", params![id])?;
         tx.execute("DELETE FROM db_vault_versions WHERE entry_id = ?1", params![id])?;
         tx.execute("DELETE FROM db_vault_details_kept WHERE entry_id = ?1", params![id])?;
@@ -451,14 +455,14 @@ impl Store {
     pub fn vault_get(&self, id: &str) -> Result<Option<VaultRow>, StoreError> {
         let conn = self.conn.lock().unwrap();
         Ok(conn
-            .query_row(&format!("SELECT {COLUMNS} FROM db_vault_entries WHERE id = ?1"), params![id], row_of)
+            .query_row(&format!("SELECT {COLUMNS} FROM db_vault_entries WHERE id = ?1 AND {NOT_ARCHIVED}"), params![id], row_of)
             .optional()?)
     }
 
     /// Every entry, by label.
     pub fn vault_list(&self) -> Result<Vec<VaultRow>, StoreError> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(&format!("SELECT {COLUMNS} FROM db_vault_entries ORDER BY label COLLATE NOCASE, id"))?;
+        let mut stmt = conn.prepare(&format!("SELECT {COLUMNS} FROM db_vault_entries WHERE {NOT_ARCHIVED} ORDER BY label COLLATE NOCASE, id"))?;
         let rows = stmt.query_map([], row_of)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -633,7 +637,7 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         Ok(conn
             .query_row(
-                "SELECT l.entry_id FROM (SELECT entry_id, link_id FROM db_vault_link_ids UNION ALL SELECT entry_id, link_id FROM db_vault_link_aliases) l JOIN db_vault_entries e ON e.id = l.entry_id WHERE l.link_id = ?1",
+                "SELECT l.entry_id FROM (SELECT entry_id, link_id FROM db_vault_link_ids UNION ALL SELECT entry_id, link_id FROM db_vault_link_aliases) l JOIN db_vault_entries e ON e.id = l.entry_id WHERE l.link_id = ?1 AND e.id NOT IN (SELECT entry_id FROM db_vault_archived)",
                 params![link_id],
                 |r| r.get(0),
             )

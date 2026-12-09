@@ -61,6 +61,7 @@ pub mod sync_seal;
 pub mod sync_store;
 pub mod sync_take;
 mod sync_take_grants;
+pub mod tidy;
 pub mod transfer;
 pub mod uses;
 pub mod vaults;
@@ -876,7 +877,8 @@ pub fn value_for_command(store: &Store, t: &FillTarget) -> Result<zeroize::Zeroi
 }
 
 pub fn delete(store: &Store, id: &str) -> Result<(), String> {
-    let row = store.vault_get(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
+    // An archived entry is deleted here too: the person emptying "Recently archived".
+    let row = store.vault_get_any(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
     store.vault_delete(id).map_err(|e| e.to_string())?;
     // An agent asking again for the entry it was given must not get this id.
     requests::requests().forget_entry(id);
@@ -918,6 +920,7 @@ pub fn entry_of_link(store: &Store, link_id: &str) -> Result<Option<String>, Str
 /// Every entry for the pane, and why the values couldn't be opened if they
 /// couldn't (the tails are then empty).
 pub fn list_for_pane(store: &Store) -> Result<(Vec<VaultEntryInfo>, Option<String>), String> {
+    tidy::purge(store);
     let rows = store.vault_list().map_err(|e| e.to_string())?;
     let mut grants = store.vault_grants().map_err(|e| e.to_string())?;
     versions::prune(store);
@@ -1011,5 +1014,7 @@ mod card_scan_tests;
 mod history_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tidy_tests;
 #[cfg(test)]
 mod transfer_tests;

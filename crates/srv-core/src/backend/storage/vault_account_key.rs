@@ -14,7 +14,7 @@ impl Store {
         let SecretRef::Vault { entry, link_id } = reference else { return Ok(None) };
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let Some(row) = tx.query_row(&format!("SELECT {COLUMNS} FROM db_vault_entries WHERE id = ?1"), params![entry], row_of).optional()? else {
+        let Some(row) = tx.query_row(&format!("SELECT {COLUMNS} FROM db_vault_entries WHERE id = ?1 AND id NOT IN (SELECT entry_id FROM db_vault_archived)"), params![entry], row_of).optional()? else {
             return Ok(None);
         };
         let mut bound = link_id.clone();
