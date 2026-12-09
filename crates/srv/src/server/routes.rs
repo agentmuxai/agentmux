@@ -854,7 +854,7 @@ declared_routes! {
     POST "/api/v1/ui/browser/list", Never => crate::server::browser_sessions::handle_ui_browser_list;
     POST "/api/v1/ui/browser/show", Always => crate::server::browser_sessions::handle_ui_browser_show;
     POST "/api/v1/ui/browser/hide", Always => crate::server::browser_sessions::handle_ui_browser_hide;
-    POST "/api/v1/host/browser_popup", Plumbing => ui_handlers::handle_host_browser_popup;
+    POST "/api/v1/host/browser_popup", Plumbing => ui_popup_handlers::handle_host_browser_popup;
     POST "/api/v1/host/browser_popup_window", Plumbing => ui_handlers::handle_host_browser_popup_window;
     POST "/api/v1/ui/browser/navigate", Always => ui_handlers::handle_ui_browser_navigate;
     POST "/api/v1/ui/browser/back", Always => ui_handlers::handle_ui_browser_back;
