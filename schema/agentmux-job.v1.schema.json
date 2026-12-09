@@ -152,7 +152,16 @@
           "description": "Reserved for a later version; refused.",
           "properties": {
             "kind": { "const": "drone" },
-            "drone_id": { "type": "string" }
+            "drone_id": { "type": "string" },
+            "run_on": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Run the drone on another LAN machine: its own drone of the same name. Needs a job an agent owns (the agent signs the request); the other machine asks its owner first unless the drone was given to that agent there. A machine or drone that is not there skips the run (target_missing). Exactly one of host and label.",
+              "properties": {
+                "host": { "type": "string", "description": "A LAN peer's name." },
+                "label": { "type": "string", "pattern": "^os:.+$", "description": "os:<name>: the first peer by name that runs that operating system." }
+              }
+            }
           },
           "required": ["kind"],
           "additionalProperties": false
