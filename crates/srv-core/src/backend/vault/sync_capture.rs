@@ -207,7 +207,9 @@ pub fn capture(store: &Store, signer: &mut Signer, vault_id: &str, ring: &KeyRin
     // grants are read before the entries, so a line is never read for an entry that was made after the entries were.
     let more = kinds::read(store, vault_id)?;
     let all: Vec<_> = store.vault_list().map_err(|e| e.to_string())?.into_iter().filter(|r| r.vault_id == vault_id).collect();
-    let here: std::collections::HashSet<&str> = all.iter().map(|r| r.id.as_str()).collect();
+    // An archived entry is not written or ended: archive is this machine's, so what it holds for other machines stays as it is.
+    let archived = store.vault_archived_in(vault_id).map_err(|e| e.to_string())?;
+    let here: std::collections::HashSet<&str> = all.iter().map(|r| r.id.as_str()).chain(archived.iter().map(String::as_str)).collect();
     let rows: Vec<_> = all.iter().filter(|r| !stays_here(r, profiles)).cloned().collect();
     let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
     let link_of = super::link_ids(store, &ids)?;

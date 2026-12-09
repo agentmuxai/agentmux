@@ -84,6 +84,14 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The ids of the archived entries that are in `vault_id`.
+    pub fn vault_archived_in(&self, vault_id: &str) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT a.entry_id FROM db_vault_archived a JOIN db_vault_entries e ON e.id = a.entry_id WHERE e.vault_id = ?1")?;
+        let rows = stmt.query_map(params![vault_id], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Every archived entry with how it was archived, the latest first.
     pub fn vault_archived(&self) -> Result<Vec<(VaultRow, ArchivedInfo)>, StoreError> {
         let mut out = Vec::new();
