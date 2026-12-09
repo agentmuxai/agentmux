@@ -270,6 +270,24 @@ pub(crate) fn forget(store: &Store, ws_id: &str) -> Option<Value> {
     .flatten()
 }
 
+/// The window contents any saved user workspace other than the open one still names, in its record, last
+/// clean load or copy from the previous version. A switch leaves the old workspace's contents in the store
+/// with no window row, for switching back: they are that workspace's, not lost.
+fn named_by_other_user_workspaces(store: &Store) -> HashSet<String> {
+    let open = super::user_workspace::current_id(store);
+    let Ok(rows) = store.user_workspace_list() else {
+        return HashSet::new();
+    };
+    rows.into_iter()
+        .filter(|row| Some(&row.id) != open.as_ref())
+        .flat_map(|row| [row.record, row.previous, row.pre_upgrade])
+        .flatten()
+        .filter_map(|copy| serde_json::from_str::<Value>(&copy).ok())
+        .flat_map(|record| super::session_windows::windows_of(&record))
+        .filter_map(|w| workspace_of(&w).map(str::to_string))
+        .collect()
+}
+
 /// List as closed windows the workspaces that hold something of the user's but that no window shows and
 /// no list names: a quit that lost its window's row leaves its tabs in the store with
 /// nothing to reach them. Run at a cold start once its restore has decided what opens (`keep`: the
@@ -280,6 +298,7 @@ pub(crate) fn list_orphaned(store: &Store, keep: &str) -> usize {
     busy.extend(super::session_windows::waiting_workspaces(store));
     busy.extend(entries(store).iter().filter_map(|e| workspace_of(e).map(str::to_string)));
     busy.insert(keep.to_string());
+    busy.extend(named_by_other_user_workspaces(store));
     let Ok(workspaces) = store.get_all::<Workspace>() else {
         return 0;
     };

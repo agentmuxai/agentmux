@@ -188,16 +188,34 @@ async fn a_workspace_with_tabs_and_no_window_is_listed_as_a_closed_window() {
     let lost = open_window(&state, "window-2", false).await;
     add_user_pane(&state, &lost.workspaceid, "memory").await;
     let empty = open_window(&state, "window-3", false).await;
+    let switched = open_window(&state, "window-4", false).await;
+    add_user_pane(&state, &switched.workspaceid, "sysinfo").await;
+    // Another saved user workspace's record names the contents a switch left behind.
+    let other_record = json!({ "windows": [{ "workspaceid": switched.workspaceid, "state": "open" }] }).to_string();
+    state
+        .mstore
+        .user_workspace_insert(&crate::backend::storage::user_workspaces::UserWorkspaceRow {
+            id: "other-user-workspace".into(),
+            name: "Other".into(),
+            record: Some(other_record),
+            ..Default::default()
+        })
+        .unwrap();
     // Their windows' rows are gone, as a quit that lost them leaves it.
     let mut client_row = client(&state.mstore).unwrap();
     client_row.windowids.retain(|id| *id == main.oid);
     state.mstore.update(&mut client_row).unwrap();
     state.mstore.delete::<Window>(&lost.oid).unwrap();
     state.mstore.delete::<Window>(&empty.oid).unwrap();
+    state.mstore.delete::<Window>(&switched.oid).unwrap();
 
     assert_eq!(list_orphaned(&state.mstore, ""), 1);
 
-    assert_eq!(closed_ids(&state), vec![lost.workspaceid.clone()], "the open window's and the untouched default layout's are not listed");
+    assert_eq!(
+        closed_ids(&state),
+        vec![lost.workspaceid.clone()],
+        "the open window's, the untouched default layout's and another user workspace's are not listed"
+    );
     let listed = rpc(&state, "ListClosedWindows", vec![]).await.data.unwrap();
     assert_eq!(listed[0]["workspaceid"], json!(lost.workspaceid));
     assert_eq!(list_orphaned(&state.mstore, ""), 0, "listed once");
