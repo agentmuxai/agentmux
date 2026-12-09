@@ -269,6 +269,9 @@ async fn prepare(
     if steps::is_repeat(inj, agent_id, &checked) || steps::set_aside_if_overtaken(inj, &checked, target, set_aside) {
         return None;
     }
+    if steps::take_receipt(inj, &checked) {
+        return None;
+    }
     let opened = match steps::open_envelope(inj, target, &checked) {
         Ok(opened) => opened,
         Err(why) => {

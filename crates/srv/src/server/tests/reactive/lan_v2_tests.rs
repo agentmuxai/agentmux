@@ -574,3 +574,14 @@ fn a_message_that_is_not_an_envelope_is_left_alone() {
     super::super::open_envelope(&mut req).unwrap();
     assert_eq!((req.message.as_str(), req.v2.is_none()), ("plain", true));
 }
+
+#[test]
+fn a_receipt_is_taken_and_never_delivered_whether_or_not_it_counts() {
+    let text = format!("{}{{\"receipt\":{{\"msg\":\"never-sent-here\"}},\"sig\":{{}}}}", crate::backend::jekt_receipts::PREFIX);
+    let req = InjectionRequest { target_agent: "lark".into(), source_agent: Some("someone".into()), message: text, ..Default::default() };
+    let answer = super::super::take_receipt(&req).unwrap_err();
+    assert_eq!(answer["success"], true);
+    assert_eq!(answer["receipt"], true);
+    let plain = InjectionRequest { target_agent: "lark".into(), message: "plain".into(), ..Default::default() };
+    assert!(super::super::take_receipt(&plain).is_ok(), "a message that is not a receipt goes on");
+}

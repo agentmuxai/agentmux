@@ -413,6 +413,28 @@ fn log_wan_outcome(inj: &PendingInj, wan_verdict: &crate::muxbus::wan_verify::Wa
     }
 }
 
+/// A claimed message that is a Jekt v2 receipt is taken here: checked against what this machine sent, kept, and never
+/// delivered. `true` when it was one (whether or not it counted).
+pub(super) fn take_receipt(inj: &PendingInj, checked: &Checked) -> bool {
+    use crate::backend::jekt_receipts::{self, Proof, Taken};
+    if !inj.message.starts_with(jekt_receipts::PREFIX) {
+        return false;
+    }
+    let verdict = &checked.wan_verdict;
+    let proven = verdict.verified == Some(true);
+    let proof = Proof {
+        agent: inj.source_agent.as_deref().unwrap_or(""),
+        install: None,
+        key: verdict.instance_key.as_deref().copied().filter(|_| proven),
+    };
+    match jekt_receipts::take(&inj.message, &proof) {
+        Taken::Kept(kept) => tracing::info!(injection_id = %inj.id, state = ?kept.state, "cloud_subscriber: a receipt for a message sent from here"),
+        Taken::Dropped(why) => tracing::debug!(injection_id = %inj.id, why, "cloud_subscriber: a receipt was dropped"),
+        Taken::NotAReceipt => {}
+    }
+    true
+}
+
 /// A claimed message's words and what its Jekt v2 envelope proved (`backend::jekt_v2`).
 pub(super) type Opened = (String, Option<crate::backend::jekt_v2::Delivery>);
 

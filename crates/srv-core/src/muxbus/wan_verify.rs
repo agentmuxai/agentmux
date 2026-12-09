@@ -86,21 +86,23 @@ pub(crate) struct WanVerdict {
     pub detail: Option<String>,
     /// The sending agent's public key, when its signature verified: what a Jekt v2 envelope in the message is checked against.
     pub agent_key: Option<[u8; 32]>,
+    /// The public key of the instance that made the record, for a verified one (boxed: it rides in a future that is already large).
+    pub instance_key: Option<Box<[u8; 32]>>,
 }
 
 impl WanVerdict {
     fn none(reason: &'static str) -> Self {
-        Self { verified: None, instance: None, reason: Some(reason), detail: None, agent_key: None }
+        Self { verified: None, instance: None, reason: Some(reason), detail: None, agent_key: None, instance_key: None }
     }
 
     /// "Couldn't check", with the cause. For the receiver's own setup
     /// failures too, which happen before [`verify`] can run.
     pub(crate) fn unchecked(reason: &'static str, detail: impl Into<String>) -> Self {
-        Self { verified: None, instance: None, reason: Some(reason), detail: Some(detail.into()), agent_key: None }
+        Self { verified: None, instance: None, reason: Some(reason), detail: Some(detail.into()), agent_key: None, instance_key: None }
     }
 
     fn failed(reason: &'static str) -> Self {
-        Self { verified: Some(false), instance: None, reason: Some(reason), detail: None, agent_key: None }
+        Self { verified: Some(false), instance: None, reason: Some(reason), detail: None, agent_key: None, instance_key: None }
     }
 
     fn from_failure(f: WanCheckFailure) -> Self {
@@ -111,7 +113,7 @@ impl WanVerdict {
             WanCheckFailure::RecordMismatch => "wan_record_mismatch",
             WanCheckFailure::BadSignature => "wan_sig_invalid",
         };
-        Self { verified: f.verdict(), instance: None, reason: Some(reason), detail: None, agent_key: None }
+        Self { verified: f.verdict(), instance: None, reason: Some(reason), detail: None, agent_key: None, instance_key: None }
     }
 }
 
@@ -596,6 +598,7 @@ pub(crate) async fn verify(
         reason: None,
         detail: None,
         agent_key: jekt_sign::decode_public_key_b64(&record.agent_pubkey),
+        instance_key: jekt_sign::decode_public_key_b64(&record.instance_pubkey).map(Box::new),
     }
 }
 
