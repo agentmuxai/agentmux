@@ -695,6 +695,31 @@ pub fn wrap_jekt_message_with_files(
     )
 }
 
+/// The marker's `SIG=` field for a review notification signed by muxreview's key.
+fn reagent_sig_field(reagent_verified: Option<bool>, reagent_expired: bool) -> &'static str {
+    match reagent_verified {
+        Some(true) => " SIG=verified",
+        Some(false) if reagent_expired => " SIG=expired",
+        Some(false) => " SIG=invalid",
+        None => "",
+    }
+}
+
+/// The marker's version and the fields a checked Jekt v2 envelope sets (draft 4.1): its kind before the reply expectation and,
+/// after it, when the message stops being deliverable. Without an envelope: version 1, no kind or expiry, and the reply as
+/// `reply_none` says.
+fn v2_marker_fields(v2: Option<&crate::backend::jekt_v2::Delivery>, reply_none: bool) -> (u8, String, String, String) {
+    match v2 {
+        Some(d) => (
+            2,
+            format!(" KIND={}", d.kind),
+            format!(" REPLY={}", d.reply),
+            d.expires.map(|at| format!(" EXPIRES={at}")).unwrap_or_default(),
+        ),
+        None => (MARKER_VERSION, String::new(), if reply_none { " REPLY=none" } else { " REPLY=optional" }.to_string(), String::new()),
+    }
+}
+
 /// The sender an unproven message's marker names (tmux support spec §7.2). The `?` means "not an agent id", so no
 /// reply hint follows, and no agent can be addressed by it.
 pub const UNPROVEN_FROM: &str = "?local-program";
@@ -845,12 +870,7 @@ pub fn wrap_jekt_message_v2_full(
     let trust = jekt_trust(delivery_tier, sig_verified, lan_verified, channel_verified, wan, person.is_some()).label();
     let person_field = person.map(|p| format!(" PERSON={}:{}", capped_field(&p.handle, 40), capped_field(&p.short_id(), 8))).unwrap_or_default();
 
-    let sig_field = match reagent_verified {
-        Some(true) => " SIG=verified",
-        Some(false) if reagent_expired => " SIG=expired",
-        Some(false) => " SIG=invalid",
-        None => "",
-    };
+    let sig_field = reagent_sig_field(reagent_verified, reagent_expired);
 
     let instance_field = match wan_instance {
         Some(instance) => format!(
@@ -875,15 +895,7 @@ pub fn wrap_jekt_message_v2_full(
     let files_field = files.map(|f| format!(" FILES={}", f.delivered)).unwrap_or_default();
     // The reply expectation is always stated (Jekt v2 draft 4.3): `none` when the sender asked for no reply (a reply would
     // only start a turn, and srv refuses one), `optional` when it stated nothing.
-    let reply_field = match v2 {
-        Some(d) => format!(" REPLY={}", d.reply),
-        None if reply_none => " REPLY=none".to_string(),
-        None => " REPLY=optional".to_string(),
-    };
-    // What a checked envelope proved, before the reply expectation (draft 4.1): its kind, and when it stops being deliverable.
-    let kind_field = v2.map(|d| format!(" KIND={}", d.kind)).unwrap_or_default();
-    let expires_field = v2.and_then(|d| d.expires).map(|at| format!(" EXPIRES={at}")).unwrap_or_default();
-    let version = if v2.is_some() { 2 } else { MARKER_VERSION };
+    let (version, kind_field, reply_field, expires_field) = v2_marker_fields(v2, reply_none);
     let files_text = files.map(|f| format!("\n{}", f.text)).unwrap_or_default();
 
     let structured_tag = format!(
