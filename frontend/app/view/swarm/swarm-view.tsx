@@ -431,6 +431,7 @@ export function AgentRow({
                     unavailable={s.unavailable}
                     displayStatus={s.displayStatus}
                     rowNow={s.rowNow}
+                    modelFacts={modelFacts}
                     selectBox={<AgentSelectCheckbox node={node} model={model} />}
                 />
                 <AgentCardLines
@@ -440,7 +441,6 @@ export function AgentRow({
                     summaryFlash={s.summaryFlash}
                     blockMeta={s.blockMeta}
                     rowNow={s.rowNow}
-                    modelFacts={modelFacts}
                 />
             </div>
             <Show when={activation.openRefused()}>

@@ -1,6 +1,6 @@
 # Spec: Swarm, short colour-coded tags for each agent's model and seat
 
-**Status:** implemented: PR A (the seat colours, the tag component and its colour tests; #7956) and PR B (the Swarm row reads the model facts #48222 P1 added to the runtime row, so the model tag shows). Other instances' agents get a model tag when #48222 P2 returns their facts, with no frontend change beyond reading the same fields. Approved with D1 to D5 as recommended, 2026-11-20. Task #48219 (spec), build #48220. Author: Agent1@narko; build: Tansy@narko.
+**Status:** implemented: PR A (the seat colours, the tag component and its colour tests; #7956) and PR B (the Swarm row reads the model facts #48222 P1 added to the runtime row, so the model tag shows). Other instances' agents get a model tag when #48222 P2 returns their facts, with no frontend change beyond reading the same fields. Approved with D1 to D5 as recommended, 2026-11-20. Task #48219 (spec), build #48220. Author: Agent1@narko; build: Tansy@narko. **Changed 2026-12-09 (#49688):** the seat and model chips now share the header row with the name and wrap there; the separate tags line is gone (sections 3.1, 6.2, D1).
 Depends for data on #48221 (MuxAPI agent live facts, `SPEC_MUXAPI_AGENT_LIVE_FACTS_2026_11_20.md`, build #48222 P1).
 
 ## 1. Requirement
@@ -11,9 +11,9 @@ In the Swarm, every agent row says at a glance which model the agent is running 
 
 | Piece | Where | Notes |
 |---|---|---|
-| Seat badge | `swarm-seats.tsx` `SwarmSeatPill`, a neutral `Pill` with text from `seatBadgeText` ("Leader · product") and the tooltip from `seatTooltipLine`; also on other instances' rows (`remoteSeatInfo`) | Sits in the header row right after the name, inside `.swarm-seat-slot` (shown whole or cut with an ellipsis down to 4ch, never as a stub), and drops at a pane width of 240 px (`swarm-view.scss`, container `swarm-tree`). All grey today. |
+| Seat badge | `swarm-seats.tsx` `SwarmSeatPill`, a neutral `Pill` with text from `seatBadgeText` ("Leader · product") and the tooltip from `seatTooltipLine`; also on other instances' rows (`remoteSeatInfo`) | Sits in the header row right after the name, inside `.swarm-seat-slot` (shown whole or cut with an ellipsis down to 4ch, never as a stub). It is shown at every width; when the row is too narrow it wraps to the next line with the rest of the chip group (`swarm-view.scss`, container `swarm-tree`). All grey today. |
 | Same seat words elsewhere | My Agents tile (`MyAgentsRow.tsx`), Atlas, the command palette entries | All go through `seat-format.ts`, so they read the same everywhere. |
-| Header row | `swarm-agent-card.tsx` `AgentCardHead`, 36 px high, one line | Select box, chevron, provider icon, name, seat badge, "No pane", unseen dot, unread chip, context size, last active, notes, status chip, Supervisor chip. A step ladder by pane width drops parts in turn: age and Supervisor word at 360, context size and Supervisor mode at 320, name floor at 280, seat badge at 240, clip at 200. |
+| Header row | `swarm-agent-card.tsx` `AgentCardHead`, 36 px high while the name and its chips fit on one line | Select box, chevron, provider icon, name with its seat and model chips (`.swarm-row-chips`), "No pane", unseen dot, unread chip, context size, last active, notes, status chip, Supervisor chip. The chip group wraps a chip to the next line when the row is too narrow and the row grows to the lines it takes (#49688). A step ladder by pane width drops the parts that only decorate it: age and Supervisor word at 360, context size and Supervisor mode at 320, name floor at 280, clip at 200. |
 | Line under the row | `.swarm-activity-summary`, padding-left 30 px, wraps | Never empty. |
 | Model | **Not in the row's data.** `AgentRuntime` (`agentruntime.list`, the Swarm's source of stopped and parked agents) has no model field. The per-pane `agentruntime` event carries `effective_model`, but only for control-protocol panes and only on this host. | #48221 adds `model_label`, `model_source` (`effective`, `observed`, `requested`, `unknown`) and `pending_switch` to the `AgentRuntime` row (its section 5.3) and says the Swarm tag reads them. |
 | Tag primitive | `element/ui/Tag.tsx` (`tag.scss`, `tag-tokens.ts`, contrast measured per theme in `tag-contrast.test.ts`) | Tones are the five semantic ones (neutral, ok, warn, error, accent). The wash is the colour at 14% over the surface, the outline an `-edge` token held at 3:1, the text the main text colour at 4.5:1 on the wash. A tag carries its meaning in words, never in colour alone. |
@@ -23,9 +23,9 @@ In the Swarm, every agent row says at a glance which model the agent is running 
 
 ### 3.1 Recommendation
 
-- **Seat tag: stays where it is** (header, after the name, same slot and same drop at 240 px). It changes only in colour (and in being a `Tag`, section 6). No layout change, so none of the row's width ladder moves.
-- **Model tag: a new line under the header row**, between the header and the summary line, left-aligned with the name (same 30 px indent as the summary), one tag high, not wrapping. It exists only for an agent whose model is known. It is not in the header, because at the usual 300 px pane the header is already full by design (name floor, seat badge, status chip, Supervisor chip) and a 70 px tag would either push the seat badge out or go itself. The tags line is always visible at every width down to 120 px, where it is cut with the summary line.
-- Cost: an agent with a known model gains one line (about 20 px at 100% chrome). A list of 75 agents is about 1,500 px longer. See decision D1 for the alternatives and the toggle.
+- **Seat tag: stays in the header, after the name** (same slot; it no longer drops at 240 px, it wraps with the chip group). It changes only in colour (and in being a `Tag`, section 6). No layout change beyond the wrap.
+- **Model tag: a chip in the header, right after the seat chip**, in the same `.swarm-row-chips` group (#49688). The name and both chips flow on the row's line, and a chip moves to the next line only when the row is too narrow for them; the row grows to the lines they take. It exists only for an agent whose model is known, and it is never on a line of its own: an agent with a known model costs no extra height while the chips fit. The earlier design gave it a line under the header (30 px indent); the operator asked for one line with wrap (D1).
+- Cost: none while the name and its chips fit; a row grows only when the chips wrap, by the lines they take.
 
 ### 3.2 Other surfaces (proposed, not widened without a yes)
 
@@ -88,7 +88,7 @@ An agent on a LAN peer gets a model tag when #48221's P2 (`agents.status` over t
 
 ## 5. The seat tag
 
-- Text: unchanged, `seatBadgeText` ("Leader", "Specialist · pane", "Platform tester"). Role plus the qualifier, as the badge shows now, cut by the slot rules already in `swarm-seats.scss` (ellipsis, 4ch floor, gone below 240 px). Nothing about the text changes.
+- Text: unchanged, `seatBadgeText` ("Leader", "Specialist · pane", "Platform tester"). Role plus the qualifier, as the badge shows now, cut by the slot rules already in `swarm-seats.scss` (ellipsis, 4ch floor; it wraps whole to the next line rather than being dropped at a narrow width). Nothing about the text changes.
 - One colour per role:
 
 | Role | Token | First alias |
@@ -109,14 +109,15 @@ An agent on a LAN peer gets a model tag when #48221's P2 (`agents.status` over t
 
 - `Tag` gains one prop, `hue`: a name from a new `TAG_HUES` table in `tag-tokens.ts` (the 6 seat and 7 model names). It sets `--tag-tone: var(--<name>)` and `--tag-edge: var(--<name>-edge)`; the fill and text rules are the tone ones, unchanged. A tag has a `tone` or a `hue`, never both. The tone set and every other call site are untouched.
 - `theme.scss` defines the 13 tokens as aliases (the table above) and an `-edge` token for each (equal to the colour, like `--accent-edge`; a theme overrides only the edge where the colour is under 3:1). Themes override an alias only where the test below says two meet.
-- `seat-format.ts` gets `seatHue(role)`; a new `model-tag.ts` has `modelTag({ label, id, provider, source, pendingTo })` returning `{ text, family, hue, muted, glyph, tooltip } | null`. `SwarmSeatPill` becomes a `Tag` with the role's hue; `SwarmModelTag` is new, used in `AgentCardHead`'s new tags line and nowhere else in the first PR.
+- `seat-format.ts` gets `seatHue(role)`; a new `model-tag.ts` has `modelTag({ label, id, provider, source, pendingTo })` returning `{ text, family, hue, muted, glyph, tooltip } | null`. `SwarmSeatPill` becomes a `Tag` with the role's hue; `SwarmModelTag` is new, drawn in the header's chip group (`.swarm-row-chips`) and nowhere else.
 - The Swarm reads the model through the same `sharedAgentRuntime()` row it already reads for stopped agents, keyed by agent id, so no new subscription.
 
 ### 6.2 Narrow widths and zoom
 
-- The tags line is one nowrap flex line. The model tag shrinks by cutting its text with an ellipsis down to its glyph and 4ch, and is gone below 120 px (the same width where the summary line becomes one clipped line), whole or not at all, like the seat badge's slot.
-- Sizes are in the units the seat slot uses (`var(--text-xs)`, `1lh`, `var(--space-2)`, 1 px borders), so the tags scale with chrome zoom and nothing is a fixed pixel width. The tags line's own padding uses the summary line's, so the indent follows the name at every zoom.
-- The 36 px header height and its ladder are not changed.
+- The header's chip group is one flex line that wraps. The name and both chips flow on it, and a chip moves whole to the next line when the row is too narrow for them (#49688); a chip gives its words up with an ellipsis (down to 4ch) only when a single line cannot hold the chip itself.
+- The name shrinks with an ellipsis rather than pushing the row past the pane; the state word at the row's end keeps its room (the chips give way by wrapping, not by taking it).
+- Sizes are in the units the seat slot uses (`var(--text-xs)`, `1lh`, `var(--space-2)`, 1 px borders), so the chips scale with chrome zoom and nothing is a fixed pixel width.
+- The header keeps its 36 px one-line height while the chips fit; a row grows to the lines the wrapped chips take.
 
 ### 6.3 Colour and accessibility
 
@@ -144,12 +145,12 @@ Unit (vitest):
 - Colour measurement per theme (6.3), including the selected-row surface.
 
 Render (jsdom):
-- A local row with a seat and a model shows both tags with the right hue class, the visually hidden lead text, and the tooltip; a known-model row has the tags line, an unknown one has none; a requested model is muted with the dashed class.
+- A local row with a seat and a model shows both chips in the header's chip group, with the right hue class, the visually hidden lead text, and the tooltip; a known-model row has the model chip, an unknown one has none; a requested model is muted with the dashed class.
 - A remote row shows its seat tag and no model tag (until P2).
-- The seat badge slot rules still hold (`swarm-seats.render.test.tsx` and `swarm-row.layout.test.ts` pass unchanged apart from the class).
+- The seat badge slot rules still hold (`swarm-seats.render.test.tsx` and `swarm-row.layout.test.ts`, which now also measures the chip group's wrapping).
 - My Agents tile and Atlas show the role colour, if D4 is yes.
 
-Layout (jsdom, like `swarm-row.layout.test.ts`): at 360, 300, 240, 120 px pane widths, the header's drops are as before, the tags line is one line, never wraps, and is gone below 120 px; at chrome zoom 100%, 150% and 200% the tags line stays aligned with the name.
+Layout (browser-measured, `swarm-row.layout.test.ts`): at 180–560 px pane widths the chips flow on the row's line when there is room and wrap whole only when there is not; the row is 36 px while they fit and grows to the lines they take; a 21- and a 32-letter name at 240, 300 and 440 px ellipsize instead of running past the pane; the state word stays whole from 240 px up.
 
 Look check (visual change rule), on the build branch rebuilt from current `origin/main`:
 - macOS and Linux (the platform testers): a Swarm with agents of every model family and every role, a pane at about 300 px and at about 480 px, selected and unselected rows, a requested-only (muted) tag, the default dark theme, the light theme and high contrast, and chrome zoom 100%, 150%, 200%. Each answers pass or fail with a screenshot of anything wrong. The screenshots are kept for the PR body (not committed).
@@ -157,12 +158,12 @@ Look check (visual change rule), on the build branch rebuilt from current `origi
 
 ## 9. Build plan (#48220)
 
-1. **PR A (does not wait for #48222):** `Tag` `hue`, tokens and the colour test, `seatHue`, the seat badge as a coloured `Tag` (Swarm local and remote rows, My Agents, Atlas if D4), `model-tag.ts` and `SwarmModelTag` with fake data in tests and the tags line (empty until data arrives). Visual change: look checks on macOS and Linux.
-2. **PR B (after #48222 P1 merges):** read `model_label`, `model_source`, `pending_switch` from the Swarm's runtime rows, show the tags line, look checks again with real data. After #48222 P2, remote rows follow with no frontend change beyond reading the same fields.
+1. **PR A (does not wait for #48222):** `Tag` `hue`, tokens and the colour test, `seatHue`, the seat badge as a coloured `Tag` (Swarm local and remote rows, My Agents, Atlas if D4), `model-tag.ts` and `SwarmModelTag` with fake data in tests (its place in the row moved into the header's chip group on 2026-12-09, #49688). Visual change: look checks on macOS and Linux.
+2. **PR B (after #48222 P1 merges):** read `model_label`, `model_source`, `pending_switch` from the Swarm's runtime rows, show the model chip, look checks again with real data. After #48222 P2, remote rows follow with no frontend change beyond reading the same fields.
 
 ## 10. Decisions for the approver
 
-D1. **Where the model tag goes.** Recommended: its own line under the header (3.1), at the cost of about 20 px per agent with a known model. Alternatives: (a) in the header after the seat badge, dropping at about 340 px, so at the usual 300 px pane it is not there (rejected: the main width loses the feature); (b) the recommended line, plus a Swarm menu choice "Show model tags" on/off kept in the pane's meta, default on.
+D1. **Where the model tag goes.** As built (2026-12-09, #49688): a chip in the header, right after the seat chip, the group wrapping only when the row is too narrow. The earlier design gave it its own line under the header, at the cost of about 20 px per agent with a known model; the operator asked for the chips on one line, wrapping only on overflow, so the line was folded into the header. The alternative of a drop at about 340 px was rejected: the main width would lose the feature. A "Show model tags" toggle (the old alternative (b)) is not built.
 D2. **A hue per Claude tier** (Fable, Opus, Sonnet, Haiku each its own colour), not one Claude hue with a lighter and darker step. Recommended, because per-tier questions are the point and the steps would sit under the 9-apart rule.
 D3. **A marker in the row when an agent's model differs from its definition.** Recommended no (tooltip only); say yes if you want it visible.
 D4. **Seat colour on My Agents and Atlas too.** Recommended yes (one `SeatTag`, small); no model tag there.
