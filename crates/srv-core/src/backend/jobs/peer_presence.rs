@@ -39,8 +39,15 @@ struct Known {
 /// The peers seen so far, and what changed since the last look.
 #[derive(Default)]
 pub struct PeerWatch {
-    /// By the peer's install id; `None` until the first list is read.
+    /// By [`machine_of`]; `None` until the first list is read.
     known: Option<HashMap<String, Known>>,
+}
+
+/// Which machine a peer is: its name and channel, as `one_per_instance` tells one instance from another. Not `instance_id`:
+/// that is the version the peer runs (`v0.60.66`), the same on every machine of a release. `None` for a peer with no name.
+fn machine_of(peer: &LanInstance) -> Option<String> {
+    let name = peer.hostname.trim().to_ascii_lowercase();
+    (!name.is_empty()).then(|| format!("{name}/{}", peer.channel.trim().to_ascii_lowercase()))
 }
 
 fn event_of(online: bool, id: &str, who: &str, os: &str, now_ms: i64) -> AppEvent {
@@ -55,23 +62,23 @@ fn event_of(online: bool, id: &str, who: &str, os: &str, now_ms: i64) -> AppEven
 impl PeerWatch {
     /// What changed since the last list: an event for each peer that is new, and for each that has been missing long enough.
     pub fn changes(&mut self, seen: &[LanInstance], now_ms: i64) -> Vec<AppEvent> {
-        let present: HashMap<&str, &LanInstance> = seen.iter().filter(|p| !p.instance_id.is_empty()).map(|p| (p.instance_id.as_str(), p)).collect();
+        let present: HashMap<String, &LanInstance> = seen.iter().filter_map(|p| Some((machine_of(p)?, p))).collect();
         let Some(known) = self.known.as_mut() else {
-            self.known = Some(present.iter().map(|(id, p)| (id.to_string(), Known { name: p.hostname.clone(), os: p.os.clone(), missing: 0 })).collect());
+            self.known = Some(present.iter().map(|(id, p)| (id.clone(), Known { name: p.hostname.clone(), os: p.os.clone(), missing: 0 })).collect());
             return Vec::new();
         };
         let mut events = Vec::new();
         for (id, peer) in &present {
-            match known.get_mut(*id) {
+            match known.get_mut(id) {
                 Some(k) => (k.name, k.os, k.missing) = (peer.hostname.clone(), peer.os.clone(), 0),
                 None => {
-                    known.insert(id.to_string(), Known { name: peer.hostname.clone(), os: peer.os.clone(), missing: 0 });
+                    known.insert(id.clone(), Known { name: peer.hostname.clone(), os: peer.os.clone(), missing: 0 });
                     events.push(event_of(true, id, &peer.hostname, &peer.os, now_ms));
                 }
             }
         }
         known.retain(|id, k| {
-            if present.contains_key(id.as_str()) {
+            if present.contains_key(id) {
                 return true;
             }
             k.missing += 1;
