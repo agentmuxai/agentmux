@@ -5,6 +5,7 @@
 // docs/specs/SPEC_AGENT_PANE_VERBOSITY_MODES_2026_10_29.md §4.5). A pane that follows the default
 // shows this view; a pane with its own view (the View popover in the pane) is not touched.
 
+import { t } from "@/app/i18n/i18n";
 import { createEffect, createSignal, For, onCleanup, type JSX } from "solid-js";
 
 import { SegmentedControl } from "@/app/element/ui";
@@ -53,7 +54,7 @@ export function AgentViewSetting(): JSX.Element {
                 description={AGENT_VIEW_SETTING.description}
                 control={
                     <SegmentedControl
-                        ariaLabel="Default agent view"
+                        ariaLabel={t("settingsAgentView.aria")}
                         density="compact"
                         options={PRESET_OPTIONS}
                         value={presetOf(view())}

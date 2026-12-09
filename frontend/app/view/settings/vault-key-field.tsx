@@ -6,6 +6,7 @@
 // never written to settings.json or shown here. Choosing also gives the Vault's grant (the entry may be read by
 // this setting): a file that merely names an entry reads nothing.
 
+import { t } from "@/app/i18n/i18n";
 import { Button, Notice, Select } from "@/app/element/ui";
 import { createSignal, onMount, Show, type JSX } from "solid-js";
 
@@ -34,7 +35,7 @@ export function VaultKeyField(p: {
             setError(null);
             p.onChoose(referenceTo(id));
         } catch (e) {
-            setError(`Couldn't use that key for this setting: ${e instanceof Error ? e.message : e}`);
+            setError(t("settingsVaultKey.useFailed", { message: e instanceof Error ? e.message : String(e) }));
         }
     };
     onMount(() => {
@@ -42,7 +43,7 @@ export function VaultKeyField(p: {
     });
     const state = () => keyState(p.value, vaultEntries(), p.setting);
     const options = () => [
-        { value: "", label: keyChoices(vaultEntries() ?? []).length ? `Choose a ${p.what} from the Vault…` : "No API keys in the Vault yet" },
+        { value: "", label: keyChoices(vaultEntries() ?? []).length ? t("settingsVaultKey.choose", { what: p.what }) : t("settingsVaultKey.noKeys") },
         ...keyChoices(vaultEntries() ?? []).map((e) => ({ value: e.id, label: e.label })),
     ];
     return (
@@ -50,27 +51,27 @@ export function VaultKeyField(p: {
             <div class="setting-vault-key-controls">
                 <Select
                     class="setting-select"
-                    ariaLabel={`Vault entry for the ${p.what}`}
+                    ariaLabel={t("settingsVaultKey.entryAria", { what: p.what })}
                     value={state() === "vault" ? (entryIdOf(p.value) ?? "") : ""}
                     options={options()}
                     disabled={!vaultAvailable()}
                     onChange={(id) => id && void choose(id)}
                 />
                 <Button disabled={!vaultAvailable()} onClick={() => setAdding(true)}>
-                    Add a key to the Vault…
+                    {t("settingsVaultKey.add")}
                 </Button>
             </div>
             <Show when={error()}>
                 <Notice tone="danger">{error()}</Notice>
             </Show>
             <Show when={!vaultAvailable()}>
-                <div class="setting-description">The Vault needs the AgentMux desktop app.</div>
+                <div class="setting-description">{t("settingsVaultKey.needsDesktop")}</div>
             </Show>
             <Show when={state() === "gone"}>
-                <Notice tone="warning">That Vault entry is not on this machine, is not an API key, or was not allowed for this setting. Choose it again, or add one.</Notice>
+                <Notice tone="warning">{t("settingsVaultKey.gone")}</Notice>
             </Show>
             <Show when={state() === "plain"}>
-                <Notice tone="warning">This key is still in settings.json as plain text. Choose or add a Vault key to replace it.</Notice>
+                <Notice tone="warning">{t("settingsVaultKey.plain")}</Notice>
             </Show>
             <Show when={adding()}>
                 <VaultEntryForm

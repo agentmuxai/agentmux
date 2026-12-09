@@ -4,6 +4,7 @@
 // Search by key in Settings → Keyboard shortcuts (docs/specs/SPEC_KEYBOARD_SHORTCUTS_SETTINGS_2026_11_06.md §4.5):
 // "Record keys" captures a press and keeps the list to the commands that have it, as VS Code's Record Keys does.
 
+import { t } from "@/app/i18n/i18n";
 import { createSignal, Show, type JSX } from "solid-js";
 
 import { Button, Pill, TextInput } from "@/app/element/ui";
@@ -35,8 +36,8 @@ function KeyField(p: { f: KeyboardFilters; platform: KeyPlatform; onStop: () => 
             readOnly
             ref={(el) => (field = el)}
             class="kb-key-field"
-            aria-label="Keys to look for"
-            placeholder="Press the keys to look for"
+            aria-label={t("settingsKeySearch.fieldAria")}
+            placeholder={t("settingsKeySearch.fieldPlaceholder")}
             value={p.f.key() ? formatKey(p.f.key(), p.platform) : ""}
         />
     );
@@ -48,15 +49,15 @@ export function KeySearch(p: { f: KeyboardFilters; platform: KeyPlatform }): JSX
     return (
         <>
             <Button aria-pressed={recording()} onClick={() => setRecording(!recording())}>
-                {recording() ? "Stop recording" : "Record keys"}
+                {recording() ? t("settingsKeySearch.stop") : t("settingsKeySearch.record")}
             </Button>
             <Show when={recording()}>
                 <KeyField f={p.f} platform={p.platform} onStop={() => setRecording(false)} />
             </Show>
             <Show when={!recording() && p.f.key()}>
-                <Pill tone="accent">Keys: {formatKey(p.f.key(), p.platform)}</Pill>
-                <Button aria-label="Clear the key filter" onClick={() => p.f.setKey("")}>
-                    Clear
+                <Pill tone="accent">{t("settingsKeySearch.keys", { keys: formatKey(p.f.key(), p.platform) })}</Pill>
+                <Button aria-label={t("settingsKeySearch.clearAria")} onClick={() => p.f.setKey("")}>
+                    {t("settingsKeySearch.clear")}
                 </Button>
             </Show>
         </>

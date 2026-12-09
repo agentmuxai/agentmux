@@ -7,6 +7,7 @@
 // crates/srv-core/src/muxbus/wan_presence.rs. The "Publish this computer to my
 // devices" switch below it is devices-section.tsx's.
 
+import { t } from "@/app/i18n/i18n";
 import { Button } from "@/app/element/ui";
 import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 
@@ -35,17 +36,24 @@ export function span(ms: number): string {
 
 /** "in 40 s", or "now" once it is due. */
 function when(atMs: number | undefined, nowMs: number): string {
-    return atMs == null || atMs - nowMs < 1000 ? "now" : `in ${span(atMs - nowMs)}`;
+    return atMs == null || atMs - nowMs < 1000 ? t("settingsPresence.now") : t("settingsPresence.in", { span: span(atMs - nowMs) });
 }
 
 /** Why an install doesn't publish, after "Off". */
-const OFF_REASONS: Record<PresenceOffReason, string> = {
-    setting: "Off (setting)",
-    dev_build: "Off for dev builds",
-    headless: "Off for headless installs",
-    isolated_home: "Off for isolated homes",
-    test_harness: "Off under test",
-};
+function offReason(reason: PresenceOffReason): string {
+    switch (reason) {
+        case "setting":
+            return t("settingsPresence.offSetting");
+        case "dev_build":
+            return t("settingsPresence.offDevBuild");
+        case "headless":
+            return t("settingsPresence.offHeadless");
+        case "isolated_home":
+            return t("settingsPresence.offIsolatedHome");
+        case "test_harness":
+            return t("settingsPresence.offTest");
+    }
+}
 
 /** States in which "Publish now" has nothing to do. */
 const NOTHING_TO_PUBLISH: ReadonlySet<PresenceStatusResult["state"]> = new Set(["signed_out", "signed_off", "off"]);
@@ -55,19 +63,19 @@ export function presenceLine(status: PresenceStatusResult, nowMs: number): strin
     const why = status.last_error ? ` (${status.last_error})` : "";
     switch (status.state) {
         case "signed_out":
-            return "Sign in to publish";
+            return t("settingsPresence.signedOut");
         case "signed_off":
-            return "Signed off: your devices show this computer as offline";
+            return t("settingsPresence.signedOff");
         case "off":
-            return status.off_reason ? OFF_REASONS[status.off_reason] : "Off";
+            return status.off_reason ? offReason(status.off_reason) : t("settingsPresence.off");
         case "publishing":
-            return status.last_ok_ms == null ? "Published" : `Published ${span(nowMs - status.last_ok_ms)} ago`;
+            return status.last_ok_ms == null ? t("settingsPresence.published") : t("settingsPresence.publishedAgo", { span: span(nowMs - status.last_ok_ms) });
         case "retrying":
-            return `Retrying ${when(status.next_try_ms, nowMs)}${why}`;
+            return t("settingsPresence.retrying", { when: when(status.next_try_ms, nowMs), why });
         case "unsupported":
-            return `The cloud doesn't accept presence yet. Checking again ${when(status.next_try_ms, nowMs)}`;
+            return t("settingsPresence.unsupported", { when: when(status.next_try_ms, nowMs) });
         case "rejected":
-            return `The cloud refused this computer's record${why}. Trying again ${when(status.next_try_ms, nowMs)}`;
+            return t("settingsPresence.rejected", { why, when: when(status.next_try_ms, nowMs) });
     }
 }
 
@@ -97,7 +105,7 @@ export function CloudPresence(): JSX.Element {
             await RpcApi.PresencePublishNowCommand(TabRpcClient);
             await load();
         } catch (e) {
-            setError(`Couldn't publish: ${e instanceof Error ? e.message : e}`);
+            setError(t("settingsPresence.publishFailed", { message: e instanceof Error ? e.message : String(e) }));
         } finally {
             setPublishing(false);
         }
@@ -125,7 +133,7 @@ export function CloudPresence(): JSX.Element {
                     disabled={!canPublish()}
                     onClick={() => publishNow()}
                 >
-                    Publish now
+                    {t("settingsPresence.publishNow")}
                 </Button>
             </div>
             <Show when={status()?.note}>{(note) => <div class="setting-presence-note">{note()}</div>}</Show>
