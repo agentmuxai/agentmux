@@ -139,6 +139,22 @@ impl Store {
         Ok(rows.collect::<Result<Vec<_>, _>>()?.into_iter().filter(|b| b.is_for(reader)).collect())
     }
 
+    /// The live bulletins that are for the whole fleet (no targets), oldest first: what Chat's System feed shows. One for named agents is theirs, not shown.
+    pub fn bulletins_fleet(&self, now_ms: i64) -> Result<Vec<Bulletin>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare(&format!("SELECT {COLS} FROM db_bulletins WHERE expires_at > ?1 AND targets = '' ORDER BY created_at ASC, rowid ASC"))?;
+        let rows = stmt.query_map(params![now_ms], row_to_bulletin)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// One live bulletin for the whole fleet by its id.
+    pub fn bulletin_fleet_get(&self, id: &str, now_ms: i64) -> Result<Option<Bulletin>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare(&format!("SELECT {COLS} FROM db_bulletins WHERE id = ?1 AND expires_at > ?2 AND targets = ''"))?;
+        let found = stmt.query_map(params![id, now_ms], row_to_bulletin)?.next().transpose()?;
+        Ok(found)
+    }
+
     /// `reader` has seen `ids`.
     pub fn bulletins_mark_seen(&self, reader: &str, ids: &[String]) -> Result<(), StoreError> {
         let conn = self.conn().lock().unwrap();
