@@ -4952,6 +4952,7 @@
     "swarm.fleet.resultSummary": "{{title}} — {{succeeded}} succeeded, {{failed}} failed",
     "swarm.fleet.abortedEarly": "staged rollout aborted early",
     "swarm.fleet.dismiss": "Dismiss",
+    "swarm.pairingLink": "Pair a machine: open the network panel",
     "inlineNode.httpCode": "HTTP {{code}}",
     "inlineNode.error": "Error",
     "inlineNode.copyError": "Copy error",
