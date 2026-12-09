@@ -53,11 +53,27 @@ fn does(node: &FlowNode, kind: BlockKind) -> String {
     let text = |key: &str| node.data.get(key).map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string)).unwrap_or_default();
     match kind {
         BlockKind::Api => format!("sends {} {}", text("method").to_uppercase().trim_matches('"'), text("url")),
-        BlockKind::Run => format!("runs the command {}", text("command")),
+        BlockKind::Run => format!("runs the command {}{}", text("command"), folders_of(node)),
         BlockKind::Agent => "starts an agent that may run commands".to_string(),
         BlockKind::Drone => format!("calls the drone {}", text("drone")),
         _ => "changes something outside AgentMux".to_string(),
     }
+}
+
+/// The host folders a Run step is given, in words, each with whether the command may write in it: what the person is
+/// shown when they turn the drone on. Empty when it has none.
+fn folders_of(node: &FlowNode) -> String {
+    let text = |m: &Value, key: &str| m.get(key).and_then(Value::as_str).unwrap_or("?").to_string();
+    node.data
+        .get("mounts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|m| {
+            let mode = if m.get("write").and_then(Value::as_bool) == Some(true) { "it may WRITE there" } else { "read-only" };
+            format!(", with the folder {} as {} ({mode})", text(m, "path"), text(m, "to"))
+        })
+        .collect()
 }
 
 /// When the job starts, in words.
@@ -98,6 +114,10 @@ pub(crate) fn prompt_lines(graph: &DroneGraph, def: &JobDefinition) -> Vec<Strin
         }
         if let Some(entry) = node.data.get("auth").and_then(|a| a.get("vault")).and_then(Value::as_str) {
             lines.push(format!("{}: sends the Vault entry {entry}", node.id));
+        }
+        // A Run step's `secrets`: the Vault entries its command gets in its environment.
+        if let Some(secrets) = node.data.get("secrets").and_then(Value::as_object) {
+            lines.extend(secrets.iter().map(|(name, entry)| format!("{}: gives the Vault entry {} to the command as {name}", node.id, entry.as_str().unwrap_or("?"))));
         }
     }
     for id in rule_of_two::agents_reading_outside(graph, &fields_for(def)) {
@@ -214,6 +234,23 @@ mod tests {
         assert!(lines.iter().any(|l| l == "merge: sends the Vault entry github-token"), "{lines:?}");
         assert!(lines.iter().any(|l| l.starts_with("sh: runs the command ")), "{lines:?}");
         assert!(!lines.iter().any(|l| l.starts_with("fetch")), "a read is not asked about");
+    }
+
+    #[test]
+    fn a_run_step_is_shown_with_its_folders_and_its_vault_entries() {
+        let g = graph(json!([node(
+            "build",
+            json!({
+                "kind": "run", "command": ["make"],
+                "mounts": [{ "path": "/srv/repo", "to": "/work" }, { "path": "/srv/out", "to": "/out", "write": true }],
+                "secrets": { "TOKEN": "api-key-deploy" },
+            })
+        )]));
+        let lines = prompt_lines(&g, &job(json!({ "kind": "manual" })));
+        let run = lines.iter().find(|l| l.starts_with("build: runs the command ")).expect("the command is listed");
+        assert!(run.contains("the folder /srv/repo as /work (read-only)"), "{run}");
+        assert!(run.contains("the folder /srv/out as /out (it may WRITE there)"), "{run}");
+        assert!(lines.iter().any(|l| l == "build: gives the Vault entry api-key-deploy to the command as TOKEN"), "{lines:?}");
     }
 
     #[test]

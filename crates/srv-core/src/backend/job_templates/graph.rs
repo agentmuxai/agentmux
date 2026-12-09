@@ -99,6 +99,11 @@ pub fn summarize(graph: &DroneGraph) -> DroneSummary {
         let text = |key: &str| node.data.get(key).and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
         match kind_of(node) {
             Ok(BlockKind::Agent | BlockKind::Spawn) => out.agents += 1,
+            // A folder of this computer a command may write in is a write outside AgentMux.
+            Ok(BlockKind::Run) => {
+                let writable = node.data.get("mounts").and_then(|m| m.as_array()).into_iter().flatten().filter(|m| m.get("write").and_then(|w| w.as_bool()) == Some(true));
+                out.writes_outside.extend(writable.map(|m| format!("{}: writes {}", node.id, m.get("path").and_then(|p| p.as_str()).unwrap_or("a folder"))));
+            }
             Ok(BlockKind::Api) => {
                 let method = text("method").to_uppercase();
                 let method = if method.is_empty() { "GET".to_string() } else { method };
