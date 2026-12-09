@@ -111,7 +111,7 @@ impl WanVerdict {
             WanCheckFailure::RecordMismatch => "wan_record_mismatch",
             WanCheckFailure::BadSignature => "wan_sig_invalid",
         };
-        Self { verified: f.verdict(), instance: None, reason: Some(reason), detail: None }
+        Self { verified: f.verdict(), instance: None, reason: Some(reason), detail: None, agent_key: None }
     }
 }
 
