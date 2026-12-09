@@ -7,7 +7,8 @@
 
 import { batch, createSignal } from "solid-js";
 import { ChatRefusal, getChatClient, onChatClientChange, type ChatClient, type ChatSearchPage } from "./chat-client";
-import { CHAT_MAX_BODY, type ChatAttachmentRef, type ChatChanged, type ChatConversation, type ChatMessage, type ChatPrincipal } from "./chat-model";
+import { mentionsIn } from "./chat-mentions";
+import { CHAT_MAX_BODY, principalKeyOf, type ChatAttachmentRef, type ChatChanged, type ChatConversation, type ChatMessage, type ChatPrincipal } from "./chat-model";
 
 /** How many messages one read returns, newest page first. */
 export const CHAT_PAGE = 50;
@@ -245,6 +246,14 @@ export async function jumpToMessage(conversation: string, id: string): Promise<b
 
 let pendingCounter = 0;
 
+/** What a post says it mentions; nothing is added to one that mentions nobody. */
+function mentionsFor(conversation: string, body: string): { mentions?: string[] } {
+    const c = conversationById(conversation);
+    const me = self();
+    const keys = c && me ? mentionsIn(body, c, principalKeyOf(me)) : [];
+    return keys.length > 0 ? { mentions: keys } : {};
+}
+
 export type SendResult = { ok: true } | { ok: false; refused: string };
 
 /**
@@ -260,6 +269,7 @@ export async function sendMessage(conversation: string, text: string, replyTo?: 
     if (!c || !me) return { ok: false, refused: "unavailable" };
     if (body.length > CHAT_MAX_BODY) return { ok: false, refused: "too-long" };
     const client_id = `pane-${Date.now().toString(36)}-${++pendingCounter}`;
+    const mentions = mentionsFor(conversation, body);
     const pending: ChatMessage = {
         id: client_id,
         client_id,
@@ -274,7 +284,7 @@ export async function sendMessage(conversation: string, text: string, replyTo?: 
     };
     setMessages((all) => (all[conversation] ? { ...all, [conversation]: [...all[conversation], pending] } : all));
     try {
-        const stored = await c.post({ conversation, body, reply_to: replyTo, client_id, ...(attachments.length > 0 ? { attachments } : {}) });
+        const stored = await c.post({ conversation, body, reply_to: replyTo, client_id, ...mentions, ...(attachments.length > 0 ? { attachments } : {}) });
         setMessages((all) => (all[conversation] ? { ...all, [conversation]: settle(all[conversation], stored, client_id) } : all));
         return { ok: true };
     } catch (e) {
@@ -310,7 +320,7 @@ export async function resendMessage(message: ChatMessage): Promise<void> {
     }));
     try {
         const files = unsentFiles.get(client_id);
-        const stored = await c.post({ conversation, body, reply_to: message.reply_to, client_id, ...(files ? { attachments: files } : {}) });
+        const stored = await c.post({ conversation, body, reply_to: message.reply_to, client_id, ...mentionsFor(conversation, body), ...(files ? { attachments: files } : {}) });
         unsentFiles.delete(client_id);
         setMessages((all) => ({ ...all, [conversation]: settle(all[conversation] ?? [], stored, client_id) }));
         setFailures((f) => {
@@ -348,6 +358,34 @@ export function firstUnreadId(list: readonly ChatMessage[], unread: number, self
     const others = list.filter((m) => m.author.id !== selfId && !isLocalOnly(m));
     if (!others.length) return null;
     return others[Math.max(0, others.length - unread)].id;
+}
+
+/** Runs a change to a stored message and shows what srv answers; a refusal comes back with its reason. */
+async function change(conversation: string, run: (c: ChatClient) => Promise<ChatMessage>): Promise<SendResult> {
+    const c = client();
+    if (!c) return { ok: false, refused: "unavailable" };
+    try {
+        const changed = await run(c);
+        setMessages((all) => (all[conversation] ? { ...all, [conversation]: merge(all[conversation], changed) } : all));
+        return { ok: true };
+    } catch (e) {
+        return { ok: false, refused: e instanceof Error ? e.message : String(e) };
+    }
+}
+
+export async function editMessage(message: ChatMessage, text: string): Promise<SendResult> {
+    const body = text.trim();
+    if (!body) return { ok: false, refused: "empty" };
+    if (body.length > CHAT_MAX_BODY) return { ok: false, refused: "too-long" };
+    return change(message.conversation, (c) => c.edit(message.id, body));
+}
+
+export function deleteMessage(message: ChatMessage): Promise<SendResult> {
+    return change(message.conversation, (c) => c.remove(message.id));
+}
+
+export function setReaction(message: ChatMessage, emoji: string, on: boolean): Promise<SendResult> {
+    return change(message.conversation, (c) => c.react(message.id, emoji, on));
 }
 
 /** Asks the store again (the error state's Try again). */

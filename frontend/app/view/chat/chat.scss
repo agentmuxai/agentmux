@@ -482,3 +482,112 @@
     gap: var(--space-2);
     align-items: flex-start;
 }
+
+// ── Message actions and mentions ──────────────────────────────────────────────
+
+.chat-message {
+    position: relative;
+}
+
+// The buttons float over the top right of the message they act on: they take no height, so nothing moves when they show.
+.chat-actions {
+    position: absolute;
+    top: -0.9em;
+    right: 0;
+    display: flex;
+    gap: 2px;
+    padding: 1px;
+    background: var(--main-bg-color);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    opacity: 0;
+    pointer-events: none;
+}
+
+.chat-message:hover > .chat-actions,
+.chat-message:focus-within > .chat-actions {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+// Nothing to hover with: the buttons are a row under the message.
+@media (hover: none) {
+    .chat-actions {
+        position: static;
+        width: max-content;
+        opacity: 1;
+        pointer-events: auto;
+    }
+}
+
+.chat-quote {
+    max-width: 100%;
+    gap: 6px;
+    opacity: 0.75;
+}
+
+.chat-quote-author {
+    flex: none;
+    font-weight: 600;
+}
+
+.chat-quote-text,
+.chat-compose-snippet {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.chat-reactions,
+.chat-emoji-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-top: 2px;
+}
+
+.chat-emoji-other {
+    width: 9em;
+}
+
+.chat-compose-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.chat-compose-what {
+    flex: none;
+    font-weight: 600;
+}
+
+.chat-compose-snippet {
+    flex: 1 1 auto;
+    opacity: 0.75;
+}
+
+.chat-mentions {
+    margin: 0;
+    padding: 2px;
+    list-style: none;
+    max-height: 12em;
+    overflow-y: auto;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+
+    li[aria-selected="true"] .chat-mention {
+        background: var(--hover-bg-color);
+    }
+}
+
+.chat-mention {
+    width: 100%;
+    gap: 8px;
+}
+
+.chat-mention-note {
+    opacity: 0.7;
+}

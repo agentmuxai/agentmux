@@ -118,6 +118,16 @@ function conversationCalls(): Pick<ChatClient, "create" | "addMember" | "removeM
     };
 }
 
+/** The calls that change a message; `known` names the people of the reactions in what they answer. */
+function messageCalls(known: () => Map<string, ChatPrincipal>): Pick<ChatClient, "edit" | "remove" | "react"> {
+    const stored = async (run: () => Promise<WireMessage>) => messageFromWire(await refusing(run), known());
+    return {
+        edit: (message_id, body) => stored(() => RpcApi.ChatEditCommand(TabRpcClient, { message_id, body })),
+        remove: (message_id) => stored(() => RpcApi.ChatDeleteCommand(TabRpcClient, { message_id })),
+        react: (message_id, emoji, on) => stored(() => RpcApi.ChatReactCommand(TabRpcClient, { message_id, emoji, on })),
+    };
+}
+
 export function createRpcChatClient(): ChatClient {
     // Who the people are, by key: the members of the conversations listed last.
     let known = new Map<string, ChatPrincipal>();
@@ -162,7 +172,7 @@ export function createRpcChatClient(): ChatClient {
                     body: request.body,
                     reply_to: request.reply_to ?? null,
                     client_id: request.client_id,
-                    mentions: [],
+                    mentions: request.mentions ?? [],
                     attachments: request.attachments ?? [],
                 });
                 return { ...messageFromWire(stored, known), client_id: request.client_id };
@@ -183,6 +193,7 @@ export function createRpcChatClient(): ChatClient {
             await RpcApi.ChatMarkReadCommand(TabRpcClient, { conversation, up_to: upTo });
         },
         ...conversationCalls(),
+        ...messageCalls(() => known),
         subscribe(handler) {
             // The event names a message and carries no text (a broker event reaches every subscriber): the message is read
             // with chat.message. The events are handed on one after another, so a slow read never reorders them.
