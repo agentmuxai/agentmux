@@ -233,7 +233,6 @@
 105 crates/srv/src/server/app_api/bundle/export_for_agent.rs::bundle_export_for_agent_with_history_impl
 108 crates/srv/src/server/app_api/memory.rs::memory_write_impl
 104 crates/srv/src/server/work_queue.rs::enqueue_core
-198 crates/srv/src/srv_ipc/server.rs::handle_connection
 213 frontend/app-init.ts::initAppInner
 163 frontend/app-init.ts::initHostNewWindow
 207 frontend/app-init.ts::initMux
