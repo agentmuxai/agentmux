@@ -74,6 +74,15 @@ function refusalOf(error: unknown): ChatRefusal | null {
     return /^EC-/.test(message) ? null : new ChatRefusal(message);
 }
 
+/** Runs a call whose refusal the pane shows: srv's reason comes back as a ChatRefusal, any other failure as it was. */
+async function refusing<T>(run: () => Promise<T>): Promise<T> {
+    try {
+        return await run();
+    } catch (e) {
+        throw refusalOf(e) ?? e;
+    }
+}
+
 /** One message by id, or undefined when it cannot be read (the person is no longer a member, or the call failed): the counts still apply. */
 async function readMessage(id: string, known: Map<string, ChatPrincipal>): Promise<ChatMessage | undefined> {
     try {
@@ -81,6 +90,32 @@ async function readMessage(id: string, known: Map<string, ChatPrincipal>): Promi
     } catch {
         return undefined;
     }
+}
+
+/** The calls that change a conversation: start one, its members, its mute, and who can be asked in. */
+function conversationCalls(): Pick<ChatClient, "create" | "addMember" | "removeMember" | "setMuted" | "people"> {
+    return {
+        async create(request) {
+            return conversationFromWire(
+                await refusing(() =>
+                    RpcApi.ChatCreateCommand(TabRpcClient, { kind: request.kind, name: request.name ?? null, topic: request.topic ?? null, members: request.members }),
+                ),
+            );
+        },
+        async addMember(conversation, member) {
+            return conversationFromWire(await refusing(() => RpcApi.ChatAddMemberCommand(TabRpcClient, { conversation, member })));
+        },
+        async removeMember(conversation, principalKey) {
+            const left = await refusing(() => RpcApi.ChatRemoveMemberCommand(TabRpcClient, { conversation, principal: principalKey }));
+            return left ? conversationFromWire(left) : null;
+        },
+        async setMuted(conversation, muted) {
+            return conversationFromWire(await refusing(() => RpcApi.ChatMuteCommand(TabRpcClient, { conversation, muted })));
+        },
+        async people() {
+            return (await RpcApi.ChatPeopleCommand(TabRpcClient, {})).people;
+        },
+    };
 }
 
 export function createRpcChatClient(): ChatClient {
@@ -147,6 +182,7 @@ export function createRpcChatClient(): ChatClient {
         async markRead(conversation, upTo) {
             await RpcApi.ChatMarkReadCommand(TabRpcClient, { conversation, up_to: upTo });
         },
+        ...conversationCalls(),
         subscribe(handler) {
             // The event names a message and carries no text (a broker event reaches every subscriber): the message is read
             // with chat.message. The events are handed on one after another, so a slow read never reorders them.

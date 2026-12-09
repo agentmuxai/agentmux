@@ -4,9 +4,9 @@
 // An in-memory ChatClient for tests (and for looking at the pane before the store is wired): conversations and messages
 // held in arrays, ids in order, a push on every post as the real store does.
 
-import { ChatRefusal, type ChatClient, type ChatPostRequest, type ChatReadQuery, type ChatSearchQuery } from "./chat-client";
+import { ChatRefusal, type ChatClient, type ChatCreateRequest, type ChatPostRequest, type ChatReadQuery, type ChatSearchQuery } from "./chat-client";
 import { matchesQuery } from "./chat-search-model";
-import { CHAT_MAX_BODY, type ChatChanged, type ChatConversation, type ChatMessage, type ChatPrincipal } from "./chat-model";
+import { CHAT_MAX_BODY, principalKeyOf, type ChatChanged, type ChatConversation, type ChatMessage, type ChatPerson, type ChatPrincipal } from "./chat-model";
 
 export interface FakeChat extends ChatClient {
     conversations: ChatConversation[];
@@ -19,6 +19,10 @@ export interface FakeChat extends ChatClient {
     refuseNext: string | null;
     /** Set to make searches fail with this message. */
     searchFails: string | null;
+    /** The people of other machines `people()` answers with. */
+    peopleList: ChatPerson[];
+    /** Set to make the next create, member or mute call fail with this reason. */
+    refuseAction: string | null;
     /** How many handlers listen. */
     listeners(): number;
 }
@@ -32,6 +36,60 @@ export function conversation(partial: Partial<ChatConversation> & Pick<ChatConve
     return { unread: 0, mentions: 0, muted: false, last_message_at: 0, members: [], ...partial };
 }
 
+/** The fake's calls that change a conversation; `fake` is read when one runs, so it follows the object being built. */
+function conversationActions(fake: () => FakeChat): Pick<ChatClient, "create" | "addMember" | "removeMember" | "setMuted" | "people"> {
+    const find = (id: string): ChatConversation => {
+        const c = fake().conversations.find((x) => x.id === id);
+        if (!c) throw new ChatRefusal("no such conversation");
+        return c;
+    };
+    const refuseIfAsked = (): void => {
+        const why = fake().refuseAction;
+        if (!why) return;
+        fake().refuseAction = null;
+        throw new ChatRefusal(why);
+    };
+    return {
+        async create(request: ChatCreateRequest) {
+            refuseIfAsked();
+            const made = conversation({
+                id: `c-${++counter}`,
+                kind: request.kind,
+                name: request.name ?? "",
+                topic: request.topic,
+                members: [{ principal: ME, role: "owner", joined: Date.now() }, ...request.members.map((principal) => ({ principal, role: "member" as const, joined: Date.now() }))],
+            });
+            fake().conversations.push(made);
+            return { ...made };
+        },
+        async addMember(conversation, member) {
+            refuseIfAsked();
+            const c = find(conversation);
+            if (!c.members.some((m) => principalKeyOf(m.principal) === principalKeyOf(member))) c.members.push({ principal: member, role: "member", joined: Date.now() });
+            return { ...c };
+        },
+        async removeMember(conversation, key) {
+            refuseIfAsked();
+            const c = find(conversation);
+            c.members = c.members.filter((m) => principalKeyOf(m.principal) !== key);
+            if (key === principalKeyOf(ME)) {
+                fake().conversations = fake().conversations.filter((x) => x.id !== conversation);
+                return null;
+            }
+            return { ...c };
+        },
+        async setMuted(conversation, muted) {
+            refuseIfAsked();
+            const c = find(conversation);
+            c.muted = muted;
+            return { ...c };
+        },
+        async people() {
+            return fake().peopleList.map((p) => ({ ...p }));
+        },
+    };
+}
+
 export function createFakeChat(conversations: ChatConversation[] = []): FakeChat {
     const handlers = new Set<(e: ChatChanged) => void>();
     const fake: FakeChat = {
@@ -40,6 +98,8 @@ export function createFakeChat(conversations: ChatConversation[] = []): FakeChat
         readUpTo: new Map(),
         refuseNext: null,
         searchFails: null,
+        peopleList: [],
+        refuseAction: null,
         async whoami() {
             return ME;
         },
@@ -78,6 +138,7 @@ export function createFakeChat(conversations: ChatConversation[] = []): FakeChat
                 c.mentions = Math.min(c.mentions, c.unread);
             }
         },
+        ...conversationActions(() => fake),
         subscribe(handler) {
             handlers.add(handler);
             return () => handlers.delete(handler);

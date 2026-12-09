@@ -16,6 +16,9 @@ export interface ChatPrincipal {
     name: string;
 }
 
+/** A principal's key: `person:local`, `agent:jory`. */
+export const principalKeyOf = (p: { kind: string; id: string }): string => `${p.kind}:${p.id}`;
+
 export interface ChatMember {
     principal: ChatPrincipal;
     role: "owner" | "member";
@@ -76,6 +79,15 @@ export interface ChatConversation {
     retention_days?: number;
     system_ref?: string;
     members: ChatMember[];
+}
+
+/** A person of another machine who can be put in a conversation (`chat.people`). */
+export interface ChatPerson {
+    principal: ChatPrincipal;
+    /** Their machine is on the network now, so what is said is delivered at once. */
+    reachable: boolean;
+    /** What is said can be sealed to their machine: only a pairing made with a code can. When it cannot, adding them is refused. */
+    can_chat: boolean;
 }
 
 /** The one pushed event: a conversation changed (a new or changed message, new counts). Nothing polls. */
