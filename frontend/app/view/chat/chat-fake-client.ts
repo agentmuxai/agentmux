@@ -21,8 +21,10 @@ export interface FakeChat extends ChatClient {
     searchFails: string | null;
     /** The people of other machines `people()` answers with. */
     peopleList: ChatPerson[];
-    /** Set to make the next create, member or mute call fail with this reason. */
+    /** Set to make the next create, member, mute or block call fail with this reason. */
     refuseAction: string | null;
+    /** The principal keys (`kind:id`) the signed-in person has blocked. */
+    blockedKeys: Set<string>;
     /** How many handlers listen. */
     listeners(): number;
     /** Pushes an event as srv does when it names no message, or says the conversation itself changed. */
@@ -39,7 +41,7 @@ export function conversation(partial: Partial<ChatConversation> & Pick<ChatConve
 }
 
 /** The fake's calls that change a conversation; `fake` is read when one runs, so it follows the object being built. */
-function conversationActions(fake: () => FakeChat): Pick<ChatClient, "create" | "addMember" | "removeMember" | "setMuted" | "people"> {
+function conversationActions(fake: () => FakeChat): Pick<ChatClient, "create" | "addMember" | "removeMember" | "setMuted" | "people" | "blocked" | "block" | "unblock"> {
     const find = (id: string): ChatConversation => {
         const c = fake().conversations.find((x) => x.id === id);
         if (!c) throw new ChatRefusal("no such conversation");
@@ -89,6 +91,18 @@ function conversationActions(fake: () => FakeChat): Pick<ChatClient, "create" | 
         async people() {
             return fake().peopleList.map((p) => ({ ...p }));
         },
+        async blocked() {
+            const known = fake().conversations.flatMap((c) => c.members.map((m) => m.principal));
+            return [...fake().blockedKeys].map((key) => known.find((p) => principalKeyOf(p) === key) ?? { kind: key.split(":")[0] as ChatPrincipal["kind"], id: key.slice(key.indexOf(":") + 1), name: key });
+        },
+        async block(key) {
+            refuseIfAsked();
+            fake().blockedKeys.add(key);
+        },
+        async unblock(key) {
+            refuseIfAsked();
+            fake().blockedKeys.delete(key);
+        },
     };
 }
 
@@ -102,6 +116,7 @@ export function createFakeChat(conversations: ChatConversation[] = []): FakeChat
         searchFails: null,
         peopleList: [],
         refuseAction: null,
+        blockedKeys: new Set(),
         async whoami() {
             return ME;
         },

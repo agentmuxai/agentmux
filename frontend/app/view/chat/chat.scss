@@ -375,10 +375,11 @@
     overflow-y: auto;
 }
 
-// Under the head, over the timeline: it scrolls inside itself when the members do not fit.
+// Under the head, over the timeline: it scrolls inside itself when the members do not fit, and leaves the timeline most of the room
+// (at a large zoom a taller panel squeezed the timeline to a line).
 .chat-members {
     flex: 0 0 auto;
-    max-height: 55%;
+    max-height: 40%;
     overflow-y: auto;
     border-bottom: 1px solid var(--border-color);
 }
@@ -459,6 +460,9 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
+    // A long list scrolls by itself, so the buttons under it stay in view.
+    max-height: 12em;
+    overflow-y: auto;
 }
 
 .chat-members-row {

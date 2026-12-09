@@ -49,6 +49,24 @@ export function setMuted(conversation: string, muted: boolean): Promise<ActionRe
     return act((c) => c.setMuted(conversation, muted));
 }
 
+/** Stops showing this person's or agent's messages folded in. A block is the signed-in person's own: nobody is told. */
+export function blockPrincipal(principal: ChatPrincipal): Promise<ActionResult> {
+    return act((c) => c.block(principalKeyOf(principal)));
+}
+
+export function unblockPrincipal(principal: ChatPrincipal): Promise<ActionResult> {
+    return act((c) => c.unblock(principalKeyOf(principal)));
+}
+
+/** The keys (`kind:id`) of who is blocked, or none when they cannot be read. */
+export async function loadBlockedKeys(): Promise<Set<string>> {
+    try {
+        return new Set(((await getChatClient()?.blocked()) ?? []).map(principalKeyOf));
+    } catch {
+        return new Set();
+    }
+}
+
 /** The people of paired machines, or none when they cannot be read (the picker then offers the agents alone). */
 export async function loadChatPeople(): Promise<ChatPerson[]> {
     try {

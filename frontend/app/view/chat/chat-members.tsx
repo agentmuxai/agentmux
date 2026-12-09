@@ -1,8 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The members of one conversation, under its head: who is in it, add someone, remove someone, leave, and mute. A remove or a leave
-// asks inside this panel (a panel in the row or under the buttons, never over the window) and does nothing until it is confirmed.
+// The members of one conversation, under its head: who is in it, add someone, remove someone, block someone (or take the block off),
+// leave, and mute. A remove, a block or a leave asks inside this panel (a panel in the row or under the buttons, never over the window) and does nothing until it is confirmed.
 // What srv refuses (only the owner may remove) is shown as it said it. A conversation a system makes (a repository's channel) has
 // its members from that system: only mute is offered.
 
@@ -10,7 +10,7 @@ import { createMemo, createSignal, For, onMount, Show, type JSX } from "solid-js
 import { Button, CloseButton, ConfirmPanel, Field, Notice, Switch, Tag } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { followAgentNames } from "@/app/store/agent-names";
-import { addMember, candidatesFor, leaveConversation, loadChatPeople, removeMember, setMuted } from "./chat-conversations";
+import { addMember, blockPrincipal, candidatesFor, leaveConversation, loadBlockedKeys, loadChatPeople, removeMember, setMuted, unblockPrincipal } from "./chat-conversations";
 import { principalKeyOf, type ChatConversation, type ChatMember, type ChatPerson, type ChatPrincipal } from "./chat-model";
 import { MemberPicker } from "./chat-picker";
 import { chatSelf } from "./chat-store";
@@ -20,9 +20,20 @@ export interface ChatMembersProps {
     onClose: () => void;
 }
 
-/** One member: the name, who owns, a Remove for the owner to use, and the panel that asks before it removes. */
-function MemberRow(props: { member: ChatMember; isSelf: boolean; canRemove: boolean; onRemove: (member: ChatMember) => Promise<void> }): JSX.Element {
+interface MemberRowProps {
+    member: ChatMember;
+    isSelf: boolean;
+    canRemove: boolean;
+    blocked: boolean;
+    onRemove: (member: ChatMember) => Promise<void>;
+    onBlock: (member: ChatMember) => Promise<void>;
+    onUnblock: (member: ChatMember) => Promise<void>;
+}
+
+/** One member: the name, who owns, a Remove for the owner to use, a Block (or Unblock) for anyone but you, and the panels that ask before either. */
+function MemberRow(props: MemberRowProps): JSX.Element {
     const [asking, setAsking] = createSignal(false);
+    const [askingBlock, setAskingBlock] = createSignal(false);
     const name = () => props.member.principal.name;
     return (
         <li class="chat-members-item">
@@ -31,12 +42,43 @@ function MemberRow(props: { member: ChatMember; isSelf: boolean; canRemove: bool
                 <Show when={props.member.role === "owner"}>
                     <Tag size="xs">{t("chat.members.owner")}</Tag>
                 </Show>
+                <Show when={props.blocked}>
+                    <Tag size="xs">{t("chat.members.blocked")}</Tag>
+                </Show>
+                <Show when={!props.isSelf}>
+                    <Show
+                        when={props.blocked}
+                        fallback={
+                            <Button density="compact" onClick={() => setAskingBlock(true)}>
+                                {t("chat.members.block")}
+                            </Button>
+                        }
+                    >
+                        <Button density="compact" onClick={() => props.onUnblock(props.member)}>
+                            {t("chat.members.unblock")}
+                        </Button>
+                    </Show>
+                </Show>
                 <Show when={props.canRemove}>
                     <Button density="compact" onClick={() => setAsking(true)}>
                         {t("chat.members.remove")}
                     </Button>
                 </Show>
             </div>
+            <Show when={askingBlock()}>
+                <ConfirmPanel
+                    title={t("chat.members.blockAsk", { name: name() })}
+                    confirmLabel={t("chat.members.block")}
+                    cancelLabel={t("chat.members.cancel")}
+                    onConfirm={async () => {
+                        await props.onBlock(props.member);
+                        setAskingBlock(false);
+                    }}
+                    onCancel={() => setAskingBlock(false)}
+                >
+                    {t("chat.members.blockBody")}
+                </ConfirmPanel>
+            </Show>
             <Show when={asking()}>
                 <ConfirmPanel
                     title={t("chat.members.removeAsk", { name: name() })}
@@ -82,7 +124,11 @@ export function ChatMembers(props: ChatMembersProps): JSX.Element {
     const [adding, setAdding] = createSignal(false);
     const [people, setPeople] = createSignal<readonly ChatPerson[]>([]);
     const [refused, setRefused] = createSignal<string | null>(null);
-    onMount(() => void loadChatPeople().then(setPeople));
+    const [blocked, setBlocked] = createSignal<ReadonlySet<string>>(new Set());
+    onMount(() => {
+        void loadChatPeople().then(setPeople);
+        void loadBlockedKeys().then(setBlocked);
+    });
 
     const selfKey = () => (chatSelf() ? principalKeyOf(chatSelf()!) : "");
     const isSelf = (m: ChatMember) => principalKeyOf(m.principal) === selfKey();
@@ -105,6 +151,13 @@ export function ChatMembers(props: ChatMembersProps): JSX.Element {
         if (result.ok) props.onClose();
         else setRefused(result.refused);
     };
+    const setBlock = async (member: ChatMember, on: boolean) => {
+        const result = await (on ? blockPrincipal(member.principal) : unblockPrincipal(member.principal));
+        setRefused(result.ok ? null : result.refused);
+        if (!result.ok) return;
+        const key = principalKeyOf(member.principal);
+        setBlocked((was) => new Set(on ? [...was, key] : [...was].filter((k) => k !== key)));
+    };
     const add = async (principal: ChatPrincipal) => {
         const result = await addMember(props.conversation.id, principal);
         setRefused(result.ok ? null : result.refused);
@@ -123,7 +176,17 @@ export function ChatMembers(props: ChatMembersProps): JSX.Element {
             </header>
             <ul class="chat-members-list">
                 <For each={props.conversation.members}>
-                    {(m) => <MemberRow member={m} isSelf={isSelf(m)} canRemove={!fixed() && iOwn() && !isSelf(m) && m.role !== "owner"} onRemove={remove} />}
+                    {(m) => (
+                        <MemberRow
+                            member={m}
+                            isSelf={isSelf(m)}
+                            canRemove={!fixed() && iOwn() && !isSelf(m) && m.role !== "owner"}
+                            blocked={blocked().has(principalKeyOf(m.principal))}
+                            onRemove={remove}
+                            onBlock={(member) => setBlock(member, true)}
+                            onUnblock={(member) => setBlock(member, false)}
+                        />
+                    )}
                 </For>
             </ul>
             <Show when={!fixed()}>
