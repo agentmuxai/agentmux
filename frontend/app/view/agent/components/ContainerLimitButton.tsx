@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { Show, useContext } from "solid-js";
 import { ModalLayerContext } from "@/app/element/modal-layer";
 import { Button } from "@/app/element/ui";
@@ -21,7 +22,7 @@ export function ContainerLimitButton(props: { agentId: string; agentName: string
                         modalLayer?.open({ kind: "agent-container-limits", agentId: props.agentId, agentName: props.agentName })
                     }
                 >
-                    {props.label ?? "Raise the limit"}
+                    {props.label ?? t("containerLimitButton.raise")}
                 </Button>
             </div>
         </Show>

@@ -10,6 +10,7 @@
 
 import clsx from "clsx";
 import { Button, CloseButton, Tag } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { Show, type JSX } from "solid-js";
 import { formatBytes } from "@/util/format-bytes";
 import type { TileReorder } from "./attachment-tile-reorder";
@@ -53,15 +54,15 @@ interface Props {
     reorder?: TileReorder;
 }
 
-export function tileTooltip(t: TileModel): string {
-    const parts = [t.name];
-    if (t.width && t.height) parts.push(`${t.width}×${t.height}`);
-    if (t.bytes != null) parts.push(formatBytes(t.bytes));
-    if (t.pageCount) parts.push(`${t.pageCount} ${t.pageCount === 1 ? "page" : "pages"}`);
-    if (t.firstFrameOnly) parts.push("GIF, first frame only");
-    if (t.macros) parts.push("Contains macros");
-    if (t.textNote) parts.push(t.textNote);
-    if (t.status === "error" && t.error) parts.push(t.error);
+export function tileTooltip(tile: TileModel): string {
+    const parts = [tile.name];
+    if (tile.width && tile.height) parts.push(`${tile.width}×${tile.height}`);
+    if (tile.bytes != null) parts.push(formatBytes(tile.bytes));
+    if (tile.pageCount) parts.push(t("attachments.lightbox.pages", { count: tile.pageCount }));
+    if (tile.firstFrameOnly) parts.push(t("attachmentTile.gifFirstFrame"));
+    if (tile.macros) parts.push(t("attachmentTile.macros"));
+    if (tile.textNote) parts.push(tile.textNote);
+    if (tile.status === "error" && tile.error) parts.push(tile.error);
     return parts.join(" · ");
 }
 
@@ -127,11 +128,17 @@ function useTilePicture(tile: () => TileModel, thumbnail: () => boolean) {
 }
 
 /** What a screen reader says for a tile: its kind and number, name, size and state. */
-function tileLabel(t: TileModel): string {
+function tileLabel(tile: TileModel): string {
     const state =
-        t.status === "processing" ? ", processing" : t.status === "error" ? `, failed: ${t.error ?? "error"}` : "";
-    const noun = t.kind === "image" ? "Image" : "File";
-    return `${noun} ${t.number}: ${t.name}${t.bytes != null ? `, ${formatBytes(t.bytes)}` : ""}${state}`;
+        tile.status === "processing"
+            ? t("attachmentTile.processing")
+            : tile.status === "error"
+              ? t("attachmentTile.failed", { error: tile.error ?? t("attachmentTile.errorFallback") })
+              : "";
+    const details = [tile.bytes != null ? formatBytes(tile.bytes) : "", state].filter(Boolean).join(", ");
+    const params = { number: tile.number, name: tile.name, details };
+    if (tile.kind === "image") return t(details ? "attachmentTile.imageLabelWith" : "attachmentTile.imageLabel", params);
+    return t(details ? "attachmentTile.fileLabelWith" : "attachmentTile.fileLabel", params);
 }
 
 export function AttachmentTile(props: Props) {
@@ -172,7 +179,7 @@ export function AttachmentTile(props: Props) {
             <Button
                 class="agent-attachment-tile__main"
                 title={tileTooltip(props.tile)}
-                aria-label={`${tileLabel(props.tile)}. Open preview`}
+                aria-label={t("attachmentTile.openPreview", { label: tileLabel(props.tile) })}
                 onClick={() => props.onOpen()}
             >
                 <Show
@@ -191,7 +198,7 @@ export function AttachmentTile(props: Props) {
                 <span class="agent-attachment-tile__badge-wrap" aria-hidden="true"><Tag kind="count" corner="top-left" class="agent-attachment-tile__badge">{props.tile.number}</Tag></span>
                 <Show when={props.tile.pageCount && !hasThumbnail(props.tile.kind)}>
                     <span class="agent-attachment-tile__pages" aria-hidden="true">
-                        {props.tile.pageCount} p
+                        {t("attachmentTile.pages", { pages: props.tile.pageCount! })}
                     </span>
                 </Show>
                 <Show when={props.tile.kind === "video" && !!clip()}>
@@ -209,7 +216,7 @@ export function AttachmentTile(props: Props) {
                 <CloseButton
                     size="sm"
                     class="agent-attachment-tile__remove"
-                    label={`Remove ${props.tile.name}`}
+                    label={t("attachmentTile.remove", { name: props.tile.name })}
                     tooltip={false}
                     onClick={(e) => {
                         e.stopPropagation();

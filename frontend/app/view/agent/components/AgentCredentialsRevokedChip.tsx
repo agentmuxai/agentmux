@@ -22,6 +22,7 @@
 
 import { createEffect, createSignal, on, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import { onMuxEvent } from "@/app/store/mps";
+import { t } from "@/app/i18n/i18n";
 import { PaneRow } from "./PaneRow";
 
 interface AgentCredentialsRevokedChipProps {
@@ -71,12 +72,12 @@ export const AgentCredentialsRevokedChip = (
                 <PaneRow
                     sigil="⚠"
                     accent="error"
-                    title="Credentials revoked — this agent still holds tokens until restarted."
+                    title={t("agentCredsRevoked.title")}
                     meta={state().providers.join(", ") || undefined}
                     actions={[
                         {
                             close: true,
-                            title: "Dismiss",
+                            title: t("agentCredsRevoked.dismiss"),
                             onClick: () => setRevoked(null),
                         },
                     ]}

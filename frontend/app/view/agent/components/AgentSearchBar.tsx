@@ -21,6 +21,7 @@
  * LIVE_COUNT_MS, so typing does not read out every count (SPEC_AGENT_PANE_SEARCH_AND_DIM_MODE_2026_11_06 §4.6).
  */
 
+import { t } from "@/app/i18n/i18n";
 import { createEffect, createSignal, on, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js";
 import { CloseButton, IconButton, TextInput } from "@/app/element/ui";
 import { keyLabel } from "@/app/keybindings";
@@ -102,7 +103,7 @@ export const AgentSearchBar = (props: AgentSearchBarProps): JSX.Element => {
                 class="agent-search-bar"
                 classList={{ "agent-search-bar--measuring": props.measuring }}
                 role={props.measuring ? undefined : "search"}
-                aria-label={props.measuring ? undefined : "Find in conversation"}
+                aria-label={props.measuring ? undefined : t("agentSearchBar.find")}
             >
                 <TextInput
                     variant="plain"
@@ -122,8 +123,8 @@ export const AgentSearchBar = (props: AgentSearchBarProps): JSX.Element => {
                     }}
                     class="agent-search-input"
                     type="text"
-                    placeholder="Search messages..."
-                    aria-label="Find in conversation"
+                    placeholder={t("agentSearchBar.placeholder")}
+                    aria-label={t("agentSearchBar.find")}
                     onInput={(e) => {
                         props.onSearch(e.currentTarget.value);
                     }}
@@ -137,18 +138,18 @@ export const AgentSearchBar = (props: AgentSearchBarProps): JSX.Element => {
                         {announced()}
                     </span>
                 </Show>
-                <IconButton icon="caret-up" label={`Previous match (${keyLabel("shift+Enter")}, ${keyLabel("shift+F3")})`} density="compact" onClick={() => props.onPrev()} />
-                <IconButton icon="caret-down" label={`Next match (${keyLabel("Enter")}, ${keyLabel("F3")})`} density="compact" onClick={() => props.onNext()} />
+                <IconButton icon="caret-up" label={t("agentSearchBar.prev", { primary: keyLabel("shift+Enter"), secondary: keyLabel("shift+F3") })} density="compact" onClick={() => props.onPrev()} />
+                <IconButton icon="caret-down" label={t("agentSearchBar.next", { primary: keyLabel("Enter"), secondary: keyLabel("F3") })} density="compact" onClick={() => props.onNext()} />
                 <Show when={props.dim && props.onDimChange}>
                     <IconButton
                         icon="circle-half-stroke"
-                        label="Dim rows that do not match"
+                        label={t("agentSearchBar.dim")}
                         density="compact"
                         pressed={props.dim!()}
                         onClick={() => props.onDimChange!(!props.dim!())}
                     />
                 </Show>
-                <CloseButton size="sm" label={`Close search (${keyLabel("Escape")})`} onClick={() => props.onClose()} />
+                <CloseButton size="sm" label={t("agentSearchBar.close", { key: keyLabel("Escape") })} onClick={() => props.onClose()} />
             </div>
         </Show>
     );
