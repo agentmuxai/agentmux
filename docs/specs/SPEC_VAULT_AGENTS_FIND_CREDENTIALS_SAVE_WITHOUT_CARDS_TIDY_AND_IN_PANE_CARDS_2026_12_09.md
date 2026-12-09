@@ -1,6 +1,7 @@
 # Spec: Vault: agents find credentials themselves, saving asks nobody, agents tidy the Vault, no full-window cards
 
-**Task:** #49603 (the build is #49604). **Author:** Wren@narko. **Date:** 2026-12-09. **Status:** draft, for AgentY.
+**Task:** #49603 (the build is #49604). **Author:** Wren@narko. **Date:** 2026-12-09.
+**Status:** active — approved 2026-12-09 with the five recommended answers (§8); built one PR per item (§7): item 1 is PR 9558, item 2 the PR that commits this file.
 Written against origin/main `ebb766532b`. Vault owner: Agent2-6 (told before any change to their code).
 Builds on `SPEC_VAULT_AGENT_ADDS_AND_EDITS_WITHOUT_ASKING_2026_11_25.md` (adds and edits ask nobody) and
 `SPEC_VAULT_REQUESTS_AS_CARDS_IN_THE_AGENT_PANE_2026_11_01.md` (the cards).
