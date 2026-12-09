@@ -24,16 +24,16 @@ const agent = (id: string, over: Partial<OmarchyAgent> = {}): OmarchyAgent => ({
     runsFromPath: true,
     ...over,
 });
-const found = (agents: OmarchyAgent[], defaultAgent: string | null = null): OmarchyDetectResult => ({ present: true, agents, defaultAgent });
+const found = (agents: OmarchyAgent[], defaultAgent: string | null = null): OmarchyDetectResult => ({ present: true, agents, defaultAgent, version: null });
 
 describe("omarchyEntries", () => {
     const templates = [template("t-claude", "claude"), template("t-codex", "codex"), template("t-pi", "pi")];
 
     it("is empty off Omarchy, while unanswered, and when srv says it is not there", () => {
         expect(omarchyEntries(undefined, templates)).toEqual([]);
-        expect(omarchyEntries({ present: false, agents: [], defaultAgent: null }, templates)).toEqual([]);
+        expect(omarchyEntries({ present: false, agents: [], defaultAgent: null, version: null }, templates)).toEqual([]);
         // Even an agent list is ignored when Omarchy is not present.
-        expect(omarchyEntries({ present: false, agents: [agent("claude")], defaultAgent: null }, templates)).toEqual([]);
+        expect(omarchyEntries({ present: false, agents: [agent("claude")], defaultAgent: null, version: null }, templates)).toEqual([]);
     });
 
     it("pairs each agent with the template of its harness", () => {
@@ -87,7 +87,7 @@ describe("the person's Omarchy default", () => {
 
     it("stays quiet off Omarchy and when no agent is listed", () => {
         expect(omarchyDefaultNote(undefined, [])).toBeUndefined();
-        expect(omarchyDefaultNote({ present: false, agents: [], defaultAgent: null }, [])).toBeUndefined();
+        expect(omarchyDefaultNote({ present: false, agents: [], defaultAgent: null, version: null }, [])).toBeUndefined();
         expect(omarchyDefaultNote(found([], null), [])).toBeUndefined();
     });
 });

@@ -242,7 +242,11 @@ function OmarchyTier(part: { s: AgentPickerState; props: AgentPickerProps }): JS
     return (
         <Show when={omarchy.entries().length > 0}>
             <div class="agent-picker-templates-header" data-testid="agent-omarchy-header">
-                <span>{t("agentPicker.omarchy.header")}</span>
+                <span>
+                    {omarchy.version()
+                        ? t("agentPicker.omarchy.headerVersion", { version: omarchy.version() as string })
+                        : t("agentPicker.omarchy.header")}
+                </span>
             </div>
             <p class="agent-picker-templates-hint" data-testid="agent-omarchy-hint">
                 {t("agentPicker.omarchy.hint")}

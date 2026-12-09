@@ -81,6 +81,39 @@ fn omarchy_with_no_agent_installed_is_present_with_an_empty_list() {
     assert!(found.agents.is_empty());
 }
 
+/// A pacman database with one empty folder per name.
+fn pacman_with(names: &[&str]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for name in names {
+        fs::create_dir_all(dir.path().join(name)).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn the_version_is_the_omarchy_package_folder_without_its_release() {
+    assert_eq!(version_in(pacman_with(&["bash-5.3-1", "omarchy-4.6.0-1", "pacman-7.0-2"]).path()).as_deref(), Some("4.6.0"));
+}
+
+#[test]
+fn the_edge_channel_package_is_read_and_wins() {
+    let dir = pacman_with(&["omarchy-4.6.0-1", "omarchy-dev-4.7.0-r12-3"]);
+    assert_eq!(version_in(dir.path()).as_deref(), Some("4.7.0-r12"));
+}
+
+#[test]
+fn other_omarchy_packages_are_not_the_version() {
+    let dir = pacman_with(&["omarchy-local-ai-0.3-1", "omarchy-pkgs-keyring-2026-1", "omarchy-fonts"]);
+    assert_eq!(version_in(dir.path()), None);
+}
+
+#[test]
+fn a_missing_database_or_an_odd_name_gives_no_version() {
+    assert_eq!(version_in(Path::new("/no/such/pacman/db")), None);
+    assert_eq!(version_in(pacman_with(&["omarchy-4.6.0 beta-1"]).path()), None, "a space is not in a version");
+    assert_eq!(version_in(pacman_with(&["omarchy-"]).path()), None);
+}
+
 #[test]
 fn the_default_agent_is_reported_even_when_agentmux_cannot_run_it() {
     let (_dir, roots) = computer(true, true);
