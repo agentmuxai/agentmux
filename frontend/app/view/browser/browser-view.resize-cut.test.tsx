@@ -11,14 +11,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { beginDrag, endDrag } from "@/app/drag/drag-session";
-import { RESIZE_QUIET_MS } from "@/app/platform/window-resize-state";
+import { resetWindowResizeForTests, WINDOW_RESIZE_SETTLE_MS } from "@/app/platform/window-resize";
 import { pageCutAway } from "./browser-view";
 
 beforeEach(() => {
     vi.useFakeTimers();
 });
 afterEach(() => {
-    vi.advanceTimersByTime(RESIZE_QUIET_MS * 2);
+    resetWindowResizeForTests();
     endDrag("cancel");
     vi.useRealTimers();
 });
@@ -29,6 +29,7 @@ describe("when a browser page is cut away", () => {
     });
 
     it("is for every step of a window resize, and ends once the window has been still", () => {
+        expect(pageCutAway()).toBe(false); // a pane reads it at mount, before any resize: that starts the tracking
         window.dispatchEvent(new Event("resize"));
         expect(pageCutAway()).toBe(true);
         for (let i = 0; i < 20; i++) {
@@ -36,7 +37,7 @@ describe("when a browser page is cut away", () => {
             window.dispatchEvent(new Event("resize"));
             expect(pageCutAway(), `frame ${i} of the resize`).toBe(true);
         }
-        vi.advanceTimersByTime(RESIZE_QUIET_MS);
+        vi.advanceTimersByTime(WINDOW_RESIZE_SETTLE_MS);
         expect(pageCutAway()).toBe(false);
     });
 
