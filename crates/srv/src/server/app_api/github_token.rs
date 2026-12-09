@@ -91,7 +91,10 @@ pub(crate) async fn handle_github_token(
     .ok()
     .flatten();
     let owner = account.as_ref().and_then(github_connect::owner_of);
-    let workflows = account.as_ref().is_some_and(|a| github_connect::workflows_allowed(a, &slug));
+    // Workflows write goes to an agent the person listed, or for ten minutes to one that asked for this repository with a reason
+    // (`workflow_grants`), and only on git's own ask: a `gh` call never carries it.
+    let workflows = account.as_ref().is_some_and(|a| github_connect::workflows_allowed(a, &slug))
+        || (req.purpose.as_deref() == Some("git") && crate::identity::workflow_grants::active(&slug, &req.owner, &req.repo));
     // A container agent is given a token only where its git setup was switched on (the hooks mounted,
     // `github_tokens::container_git_hooks`), and from the host's `gh-agent` first.
     let mut host_error = None;

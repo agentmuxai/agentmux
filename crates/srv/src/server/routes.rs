@@ -923,6 +923,8 @@ declared_routes! {
     POST "/api/v1/github/push-scan", Always => app_api::push_scan::handle_push_scan, layer(axum::extract::DefaultBodyLimit::max(app_api::push_scan::MAX_BODY_BYTES));
     // A container agent's `gh pr merge`, run by the host's gh-agent: the container's own token cannot write contents.
     POST "/api/v1/github/pr-merge", Always => app_api::pr_merge::handle_pr_merge;
+    // A container agent's reasoned, ten-minute ask to push one repository's workflow files (`gh push-workflows`).
+    POST "/api/v1/github/workflow-grant", Always => app_api::workflow_grant::handle_workflow_grant;
     // Records itself (`app_api::aws_credentials`): a fresh session and every refusal, but not a cache hit, which the
     // AWS CLI asks for on every command and the layer would record each time.
     POST "/api/v1/aws/credentials", Never => app_api::aws_credentials::handle_aws_credentials;
