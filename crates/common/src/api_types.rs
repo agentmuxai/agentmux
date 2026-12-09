@@ -510,28 +510,7 @@ pub struct InjectRequest {
     /// What the sender asked of the message beyond its words (`Message` `kind`, `reply_within`, `expires_in`, `task`,
     /// `thread`); absent when it asked for none. Boxed so a request that carries none stays small.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub terms: Option<Box<MessageTerms>>,
-}
-
-/// What a sending agent asked of a message beyond its words (Jekt v2 draft, section 7.5): the sender's srv fills what is left
-/// out and refuses what the draft does not allow (`jekt_v2::settle`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MessageTerms {
-    /// `work`, `question`, `info`, `status` or `result`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<String>,
-    /// Seconds from sending by which a reply is wanted; only with `reply: "required"`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reply_within: Option<u64>,
-    /// Seconds from sending after which the message must not be delivered; at most seven days.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expires_in: Option<u64>,
-    /// The task the message is about.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task: Option<String>,
-    /// The thread the message belongs to.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thread: Option<String>,
+    pub terms: Option<Box<crate::message_terms::MessageTerms>>,
 }
 
 // ── Pane ──────────────────────────────────────────────────────────────────────

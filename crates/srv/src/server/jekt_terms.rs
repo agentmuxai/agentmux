@@ -51,7 +51,7 @@ pub(super) fn needs_an_answer(req: &InjectionRequest) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agentmux_common::api_types::MessageTerms;
+    use agentmux_common::message_terms::MessageTerms;
 
     fn request(kind: Option<&str>, reply: Option<&str>) -> InjectionRequest {
         InjectionRequest {
