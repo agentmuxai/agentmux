@@ -366,8 +366,33 @@ fn others_in(dir: &Path, me: u32, version: &str, alive: &dyn Fn(&Writer) -> bool
 pub fn beside_refusal(version: &str) -> Option<String> {
     let writers = writers_beside(version);
     let text = refusal_text(&labels_of(&writers), version)?;
-    // A desktop that moves first brings a Headless that is behind it along when it starts (`follow`), so that is the order to say.
-    Some(if writers.iter().any(|w| !w.headless) { format!("{text} (a desktop that is updated first brings AgentMux Headless to its version when it starts)") } else { text })
+    Some(match desktop_hint(&writers, version, env!("CARGO_PKG_VERSION")) {
+        Some(hint) => format!("{text} ({hint})"),
+        None => text,
+    })
+}
+
+/// What to say about a desktop beside, if there is one, for a move from `mine` to `version`. A desktop that starts later brings a
+/// Headless that is behind it up to its own version (`follow`), so "update the desktop first" is only right for an upgrade, and only
+/// for a desktop that is behind `version`. Going back is the other way round: a desktop on a newer version would bring the Headless
+/// forward again, so both must be on `version`. A desktop already ahead of `version` has nothing to update.
+fn desktop_hint(writers: &[Writer], version: &str, mine: &str) -> Option<String> {
+    let desktops: Vec<&Writer> = writers.iter().filter(|w| !w.headless).collect();
+    if desktops.is_empty() {
+        return None;
+    }
+    if follow::older(version, mine) {
+        return Some(format!(
+            "going back to {version} needs every AgentMux on {version}: a desktop on a newer version brings AgentMux Headless forward again when it starts, so close the desktop, or take it back to {version} too"
+        ));
+    }
+    if let Some(ahead) = desktops.iter().find(|w| follow::older(version, &w.version)) {
+        return Some(format!(
+            "the desktop is on {}, which is newer than {version}, so updating it changes nothing: close it first",
+            ahead.version
+        ));
+    }
+    Some("a desktop that is updated first brings AgentMux Headless to its version when it starts".to_string())
 }
 
 /// [`beside_refusal`], as it was a few seconds ago when it was asked just then: the status is read every second while an upgrade is
