@@ -10,7 +10,7 @@
 import type { PaneSections } from "@/app/store/pane-sections";
 import type { VaultSection } from "@/types/rpc/VaultSection";
 
-export type VaultPaneSection = VaultSection | "kept" | "activity";
+export type VaultPaneSection = VaultSection | "kept" | "activity" | "archived";
 
 export interface VaultInput {
     name: string;
@@ -138,6 +138,7 @@ export const SECTION_LABELS: Record<VaultPaneSection, string> = {
     notes: "Notes",
     kept: "Kept by AgentMux",
     activity: "Activity",
+    archived: "Recently archived",
 };
 
 export function isVaultPaneSection(v: unknown): v is VaultPaneSection {

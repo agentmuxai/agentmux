@@ -1,7 +1,7 @@
 # Spec: Vault: agents find credentials themselves, saving asks nobody, agents tidy the Vault, no full-window cards
 
 **Task:** #49603 (the build is #49604). **Author:** Wren@narko. **Date:** 2026-12-09.
-**Status:** active — approved 2026-12-09 with the five recommended answers (§8); built one PR per item (§7): item 1 is #9558, item 2 is #9562 (the PR that commits this file), item 3 is #9593; item 4's agent actions are built (archive, merge and the strip's Undo), its pane list "Recently archived" and the steward's tidy task and item 5 remain.
+**Status:** active — approved 2026-12-09 with the five recommended answers (§8); built one PR per item (§7): item 1 is #9558, item 2 is #9562 (the PR that commits this file), item 3 is #9593; item 4 is built (archive, merge, the strip's Undo, the pane's "Recently archived" list and the steward's weekly tidy job); item 5 remains.
 Written against origin/main `ebb766532b`. Vault owner: Agent2-6 (told before any change to their code).
 Builds on `SPEC_VAULT_AGENT_ADDS_AND_EDITS_WITHOUT_ASKING_2026_11_25.md` (adds and edits ask nobody) and
 `SPEC_VAULT_REQUESTS_AS_CARDS_IN_THE_AGENT_PANE_2026_11_01.md` (the cards).
