@@ -23,34 +23,6 @@
       "reason": "Our own product, from a production build with default settings."
     },
     {
-      "id": "claude-code",
-      "name": "Claude Code",
-      "adapter": "claude-code",
-      "client": "cli",
-      "kind": "cli",
-      "platforms": [
-        "windows",
-        "macos",
-        "linux"
-      ],
-      "include": "measure",
-      "pin": "latest",
-      "publish": false,
-      "terms": {
-        "status": "allowed-with-conditions",
-        "reviewedOn": "2026-12-07",
-        "sources": [
-          "https://www.anthropic.com/legal/consumer-terms",
-          "https://www.anthropic.com/legal/aup",
-          "https://www.anthropic.com/legal/commercial-terms"
-        ],
-        "conditions": [
-          "An API key, never a subscription login, for scripted runs: the consumer terms bar automated access except by API key.",
-          "No benchmarking clause was found in the documents read."
-        ]
-      }
-    },
-    {
       "id": "claude-desktop",
       "name": "Claude desktop (Code tab)",
       "adapter": "claude-desktop",
@@ -77,32 +49,6 @@
         ]
       },
       "reason": "Cannot be pointed at a mock endpoint."
-    },
-    {
-      "id": "codex-cli",
-      "name": "Codex CLI",
-      "adapter": "codex-cli",
-      "client": "cli",
-      "kind": "cli",
-      "platforms": [
-        "windows",
-        "macos",
-        "linux"
-      ],
-      "include": "measure",
-      "pin": "latest",
-      "publish": false,
-      "terms": {
-        "status": "allowed-with-conditions",
-        "reviewedOn": "2026-12-07",
-        "sources": [
-          "https://openai.com/policies/row-terms-of-use/",
-          "https://openai.com/policies/usage-policies/"
-        ],
-        "conditions": [
-          "No benchmarking clause was found in the terms of use or the usage policies; the business terms were not read."
-        ]
-      }
     },
     {
       "id": "codex-desktop",
@@ -132,34 +78,6 @@
       "reason": "Cannot be pointed at a mock endpoint as far as found."
     },
     {
-      "id": "grok-build-cli",
-      "name": "Grok Build CLI",
-      "adapter": "grok-build-cli",
-      "client": "cli",
-      "kind": "cli",
-      "platforms": [
-        "windows",
-        "macos",
-        "linux"
-      ],
-      "include": "measure",
-      "pin": "latest",
-      "publish": false,
-      "terms": {
-        "status": "unread",
-        "reviewedOn": null,
-        "sources": [
-          "https://x.ai/legal/terms-of-service",
-          "https://x.ai/legal/terms-of-service-enterprise",
-          "https://cursor.com/terms-of-service"
-        ],
-        "conditions": [
-          "The successor of the Cursor product: the Cursor terms (updated 2026-09-03) allow publishing a replicable benchmark; the new owner's current terms could not be fetched and must be read by a person first."
-        ]
-      },
-      "reason": "Terms unread."
-    },
-    {
       "id": "grok-build-desktop",
       "name": "Grok Build desktop app",
       "adapter": "grok-build-desktop",
@@ -185,31 +103,6 @@
         ]
       },
       "reason": "Terms unread; hosted models only."
-    },
-    {
-      "id": "hermes-cli",
-      "name": "Hermes Agent CLI",
-      "adapter": "hermes-cli",
-      "client": "cli",
-      "kind": "cli",
-      "platforms": [
-        "windows",
-        "macos",
-        "linux"
-      ],
-      "include": "measure",
-      "pin": "latest",
-      "publish": false,
-      "terms": {
-        "status": "allowed-with-conditions",
-        "reviewedOn": "2026-12-07",
-        "sources": [
-          "https://portal.nousresearch.com/terms"
-        ],
-        "conditions": [
-          "MIT-licensed software, no benchmarking clause found. Never use the hosted Portal: its terms bar monitoring the service's performance."
-        ]
-      }
     },
     {
       "id": "hermes-desktop",
@@ -334,55 +227,6 @@
           "No benchmarking clause found; its privacy terms and any end-user licence were not read."
         ]
       }
-    },
-    {
-      "id": "gas-town",
-      "name": "Gas Town",
-      "adapter": "gas-town",
-      "client": "cli",
-      "kind": "cli",
-      "platforms": [
-        "macos",
-        "linux"
-      ],
-      "include": "control",
-      "pin": "latest",
-      "publish": false,
-      "terms": {
-        "status": "allowed",
-        "reviewedOn": "2026-12-07",
-        "sources": [
-          "https://github.com/steveyegge/gastown"
-        ]
-      },
-      "reason": "A tmux-based CLI orchestrator: a control for the CLI overhead, never in the desktop table."
-    },
-    {
-      "id": "factory-droid-cli",
-      "name": "Factory Droid CLI",
-      "adapter": "factory-droid-cli",
-      "client": "cli",
-      "kind": "cli",
-      "platforms": [
-        "windows",
-        "macos",
-        "linux"
-      ],
-      "include": "excluded",
-      "pin": "latest",
-      "publish": false,
-      "terms": {
-        "status": "restricted",
-        "reviewedOn": "2026-12-07",
-        "sources": [
-          "https://factory.com/legal/terms",
-          "https://factory.com/legal/eula"
-        ],
-        "conditions": [
-          "Its terms bar publishing benchmarks, and the individual terms bar benchmarking use. Only with Factory's written permission."
-        ]
-      },
-      "reason": "Terms restrict benchmarking."
     },
     {
       "id": "factory-desktop",

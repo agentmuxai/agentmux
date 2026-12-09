@@ -23,10 +23,8 @@ describe("the Grok Build CLI adapter (built from the documentation, never run)",
         expect(() => assertAdapter(grok, "grok-build-cli")).not.toThrow();
         expect(grok.describe()).toMatchObject({ id: "grok-build-cli", kind: "cli", acceptsMockEndpoint: true });
     });
-    it("is refused by the terms gate until a person has read the product's terms", () => {
-        const product = loadProducts().find((p) => p.id === "grok-build-cli");
-        expect(product.adapter).toBe("grok-build-cli");
-        expect(() => gate(product, "run")).toThrow();
+    it("has no product row (the benchmark covers desktop apps only), so nothing can run it", () => {
+        expect(loadProducts().find((p) => p.adapter === "grok-build-cli")).toBeUndefined();
     });
     it("names the mock as the default model, on the chat protocol, with the updater and tips off", () => {
         const toml = configToml({ url: "http://127.0.0.1:4000" });

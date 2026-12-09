@@ -3,7 +3,7 @@
 
 /**
  * A Drone template in the Jobs pane's New job list makes a drone, not a job: it is marked Drone, offers Make a drone
- * (never Clone to a job), asks for its name and settings in the list item, and opens the new drone in the Drone pane.
+ * (never Clone to a job), asks for its settings in the list item, and opens the new drone in the Drone pane.
  * Real JobEditor; only the model, RPC and the Drone pane opener are mocked.
  */
 
@@ -77,19 +77,16 @@ describe("a Drone template in the New job list", () => {
         expect(items[1].textContent).not.toContain("Make a drone");
     });
 
-    it("asks for the name and makes the drone, opens it in the Drone pane and closes the editor", async () => {
+    it("asks for the settings, not a name, and makes the drone, opens it in the Drone pane and closes the editor", async () => {
         await open(droneTemplate);
         fireEvent.click(screen.getByRole("button", { name: "Make a drone" }));
-        const name = document.querySelector(".drone-templates-form input") as HTMLInputElement;
-        expect(name.value).toBe("Check and file");
-        fireEvent.input(name, { target: { value: " My check " } });
+        expect(document.querySelector(".drone-templates-form input")).toBeNull();
         fireEvent.click(screen.getByRole("button", { name: "Make the drone" }));
         await waitFor(() => expect(onClose).toHaveBeenCalled());
         expect(rpc.makeDrone).toHaveBeenCalledWith({
             id: droneTemplate.id,
             version: droneTemplate.manifest.version,
             params: {},
-            name: "My check",
         });
         expect(rpc.openDroneGraph).toHaveBeenCalledWith("d-new");
     });
