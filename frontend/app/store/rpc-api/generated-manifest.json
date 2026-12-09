@@ -246,6 +246,18 @@
             "method": "ChatRemoveMemberCommand"
         },
         {
+            "command": "chat.block",
+            "method": "ChatBlockCommand"
+        },
+        {
+            "command": "chat.unblock",
+            "method": "ChatUnblockCommand"
+        },
+        {
+            "command": "chat.blocks",
+            "method": "ChatBlocksCommand"
+        },
+        {
             "command": "chat.typing",
             "method": "ChatTypingCommand"
         },

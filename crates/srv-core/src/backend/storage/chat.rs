@@ -456,7 +456,8 @@ impl Store {
             newest_first.reverse();
             newest_first
         };
-        let messages = seqs.iter().map(|s| message_by_seq(&conn, *s)).collect::<Result<Vec<_>, _>>()?;
+        let mut messages = seqs.iter().map(|s| message_by_seq(&conn, *s)).collect::<Result<Vec<_>, _>>()?;
+        super::chat_block::mark_collapsed(&conn, me, &mut messages)?;
         let has_older = seqs.first().is_some_and(|first| exists_before(&conn, conversation, *first, joined));
         let has_newer = seqs.last().is_some_and(|last| exists_after(&conn, conversation, *last));
         Ok(MessagePage { messages, has_older, has_newer })
@@ -491,15 +492,17 @@ impl Store {
         let mut seqs: Vec<i64> = rows.collect::<Result<_, _>>()?;
         let has_more = seqs.len() as i64 > limit;
         seqs.truncate(limit as usize);
-        let messages = seqs.iter().map(|s| message_by_seq(&conn, *s)).collect::<Result<Vec<_>, _>>()?;
+        let mut messages = seqs.iter().map(|s| message_by_seq(&conn, *s)).collect::<Result<Vec<_>, _>>()?;
+        super::chat_block::mark_collapsed(&conn, me, &mut messages)?;
         Ok(SearchPage { messages, has_more })
     }
 
     /// One message by id, for a member of its conversation.
     pub fn chat_message(&self, id: &str, me: &ChatPrincipal) -> Result<ChatMessage, ChatError> {
         let conn = self.conn().lock().unwrap();
-        let message = message_by_id(&conn, id)?;
+        let mut message = message_by_id(&conn, id)?;
         require_visible(&conn, &message.conversation, me)?;
+        super::chat_block::mark_collapsed(&conn, me, std::slice::from_mut(&mut message))?;
         Ok(message)
     }
 
@@ -539,7 +542,7 @@ impl Store {
             return Err(ChatError::Forbidden("a deleted message cannot be edited".to_string()));
         }
         conn.execute("UPDATE chat_message SET body = ?2, edited = ?3 WHERE id = ?1", params![message_id, body, now_ms])?;
-        message_by_id(&conn, message_id)
+        read_by(&conn, message_id, by)
     }
 
     /// Delete a message: the author's own, or any in a channel the caller owns. The text and attachments go and a
@@ -555,7 +558,7 @@ impl Store {
         conn.execute("UPDATE chat_message SET body = '', deleted = 1, edited = ?2 WHERE id = ?1", params![message_id, now_ms])?;
         conn.execute("DELETE FROM chat_attachment WHERE message = ?1", params![message_id])?;
         conn.execute("DELETE FROM chat_reaction WHERE message = ?1", params![message_id])?;
-        message_by_id(&conn, message_id)
+        read_by(&conn, message_id, by)
     }
 
     /// Put `who`'s reaction on a message (`on`), or take it off.
@@ -581,7 +584,7 @@ impl Store {
                 params![message_id, emoji, who.kind.as_str(), who.id],
             )?;
         }
-        message_by_id(&conn, message_id)
+        read_by(&conn, message_id, who)
     }
 
     // ------------------------------------------------------------------ members
@@ -853,7 +856,8 @@ fn counts(conn: &Connection, conversation: &str, me: &ChatPrincipal) -> Result<(
     let mention = format!(",{},", me.key());
     let row = conn.query_row(
         "SELECT COUNT(*), COALESCE(SUM(CASE WHEN instr(mentions, ?5) > 0 THEN 1 ELSE 0 END), 0) FROM chat_message
-          WHERE conversation = ?1 AND seq > ?2 AND deleted = 0 AND NOT (author_kind = ?3 AND author_id = ?4)",
+          WHERE conversation = ?1 AND seq > ?2 AND deleted = 0 AND NOT (author_kind = ?3 AND author_id = ?4)
+            AND NOT EXISTS (SELECT 1 FROM chat_block b WHERE b.blocker_kind = ?3 AND b.blocker_id = ?4 AND b.kind = chat_message.author_kind AND b.id = chat_message.author_id)",
         params![conversation, read_seq, me.kind.as_str(), me.id, mention],
         |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
     )?;
@@ -934,7 +938,15 @@ fn message_row(conn: &Connection, row: &Row) -> rusqlite::Result<ChatMessage> {
         attachments,
         mentions: split_mentions(&row.get::<_, String>("mentions")?),
         via: row.get("via")?,
+        collapsed: false,
     })
+}
+
+/// A message as `me` reads it: folded when `me` has blocked its author.
+fn read_by(conn: &Connection, id: &str, me: &ChatPrincipal) -> Result<ChatMessage, ChatError> {
+    let mut message = message_by_id(conn, id)?;
+    super::chat_block::mark_collapsed(conn, me, std::slice::from_mut(&mut message))?;
+    Ok(message)
 }
 
 pub(super) fn message_by_id(conn: &Connection, id: &str) -> Result<ChatMessage, ChatError> {

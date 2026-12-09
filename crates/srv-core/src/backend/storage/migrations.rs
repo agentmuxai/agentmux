@@ -143,6 +143,7 @@ pub fn run_object_schema(conn: &Connection) -> Result<(), StoreError> {
     object_schema::create_channel_migrations(conn)?;
     // Chat's tables (additive, `IF NOT EXISTS`: no schema version bump).
     super::chat::apply_schema(conn)?;
+    super::chat_block::apply_schema(conn)?;
 
     Ok(())
 }
