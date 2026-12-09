@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The first-start panel (docs/specs/SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md section 10): every machine this one trusted before
-// pairing existed, with the agents pinned for it and the day its grace ends, and the person's word on each. It stays in the Swarm, inside it
+// pairing existed, with the agents pinned for it and the day its grace ends, and the person's word on each. It stays in the status bar's network panel, inside it
 // and not over it, until the list is empty.
 
 import { Button } from "@/app/element/ui";

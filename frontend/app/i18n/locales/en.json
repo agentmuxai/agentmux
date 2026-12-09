@@ -1131,6 +1131,7 @@
     "statusBar.hostPanel.publishTip": "Lets your signed-in devices list this computer when they are not on this network",
     "statusBar.hostPanel.networkSettings": "All network settings",
     "statusBar.cloudConnecting": "Connecting to AgentMux Cloud",
+    "statusBar.pairingWaits": "{{count}} pairing waiting for you in the network panel",
     "statusBar.cloudConnected": "MuxBus connected",
     "statusBar.cloudNotConnected": "MuxBus not connected — click for details and sign in",
     "statusBar.cloudNotConnectedLabel": "MuxBus not connected",
@@ -4393,6 +4394,6 @@
     "lanPairing.myNameAria": "The name other people see when you pair",
     "lanPairing.myNamePlaceholder": "Your name for pairing",
     "settings.devices.pairedMachines.label": "Paired machines",
-    "settings.devices.pairedMachines.description": "Machines paired by a six-digit code: whose each one is, what you share with it, and Unpair. Pair a machine from the Swarm.",
+    "settings.devices.pairedMachines.description": "Machines paired by a six-digit code: whose each one is, what you share with it, and Unpair. Pair a machine from the network panel in the status bar.",
     "settings.devices.pairedMachines.none": "No machines paired by code yet."
 }
