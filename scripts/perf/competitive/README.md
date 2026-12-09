@@ -72,6 +72,20 @@ Text is compared with all white space removed (a terminal draws a space as a cur
 node scripts/perf/competitive/selfcheck.mjs --product claude-code|codex-cli|hermes-cli|grok-build-cli --exe <path of the program> --host <id> --hosts <hosts.json> --out <results folder>
 ```
 
+## Window products: Hermes Desktop and the campaign command
+
+`adapters/hermes-desktop.mjs` is Nous Research's desktop app for Hermes Agent (Electron, over a gateway process that keeps running after the app is quit). It is measured like AgentMux's window: first window, first content, first echoed input, and the memory of the whole tree with no agent started; no model is involved at this stage, so the mock is not wired to it yet and its sessions are a later stage. On Windows the app is a signed package (the Microsoft Store or an `.appinstaller` file), which the adapter finds by its package name and starts through its package identity, so the launched process is not the app: its processes are the ones that start afterwards from the package's folders and from the product's data folders (the tree rule takes several). The gateway is counted and is ended when a run ends, so the next launch starts it again. Its first-run questions are answered once by hand before the lab, and a packaged app keeps its data in the profile of the machine, which is restored to a clean snapshot afterwards.
+
+Every memory state now records what the tree held at its last sample ("Hermes.exe x6, python.exe x2") as a note in the run, so the tree rule is checked against the product's real processes at the first run on each host.
+
+**The interactive marker on Windows.** The helper no longer takes the first change after typing for the app's answer, because a boot panel that ticks changes the window by itself. It waits until the window has *settled* (for half a second no more than a few cells change, and no cell has been changing lately; a clock or a graph that ticks once a second leaves gaps between ticks and does not stop it), then learns for a moment which cells change by themselves, types a letter, and requires the window to answer in a cell that does not. The marker is the moment the last change ended, so it is when the window was ready for the letter, not when the letter was typed; if the window never settles, or does not answer the letter, there is no marker and the run is invalid with that said. The macOS and Linux helpers still use the first change after typing and need the same change (their first self-checks come first). A quiet-check that fails on the load alone is tried again, up to three readings, because a machine that has just run a product is busy for a while (the system scanning the files it wrote); a running AgentMux or agent is never waited for.
+
+`campaign.mjs` is the lab's one command for a window product on a host: its first, cold and warm launches and its memory passes in one go, each run written as it ends, stopping when the time cap is reached; the report generator reads what it wrote.
+
+```
+node scripts/perf/competitive/campaign.mjs --product agentmux|hermes-desktop [--portable <build folder> | --exe <program>] --host <id> --hosts <hosts.json> --out <results folder> [--first 1] [--cold 0] [--warm 10] [--memory 1] [--states S0] [--cap-minutes 45]
+```
+
 ## Results
 
 One JSON file per run, validated against `schema/run.schema.json`, stored as

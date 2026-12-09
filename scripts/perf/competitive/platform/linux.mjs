@@ -156,7 +156,7 @@ export function createLinuxDriver({ proc = realProc, exec = execProgram, now = (
                 before = after;
             }
             const busy = busyReason(samples, maxLoadPct);
-            return busy ? { ok: false, reason: busy } : { ok: true, reason: null };
+            return busy ? { ok: false, reason: busy, retry: true } : { ok: true, reason: null };
         },
 
         /** Runs the host's own cold-start step (`coldCommand`: a program and its arguments, set by the custodian), or throws when it has none. */

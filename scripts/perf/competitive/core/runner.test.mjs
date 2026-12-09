@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { fakeAdapter, fakeDriver, MB } from "./fakes.mjs";
 import { assertRun } from "./schema.mjs";
-import { runGrowth, runLaunch, runMemory } from "./runner.mjs";
+import { runGrowth, runLaunch, runMemory, waitQuiet } from "./runner.mjs";
 
 const product = { id: "demo", client: "desktop", kind: "desktop" };
 const common = (driver, adapter) => ({ driver, adapter, product, harness: { commit: "abc", configHash: "def" }, profile: "monthly", seq: 1, ctx: {} });
@@ -207,5 +207,25 @@ describe("runGrowth", () => {
         const { run } = await runGrowth({ ...common(driver, fakeAdapter(driver)), minutes: 10, blockMinutes: 5 });
         expect(run.valid).toBe(false);
         expect(run.invalidReasons[0]).toMatch(/growth has 2 blocks/);
+    });
+});
+
+describe("waitQuiet", () => {
+    const driverSaying = (answers) => {
+        let n = 0;
+        return { calls: () => n, quiesce: async () => answers[Math.min(n++, answers.length - 1)] };
+    };
+    it("tries again when the load alone said busy, and passes once a reading is quiet", async () => {
+        const d = driverSaying([{ ok: false, reason: "averaged 14.5% busy", retry: true }, { ok: false, reason: "averaged 12% busy", retry: true }, { ok: true, reason: null }]);
+        expect((await waitQuiet(d)).ok).toBe(true);
+        expect(d.calls()).toBe(3);
+    });
+    it("gives up after its attempts, and never waits for a running AgentMux or agent: that does not pass by itself", async () => {
+        const busy = driverSaying([{ ok: false, reason: "averaged 40% busy", retry: true }]);
+        expect((await waitQuiet(busy)).ok).toBe(false);
+        expect(busy.calls()).toBe(3);
+        const running = driverSaying([{ ok: false, reason: "another agent or AgentMux process is running: claude.exe" }]);
+        expect((await waitQuiet(running)).ok).toBe(false);
+        expect(running.calls()).toBe(1);
     });
 });
