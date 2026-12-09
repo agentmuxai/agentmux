@@ -675,7 +675,13 @@ mod tests {
         unbound_claude_agent(&store, "block-at-home");
         store.agent_cli_source_set("def-route", AgentCliSource::System).unwrap();
         let mut env = HashMap::new();
-        assert_eq!(super::super::inject_identity_env(store.clone(), store.clone(), store.clone(), "block-at-home", &mut env), Ok(()));
+        let gated = super::super::inject_identity_env(store.clone(), store.clone(), store.clone(), "block-at-home", &mut env);
+        // Only an Omarchy computer lets it through; anywhere else the account gate holds as for any agent.
+        if crate::backend::omarchy::Roots::here().is_omarchy() {
+            assert_eq!(gated, Ok(()));
+        } else {
+            assert!(matches!(gated, Err(SpawnGateError::MissingCredentials { .. })), "{gated:?}");
+        }
         assert!(env.is_empty(), "no config folder and no credential is put in: {env:?}");
     }
 
