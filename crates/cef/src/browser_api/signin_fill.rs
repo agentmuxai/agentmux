@@ -13,9 +13,16 @@
 //! the password field again (a page can swap it meanwhile), types the password,
 //! and marks both fields (`data-agentmux-vault`) so every snapshot, read-back
 //! and screenshot treats them as secret. The answer never holds a value.
+//!
+//! An identifier-first sign-in (Google, Microsoft, AWS) has two pages: a user name page with no password field,
+//! then a password page. Where the page shows only a user name field, the host types the user name into it, presses
+//! Enter, and waits for the password page on the page's own frame and the same exact origin; it types the password
+//! there and nowhere else. It stops, with nothing more typed, when no password page comes (a captcha, a passkey, a
+//! code), or when the page goes to another origin than the one the sign-in is saved for.
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -126,8 +133,12 @@ fn still_password() -> String {
 /// focus (even into another site's frame), so nothing is typed where the focus is.
 fn check_and_set() -> String {
     format!(
-        r#"function (origin, v, attr, kind) {{
+        r#"function (origin, v, attr, kind, top) {{
   if (!({IN_ORIGIN}).call(this, origin)) return "origin";
+  if (top) {{
+    const w = this.ownerDocument.defaultView;
+    if (w.top !== w) return "framed";
+  }}
   const fits = kind === "password" ? this.type === "password" : ["text", "email", "tel", ""].includes(this.type);
   if (!fits || !({VISIBLE})(this)) return "changed";
   if (!({ON_TOP}).call(this)) return "covered";
@@ -231,24 +242,153 @@ pub(super) async fn frames_for(root: &mut CdpSession, origin: &str) -> Result<Ve
     Ok(sessions)
 }
 
+/// How long the password page has to show after the user name was sent, and how often the page is looked at.
+const NEXT_STEP: Duration = Duration::from_secs(25);
+const POLL: Duration = Duration::from_millis(400);
+
+/// What one pass over the page's frames did.
+enum Step {
+    /// The password was typed (and the user name, where the page had a field for it).
+    Password(SigninFillData),
+    /// A page with only a user name field: it was typed and sent, and the password page is still to come.
+    Identifier,
+}
+
 async fn fill(root: &mut CdpSession, req: &SigninFillReq, typed: &mut bool) -> Result<SigninFillData, String> {
+    match pass(root, req, typed, true).await? {
+        Some(Step::Password(done)) => return Ok(done),
+        Some(Step::Identifier) => {}
+        None => return Err(format!("no sign-in form for {} is on the page now, so nothing was typed", req.origin)),
+    }
+    // The user name was sent. The password goes into the password page of the same origin, in the page's own frame,
+    // and nowhere else: a page on another origin, or none, ends it with nothing more typed.
+    let deadline = Instant::now() + NEXT_STEP;
+    loop {
+        tokio::time::sleep(POLL).await;
+        let (_, top_origin) = top_frame(root).await?;
+        if moved_elsewhere(&top_origin, &req.origin) {
+            return Err(format!(
+                "after the user name was sent, the page went to {top_origin}, which this sign-in is not saved for ({}), so no password was typed. If {top_origin} is the same site, propose it with Vault update (field also_sites, an exact https origin) and the person decides",
+                req.origin
+            ));
+        }
+        if let Some(Step::Password(mut done)) = pass(root, req, typed, false).await? {
+            done.username_filled = true;
+            return Ok(done);
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "the user name was typed and sent on {}, but no password page for it showed within {} seconds, so no password was typed: a captcha, a passkey, a code or another step may be waiting for the person",
+                req.origin,
+                NEXT_STEP.as_secs()
+            ));
+        }
+    }
+}
+
+/// Whether the page's top frame is on a real origin other than `origin`: one still loading (`about:blank`, a sandboxed
+/// or empty origin) is not, and is looked at again.
+fn moved_elsewhere(top_origin: &str, origin: &str) -> bool {
+    let loading = top_origin.is_empty() || top_origin == "null" || top_origin == "://" || top_origin.starts_with("about:");
+    !loading && top_origin != origin
+}
+
+/// The page's top frame: its id and origin.
+async fn top_frame(root: &mut CdpSession) -> Result<(String, String), String> {
+    let tree = root.call("Page.getFrameTree", json!({})).await?;
+    let text = |k: &str| tree.pointer(&format!("/frameTree/frame/{k}")).and_then(Value::as_str).map(str::to_string);
+    let id = text("id").ok_or("the page has no frame to look at")?;
+    Ok((id, text("securityOrigin").unwrap_or_default()))
+}
+
+/// One look at every frame of exactly the sign-in's origin. `first`: the first look, which may meet a user name page; the
+/// look after it (`false`) takes only a password page in the page's own frame and types only the password.
+async fn pass(root: &mut CdpSession, req: &SigninFillReq, typed: &mut bool, first: bool) -> Result<Option<Step>, String> {
+    let (top, _) = top_frame(root).await?;
     for (session, frames) in frames_for(root, &req.origin).await? {
         let mut cdp = root.in_session(session.as_deref());
-        for frame in frames {
-            if let Some(done) = fill_frame(&mut cdp, &frame, req, typed).await? {
-                return Ok(done);
+        for frame in frames_to_look_at(frames, &top, first) {
+            if let Some(done) = fill_frame(&mut cdp, &frame, req, typed, first.then_some(top.as_str())).await? {
+                return Ok(Some(done));
             }
         }
     }
-    Err(format!("no sign-in form for {} is on the page now, so nothing was typed", req.origin))
+    Ok(None)
 }
 
-/// Fill the sign-in form in `frame`, if it has one: `None` when it has none.
-async fn fill_frame(cdp: &mut CdpSession, frame: &str, req: &SigninFillReq, typed: &mut bool) -> Result<Option<SigninFillData>, String> {
+/// The frames a look takes: every frame of the origin on the first look; after a user name page, only the page's own
+/// (top) frame, so a password field in an iframe, of whatever origin, is never typed into.
+fn frames_to_look_at(frames: Vec<String>, top: &str, first: bool) -> Vec<String> {
+    if first {
+        frames
+    } else {
+        frames.into_iter().filter(|f| f == top).collect()
+    }
+}
+
+/// The one visible user name field of a page with no visible password field: marked as a user name or email
+/// (`autocomplete`, or `type=email`) and the only visible text field there is. A page with more than that is not a user
+/// name step, and nothing is typed into it.
+fn find_identifier() -> String {
+    format!(
+        r#"(() => {{
+  const visible = {VISIBLE};
+  if ([...document.querySelectorAll("input[type=password]")].some(visible)) return null;
+  const text = [...document.querySelectorAll("input")].filter((i) => ["text", "email", "tel", ""].includes(i.type) && visible(i));
+  if (text.length !== 1) return null;
+  const f = text[0];
+  const marked = /\b(username|email)\b/.test((f.getAttribute("autocomplete") || "").toLowerCase()) || f.type === "email";
+  return marked ? f : null;
+}})()"#
+    )
+}
+
+/// Whether `this` is still the focused field of a document of `origin`: Enter goes where the focus is.
+const FOCUSED_HERE: &str = r#"function (origin) {
+  const d = this.ownerDocument;
+  return this.isConnected && d.activeElement === this && !!d.defaultView && d.defaultView.origin === origin;
+}"#;
+
+/// Press Enter where the focus is, as a person would to send a form.
+async fn press_enter(cdp: &mut CdpSession) -> Result<(), String> {
+    for (kind, text) in [("keyDown", Some("\r")), ("keyUp", None)] {
+        let mut event = json!({ "type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13 });
+        if let Some(text) = text {
+            event["text"] = json!(text);
+            event["unmodifiedText"] = json!(text);
+        }
+        cdp.call("Input.dispatchKeyEvent", event).await.map_err(|e| format!("CDP Input.dispatchKeyEvent: {e}"))?;
+    }
+    Ok(())
+}
+
+/// A page with only a user name field, in the page's own frame: type the user name and send it. `None` when `frame` has
+/// no such field.
+async fn identifier_step(cdp: &mut CdpSession, ctx: i64, req: &SigninFillReq) -> Result<Option<Step>, String> {
+    let Some(field) = object(cdp, ctx, &find_identifier()).await? else { return Ok(None) };
+    type_into_top(cdp, &field, &req.username, &req.origin, "user", &mut false).await?;
+    let here = call_on(cdp, &field, FOCUSED_HERE, vec![json!(req.origin)]).await?;
+    if here.as_bool() != Some(true) {
+        return Err("the focus left the user name field after it was typed, so it was not sent".to_string());
+    }
+    press_enter(cdp).await?;
+    Ok(Some(Step::Identifier))
+}
+
+/// Fill the sign-in form in `frame`, if it has one: `None` when it has none. `first_in` is the id of the page's top
+/// frame on the first look, when a user name page may be met (only in that frame); `None` on the look after it, which
+/// types the password alone.
+async fn fill_frame(cdp: &mut CdpSession, frame: &str, req: &SigninFillReq, typed: &mut bool, first_in: Option<&str>) -> Result<Option<Step>, String> {
     let ctx = super::act::isolated_context(cdp, Some(frame)).await?;
-    let Some(password) = object(cdp, ctx, &find_password()).await? else { return Ok(None) };
+    let Some(password) = object(cdp, ctx, &find_password()).await? else {
+        if first_in == Some(frame) && !req.username.is_empty() {
+            return identifier_step(cdp, ctx, req).await;
+        }
+        return Ok(None);
+    };
     let focused = if req.keep_focus { focused_element(cdp, ctx).await } else { None };
-    let user = call_on_object(cdp, &password, &user_for()).await?;
+    // After a user name page the user name is already sent: only the password is typed.
+    let user = if first_in.is_some() { call_on_object(cdp, &password, &user_for()).await? } else { None };
     let username_filled = match &user {
         Some(user) if !req.username.is_empty() => {
             type_into(cdp, user, &req.username, &req.origin, "user", &mut false).await?;
@@ -263,11 +403,16 @@ async fn fill_frame(cdp: &mut CdpSession, frame: &str, req: &SigninFillReq, type
     } else {
         object(cdp, ctx, &find_password()).await?.ok_or("the password field left the page after the user name was typed, so the password wasn't")?
     };
-    type_into(cdp, &password, &req.password, &req.origin, "password", typed).await?;
+    // The password after a user name page goes only into a field of the page's own frame.
+    if first_in.is_some() {
+        type_into(cdp, &password, &req.password, &req.origin, "password", typed).await?;
+    } else {
+        type_into_top(cdp, &password, &req.password, &req.origin, "password", typed).await?;
+    }
     if let Some(focused) = focused {
         give_back_focus(cdp, &focused).await;
     }
-    Ok(Some(SigninFillData { filled: true, username_filled }))
+    Ok(Some(Step::Password(SigninFillData { filled: true, username_filled })))
 }
 
 /// Gives focus back to the element that had it when a fill started, if it is still in the page and is a
@@ -304,6 +449,15 @@ pub(super) async fn call_on_object(cdp: &mut CdpSession, obj: &str, func: &str) 
 /// it was found as: `password` or `user`. Checked to be in a document of
 /// `origin` before focusing too.
 pub(super) async fn type_into(cdp: &mut CdpSession, obj: &str, text: &str, origin: &str, kind: &str, set: &mut bool) -> Result<(), String> {
+    type_into_in(cdp, obj, text, origin, kind, set, false).await
+}
+
+/// [`type_into`] for a field that must be in the page's own (top) frame, not in an iframe, whatever the iframe's origin.
+pub(super) async fn type_into_top(cdp: &mut CdpSession, obj: &str, text: &str, origin: &str, kind: &str, set: &mut bool) -> Result<(), String> {
+    type_into_in(cdp, obj, text, origin, kind, set, true).await
+}
+
+async fn type_into_in(cdp: &mut CdpSession, obj: &str, text: &str, origin: &str, kind: &str, set: &mut bool, top: bool) -> Result<(), String> {
     let left = || format!("the page left {origin}, so nothing more was typed");
     if call_on(cdp, obj, IN_ORIGIN, vec![json!(origin)]).await?.as_bool() != Some(true) {
         return Err(left());
@@ -312,14 +466,15 @@ pub(super) async fn type_into(cdp: &mut CdpSession, obj: &str, text: &str, origi
     if let Some(e) = prepared.get("error").and_then(Value::as_str) {
         return Err(e.to_string());
     }
-    let seen = call_on(cdp, obj, &check_and_set(), vec![json!(origin), json!(text), json!(TAINT_ATTR), json!(kind)]).await?;
+    let seen = call_on(cdp, obj, &check_and_set(), vec![json!(origin), json!(text), json!(TAINT_ATTR), json!(kind), json!(top)]).await?;
     // The page has had the value unless a check refused before it was set (a page that then changed it still had it).
-    *set |= !matches!(seen.as_str(), Some("origin" | "changed" | "covered"));
+    *set |= !matches!(seen.as_str(), Some("origin" | "changed" | "covered" | "framed"));
     match seen.as_str() {
         Some("ok") => Ok(()),
         Some("origin") => Err(left()),
         Some("changed") => Err("the field changed when it took the focus (hidden, read-only or no longer that kind of field), so nothing more was typed".to_string()),
         Some("covered") => Err("the field is off screen or something is drawn over it, so nothing more was typed".to_string()),
+        Some("framed") => Err("the field is in a frame inside the page, not in the page itself, so nothing more was typed".to_string()),
         _ => Err("the field didn't take the value, so nothing more was typed".to_string()),
     }
 }
@@ -377,6 +532,44 @@ mod tests {
         let frames = || vec!["MAIN".to_string(), "SAME-PROCESS".to_string(), "OOPIF".to_string()];
         assert_eq!(own_frames(frames(), None, &owned), ["MAIN", "SAME-PROCESS"], "the root session skips a frame another session owns");
         assert_eq!(own_frames(vec!["OOPIF".to_string()], Some("OOPIF"), &owned), ["OOPIF"], "a target's session takes its own frame");
+    }
+
+    #[test]
+    fn after_a_user_name_page_the_password_goes_only_into_the_top_frame() {
+        let frames = || vec!["TOP".to_string(), "IFRAME-SAME-ORIGIN".to_string()];
+        assert_eq!(frames_to_look_at(frames(), "TOP", true), ["TOP", "IFRAME-SAME-ORIGIN"], "the first look is as it always was");
+        assert_eq!(frames_to_look_at(frames(), "TOP", false), ["TOP"], "a password field in an iframe is not looked at");
+        assert!(frames_to_look_at(vec!["IFRAME".to_string()], "TOP", false).is_empty());
+        // And the typing itself refuses a field that is in a frame, whatever the frame's origin, before it sets a value.
+        let set = check_and_set();
+        let at = |needle: &str| set.find(needle).unwrap_or_else(|| panic!("{needle}"));
+        assert!(at("w.origin === origin") < at("w.top !== w"));
+        assert!(at("w.top !== w") < at("this.setAttribute(attr"));
+        assert!(set.contains(r#"return "framed""#));
+    }
+
+    #[test]
+    fn a_page_on_another_origin_after_the_user_name_ends_the_sign_in() {
+        let origin = "https://signin.example.com";
+        assert!(!moved_elsewhere(origin, origin), "the same origin is the password page to wait for");
+        for loading in ["", "null", "://", "about:blank"] {
+            assert!(!moved_elsewhere(loading, origin), "{loading:?} is a page still loading: look again");
+        }
+        for elsewhere in ["https://evil.example.net", "https://us-east-2.signin.example.com", "http://signin.example.com", "https://signin.example.com:8443"] {
+            assert!(moved_elsewhere(elsewhere, origin), "{elsewhere}");
+        }
+    }
+
+    #[test]
+    fn a_user_name_step_is_one_marked_field_and_no_visible_password() {
+        let find = find_identifier();
+        for needle in ["input[type=password]", ".some(visible)", "text.length !== 1", "username|email", r#"f.type === "email""#] {
+            assert!(find.contains(needle), "{needle}");
+        }
+        // Enter goes only where the focus is: the field the user name was typed into, in a document of the origin.
+        for needle in ["d.activeElement === this", "d.defaultView.origin === origin"] {
+            assert!(FOCUSED_HERE.contains(needle), "{needle}");
+        }
     }
 
     #[test]

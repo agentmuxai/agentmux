@@ -30,7 +30,11 @@ pub fn split(vault: &str) -> (&str, Option<&str>) {
 /// Passwords and one-time codes are never filled (spec §13 question 2).
 pub fn fillable_part(kind: &'static Kind, part: Option<&str>) -> Result<&'static str, String> {
     if kind.name == "login" {
-        return Err("a login's password and one-time code aren't filled from the Vault: the person types them (agents never fill a password)".into());
+        // Only the user name, which is no secret and is what the first page of an identifier-first sign-in asks for.
+        return match part {
+            Some("username") => Ok("username"),
+            _ => Err("a login's password and one-time code aren't filled from the Vault: the person types them (agents never fill a password); only its user name can be, as \"<id>.username\", and Browser signin signs in with the whole login".into()),
+        };
     }
     let wanted = part.unwrap_or(kind.parts[0]);
     kind.parts
@@ -59,6 +63,7 @@ pub fn slot(kind: &Kind, part: &str) -> Option<&'static str> {
         ("bank-account", "account") => "bank-account",
         ("bank-account", "routing") => "bank-routing",
         ("api-key", _) => "api-key",
+        ("login", "username") => "username",
         _ => return None,
     })
 }
@@ -94,6 +99,7 @@ pub fn what(kind: &Kind, part: &str) -> String {
         ),
         ("bank-account", "routing") => "bank routing number".to_string(),
         ("bank-account", _) => "bank account number".to_string(),
+        ("login", "username") => "user name".to_string(),
         _ => kind_label.to_string(),
     }
 }
