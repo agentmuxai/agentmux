@@ -158,6 +158,8 @@ pub async fn start_job_ledger_and_cron(state: &AppState) {
     // An `app_event` job's runs start when the broker reports the event it names; a `file_watch` job's, when its folder changes; a `poll` job's, when its query finds something new.
     if let Some(jobs_store) = crate::server::cron::jobs_store(state) {
         backend::jobs::app_events::spawn(&state.broker, state.mstore.clone(), jobs_store.clone(), state.cron_scheduler.clone());
+        let discovery = state.lan_discovery.clone();
+        backend::jobs::peer_presence::spawn(move || discovery.get_instances(), jobs_store.clone(), state.cron_scheduler.clone());
         backend::jobs::file_watch::spawn(&state.broker, state.fs_watch_pool.clone(), jobs_store.clone(), state.cron_scheduler.clone());
         backend::jobs::poll::spawn(jobs_store, state.cron_scheduler.clone(), crate::drone::executor::blocks::app_query::poll_check());
     }
