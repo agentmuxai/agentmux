@@ -125,3 +125,16 @@
 .lan-pair-refused {
     color: var(--secondary-text-color);
 }
+
+// The machines that can be asked: one line each, with room between them.
+.lan-pair-ask-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+// In the network panel the block lines up with the panel's own rows and has no rule of its own under it.
+.host-popover .lan-pair-section {
+    padding-inline: 0;
+    border-bottom: 0;
+}
