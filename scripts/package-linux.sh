@@ -45,6 +45,11 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_ROOT"
 
+# The tools the runner image has to provide (node, task and cargo come from the workflow's own setup steps).
+. "$REPO_ROOT/scripts/need-tools.sh"
+need_tools git
+preflight_done
+
 FRESH=0
 FORMAT="appimage"
 OUTDIR=""

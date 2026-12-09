@@ -1,0 +1,85 @@
+# owner: platform (AgentY's seat)
+# Packaging preflight: does each packaging script still have the tools it calls, on the runner images the release uses?
+#
+# Release 0.60.67 stopped 90 minutes into its Windows build on "unzip: command not found": the hosted Windows image had dropped
+# unzip between two image versions. Nothing on an ordinary day looked at that. The full packaging runs every night
+# (ci-nightly-artifacts.yml, about two and a half hours), but it only meets a new image when its runner is given one, and the
+# release can be the first run that does.
+#
+# This runs the packaging scripts' own tool check (scripts/need-tools.sh, the first lines of each script, with
+# PACKAGING_PREFLIGHT=1: the script checks and stops before it builds anything) on the same runner labels the release builds
+# on. It takes a minute or two per OS, so it runs every six hours (more draws of the runner pool, so a new image is met
+# sooner) and on any change to a packaging script. A missing tool fails with its name and the runner image version.
+# Nothing is built, signed, uploaded or published; no secret is used. Red watch (red-watch.yml) reports a failing run.
+name: Packaging preflight
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - 'scripts/package*.sh'
+      - 'scripts/need-tools.sh'
+      - 'scripts/need-tools.test.sh'
+      - '.github/workflows/packaging-preflight.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/package*.sh'
+      - 'scripts/need-tools.sh'
+      - 'scripts/need-tools.test.sh'
+      - '.github/workflows/packaging-preflight.yml'
+
+concurrency:
+  group: packaging-preflight-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The labels are the ones the release builds on (build-windows.yml, build-linux.yml, build-macos.yml).
+          - { name: 'Windows (windows-latest)', os: windows-latest, scripts: 'package-portable.sh;package-server.sh --os windows --arch x64' }
+          - { name: 'Linux (ubuntu-22.04)', os: ubuntu-22.04, scripts: 'package-linux.sh;package-server.sh --os linux --arch x64' }
+          - { name: 'macOS (macos-latest)', os: macos-latest, scripts: 'package-macos.sh;package-server.sh --os macos --arch arm64' }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: scripts
+          sparse-checkout-cone-mode: true
+
+      - name: The runner image
+        run: |
+          set -euo pipefail
+          echo "image: ${ImageOS:-unknown} ${ImageVersion:-unknown} (${{ matrix.os }})"
+          { echo "### ${{ matrix.name }}"; echo "Runner image: \`${ImageOS:-unknown} ${ImageVersion:-unknown}\`"; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: The preflight library's own test
+        if: ${{ runner.os == 'Linux' }}
+        run: bash scripts/need-tools.test.sh
+
+      - name: Every packaging script has its tools
+        env:
+          PACKAGING_PREFLIGHT: '1'
+          SCRIPTS: ${{ matrix.scripts }}
+        run: |
+          set -euo pipefail
+          IFS=';' read -r -a lines <<< "$SCRIPTS"
+          for line in "${lines[@]}"; do
+            echo "::group::scripts/$line"
+            # shellcheck disable=SC2086 -- the line is the script's name and its options, from the matrix above.
+            bash scripts/$line
+            echo "::endgroup::"
+          done
